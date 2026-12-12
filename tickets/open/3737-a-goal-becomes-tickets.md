@@ -1,0 +1,133 @@
+---
+id: "3737"
+title: "A goal with no tickets becomes tickets: the course runs the question pass over the goal, writes a plan and thin slices with their blockers, checks them against past work, reads each cold, and runs them only after the user signs off the batch"
+type: feature
+milestone: "Engine: studio"
+tier: 2
+model: opus-5.5 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["3732", "engine#3735", "engine#3758"]
+nick_input: none
+completed:
+---
+
+# 3737 — A goal becomes tickets
+
+> Moved from Shuyi Engine on 2026-12-12 (engine ticket 3758). `shuyi work`
+> reads `shuyi-crew`; `crates/work` reads `crates/shuyi-crew-plan`; an
+> engine ticket is `engine#NNNN`. In the text below, a bare id that is
+> neither a moved 37xx ticket nor one of this repository's is the
+> engine's, and so is an `ADR-NNNN`.
+
+## Context
+
+Nick, 2026-12-02 (`docs/decisions.md`, *the studio's layers serve the
+engine too*): a course the user sets, "priority 0 is now getting 3D
+support on the engine", unfolded "as a track into a DAG". 3732 runs a
+course over the tickets a goal names. Its *Out* leaves to this ticket a
+goal that names none: the course lists what it found, and the plan step
+here writes the tickets.
+
+The habits come from ticket 2925's report
+(`docs/research/2925-skills-as-glue.md`, rows 9–13), seen in Matt
+Pocock's planning skills and in Everything Claude Code's blueprint and
+pipeline skills (both MIT), in our own words:
+
+- question first, then a plan written from the same answers;
+- thin slices that each land green, and a wide change done as add,
+  move the callers, remove;
+- planning tickets typed, and areas still unclear kept loose until
+  answers arrive;
+- a search for what exists and what was refused before;
+- research questions run in parallel while planning goes on.
+
+Nick chose it on 2026-12-03 (*which of others' agent habits the
+studio's loop takes*).
+
+## Nick input
+
+None. He signs off each batch of tickets it writes, which is the
+ticket's own flow, not a decision here.
+
+## Scope
+
+**In:**
+- **`shuyi work course <goal>` on a goal that names no tickets** (a
+  milestone with none, or a phrase) starts a plan step in the conductor
+  instead of refusing:
+  1. **The question pass over the goal** (`engine#3735`'s order).
+     Facts are looked up; technical choices are the agent's; product
+     questions go to the user through `ask-nick`. A question only research can settle
+     goes to the plan step's own read-only sub-agents (0003's cap),
+     which write notes into the plan and change nothing else, while
+     the pass goes on with the questions that don't depend on it. No
+     item, research included, enters the course before the batch is
+     signed off.
+  2. **A search before writing anything.** For each piece, it searches
+     done and open tickets, ADRs, decisions.md and the code, and names
+     where it looked. A piece Nick has already refused (a "no" in
+     decisions.md) is dropped and cited.
+  3. **A plan** in `docs/research/` or the course's own note: the goal,
+     what was settled and by whom, the pieces, and what stays loose.
+  4. **Thin slices**, each written with `write-ticket`: each lands green
+     and can be shown alone. A wide change becomes add-new, move the
+     callers in batches, remove-old, each a ticket with `blocked_by`
+     edges. Each is typed (`research`, `feature`, `infra`, a prototype
+     as `research`), and `nick_input` says whether it needs the user.
+     An area too unclear to ticket stays in the plan as loose, and is
+     passed again when an answer lands.
+  5. **The cold read** (`engine#3735`) on every new ticket; one with
+     open product lines carries `nick_input: decision`.
+  6. **One ticket-only PR** with the batch (`write-ticket`, *A
+     ticket-only PR*), held as a `SignOff` (3732) until the user signs
+     it off. Then the course takes the new tickets.
+- Hands-off: the plan step runs to the PR and holds there.
+- The `conduct` skill (Shuyi Crew's own). The engine's pack skills are
+  the engine's, and this ticket changes none.
+
+**Out (do not do):**
+- Question trees as data and the planner's `unready` hold: 3736.
+- A game's brief becoming items: 3719 already does it.
+
+**Estimated size:** about 900 lines (code 300, tests 300, skills and
+docs 300).
+
+## Implementation steps
+
+1. `course` tells a goal with tickets from one without; the second
+   starts the plan step (a journal event).
+2. The plan step's six parts in the `conduct` skill; the search's
+   record; the plan's format.
+3. The batch PR held as a `SignOff`; the course takes the tickets after
+   it merges.
+4. A recorded run: one goal with no tickets, through to the signed-off
+   batch, in the completion notes.
+
+## Acceptance criteria
+
+- [ ] `course` on a goal that names no ticket starts the plan step and
+      refuses nothing.
+- [ ] A piece that decisions.md refused is not ticketed, and the plan
+      cites the decision.
+- [ ] Every ticket the step writes passes the ticket lint, carries
+      `blocked_by` edges between its slices, and has had the cold read.
+- [ ] The course runs none of the new tickets before the batch PR is
+      signed off and merged.
+- [ ] The recorded run is in the completion notes: questions asked of
+      the user, tickets written, and the time to the signed-off batch.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      `cargo test --workspace` and `cargo deny check` pass.
+
+*(On the move from the engine: its criteria for the engine's book, skill
+pack and guides were dropped, as Shuyi Crew has none of them, and its
+`run-gates` line became Shuyi Crew's checks.)*
+
+## Tests required
+
+- Unit: `course` on a goal with and without tickets.
+- Integration: in a temporary repository, a goal with no tickets ends
+  in a held batch, and its tickets join the course only after the
+  sign-off.
+
+## Completion notes
