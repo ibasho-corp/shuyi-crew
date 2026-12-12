@@ -23,8 +23,9 @@ completed:
 ## Context
 
 3730 puts the messages between runs in the journal and makes them hold
-without any hook: every `shuyi work` answer says there is mail, and the
-pre-commit hook refuses a commit while a concern waits. That is late: a
+without any hook: every `shuyi work` answer says there is mail, and a
+project's pre-commit hook that runs 3730's check refuses a commit while
+a concern waits (the engine's never does, ADR-0210). That is late: a
 session learns of an overlap at its next `shuyi work` call or its next
 commit. ADR-0187 §6 says a vendor's hook adds the same rule earlier and
 never one of its own; this is that, for messages. Nick's decision of
@@ -43,19 +44,19 @@ running session" to its `harnesses.ron` with each harness's push and
 hooks; if not, nothing to do (3708 writes the row from this ticket's
 hooks).
 
-**Either order with 3719:** if 3719 is done, add these hooks to the
-template's `.claude/settings.json` it made; if not, nothing to do (3719
-ships them with its own hooks).
+**3719:** a game it conducts gets these hooks from the mod, like any
+project; no game template's tracked `.claude/settings.json` (the
+engine's `shuyi new`) gains them (ADR-0210).
 
 **Either order with 3721:** if 3721 is done, build these hooks in the
-plugin shape its ADR chose; if not, build them in the repository's
-settings as below, and 3721's research reads them as a rail already
-built.
+plugin shape its report chose; if not, build them as a plain plugin in
+the mod's folder (`studio/`), and 3721's research reads them as a rail
+already built.
 
 **From 3754 (done):** the push through a harness's messaging
-(`SendMessage`) reaches only the sessions `cargo xtask tickets peers`
-prints to tell (it reads the session list as JSON on stdin, and
-`--json` prints `tell`, `left_out` and `unknown`).
+(`SendMessage`) reaches only the sessions 3730's port of the engine's
+`peers::eligible` keeps (the engine's `cargo xtask tickets peers` keeps
+its own copy, and no engine command runs Shuyi Crew).
 
 **Either order with 3751:** if 3751 is done, move the `conduct`
 skill's own pointer that wakes a waiting session into this push; if
@@ -73,7 +74,10 @@ None.
 ## Scope
 
 **In:**
-- **Claude Code**, in this repository's `.claude/settings.json`:
+- **Claude Code**, in Shuyi Studio's mod (`studio/`), never in a
+  project's tracked `.claude/settings.json`, the engine's included
+  (ADR-0210); in a repository with no `shuyi-crew.ron` each hook exits
+  0 (Shuyi Crew's `AGENTS.md`, rule 6):
   - `PreToolUse` on `Edit|Write|MultiEdit`: `shuyi work say --auto
     --paths <file>`, which records an intent the first time this run
     touches the file's resource, whether or not another run names it
@@ -97,7 +101,8 @@ None.
     hook already continuing, `stop_hook_active` in Claude Code, ends
     it), nor for a thread whose sender's claim is gone: that thread
     is closed with a note instead.
-- **Codex**, in `.codex/config.toml`: the same on `apply_patch`,
+- **Codex**, in the mod's Codex form, never a project's tracked
+  `.codex/config.toml`: the same on `apply_patch`,
   `UserPromptSubmit` and `Stop`, as its docs say on the day.
 - **The push:** the skill parts (3730's) say, after a `say`, to send
   each addressee a one-line pointer through the harness's messaging
@@ -107,10 +112,11 @@ None.
   message to a session another server holds (the desktop app's) can
   stay unread, so for it, as for a harness with no messaging, the
   hooks and 3730's guard are the delivery.
-- `--auto` and `--hook` in `crates/cli`: `--auto` says nothing twice per
-  run and resource; `--hook` prints the harness's JSON shape.
+- `--auto` and `--hook` in `crates/shuyi-crew`: `--auto` says nothing
+  twice per run and resource; `--hook` prints the harness's JSON shape.
 - Hooks add no rule: each one's refusal is the CLI's (ADR-0187 §6).
-  With hooks switched off, 3730's guard holds, later.
+  With hooks switched off, 3730's guard holds, later, where a
+  project's pre-commit hook runs it.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 63): every hook fails closed on
   input it can't read or that passes its size cap: a hook that refuses
   refuses, and one that only adds context adds nothing.
@@ -126,11 +132,13 @@ None.
 
 ## Implementation steps
 
-1. `say --auto` and `inbox --hook` in `crates/cli`.
+1. `say --auto` and `inbox --hook` in `crates/shuyi-crew`.
 2. The Claude Code hooks; a test that feeds each hook its documented
    input JSON and reads its output.
 3. The Codex hooks, from its docs on the day.
-4. The skill parts for the push; `sync-agent-skills.ps1 -Check`.
+4. The skill parts for the push (in Shuyi Crew's own skills; the
+   engine's `sync-agent-skills.ps1 -Check` is the engine's, and Shuyi
+   Crew has no loaders to sync).
 5. A trial: two Claude Code sessions on two tickets that share one file.
 
 ## Acceptance criteria
@@ -145,7 +153,7 @@ None.
       added when the inbox is empty.
 - [ ] `Stop` continues a session with an unanswered overlap, naming it.
 - [ ] With `disableAllHooks`, the commit is still refused by 3730's
-      guard.
+      guard, in a temporary repository whose pre-commit hook runs it.
 - [ ] The trial's two sessions agree an owner before either commits the
       shared file; the completion notes give the journal's thread.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

@@ -46,10 +46,11 @@ text below says otherwise they win:
   user's agent count.
 - **No token budget to ask about:** the runs use Nick's subscription.
 
-The north star's targets (`docs/ROADMAP.md`) read three tables: this
-one, 3432's and 3433's. 2525 runs a real agent in CI within Nick's
-budget; 3433 adds follow-up prompts to 3432's blind benchmark. This
-ticket adds 3716's brief to both, with two arms per harness: the
+The north star's targets (the engine's `docs/ROADMAP.md`) read three
+tables: this one, 3432's and `engine#3433`'s. `engine#2525` runs a real
+agent in the engine's CI within Nick's budget; `engine#3433` adds
+follow-up prompts to 3432's blind benchmark. This ticket adds
+`engine#3716`'s brief to both, with two arms per harness: the
 plain harness, and the same harness with Shuyi's conductor and skills.
 The difference between the arms is the only evidence that the studio
 helps.
@@ -86,10 +87,10 @@ as 3768 defines it; its result goes on each issue, which closes with
 *keep*, *thin* or *retire* as 3768 says; if not, nothing to do (3768
 starts later rounds itself from its issues).
 
-The arms run on Nick's subscription, not on 2525's API key and its
-budget (ADR-0187 §7). 2525 stays a blocker for its adapter and grader
-code. Where the runs execute is this ticket's to settle against each
-vendor's terms on the day.
+The arms run on Nick's subscription, not on `engine#2525`'s API key and
+its budget (ADR-0187 §7). `engine#2525` stays a blocker for its adapter
+and grader code. Where the runs execute is this ticket's to settle
+against each vendor's terms on the day.
 
 ## Nick input
 
@@ -100,16 +101,24 @@ settles the spend. How often a round runs is a technical choice.
 ## Scope
 
 **In:**
-- The long brief as a run of 2525's code, each arm, k runs. The arms
+- The long brief as a run of `engine#2525`'s code, through the engine's
+  own commands, each arm, k runs. The arms
   are three per harness: the plain harness; the harness with Shuyi's
   conductor and skills, its workers on 3706's context packs; and the
   same with the packs off, each worker reading 3513's full list.
-- Its rows on 3432's results page, with 3433's `follow_ups` and
-  `minutes_to_design`, plus 3716's scores.
+- It runs in Shuyi Crew's scheduled CI, or locally on a machine other than Nick's (*Out*), on the brief and
+  grader of `engine#3716`; the engine's CI never runs it.
+- Its rows on a results page in Shuyi Crew's `docs/`, in 3432's
+  columns, with `engine#3433`'s `follow_ups` and `minutes_to_design`,
+  plus `engine#3716`'s scores.
 - The setup step timed from a clean runner to the first playable build.
 
 **Out (do not do):**
 - Running it on Nick's machine.
+- Editing the engine: an arm `engine#2525`'s adapter can't run as it
+  ships, rows on 3432's page in the engine, and the north star targets
+  in its `docs/ROADMAP.md` naming their columns are the engine's half
+  (step 5).
 
 **Estimated size:** about 900 lines (code 450, tests 300, docs 150), the third arm included.
 
@@ -117,16 +126,20 @@ settles the spend. How often a round runs is a technical choice.
 
 1. Settle where the runs execute on Nick's subscription, against each
    vendor's terms, and how often a round runs.
-2. The arms in 2525's adapter.
+2. The arms' config in Shuyi Crew, each run through `engine#2525`'s
+   adapter as the engine ships it.
 3. The page's rows.
 4. One round; results in the PR.
+5. File the engine's half as a request in the engine (Shuyi Engine's `AGENTS.md`,
+   *Sibling repositories*) when this ticket needs it: an arm the
+   adapter can't run as it ships, the rows on 3432's page, and each
+   north star target in the engine's `docs/ROADMAP.md` naming the
+   column it is read from.
 
 ## Acceptance criteria
 
 - [ ] One round of all three arms completes and is on the page, the
       packs-off arm in a column of its own beside the conductor's.
-- [ ] Each north star target in `docs/ROADMAP.md` names the column it is
-      read from.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

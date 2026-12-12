@@ -1,6 +1,6 @@
 ---
 id: "3701"
-title: "shuyi-work, a pure crate that holds the work graph, its resources and edges, scores pairs in fixed point and plans waves with a reason for each item held"
+title: "shuyi-crew-plan, a pure crate that holds the work graph, its resources and edges, scores pairs in fixed point and plans waves with a reason for each item held"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -12,7 +12,7 @@ nick_input: none
 completed:
 ---
 
-# 3701 — shuyi-work, the pure planner
+# 3701 — shuyi-crew-plan, the pure planner
 
 > Moved from Shuyi Engine on 2026-12-12 (engine ticket 3758). `shuyi work`
 > reads `shuyi-crew`; `crates/work` reads `crates/shuyi-crew-plan`; an
@@ -54,19 +54,26 @@ and its holds in `tools/resources.ron`; `pr_footprint` makes an open
 PR's footprint from its diff. It folds in ascending `p`, as ADR-0187 §2
 says.
 
-3568 and 3569 put the conflict score and the wave pick in `xtask`,
-for the engine's tickets only, as pure functions; this crate takes them
-over unchanged and adds the rest. A game needs the same logic, and the
-north star's rule is that the scheduler is a program, not a prompt: a
+3568 put the conflict score in the engine's `xtask`, for the engine's
+tickets only, as a pure function (`engine#3569` adds a wave pick there).
+This crate may not depend on it (`AGENTS.md`, rule 4): it copies 3568's
+score unchanged, with a line saying where from, and adds the rest. For a
+project whose `shuyi-crew.ron` names a `conflicts` command (the engine's
+`cargo xtask tickets conflicts`), the program runs it and hands its
+verdicts to `plan`, which uses them in place of its own `pair`. A game
+needs the same logic, and the north star's rule is that the scheduler
+is a program, not a prompt: a
 model cannot hold a 40-node graph with claims across a compaction; a
 tested function can. ADR-0187 §2 fixes its types. ADR-0002's core
 rules apply: no I/O, no clock, no floats, the same plan byte for byte
 from the same inputs, which also keeps a chat's prompt cache warm.
 
-**Either order with 3733:** if 3733 is done, build `Item::agents` and
-`Params::sessions`, and make `plan` count each item's agents against
-`cap` and each running item against `sessions`; if not, nothing to do
-(3733 adds them).
+**Either order with `engine#3733` and 0003:** a ticket's `agents:` key
+is `engine#3733`'s, and the cap of building sessions is this
+repository's 0003, which hands it to the planner as an integer. Neither
+touches this crate, so build `Item::agents` (1 for an item without the
+key) and `Params::sessions` here, and make `plan` count each item's
+agents against `cap` and each running item against `sessions`.
 
 ## Nick input
 
@@ -75,9 +82,10 @@ None.
 ## Scope
 
 **In:**
-- A new crate `crates/work` (`shuyi-work`), pure, with its line in
-  `tools/layers.ron` as ADR-0187 §2 writes it (`engine: []`,
-  `outside: Only(["serde"])`, no devices, no floats).
+- The seed's crate `crates/shuyi-crew-plan` (`shuyi-crew-plan`), pure
+  as ADR-0187 §2 asks (`AGENTS.md`, rule 7): `#![no_std]`, its only
+  outside crate `serde`, no floats (clippy's `float_arithmetic` and
+  `disallowed-types`, its `no_floats` test, CI's no-std build).
 - Types, each `#[non_exhaustive]` with a constructor (ADR-0039,
   ADR-0151), as ADR-0187 §2 lists them: `Graph { items, resources,
   done }`,
@@ -102,19 +110,26 @@ None.
   `blocked`, `exclusive`, `lift`, `score`, `cap`, `question`, `discovered`
   or `cycle`).
 - `pair(a, b, graph, params) -> Verdict` (`params` for `weights`,
-  `hold_at` and `hold_lift`), 3568's score moved here, in
+  `hold_at` and `hold_lift`), 3568's score copied here (from the
+  engine's `crates/xtask/src/tickets/conflicts.rs`, with a line saying
+  so), in
   ADR-0187 §2's fixed point, 3568's own: `1000 − Π(1000 − p)` folded
   from `acc = 1000` in ascending `p` (then id) with `acc = acc × (1000 −
   p) / 1000`, floored after each step; an `Exclusive` resource or a word at or over `hold_lift`
   holds the pair apart unscored.
+- Given verdicts: `plan` takes the verdicts of a project's own
+  `conflicts` command, when the program has them, as input, and uses
+  each in place of `pair` for its pair; it never runs the command
+  itself.
 - `check(graph) -> Vec<Problem>`: cycles, unknown ids, dangling
   resources and `assumes`.
-- Golden tables: `crates/work/tests/golden/plans.ron`, a graph and
-  running set in, the plan and its whys out, checked on wasm32 too by the
-  determinism job (2116's pattern).
+- Golden tables: `crates/shuyi-crew-plan/tests/golden/plans.ron`, a
+  graph and running set in, the plan and its whys out.
 
 **Out (do not do):**
-- Moving `xtask`'s commands onto it: 3702.
+- Moving the engine's `xtask` commands onto it: never (3702 was retired;
+  Shuyi Crew reads the engine through the engine's own commands, named
+  in its `shuyi-crew.ron`).
 - I/O, git, claims storage: 3703.
 - Routing questions: 3712.
 
@@ -126,23 +141,31 @@ score and the whys.
 
 ## Implementation steps
 
-1. The crate, its `Cargo.toml`, its `tools/layers.ron` line.
-2. Types and constructors; `tools/exhaustive.ron` only if one stays
-   exhaustive.
-3. `check`, `pair`, `plan`.
-4. The golden table and its test; the determinism job's row.
-5. Rustdoc on every public item; `docs/README.md` row.
+1. The crate's `Cargo.toml` (`serde`, without `std`).
+2. Types and constructors (the engine's `tools/exhaustive.ron` has no
+   counterpart here: a type that stays exhaustive says why in its
+   rustdoc).
+3. `check`, `pair`, `plan`, and the given verdicts.
+4. The golden table and its test (the engine's wasm32 determinism job
+   isn't Shuyi Crew's: CI's no-std build and the purity checks hold the
+   same bytes from the same inputs).
+5. Rustdoc on every public item (Shuyi Crew has no docs map).
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask check-layers` passes with the new crate as pure.
+- [ ] The crate stays pure: CI's no-std build, clippy's
+      `float_arithmetic` and `disallowed-types`, and its `no_floats`
+      test pass with `serde` its only dependency.
 - [ ] The golden table holds at least 12 cases: an exclusive clash, a
       shared high-lift word, a soft hold, a speculative pick, the cap, a
       cycle, a blocking question, rank order, critical-path order, a done
       blocker that releases its item and an open one that holds it among
       them.
-- [ ] 3568's and 3569's unit cases pass against `pair` and `plan`
-      unchanged.
+- [ ] 3568's unit cases, copied from the engine with a line saying where
+      from, pass against `pair` unchanged (`engine#3569`'s wave pick is
+      the engine's and isn't done: none of its cases is copied).
+- [ ] With given verdicts, `plan` holds a pair apart exactly as the
+      verdict says, whatever `pair` would score.
 - [ ] The same inputs in a shuffled order give the same plan.
 - [ ] Every held item has a `why`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
@@ -157,7 +180,7 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Unit: each function's edge cases.
 - Property: `plan` never runs two items sharing an exclusive resource,
   never exceeds the cap, and is invariant under input order.
-- Snapshot: the golden table, on x64 and wasm32.
+- Snapshot: the golden table.
 - Exhaustive (from 2925, `docs/research/2925-skills-as-glue.md` §5): every labelled graph of
   up to four items, each with at most one exclusive and one ordinary
   resource, every valid running set (within the cap, no two items on

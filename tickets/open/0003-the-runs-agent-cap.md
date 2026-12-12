@@ -27,6 +27,9 @@ apart:
   (cores, memory, the free disk under the worktrees); a read-only agent
   builds nothing.
 
+**Either order with 3705:** if 3705 is done, add both caps and what
+bound each to `status`; if not, nothing to do (3705 shows them).
+
 ## Nick input
 
 None.
@@ -44,11 +47,19 @@ None.
   `shuyi-crew-plan`).
 - `shuyi-crew cap [--agents <n>]` printing both limits and the cap, and
   why the lower one is lower.
+- Each worker's build gets its share of the cores: with more than one
+  building session, the build command `shuyi-crew.ron` names is given
+  the cores divided among the running sessions (cargo's `--jobs` for a
+  Rust project), so ten builds don't each claim every core.
+- One table of roles (planner, worker, validator, retro), each mapped to
+  a member of the item's model pair and an effort, the validator taking
+  the other family when both are available, and otherwise the available
+  member or an override the user chose (from engine 3733 as it was
+  planned, and the engine's research report 2925, rows 39 and 41).
 
 **Out (do not do):**
-- How many agents a ticket's own session uses: the rest of
-  `engine#3733`, which moves here with the studio's tickets
-  (`engine#3758`).
+- How many agents a ticket's own session uses: the `agents:` key of
+  `engine#3733`, which stays the engine's; the planner reads it (3701).
 - Starting sessions.
 
 ## Implementation steps

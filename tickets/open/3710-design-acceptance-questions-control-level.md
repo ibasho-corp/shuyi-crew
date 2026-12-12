@@ -1,6 +1,6 @@
 ---
 id: "3710"
-title: "A game has a design brief, a validation contract tied to engine checks, a question queue and a control level in shuyi.ron"
+title: "A game has a design brief, a validation contract tied to engine checks, a question queue and a control level in shuyi-crew.ron"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -75,25 +75,25 @@ north star*): `engineer`, `designer`, `director` and `one-shot`.
   its class, the items built on it, and how much would change if the user
   disagreed (`small`, `some`, `large`); the one-shot end list and the
   designer's milestone list are read from here.
-- `direction:` in `shuyi.ron`: `control` (the levels Nick chose),
+- `direction:` in `shuyi-crew.ron`: `control` (the levels Nick chose),
   `overrides` per area, `batch`, `default_after`, `floor`, and the
   planner's `hold_at`, `hold_lift` and `speculate_from` (ADR-0187 §2;
   defaults 500, 3000 of the base rate, and 300, in permille).
-- `shuyi new` asks the control level first, with `director` as the
-  recommended answer: most users check in on heavy design work only,
-  never on technical choices (`docs/decisions.md`, 2026-12-02). A run
-  with no answer (`--yes`) takes `director`. **Either order with 3437:**
-  if 3437 is done, ask it by elicitation with the other questions; if
-  not, ask it in `--questions --json`, and 3437 asks it with the rest.
-- `shuyi check` validates all five.
-- **Either order with 3738:** if 3738 is done, add an
-  `Invariant(name, bound)` check that calls its `check_invariant` on a
-  predicate the game's rules crate exports (`pub fn
-  invariant_<name>(state: &State) -> bool`). If not, nothing to do
-  (3738 adds it).
+- `director` is the recommended control level: most users check in on
+  heavy design work only, never on technical choices
+  (`docs/decisions.md`, 2026-12-02). A `shuyi-crew.ron` with no
+  `control` takes `director`. Asking the level in `shuyi new` is the
+  engine's half (step 4).
+- `shuyi-crew check` (3709) validates all five.
 
 **Out (do not do):**
 - Routing and asking: 3712. The done veto: 3714.
+- An `Invariant(name, bound)` check calling `engine#3738`'s
+  `check_invariant` on a game's rules crate: it lives in `shuyi-core`,
+  an engine crate Shuyi Crew may not depend on (`AGENTS.md`, rule 4).
+- The engine's half: `shuyi new` asking the control level and writing
+  the folders, and `shuyi check` validating them, asked of the engine
+  as a request (step 4); this ticket edits no engine file.
 
 **Estimated size:** about 1,450 lines (code 670, tests 560, docs 220).
 
@@ -102,16 +102,22 @@ into a new ticket.
 
 ## Implementation steps
 
-1. The four formats, their schemas and golden rows.
-2. `shuyi new`'s question and `shuyi.ron`'s field.
-3. `shuyi check`; skills; book.
+1. The four formats and their schemas (the engine's format golden
+   table is the engine's, not Shuyi Crew's).
+2. `shuyi-crew.ron`'s `direction:` field.
+3. `shuyi-crew check`; a page for each format in Shuyi Crew's `docs/`
+   (the engine's skill pack and book are not Shuyi Crew's).
+4. File the engine's half as a request (Shuyi Engine's `AGENTS.md`, *Sibling
+   repositories*) once the `design/` formats and the `direction:` field
+   are settled: `shuyi new` writes these folders and `shuyi-crew.ron`
+   when asked, and `shuyi check` lints them.
 
 ## Acceptance criteria
 
 - [ ] A `design/accept/` entry with an unknown check kind fails, naming it.
 - [ ] A question with no recommendation fails.
 - [ ] An assumption naming an item that doesn't exist fails.
-- [ ] `shuyi new --questions --json` lists the control level first.
+- [ ] A `shuyi-crew.ron` with no `control` reads as `director`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -121,7 +127,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: each format's errors; golden rows.
-- Integration: `shuyi new` with each level, then `shuyi check`.
+- Unit: each format's errors.
+- Integration: a temporary repository's `shuyi-crew.ron` with each
+  level, then `shuyi-crew check`.
 
 ## Completion notes

@@ -1,6 +1,6 @@
 ---
 id: "3704"
-title: "shuyi work land is a local merge queue: rebase, renumber what was taken, regenerate indexes, re-bless mechanical goldens, run the item's checks, then merge"
+title: "shuyi-crew land is a local merge queue: rebase, renumber what was taken, regenerate, re-bless mechanical goldens and run the item's checks through the commands the project names, then merge"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -66,10 +66,10 @@ None.
 ## Scope
 
 **In:**
-- `shuyi work land <item>`: one lander at a time (the engine: the shared
-  ref `refs/shuyi-crew/land`, taken by compare-and-swap with 3564's
-  `shuyi_cli::refs`, so landers in two clones exclude each other; a
-  game: `land.lock` in the store, since it lands on its local `main`;
+- `shuyi-crew land <item>`: one lander at a time (the engine: the shared
+  ref `refs/shuyi-crew/land`, taken by compare-and-swap with Shuyi
+  Crew's own ref helper (3703's), so landers in two clones exclude each
+  other; a game: `land.lock` in the store, since it lands on its local `main`;
   ADR-0187 §1), the lock held until the item is on `main` (the
   engine: its PR merged; a game: its local merge), so the next item
   rebases on a `main` that has it. Before the engine's push, a failed
@@ -77,30 +77,30 @@ None.
   the push, nothing releases it but the PR's merge or close, so a late
   merge never bypasses the queue;
   rebase on `origin/main` (the engine) or on local `main` (a game, with
-  or without a remote); renumber an id or ADR number that `main` took
-  without a reservation; **assign** the contract and pack versions: an
-  item whose schemas break a client gets `main`'s `VERSION` plus one and
-  its `versions.json` line, as ADR-0150's gate requires, and an item that
-  doesn't keeps `main`'s (the steps the `work-ticket` skill does by hand:
-  the constant, the `versions.json` entry, an ADR file and its links);
-  leave the text the adr-index bot writes on `main` after a merge (the
-  ADR index, the ADRs' changed-by blocks, the roadmap's marks and list:
-  ADR-0182, ADR-0205) to it, as `check-docs` fails an item that writes
-  it; re-bless `Ordinary` golden sets marked
-  `mechanical: true` (in `tools/resources.ron` for the engine) with
-  their `regenerate` command; re-run the check of each `Semantic` set
-  the item touches (ADR-0187 §3); run the item's checks (the engine:
-  `cargo xtask gates --fast` plus the touched crates' tests; a game:
-  `shuyi check` and its golden replays); then push for the PR (the
+  or without a remote); then the project's own steps, each a command
+  its `shuyi-crew.ron` names (`land: (renumber, regenerate, bless,
+  checks)`), run in order, each one's exit code read and its output
+  kept: `renumber` renumbers an id, a version or an ADR number that
+  `main` took without a reservation, and its links (for the engine:
+  its ADR numbers, and the contract and pack `VERSION` with its
+  `versions.json` line, ADR-0150); `regenerate` rewrites what the
+  project generates; `bless` re-blesses its mechanical goldens and
+  re-runs the check of each semantic set the item touches (ADR-0187
+  §3); `checks` runs the item's checks. Shuyi Crew knows none of these
+  files (`AGENTS.md`, rule 4); then push for the PR (the
   engine, whose profile counts a PR's push as approved, ADR-0187 §6),
   a game merges into its local `main` and releases the lock. Pushing a
   game's `main` to its remote is a separate step, only with a floor
   answer recorded in the journal; a push that fails leaves local `main`
-  as it is, and the queue goes on from it. A replay or scene
-  golden is `Semantic`: one that moves is never re-blessed, and the
-  item fails with the diff.
-- A `mechanical` flag and a `regenerate` command per `Ordinary` golden
-  resource.
+  as it is, and the queue goes on from it. A step that fails (a moved
+  replay, say) fails the item with the step's output.
+- `land: (renumber, regenerate, bless, checks)` in `shuyi-crew.ron`'s
+  schema and its docs page, each optional: a project that names none
+  rebases, runs `commands.checks` and lands.
+- The engine's half: its commands for `renumber`, `regenerate` and
+  `bless` (which leave the text its adr-index bot writes on `main`,
+  ADR-0182, to the bot) are asked of the engine as a request
+  (Shuyi Engine's `AGENTS.md`, *Sibling repositories*) when 0002 plans the engine.
 - Journal events for each step.
 - **Either order with 3739:** if 3739 is done, write the land lock's
   model in its harness and list its invariants in *Tests required*:
@@ -122,23 +122,23 @@ None.
 
 ## Implementation steps
 
-1. The lock and the step list as a pure function in `shuyi-work`
-   (`land_steps(item, main, resources) -> Vec<Step>`), run by the CLI.
-2. Renumbering, from the rules in the `work-ticket` skill.
-3. Regenerate and re-bless.
-4. Checks and the push or merge.
-5. Docs; the `work-ticket` skill's renumber step points here.
+1. The lock and the step list as a pure function in `shuyi-crew-plan`
+   (`land_steps(item, main, land) -> Vec<Step>`), run by `shuyi-crew`.
+2. The `land` commands: the schema, its docs page, and running each.
+3. Checks and the push or merge.
+4. Docs.
 
 ## Acceptance criteria
 
-- [ ] Two items that each break the contract, landed one after the other,
-      get `main`'s version plus one and plus two, each with its
-      `versions.json` line, and `cargo xtask contract` passes after each.
-- [ ] An item that doesn't break the contract lands with `VERSION`
-      unchanged.
-- [ ] A mechanical golden that conflicts is regenerated and committed
-      with a journal event.
-- [ ] A moved golden replay fails the landing with the replay diff.
+- [ ] In a repository whose `shuyi-crew.ron` names a `renumber` that
+      bumps a version file of its own, two items that each bump it,
+      landed one after the other, get `main`'s version plus one and
+      plus two, and its `checks` pass after each.
+- [ ] An item that doesn't bump it lands with the version unchanged.
+- [ ] A golden that conflicts is re-blessed by the `bless` command and
+      committed with a journal event.
+- [ ] A moved golden replay fails the landing with the replay diff
+      (the fixture's `bless` command's output).
 - [ ] Two landers at once, in one clone or in two: the second waits for
       the lock, and starts only after the first item is on `main`.
 - [ ] A landing that fails (a moved replay) releases the lock, and the
@@ -158,7 +158,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 ## Tests required
 
 - Unit: `land_steps` for each case.
-- Integration: a temporary repository with a golden and a version
-  constant; each acceptance case.
+- Integration: a temporary repository with a golden, a version file
+  and a `shuyi-crew.ron` of its own (never the engine's `VERSION`);
+  each acceptance case.
 
 ## Completion notes

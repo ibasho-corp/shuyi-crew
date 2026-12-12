@@ -64,9 +64,9 @@ nothing to do (3730 adds those rows).
 row "message a running session" from its hooks and each harness's push;
 if not, nothing to do (3731 adds the row).
 
-**Either order with 3733:** if 3733 is done, the conduct skill starts
-each worker with the ticket's `agents`, model and effort; if not,
-nothing to do (3733 adds it).
+**Either order with `engine#3733`:** the conduct skill starts each
+worker with the ticket's `agents` (1 while `engine#3733` hasn't added
+that frontmatter key, or for a project without it), model and effort.
 
 ## Nick input
 
@@ -79,9 +79,9 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
 ## Scope
 
 **In:**
-- An engine skill `.claude/skills/conduct/` (with its loader) and a pack
-  skill `skills/shuyi-conduct/`: the loop, the worker's instructions (its
-  pack, its worktree, its report), what to do on each journal event (a
+- A skill Shuyi Crew ships, `.claude/skills/conduct/`: the loop, the
+  worker's instructions (its pack, its worktree, its report), what to
+  do on each journal event (a
   conflict pauses the later run; a `blocked_on` adds a discovered edge),
   and the questions channel at the engine's fixed level (Nick: product
   classes and the floor; the agent: technical).
@@ -89,22 +89,23 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   acceptance results with refs, new questions, proposed items, the
   actual footprint. At most 4,096 bytes.
 - An example Claude Code workflow script under the skill, and hooks for
-  `PreCompact` (`shuyi work journal --handoff`) and `SessionStart` on
-  compaction (`shuyi work journal --compacted`, then `shuyi work status`) in this repository's
-  `.claude/settings.json`; Codex gets the same `SessionStart` hook on
-  `compact` (ADR-0187 §6's matrix), checked against its docs on the day.
-  These hooks only re-inject state and add no rule of their own: claims,
-  the charter refusal, done and landing are checked by git's hooks and
-  `shuyi work` whatever the harness (ADR-0187 §6). A game's copy is
-  3719's (the template has no `.claude/` today).
+  `PreCompact` (`shuyi-crew journal --handoff`) and `SessionStart` on
+  compaction (`shuyi-crew journal --compacted`, then `shuyi-crew status`)
+  in Shuyi Studio's mod (`studio/`, failing open: `AGENTS.md`, rule 6),
+  never in a project's tracked `.claude/settings.json`; Codex gets the
+  same `SessionStart` hook on `compact` (ADR-0187 §6's matrix), checked
+  against its docs on the day. These hooks only re-inject state and add
+  no rule of their own: claims, the charter refusal, done and landing
+  are checked by `shuyi-crew` whatever the harness (ADR-0187 §6).
 - **Fresh workers instead of long ones.** A worker writes its ticket's
   `## Progress` (3573) after each step. A worker that reports a
   compaction, or passes a tool-call or byte budget in `harnesses.ron`, is
   stopped at its next step and a fresh worker continues from the progress
   note and its branch. The user never compacts a worker.
-- `AGENTS.md` hard rule 1 and the `work-ticket` skill say how a conducted
-  run keeps "one ticket = one branch = one PR", in the words of
-  `docs/decisions.md`'s rule "Rule 1 holds per worker".
+- The conduct skill says how a conducted run keeps "one ticket = one
+  branch = one PR", in the words of the engine's `docs/decisions.md`
+  rule "Rule 1 holds per worker". *(Cut on the move: the edit of the
+  engine's `AGENTS.md` hard rule 1 and its `work-ticket` skill.)*
 - ADR-0187 §6's capability matrix as data in the skill
   (`harnesses.ron`); a missing capability degrades to the CLI's check,
   never to no check.
@@ -116,9 +117,11 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
     (`/work-ticket NNNN`): in gstack's evals an unattended agent whose
     prompt only mentioned a skill loaded it in 0 of 60 sessions;
   - the worker report compares the actual footprint with the
-    predicted one (`cargo xtask tickets footprint`, 3567): it gives
-    the count of paths outside it and the first few, and the whole
-    list as a ref to a file (3707's `out/<sha256>`), so a long list
+    predicted one (the project's `footprint` command; the engine's is
+    `cargo xtask tickets footprint`, 3567): it gives the count of paths
+    outside it and the first few, and the whole list as a ref to a file
+    in Shuyi Crew's store (as `engine#3707`'s `out/<sha256>` is in the
+    engine's), so a long list
     never passes the report's 4,096 bytes;
   - the report opens with what failed or was skipped, what is
     unverified, and what changed outside the ticket's Scope.
@@ -135,14 +138,14 @@ the worker replacement into a new ticket.
 
 ## Implementation steps
 
-1. The report schema and its check in `shuyi work`.
-2. The two skills; `sync-agent-skills.ps1 -Check`.
-3. The hooks and the script.
+1. The report schema and its check in `shuyi-crew`.
+2. The conduct skill.
+3. The mod's hooks and the script.
 4. The recorded run.
 
 ## Acceptance criteria
 
-- [ ] A worker report over 4,096 bytes is refused by `shuyi work report`.
+- [ ] A worker report over 4,096 bytes is refused by `shuyi-crew report`.
 - [ ] After a forced `/compact` in the recorded run, the next
       state-changing call is refused once, then succeeds after the
       charter is read.
@@ -162,7 +165,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 ## Tests required
 
 - Unit: the report schema.
-- Integration: the skill examples run by `cargo xtask` skill-example
-  checks.
+- Integration: the skill's example workflow script and `harnesses.ron`
+  read by a test of `shuyi-crew`, in Shuyi Crew's CI (the engine's
+  `cargo xtask` skill-example checks aren't Shuyi Crew's).
 
 ## Completion notes

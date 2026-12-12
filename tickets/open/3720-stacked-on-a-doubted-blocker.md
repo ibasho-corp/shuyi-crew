@@ -59,7 +59,9 @@ the planner never deletes it (ADR-0187 §2).
 kind `BlockerMayBeFalse` (JSON `blocker-may-be-false`), `tickets`
 `[blocked, blocker]`, its `evidence` the line to keep. On `main` the day
 it landed it doubted one edge, 3325 on 3079, and that one was wrong: the
-order is ADR-0136's.
+order is ADR-0136's. Shuyi Crew reads it only through the `doubts`
+command a project's `shuyi-crew.ron` names (the engine's profile names
+`cargo xtask tickets doubt --json`), never the engine's code.
 
 ## Nick input
 
@@ -68,9 +70,10 @@ None.
 ## Scope
 
 **In:**
-- `shuyi work stack <item> --on <blocker>`: a branch from the blocker's
+- `shuyi-crew stack <item> --on <blocker>`: a branch from the blocker's
   live branch, a `stacked` journal event, the edge kept hard and marked
-  `doubted` with 3570's evidence. Both marks are live state, in the
+  `doubted` with the evidence of the project's `doubts` command (3570's,
+  for the engine). Both marks are live state, in the
   journal, never in the item's file (ADR-0187 §1); `stack` changes
   state, so it takes `--ack <digest>` (ADR-0187 §4).
 - The watcher (3703) rebases a stacked item when its base moves; a
@@ -89,7 +92,7 @@ None.
 
 1. `stack` and its event.
 2. Rebase on base move, in the watcher.
-3. The land refusal; the routing row; skills.
+3. The land refusal; the routing row; Shuyi Crew's conduct skill (3708).
 
 ## Acceptance criteria
 

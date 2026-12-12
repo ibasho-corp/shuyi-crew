@@ -56,7 +56,7 @@ anyone else. This generalises it.
 game's item that has an open `AskBlocking` question or a floor class;
 if not, nothing to do (3732 reads them).
 
-**Either order with 3751:** if 3751 is done, extend its `shuyi work
+**Either order with 3751:** if 3751 is done, extend its `shuyi-crew
 answer` to a game's question files; if not, nothing to do (3751 adds
 `answer --item` for a waiting item, and this ticket extends it).
 
@@ -68,7 +68,7 @@ None. Nick chose the four levels and the floor on 2026-11-28
 ## Scope
 
 **In:**
-- In `shuyi-work`, pure: `route(level, overrides, class, divergence) ->
+- In `shuyi-crew-plan`, pure: `route(level, overrides, class, divergence) ->
   AskBlocking | AskBatched | AssumeAndTell | DecideSilently`, a golden
   table over every combination that matches ADR-0187 §5's table cell
   for cell. The
@@ -77,13 +77,14 @@ None. Nick chose the four levels and the floor on 2026-11-28
   else blocks. One change to that table (`docs/decisions.md`,
   2026-12-02: the user checks in on heavy design work only): at
   `director`, a `feel` or `look-and-sound` decision with `divergence:
-  large` is `AskBatched` instead of `AssumeAndTell`, and an ADR amending
-  ADR-0187 §5 says so. Classes: `floor`, `vision`, `feel`, `look-and-sound`,
-  `player-visible-technical`, `internal-technical`.
+  large` is `AskBatched` instead of `AssumeAndTell`, and a design page in
+  Shuyi Crew's `docs/` records the table (how it departs from engine
+  ADR-0187 §5: this change). Classes: `floor`, `vision`, `feel`,
+  `look-and-sound`, `player-visible-technical`, `internal-technical`.
 - An item's class computed from its resources (`rules` → feel; the
   palette or an image → look-and-sound; a save format or a target →
   player-visible technical; an internal crate → internal technical).
-- `shuyi work ask|answer|assume`: a question file, a provisional decision
+- `shuyi-crew ask|answer|assume`: a question file, a provisional decision
   with `provisional: true`; each item built on it carries `assumes:`,
   written on its own branch (ADR-0187 §1); an answer that differs files
   rework items for exactly those, and the planner schedules them.
@@ -95,11 +96,13 @@ None. Nick chose the four levels and the floor on 2026-11-28
   it reopens, with `caused_by` naming the decision (3703's schema).
 - Batches of at most three, in `ask-nick`'s shape, worded per level
   (player words at designer; nothing but the floor at one-shot).
-- `shuyi work level <level> [--area <area>]`: the user changes the level
-  or an override at any time by saying so in chat; it writes `shuyi.ron`'s
-  `direction:` and applies from the next question. Questions already
-  queued are re-routed, never dropped.
-- The engine's `ask-nick` skill reads its profile from the same table.
+- `shuyi-crew level <level> [--area <area>]`: the user changes the level
+  or an override at any time by saying so in chat; it writes
+  `shuyi-crew.ron`'s `direction:` (3710) and applies from the next
+  question. Questions already queued are re-routed, never dropped.
+- The engine's `ask-nick` skill reading its profile from the same table
+  is the engine's half: filed as a request in the engine (Shuyi Engine's `AGENTS.md`,
+  *Sibling repositories*) when this ticket needs it, never edited here.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 15): at `designer`, a `feel`
   question about a played build asks for moments, not opinions: what
   happened and when, the best and the worst moment, where the player
@@ -118,12 +121,15 @@ ticket.
 1. `route` and its golden table.
 2. Class from resources.
 3. The commands and the reopen.
-4. Skills (`shuyi-conduct`, `ask-nick`), book.
+4. The design page in Shuyi Crew's `docs/` (the engine's
+   `shuyi-conduct` and `ask-nick` skills and its book are the engine's,
+   not edited here).
 
 ## Acceptance criteria
 
 - [ ] The golden table covers every level × class × divergence, equals
-      ADR-0187 §5's table as this ticket's ADR amends it, and the floor
+      engine ADR-0187 §5's table with this ticket's one change (its
+      design page), and the floor
       is `AskBlocking` in every column and under every override.
 - [ ] At director, a feel decision with `divergence: large` is asked,
       batched; one with small divergence is assumed and told.

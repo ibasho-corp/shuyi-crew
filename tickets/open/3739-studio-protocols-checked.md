@@ -28,7 +28,7 @@ report (`docs/research/2925-skills-as-glue.md` §5) finds the studio's
 costliest, least-tested promises in its concurrent protocols. Their
 tickets plan only example tests, two clones or two threads:
 
-- claims by compare-and-swap refs (3572, 3703);
+- claims by compare-and-swap refs (3703's, under `refs/shuyi-crew/`);
 - the journal's append under a file lock (3703);
 - the land lock (3704);
 - read ids and the charter refusal (3705);
@@ -39,9 +39,12 @@ the model in step with the code. Here, the model's steps call the real
 pure decision function, so a counterexample is a real event order. The
 only thing left to keep in step is each assumption about the outside
 world, such as "a push git reports as up to date was lost". That gets
-one case against real git. 3738's search is the explorer: a protocol is
-written as a `TurnRules` game whose commands are each worker's next
-step, plus crash, restart and network loss.
+one case against real git. The harness is its own explorer: it
+searches every order of each worker's next step, plus crash, restart
+and network loss, itself, in its own crate. (The engine's search,
+`engine#3738`'s `check_invariant` over a `TurnRules` game, is in
+`shuyi-core`, an engine crate Shuyi Crew may not depend on: its
+`AGENTS.md`, rule 4.)
 
 ## Nick input
 
@@ -50,31 +53,37 @@ None.
 ## Scope
 
 **In:**
-- **The harness**, a dev-only crate or module (the worker's choice,
-  recorded in the ADR; a new crate adds its line to `tools/layers.ron`):
-  - it turns a protocol (workers, their phases, the shared state, the
-    steps) into a `TurnRules` game;
-  - it checks invariants with 3738's `check_invariant`;
+- **The harness**, a dev-only crate or module of Shuyi Crew (the
+  worker's choice, recorded in the design page), depending on no engine
+  crate and no outside crate for the search:
+  - it takes a protocol (workers, their phases, the shared state, the
+    steps) as a state machine whose moves are each worker's next step,
+    crash, restart and network loss;
+  - it searches the interleavings itself, every order of those moves up
+    to a bound, and checks the invariants in each reached state;
   - a recovery pass checks that a quiet state (every claim released or
     handed over, the lock free) can be reached from every reached state;
   - it prints a counterexample as numbered steps in the protocol's own
     words.
 - **`tools/models.ron`**: each model's covered paths and the names of
-  its real-git cases. A check (in `cargo xtask tickets lint` or its
-  own) fails a PR that removes a listed case without replacing it.
-- **An ADR** (`write-adr`): verify the real pure code, never a model in
+  its real-git cases. A check in Shuyi Crew's CI (in its ticket lint,
+  0001, or a test of its own) fails a PR that removes a listed case
+  without replacing it.
+- **A design page in Shuyi Crew's `docs/`** (it has no ADRs; no engine
+  ADR is edited): verify the real pure code, never a model in
   another language. Keep an impure protocol's decisions in a pure
   function. Test each outside-world assumption once against real git.
   A bound is always reported, and a limit is never a pass. It includes
   the report's tools table (licenses, Windows GNU), and says why TLA+,
   Kani, Verus, Creusot and Prusti are not used.
 - **The protocols, each where it is built:**
-  - **Either order with 3572:** if 3572 is done, write the claim model
-    here (two or three workers, one or two items; claim, push won, lost,
-    up to date or network down, release, crash, restart). Its
-    invariants: at most one worker holds a claim; up-to-date counts as
-    lost; a release never deletes another's ref. If not, nothing to do
-    (3572 writes it with this harness).
+  - **Claims:** the claim model (two or three workers, one or two
+    items; claim, push won, lost, up to date or network down, release,
+    crash, restart) is written for 3703's claims, with its models below.
+    Its invariants: at most one worker holds a claim; up-to-date counts
+    as lost; a release never deletes another's ref. The engine's own
+    claims (`engine#3572`) are the engine's code, which this harness
+    can't call, and are checked there.
   - **Either order with 3703:** if 3703 is done, write the resource-claim
     and journal models here (two writers, crash at any step: ids unique
     and rising, no half line read, every acknowledged event in the
@@ -106,16 +115,17 @@ None.
   3701 and 3712 list them in their own tests.
 
 **Estimated size:** about 700 lines (harness 250, check 150, tests 200,
-ADR and docs 100).
+the design page and docs 100).
 
 ## Implementation steps
 
-1. The harness over 3738's search; the step printer; the recovery pass.
+1. The harness and its own search over the interleavings; the step
+   printer; the recovery pass.
 2. Its own test: the seeded double-claim bug found in at most six steps,
    and the correct rule holding at three workers and two resources
    within the test's time budget.
 3. `tools/models.ron` and its check.
-4. The ADR.
+4. The design page.
 5. The models of whichever protocols are done, as the clauses say.
 
 ## Acceptance criteria
@@ -127,8 +137,8 @@ ADR and docs 100).
 - [ ] The recovery pass flags a fixture lock with no stale-lock rule.
 - [ ] Removing a real-git case that `tools/models.ron` lists fails the
       check.
-- [ ] The ADR is merged, and ADR-0187 names it where §3 and §4 rely on
-      it.
+- [ ] The design page is merged, and says where engine ADR-0187's §3
+      and §4 rely on it (no engine ADR is edited).
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

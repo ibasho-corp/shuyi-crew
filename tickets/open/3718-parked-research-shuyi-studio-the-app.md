@@ -102,12 +102,13 @@ official toolchain from its own sources.
   that drives the official `claude` program (and `codex`) under the
   user's own login, if the terms allow it; a native app that calls the
   vendors' APIs itself; the editor of 3526's path; a hosted build.
-- An ADR draft for the chosen option, and the tickets it needs.
+- A design page draft in Shuyi Crew's `docs/` for the chosen option
+  (Shuyi Crew has no ADRs), and the tickets it needs.
 
 **Out (do not do):**
 - Building any of it.
 
-**Estimated size:** about 500 lines (an ADR draft and tickets).
+**Estimated size:** about 500 lines (a design page draft and tickets).
 
 ## Implementation steps
 
@@ -116,14 +117,15 @@ official toolchain from its own sources.
    pages and the date.
 2. Read 3717's results; list the stalls with numbers.
 3. Cost each option, its billing included; ask Nick.
-4. Write the ADR and tickets for the answer.
+4. Write the design page and tickets for the answer.
 
 ## Acceptance criteria
 
 - [ ] Each option has a cost in tickets and an upkeep estimate, and
       says who pays for its tokens and whether the vendors' terms allow
       it, citing the pages read and the date.
-- [ ] Nick's answer is in `docs/decisions.md`.
+- [ ] Nick's answer is in the design page, in his words and dated (the
+      engine's `docs/decisions.md` is not edited from here).
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

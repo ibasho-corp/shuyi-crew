@@ -89,6 +89,13 @@ line is its `landed` event (written for a PR merged on GitHub too, not
 only by 3704's `land`); if not, nothing to do (3752 makes this ticket
 read `landed`).
 
+**On the move from the engine (3758):** the step that prepares a
+`decision` or `setup` ticket's question before it is asked is the
+engine's own skill text, carved into `engine#3769` (its `work-ticket`
+skill, which stays the protocol without Shuyi Crew). This ticket hands
+a human item's preparation to its worker, who follows its project's
+step; it edits no engine skill, and adds nothing to the engine's MCP.
+
 ## Nick input
 
 None. Nick set the behaviour on 2026-12-03; how it is built is
@@ -141,7 +148,9 @@ technical.
   provisional decisions are a game's `AskBatched` questions, not this).
   Nick's graph is a golden case: wave by wave, 1, 2 and 3 start; 2
   waits; 4, then 7, then 8 run; 5 and 6 stay held until the answer.
-- **The preparation**, in the `work-ticket` skill: a `decision`
+- **The preparation**, by the item's worker, following its project's
+  own step (in the engine, the `work-ticket` skill's step of
+  `engine#3769`); the `conduct` skill hands the item to it: a `decision`
   ticket's worker does what `ask-nick` does before it asks (reads,
   finds the options, their costs, a recommendation, "or describe your
   own", at most three questions); a `setup` ticket's worker writes the
@@ -159,8 +168,8 @@ technical.
   `posted` false with its reason when the mode is hands-off or three
   are already posted (above), `prepared` false with `--as-written`
   (the conductor's post) and true from the item's own session, whose
-  post is the next revision of the question as written. `shuyi work questions [--json]`, and the
-  MCP resource `shuyi://questions`, list every waiting item: its
+  post is the next revision of the question as written. `shuyi work questions [--json]` lists every waiting
+  item: its
   question's latest revision, each revision's why, the items its answer
   frees with the critical path's share first ("frees 5, 6; 2 of the
   course's 3 remaining steps"), and whether it is posted or held by
@@ -208,13 +217,14 @@ technical.
   the revisions' whys and its inbox first, and asks again only when
   the option chosen no longer exists or changed in substance, saying
   which revision changed it.
-- **An ADR amending ADR-0187** §2 (the two phases, their order, the
-  `waits for the user` reason, the course's addressing) and §5 (posting
-  instead of asking in the conductor's turn; the wake), and 3732's ADR
+- **A design page in Shuyi Crew's `docs/`** recording how this departs
+  from engine ADR-0187 §2 (the two phases, their order, the `waits for
+  the user` reason, the course's addressing) and §5 (posting instead of
+  asking in the conductor's turn; the wake), and amending 3732's page
   where it says a human item is held before its work starts.
-- The `conduct` and `shuyi-conduct` skills: the first wave, posting,
-  the wake, reading an answer; the `work-ticket` skill's preparation
-  step; `sync-agent-skills.ps1 -Check`.
+- The `conduct` skill (3708's, Shuyi Crew's own): the first wave,
+  posting, the wake, reading an answer, and handing a human item's
+  preparation to its worker.
 - A recorded run on the engine, in the completion notes: a course of at
   least six tickets, one a `decision` answered after at least four of
   the others landed; the items landed while it waited, its revisions
@@ -227,7 +237,9 @@ technical.
 - Messages between runs that share resources, and their guard: 3730.
 - Delivering a run's messages through hooks: 3731.
 - A game's routing by level and provisional decisions: 3712.
-- The question pass and an item's question tree: 3735, 3736.
+- The question pass and an item's question tree: `engine#3735`, 3736.
+- The engine's `work-ticket` step that prepares the question:
+  `engine#3769`.
 - The mod's inbox itself, its look and its buttons: 3721 designs it and
   writes its build ticket.
 
@@ -248,9 +260,10 @@ ticket.
    version), and `answer` as the clauses above say.
 3. 3730's addressing: the course's landings, and `choice`/`agree` on a
    waiting item's footprint; the wake rule, pure, with unit tests.
-4. `questions` and its MCP resource; `status`'s waiting block, with
-   what each answer frees.
-5. The skills, `harnesses.ron`'s notification row, the ADR, the docs.
+4. `questions` and its `--json`; `status`'s waiting block, with what
+   each answer frees.
+5. The `conduct` skill, `harnesses.ron`'s notification row, the design
+   page.
 6. The recorded run.
 
 ## Acceptance criteria

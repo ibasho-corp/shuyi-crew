@@ -52,20 +52,30 @@ weights (3599, 3941).
 sessions* and §3 *Keep the other sessions told* carry the protocol
 through the harness's own messaging (`ListAgents` and `SendMessage` in
 Claude Code; `codex queue` to a known session in Codex, whose 0.173 has
-no session list without a terminal). Replace that part with `shuyi work
-say`, `reply` and `inbox`, keeping the message shapes (`[shuyi-intent]`,
-`[shuyi-reply]`, the `Coordinated:` line) and the harness's own
-messaging only as the push 3731 describes.
+no session list without a terminal). That skill is the engine's and
+stays the protocol, unchanged by this ticket: its message kinds (me too,
+tell me, concern) and the `Coordinated:` line stay the engine's, the
+`Waits on: #N` line and the wake are `engine#3760`'s, and the `waits`
+reply kind is `engine#3769`'s. `shuyi work say`, `reply` and `inbox`
+keep its message shapes (`[shuyi-intent]`, `[shuyi-reply]`, the
+`Coordinated:` line), so a session the engine's skill guides and one
+Shuyi Crew guides read each other, with the harness's own messaging
+only as the push 3731 describes. The engine's skill may point at them
+in a step opening "If Shuyi Crew is installed," (ADR-0210): that is
+filed as a request in the engine (its `AGENTS.md`, *Sibling
+repositories*) when this ticket needs it.
 
 **Either order with 3705:** if 3705 is done, `status` gains the
 reader's unread count and its open threads, each a ref; if not, nothing
 to do (3705 shows them).
 
-**Either order with 3755:** if 3755 is done, add a `fix { key, owner,
-state }` event for each claim, `wontfix` and release of
-`cargo xtask fix`. It names no resource, so it is addressed to every
-live run that 3754's filter keeps;
-if not, nothing to do (3755 adds the event to this journal).
+**Either order with `engine#3755`:** if `engine#3755` is done, add a
+`fix { key, owner, state }` event for each claim, `wontfix` and release
+of `cargo xtask fix`, read through a command the engine's
+`shuyi-crew.ron` names (asked of the engine as a request if it has
+none). It names no resource, so it is addressed to every live run that
+3754's filter keeps; if not, nothing to do: the engine never writes
+this journal, so the event waits for a Crew ticket after it.
 
 **From 3754 (done):** the addressing below, for every event `fix`
 included, leaves out the runs `peers::eligible` leaves out (another
@@ -93,7 +103,7 @@ None.
 ## Scope
 
 **In:**
-- **Journal events** (3703's schema in `crates/cli/schemas/`, a new
+- **Journal events** (3703's schema, in `crates/shuyi-crew`, a new
   minor version):
   - `intent { run, resources, paths, why }`: a run is starting on these;
   - `reply { to: E<n>, run, kind, resources, why }`, `kind` one of
@@ -104,19 +114,21 @@ None.
     a resource, sent to those who asked `tell_me`;
   - `agree { thread: E<n>, owner: run, shape }`: who builds the shared
     piece, and its shape (a signature, a file, a name).
-  A run is a live claim (3572's ref for a ticket, 3703's `claims.ron`
-  for a game's item): its item id and branch. `why`, `what` and `shape`
-  are at most 280 bytes each.
+  A run is a live claim (3703's: for an engine ticket, the engine's
+  claim of `engine#3572` where an engine command reads it, as 3703 says;
+  `claims.ron` for a game's item): its item id and branch. `why`,
+  `what` and `shape` are at most 280 bytes each.
 - **Addressing is computed, never chosen.** An event reaches every other
-  live run whose claims, predicted footprint (3567 for a ticket, 3711's
+  live run whose claims, predicted footprint (3567's for a ticket, read
+  through the footprint command `shuyi-crew.ron` names; `engine#3711`'s
   for a game's item, as 3703 maps paths) or open intents share one of
   its resources; `--to <run>` adds one by hand. The answer names each
   addressee and why (`shares registry:contract-version`).
-  **Either order with 3711:** if 3711 is done, a game's run is
-  addressed by its item's footprint too; if not, a game's run is
-  addressed by its claims and intents only, and 3711 adds its
-  footprints to the addressing.
-- **Commands** in `crates/cli` (`shuyi work …`):
+  **Either order with `engine#3711`:** if `engine#3711` is done, a
+  game's run is addressed by its item's footprint too; if not, a game's
+  run is addressed by its claims and intents only, and a Crew ticket
+  adds its footprints to the addressing once it is.
+- **Commands** in `crates/shuyi-crew` (`shuyi work …`):
   - `say <paths|resources> --why <text> [--as <run>]`;
   - `reply E<n> --kind overlap|tell-me|concern|ack [--on <resources>]
     --why <text>`;
@@ -138,7 +150,9 @@ None.
   ADR-0187 §4) may read a worker's inbox for it, with `--peek`. As with
   the charter's read ids, this guards against mistakes, not against a
   session of the same user set on doing harm.
-- **The automatic intent.** 3703's pre-commit `claim --staged` writes an
+- **The automatic intent.** 3703's `claim --staged`, run by a project's
+  own pre-commit hook where it calls it (the engine's tracked hooks
+  never do, ADR-0210, so there 3731's harness hooks say it), writes an
   `intent` whenever the run first claims a resource, whether or not
   another run names it yet, so a later run on that resource finds it
   and both are addressed. Its `why` is the item's id and title (a
@@ -149,8 +163,10 @@ None.
 - **The piggyback.** Every `shuyi work` answer carries `inbox: { unread:
   <n>, oldest: E<n> }` for the run named by `--as` or the branch, so a
   bare MCP client with no hook sees there is mail.
-- **The guard, whatever the harness:** the pre-commit hook refuses a
-  commit that writes a resource on which a `concern` addressed to this
+- **The guard, whatever the harness, where a project's pre-commit hook
+  runs `claim --staged`** (never in the engine, whose tracked hooks run
+  no Shuyi Crew, ADR-0210: there 3731's hooks are the guard): it refuses
+  a commit that writes a resource on which a `concern` addressed to this
   run has no `ack` or `agree` from it, naming the thread, the sender and
   `shuyi work reply E<n> --kind ack --why …`. Only a concern holds a
   commit; `overlap` and `tell_me` never do.
@@ -175,30 +191,28 @@ None.
   holds the next commit, not the one already admitted.
 - **The learning:** an `overlap` between two runs the planner let run
   together is a journal fact the conflict weights read as a missed pair.
-  **From 3599 (done):** `cargo xtask conflict-report`'s learner
-  (`conflict_report::learn`) learns each file's and each word's rate
-  from the replayed pairs. **From 3941 (done):** it learns each
-  resource's rate too (`conflict_report::resource_rates`, the weights'
-  `resources`), and this ticket adds the count to them: each `overlap`
-  as a conflict of the resources it names, once per pair and resource
-  however many replies and merge conflicts say it, a pair the replay
-  found conflicted too counted once.
-  Since the journal stays in its clone, `shuyi work
-  inbox --pr-lines` prints one line per overlap thread of the run,
-  `Overlap: <other item> on <resources>`, and the skill parts put them
-  in the PR body beside `Coordinated:`. The weekly job
-  (`.github/workflows/conflict-report.yml`) reads them from the merged
-  PRs' bodies (`gh pr list --json body`); a local run also reads the
-  clone's journal, and a pair found in both counts once.
-- **An ADR amending ADR-0187** (`write-adr`): §1's live-state list gains
-  the messages; §6's matrix gains the row "message a running session"
-  (Claude Code: `SendMessage` between local sessions, agent teams'
-  mailbox; Codex: `codex queue`; Cursor: to verify; bare client: the
-  piggyback and the commit refusal).
-- The `shuyi-worktrees` pack skill (3703) gains the session's part: say
-  at the start, read the inbox at each step, answer an overlap or a
-  concern before the next commit, record each `agree` in the PR body's
-  `Coordinated:` line.
+  Those weights are the engine's (`cargo xtask conflict-report`'s
+  learner, `engine#3599` and `engine#3941`, and its weekly job), so this
+  ticket only puts the evidence where the engine can read it: since the
+  journal stays in its clone, `shuyi work inbox --pr-lines` prints one
+  line per overlap thread of the run, `Overlap: <other item> on
+  <resources>`, and the skill parts put them in the PR body beside
+  `Coordinated:`. The engine's learner counting them (each `overlap` as
+  a conflict of the resources it names, once per pair and resource) is
+  filed as a request in the engine (its `AGENTS.md`, *Sibling
+  repositories*) once the line's shape is settled.
+- **A design page in Shuyi Crew's `docs/`** recording the messages as
+  live state and the row "message a running session" (Claude Code:
+  `SendMessage` between local sessions, agent teams' mailbox; Codex:
+  `codex queue`; Cursor: to verify; bare client: the piggyback and the
+  commit refusal), and how they extend engine ADR-0187 §1 and §6. No
+  engine ADR is edited.
+- A skill Shuyi Crew ships (in its own `.claude/skills/`) gains the
+  session's part: say at the start, read the inbox at each step, answer
+  an overlap or a concern before the next commit, record each `agree`
+  in the PR body's `Coordinated:` line. The engine's pack skills
+  (`shuyi-worktrees`) and its `work-ticket` skill are the engine's, and
+  this ticket changes neither.
 - **Either order with 3739:** if 3739 is done, write the ownership
   model in its harness and list its invariants in *Tests required*:
   one owner per overlapping pair at a time; in every delivery order, a
@@ -221,7 +235,7 @@ None.
   changes an item's scope (`docs/decisions.md`, 2026-12-02).
 
 **Estimated size:** about 1,300 lines (code 600, tests 450, docs, the
-ADR and skills 250).
+design page and skills 250).
 
 **Split:** past 1,000 lines, split off `agree`'s edge and the learning
 into a new ticket.
@@ -229,15 +243,18 @@ into a new ticket.
 ## Implementation steps
 
 1. The four events in the journal schema; their version bump.
-2. Addressing over claims, footprints and intents, pure, in
-   `crates/cli/src/work/` with unit tests; the order is by resource id
+2. Addressing over claims, footprints and intents, pure, in a module
+   of `crates/shuyi-crew` that does no I/O, with unit tests; the order is by resource id
    then run, never by a map's iteration.
 3. `say`, `reply`, `choice`, `agree` and `inbox`; the read marks per run
    under `<git common dir>/shuyi-crew/`.
 4. The piggyback field on every `shuyi work` answer.
-5. The pre-commit hook: the automatic intent and the concern refusal.
-6. `agree`'s `Discovered` edge into `shuyi_work::plan`'s inputs.
-7. The ADR, the skill parts, `sync-agent-skills.ps1 -Check`, the docs.
+5. `claim --staged`'s automatic intent and concern refusal, for a
+   project's own pre-commit hook to call.
+6. `agree`'s `Discovered` edge into `shuyi_crew_plan::plan`'s inputs.
+7. The design page, the skill parts, the docs (the engine's
+   `sync-agent-skills.ps1 -Check` is the engine's: Shuyi Crew has no
+   loaders to sync).
 
 ## Acceptance criteria
 
@@ -276,7 +293,7 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 - Unit: addressing (claims, footprints, intents, `--to`), its order,
   the 280-byte limits.
-- Integration: two worktrees of a temporary repository; each case
-  above; two writers saying at once (two threads).
+- Integration: two worktrees of a temporary repository whose
+  pre-commit hook calls `claim --staged`; each case above; two writers saying at once (two threads).
 
 ## Completion notes

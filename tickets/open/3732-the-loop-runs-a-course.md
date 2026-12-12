@@ -45,7 +45,7 @@ that exists nowhere else); §5 says who is asked what.
 **Either order with 3712:** if 3712 is done, a game's item reads
 `human` from its open `AskBlocking` questions and the floor; if not, a
 game's items read none, and 3712 sets it. Either way the floor holds:
-`shuyi` refuses what leaves the machine without a floor answer
+`shuyi work` refuses what leaves the machine without a floor answer
 (ADR-0187 §6), with no class needed.
 
 Today 85 open engine tickets need Nick (35 `decision`, 28 `setup`, 22
@@ -78,12 +78,16 @@ in the decision; he may rename it, which changes only the words.
 - **The loop doesn't end while anything is ready.** The conduct skill's
   loop goes on after each wave until `plan` has nothing to run and
   nothing runs. Where the harness has one, a `Stop` hook on the
-  conductor's own chat continues it with the next action while `status`
-  shows ready items (Claude Code `Stop`, Codex `Stop`, ADR-0187 §6); a
-  harness with none loops in its workflow script or skill only.
-- **Items that need a human:** in `shuyi-work`, an `Item` gains `human:
-  Option<Human>` (`Decision`, `Setup`, `SignOff`), read from an engine
-  ticket's `nick_input` and from a game's open `AskBlocking` question or
+  conductor's own chat (in Shuyi Studio's mod, never a project's
+  tracked settings, ADR-0210) continues it with the next action while
+  `status` shows ready items (Claude Code `Stop`, Codex `Stop`,
+  ADR-0187 §6); a harness with none loops in its workflow script or
+  skill only.
+- **Items that need a human:** in `shuyi-crew-plan`, an `Item` gains
+  `human: Option<Human>` (`Decision`, `Setup`, `SignOff`), read from an
+  engine ticket's `nick_input` through the items command the engine's
+  `shuyi-crew.ron` names (Shuyi Crew parses no engine file, its
+  `AGENTS.md` rule 4) and from a game's open `AskBlocking` question or
   floor class (3712). A `Decision` or `Setup` is held before its work
   starts; a `SignOff` is worked like any item and held after, before
   it lands, since the user signs off on its result. `shuyi work land`
@@ -123,17 +127,20 @@ in the decision; he may rename it, which changes only the words.
   never asks less than the level says, and an `engineer` level is asked
   every edge the planner adds or doubts. The engine keeps its fixed
   profile.
-- **An ADR amending ADR-0187** §2 (`human`, the codes `human`,
-  `hands-off`, `parked`, the course as an input of `plan`) and §5
-  (hands-off beside the levels).
-- The `conduct` skill and the `shuyi-conduct` pack skill: setting a
-  course, the modes, the stop hook; `sync-agent-skills.ps1 -Check`.
+- **A design page in Shuyi Crew's `docs/`** recording `human`, the
+  codes `human`, `hands-off` and `parked`, the course as an input of
+  `plan`, and hands-off beside the levels, and how they depart from
+  engine ADR-0187 §2 and §5. No engine ADR is edited.
+- The `conduct` skill (Shuyi Crew's own): setting a course, the modes,
+  the stop hook. The engine's pack skills are the engine's, and this
+  ticket changes none.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 14): a `Setup` item is handed
   to the user as a checklist run in order, each step with what it
   produces and how to confirm it. The conductor never runs it.
 
 **Out (do not do):**
-- How many agents a worker uses, and the cap from the machine: 3733.
+- How many agents a worker uses (the `agents:` key, `engine#3733`), and
+  the cap from the machine: 0003.
 - Writing new tickets for a goal that lacks them: the course lists what
   it found; 3737's plan step writes them.
 - A pane for the loop: 3721.
@@ -152,12 +159,15 @@ into a new ticket.
 
 ## Implementation steps
 
-1. `Human` and the course in `shuyi-work`'s types; `plan` takes them;
-   golden cases.
+1. `Human` and the course in `shuyi-crew-plan`'s types; `plan` takes
+   them; golden cases.
 2. `shuyi work course` and `mode`; their journal events.
-3. The engine's loader reads `nick_input`; a game's reads its questions.
+3. `nick_input` read from the output of the engine's items command (if
+   it lacks the field, that is filed as a request in the engine, its
+   `AGENTS.md`, *Sibling repositories*); a game's loader reads its
+   questions.
 4. The loop and the stop hook in the skills; the end report.
-5. The ADR; docs.
+5. The design page; docs.
 6. A recorded run: a course on one engine milestone, attended then
    hands-off, in the completion notes.
 

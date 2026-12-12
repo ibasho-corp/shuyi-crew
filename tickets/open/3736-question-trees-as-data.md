@@ -1,6 +1,6 @@
 ---
 id: "3736"
-title: "Question trees as data in shuyi-work: the askable questions are computed, an item whose tree is open is held, and the conductor runs the question pass when a ticket enters a wave, a course is set or a brief arrives"
+title: "Question trees as data in shuyi-crew-plan: the askable questions are computed, an item whose tree is open is held, and the conductor runs the question pass when a ticket enters a wave, a course is set or a brief arrives"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -22,8 +22,8 @@ completed:
 
 ## Context
 
-3735 puts the question pass (`docs/research/2925-skills-as-glue.md` §4)
-in the skills: a ticket's `## Open questions` section, settled in a
+`engine#3735` puts the question pass
+(`docs/research/2925-skills-as-glue.md` §4) in the skills: a ticket's `## Open questions` section, settled in a
 fixed order, with product questions only for Nick. There, a model still
 judges which questions are ready and whether the tree is closed. The
 source the pass comes from admits both go wrong. The studio holds its
@@ -44,7 +44,7 @@ None.
 ## Scope
 
 **In:**
-- **In `shuyi-work`, pure:**
+- **In `shuyi-crew-plan`, pure:**
   - a `Question` node: `id`, `needs`, `kind` (`Fact`, `Technical`,
     `Product`, `Look`), a game's class (3712), the recommendation (3715's
     stored prediction where there is one), and once settled
@@ -63,12 +63,16 @@ None.
   file changes it too. The pass is not run again until the digest
   changes.
 - **Loading the tree:**
-  - an engine ticket's `## Open questions` section (3735's format);
+  - an engine ticket's `## Open questions` section (`engine#3735`'s
+    format), read through a command the engine's `shuyi-crew.ron` names
+    (filed as a request in the engine when it has none; Shuyi Crew
+    parses no engine file, its `AGENTS.md` rule 4);
   - a game's `design/questions/Q-NNNN.ron` (3710), which gains `needs:`,
     `kind:` and `carried_by:` (the acceptance line or test the answer
     reaches).
-- **The conductor runs the pass, unasked** (the `conduct` skill, 3708,
-  and the `shuyi-conduct` pack skill):
+- **The conductor runs the pass, unasked** (the `conduct` skill, 3708;
+  the engine's pack skills are the engine's, and this ticket changes
+  none):
   - before `plan` picks a wave, on each candidate whose edges are met
     and which has no `checked` event at its digest, for every kind of
     question, so an item is never held `unready` by a pass that never
@@ -87,7 +91,7 @@ None.
 
 **Out (do not do):**
 - The ticket section and its lint, the cold read and the skills' words:
-  3735.
+  `engine#3735`.
 - A goal with no tickets becoming tickets: 3737.
 - The eval's planted product question: 3716 plants it; this ticket's
   recorded run is graded on it there.
@@ -104,7 +108,7 @@ and the validator's `carried_by` report into a new ticket.
 2. The `unready` hold in `plan`; golden cases.
 3. Load the engine section and a game's question files.
 4. The three journal events and the digest.
-5. The conduct skills' four moments; hands-off holds; the end report's
+5. The `conduct` skill's four moments; hands-off holds; the end report's
    list.
 6. 3714's `carried_by` report.
 7. A recorded run on one engine course, in the completion notes:

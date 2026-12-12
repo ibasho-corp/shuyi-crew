@@ -76,8 +76,9 @@ None.
 ## Implementation steps
 
 1. The format and its lint.
-2. The score and the class switch in `shuyi-work`, pure.
-3. The wording in `shuyi-conduct`.
+2. The score and the class switch in `shuyi-crew-plan`, pure.
+3. The wording in Shuyi Crew's own conductor skill (in its
+   `.claude/skills/`; the engine's `shuyi-conduct` is not edited).
 
 ## Acceptance criteria
 

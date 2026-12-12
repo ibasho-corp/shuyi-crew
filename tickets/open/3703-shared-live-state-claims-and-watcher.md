@@ -1,6 +1,6 @@
 ---
 id: "3703"
-title: "shuyi work keeps live state in the git common directory: an append-only journal, claims that grow on first write, and a watcher that merges live branches against each other"
+title: "shuyi-crew keeps live state in the git common directory: an append-only journal, claims that grow on first write, and a watcher that merges live branches against each other"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -52,9 +52,13 @@ twist): claims grow on first write, and a write into another run's
 exclusive resource is stopped. Live state must be shared by every
 worktree of a clone, survive a crashed chat and never be a tracked file,
 or status changes would conflict. `git rev-parse --git-common-dir` is
-shared by every worktree. The playtest history (`DEFAULT_HISTORY`,
-`target/playtest-history`, in `crates/cli/src/contract/playtest.rs`) is
-per worktree today and lost on `cargo clean`; it moves here too.
+shared by every worktree. (The engine's playtest history, per worktree
+today, moves to the engine's own git common directory in `engine#3707`,
+not here.)
+
+Its claims are Shuyi Crew's own. The engine's claims of a ticket
+(`engine#3572`) stay the engine's; Shuyi Crew may read them through an
+engine command later, asked of the engine as a request then.
 
 ## Nick input
 
@@ -63,33 +67,39 @@ None.
 ## Scope
 
 **In:**
-- In `crates/cli`, `shuyi work journal|claim|release|watch`, storing
+- In `crates/shuyi-crew`, `shuyi-crew journal|claim|release|watch`, storing
   under `<git common dir>/shuyi-crew/`: `journal.jsonl` (append-only, one
   event a line with an id, under a file lock), `claims.ron`. The event
   schema has a `rework` event whose required `caused_by` names the item
   or decision that made the redo necessary (written by 3712 and the
   conductor), so a grader can tell a redo another item caused from an
   item's own defect (3716).
-- A pre-commit hook in `scripts/git-hooks/` (the engine only; a game's
-  copy is 3719's): maps the staged paths to resources with 3567's
-  table and claims them; refuses a commit that writes another live run's
-  exclusive resource, naming the holder and `shuyi work release`. A
-  claim on an `Exclusive` resource is also pushed as
-  `refs/shuyi-crew/claims/res/<h>`, `<h>` the id's hashed name (3564's
-  `shuyi_cli::refs`, ADR-0187 §1),
-  so a run in another clone is refused too; offline, it is local only,
-  with a warning. This
-  `claim --staged` takes no `--ack`: it is git's guard on every commit,
-  not an agent's choice (ADR-0187 §4).
-- `shuyi work watch [--every SECONDS]`: `git merge-tree --write-tree`
+- `shuyi-crew claim --staged`: maps the staged paths to resources and
+  claims them; refuses when they write another live run's exclusive
+  resource, naming the holder and `shuyi-crew release`. A claim on an
+  `Exclusive` resource is also pushed as
+  `refs/shuyi-crew/claims/res/<h>`, `<h>` the id's hashed name
+  (ADR-0187 §1; a compare-and-swap ref helper of Shuyi Crew's own,
+  which may copy the engine's `crates/cli/src/refs.rs` with a line
+  saying where from), so a run in another clone is refused too; offline,
+  it is local only, with a warning. This `claim --staged` takes no
+  `--ack`: it is the guard before every commit, not an agent's choice
+  (ADR-0187 §4).
+  *(Cut on the move: the pre-commit hook in the engine's
+  `scripts/git-hooks/` that ran it, since the engine never runs Shuyi
+  Crew; what runs it before a commit is a hook of Shuyi Studio's mod,
+  never a tracked hook of the project. The paths' resources come from a
+  command the project's `shuyi-crew.ron` names, never from parsing its
+  tables; the engine's half is filed as a request in the engine
+  (Shuyi Engine's `AGENTS.md`, *Sibling repositories*) when this ticket needs it.)*
+- `shuyi-crew watch [--every SECONDS]`: `git merge-tree --write-tree`
   for every pair of live branches and each against `origin/main`; a new
   conflict is a journal event.
-- Playtest history's default moves to `<git common dir>/shuyi-crew/playtest/`,
-  with a `Behaviour:` line; `--history` keeps working.
 
-**Either order with 3716:** if 3716 is done, the `rework` event takes
-the shape its grader's fixture defines; if not, 3716's grader reads
-this schema's `rework` event.
+**Either order with `engine#3716`:** if 3716 is done, the `rework`
+event takes the shape its grader's fixture defines; if not, this
+ticket defines it, and Shuyi Crew adapts it to the fixture once 3716
+lands (the engine never waits on Shuyi Crew's schema).
 - **Either order with 3739:** if 3739 is done, write the
   resource-claim and journal models in its harness (two writers, a
   crash at any step) and list their invariants in *Tests required*:
@@ -113,21 +123,20 @@ this schema's `rework` event.
 ## Implementation steps
 
 1. The store and its lock; the journal event schema, versioned in
-   `crates/cli/schemas/`.
-2. `claim`, `release`, and the hook script calling `shuyi work claim
-   --staged`.
+   Shuyi Crew's own `crates/shuyi-crew/schemas/` (never the engine's
+   contract schemas).
+2. `claim` and `release`.
 3. The watcher.
-4. The playtest default and its `Behaviour:` line.
-5. Docs; the `shuyi-worktrees` skill in `skills/`.
+4. Docs (the engine's `shuyi-worktrees` pack skill is the engine's, and
+   isn't edited here).
 
 ## Acceptance criteria
 
 - [ ] Two worktrees of one clone see the same journal and claims.
-- [ ] A commit writing a resource another branch holds exclusively is
+- [ ] `claim --staged` of a resource another branch holds exclusively is
       refused, naming the holder.
 - [ ] Two live branches editing one line produce one `conflict` event
       within one watch interval.
-- [ ] Playtest history survives `cargo clean`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

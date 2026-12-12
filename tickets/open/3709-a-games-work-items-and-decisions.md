@@ -1,6 +1,6 @@
 ---
 id: "3709"
-title: "A new game has work items and decisions as one file per entry, and shuyi check lints them"
+title: "A game has work items and decisions as one file per entry, and shuyi-crew check lints them"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -52,9 +52,11 @@ the process). With no work items there is nothing to put in a graph.
 The engine's ticket format is the model (the conductor, 3708, runs the engine's own tickets, which the game path doesn't wait for); one file
 per entry so parallel work adds files instead of editing a list.
 
-**Either order with 3733:** if 3733 is done, the item format has its
-`agents:` field, checked by `shuyi check`; if not, nothing to do (3733
-adds it).
+**Either order with `engine#3733`:** the item format has an `agents:`
+field, the key `engine#3733` gives the engine's tickets (the cap it feeds
+is this repository's 0003), checked by `shuyi-crew check`; `engine#3733`
+no longer edits this format, so this ticket adds it whichever lands
+first.
 
 ## Nick input
 
@@ -70,16 +72,18 @@ None.
   the claims and the refs, never in a tracked file (ADR-0187 §1).
 - `decisions/D-NNNN.ron` (the words verbatim, by whom, the rule, scope,
   `supersedes`, `standing`, `provisional`).
-- `shuyi work new|list|ready` for a game, ids reserved as 3564 does
+- `shuyi-crew new|list|ready` for a game, ids reserved as 3564 does
   (`refs/shuyi-crew/ids/<kind>/<n>` by compare-and-swap, with
   `git update-ref` when the game has no remote, ADR-0187 §1).
-- `shuyi check` lints both: unique ids, cycles (`shuyi_work::check`),
-  dangling `assumes`, a superseded decision still standing.
-- The template ships empty folders with a README each; the code is in
-  the engine (`cargo xtask template-lines --check`).
+- `shuyi-crew check` lints both: unique ids, cycles
+  (`shuyi_crew_plan::check`), dangling `assumes`, a superseded decision
+  still standing.
 
 **Out (do not do):**
 - Design, questions and the control level: 3710.
+- The engine's half: `shuyi new` writing the folders, the template's
+  READMEs and `shuyi check` linting them are the engine's, asked of it
+  as a request (step 4); this ticket edits no engine file.
 
 **Estimated size:** about 1,200 lines (code 550, tests 450, docs 200).
 
@@ -88,14 +92,17 @@ None.
 ## Implementation steps
 
 1. Formats and their schemas (ADR-0007: text is the source of truth).
-2. The commands; the lint in `shuyi check`.
-3. Template folders; skills; book.
+2. The commands; the lint, `shuyi-crew check`.
+3. A page for each format in Shuyi Crew's `docs/` (the engine's
+   template folders, skill pack and book are not Shuyi Crew's).
+4. File the engine's half as a request (Shuyi Engine's `AGENTS.md`, *Sibling
+   repositories*) once the `work/` and `decisions/` formats are
+   settled: `shuyi new` writes these folders and `shuyi-crew.ron` when
+   asked, and `shuyi check` lints them.
 
 ## Acceptance criteria
 
-- [ ] `shuyi new` makes a game with `work/` and `decisions/`.
-- [ ] A cycle between two items fails `shuyi check`, naming both.
-- [ ] `template-lines --check` passes.
+- [ ] A cycle between two items fails `shuyi-crew check`, naming both.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -105,7 +112,9 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: parsing and each lint; a format fixture row in the golden table.
-- Integration: `shuyi new` then `shuyi check`.
+- Unit: parsing and each lint (the engine's format golden table is the
+  engine's, not Shuyi Crew's).
+- Integration: `shuyi-crew new` then `shuyi-crew check`, in a temporary
+  repository.
 
 ## Completion notes

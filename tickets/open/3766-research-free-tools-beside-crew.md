@@ -67,9 +67,9 @@ What 2923 (`docs/research/2923-studio-architecture.md`, §2) found no
 product doing, and Crew plans: a check that a constraint survived a
 compaction (3705); control split by who decides what, rather than by
 permission (3710); a scheduler that uses an engine's own asset graph
-(3711); and any memory of a user's taste (3715). Since then, Nick's
-decision of 2026-12-03 (*a ticket that waits on the user blocks only
-what needs its answer*) added a fifth: a ticket waiting on the user
+(`engine#3711`); and any memory of a user's taste (3715). Since then,
+Nick's decision of 2026-12-03 (*a ticket that waits on the user blocks
+only what needs its answer*) added a fifth: a ticket waiting on the user
 holds only what needs its answer, and hears the course while it waits
 (3751). Whether Beads, Gas Town or Freehand does any of these five is
 this ticket's first question.
@@ -125,9 +125,9 @@ they are.
 
 **Out (do not do):**
 - Building any of it: the picked tickets and amendments do.
-- Installing Beads, Gas Town or Freehand in this repository, Crew's or
-  a game's template, or running Freehand without a sandbox on Nick's
-  machine.
+- Installing Beads, Gas Town or Freehand in this repository, the
+  engine's or a game's template, or running Freehand without a sandbox
+  on Nick's machine.
 - Any tool that costs money to try: a hosted version (Kilo's Gas Town)
   is one line in the report, not a trial.
 - Other tools: one line each in the report if they came up, no more.

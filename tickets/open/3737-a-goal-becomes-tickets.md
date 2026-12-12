@@ -56,10 +56,10 @@ ticket's own flow, not a decision here.
 - **`shuyi work course <goal>` on a goal that names no tickets** (a
   milestone with none, or a phrase) starts a plan step in the conductor
   instead of refusing:
-  1. **The question pass over the goal** (3735's order). Facts are
-     looked up; technical choices are the agent's; product questions go
-     to the user through `ask-nick`. A question only research can settle
-     goes to the plan step's own read-only sub-agents (3733's count),
+  1. **The question pass over the goal** (`engine#3735`'s order).
+     Facts are looked up; technical choices are the agent's; product
+     questions go to the user through `ask-nick`. A question only research can settle
+     goes to the plan step's own read-only sub-agents (0003's cap),
      which write notes into the plan and change nothing else, while
      the pass goes on with the questions that don't depend on it. No
      item, research included, enters the course before the batch is
@@ -77,14 +77,14 @@ ticket's own flow, not a decision here.
      as `research`), and `nick_input` says whether it needs the user.
      An area too unclear to ticket stays in the plan as loose, and is
      passed again when an answer lands.
-  5. **The cold read** (3735) on every new ticket; one with open product
-     lines carries `nick_input: decision`.
+  5. **The cold read** (`engine#3735`) on every new ticket; one with
+     open product lines carries `nick_input: decision`.
   6. **One ticket-only PR** with the batch (`write-ticket`, *A
      ticket-only PR*), held as a `SignOff` (3732) until the user signs
      it off. Then the course takes the new tickets.
 - Hands-off: the plan step runs to the PR and holds there.
-- The `conduct` skill and the `shuyi-conduct` pack skill;
-  `sync-agent-skills.ps1 -Check`.
+- The `conduct` skill (Shuyi Crew's own). The engine's pack skills are
+  the engine's, and this ticket changes none.
 
 **Out (do not do):**
 - Question trees as data and the planner's `unready` hold: 3736.

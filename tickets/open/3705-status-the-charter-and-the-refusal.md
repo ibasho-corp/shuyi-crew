@@ -1,6 +1,6 @@
 ---
 id: "3705"
-title: "shuyi work status rebuilds a chat's working memory in one budgeted answer, and a state-changing call without a fresh charter read is refused"
+title: "shuyi-crew status rebuilds a chat's working memory in one budgeted answer, and a state-changing call without a fresh charter read is refused"
 type: feature
 milestone: "Engine: studio"
 tier: 2
@@ -52,21 +52,25 @@ across the products studied is compaction silently dropping a
 constraint (user reports, not measurements); no product found checks
 that a constraint survived. The refusal below shows the standing rules
 were printed into the chat again, not that they are followed; the
-gates still catch a broken code rule. Each `shuyi work charter` read
+gates still catch a broken code rule. Each `shuyi-crew charter` read
 gets a read id, and a call that changes state must quote one. A read id
 expires at the next `compacted` journal event (written by the harness's
 compaction hook) and after 25 state-changing calls, so a summary that
 kept an old id is still refused, and a client with no hook rereads at
-least every 25 calls (ADR-0187 §4). 3917 gives the engine's decisions ids and a
-standing-rules page; this ticket reads it.
+least every 25 calls (ADR-0187 §4). `engine#3917` gives the engine's
+decisions ids and a standing-rules page; this ticket reads a project's
+standing rules through a command its `shuyi-crew.ron` names, never the
+page itself (`AGENTS.md`, rule 4), and the engine's command for it is
+asked of the engine as a request (Shuyi Engine's `AGENTS.md`, *Sibling repositories*)
+when this ticket needs it.
 
 **Either order with 3730:** if 3730 is done, `status` shows the
 reader's unread message count and its open threads, each a ref; if not,
 nothing to do (3730 adds them).
 
-**Either order with 3733:** if 3733 is done, `status` shows the run's
+**Either order with 0003:** if 0003 is done, `status` shows the run's
 `agents` and `sessions` caps and what bound each; if not, nothing to do
-(3733 adds them).
+(0003 adds them).
 
 ## Nick input
 
@@ -75,33 +79,33 @@ None.
 ## Scope
 
 **In:**
-- `shuyi work status [--json] [--budget BYTES] [--since DIGEST]`: the
+- `shuyi-crew status [--json] [--budget BYTES] [--since DIGEST]`: the
   brief (a game's) or the north star line (the engine), running items
   and their claims, the next wave with every `why`, blocked items, the
   last failing checks, the last playtest, open questions, standing rule
   ids, the next action. Default budget 6,144 bytes; deterministic order,
   no clock in the body; every detail a `ref` (`journal:E123`,
   `decision:D-0042`) with a digest; `limits` says what was cut.
-- The MCP resource `shuyi://status`, and the same answer as a tool,
-  since a bare MCP client need not read resources (ADR-0187 §4, §6).
-- `shuyi work charter`: the standing rules verbatim, their digest and a
+- *(Cut on the move: the MCP resource `shuyi://status` and its tool in
+  the engine's MCP. Shuyi Studio's mod shows the status, and `status
+  --json` serves it to any other client.)*
+- `shuyi-crew charter`: the standing rules verbatim, their digest and a
   read id (`R<n>`, a journal event). `status` shows the digest, never a
   read id.
-- `shuyi work journal --compacted`: the event a harness hook writes
+- `shuyi-crew journal --compacted`: the event a harness hook writes
   after a compaction.
-- Read ids bound to the worker that asked (`--as <worker>`); `shuyi work
+- Read ids bound to the worker that asked (`--as <worker>`); `shuyi-crew
   context` (3706) issues one too, since its pack prints the rules; an id
   used by another worker is refused.
 - `--ack R<n>` on every call that changes state (ADR-0187 §4: `claim`,
   `land`, `answer`, `decide`, `done`, `stack`, `level`; one not built
   yet takes it in the ticket that adds it: `answer` and `level` in
-  3712, `done` in 3714, `stack` in 3720). Refused with a new problem
-  code and its `explain` text ("read `shuyi work charter`") when the
-  id is missing, the charter changed since, a `compacted` event for the
+  3712, `done` in 3714, `stack` in 3720). Refused with an error code of
+  Shuyi Crew's own and its message ("read `shuyi-crew charter`") when
+  the id is missing, the charter changed since, a `compacted` event for the
   same worker came after it (the event names the worker; another
   worker's compaction expires nothing of this one's), or 25
-  state-changing calls used it. The pre-commit hook's
-  `claim --staged` (3703) takes none.
+  state-changing calls used it. 3703's `claim --staged` takes none.
 - **Either order with 3739:** if 3739 is done, check read ids
   exhaustively with its harness over every journal of up to six
   events for two workers: refused when issued to another worker,
@@ -114,30 +118,22 @@ None.
   number.
 
 **Out (do not do):**
-- Context packs: 3706. Refs on every contract answer: 3707.
-
-**From 3434 (done):** the server answers `resources/list` and
-`resources/read` on both protocols (`Server::resources` in
-`crates/cli/src/mcp/server.rs`, the entries and texts in
-`crates/cli/src/mcp/resources.rs`: `list` and `read`). Serve
-`shuyi://status` there, beside `shuyi://learn/<path>` and
-`shuyi://schema/<name>`. Its resources are static, so `initialize` and
-`server/discover` declare `resources: {}`; `listChanged` (and its
-notification) is this ticket's to add.
+- Context packs: 3706. Refs on every contract answer: `engine#3707`.
 
 **Estimated size:** about 1,200 lines (code 500, tests 500, docs 200).
 
-**Split:** past 1,000 lines, split off the MCP resource and tool into a
-new ticket.
+**Split:** past 1,000 lines, split off the charter's read ids and the
+refusal into a new ticket.
 
 ## Implementation steps
 
-1. The status builder as a pure function in `shuyi-work` over the store's
-   data, then the CLI.
+1. The status builder as a pure function in `shuyi-crew-plan` over the
+   store's data, then `shuyi-crew`.
 2. The charter and its digest (SHA-256 of the canonical text).
-3. The ack check on the state-changing commands that exist; the
-   problem code with `cargo xtask` codes listing.
-4. The resource and the tool; docs; schema in `crates/cli/schemas/`.
+3. The ack check on the state-changing commands that exist; the error
+   code, listed in Shuyi Crew's docs.
+4. Docs; the `--json` answer's schema in Shuyi Crew's own
+   `crates/shuyi-crew/schemas/` (never the engine's).
 
 ## Acceptance criteria
 

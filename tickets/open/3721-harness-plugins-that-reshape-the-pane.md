@@ -54,7 +54,7 @@ carries the studio, so that the harness-first studio feels like one
 product, not a pile of skills.
 
 Since 2026-12-02 (`docs/decisions.md`, *the studio's layers serve the
-engine too*), the surfaces serve this repository's own sessions as
+engine too*), the surfaces serve the engine's own sessions as
 well: Nick works the engine's tickets in Claude Code in parallel, and a
 pane showing the running tickets, why each waits, and the messages
 between sessions (3730) helps there first.
@@ -62,7 +62,7 @@ between sessions (3730) helps there first.
 **Either order with 3731:** if 3731 is done, the research reads its
 message hooks as a rail already built, and says whether the plugin
 carries them; if not, it plans them among the rails, and 3731 builds
-them in the shape its ADR chose.
+them in the shape its design page chose.
 
 **Either order with 3751:** if 3751 is done, the question inbox reads
 its `shuyi work questions --json` (each waiting item's latest revision,
@@ -93,8 +93,8 @@ shift" he meant, before its build tickets are written.
   comparisons (3713) shown inline; the work graph's waves and the
   reasons an item waits (3701, 3568); the control level switch
   (3710); and the messages between running sessions, with buttons that
-  answer them (3730). Each surface for a game's repository and for this
-  one, the engine's tickets in place of a game's items.
+  answer them (3730). Each surface for a game's repository and for the
+  engine's, the engine's tickets in place of a game's items.
 - **The studio's rails as hooks:** refusing a state-changing call
   without the charter's digest (3705) before the tool runs; refusing a
   write to a file another worker has claimed (3703); running the
@@ -104,14 +104,17 @@ shift" he meant, before its build tickets are written.
   (ADR-0187 §6); a harness hook adds the same refusal earlier, never a
   rule of its own, and leaves the harness's permission mode the user's.
 - **One source, several harnesses:** how much can be one package (the
-  skill pack and MCP are already shared, `AGENTS.md`'s *Shared
-  instructions and skills*) and what must be per harness; how `shuyi
-  new` installs the right one (beside `shuyi mcp install`).
+  engine's skill pack and MCP are already shared, Shuyi Engine's
+  `AGENTS.md`'s *Shared instructions and skills*) and what must be per
+  harness; how a user installs the right one (a `shuyi work` command of
+  Shuyi Crew's; `shuyi new` installing it beside `shuyi mcp install` is
+  the engine's half, a request to the engine if the report wants it).
 - **The cost of upkeep:** each harness's change rate over the last year
   (breaking plugin API changes), and what a broken plugin does to a
   user's session.
-- **Output:** `docs/research/3721-harness-plugins.md`, an ADR draft for
-  the shape chosen, and build tickets (one per harness, each one PR),
+- **Output:** `docs/research/3721-harness-plugins.md` (Shuyi Crew's), a
+  design page draft in Shuyi Crew's `docs/` for the shape chosen (Shuyi
+  Crew has no ADRs), and build tickets (one per harness, each one PR),
   written with the `write-ticket` skill.
 
 **Out (do not do):**
@@ -120,7 +123,7 @@ shift" he meant, before its build tickets are written.
 - Telemetry of any kind (Nick, 2026-11-28: none, not even opt-in): a
   plugin sends nothing anywhere.
 
-**Estimated size:** about 600 lines (the report 350, the ADR draft 100,
+**Estimated size:** about 600 lines (the report 350, the design page draft 100,
 the tickets 150).
 
 ## Implementation steps
@@ -130,7 +133,7 @@ the tickets 150).
    what each can do in a table, with links and versions.
 2. Sketch the studio's surfaces and rails for Claude Code first, then
    map them to Codex and Cursor, naming what each can't do.
-3. Write the report, the ADR draft and the build tickets.
+3. Write the report, the design page draft and the build tickets.
 
 ## Acceptance criteria
 

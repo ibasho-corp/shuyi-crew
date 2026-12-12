@@ -51,13 +51,14 @@ to start from: a one-shot user gives a brief and nothing more, and a
 designer gives a brief and answers questions. Nothing turns a brief into
 work items, runs them at the user's level, or ends with the list of what
 was assumed. This ticket is the one-shot path of the north star, and the
-designer's and engineer's paths in a game. It also ships the hooks a game
-needs, which the template doesn't have (no `.claude/` folder in
-`templates/shuyi-default/base`).
+designer's and engineer's paths in a game. It also gives a game the
+hooks it needs, which the engine's template doesn't have (no `.claude/`
+folder in `templates/shuyi-default/base`): Shuyi Crew's own hooks ship in
+Shuyi Studio's mod, never in the engine's template (as 3731's do).
 
-**Either order with 3731:** if 3731 is done, the template's
-`.claude/settings.json` carries its message hooks beside 3708's; if
-not, nothing to do (3731 adds them to the file this ticket makes).
+**Either order with 3731:** if 3731 is done, the mod carries its
+message hooks beside 3708's; if not, nothing to do (3731 adds them
+beside this ticket's).
 
 ## Nick input
 
@@ -67,41 +68,45 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
 ## Scope
 
 **In:**
-- In the `shuyi-conduct` pack skill, a **plan from the brief** step:
+- In Shuyi Crew's own conductor skill (its `.claude/skills/`; the
+  engine's `shuyi-conduct` pack skill is not edited), a **plan from the
+  brief** step:
   `design/brief.ron` → milestones → work items (`work/W-NNNN.md`) with
   `touches` and `blocked_by`, and acceptance lines in
   `design/accept/<owner>.ron`, one file per item or pillar (ADR-0187
-  §1), checked by `shuyi check`
-  and `shuyi_work::check` before any worker starts. At engineer level the
+  §1), checked by `shuyi-crew check` (3709)
+  and `shuyi_crew_plan::check` before any worker starts. At engineer level the
   plan is shown and approved; at designer, each milestone's plan in
   player words; at one-shot, none.
-- The loop of 3708 over a game's items: waves from `shuyi_work::plan`
-  with 3711's footprints, questions through 3712's routing,
+- The loop of 3708 over a game's items: waves from `shuyi_crew_plan::plan`
+  with `engine#3711`'s footprints (through the `footprint` command the
+  game's `shuyi-crew.ron` names), questions through 3712's routing,
   `done` through 3714's veto, landing through 3704 (a local merge
   when the game has no remote).
-- **A spend cap** in `shuyi.ron`'s `direction:` (`max_workers`, and a
-  token or time budget per item and per run when the harness reports
-  them); `status` shows spend against the cap; raising it is a floor
+- **A spend cap** in `shuyi-crew.ron`'s `direction:` (3710:
+  `max_workers`, and a token or time budget per item and per run when
+  the harness reports them); `status` shows spend against the cap; raising it is a floor
   question at every level.
 - **The end report** at one-shot, and the milestone report at designer:
-  the build, a clip (3713),
+  the build, a clip (`engine#3713`),
   the change list in player words, and `design/assumptions/` ranked by
   how much would change.
-- The template's `.claude/settings.json` (new) with the `PreCompact` and
-  `SessionStart` hooks of 3708, and the game's copy of 3703's
-  pre-commit claim hook in the template's `scripts/`, beside a pre-push
-  hook that refuses a push with no floor answer for it in the journal
-  (ADR-0187 §6, 3704,
-  the floor); `AGENTS.md` of the template gets the session ritual for
-  Codex.
+- Shuyi Studio's mod (with 3731) carries, for a game, the `PreCompact`
+  and `SessionStart` hooks of 3708 and a hook that refuses a push with
+  no floor answer for it in the journal (ADR-0187 §6, 3704, the floor),
+  and gives Codex the session ritual. The engine's template, its
+  `.claude/settings.json`, `scripts/` and `AGENTS.md`, is not edited
+  (3703's claim hook was cut on the move, as it would make the engine
+  run Shuyi Crew).
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 37): `plan` admits a wave only
   when the spend so far, plus what running items hold, plus the wave's
   estimate stays under the cap; otherwise it holds the wave's items
   with a typed reason.
-- **The floor's guards in every game** (3741, a blocker), per harness
-  as 3741 lists them: the template's `.claude/settings.json` carries
-  3741's command guard hook for Claude Code, and Codex's and Cursor's
-  files carry theirs where 3731's matrix shows a pre-tool hook; the
+- **The floor's guards in every game** (`engine#3741`, a blocker) are
+  the engine's half, filed as a request in the engine (step 6), as
+  follows. Per harness as `engine#3741` lists them: the template's
+  `.claude/settings.json` carries `engine#3741`'s command guard hook for
+  Claude Code, and Codex's and Cursor's files carry theirs where 3731's matrix shows a pre-tool hook; the
   template's `AGENTS.md` names any harness the command guard doesn't
   cover, where `git reset --hard` and `git clean -f` are not refused.
   Each hook runs `shuyi-guard` from the path, and blocks the call when
@@ -109,7 +114,7 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
   and the install line, never only an error the harness may ignore.
   The template's pre-push hook carries the ancestry check (no forced
   update of any branch).
-  **From 3741 (done):** the engine's pieces to copy are
+  **From `engine#3741` (done):** the engine's pieces to copy are
   `scripts/guard-hook.sh` (a game runs `sh scripts/guard-hook.sh
   shuyi-guard`), the three hook entries (`.claude/settings.json`,
   `.codex/config.toml`, `.cursor/hooks.json`, checked against the
@@ -117,7 +122,7 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
   `scripts/git-hooks/forced-updates`, which the pre-push hook pipes its
   lines through. `doctor` and `new` giving the install line is 3765,
   either order: `new` names it when the game it writes has
-  `scripts/guard-hook.sh`, so this ticket's template hook needs nothing
+  `scripts/guard-hook.sh`, so the request's template hook needs nothing
   more of it.
 
 **Out (do not do):**
@@ -127,7 +132,7 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
 **Estimated size:** about 1,400 lines (skills 550, code 450, tests 300,
 docs 100).
 
-**Split:** past 1,000 lines, split off the template hooks and the spend
+**Split:** past 1,000 lines, split off the mod's hooks and the spend
 cap into a new ticket.
 
 ## Implementation steps
@@ -136,14 +141,20 @@ cap into a new ticket.
 2. The loop over a game's items, reusing 3708's skill sections.
 3. `direction:`'s cap fields and their `status` line.
 4. The end and milestone reports.
-5. Template files; `cargo xtask template-lines --check`; skills; book.
+5. The mod's hooks and Shuyi Crew's conductor skill (the engine's
+   template, `template-lines` gate, pack skills and book are the
+   engine's).
+6. File the engine's half as a request (Shuyi Engine's `AGENTS.md`, *Sibling
+   repositories*) once this ticket's hooks are settled: the template's
+   floor guards above, and `shuyi new` writing a game Shuyi Crew can
+   conduct.
 
 ## Acceptance criteria
 
 - [ ] From a fixed brief, the plan step writes items that pass
-      `shuyi check` with no cycle, each with at least one acceptance
+      `shuyi-crew check` with no cycle, each with at least one acceptance
       line in its `design/accept/<owner>.ron`.
-- [ ] At one-shot, a scripted run on a template game asks no question
+- [ ] At one-shot, a scripted run on a fixture game asks no question
       but the floor, and ends with an assumptions list ranked largest
       first.
 - [ ] At designer, no question names a file, a crate or a problem code
@@ -151,9 +162,9 @@ cap into a new ticket.
 - [ ] A run whose next wave would pass the cap asks a floor question and
       waits for it, while running nothing new.
 - [ ] Two planned items that both add images never run in one wave.
-- [ ] `shuyi new` makes a game with `.claude/settings.json` holding the
-      two hooks, and `template-lines --check` passes.
-- [ ] In a template game, the pre-push hook refuses a push with no
+- [ ] The mod carries 3708's two hooks for a game, and each exits 0
+      in a repository without `shuyi-crew.ron`.
+- [ ] In a fixture game, the mod's push hook refuses a push with no
       floor answer for it in the journal.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
@@ -165,7 +176,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 ## Tests required
 
 - Unit: the plan check; the cap's floor question; the report's ranking.
-- Integration: a scripted run on a template game at each level, with a
+- Integration: a scripted run on a fixture game (its `shuyi-crew.ron`
+  naming stub commands, no engine build) at each level, with a
   fake worker that applies fixed diffs.
 
 ## Completion notes

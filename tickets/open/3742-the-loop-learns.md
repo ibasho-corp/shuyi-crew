@@ -86,14 +86,18 @@ None. He picks which proposed tickets get written, as in every retro.
     `PROPTEST_CASES` raised tenfold. A new failure is filed as a bug
     ticket whose guard is the shrunk case.
 - **The deeper run always sets `SHUYI_SEARCH_SCALE=10`**; this ticket
-  owns setting it, and 3738 owns reading it. **Either order with
-  3738:** if 3738 is done, the deeper run's invariant checks search ten
-  times further, and a test shows it. If not, nothing to do (3738
-  reads the variable when it lands).
+  owns setting it, and `engine#3738` owns reading it, in the engine.
+  A test of Shuyi Crew's own shows the deeper run sets it. **Either
+  order with `engine#3738`:** if `engine#3738` is done, the engine's
+  invariant checks in the deeper run search ten times further, which
+  the recorded run shows. If not, nothing to do (the engine reads the
+  variable when `engine#3738` lands).
 - **Each habit names its measure** (3716, 3717): the run records count
   the retro items, the tickets they proposed and the ones picked, so a
   later eval can say whether the sampling earns its cost.
-- The `conduct` and `retro` skills; `sync-agent-skills.ps1 -Check`.
+- The `conduct` skill (Shuyi Crew's own), with the retro item's brief.
+  The engine's `retro` skill is the engine's, and this ticket doesn't
+  change it.
 
 **Out (do not do):**
 - Pruning a harness's private memory: it is per machine, and the
@@ -111,9 +115,9 @@ docs 200).
    brief.
 2. The "seen twice" lookup against earlier retros, decisions.md and
    memory notes.
-3. The two idle-slot item kinds, one per idle window, under 3733's cap.
+3. The two idle-slot item kinds, one per idle window, under 0003's cap.
 4. The counts in the run records.
-5. The skills.
+5. The `conduct` skill.
 6. A recorded run: a course with idle slots, in the completion notes.
 
 ## Acceptance criteria
