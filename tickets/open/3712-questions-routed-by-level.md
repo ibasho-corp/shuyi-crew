@@ -1,0 +1,147 @@
+---
+id: "3712"
+title: "Questions are routed by the user's level and the decision's class, asked at most three at a time, and taken as provisional decisions that reopen only the work built on them"
+type: feature
+milestone: "Engine: studio"
+tier: 2
+model: opus-5.5 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["3710", "engine#3758"]
+nick_input: none
+completed:
+---
+
+# 3712 — Routing questions by level
+
+> Moved from Shuyi Engine on 2026-12-12 (engine ticket 3758). `shuyi work`
+> reads `shuyi-crew`; `crates/work` reads `crates/shuyi-crew-plan`; an
+> engine ticket is `engine#NNNN`. In the text below, a bare id that is
+> neither a moved 37xx ticket nor one of this repository's is the
+> engine's, and so is an `ADR-NNNN`.
+
+## Context
+
+Nick's answers of 2026-11-28 (`docs/decisions.md`, *the north star*),
+as amended on 2026-12-02 (*the studio's layers serve the engine too,
+and sessions talk while they work*), shape this ticket, and where its
+text below says otherwise they win:
+
+- **The studio is for games first, and its layers serve the engine
+  too** (amended 2026-12-02). It is for every game made with Shuyi, and
+  Nick tries it first on Visions of Shuyi's work; where a game's need and
+  the engine's pull apart, the game's wins. The decision lists which
+  layers serve the engine's own tickets.
+- **Harnesses first, at tier 2.** It rides on the agent tools people
+  already use (Claude Code, Codex, Cursor), through skills, MCP, and
+  plugins and mods that change the harness's own UI and behaviour
+  (3721). A Shuyi app of our own, Shuyi Studio (a working name), is the
+  tier 3 north star (3718).
+- **Four control levels:** `engineer`, `designer`, `director` (approves
+  the vision at milestones, not each feel choice) and `one-shot`.
+- **The floor**, at every level: money, accounts, publishing, licenses,
+  and anything that leaves the machine (an upload, a push, a message).
+- **Rule 1 holds per worker:** each worker works one ticket or item, one
+  branch, one PR; one chat may conduct several at once, up to the
+  user's agent count.
+- **No token budget to ask about:** the runs use Nick's subscription.
+
+Every product the study found splits control by permission (read, plan,
+act). None splits it by who decides what. Shuyi's `ask-nick` (at most
+three, options with costs, a recommendation, "or describe your own")
+works for one user, Nick, and is hard-coded to him; it is untested on
+anyone else. This generalises it.
+
+**Either order with 3732:** if 3732 is done, set its `human` on a
+game's item that has an open `AskBlocking` question or a floor class;
+if not, nothing to do (3732 reads them).
+
+**Either order with 3751:** if 3751 is done, extend its `shuyi work
+answer` to a game's question files; if not, nothing to do (3751 adds
+`answer --item` for a waiting item, and this ticket extends it).
+
+## Nick input
+
+None. Nick chose the four levels and the floor on 2026-11-28
+(`docs/decisions.md`, *the north star*).
+
+## Scope
+
+**In:**
+- In `shuyi-work`, pure: `route(level, overrides, class, divergence) ->
+  AskBlocking | AskBatched | AssumeAndTell | DecideSilently`, a golden
+  table over every combination that matches ADR-0187 §5's table cell
+  for cell. The
+  floor is `AskBlocking` at every level and no override lowers it.
+  `divergence: large` turns `AskBatched` into `AskBlocking`; nothing
+  else blocks. One change to that table (`docs/decisions.md`,
+  2026-12-02: the user checks in on heavy design work only): at
+  `director`, a `feel` or `look-and-sound` decision with `divergence:
+  large` is `AskBatched` instead of `AssumeAndTell`, and an ADR amending
+  ADR-0187 §5 says so. Classes: `floor`, `vision`, `feel`, `look-and-sound`,
+  `player-visible-technical`, `internal-technical`.
+- An item's class computed from its resources (`rules` → feel; the
+  palette or an image → look-and-sound; a save format or a target →
+  player-visible technical; an internal crate → internal technical).
+- `shuyi work ask|answer|assume`: a question file, a provisional decision
+  with `provisional: true`; each item built on it carries `assumes:`,
+  written on its own branch (ADR-0187 §1); an answer that differs files
+  rework items for exactly those, and the planner schedules them.
+- `answer` and `level` change state, so each takes `--ack R<n>`, a
+  fresh charter read (3705, ADR-0187 §4).
+- An open `AskBlocking` question holds the items it names: the planner
+  gets them as `Params::open_blocking` (3701, ADR-0187 §2).
+- An answer that differs writes a `rework` journal event for each item
+  it reopens, with `caused_by` naming the decision (3703's schema).
+- Batches of at most three, in `ask-nick`'s shape, worded per level
+  (player words at designer; nothing but the floor at one-shot).
+- `shuyi work level <level> [--area <area>]`: the user changes the level
+  or an override at any time by saying so in chat; it writes `shuyi.ron`'s
+  `direction:` and applies from the next question. Questions already
+  queued are re-routed, never dropped.
+- The engine's `ask-nick` skill reads its profile from the same table.
+- **From 2925** (`docs/research/2925-skills-as-glue.md`, row 15): at `designer`, a `feel`
+  question about a played build asks for moments, not opinions: what
+  happened and when, the best and the worst moment, where the player
+  got stuck, and whether a choice mattered.
+
+**Out (do not do):**
+- Clips in questions: 3713. Taste: 3715.
+
+**Estimated size:** about 1,300 lines (code 550, tests 550, docs 200).
+
+**Split:** past 1,000 lines, split off the rework filing into a new
+ticket.
+
+## Implementation steps
+
+1. `route` and its golden table.
+2. Class from resources.
+3. The commands and the reopen.
+4. Skills (`shuyi-conduct`, `ask-nick`), book.
+
+## Acceptance criteria
+
+- [ ] The golden table covers every level × class × divergence, equals
+      ADR-0187 §5's table as this ticket's ADR amends it, and the floor
+      is `AskBlocking` in every column and under every override.
+- [ ] At director, a feel decision with `divergence: large` is asked,
+      batched; one with small divergence is assumed and told.
+- [ ] At designer, an internal-technical question is never asked.
+- [ ] A differing answer files rework for the two items that assumed it
+      and none other.
+- [ ] Switching from designer to engineer re-routes a queued
+      internal-technical question to `AskBatched`; switching back drops
+      it to `DecideSilently` and logs the decision.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      `cargo test --workspace` and `cargo deny check` pass.
+
+*(On the move from the engine: its criteria for the engine's book, skill
+pack and guides were dropped, as Shuyi Crew has none of them, and its
+`run-gates` line became Shuyi Crew's checks.)*
+
+## Tests required
+
+- Snapshot: the routing table. Unit: class from resources; reopen.
+
+## Completion notes

@@ -1,0 +1,282 @@
+---
+id: "3752"
+title: "A run that waits on another hears when it lands, however it lands: a waits reply, a landed event the clone writes once when it first sees the merge, and a wake for each waiter"
+type: feature
+milestone: "Engine: studio"
+tier: 2
+model: opus-5.5 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["3730", "engine#3758"]
+nick_input: none
+completed:
+---
+
+# 3752 — A landing reaches the runs that wait on it
+
+> Moved from Shuyi Engine on 2026-12-12 (engine ticket 3758). `shuyi work`
+> reads `shuyi-crew`; `crates/work` reads `crates/shuyi-crew-plan`; an
+> engine ticket is `engine#NNNN`. In the text below, a bare id that is
+> neither a moved 37xx ticket nor one of this repository's is the
+> engine's, and so is an `ADR-NNNN`.
+
+## Context
+
+On 2026-12-03 two sessions waited on a third, and nobody told them it
+had landed. 3351's PR #803 turned `main` red. The session working 2789
+found it, told the 3351 session, and said its PR (#805) waited on the
+fix and would merge `main` once it landed. The 3351 session wrote the
+fix (3597, #809), answered, and went idle. Nick merged #809 on GitHub.
+Nothing told the waiting sessions: the session that wrote #809 wasn't
+running when it merged, and the waiting sessions weren't either. Nick
+had to tell them by hand:
+
+> "I noticed 809 merged and you didnt alert the waiting sessions about
+> that. … I had to manually alert them that the work they were waiting
+> for got completed"
+
+What exists, and what it lacks:
+
+- The `work-ticket` skill's protocol (3729: `[shuyi-intent]`,
+  `[shuyi-reply]` through the harness's messaging) has no way to say "I
+  wait for yours to land", and no message when a PR lands. Even with
+  one, the PR's own session isn't running when it merges: Claude Code's
+  Auto-fix wakes a session for CI failures, conflicts and review
+  comments, not for a merge (checked 2026-12-03, on #809: no event and
+  no notification when it merged).
+- 3730 gives `intent`, `reply` (`overlap`, `tell_me`, `concern`, `ack`),
+  `choice` and `agree`. An `agree`'s `Discovered` edge is met when the
+  owner's item is done on `main`, silently: nothing tells the non-owner.
+  No reply kind says "waits".
+- 3751 sends "the landing event of an item on the course (3704)" to the
+  runs on that course. 3704's `land` writes it only for an item that
+  lands through `land`. A PR merged on GitHub, as #809 was, has no
+  landing event, and a run off the course (2789 waited on a bug fix, on
+  no course) is never addressed.
+- 3731 delivers a line through hooks at a session's next action, and
+  wakes an idle one with a one-line push through the harness's
+  messaging. Something has to write the line first.
+
+So the missing piece is a `landed` event written however the item
+lands, addressed to the runs that said they wait, with 3731's push to
+wake them.
+
+**Either order with 3704:** if 3704 is done, its `land` writes this
+ticket's `landed` event when it merges, in place of an event of its own
+for the same fact; if not, nothing to do (3704 writes `landed` as
+defined here).
+
+**Either order with 3731:** if 3731 is done, a `landed` line addressed
+to an idle run is sent with its push, the one-line pointer through the
+harness's messaging; if not, nothing to do (3731 pushes it as it pushes
+every addressed line).
+
+**Either order with 3751:** if 3751 is done, its course addressing
+reads this ticket's `landed` event (so an item merged on GitHub reaches
+the course too) instead of the one from 3704 alone; if not, nothing to
+do (3751 reads `landed`).
+
+## Nick input
+
+None.
+
+## Scope
+
+**In:**
+- **A run says what it waits on.** 3730's `reply` gains the kind
+  `waits` (`shuyi work reply E<n> --kind waits --why <text>`), and
+  `shuyi work wait-for <item|PR> --why <text> [--as <run>]` says it with
+  no thread to answer: a journal `waits { run, on, why }` event. `on` is
+  an item id, or a PR number that the run resolves to its item from the
+  PR's title or branch (`tickets/README.md`, *Pull requests*). A run's
+  `waits` is closed by the matching `landed` event, or by the run's own
+  `release`.
+- **Implied waits.** A run also waits, without saying so, on each item
+  its own item's `blocked_by` names that is live, and on the owner of
+  each of its `Discovered` edges (3730's `agree`).
+- **`landed { item, pr, commit, title }`**, written once per item, by
+  the first writer that sees the item done on `origin/main` (the
+  done-on-`main` rule of 3572 and ADR-0187 §2):
+  - `land` (3704), when it merges;
+  - any `shuyi work` call, which checks `origin/main` against the
+    journal's last `landed` commit before it answers;
+  - a `reference-transaction` git hook in `scripts/git-hooks/` that runs
+    `shuyi work landed --since <old> <new>` when `refs/remotes/origin/main`
+    moves, so a `git fetch` from any session or terminal of the clone
+    writes it. The hook is quiet, fails open (a merge seen later is
+    written then), and takes under a second on a merge of `main` with no
+    new done tickets.
+  Writing it twice for one item is refused by the journal's lock, so
+  two writers at once leave one event.
+- **Addressing:** a `landed` event reaches every live run with an open
+  `waits` on that item (said or implied), and the runs 3730 already
+  addresses by shared resources. The line names the item, its title,
+  its PR and the merge's commit, and says what the waiter does next:
+  merge `main` into its branch (the `work-ticket` skill's §6) and carry
+  on.
+- **The skill parts.** The `work-ticket` skill's §2 and §3 (and the
+  `shuyi-worktrees` pack skill 3703 writes) gain `waits` beside
+  `me too`, `tell me` and `concern`, in place of a waiting session
+  saying so in prose; the step after a `landed` line; and, in a PR
+  body, a `Waits on: #N` line for each wait, as `Coordinated:` records
+  an agreement, so a lost journal can rebuild the waits from the open
+  PRs.
+- **Who wakes an idle waiter.** 3731's push is a step of the session
+  that writes a message, and a `landed` event written by a fetch's hook
+  or by a terminal has no session behind it. So each `landed` line
+  addressed to a run starts as a *pending wake* in the journal
+  (`wake { to: run, line: E<n> }`, closed by `woke { wake: E<n>, by }`):
+  - every `shuyi work` answer carries `wakes: <n>` beside 3730's
+    `inbox`, and `shuyi work wakes [--json]` lists them, each with the
+    harness's address of its run's session (3731's matching by branch);
+  - the first agent session of the clone that sees them, whatever its
+    own item, sends each pointer it can reach (below) through its
+    harness's messaging (3731's one-line push). 3731's `UserPromptSubmit`
+    and `PostToolUse` hooks put the pending wakes in that session's
+    context, so it needn't call `shuyi work` itself;
+  - **where a run's harness is recorded.** Neither 3572's claim (a ref
+    whose commit names `<owner>/<repo>:<branch>`) nor 3730's run (an item
+    id and a branch) says which harness a run's session is in, so this
+    ticket adds a journal event `seen { run, harness, address }`, written
+    by the first `shuyi work` call or pre-commit hook of a run that
+    finds a harness in its environment, and again only when a call finds
+    a different harness or address there. A call with no harness in its
+    environment (a plain terminal, a git hook run outside any session)
+    writes nothing and keeps the run's last `seen`. A call writes `seen`
+    only for the run it acts for: the run whose claim holds its
+    worktree's branch (3730's rule, *a run speaks only for itself*);
+    `--as` naming another run writes none, and `wait-for` and `reply
+    --kind waits` with `--as` naming another worktree's run are refused,
+    naming that worktree, as 3730 refuses `ack` and `agree`. `harness` is read from the environment the
+    harness gives its tools (Claude Code's and Codex's variables, checked
+    on the day and listed in the ADR's matrix row), else `unknown`;
+    `address` is what the harness's messaging takes (the session's id,
+    or `codex queue`'s thread). Every way a run starts goes through one
+    of the two (an engine ticket's claim, a game item's `claims.ron`
+    entry, a conductor's worker), so every run gets one; a run with no
+    `seen`, or with `unknown`, gets no push;
+  - **a session sends only what its harness reaches.** Each wake names
+    its waiter's harness (its run's `seen`); `wakes` lists
+    to a session only the wakes its own harness, or a command line on
+    the machine (below), can deliver. A Claude Code session never takes
+    a Codex waiter's wake, and the other way round; such a wake stays
+    pending for a session of the waiter's harness, or for the waiter's
+    own hooks when it next acts;
+  - **one sender, recorded before and after.** `shuyi work wakes --take
+    E<n>` writes `sending { wake, by, until }` under the journal's lock,
+    a lease of 60 seconds, and only the run that took it sends; `woke`
+    follows when the harness accepted the message (Claude Code's
+    `SendMessage` answer, `codex queue`'s exit code). A second session's
+    `--take` of a leased wake is refused. A lease that ends with no
+    `woke` (the sender stopped between the two) returns the wake to
+    pending, so a crash at the wrong moment can send it twice. It is
+    never lost: it waits in the journal until a session of the clone
+    acts and takes it, or the waiter acts and reads its own line. The
+    pointer only says "read your inbox", and a second copy changes
+    nothing;
+  - **a waiter no push reaches** (its harness has no messaging that
+    wakes an idle session, like Codex's desktop app, or no session of
+    its harness is running, or its `seen` is `unknown`) reads its
+    `landed` line at its own next action, through 3730's piggyback and
+    3731's hooks. Until then `shuyi work status` and `wakes` list it
+    under `unreachable`, naming the run and the item that landed, so
+    the user or the conductor sees who is still waiting without being
+    told;
+  - where a harness has a command line that sends into a session
+    (Codex's `codex queue`, checked on the day), the
+    `reference-transaction` hook sends it itself and records `woke`;
+  - with no agent session running and no such command, the wakes wait
+    for the next session to start, which sends them first; a waiter
+    that acts sooner reads its own `landed` line through 3730's
+    piggyback and 3731's hooks, and its own reading closes its wake.
+- **Who keeps the line open in a harness without a wake** (Codex's
+  desktop app, a bare MCP client): 3730's piggyback (`inbox: { unread }`
+  on every answer) carries it; nothing more here.
+
+**Out (do not do):**
+- The push that wakes an idle session: 3731.
+- A course's landings to every run on it: 3751.
+- Polling GitHub from a schedule or a loop: the clone learns of a merge
+  when something fetches, never on a timer of Shuyi's (ADR-0187 §8).
+- A `landed` event sent between clones or machines: it stays in the
+  clone's journal, as 3730's events do.
+
+**Estimated size:** about 950 lines (code 380, tests 420, docs and
+skills 150).
+
+## Implementation steps
+
+1. The `waits` and `landed` events in the journal's schema
+   (`crates/cli/schemas/`), a new minor version.
+2. `reply --kind waits` and `wait-for`, with the PR-to-item resolution.
+3. `shuyi work landed --since <old> <new>`: the done items between two
+   commits, the events, the addressing; pure where it can be, with unit
+   tests.
+4. The check on every `shuyi work` answer; the `reference-transaction`
+   hook and its line in `setup-linux.sh`'s and the docs' hook setup.
+5. `land`'s event (if 3704 is done).
+6. The skill parts and the PR body's `Waits on:` line;
+   `pwsh -File scripts/sync-agent-skills.ps1 -Check`.
+7. A trial: two sessions, one waiting on the other's PR, merged on
+   GitHub; the waiting one hears it at the clone's next fetch, with no
+   message from the user.
+
+## Acceptance criteria
+
+- [ ] Run B says `wait-for` A's PR. A's PR is merged on the remote, and
+      a `git fetch` in a third worktree of the clone writes one `landed`
+      event, which B's inbox holds; a second fetch writes nothing.
+- [ ] A run whose item's `blocked_by` names A gets the `landed` line
+      without saying `waits`; a run with neither a wait nor a shared
+      resource gets nothing.
+- [ ] With the hook switched off, the next `shuyi work` call in any
+      worktree writes the same single event.
+- [ ] Two writers at once (the hook and a `shuyi work` call) leave one
+      `landed` event for the item.
+- [ ] A merge of `main` that brings no done item writes nothing, and the
+      hook takes under a second on it.
+- [ ] A `landed` event written by a fetch from a plain terminal, with run
+      B idle and run C active, both Claude Code local sessions (a
+      harness whose messaging wakes an idle session): C's next hook adds B's pending wake, C
+      takes it, sends it and records `woke`, and B is woken with no
+      message from the user; a second session's `--take` of it while
+      leased is refused, and after a lease that ends with no `woke` the
+      wake is pending again.
+- [ ] A Codex waiter's wake is never listed to a Claude Code session,
+      and the other way round.
+- [ ] A waiter no push reaches (its run's `seen` is `unknown`, or its
+      harness has no wake) is listed under `unreachable` by `status`
+      and `wakes`, and reads its `landed` line at its own next
+      `shuyi work` call or hook.
+- [ ] A run's first `shuyi work` call writes its `seen` event, with the
+      harness read from the environment (each harness's variables
+      faked in the test), and writes none on later calls while nothing
+      changed. A later call from a plain terminal (no harness variables)
+      leaves the run's `seen` as it was; a call from another harness or
+      session address writes a new one. A call in run C's worktree never
+      writes run B's `seen`, and `wait-for --as B` there is refused,
+      naming B's worktree.
+- [ ] A `waits` reply is closed by its `landed` event, and `inbox` no
+      longer lists it open.
+- [ ] The trial's waiting session hears the merge with no message from
+      the user; the completion notes give the journal's events.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      `cargo test --workspace` and `cargo deny check` pass.
+
+*(On the move from the engine: its criteria for the engine's book, skill
+pack and guides were dropped, as Shuyi Crew has none of them, and its
+`run-gates` line became Shuyi Crew's checks.)*
+
+## Tests required
+
+- Unit: the done items between two commits; addressing by `waits`,
+  `blocked_by` and `Discovered` edges; PR-to-item resolution; a
+  wake's lease (taken, refused while held, pending again when it ends
+  with no `woke`); `wakes` filtered by harness.
+- Integration: a temporary repository with a bare remote and three
+  worktrees: a merge pushed to the remote, a fetch, the events; the hook
+  off; two writers at once.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket.)*

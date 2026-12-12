@@ -1,0 +1,142 @@
+---
+id: "3742"
+title: "The loop learns in its idle time: a retro on a sample of finished runs proposes tickets, a mistake seen twice is proposed as a check, and idle slots run hot-spot sweeps and deeper property runs"
+type: feature
+milestone: "Engine: studio"
+tier: 2
+model: opus-5.5 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["3708", "3732", "0003", "engine#3758"]
+nick_input: none
+completed:
+---
+
+# 3742 — The loop learns in its idle time
+
+> Moved from Shuyi Engine on 2026-12-12 (engine ticket 3758). `shuyi work`
+> reads `shuyi-crew`; `crates/work` reads `crates/shuyi-crew-plan`; an
+> engine ticket is `engine#NNNN`. In the text below, a bare id that is
+> neither a moved 37xx ticket nor one of this repository's is the
+> engine's, and so is an `ADR-NNNN`.
+
+## Context
+
+The `retro` skill runs only when Nick asks for one, over about a hundred
+merged PRs with about twenty reviewers. Between retros, a correction
+Nick makes is often saved in one harness's private memory, where no
+other session or harness sees it. The memory index today holds several
+near-duplicate entries saying the same thing about local gates.
+`AGENTS.md` rule 14 says a sentence is not a guard.
+
+Ticket 2925's report (`docs/research/2925-skills-as-glue.md`, rows 50,
+69, 70 and 73) found the same habits in several collections, all MIT:
+
+- Matt Pocock's retro and chief-of-staff skills;
+- gstack's learn and retro skills;
+- Lauren Tan's reflect and correct skills;
+- Everything Claude Code's session evaluation.
+
+In our own words:
+
+- look back over a sample of finished runs, failed runs first, and
+  propose, never apply;
+- move a mistake made twice to the strongest guard that works: the
+  design, a type, a lint whose message names the right thing, a test,
+  and prose only for judgement;
+- use idle time to look for code worth deepening, and record why a
+  candidate is refused.
+
+Nick chose it on 2026-12-03 (`docs/decisions.md`, *which of others'
+agent habits the studio's loop takes*). He also said self-checks on
+every ticket waste tokens, so this ticket samples runs and uses idle
+slots, and never adds work to every ticket.
+
+## Nick input
+
+None. He picks which proposed tickets get written, as in every retro.
+
+## Scope
+
+**In:**
+- **A sampled retro item.** About one in five finished runs is
+  sampled, from 3708's run records, failed or reworked runs first. The
+  conductor queues a `retro` item for it only when a slot is idle. The
+  item reads the run's ticket, diff, report and CI, and asks:
+  - what pointer was missing;
+  - what check would have caught the mistake;
+  - what instruction made no difference;
+  - which tool cost the most.
+
+  Its output is proposed tickets, filed only after the user picks them
+  (as the `retro` skill does), or an explicit "nothing this time".
+- **A mistake seen twice.** When a sampled retro finds a correction that
+  an earlier retro, `decisions.md` or a memory note already holds, it
+  proposes the strongest guard that fits: a check, a lint, a test, or a
+  line in `AGENTS.md` or a skill. A correction held in one harness's
+  memory is proposed for the shared files.
+- **Idle-slot items**, at most one per idle window, only where off-course
+  work is allowed: no course is set, or the course runs with `--fill`
+  (3732), and a slot is free with nothing ready:
+  - a hot-spot sweep: the most-changed files of the last month (git
+    history), each judged by whether deleting its module would remove
+    complexity or just move it, filed as one proposed ticket of ranked
+    candidates, and a refused candidate recorded with its reason;
+  - a deeper property run: the touched crates' property tests with
+    `PROPTEST_CASES` raised tenfold. A new failure is filed as a bug
+    ticket whose guard is the shrunk case.
+- **The deeper run always sets `SHUYI_SEARCH_SCALE=10`**; this ticket
+  owns setting it, and 3738 owns reading it. **Either order with
+  3738:** if 3738 is done, the deeper run's invariant checks search ten
+  times further, and a test shows it. If not, nothing to do (3738
+  reads the variable when it lands).
+- **Each habit names its measure** (3716, 3717): the run records count
+  the retro items, the tickets they proposed and the ones picked, so a
+  later eval can say whether the sampling earns its cost.
+- The `conduct` and `retro` skills; `sync-agent-skills.ps1 -Check`.
+
+**Out (do not do):**
+- Pruning a harness's private memory: it is per machine, and the
+  user-level `consolidate-memory` skill does it.
+- A watcher or a daemon (ADR-0187 §8): everything here runs as a queued
+  item on the conductor's own tick.
+- A review of every ticket: Nick's call of 2026-12-03.
+
+**Estimated size:** about 800 lines (code 300, tests 300, skills and
+docs 200).
+
+## Implementation steps
+
+1. The sampling rule over run records; the `retro` item kind; its
+   brief.
+2. The "seen twice" lookup against earlier retros, decisions.md and
+   memory notes.
+3. The two idle-slot item kinds, one per idle window, under 3733's cap.
+4. The counts in the run records.
+5. The skills.
+6. A recorded run: a course with idle slots, in the completion notes.
+
+## Acceptance criteria
+
+- [ ] With five finished runs, one of them failed, the failed run is
+      the one sampled.
+- [ ] No retro or sweep item is queued while any item is ready.
+- [ ] A retro item ends in proposed tickets or "nothing this time", and
+      files none on its own.
+- [ ] A planted correction seen twice yields a proposed check.
+- [ ] A deeper property run that finds a planted failure files a bug
+      ticket naming the shrunk case.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      `cargo test --workspace` and `cargo deny check` pass.
+
+*(On the move from the engine: its criteria for the engine's book, skill
+pack and guides were dropped, as Shuyi Crew has none of them, and its
+`run-gates` line became Shuyi Crew's checks.)*
+
+## Tests required
+
+- Unit: the sampling order; the idle-slot rule.
+- Integration: in a temporary repository, a planted failing property
+  found by the deeper run.
+
+## Completion notes

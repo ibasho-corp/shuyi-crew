@@ -1,0 +1,282 @@
+---
+id: "3730"
+title: "shuyi work say, reply and inbox: a run announces the resources it starts on and why, each run on the same resources hears it and answers, and an unanswered concern holds the commit"
+type: feature
+milestone: "Engine: studio"
+tier: 2
+model: opus-5.5 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["3703", "engine#3758"]
+nick_input: none
+completed:
+---
+
+# 3730 — Runs talk while they work: `say`, `reply`, `inbox`
+
+> Moved from Shuyi Engine on 2026-12-12 (engine ticket 3758). `shuyi work`
+> reads `shuyi-crew`; `crates/work` reads `crates/shuyi-crew-plan`; an
+> engine ticket is `engine#NNNN`. In the text below, a bare id that is
+> neither a moved 37xx ticket nor one of this repository's is the
+> engine's, and so is an `ADR-NNNN`.
+
+## Context
+
+Nick, 2026-12-02 (`docs/decisions.md`, *the studio's layers serve the
+engine too, and sessions talk while they work*): two tickets that
+"supposedly" have no blockers start at once, then turn out to share an
+area. Today that shows up at the merge or in a later retro, as a
+conflict, duplicated work or two ways of doing one thing. He wants a
+session to broadcast "I'm working on this file now for this reason",
+and a concerned session to answer "I'm also on it" or "tell me early
+what you decide", with the line open during the work. It is for the
+engine's tickets and every game's items (the same decision: the
+studio's layers serve the engine too).
+
+What exists, checked 2026-12-02 (the decision lists it): each harness
+has messaging of its own (Claude Code's `SendMessage` and agent teams'
+mailbox, Codex's `codex queue`), and none crosses harnesses or knows
+which files a session is on. MCP Agent Mail has inboxes and advisory
+file leases, as a server of its own (ADR-0187 §8 rejects one for live
+state). So the channel is part of the journal 3703 builds, addressed by
+the same resources the claims use (ADR-0187 §3), and each harness only
+delivers it (3731).
+
+The prediction (3568's score, 3570's doubts, the planner's
+`InferredExclusive` and `Soft` edges, ADR-0187 §2) catches an overlap
+before a run starts; this catches the one it missed, while both runs
+can change course. A missed overlap is evidence for the conflict
+weights (3599, 3941).
+
+**From 3729 (done):** the `work-ticket` skill's §2 *Tell the other
+sessions* and §3 *Keep the other sessions told* carry the protocol
+through the harness's own messaging (`ListAgents` and `SendMessage` in
+Claude Code; `codex queue` to a known session in Codex, whose 0.173 has
+no session list without a terminal). Replace that part with `shuyi work
+say`, `reply` and `inbox`, keeping the message shapes (`[shuyi-intent]`,
+`[shuyi-reply]`, the `Coordinated:` line) and the harness's own
+messaging only as the push 3731 describes.
+
+**Either order with 3705:** if 3705 is done, `status` gains the
+reader's unread count and its open threads, each a ref; if not, nothing
+to do (3705 shows them).
+
+**Either order with 3755:** if 3755 is done, add a `fix { key, owner,
+state }` event for each claim, `wontfix` and release of
+`cargo xtask fix`. It names no resource, so it is addressed to every
+live run that 3754's filter keeps;
+if not, nothing to do (3755 adds the event to this journal).
+
+**From 3754 (done):** the addressing below, for every event `fix`
+included, leaves out the runs `peers::eligible` leaves out (another
+repository not listed in `shuyi.peers.repository`, an item done on
+`main`), and reads that setting for the repositories it may reach. The
+rule is `peers::eligible` in `crates/xtask/src/tickets/peers.rs`, with
+the file-local types and helpers it calls: pure, and calling nothing of
+xtask outside that file. The file's `run`, `git`, `read_repository` and
+`read_prs` are the command's I/O (`crate::api::Runner`,
+`crate::ids::repo_of`), not the rule: this ticket ports the rule into its
+own code, wherever that lives (Shuyi Crew after 3758), and the engine's
+`cargo xtask tickets peers` keeps its own copy, as no engine gate may run
+a Crew binary.
+
+**Either order with 3708:** if 3708 is done, add rows to the `conduct`
+skill's journal-event table: an `overlap` with no `agree` pauses the
+later run, as a conflict does; an `agree` adds its `Discovered` edge;
+the conductor hands each worker its unread lines at its next step; if
+not, nothing to do (3708 writes those rows).
+
+## Nick input
+
+None.
+
+## Scope
+
+**In:**
+- **Journal events** (3703's schema in `crates/cli/schemas/`, a new
+  minor version):
+  - `intent { run, resources, paths, why }`: a run is starting on these;
+  - `reply { to: E<n>, run, kind, resources, why }`, `kind` one of
+    `overlap` (me too), `tell_me` (send me your choice), `concern`,
+    `ack`; `resources` is the part of the intent's resources the reply
+    is about, all of them when not given;
+  - `choice { run, resources, what, thread: E<n> }`: a run's decision on
+    a resource, sent to those who asked `tell_me`;
+  - `agree { thread: E<n>, owner: run, shape }`: who builds the shared
+    piece, and its shape (a signature, a file, a name).
+  A run is a live claim (3572's ref for a ticket, 3703's `claims.ron`
+  for a game's item): its item id and branch. `why`, `what` and `shape`
+  are at most 280 bytes each.
+- **Addressing is computed, never chosen.** An event reaches every other
+  live run whose claims, predicted footprint (3567 for a ticket, 3711's
+  for a game's item, as 3703 maps paths) or open intents share one of
+  its resources; `--to <run>` adds one by hand. The answer names each
+  addressee and why (`shares registry:contract-version`).
+  **Either order with 3711:** if 3711 is done, a game's run is
+  addressed by its item's footprint too; if not, a game's run is
+  addressed by its claims and intents only, and 3711 adds its
+  footprints to the addressing.
+- **Commands** in `crates/cli` (`shuyi work …`):
+  - `say <paths|resources> --why <text> [--as <run>]`;
+  - `reply E<n> --kind overlap|tell-me|concern|ack [--on <resources>]
+    --why <text>`;
+  - `choice <resources> --what <text> [--thread E<n>]`;
+  - `agree E<n> --owner <run> --shape <text>`;
+  - `inbox [--as <run>] [--since E<n>] [--budget BYTES] [--peek]
+    [--json]`: the unread events addressed to the run, by thread,
+    oldest first, deterministic, 2,048 bytes by default, each line a
+    ref; reading marks them read for that run, and `--peek` reads
+    without marking.
+  None leaves the machine: they write the clone's journal only. Each
+  takes `--as <run>`; `say` and `reply` take no `--ack` (they change no
+  item, as `claim --staged` takes none, ADR-0187 §4); `agree` changes
+  the plan, so it takes `--ack R<n>` (3705).
+- **A run speaks only for itself.** `--as` defaults to the run whose
+  claim holds the current worktree's branch, and a command that names
+  another run (an `ack`, an `agree`, an `inbox` that marks) is refused
+  naming the worktree that holds it; only the conductor (`--as main`,
+  ADR-0187 §4) may read a worker's inbox for it, with `--peek`. As with
+  the charter's read ids, this guards against mistakes, not against a
+  session of the same user set on doing harm.
+- **The automatic intent.** 3703's pre-commit `claim --staged` writes an
+  `intent` whenever the run first claims a resource, whether or not
+  another run names it yet, so a later run on that resource finds it
+  and both are addressed. Its `why` is the item's id and title (a
+  pre-commit hook runs before git has the message), or the step of its
+  `## Progress` note (3573) when it has one. It reaches only the runs
+  addressing finds, and none when there are none. A run that never
+  calls `say` is still heard, at its first commit.
+- **The piggyback.** Every `shuyi work` answer carries `inbox: { unread:
+  <n>, oldest: E<n> }` for the run named by `--as` or the branch, so a
+  bare MCP client with no hook sees there is mail.
+- **The guard, whatever the harness:** the pre-commit hook refuses a
+  commit that writes a resource on which a `concern` addressed to this
+  run has no `ack` or `agree` from it, naming the thread, the sender and
+  `shuyi work reply E<n> --kind ack --why …`. Only a concern holds a
+  commit; `overlap` and `tell_me` never do.
+- **The planner:** an `agree` writes a `Discovered` edge (ADR-0187 §2)
+  from the non-owner to the owner, for the rest of the run; the
+  non-owner lands after the owner. The edge is met when the owner's
+  item is done on `main`, as a hard edge is (ADR-0187 §2), journal or
+  no journal. When the owner's claim is released or goes stale
+  (3572's rule) and its item is not done, the edge drops and exactly
+  one non-owner becomes the owner: the live one whose `agree` came
+  first in the journal (lowest event id). It gets a `choice` event
+  saying it now builds the shared piece; each other non-owner's edge
+  moves to it, with a `choice` saying so. After a lost journal, a
+  non-owner records its edge again from its own PR body's
+  `Coordinated:` line (`agree` again), and the skill says so.
+- **What the journal can lose.** Its files may be rebuilt or lost
+  without harm to the repository (ADR-0187 §1), and a lost journal
+  loses its waiting concerns, so a commit then goes through: a concern
+  is advice, and its guard makes sure it is read, not that it is never
+  lost. Agreements outlive it in the PR bodies' `Coordinated:` lines.
+  The hook reads concerns when it runs; a concern written after that
+  holds the next commit, not the one already admitted.
+- **The learning:** an `overlap` between two runs the planner let run
+  together is a journal fact the conflict weights read as a missed pair.
+  **From 3599 (done):** `cargo xtask conflict-report`'s learner
+  (`conflict_report::learn`) learns each file's and each word's rate
+  from the replayed pairs. **From 3941 (done):** it learns each
+  resource's rate too (`conflict_report::resource_rates`, the weights'
+  `resources`), and this ticket adds the count to them: each `overlap`
+  as a conflict of the resources it names, once per pair and resource
+  however many replies and merge conflicts say it, a pair the replay
+  found conflicted too counted once.
+  Since the journal stays in its clone, `shuyi work
+  inbox --pr-lines` prints one line per overlap thread of the run,
+  `Overlap: <other item> on <resources>`, and the skill parts put them
+  in the PR body beside `Coordinated:`. The weekly job
+  (`.github/workflows/conflict-report.yml`) reads them from the merged
+  PRs' bodies (`gh pr list --json body`); a local run also reads the
+  clone's journal, and a pair found in both counts once.
+- **An ADR amending ADR-0187** (`write-adr`): §1's live-state list gains
+  the messages; §6's matrix gains the row "message a running session"
+  (Claude Code: `SendMessage` between local sessions, agent teams'
+  mailbox; Codex: `codex queue`; Cursor: to verify; bare client: the
+  piggyback and the commit refusal).
+- The `shuyi-worktrees` pack skill (3703) gains the session's part: say
+  at the start, read the inbox at each step, answer an overlap or a
+  concern before the next commit, record each `agree` in the PR body's
+  `Coordinated:` line.
+- **Either order with 3739:** if 3739 is done, write the ownership
+  model in its harness and list its invariants in *Tests required*:
+  one owner per overlapping pair at a time; in every delivery order, a
+  commit that writes a resource is held exactly when, at the hook's
+  check, a concern on that resource addressed to the run has no `ack`
+  or `agree` from it (the guard above); a hand-over leaves exactly one
+  owner. If
+  not, nothing to do (3739 writes it).
+
+**Out (do not do):**
+- Delivery through a harness's hooks or messaging: 3731.
+- A `waits` reply, and the `landed` event that reaches the runs that
+  wait, however an item lands (on GitHub too): 3752.
+- Addressing by course (a course's landings to every live run on it,
+  and to a run that waits on the user): 3751.
+- Running the non-owner stacked on the owner's branch: 3720.
+- Messages between clones or machines: not planned; a message stays in
+  the clone's journal.
+- Reading a message as an instruction: a reply is advice; it never
+  changes an item's scope (`docs/decisions.md`, 2026-12-02).
+
+**Estimated size:** about 1,300 lines (code 600, tests 450, docs, the
+ADR and skills 250).
+
+**Split:** past 1,000 lines, split off `agree`'s edge and the learning
+into a new ticket.
+
+## Implementation steps
+
+1. The four events in the journal schema; their version bump.
+2. Addressing over claims, footprints and intents, pure, in
+   `crates/cli/src/work/` with unit tests; the order is by resource id
+   then run, never by a map's iteration.
+3. `say`, `reply`, `choice`, `agree` and `inbox`; the read marks per run
+   under `<git common dir>/shuyi-crew/`.
+4. The piggyback field on every `shuyi work` answer.
+5. The pre-commit hook: the automatic intent and the concern refusal.
+6. `agree`'s `Discovered` edge into `shuyi_work::plan`'s inputs.
+7. The ADR, the skill parts, `sync-agent-skills.ps1 -Check`, the docs.
+
+## Acceptance criteria
+
+- [ ] Two worktrees of one clone, runs A and B, B's footprint naming a
+      file A says it starts on: B's `inbox` holds A's intent, naming the
+      shared resource; a third run with no shared resource gets nothing.
+- [ ] A commit in A to that file, with B's `concern` unanswered, is
+      refused, naming B and the thread; after A's `ack` it succeeds.
+- [ ] A run that never called `say` sends an intent at its first commit
+      on a resource another run names.
+- [ ] Two runs whose footprints both miss a file: the first to commit
+      it records an intent addressed to no one, and the second's first
+      commit of it addresses the first.
+- [ ] `agree` with B as the owner makes `plan` hold A's landing after B
+      with code `discovered`.
+- [ ] Every `shuyi work` answer carries the `inbox` field.
+- [ ] An `ack` naming another worktree's run is refused, naming it.
+- [ ] When the owner's claim goes stale before it lands, with two
+      non-owners, only the one that agreed first gets the build
+      `choice`; the other's edge moves to it.
+- [ ] An owner whose item is done on `main` meets the edge, and no
+      `choice` is sent when its claim is later deleted.
+- [ ] `inbox --pr-lines` prints one `Overlap:` line per overlap thread
+      of the run, naming the other item and the resources.
+- [ ] `inbox --peek` is byte-identical for one journal read twice, and
+      fits its budget, saying what it cut; a plain `inbox` then answers
+      the same, and the next one answers nothing new.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      `cargo test --workspace` and `cargo deny check` pass.
+
+*(On the move from the engine: its criteria for the engine's book, skill
+pack and guides were dropped, as Shuyi Crew has none of them, and its
+`run-gates` line became Shuyi Crew's checks.)*
+
+## Tests required
+
+- Unit: addressing (claims, footprints, intents, `--to`), its order,
+  the 280-byte limits.
+- Integration: two worktrees of a temporary repository; each case
+  above; two writers saying at once (two threads).
+
+## Completion notes
