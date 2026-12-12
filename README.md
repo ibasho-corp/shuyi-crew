@@ -1,0 +1,57 @@
+# Shuyi Crew
+
+**Shuyi Crew** runs many agent sessions on one repository's tickets at
+once. It reads a repository's work items, asks the project which ones
+touch the same files, plans which may run together and in what order,
+starts a coding agent on each, keeps their claims and their messages,
+and lands what passes the project's own checks. It knows no game and no
+engine: it works for any git repository with tickets or work items, and
+reaches a project only through the commands that project names in its
+`shuyi-crew.ron` ([`docs/shuyi-crew-ron.md`](docs/shuyi-crew-ron.md)).
+Its crates are `shuyi-crew` (the program) and `shuyi-crew-plan` (the
+pure planner).
+
+**Shuyi Studio** is the mod: the plugins and hooks that turn a harness
+(Claude's desktop app and Claude Code first, then Codex and Cursor) into
+one pane for that work. It lives in [`studio/`](studio/README.md) for
+now, and gets its own repository, `ibasho-corp/shuyi-studio`, later.
+
+Both came out of [Shuyi Engine](https://github.com/ibasho-corp/shuyi-engine),
+an open-source 2D game engine in Rust, whose own process they were first
+built for. The engine and the game Visions of Shuyi stay their first
+users; they don't depend on either.
+
+## Status
+
+Nothing works yet. The program prints its version and its help, and the
+planner's crate is empty but for the checks that keep it pure. The work
+is in [`tickets/open/`](tickets/open/).
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms
+or conditions.
+
+### Who owns it
+
+Shuyi Crew and Shuyi Studio belong to Nick Wentz personally. Their
+repository is hosted in the GitHub organization of Ibasho Corp., the
+company that makes Visions of Shuyi, for convenience only. That doesn't
+transfer their ownership, and gives Ibasho Corp. no rights in them
+beyond those the licenses above give everyone.
+
+### The name
+
+"Shuyi" is a person's name, and the names Shuyi Crew and Shuyi Studio
+are not covered by the licenses above. You're welcome to say your
+project is "run with Shuyi Crew". Please give a fork its own name, and
+don't present a fork or a product as official.

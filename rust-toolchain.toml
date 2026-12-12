@@ -1,0 +1,7 @@
+# The pinned Rust: the same version as Shuyi Engine's
+# (`ibasho-corp/shuyi-engine`'s `rust-toolchain.toml`). The no-std target
+# is CI's build of `shuyi-crew-plan` without `std`.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+targets = ["thumbv7em-none-eabihf"]

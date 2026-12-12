@@ -1,0 +1,7 @@
+# The planner holds no float (src/lib.rs). Clippy reads this file for this
+# crate only: a float written as a type fails here, float arithmetic fails
+# on `clippy::float_arithmetic`, and `tests/no_floats.rs` catches the rest.
+disallowed-types = [
+    { path = "f32", reason = "the planner is pure and holds no float (ADR-0187 §2 of Shuyi Engine): use an integer, such as a count or per mille" },
+    { path = "f64", reason = "the planner is pure and holds no float (ADR-0187 §2 of Shuyi Engine): use an integer, such as a count or per mille" },
+]

@@ -1,0 +1,92 @@
+# AGENTS.md
+
+How to work on Shuyi Crew and Shuyi Studio. This applies to people and
+coding agents alike; Claude Code reads it through `CLAUDE.md`. Read
+[`README.md`](README.md) first.
+
+The process is light on purpose: Shuyi Engine's habits that cost nothing
+(tickets, one ticket = one branch = one PR, the licenses, fmt, clippy,
+the tests, cargo-deny), and none of its heavy gates until one of this
+repository's own tickets shows the need.
+
+## Who decides what
+
+- **Nick (owner)** decides the product: names, licenses, what goes
+  public, who may contribute, which parked work starts. He does not
+  review code and doesn't want technical questions.
+- **The coding agent** decides everything technical.
+
+## Rules
+
+1. **One ticket = one branch = one PR**, worked from `tickets/open/`
+   with the `work-ticket` skill. The PR moves the ticket to
+   `tickets/done/`.
+2. **No unticketed work.** Found something else to do? Write a ticket
+   (`write-ticket` skill).
+3. **Parked stays parked.** A ticket whose title starts with `Parked:`
+   is not started until Nick unparks it.
+4. **It knows no game and no engine.** No dependency on any crate of
+   Shuyi Engine (`deny.toml` bans each by name), no parsing of
+   `shuyi.ron`, of Rust or of asset files. A project is reached only
+   through the commands its `shuyi-crew.ron` names
+   ([`docs/shuyi-crew-ron.md`](docs/shuyi-crew-ron.md)), and their
+   output.
+5. **Its state is its own.** Shuyi Crew keeps its state under
+   `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`, never under
+   `refs/shuyi/*` or `<git common dir>/shuyi/`, which are Shuyi
+   Engine's.
+6. **Shuyi Studio fails open.** In a repository without a
+   `shuyi-crew.ron`, every hook of the mod exits 0 and does nothing, so a
+   broken mod can never stall a session on another project.
+7. **The planner is pure.** `shuyi-crew-plan` has no I/O, no clock and no
+   floats: it is `no_std`, CI builds it without `std`, and clippy and
+   its `no_floats` test refuse a float (its crate docs).
+8. **Ids.** This repository's tickets are `0001` and up. The tickets
+   moved here from Shuyi Engine keep their 37xx numbers. An engine
+   ticket is written `engine#NNNN`, the game's `game#NNNN`. An
+   `engine#` id may be a blocker here; a `crew#` id is never one in the
+   engine.
+9. **Tests are the review.** Before pushing: `cargo fmt --all --check`,
+   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
+   --workspace` and `cargo deny check`. CI runs the same, and builds the
+   planner without `std`. Never weaken a gate to pass it.
+
+### From Shuyi Engine, word for word
+
+Shuyi Engine's rules 7, 11, 12 and 14 hold here as written there. Their
+ADRs, tickets and decisions are the engine's
+([`ibasho-corp/shuyi-engine`](https://github.com/ibasho-corp/shuyi-engine)).
+
+7\. **Licenses.** The engine is MIT OR Apache-2.0. Ship only
+   dependencies and assets under the permissive licenses in ADR-0002 §8:
+   no GPL, LGPL, MPL or copyleft, nothing non-commercial, nothing that
+   costs money. Watch default features that pull in denied code
+   (ADR-0004 §7). Every non-crate asset goes in `THIRD_PARTY_ASSETS.md`
+   once one exists.
+
+11\. **Never write a bare `@word` on GitHub** (PR title or body, commit
+    message, comment, release notes). GitHub turns it into a mention of
+    that user. Put it in backticks or drop the `@`.
+
+12\. **Never open a PR or an issue on another project** ([decision of 2026-11-10](https://github.com/ibasho-corp/shuyi-engine/blob/main/docs/decisions.md#2026-11-10-no-prs-or-issues-on-other-projects)).
+    A bug in a dependency is fixed or worked around here, in this
+    repository, and stays so until a release of the dependency fixes it
+    on its own. No ticket plans a PR or an issue upstream, or waits on
+    one.
+
+14\. **A fixed problem stays fixed** (ticket 3574). A fix covers the
+    problem's whole class (every writer, thread, test or path of its
+    kind), not the one instance that failed, and leaves a guard that
+    fails when it comes back: a test, a `cargo xtask` check, a lint.
+    A sentence in a skill or the notes is not a guard. A fixed bug's
+    completion notes name it on a `Guard:` line, which the ticket lint
+    asks for (the `work-ticket` skill, §3 and §5). A bug that was fixed
+    before names the ticket whose fix didn't hold (`write-ticket`).
+
+## Environment
+
+- Nick's machine: Windows 11, Rust with the **GNU** host toolchain; no
+  MSVC. Never require MSVC locally.
+- The pinned Rust (`rust-toolchain.toml`) is Shuyi Engine's, and moves
+  when the engine's does.
+- Git remote: `https://github.com/ibasho-corp/shuyi-crew` (public).
