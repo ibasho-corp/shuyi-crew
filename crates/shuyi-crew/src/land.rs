@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use shuyi_crew::cap::{jobs_per_session, with_jobs};
 use shuyi_crew_plan::{
-    Command, Lock, LockHeld, LockVerdict, Step, Target, land_steps, releases_on_failure, verdict,
+    Command, Lock, LockHeld, LockVerdict, PrState, Step, Target, land_steps, releases_on_failure,
+    verdict,
 };
 
 use crate::config::Config;
@@ -204,6 +205,7 @@ fn land(
         logs: attempt_folder(&store.dir().join("land").join(item))?,
         mutated: false,
         published: false,
+        said: Vec::new(),
     };
     for (i, step) in steps.iter().enumerate() {
         let done = if STOPPED.load(Ordering::SeqCst) {
@@ -293,9 +295,19 @@ struct Lander<'a> {
     /// Whether the item is out (pushed, or merged into `main`): nothing
     /// after that puts the branch back.
     published: bool,
+    /// What it said already while it waited for the lock, each said once.
+    said: Vec<String>,
 }
 
 impl Lander<'_> {
+    /// Says `what` on standard error, unless it was said already.
+    fn say_once(&mut self, what: String) {
+        if !self.said.contains(&what) {
+            eprintln!("shuyi-crew: {what}");
+            self.said.push(what);
+        }
+    }
+
     fn note(&self, kind: Kind) -> Result<(), String> {
         self.store
             .lock()?
@@ -511,7 +523,7 @@ impl Lander<'_> {
     }
 
     /// What this lander sees of the land ref `record`.
-    fn see(&self, record: &Record, me: &Me) -> LockHeld {
+    fn see(&mut self, record: &Record, me: &Me) -> LockHeld {
         match &record.pushed {
             None => {
                 let here = record.host == me.host;
@@ -525,11 +537,23 @@ impl Lander<'_> {
                 let main = &record.main;
                 let merged = fetch_main(self.root, main).is_ok()
                     && merged(self.root, &format!("origin/{main}"), pushed);
+                let pr = self.pr_state(record);
+                // The branch gone is read only when the project's command
+                // doesn't say: an open pull request's branch may be gone.
                 let closed = !merged
+                    && pr == PrState::Unnamed
                     && matches!(
                         refs::listed(self.root, &format!("refs/heads/{}", record.branch)),
                         Ok(None)
                     );
+                if pr == PrState::Merged && !merged {
+                    self.say_once(format!(
+                        "{}'s pull request is merged, but {}'s `{main}` doesn't have its recorded push ({}): the merge was of an earlier push, so the land lock is kept until this one lands",
+                        record.item,
+                        refs::REMOTE,
+                        pushed.head
+                    ));
+                }
                 let adopting = record
                     .adopter
                     .as_ref()
@@ -537,8 +561,52 @@ impl Lander<'_> {
                 LockHeld::Pushed {
                     merged,
                     closed,
+                    pr,
                     adopting,
                 }
+            }
+        }
+    }
+
+    /// What the project's `land.pr_state` says of `record`'s pull request:
+    /// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
+    /// when it fails or prints another word.
+    fn pr_state(&mut self, record: &Record) -> PrState {
+        let Some(line) = &self.config.land.pr_state else {
+            return PrState::Unnamed;
+        };
+        // The branch comes from `origin`: one the shell would read as more
+        // than a name never reaches it.
+        if !branch_name(&record.branch) {
+            self.say_once(format!(
+                "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name (letters, digits, `.`, `_`, `-` and `/`): the land lock is kept",
+                record.branch
+            ));
+            return PrState::Unread;
+        }
+        let command = ProjectCommand::new(
+            "land.pr_state",
+            line,
+            &[("{branch}", record.branch.as_str())],
+        );
+        let answer = capture(self.root, &command, None, None).and_then(|ran| {
+            if !ran.status.success() {
+                return Err(format!("{} {}", command.name(), exited(ran.status)));
+            }
+            let out = String::from_utf8_lossy(&ran.stdout).into_owned();
+            pr_word(&out).ok_or_else(|| {
+                format!(
+                    "{} printed `{}`, not `open`, `merged` or `closed`",
+                    command.name(),
+                    out.trim()
+                )
+            })
+        });
+        match answer {
+            Ok(pr) => pr,
+            Err(why) => {
+                self.say_once(format!("{why}: the land lock is kept"));
+                PrState::Unread
             }
         }
     }
@@ -991,6 +1059,26 @@ impl Lander<'_> {
         }
         out
     }
+}
+
+/// The state `out`, a `land.pr_state`'s output, says: one word, any case.
+fn pr_word(out: &str) -> Option<PrState> {
+    match out.trim().to_ascii_lowercase().as_str() {
+        "open" => Some(PrState::Open),
+        "merged" => Some(PrState::Merged),
+        "closed" => Some(PrState::Closed),
+        _ => None,
+    }
+}
+
+/// Whether `branch` is a plain branch name, which a shell reads as one
+/// word.
+fn branch_name(branch: &str) -> bool {
+    !branch.is_empty()
+        && !branch.starts_with('-')
+        && branch
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
 /// Whether the worktree has no change and no untracked file, whatever the
@@ -1795,6 +1883,20 @@ mod tests {
             Record::parse(&pushed.message().replace("Tree: t\n", "")),
             None
         );
+    }
+
+    #[test]
+    fn a_pr_state_is_one_word_of_three_any_case() {
+        assert_eq!(pr_word("open\n"), Some(PrState::Open));
+        assert_eq!(pr_word("  MERGED\r\n"), Some(PrState::Merged));
+        assert_eq!(pr_word("Closed"), Some(PrState::Closed));
+        for bad in ["", "draft", "open merged", "\"OPEN\"", "opened"] {
+            assert_eq!(pr_word(bad), None, "{bad}");
+        }
+        assert!(branch_name("t0011-land/pr_state.2"));
+        for bad in ["", "-x", "a;b", "a b", "$(x)", "a`b`", "a'b"] {
+            assert!(!branch_name(bad), "{bad}");
+        }
     }
 
     #[test]

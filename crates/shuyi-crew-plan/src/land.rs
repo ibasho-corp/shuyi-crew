@@ -211,10 +211,28 @@ pub enum LockHeld {
         merged: bool,
         /// `origin` no longer has the branch, and it isn't merged.
         closed: bool,
+        /// What the project's `land.pr_state` says of its pull request.
+        pr: PrState,
         /// Another landing of its item is taking it over: its lander is
         /// alive, or on another machine, where it can't be seen.
         adopting: bool,
     },
+}
+
+/// What the project's `land.pr_state` command says of a pushed lock's
+/// pull request (ticket 0011).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrState {
+    /// The project names no `land.pr_state`: `origin` alone is read.
+    Unnamed,
+    /// It printed `open`.
+    Open,
+    /// It printed `merged`.
+    Merged,
+    /// It printed `closed`.
+    Closed,
+    /// It failed, or printed something else.
+    Unread,
 }
 
 /// Why a lock is let go of.
@@ -261,6 +279,14 @@ pub enum LockVerdict {
 ///   is taking it over first), and every other lander waits. Nothing else
 ///   frees it, not a crash and not `land --break`, which only clears an
 ///   adopter that is gone.
+///
+///   Merged or closed is `origin`'s word ([`PrState::Unnamed`]: the
+///   pushed commit, or its tree, on `main`; the branch gone), or the
+///   project's `land.pr_state`'s when it names one: `closed` frees it;
+///   `merged` frees it only when `main` has the push too (else the pull
+///   request merged an earlier push); `open` frees it never, even with
+///   its branch gone. An answer it doesn't read keeps it: everyone
+///   waits, its own item too.
 /// - Taken: only a lander on its holder's machine can tell its holder is
 ///   gone, and frees it then. Across machines, a lander waits; a person
 ///   who knows the holder crashed frees it with `land --break`.
@@ -269,12 +295,26 @@ pub fn verdict(held: LockHeld, mine: bool) -> LockVerdict {
         // A landing taking it over is still running: nothing frees it,
         // not even the merge of the push before, until it ends (or
         // `land --break` clears an adopter that is gone).
-        LockHeld::Pushed { adopting: true, .. } => LockVerdict::Wait,
-        LockHeld::Pushed { merged: true, .. } => LockVerdict::Free(Freed::Merged),
-        LockHeld::Pushed { closed: true, .. } => LockVerdict::Free(Freed::Closed),
+        LockHeld::Pushed { adopting: true, .. }
+        | LockHeld::Pushed {
+            pr: PrState::Unread,
+            ..
+        } => LockVerdict::Wait,
         LockHeld::Pushed {
-            adopting: false, ..
-        } if mine => LockVerdict::Adopt,
+            merged: true,
+            pr: PrState::Unnamed | PrState::Merged | PrState::Closed,
+            ..
+        } => LockVerdict::Free(Freed::Merged),
+        LockHeld::Pushed {
+            closed: true,
+            pr: PrState::Unnamed,
+            ..
+        }
+        | LockHeld::Pushed {
+            pr: PrState::Closed,
+            ..
+        } => LockVerdict::Free(Freed::Closed),
+        LockHeld::Pushed { .. } if mine => LockVerdict::Adopt,
         LockHeld::Taken {
             here: true,
             alive: false,
@@ -425,6 +465,7 @@ mod tests {
         let pushed = |merged, closed, adopting| LockHeld::Pushed {
             merged,
             closed,
+            pr: PrState::Unnamed,
             adopting,
         };
         for mine in [false, true] {
@@ -454,6 +495,56 @@ mod tests {
         );
         // Another landing of the same item is taking it over: one at a time.
         assert_eq!(verdict(pushed(false, false, true), true), LockVerdict::Wait);
+    }
+
+    #[test]
+    fn the_projects_pr_state_says_merged_or_closed_when_named() {
+        let pushed = |merged, closed, pr| LockHeld::Pushed {
+            merged,
+            closed,
+            pr,
+            adopting: false,
+        };
+        for mine in [false, true] {
+            let kept = if mine {
+                LockVerdict::Adopt
+            } else {
+                LockVerdict::Wait
+            };
+            for (merged, closed) in [(false, false), (false, true), (true, false)] {
+                // Closed: freed, its branch kept or not.
+                let freed = if merged { Freed::Merged } else { Freed::Closed };
+                assert_eq!(
+                    verdict(pushed(merged, closed, PrState::Closed), mine),
+                    LockVerdict::Free(freed)
+                );
+                // Open: kept, even with its branch gone or main having it.
+                assert_eq!(verdict(pushed(merged, closed, PrState::Open), mine), kept);
+                // Unread: kept, and its own item waits too.
+                assert_eq!(
+                    verdict(pushed(merged, closed, PrState::Unread), mine),
+                    LockVerdict::Wait
+                );
+            }
+            // Merged: freed only when main has the push.
+            assert_eq!(
+                verdict(pushed(true, false, PrState::Merged), mine),
+                LockVerdict::Free(Freed::Merged)
+            );
+            for closed in [false, true] {
+                assert_eq!(verdict(pushed(false, closed, PrState::Merged), mine), kept);
+            }
+            // A landing taking it over still runs: whatever the answer.
+            for pr in [PrState::Open, PrState::Merged, PrState::Closed] {
+                let adopting = LockHeld::Pushed {
+                    merged: true,
+                    closed: false,
+                    pr,
+                    adopting: true,
+                };
+                assert_eq!(verdict(adopting, mine), LockVerdict::Wait);
+            }
+        }
     }
 
     #[test]

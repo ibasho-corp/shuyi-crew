@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 0011 — `land` reads a pull request's state
@@ -63,14 +63,14 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A pushed lock whose `pr_state` prints `closed`, its branch still on
+- [x] A pushed lock whose `pr_state` prints `closed`, its branch still on
       `origin`, is freed (`land-lock` `closed`), and the next item lands.
-- [ ] `merged` frees it as `merged` when `main` has the recorded push,
+- [x] `merged` frees it as `merged` when `main` has the recorded push,
       and keeps it, saying why, when it doesn't (a merge of an earlier
       push); `open` keeps it, even when the branch is gone.
-- [ ] A `pr_state` that fails or prints another word keeps the lock, the
+- [x] A `pr_state` that fails or prints another word keeps the lock, the
       landing waiting with the error said once.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -79,3 +79,25 @@ None.
   writes; each criterion.
 
 ## Completion notes
+
+`land.pr_state` (`{branch}` its placeholder, checked when the file is
+read) is run by a lander that sees a pushed lock, through the same
+`capture` as the land steps, so a command that leaves a process holding
+its pipes never holds the lander. Its one word, any case, is a new
+`PrState` in the planner, and `LockHeld::Pushed` carries it: `verdict`
+frees on `closed` (as `merged` when `main` has the push too), on
+`merged` only with `main` having the push, never on `open`, and an
+unread answer is a wait for every lander, the lock's own item too (no
+take-over on an answer it can't read). Without the field, nothing
+changes: `origin` is read as before. The mismatch (`merged`, `main`
+without the push) and an unread answer are said once a landing, however
+many times it looks.
+
+Deviation: the record's branch comes from `origin`, and is substituted
+into a shell line; a branch that isn't a plain name (letters, digits,
+`.`, `_`, `-`, `/`) is never given to the shell, and is an unread
+answer. The fixture's `pr_state` is `git config --file <answers>
+pr.{branch}`, not a step of the test binary: libtest prints its own
+lines on standard output, and the answer must be one word.
+
+Follow-ups: none.

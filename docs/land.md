@@ -152,9 +152,28 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   became of the lander that pushed; only the same item, on the same
   branch and for the same `main`, takes it over, while no other landing
   of it is (one alive, or
-  on another machine). Shuyi Crew reads no pull request from the host:
-  a pull request closed with its branch kept holds the lock until the
-  branch is deleted.
+  on another machine). Shuyi Crew calls no host's API itself: what a
+  pull request is, the project says by the command it names,
+  `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
+  such as `gh pr view {branch} --json state --jq .state`. A lander that
+  sees a pushed lock runs it, `{branch}` the lock's branch, and reads
+  one word, any case:
+  - `closed` frees it (`closed`), its branch kept on `origin` or not;
+  - `merged` frees it (`merged`) only when `origin`'s `main` has the
+    recorded push, as above. A pull request the host merged while a
+    landing of its item was taking the lock over (a fix on top) merged
+    an earlier push: the lock is kept, and the mismatch said, until the
+    recorded push lands;
+  - `open` keeps it, even with its branch gone;
+  - a command that fails, or prints another word, keeps it, its own item
+    waiting too: the landing waits, the error said once, naming the
+    command.
+
+  A branch on `origin` that isn't a plain name (letters, digits, `.`,
+  `_`, `-` and `/`) is never given to the shell: that answer is unread.
+  Without `land.pr_state`, `origin` is all it reads: a pull request
+  closed with its branch kept holds the lock until the branch is
+  deleted.
 - **The ref, taken before its push**, is let go of by a lander on the
   same machine as its holder, once the holder's process is gone (no
   process with its id and start time). A lander on another machine can't
