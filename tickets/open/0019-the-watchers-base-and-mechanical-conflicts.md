@@ -60,7 +60,12 @@ None.
   Nor is a path that either side deleted, which `regenerate` need not
   rewrite (and the item's deletion fails the landing, below): `watch` reads `merge-tree`'s stage lines (dropping
   `--name-only`), and a path with no stage 2 or no stage 3 entry is a
-  deletion, not mechanical.
+  deletion, not mechanical. Nor is a path that a commit of an item's
+  own range (from its fork with the base to its tip; for a conflict
+  between two runs, either's) deletes, though a later commit adds it
+  back: the tips' merge shows all three stages, but the rebase replays
+  that commit and stops on the deletion (`git log --diff-filter=D
+  --name-only <fork>..<tip>`; probed on Git 2.55).
 - `land`'s rebase step exists: 3704 is done, and its rebase takes
   `main`'s side (`git checkout --ours`) of each conflicted path the
   project's `land.mechanical` command prints, and fails a stop with any
@@ -109,6 +114,10 @@ A suggested plan.
       branch modified gives a `conflict` with that path not mechanical;
       the conductor fixture pauses on it. (Landing the deleting item
       after the other: 0031's criterion.)
+- [ ] A branch that deletes a `regenerated` fixture file in one commit
+      and adds it back changed in a later one, against a base that
+      changed it, gives a `conflict` with that path not mechanical; the
+      conductor fixture pauses on it. (Its landing: 0031's criterion.)
 - [ ] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture
@@ -120,7 +129,8 @@ A suggested plan.
 - Unit: the mechanical marking from a fixture resources answer, an
   `Append` resource without `regenerated` included, and a
   `regenerated` path with only stages 1 and 2 (modify/delete) not
-  marked.
+  marked, and one with all three stages that a commit of the range
+  deleted not marked.
 - Integration: a bare remote and two clones for `--fetch`, one with a
   fetch refspec that doesn't cover `main`; two branches landed in turn
   over a conflicting `regenerated` fixture resource, and over it plus

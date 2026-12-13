@@ -122,6 +122,10 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
   `direction:` times the item count, or, once 3708's `usage` events
   exist for the project, the median measured per-item cost times the
   item count, with its sample size; both reach the planner as integers.
+  With an even sample count the median is the mean of the two middle
+  samples, so the estimate is their sum times the item count, halved
+  and rounded up, in integers (samples 1, 1, 2, 2 and three items: 4.5,
+  estimated at 5).
   The cap's fields are in whole units: tokens (an item's sessions'
   counts summed over billing classes) and wall-clock milliseconds. An
   item is a sample for a field only when each of its sessions' `usage`
@@ -203,7 +207,8 @@ cap into a new ticket.
       than three items, the label is `budget`.
 - [ ] With a cap of 100, no spend and fixture `usage` events whose
       median per-item cost is 40, a three-item wave is estimated at 120
-      and held.
+      and held. Per-item samples 1, 1, 2 and 2 estimate a three-item
+      wave at 5.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

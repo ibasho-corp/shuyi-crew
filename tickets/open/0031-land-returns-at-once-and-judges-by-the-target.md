@@ -100,8 +100,10 @@ None.
   - for a pushed holder, that its merge is seen only after a fetch:
     the next `land` fetches `origin` before it looks, and (where 3752
     is done) the merge's `landed` line comes at this clone's first
-    `shuyi work` call after a fetch shows the merge on `origin/main`,
-    since a fetch alone writes nothing;
+    `shuyi work` call, after a fetch shows the merge on `origin/main`,
+    whose merge check completes and writes it (a fetch alone writes
+    nothing, and 3752's check fails open: a call that can't finish it
+    writes nothing, and a later one does);
   - that a closed pull request frees the lock at the next `land` that
     looks (0011's `pr_state`), and nothing before one: nothing of Shuyi
     Crew's watches the host;
@@ -206,7 +208,11 @@ A suggested plan.
       within a second, exit 3, with `land-queued` naming the holder's
       item and branch, and its message says what frees the lock; run
       again after the first item is on `main`, it lands. With `--wait`,
-      it waits as today, and past the deadline returns exit 3.
+      it waits as today, and past the deadline returns exit 3. In one
+      clone, two more `land X` while X's own lander lives before its
+      push: both return exit 3 with `land-queued`, neither touches X's
+      worktree (no rebase aborted), and a `land X` run again after that
+      lander ends takes the lock and lands X.
 - [ ] A holder that fails before its push, and one whose pull request
       closes (seen at the next `land`): each writes `land-released`,
       and the queued run's `land`, run again, takes the lock and lands.
@@ -230,7 +236,8 @@ A suggested plan.
       an answer whose `via` is a user surface pushes once.
 - [ ] A conflicted path `land.mechanical` prints, deleted by the item
       and changed on `main`, fails the landing with `main` untouched and
-      the file not restored on the item.
+      the file not restored on the item; so does one an item's earlier
+      commit deleted and a later commit added back.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required

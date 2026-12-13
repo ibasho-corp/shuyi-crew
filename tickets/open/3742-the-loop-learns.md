@@ -127,10 +127,12 @@ None. He picks which proposed tickets get written, as in every retro.
   whose verdict on the removal under 0012's decision rule is `better`
   (equal quality at lower cost counts, by that rule). A `worse` verdict
   from a round that exercised the file is evidence against the removal
-  and is named as such; one from a round that didn't, and `inside
-  noise: can't tell`, support nothing either way. A line that applies
+  and is named as such; one from a round that didn't, `inside
+  noise: can't tell` and an `unscored` round (0012) support nothing
+  either way. A line that applies
   only under a condition cites a round as evidence, for or against,
-  only when the round shows a run reached that condition (0012);
+  only when the round shows a candidate-arm run reached that condition
+  (0012; a `main` run reaching it doesn't count);
   otherwise its exercise is stated as unknown. The
   repository's rules that are boundaries or Nick's decisions (`AGENTS.md`
   rules 1 to 9 and the rules from Shuyi Engine) are never proposed for

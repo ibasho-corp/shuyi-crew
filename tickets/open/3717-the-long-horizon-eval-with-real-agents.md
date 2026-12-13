@@ -179,7 +179,8 @@ settles the spend. How often a round runs is a technical choice.
   The denominator is items landed and passing the
   grader. With none landed and passing, it reads `none completed` (the
   numerator still shown), never a number; with every run an `error`,
-  the score reads `no scored runs`, never 0. It is shown beside the score and the capped and error shares,
+  the score reads `no scored runs`, never 0, and a comparison against
+  that arm has no verdict (0012's `unscored`). It is shown beside the score and the capped and error shares,
   never folded into one number with them. The conductor's and the
   retro's shared sessions are a line of their own, not split per item.
 - **The served model is read, not assumed.** Each run records the

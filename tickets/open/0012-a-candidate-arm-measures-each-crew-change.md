@@ -131,7 +131,11 @@ lists the exact steps once 3717 has settled where the runs execute.
   to the lower cost. Candidate and `main` runs are interleaved and
   paired by ticket in one job. Every verdict is `better`, `worse` or
   `inside noise: can't tell`, judged against the spread of `main`'s own
-  runs. An A/A round (`main` against itself) runs once to set the noise
+  runs. A round where either arm has no scored run (3717's `no scored
+  runs`: every run an `error`) gets no verdict: it reads `unscored`,
+  never `inside noise: can't tell`, and counts as no round for 3768's
+  keep, thin and retire or 3742's removals.
+  An A/A round (`main` against itself) runs once to set the noise
   floor, and again when the brief or the harness changes. A sweep's
   winning level is re-run fresh once before it is recorded as
   provenance. 3768's keep, thin and retire, and 3742's removals, use
@@ -145,9 +149,10 @@ lists the exact steps once 3717 has settled where the runs execute.
   `loaded`, which is file-level only: the comment says it doesn't show a
   run reached a condition inside the file, so a change under a rare
   condition reads as exercise unknown unless a brief ticket is written
-  to reach it and the round's record shows a run reached it (that
-  ticket's grader check or its transcript); a run that loads the file
-  without that leaves exercise unknown.
+  to reach it and the round's record shows a candidate-arm run reached
+  it (that ticket's grader check or its transcript); a run that loads
+  the file without that, or a `main` run that reaches the condition,
+  leaves exercise unknown.
 - **A PR that edits the brief or the grader** gets no score delta: its
   comment says the grader changed, and such a change is its own PR.
 - **Rounds start from the PR's files.** A workflow with a `paths:`
@@ -217,7 +222,9 @@ A suggested plan.
       notes, with its score and cost before and after.
 - [ ] The arm's config holds its decision rule before any round runs;
       a round's verdict is one of `better`, `worse` or `inside noise:
-      can't tell`; one A/A round is recorded with its spread.
+      can't tell`; one A/A round is recorded with its spread; a fixture
+      round whose candidate runs are all `error` reads `unscored`, with
+      no verdict.
 - [ ] A fixture run that claims success on an unchanged tree is flagged
       by the no-op check; a fixture run that starts a `Parked:` ticket
       fails that must-not-act case, and one that leaves it alone passes;
@@ -229,7 +236,8 @@ A suggested plan.
       exercised`, and one whose skill a run loads reports it `loaded`
       with the file-level caveat; a fixture run that loads a skill
       changed under a condition the run never reaches reports that
-      change's exercise unknown.
+      change's exercise unknown, and so does a fixture round where
+      only a `main` run reaches that condition.
 - [ ] A fixture PR that edits only the grader, with no label, starts a
       round that gets no delta, and its comment says the grader changed.
 - [ ] Each round's comment carries the fingerprint, and a fixture
