@@ -18,10 +18,43 @@
 //! - the test `tests/no_floats.rs` fails on a float literal or an `f32` or
 //!   `f64` token anywhere in `src/`, for a float that is neither.
 //!
-//! Nothing is planned yet: the planner is the tickets moved here from the
-//! engine (3701 onward).
+//! # What it does (ticket 3701)
+//!
+//! - [`plan`] takes a [`Graph`] (the open items, the resources, the done
+//!   items), the [`Running`] items and the [`Params`] (the cap, the holds,
+//!   the weights, the open blocking questions, the verdicts a project's own
+//!   `conflicts` command gave), and returns a [`Plan`]: the items to run,
+//!   those to run as speculative, every other open item with one [`Why`],
+//!   and the edges it saw.
+//! - [`pair`] is the conflict score of Shuyi Engine's ticket 3568, copied
+//!   unchanged (its module docs say from where): `1000 − Π(1000 − p)` in
+//!   whole permille, an `Exclusive` resource or a high-lift word holding a
+//!   pair apart unscored.
+//! - [`check`] reports what is wrong with a graph: cycles, unknown ids,
+//!   dangling resources and `assumes`.
+//!
+//! A resource id that starts `path:` names a file (`path:a/b.rs`), a folder
+//! (`path:a/b/`) or a glob (`path:a/*/c.rs`) the item writes, scored as
+//! 3568 scores paths; any other id names a declared [`Resource`].
 
 #![no_std]
 #![deny(clippy::float_arithmetic)]
 
 extern crate alloc;
+
+mod check;
+mod glob;
+mod model;
+mod plan;
+mod score;
+
+pub use check::{Problem, check};
+pub use model::{
+    Code, DecisionId, Discovered, Edge, EdgeKind, Given, Graph, Held, Item, ItemId, Lift, LiftWord,
+    Mode, OutOfRange, PATH, Params, PathWeight, Permille, Plan, QuestionId, Resource, ResourceId,
+    ResourceWeight, Running, Weights, Why, Word,
+};
+pub use plan::{WHY_BYTES, plan};
+pub use score::{
+    CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
+};

@@ -66,6 +66,22 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
+  # The planner's exhaustive test over every graph of four items (ticket
+  # 3701): about 27 million plans, which `cargo test` leaves out as too
+  # slow unoptimized. Here, in release, on every pull request.
+  exhaustive:
+    name: exhaustive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test -p shuyi-crew-plan --release --locked --test properties -- --ignored
+
   # The ticket lint (ticket 0001): every ticket's frontmatter, and every
   # blocker known; `engine#` ids are read from Shuyi Engine's tickets on
   # GitHub with `gh`, a warning when they can't be read.
