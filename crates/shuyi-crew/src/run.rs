@@ -3,6 +3,7 @@
 //! command's exit code and standard output are read; its standard error
 //! goes to ours, shown and never parsed (`docs/shuyi-crew-ron.md`).
 
+use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -38,12 +39,35 @@ impl ProjectCommand {
     /// Runs it in `root` and returns its standard output, which must be
     /// UTF-8; an exit other than 0 is an error.
     pub fn output(&self, root: &Path) -> Result<String, String> {
-        let out = shell(&self.line)
+        self.output_with(root, None)
+    }
+
+    /// [`output`](Self::output), with `input` on its standard input.
+    fn output_with(&self, root: &Path, input: Option<&str>) -> Result<String, String> {
+        let started = |e| format!("{} didn't start: {e}", self.name());
+        let mut child = shell(&self.line)
             .current_dir(root)
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
-            .output()
-            .map_err(|e| format!("{} didn't start: {e}", self.name()))?;
+            .spawn()
+            .map_err(started)?;
+        // Written from a thread, so a command that prints before it reads
+        // never waits on us; one that never reads is no error.
+        let writer = child.stdin.take().zip(input).map(|(mut stdin, input)| {
+            let input = input.to_owned();
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+            })
+        });
+        let out = child.wait_with_output().map_err(started)?;
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
         if !out.status.success() {
             return Err(format!("{} {}", self.name(), failed(out.status)));
         }
@@ -68,7 +92,12 @@ impl ProjectCommand {
 
     /// Its standard output, run in `root`, read as JSON.
     pub fn json(&self, root: &Path) -> Result<serde_json::Value, String> {
-        let out = self.output(root)?;
+        self.json_with(root, None)
+    }
+
+    /// [`json`](Self::json), with `input` on its standard input.
+    pub fn json_with(&self, root: &Path, input: Option<&str>) -> Result<serde_json::Value, String> {
+        let out = self.output_with(root, input)?;
         serde_json::from_str(&out)
             .map_err(|e| format!("{} printed output that isn't JSON: {e}", self.name()))
     }

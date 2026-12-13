@@ -6,10 +6,10 @@ milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["3701", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 3703 — Shared live state, claims on write, and the watcher
@@ -136,18 +136,18 @@ lands (the engine never waits on Shuyi Crew's schema).
 
 ## Acceptance criteria
 
-- [ ] Two worktrees of one clone see the same journal and claims.
-- [ ] `claim --staged` of a resource another branch holds exclusively is
+- [x] Two worktrees of one clone see the same journal and claims.
+- [x] `claim --staged` of a resource another branch holds exclusively is
       refused, naming the holder.
-- [ ] Two live branches editing one line produce one `conflict` event
+- [x] Two live branches editing one line produce one `conflict` event
       within one watch interval.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
 pack and guides were dropped, as Shuyi Crew has none of them, and its
 `run-gates` line became Shuyi Crew's checks.)*
-- [ ] A worker whose claim goes stale gets an `outcome-unknown`
+- [x] A worker whose claim goes stale gets an `outcome-unknown`
       event closing its open start.
 
 ## Tests required
@@ -156,3 +156,74 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Unit: the journal's append under concurrent writers (two threads).
 
 ## Completion notes
+
+`shuyi-crew journal|claim|release|watch` keep the live state in
+`<git common dir>/shuyi-crew/` (`docs/live-state.md`). `store` holds the
+`lock` file (`File::lock`), `journal.jsonl` and `claims.ron`. An event
+is appended under the lock as one whole line, synced before the lock is
+let go. Its id is `E<n>`, one more than the last whole line's. A reader
+takes only lines ending in a newline, and the next writer cuts off a
+crash's half line. `claims.ron` is written beside and renamed over. The
+schema is `crates/shuyi-crew/schemas/journal-event.v1.json`, and a test
+keeps its kinds and fields the same as the code's. Each event carries
+the branch and the head commit it was written at (2925, row 67).
+
+`claim --staged` (and `claim <path>...`) maps the paths to resources
+through a new optional `commands.resources` in `shuyi-crew.ron`. The
+paths go on its standard input, and it prints `{"resources": [{"id",
+"exclusive", "paths"}]}`. Every path is also `path:<path>`, never
+exclusive. A resource another live branch holds exclusively refuses
+the claim, which claims nothing, exit 1, naming each resource, its paths,
+the holder's branch and worktree, and `shuyi-crew release --holder
+<branch>`. With an `origin`, an exclusive claim is also the ref
+`refs/shuyi-crew/claims/res/<h>` (16 hex digits of the id's SHA-256),
+pushed with an empty lease from a commit of the empty tree. Its helper,
+`refs.rs`, is cut from the engine's `crates/cli/src/refs.rs` and its
+header says so. A ref another clone holds refuses the claim and names
+that branch. Offline, the claim is local only, with a warning, and
+the next claim pushes it again. A release deletes the ref with a lease
+on its own commit. A run is live while its branch and worktree exist.
+Each `claim` and `watch` pass first lets go of a gone run: a `release`
+event, and an `outcome-unknown` event closing each start it left open.
+`watch` merges each pair of live branches, and each with `--base`
+(`origin/main`), with `git merge-tree --write-tree`. The journal's last
+word on a pair is its state, so a lasting conflict is one event, and a
+`cleared` event follows when the pair merges again. `--once` runs one
+pass.
+
+Either-order items: `engine#3716` isn't done, so this ticket defines
+`rework` (`item`, `caused_by`). 3739 isn't done, so there is nothing to
+do for it.
+
+Tests: `tests/live.rs`, on temporary repositories. It covers two
+worktrees sharing one journal and claims, the refusal naming its
+holder, a second clone refused through a bare `origin`, an offline
+claim, a gone worktree's `outcome-unknown`, one conflict event over two
+passes and then `cleared`, and `rework` and `finish`. The unit tests
+cover two threads appending 100 events (ids `E1`..`E100`, each event
+in the file), a half-written line never read and cut off, the claims
+round trip, open starts, the schema and the ref name.
+
+Deviations:
+- Not split, though past 1,000 lines (about 1,900 with the docs).
+  Moving the watcher out would save about 200 lines and leave its
+  criterion unchecked. Most of the size is the tests on real
+  repositories.
+- `--once` and `--base` on `watch`, `claim <path>...` beside
+  `claim --staged`, and `journal start|finish|rework`, which write the
+  events the ticket names. `--once` is how a test runs one interval.
+- A clone with no `origin` makes no local ref (ADR-0187's `git
+  update-ref` CAS). Its claims are in `claims.ron`, written under the
+  lock that every worktree of the clone shares, which gives the same
+  guarantee.
+- The engine's half, a `resources` command for its profile, isn't asked
+  of the engine yet. Nothing here needs it, since the tests use a fake
+  project, and without one each path is its own non-exclusive resource,
+  so a claim is never refused.
+- 3701's notes say 3703 loads a graph and hands it to `plan`. This
+  ticket's scope has no loader. It belongs to 3708's loop (`status` ->
+  `plan`).
+
+Follow-ups: none (the mod's hook that runs `claim --staged` before a
+commit and on a write is 3721's; the conductor's pause on a `conflict`
+event is 3708's).

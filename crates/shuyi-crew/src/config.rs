@@ -92,6 +92,10 @@ pub struct Commands {
     /// A new id, reserved for a branch; `{block}` is its block.
     #[serde(default)]
     pub new_id: Option<String>,
+    /// The resources some paths write, as JSON; the paths come on its
+    /// standard input, one a line.
+    #[serde(default)]
+    pub resources: Option<String>,
     /// The checks a branch passes before it lands; exit 0 is a pass.
     pub checks: Vec<String>,
 }
@@ -171,6 +175,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(new_id) = &c.new_id {
         fields.push(("commands.new_id".to_owned(), new_id, Some("{block}")));
     }
+    if let Some(resources) = &c.resources {
+        fields.push(("commands.resources".to_owned(), resources, None));
+    }
     for (i, check) in c.checks.iter().enumerate() {
         let mut field = "commands.checks".to_owned();
         let _ = write!(field, "[{i}]");
@@ -202,6 +209,7 @@ mod tests {
         conflicts: "conflicts {ids}",
         doubts: Some("doubt"),
         new_id: Some("next {block}"),
+        resources: Some("resources"),
         checks: ["check a", "check b"],
     ),
 )"#;
@@ -242,6 +250,7 @@ mod tests {
                     conflicts: "conflicts {ids}".to_owned(),
                     doubts: Some("doubt".to_owned()),
                     new_id: Some("next {block}".to_owned()),
+                    resources: Some("resources".to_owned()),
                     checks: vec!["check a".to_owned(), "check b".to_owned()],
                 },
                 session: None,
@@ -409,6 +418,26 @@ mod tests {
         let e = error(&with("next {block}", "next"));
         assert!(e.starts_with(&format!("{FILE}: commands.new_id: ")), "{e}");
         assert!(e.contains("`{block}`"), "{e}");
+    }
+
+    #[test]
+    fn resources_errors_name_resources() {
+        assert_names(
+            &with("Some(\"resources\")", "\"resources\""),
+            "commands.resources",
+        );
+        assert_names(
+            &with("Some(\"resources\")", "Some(\" \")"),
+            "commands.resources",
+        );
+        let left_out = with("        resources: Some(\"resources\"),\n", "");
+        assert_eq!(
+            parse(&left_out)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .commands
+                .resources,
+            None
+        );
     }
 
     #[test]

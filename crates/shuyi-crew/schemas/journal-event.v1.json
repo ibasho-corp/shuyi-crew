@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/journal-event.v1.json",
+  "title": "A line of Shuyi Crew's journal, <git common dir>/shuyi-crew/journal.jsonl",
+  "description": "One event a line, appended under the store's lock. Each $defs entry is a kind: its `required` lists the fields that kind adds beside the common ones (a test keeps them and the code the same).",
+  "type": "object",
+  "required": ["v", "id", "at", "branch", "head", "kind"],
+  "properties": {
+    "v": { "const": 1, "description": "The schema version." },
+    "id": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "Unique, and rising down the file." },
+    "at": { "type": "integer", "minimum": 0, "description": "Seconds since the Unix epoch." },
+    "branch": { "type": ["string", "null"], "description": "The branch it was written on." },
+    "head": { "type": ["string", "null"], "description": "The commit HEAD was at when it was written." },
+    "kind": { "type": "string" }
+  },
+  "oneOf": [
+    { "$ref": "#/$defs/start" },
+    { "$ref": "#/$defs/finish" },
+    { "$ref": "#/$defs/outcome-unknown" },
+    { "$ref": "#/$defs/claim" },
+    { "$ref": "#/$defs/release" },
+    { "$ref": "#/$defs/rework" },
+    { "$ref": "#/$defs/conflict" },
+    { "$ref": "#/$defs/cleared" }
+  ],
+  "$defs": {
+    "start": {
+      "description": "A worker started `item` on the event's branch, in `worktree`.",
+      "required": ["kind", "item", "worktree"],
+      "properties": {
+        "kind": { "const": "start" },
+        "item": { "type": "string" },
+        "worktree": { "type": "string" }
+      }
+    },
+    "finish": {
+      "description": "A worker ended `item`; `outcome` is its word (landed, abandoned).",
+      "required": ["kind", "item", "outcome"],
+      "properties": {
+        "kind": { "const": "finish" },
+        "item": { "type": "string" },
+        "outcome": { "type": "string" }
+      }
+    },
+    "outcome-unknown": {
+      "description": "The worker of the `start` event went away (its branch or worktree is gone) before it said how `item` ended.",
+      "required": ["kind", "item", "start", "why"],
+      "properties": {
+        "kind": { "const": "outcome-unknown" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string" }
+      }
+    },
+    "claim": {
+      "description": "The event's branch claimed `resources`, newly.",
+      "required": ["kind", "resources"],
+      "properties": {
+        "kind": { "const": "claim" },
+        "resources": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "release": {
+      "description": "The claims of `holder` on `resources` were let go; `why` is `released` or why the holder is taken as gone.",
+      "required": ["kind", "holder", "resources", "why"],
+      "properties": {
+        "kind": { "const": "release" },
+        "holder": { "type": "string" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "why": { "type": "string" }
+      }
+    },
+    "rework": {
+      "description": "`item` is redone because of `caused_by`, another item or a decision, not a defect of its own (3716's grader tells the two apart).",
+      "required": ["kind", "item", "caused_by"],
+      "properties": {
+        "kind": { "const": "rework" },
+        "item": { "type": "string" },
+        "caused_by": { "type": "string" }
+      }
+    },
+    "conflict": {
+      "description": "`a` and `b` (two branches, or a branch and the base) no longer merge cleanly; `paths` conflict.",
+      "required": ["kind", "a", "b", "paths"],
+      "properties": {
+        "kind": { "const": "conflict" },
+        "a": { "type": "string" },
+        "b": { "type": "string" },
+        "paths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "cleared": {
+      "description": "`a` and `b`, which conflicted, merge cleanly again.",
+      "required": ["kind", "a", "b"],
+      "properties": {
+        "kind": { "const": "cleared" },
+        "a": { "type": "string" },
+        "b": { "type": "string" }
+      }
+    }
+  }
+}
