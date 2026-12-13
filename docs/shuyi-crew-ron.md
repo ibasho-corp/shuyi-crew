@@ -87,13 +87,104 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>...` | `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
+| `shuyi-crew plan [--agents <n>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
-command. Shuyi Crew doesn't interpret the JSON yet: the planner (3701
-onward) does. `doubts` and `new_id` are read and checked, and no
-subcommand runs them yet. Without a `resources` command, each path is
+command. `footprint` and `conflicts` print the project's JSON as it is;
+`plan` reads it as the v1 contract below. `doubts` and `new_id` are read
+and checked, and no subcommand runs them yet. Without a `resources` command, each path is
 its own resource and none is exclusive, so a claim is never refused.
+
+## The footprint and conflicts JSON, version 1
+
+What `footprint` and `conflicts` answer is Shuyi Crew's own contract,
+not any project's. Version 1 takes the shape Shuyi Engine's ticket
+commands answer in, so the engine's profile works unchanged; a project
+whose commands print the same shape works the same. The schemas are
+[`schemas/footprint.v1.json`](schemas/footprint.v1.json) and
+[`schemas/conflicts.v1.json`](schemas/conflicts.v1.json), generated from
+the Rust types: a test fails when one drifts from its type.
+
+A footprint, an item's files and shared resources:
+
+```json
+{
+  "paths": [{ "path": "src/a.rs", "planned": false, "reasons": ["named"] }],
+  "resources": [
+    { "id": "registry", "kind": "Exclusive", "reasons": [] },
+    { "id": "index", "kind": "Append", "reasons": [] },
+    { "id": "manifest", "kind": { "Ordinary": 120 }, "reasons": [] }
+  ]
+}
+```
+
+- A path is a file (`a/b.rs`), a folder (`a/b/`) or a glob
+  (`a/*/c.rs`); `planned` is a path not in the repository yet.
+- `kind` is `"Exclusive"` (never two at once), `"Append"` (they merge
+  mechanically) or `{ "Ordinary": <permille> }` (a text merge that
+  conflicted in that many pairs of 1,000, at most 1000).
+
+A conflicts answer, a row for each pair of the items given:
+
+```json
+{
+  "pairs": [
+    { "a": "0001", "b": "0002", "together": false, "score_permille": 1000,
+      "reasons": ["both write registry (exclusive)"], "trusted": true }
+  ]
+}
+```
+
+A field the contract doesn't name is ignored: a project may say more
+(the engine's `schema`, `ticket`, `lift_words`, `trust`). A field missing
+or of the wrong type is an error, exit 1, naming the command, the item
+and the field's path:
+
+```text
+shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) printed a footprint of 0002 that isn't footprint v1 (docs/shuyi-crew-ron.md): at `.`: missing field `resources`
+```
+
+### How `plan` reads them
+
+- Each item's paths are `path:` resources and its resources are
+  declared with the mode their `kind` names. A resource two footprints
+  give two kinds takes the stricter (`Exclusive`, then the higher rate,
+  then `Append`).
+- A row `together: false` that is `trusted` holds its pair apart, even
+  when their footprints share nothing. One that isn't trusted lets them
+  run together at its score, so a high score runs the later item only
+  as speculative, landing after the other. A row `together: true` lets
+  them run together. A row naming anything but two of the items planned
+  (an open pull request, `#812`) is left out.
+- The runs in flight are the journal's open `start`s
+  ([`live-state.md`](live-state.md)), read through the store under its
+  lock: each is its item, with every resource its branch claims, a claim
+  held exclusively making its resource `Exclusive`. An item a run has
+  started isn't run again.
+- The cap is `cap`'s: the lower of `--agents` and the building sessions
+  the machine fits.
+- The planner's weights and thresholds are its defaults: nothing
+  learned yet.
+- The planner's `check` runs on the graph first; an item a problem names
+  is left out of the plan, with a warning.
+
+`plan --json` prints the plan,
+[`schemas/plan.v1.json`](schemas/plan.v1.json), the form the conductor
+reads:
+
+```json
+{
+  "schema": "shuyi-crew/plan/v1",
+  "run": ["0001", "0002"],
+  "speculative": [],
+  "held": [{ "item": "0003", "why": { "code": "exclusive",
+    "line": "0003 waits: apart from 0001: both write registry" } }],
+  "edges": [{ "from": "0001", "to": "0003", "kind": "InferredExclusive",
+    "why": { "code": "exclusive", "line": "0003 waits: apart from 0001: both write registry" },
+    "doubted": false }]
+}
+```
 
 ## A run's cap and `session`
 
@@ -118,7 +209,7 @@ ready` lists the ready ones). The engine keeps no `shuyi-crew.ron`:
 this profile is
 [`profiles/shuyi-engine.ron`](profiles/shuyi-engine.ron), which the
 nightly job `engine-profile.yml` writes into a checkout of the engine's
-`main` and runs `items`, `footprint` and `conflicts` on, so a change to
+`main` and runs `items`, `footprint`, `conflicts` and `plan` on, so a change to
 the engine's commands shows here first, red in Shuyi Crew's CI only. A
 test keeps the block below and that file the same.
 

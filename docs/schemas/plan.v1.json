@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/plan/v1",
+  "description": "`shuyi-crew plan --json`: the wave, the form the conductor reads.",
+  "type": "object",
+  "properties": {
+    "edges": {
+      "description": "The edges the planner saw, sorted.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EdgeV1"
+      }
+    },
+    "held": {
+      "description": "Every other ready item, each with one why.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/HeldV1"
+      }
+    },
+    "run": {
+      "description": "The items to start, in the order they were picked.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "schema": {
+      "description": "`shuyi-crew/plan/v1`.",
+      "$ref": "#/$defs/PlanTag"
+    },
+    "speculative": {
+      "description": "The items to start as speculative: each lands after the items of\nits `Soft` edges.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "run",
+    "speculative",
+    "held",
+    "edges"
+  ],
+  "$defs": {
+    "CodeV1": {
+      "description": "The kind of a why.",
+      "oneOf": [
+        {
+          "description": "A blocker not done.",
+          "type": "string",
+          "const": "blocked"
+        },
+        {
+          "description": "Both write an `Exclusive` resource.",
+          "type": "string",
+          "const": "exclusive"
+        },
+        {
+          "description": "Both say a word lifting at or over the hold.",
+          "type": "string",
+          "const": "lift"
+        },
+        {
+          "description": "The pair's score.",
+          "type": "string",
+          "const": "score"
+        },
+        {
+          "description": "No slot left under the cap.",
+          "type": "string",
+          "const": "cap"
+        },
+        {
+          "description": "An open blocking question.",
+          "type": "string",
+          "const": "question"
+        },
+        {
+          "description": "A blocker a worker found.",
+          "type": "string",
+          "const": "discovered"
+        },
+        {
+          "description": "A cycle of blockers.",
+          "type": "string",
+          "const": "cycle"
+        }
+      ]
+    },
+    "EdgeKindV1": {
+      "description": "The kind of an edge.",
+      "oneOf": [
+        {
+          "description": "A blocker.",
+          "type": "string",
+          "const": "Hard"
+        },
+        {
+          "description": "A shared `Exclusive` resource or a high-lift word.",
+          "type": "string",
+          "const": "InferredExclusive"
+        },
+        {
+          "description": "A score in `[speculate_from, hold_at)`: lands after.",
+          "type": "string",
+          "const": "Soft"
+        },
+        {
+          "description": "A blocker a worker found.",
+          "type": "string",
+          "const": "Discovered"
+        }
+      ]
+    },
+    "EdgeV1": {
+      "description": "An edge: `to` waits for `from`, or lands after it.",
+      "type": "object",
+      "properties": {
+        "doubted": {
+          "description": "A hard edge whose blocker is doubted.",
+          "type": "boolean"
+        },
+        "from": {
+          "description": "The item that goes first.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Its kind.",
+          "$ref": "#/$defs/EdgeKindV1"
+        },
+        "to": {
+          "description": "The item that waits.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it is there.",
+          "$ref": "#/$defs/WhyV1"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "why",
+        "doubted"
+      ]
+    },
+    "HeldV1": {
+      "description": "An item held, and why.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "The item.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it waits.",
+          "$ref": "#/$defs/WhyV1"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "item",
+        "why"
+      ]
+    },
+    "PlanTag": {
+      "description": "The tag of `plan --json`'s answer.",
+      "oneOf": [
+        {
+          "description": "Version 1.",
+          "type": "string",
+          "const": "shuyi-crew/plan/v1"
+        }
+      ]
+    },
+    "WhyV1": {
+      "description": "Why an item waits, or why an edge is there.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The kind of the first reason.",
+          "$ref": "#/$defs/CodeV1"
+        },
+        "line": {
+          "description": "One line, `<item> waits: <reason>[; <reason>]`, at most 160 bytes.",
+          "type": "string",
+          "maxLength": 160
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "line"
+      ]
+    }
+  }
+}

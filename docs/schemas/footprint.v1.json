@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/footprint/v1",
+  "description": "An item's footprint: the files and the shared resources it is expected\nto change.",
+  "type": "object",
+  "properties": {
+    "paths": {
+      "description": "The files (`a/b.rs`), folders (`a/b/`) and globs (`a/*/c.rs`) it\nwrites.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PathEntry"
+      }
+    },
+    "resources": {
+      "description": "The project's shared resources it writes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ResourceEntry"
+      }
+    }
+  },
+  "required": [
+    "paths",
+    "resources"
+  ],
+  "$defs": {
+    "Kind": {
+      "description": "How two items both writing a resource fare.",
+      "oneOf": [
+        {
+          "description": "Never two at once.",
+          "type": "string",
+          "const": "Exclusive"
+        },
+        {
+          "description": "Each adds; they merge mechanically.",
+          "type": "string",
+          "const": "Append"
+        },
+        {
+          "description": "A text merge, conflicting in this many pairs of 1,000.",
+          "type": "object",
+          "properties": {
+            "Ordinary": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Ordinary"
+          ]
+        }
+      ]
+    },
+    "PathEntry": {
+      "description": "A file, a folder or a glob an item writes, and why.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The path, from the project's root, with `/` between folders.",
+          "type": "string"
+        },
+        "planned": {
+          "description": "It isn't in the repository yet.",
+          "type": "boolean"
+        },
+        "reasons": {
+          "description": "Why the project thinks the item writes it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "planned",
+        "reasons"
+      ]
+    },
+    "ResourceEntry": {
+      "description": "A shared resource an item writes, how two writers fare, and why.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The resource's id, as the project names it.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "How two items both writing it fare.",
+          "$ref": "#/$defs/Kind"
+        },
+        "reasons": {
+          "description": "Why the project thinks the item writes it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "reasons"
+      ]
+    }
+  }
+}

@@ -2,12 +2,14 @@
 //! tickets at once. It measures the machine for a run's cap (ticket 0003),
 //! reads a project's `shuyi-crew.ron` and runs the commands it names
 //! (ticket 0002), and keeps the live state every worktree of a clone
-//! shares: the journal, the claims and the watcher (ticket 3703).
+//! shares: the journal, the claims and the watcher (ticket 3703). `plan`
+//! hands the planner the project's items and the live runs (ticket 0010).
 
 mod claim;
 mod config;
 mod git;
 mod live;
+mod plan;
 mod refs;
 mod run;
 mod store;
@@ -37,6 +39,10 @@ usage:
                                   its id first
   shuyi-crew footprint <id>       print an item's footprint (JSON)
   shuyi-crew conflicts <id>...    print which items may run together (JSON)
+  shuyi-crew plan [--agents <n>] [--json]
+                                  what can run now: the items to run, the
+                                  speculative ones, and each held item with
+                                  why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
 {LIVE}  shuyi-crew --help               print this help
@@ -56,6 +62,7 @@ enum Subcommand {
     Footprint(String),
     Conflicts(Vec<String>),
     Checks,
+    Plan(plan::Args),
     Live(live::Live),
 }
 
@@ -86,6 +93,10 @@ fn main() -> ExitCode {
             Subcommand::Conflicts(ids.iter().map(|id| (*id).to_owned()).collect())
         }
         ["checks"] => Subcommand::Checks,
+        ["plan", flags @ ..] => match plan::parse(flags) {
+            Ok(args) => Subcommand::Plan(args),
+            Err(e) => return usage(&e),
+        },
         _ if let Some(parsed) = live::parse(&words) => match parsed {
             Ok(live) => Subcommand::Live(live),
             Err(e) => return usage(&e),
@@ -95,7 +106,7 @@ fn main() -> ExitCode {
     let ids: &[String] = match &subcommand {
         Subcommand::Footprint(id) => std::slice::from_ref(id),
         Subcommand::Conflicts(ids) => ids,
-        Subcommand::Items | Subcommand::Checks | Subcommand::Live(_) => &[],
+        Subcommand::Items | Subcommand::Checks | Subcommand::Plan(_) | Subcommand::Live(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -114,6 +125,7 @@ fn main() -> ExitCode {
     };
     let result = match subcommand {
         Subcommand::Live(live) => live::run(root, &config.commands, live),
+        Subcommand::Plan(args) => plan::run(root, &config, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     match result {
@@ -150,7 +162,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
             print_json(&command.json(root)?)?;
         }
         Subcommand::Checks => return checks(root, &commands.checks),
-        Subcommand::Live(_) => unreachable!("run by live::run"),
+        Subcommand::Plan(_) | Subcommand::Live(_) => unreachable!("run by their modules"),
     }
     Ok(ExitCode::SUCCESS)
 }

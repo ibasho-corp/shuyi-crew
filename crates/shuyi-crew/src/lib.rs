@@ -2,9 +2,11 @@
 //! `shuyi-crew` binary is its command line; the planner, which only
 //! decides, is `shuyi-crew-plan`.
 
+pub mod answers;
 pub mod cap;
 pub mod machine;
 pub mod roles;
+pub mod wave;
 
 use cap::{Bound, Cap, jobs_per_session};
 use std::fmt::Write as _;

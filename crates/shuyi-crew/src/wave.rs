@@ -1,0 +1,565 @@
+//! From a project's answers and the live runs to the planner's inputs, and
+//! from its plan to what `shuyi-crew plan` prints. Pure: the program runs
+//! the commands and reads the live state, this only maps.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use shuyi_crew_plan::{
+    Edge, EdgeKind, Given, Graph, Item, ItemId, Mode, PATH, Params, Permille, Plan, Problem,
+    Resource, ResourceId, Running, Verdict,
+};
+
+use crate::answers::{Conflicts, Footprint, Kind};
+
+/// A run in flight: an open `start` of the journal, and what its branch
+/// claimed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveRun {
+    /// The item it started.
+    pub item: String,
+    /// Its branch.
+    pub branch: String,
+    /// The resources its branch holds, each with whether it holds it
+    /// exclusively.
+    pub claims: Vec<(String, bool)>,
+}
+
+/// The graph of the ready `items`, each with its footprint, beside the
+/// `live` runs: each path an item writes is a `path:` resource, each of
+/// its resources a declared [`Resource`] whose mode is its kind. A
+/// resource two footprints or a claim give two kinds takes the stricter
+/// (`Exclusive`, then the higher `Ordinary` rate, then `Append`); a claim
+/// held exclusively makes its resource `Exclusive`.
+pub fn graph(items: &[(String, Footprint)], live: &[LiveRun]) -> Graph {
+    let mut modes: BTreeMap<String, Mode> = BTreeMap::new();
+    let mut declare = |id: &str, mode: Mode| {
+        modes
+            .entry(id.to_owned())
+            .and_modify(|m| *m = stricter(*m, mode))
+            .or_insert(mode);
+    };
+    let mut graph_items = Vec::new();
+    for (id, footprint) in items {
+        let mut resources: Vec<ResourceId> = footprint
+            .paths
+            .iter()
+            .map(|p| ResourceId::new(format!("{PATH}{}", p.path)))
+            .collect();
+        for r in &footprint.resources {
+            declare(&r.id, mode(r.kind));
+            resources.push(ResourceId::new(r.id.clone()));
+        }
+        graph_items.push(Item::new(id.as_str()).with_resources(resources));
+    }
+    for run in live {
+        for (resource, exclusive) in &run.claims {
+            if *exclusive && !resource.starts_with(PATH) {
+                declare(resource, Mode::Exclusive);
+            }
+        }
+    }
+    Graph::new(graph_items).with_resources(
+        modes
+            .into_iter()
+            .map(|(id, mode)| Resource::new(id, mode))
+            .collect(),
+    )
+}
+
+/// The planner's mode of a footprint's kind.
+pub fn mode(kind: Kind) -> Mode {
+    match kind {
+        Kind::Exclusive => Mode::Exclusive,
+        Kind::Append => Mode::Append,
+        Kind::Ordinary(p) => Mode::Ordinary(Permille::saturating(p)),
+    }
+}
+
+/// The stricter of two modes: `Exclusive`, then the higher rate, then
+/// `Append`.
+fn stricter(a: Mode, b: Mode) -> Mode {
+    match (a, b) {
+        (Mode::Exclusive, _) | (_, Mode::Exclusive) => Mode::Exclusive,
+        (Mode::Ordinary(x), Mode::Ordinary(y)) => Mode::Ordinary(x.max(y)),
+        (Mode::Ordinary(_), _) => a,
+        (_, Mode::Ordinary(_)) => b,
+        _ => a,
+    }
+}
+
+/// The planner's running items: one per live run, its item, and every
+/// resource its branch holds.
+pub fn running(live: &[LiveRun]) -> Vec<Running> {
+    live.iter()
+        .map(|run| {
+            Running::new(run.item.as_str()).with_claimed(
+                run.claims
+                    .iter()
+                    .map(|(r, _)| ResourceId::new(r.clone()))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// The verdicts of `conflicts`' rows on two of `ids`: a row `together:
+/// false` that is `trusted` holds its pair apart; one that isn't trusted
+/// lets them run together at its score (speculative from the planner's
+/// `speculate_from`); a row `together: true` lets them run together.
+pub fn verdicts(conflicts: &Conflicts, ids: &BTreeSet<&str>) -> Vec<Given> {
+    conflicts
+        .pairs
+        .iter()
+        .filter(|row| ids.contains(row.a.as_str()) && ids.contains(row.b.as_str()))
+        .map(|row| {
+            let together = row.together || !row.trusted;
+            let verdict = Verdict::new(together, Permille::saturating(row.score_permille))
+                .with_reasons(row.reasons.clone());
+            Given::new(row.a.as_str(), row.b.as_str(), verdict)
+        })
+        .collect()
+}
+
+/// The params of a plan: up to `cap` agents, `verdicts` given, every
+/// weight and threshold the planner's default.
+pub fn params(cap: u32, verdicts: Vec<Given>) -> Params {
+    Params::new(cap).with_verdicts(verdicts)
+}
+
+/// `graph` without the items a problem names, and a warning for each
+/// problem.
+pub fn sound(mut graph: Graph, problems: &[Problem]) -> (Graph, Vec<String>) {
+    let mut unsound: BTreeSet<&ItemId> = BTreeSet::new();
+    for problem in problems {
+        match problem {
+            Problem::Cycle { items } => unsound.extend(items),
+            Problem::UnknownBlocker { item, .. }
+            | Problem::DoubtedNotBlocker { item, .. }
+            | Problem::DanglingResource { item, .. }
+            | Problem::DanglingAssumes { item, .. }
+            | Problem::NoAgents { item } => {
+                unsound.insert(item);
+            }
+            // A duplicate the planner reads once, the least; an edge a
+            // worker found names no item of this graph.
+            _ => {}
+        }
+    }
+    let warnings = problems
+        .iter()
+        .map(|p| format!("warning: {} ({}): left out of the plan", p, p.code()))
+        .collect();
+    graph.items.retain(|item| !unsound.contains(&item.id));
+    (graph, warnings)
+}
+
+/// What `plan` prints: the items to run, then the speculative ones, each
+/// with what it lands after, then each held item with its why.
+pub fn text(plan: &Plan) -> String {
+    let mut out = String::new();
+    for id in &plan.run {
+        let _ = writeln!(out, "run          {id}");
+    }
+    for id in &plan.speculative {
+        let after: Vec<&str> = plan
+            .edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Soft && e.to == *id)
+            .map(|e| e.from.as_str())
+            .collect();
+        if after.is_empty() {
+            let _ = writeln!(out, "speculative  {id}");
+        } else {
+            let _ = writeln!(out, "speculative  {id}  (lands after {})", after.join(", "));
+        }
+    }
+    for held in &plan.held {
+        let _ = writeln!(out, "held         {}", held.why.line);
+    }
+    out
+}
+
+/// The tag of `plan --json`'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum PlanTag {
+    /// Version 1.
+    #[serde(rename = "shuyi-crew/plan/v1")]
+    V1,
+}
+
+/// `shuyi-crew plan --json`: the wave, the form the conductor reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(title = "shuyi-crew/plan/v1", deny_unknown_fields)]
+pub struct PlanV1 {
+    /// `shuyi-crew/plan/v1`.
+    pub schema: PlanTag,
+    /// The items to start, in the order they were picked.
+    pub run: Vec<String>,
+    /// The items to start as speculative: each lands after the items of
+    /// its `Soft` edges.
+    pub speculative: Vec<String>,
+    /// Every other ready item, each with one why.
+    pub held: Vec<HeldV1>,
+    /// The edges the planner saw, sorted.
+    pub edges: Vec<EdgeV1>,
+}
+
+/// An item held, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct HeldV1 {
+    /// The item.
+    pub item: String,
+    /// Why it waits.
+    pub why: WhyV1,
+}
+
+/// Why an item waits, or why an edge is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct WhyV1 {
+    /// The kind of the first reason.
+    pub code: CodeV1,
+    /// One line, `<item> waits: <reason>[; <reason>]`, at most 160 bytes.
+    #[schemars(length(max = 160))]
+    pub line: String,
+}
+
+/// The kind of a why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CodeV1 {
+    /// A blocker not done.
+    Blocked,
+    /// Both write an `Exclusive` resource.
+    Exclusive,
+    /// Both say a word lifting at or over the hold.
+    Lift,
+    /// The pair's score.
+    Score,
+    /// No slot left under the cap.
+    Cap,
+    /// An open blocking question.
+    Question,
+    /// A blocker a worker found.
+    Discovered,
+    /// A cycle of blockers.
+    Cycle,
+}
+
+/// An edge: `to` waits for `from`, or lands after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct EdgeV1 {
+    /// The item that goes first.
+    pub from: String,
+    /// The item that waits.
+    pub to: String,
+    /// Its kind.
+    pub kind: EdgeKindV1,
+    /// Why it is there.
+    pub why: WhyV1,
+    /// A hard edge whose blocker is doubted.
+    pub doubted: bool,
+}
+
+/// The kind of an edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum EdgeKindV1 {
+    /// A blocker.
+    Hard,
+    /// A shared `Exclusive` resource or a high-lift word.
+    InferredExclusive,
+    /// A score in `[speculate_from, hold_at)`: lands after.
+    Soft,
+    /// A blocker a worker found.
+    Discovered,
+}
+
+impl PlanV1 {
+    /// `plan` in version 1: an error when the planner says something this
+    /// version has no word for.
+    pub fn new(plan: &Plan) -> Result<Self, String> {
+        let ids = |ids: &[ItemId]| ids.iter().map(ToString::to_string).collect();
+        Ok(Self {
+            schema: PlanTag::V1,
+            run: ids(&plan.run),
+            speculative: ids(&plan.speculative),
+            held: plan
+                .held
+                .iter()
+                .map(|h| {
+                    Ok(HeldV1 {
+                        item: h.item.to_string(),
+                        why: why(&h.why)?,
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+            edges: plan.edges.iter().map(edge).collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+fn why(why: &shuyi_crew_plan::Why) -> Result<WhyV1, String> {
+    Ok(WhyV1 {
+        code: same(&why.code)?,
+        line: why.line.clone(),
+    })
+}
+
+fn edge(edge: &Edge) -> Result<EdgeV1, String> {
+    Ok(EdgeV1 {
+        from: edge.from.to_string(),
+        to: edge.to.to_string(),
+        kind: same(&edge.kind)?,
+        why: why(&edge.why)?,
+        doubted: edge.doubted,
+    })
+}
+
+/// The planner's `value` as this version's type of the same JSON.
+fn same<T: Serialize, V: for<'de> Deserialize<'de>>(value: &T) -> Result<V, String> {
+    let json = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    serde_json::from_value(json.clone())
+        .map_err(|_| format!("the plan says {json}, which plan/v1 has no word for"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::answers::{PathEntry, ResourceEntry, Row};
+    use shuyi_crew_plan::{Code, Why, plan};
+
+    fn footprint(paths: &[&str], resources: &[(&str, Kind)]) -> Footprint {
+        Footprint {
+            paths: paths
+                .iter()
+                .map(|p| PathEntry {
+                    path: (*p).to_owned(),
+                    planned: false,
+                    reasons: vec![],
+                })
+                .collect(),
+            resources: resources
+                .iter()
+                .map(|(id, kind)| ResourceEntry {
+                    id: (*id).to_owned(),
+                    kind: *kind,
+                    reasons: vec![],
+                })
+                .collect(),
+        }
+    }
+
+    fn row(a: &str, b: &str, together: bool, score: u16, trusted: bool) -> Row {
+        Row {
+            a: a.to_owned(),
+            b: b.to_owned(),
+            together,
+            score_permille: score,
+            reasons: vec!["r".to_owned()],
+            trusted,
+        }
+    }
+
+    #[test]
+    fn paths_are_path_resources_and_each_kind_is_its_mode() {
+        let items = [
+            (
+                "1".to_owned(),
+                footprint(
+                    &["a/b.rs", "docs/"],
+                    &[("reg", Kind::Exclusive), ("idx", Kind::Append)],
+                ),
+            ),
+            (
+                "2".to_owned(),
+                footprint(&[], &[("m", Kind::Ordinary(120))]),
+            ),
+        ];
+        let g = graph(&items, &[]);
+        let ids: Vec<&str> = g.items[0]
+            .resources
+            .iter()
+            .map(ResourceId::as_str)
+            .collect();
+        assert_eq!(ids, ["path:a/b.rs", "path:docs/", "reg", "idx"]);
+        let modes: Vec<(&str, Mode)> = g
+            .resources
+            .iter()
+            .map(|r| (r.id.as_str(), r.mode))
+            .collect();
+        assert_eq!(
+            modes,
+            [
+                ("idx", Mode::Append),
+                ("m", Mode::Ordinary(Permille::saturating(120))),
+                ("reg", Mode::Exclusive),
+            ]
+        );
+        assert_eq!(shuyi_crew_plan::check(&g), []);
+    }
+
+    #[test]
+    fn two_kinds_of_one_resource_take_the_stricter() {
+        let p = |n| Mode::Ordinary(Permille::saturating(n));
+        assert_eq!(stricter(Mode::Append, Mode::Exclusive), Mode::Exclusive);
+        assert_eq!(stricter(p(300), Mode::Exclusive), Mode::Exclusive);
+        assert_eq!(stricter(p(100), p(300)), p(300));
+        assert_eq!(stricter(Mode::Append, p(10)), p(10));
+        assert_eq!(stricter(p(10), Mode::Append), p(10));
+        assert_eq!(stricter(Mode::Append, Mode::Append), Mode::Append);
+        let items = [
+            ("1".to_owned(), footprint(&[], &[("r", Kind::Append)])),
+            ("2".to_owned(), footprint(&[], &[("r", Kind::Ordinary(40))])),
+        ];
+        let live = [LiveRun {
+            item: "9".to_owned(),
+            branch: "t9".to_owned(),
+            claims: vec![("held".to_owned(), true), ("path:x".to_owned(), true)],
+        }];
+        let g = graph(&items, &live);
+        let modes: Vec<(&str, Mode)> = g
+            .resources
+            .iter()
+            .map(|r| (r.id.as_str(), r.mode))
+            .collect();
+        assert_eq!(modes, [("held", Mode::Exclusive), ("r", p(40))]);
+    }
+
+    #[test]
+    fn a_live_run_holds_its_claims() {
+        let live = [LiveRun {
+            item: "9".to_owned(),
+            branch: "t9".to_owned(),
+            claims: vec![("held".to_owned(), true), ("path:x".to_owned(), false)],
+        }];
+        let r = running(&live);
+        assert_eq!(
+            r,
+            [Running::new("9").with_claimed(vec!["held".into(), "path:x".into()])]
+        );
+        let items = [(
+            "1".to_owned(),
+            footprint(&[], &[("held", Kind::Ordinary(10))]),
+        )];
+        let p = plan(&graph(&items, &live), &r, &params(4, vec![]));
+        assert!(p.run.is_empty(), "{p:?}");
+        assert_eq!(p.held[0].why.line, "1 waits: apart from 9: both write held");
+    }
+
+    #[test]
+    fn a_row_becomes_a_verdict_apart_only_when_trusted() {
+        let ids: BTreeSet<&str> = ["1", "2", "3"].into();
+        let c = Conflicts {
+            pairs: vec![
+                row("1", "2", false, 1000, true),
+                row("1", "3", false, 600, false),
+                row("2", "3", true, 100, false),
+                row("1", "#812", false, 1000, true),
+            ],
+        };
+        let v = verdicts(&c, &ids);
+        let got: Vec<(&str, &str, bool, u16)> = v
+            .iter()
+            .map(|g| {
+                (
+                    g.a.as_str(),
+                    g.b.as_str(),
+                    g.verdict.together,
+                    g.verdict.score_permille.get(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1", "2", false, 1000),
+                ("1", "3", true, 600),
+                ("2", "3", true, 100)
+            ]
+        );
+        assert_eq!(v[0].verdict.reasons, ["r"]);
+    }
+
+    #[test]
+    fn an_unsound_item_is_left_out_with_a_warning() {
+        let g = Graph::new(vec![
+            Item::new("1").with_resources(vec!["nowhere".into()]),
+            Item::new("2"),
+        ]);
+        let problems = shuyi_crew_plan::check(&g);
+        let (g, warnings) = sound(g, &problems);
+        let ids: Vec<&str> = g.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["2"]);
+        assert_eq!(
+            warnings,
+            [
+                "warning: 1 writes nowhere, which is no resource (dangling-resource): left out of the plan"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_text_lists_run_then_speculative_then_held() {
+        let mut p = Plan::new();
+        p.run = vec!["1".into()];
+        p.speculative = vec!["2".into()];
+        p.held = vec![shuyi_crew_plan::Held::new(
+            "3",
+            Why::new(Code::Cap, "3 waits: cap: 2 of 2 running"),
+        )];
+        p.edges = vec![Edge::new(
+            "1",
+            "2",
+            EdgeKind::Soft,
+            Why::new(Code::Score, "2 lands after 1: 350‰"),
+        )];
+        assert_eq!(
+            text(&p),
+            "run          1\nspeculative  2  (lands after 1)\nheld         3 waits: cap: 2 of 2 running\n"
+        );
+        let v1 = PlanV1::new(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(v1.held[0].why.code, CodeV1::Cap);
+        assert_eq!(v1.edges[0].kind, EdgeKindV1::Soft);
+        let json = serde_json::to_value(&v1).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(json["schema"], "shuyi-crew/plan/v1");
+    }
+
+    /// Every code and edge kind the planner has is one plan/v1 has: its
+    /// JSON reads back as the same JSON.
+    #[test]
+    fn every_code_and_edge_kind_has_its_word() {
+        for code in [
+            Code::Blocked,
+            Code::Exclusive,
+            Code::Lift,
+            Code::Score,
+            Code::Cap,
+            Code::Question,
+            Code::Discovered,
+            Code::Cycle,
+        ] {
+            let v: CodeV1 = same(&code).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(
+                serde_json::to_value(v).ok(),
+                serde_json::to_value(code).ok()
+            );
+        }
+        for kind in [
+            EdgeKind::Hard,
+            EdgeKind::InferredExclusive,
+            EdgeKind::Soft,
+            EdgeKind::Discovered,
+        ] {
+            let v: EdgeKindV1 = same(&kind).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(
+                serde_json::to_value(v).ok(),
+                serde_json::to_value(kind).ok()
+            );
+        }
+    }
+}
