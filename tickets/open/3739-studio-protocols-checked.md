@@ -89,9 +89,12 @@ None.
     and rising, no half line read, every acknowledged event in the
     file). If not, nothing to do (3703 writes them).
   - 3704 is done: write the land-lock model here (one lander between
-    rebase and push, the lock released only by its holder, a crashed
-    lander's lock recoverable, a stacked item never before its base),
-    from its stale-lock rule (`docs/land.md`) and the planner's
+    rebase and push; the lock released only by its holder or by a
+    transition the stale-lock rule allows another lander, its pull
+    request seen merged or closed or its holder seen gone, or by
+    `land --break`, and no such release ever deleting a lock taken after the releaser looked; a
+    crashed lander's lock recoverable; a stacked item never before its
+    base), from its stale-lock rule (`docs/land.md`) and the planner's
     `verdict`.
   - **Either order with 3705:** if 3705 is done, check read ids
     exhaustively here over every journal of up to six events for two

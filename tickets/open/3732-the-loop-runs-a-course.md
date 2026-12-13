@@ -201,6 +201,14 @@ in the decision; he may rename it, which changes only the words.
   the list; if not, 3708 does). The retry briefs after a refused `done` (3714) and a failed `land` carry
   the failing run, and say once: "attempt n of N; past N the item is
   held with this failure and the rest of the course goes on".
+  A `failed` hold is cleared only when the user asks, once its cause is
+  fixed: `shuyi work clear-failed <item> --ack R<n>` (live state, 3705)
+  writes `failed-cleared { item, after }`, naming the last failing
+  event; attempts are counted from after it, the failure events stay,
+  and the item is ready again. The end report's action for a `failed`
+  item says to fix the cause and ask for this. The conduct skill runs
+  it only on the user's word; it is a stop for a cycling item, not the
+  floor, so nothing beyond that and the fresh read guards it.
 - **The end report's form.** It starts with one outcome sentence
   (landed N of M; what is open and why). Then what the user must do,
   one plain sentence and one action each; then the assumptions,
@@ -288,7 +296,9 @@ into a new ticket.
 - [ ] An item that fails three times with the default bound is held
       with code `failed`, naming its last failing event; the other
       ready items still run, and the end report lists it with what it
-      blocks.
+      blocks. After `clear-failed` on it, it is ready again with its
+      three failure events still in the journal, and two more failures
+      don't hold it while a third does.
 - [ ] The fixture end report's first line is the outcome sentence, and
       it contains no hold code or ref without a plain clause.
 - [ ] The recorded run's notes give the items landed, the questions

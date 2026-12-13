@@ -220,8 +220,9 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   sub-agents at once (none with `agents: 1`), and the item never runs
   more agents than the slots it reserved; that delegation pays
   off when parts need disjoint context (parallel reads, independent
-  sub-changes); and that working alone is fine. The report records how
-  many sub-agents it actually used, so 3716's and 3717's evals can say
+  sub-changes); and that working alone is fine. The report records the
+  sub-agents it actually used, as a total and as the most running at
+  once (the ceiling is on the second), so 3716's and 3717's evals can say
   whether the reservation earns its slots. Sub-agents work in the
   worker's worktree and branch (shared reads, disjoint files). Where
   the harness gives a sub-agent its own worktree and branch, that
@@ -235,8 +236,9 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   keyed by the run's open start) and refuses a spawn past `agents` less
   one with the CLI's message; it fails open without a `shuyi-crew.ron`
   (rule 6). Where a harness lacks the row, the ceiling stays the brief's
-  sentence, and `report` compares the reported sub-agent count with
-  `agents` and notes an overrun.
+  sentence, and `report` compares the reported most sub-agents running
+  at once (not the total: two in turn with `agents: 2` is no overrun)
+  with `agents` less one, and notes an overrun.
 - **The roles table, at its first use.** This ticket is the first
   caller of `roles::assign` (0003's `crates/shuyi-crew/src/roles.rs`),
   and it keeps only the rows for sessions the conductor starts: the
@@ -260,9 +262,12 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   actual footprint, the sub-agents used, and problems reported. At most
   4,096 bytes.
 - **The actual footprint is computed.** `shuyi-crew` computes it from
-  `git diff --no-renames --name-only <start base>...HEAD` on the item's
-  branch (so a rename lists both its paths; Git's default lists only
-  the new one),
+  `git diff --no-renames --name-only origin/main...HEAD` on the item's
+  branch, `origin/main` as last fetched (so a rename lists both its
+  paths; Git's default lists only the new one; and since the diff
+  starts at the branch's merge base with the current `main`, an item
+  that landed mid-run and was merged into the branch, 3752's step,
+  isn't counted as this item's; from the start base it would be),
   mapped through the project's commands (never by parsing project
   files, rule 4): the count outside the predicted footprint and a
   store ref to the full list. A list the worker supplies is a separate
@@ -522,7 +527,9 @@ the worker replacement into a new ticket.
       sub-agent spawn, with `agents: 1` the mod's hook refuses a
       worker's spawn with the CLI's message, and in a repository
       without a `shuyi-crew.ron` it exits 0; on one without the row,
-      `report` notes a reported sub-agent count over `agents` less one.
+      `report` notes a reported most-at-once sub-agent count over
+      `agents` less one, and with `agents: 2` a report of two sub-agents
+      run one after the other (most at once: 1) notes none.
 - [ ] A fixture worker whose session returns a bare question, with no
       report and no `finish`, is journaled `ended-unfinished`, resumed
       once in its worktree, and on a second such end held with a
@@ -538,7 +545,9 @@ the worker replacement into a new ticket.
       not 0; a `usage` write that fails leaves the `finish` written.
 - [ ] A fixture branch that touches a file its worker report omits gets
       the computed count outside the footprint, and the mismatch is
-      recorded; a renamed file counts both its old and new paths.
+      recorded; a renamed file counts both its old and new paths; a
+      fixture branch that merged `main` after another item landed
+      mid-run counts none of that item's files.
 - [ ] A fixture worker reported waiting at a permission prompt is held
       with a blocking `tool` problem and stopped, and its slot is freed
       only after its session has ended.

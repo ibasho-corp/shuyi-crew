@@ -72,10 +72,12 @@ addressing and wake carry `land-released` to the runs of this clone
 queued behind that item as they carry `landed`; if not, nothing to do
 (3752 adds both).
 
-**Either order with 3712:** if 3712 is done, `push-main` accepts only a
-floor answer whose `via` is a user surface (3712's list, from Nick's
-answer); if not, `push-main` accepts no recorded answer (below), and
-3712 adds the `via` check that lets a user-surface answer unlock it.
+**Either order with 3712:** if 3712 is done, it has already made
+`push-main` accept only a floor answer whose `via` is a user surface
+(3712's list, from Nick's answer), and this ticket keeps that check; if
+not, `push-main` accepts no recorded answer (below), and 3712 replaces
+that with its `via` check. In neither order does a `floor` event with
+no `via` (the `floor` command's) unlock a push.
 
 ## Nick input
 
@@ -107,10 +109,13 @@ None.
   - that a closed pull request frees the lock at the next `land` that
     looks (0011's `pr_state`), and nothing before one: nothing of Shuyi
     Crew's watches the host;
-  - where the holder is this clone's, that its `land-released` reaches
-    this run (3752's wake, when done); where it is another clone's, a
-    wake only for the merge, and to run `land` again if its pull
-    request closes or its landing fails;
+  - where the holder is this clone's, that a `land-released` this
+    clone writes reaches this run (3752's wake, when done), and that a
+    release another clone's `land` makes (it saw the pull request
+    closed) does not, so to run `land` again if the pull request
+    closes; where the holder is another clone's, a wake only for the
+    merge, and to run `land` again if its pull request closes or its
+    landing fails;
   - without 3752, or for a run 3752 lists as `unreachable`: run `land`
     again once that pull request merges or closes, and no promise of a
     notification.
@@ -123,8 +128,13 @@ None.
   already written (journal schema minor version, additive). Its message
   says to run `land` again.
 - **A holder is this clone's by its attempt.** The lock names its
-  holder's attempt: the attempt's log folder name (`attempt_folder`,
-  `<secs>-<pid>`), in the ref's record (`Record`) and in `land.holder`,
+  holder's attempt, `<clone>-<folder>`: `<folder>` is the attempt's log
+  folder name (`attempt_folder`, `<secs>-<pid>`, unique only in its own
+  folder), and `<clone>` is a clone id kept in `<git common
+  dir>/shuyi-crew/clone-id`, written once at its first use as the `git
+  hash-object` of the host name, that folder's absolute path and the
+  clock in nanoseconds, so two clones' attempts never share a name. It
+  is in the ref's record (`Record`) and in `land.holder`,
   and in the `land-lock` `take` event. A holder is this clone's only
   when this clone's journal has a `take` with that attempt; an earlier
   attempt here at the same item doesn't make another clone's lock its
@@ -176,9 +186,10 @@ None.
 - Resuming a landing step by step from the journal or from commit
   trailers: the re-run from the start is the resume, unless a test
   here shows a step that isn't repeatable.
-- A `land-released` that reaches a run queued in another clone: events
-  stay per clone (3752's and 0020's *Out*); that run runs `land` again,
-  as its message says.
+- A `land-released` that reaches a run queued in another clone, and one
+  that another clone's `land` writes reaching this clone's run queued
+  behind this clone's holder: events stay per clone (3752's and 0020's
+  *Out*); that run runs `land` again, as its message says.
 - An observer that sees a holder's pull request closed with no `land`
   call: a documented limit. No timer of Shuyi Crew's reads the host
   (ADR-0187 §8).
@@ -219,8 +230,13 @@ A suggested plan.
 - [ ] A run queued in clone B behind a holder in clone A: B's message
       promises no wake for a release, says the merge's wake comes after
       a fetch shows it, and B's journal has no `land-released` when A
-      fails; clone B with an earlier attempt at X, while A holds the
-      lock for X: B's `land X` is queued, not taken over.
+      fails; clone B with an earlier attempt at X (even one whose log
+      folder has the name of A's attempt's), while A holds the lock for
+      X: B's `land X` is queued, not taken over. A run queued
+      in A behind A's pushed holder, whose pull request B's `land` sees
+      closed and lets go of: A's held message said to run `land` again
+      if it closes, A's journal has no `land-released`, and A's `land`,
+      run again, takes the lock.
 - [ ] A lander killed after `renumber` committed but before its event,
       during the rebase, after its push, and after a game's merge
       before its event, then run again: no second renumber commit, no
@@ -231,9 +247,10 @@ A suggested plan.
       target's checks as the ones that ran.
 - [ ] On a local `main`, an item that changes `shuyi-crew.ron` is held
       before the lock, exit 3, while another item lands meanwhile.
-- [ ] `push-main` with a `floor` `yes` recorded stays held, exit 3, its
-      message naming no command that records an answer; with 3712 done,
-      an answer whose `via` is a user surface pushes once.
+- [ ] `push-main` with a `floor` `yes` recorded by the `floor` command
+      stays held, exit 3, in either order with 3712, its message naming
+      no command that records an answer; with 3712 done, an answer
+      whose `via` is a user surface pushes once.
 - [ ] A conflicted path `land.mechanical` prints, deleted by the item
       and changed on `main`, fails the landing with `main` untouched and
       the file not restored on the item; so does one an item's earlier
@@ -244,7 +261,8 @@ A suggested plan.
 
 - Unit: the planner's `Queued` outcome; the target's config read and
   the refusals before the lock; `Record` and `land.holder` reading back
-  the attempt.
+  the attempt; two clones whose attempts get the same log folder name
+  (forced by the test) naming two different attempts.
 - Integration, in `crates/shuyi-crew/tests/land.rs`'s fixtures (one
   clone, two clones): each criterion, each kill at a named point
   through a hook the tests set (an environment variable `land` reads

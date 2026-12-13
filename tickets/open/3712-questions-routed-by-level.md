@@ -78,13 +78,20 @@ background subagent's report too, with nothing in its input saying
 which (Claude Code's hooks docs, checked 2026-12-13). Which channels
 count is Nick's to say; until he does, none does.
 
-**Either order with 0031 and 3719:** whichever of them lands after this
-ticket makes its push guard accept only a floor answer whose `via` is a
-user surface; if this ticket lands after them, it adds that check to
-their guards. 3704 is done: its guard is `push-main`
-(`crates/shuyi-crew/src/land.rs`), which pushes on any `floor` event
-`yes` (`shuyi-crew floor push-main`), and 0031 makes it accept none
-until this ticket's check exists.
+**`push-main`, in either order with 0031:** 3704 is done, and its
+guard is `push-main` (`crates/shuyi-crew/src/land.rs`), which today
+pushes on any `floor` event `yes` (`shuyi-crew floor push-main`). This
+ticket makes `push-main` accept only a floor answer whose `via` is a
+user surface whether or not 0031 is done, so no order leaves a window
+where an agent-written answer pushes: a `floor` event with no `via`
+(the `floor` command's, and every one written before this ticket)
+unlocks nothing. If 0031 lands first, it has made `push-main` accept
+none, and this ticket's check replaces that; if after, 0031 keeps this
+check.
+
+**Either order with 3719:** if 3719 lands after this ticket, it makes
+its push hook accept only a floor answer whose `via` is a user
+surface; if before, this ticket adds that check to its hook.
 
 ## Nick input
 
@@ -143,8 +150,9 @@ counts, and the floor actions are yours to do by hand.
   Until Nick answers, the list is empty:
   `answer` on a floor question is refused from every surface, naming
   why, and the push guards find no floor answer, so the floor action
-  stays the user's to do by hand. Other classes keep every surface 3751
-  lists.
+  stays the user's to do by hand. `push-main` gets this check here,
+  in either order with 0031 (Context). Other classes keep every
+  surface 3751 lists.
 - An open `AskBlocking` question holds the items it names: the planner
   gets them as `Params::open_blocking` (3701, ADR-0187 §2).
 - An answer that differs writes a `rework` journal event for each item
@@ -194,7 +202,10 @@ ticket.
 - [ ] With no surface named by Nick yet, `answer` on a floor question
       is refused with piped stdin, under a pseudo-terminal the test
       allocates, and through the `UserPromptSubmit` hook, naming why,
-      and a push guard then refuses the push. Once Nick answers, each
+      and a push guard then refuses the push. Whether or not 0031 is
+      done, `push-main` refuses with a `yes` recorded through the
+      `floor` command (no `via`) and with one recorded by `answer`
+      through any surface not on Nick's list. Once Nick answers, each
       surface he names records a user `via` that a push guard accepts,
       and every other surface is refused; if he picks option 3, a floor
       answer typed in the conductor's chat is accepted with `via:

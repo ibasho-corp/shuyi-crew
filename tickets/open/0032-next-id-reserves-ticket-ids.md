@@ -95,6 +95,14 @@ None.
   holds it (`main`, another open PR's file, a ref naming another
   owner). The owner's own PR and this checkout's files don't count as
   holders.
+- **A fork's PR.** Reservations count only on this repository, which
+  is `origin` in a maintainer's clone; in a fork's clone `origin` is
+  the fork, where the guard never looks, and a fork's author can't push
+  here. So a fork's ticket id is reserved by a maintainer, from a clone
+  whose `origin` is this repository, with `next-id reserve ticket NNNN
+  --for <fork-owner>/<repo>:<branch>`. Whether outside contributors
+  may open PRs at all is Nick's (`AGENTS.md`, *Who decides what*); this
+  ticket only keeps that path open.
 - Pruning: each reserving run deletes the `refs/shuyi-crew/ids/ticket/*`
   refs whose id is on `origin/main`. An id reserved and never used stays
   reserved; ids are never reused.
@@ -104,7 +112,8 @@ None.
   and has no ref `refs/shuyi-crew/ids/ticket/NNNN` whose commit names
   that head. A ref naming another owner fails the file, naming that
   owner. A missing ref fails it naming the fix, `cargo xtask next-id
-  reserve ticket NNNN`. Ids are compared, not paths: a ticket moved
+  reserve ticket NNNN`, and that for a fork's PR a maintainer runs it
+  with `--for` and the head. Ids are compared, not paths: a ticket moved
   from `open/` to `done/` keeps its base's id, and a file renamed in
   the PR (`git diff --find-renames`) is checked by its new id. With
   `--base`, refs that can't be read fail the files they would have
@@ -131,6 +140,9 @@ None.
 - Placeholder ids swapped in at merge: engine#3564 weighed and refused
   them (a placeholder copied into a PR body or another ticket must be
   rewritten after the merge).
+- A fork's author reserving on this repository by themselves (no push
+  rights here), or `next-id` reading the fork's own refs: a fork's id
+  is reserved by a maintainer with `--for`, a documented limit.
 - Renumbering a project's ids at land (`docs/land.md`'s `renumber`):
   that is the project's command, not this repository's tickets.
 
@@ -167,6 +179,10 @@ A suggested plan.
       naming `cargo xtask next-id reserve ticket NNNN`; fails one whose
       ref names another owner, naming it; passes a reserved one, a
       ticket moved from `open/` to `done/`, and a ticket only edited.
+- [ ] A fork's PR (`--pr-head-repo` another owner's) whose id was
+      reserved only on the fork fails, naming `reserve` with `--for`;
+      it passes once `next-id reserve ticket NNNN --for <its head>` is
+      run against this repository.
 - [ ] Replayed on PR #16 before its renumber (0011 on its branch, 0011
       on the base after #15), the guard fails it.
 - [ ] No code or test writes a ref outside `refs/shuyi-crew/`.

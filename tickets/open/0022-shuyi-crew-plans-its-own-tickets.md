@@ -69,9 +69,13 @@ None.
   at least 0031, 3705, 3706, 3708, 3730, 3731, 3732 and this
   repository's 00xx tickets. A ticket with no line gets an empty
   footprint and a note from `plan`.
-- **`work-ticket` step 1**, where this repository's `shuyi-crew` isn't
-  built in the session's clone: skip a ready ticket whose `Touches:`
+- **`work-ticket` step 1**: skip a ready ticket whose `Touches:`
   overlap a ticket on an in-flight `origin/t*` branch, and say why.
+  This holds on `plan`'s wave too, not only where this repository's
+  `shuyi-crew` isn't built in the session's clone: `plan` sees only
+  this clone's journal and claims, so another clone's pushed ticket is
+  in flight for it only through this check (0030 skips that ticket's
+  own id, not its overlaps).
 
 **Out (do not do):**
 - Running the conductor on this repository: 3708's recorded run is the
@@ -85,7 +89,7 @@ A suggested plan.
 1. The template line and `write-ticket`.
 2. The three `xtask` commands, with tests.
 3. `shuyi-crew.ron` and the open tickets' `Touches:` lines.
-4. `work-ticket` step 1's fallback.
+4. `work-ticket` step 1's overlap check.
 
 ## Acceptance criteria
 
@@ -96,8 +100,10 @@ A suggested plan.
 - [ ] `tickets/TEMPLATE.md` has the `Touches:` line and `write-ticket`
       asks for it with its reason.
 - [ ] A ticket with no `Touches:` line gets an empty footprint and a note.
-- [ ] `work-ticket` step 1 states the overlap fallback and when it
-      applies.
+- [ ] `work-ticket` step 1 states the overlap check and applies it to
+      `plan`'s wave as well as to the hand selection: a ticket whose
+      `Touches:` overlap one on another clone's `origin/t*` branch is
+      skipped even when `plan` put it in the wave.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

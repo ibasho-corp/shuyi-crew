@@ -43,17 +43,23 @@ None.
 **In:**
 - `watch` takes its base from the same setting `land` uses (3704's
   `land.to` and `land.main`: the local `main` for `LocalMain`, and
-  `origin/<main>` for `PullRequest`). With `--fetch` it updates `origin`'s `main` before each
+  `origin/<main>` for `PullRequest`). With `--fetch` it updates
+  `origin`'s `<main>` (`land.main`, not always `main`) before each
   pass, into an explicit destination (`git fetch --no-write-fetch-head
-  origin +refs/heads/main:refs/remotes/origin/main`): a bare `git fetch
-  origin main` moves `origin/main` only when the configured fetch
-  refspec covers it, and succeeds without moving it when not. Nothing
-  else is fetched, and nothing is pushed.
+  --no-tags origin +refs/heads/<main>:refs/remotes/origin/<main>`): a
+  bare `git fetch origin <main>` moves `origin/<main>` only when the
+  configured fetch refspec covers it, and succeeds without moving it
+  when not, and without `--no-tags` git also creates the tags that
+  point into what it fetched (probed on Git 2.55). Nothing else is
+  fetched, and nothing is pushed.
 - `watch` maps each conflicting path through the project's `resources`
   command, and marks paths of a resource with a new optional
   `regenerated: true` flag in the resources answer as mechanical in the
   `conflict` event (journal schema minor version; `resources` answer
   minor version, additive): 3704's `regenerate` rewrites them at land.
+  A pair's state is its paths with their marks, not its paths alone, so
+  a path that stays conflicting but stops (or starts) being mechanical
+  writes a new `conflict` event.
   A path of an `Append` resource isn't mechanical on that alone: git
   reports two appends at the same end of a file as a content conflict,
   the rebase stops on it, and `land` has no step that resolves it.
@@ -100,7 +106,10 @@ A suggested plan.
       reports the new base conflict, and without `--fetch` the docs'
       staleness note holds.
 - [ ] A clone whose `remote.origin.fetch` doesn't cover `main`: `watch
-      --once --fetch` still moves `origin/main` to the remote's `main`.
+      --once --fetch` still moves `origin/main` to the remote's `main`,
+      and creates no tag the remote has.
+- [ ] A `PullRequest` project whose `land.main` is `trunk`: `watch
+      --once --fetch` moves `origin/trunk` and compares against it.
 - [ ] A project without a remote is watched against local `main`.
 - [ ] Two branches that both change a lockfile-like fixture resource
       marked `regenerated` give a `conflict` with that path marked
@@ -118,6 +127,10 @@ A suggested plan.
       and adds it back changed in a later one, against a base that
       changed it, gives a `conflict` with that path not mechanical; the
       conductor fixture pauses on it. (Its landing: 0031's criterion.)
+- [ ] A pair already journaled with a `regenerated` path mechanical,
+      whose branch then deletes that file and adds it back: the next
+      pass writes a new `conflict` with the same path not mechanical,
+      and the conductor fixture pauses on it.
 - [ ] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture
@@ -130,9 +143,11 @@ A suggested plan.
   `Append` resource without `regenerated` included, and a
   `regenerated` path with only stages 1 and 2 (modify/delete) not
   marked, and one with all three stages that a commit of the range
-  deleted not marked.
+  deleted not marked; the pair's state comparison seeing a change of
+  mark alone.
 - Integration: a bare remote and two clones for `--fetch`, one with a
-  fetch refspec that doesn't cover `main`; two branches landed in turn
+  fetch refspec that doesn't cover `main`, and a `land.main` of
+  `trunk`; two branches landed in turn
   over a conflicting `regenerated` fixture resource, and over it plus
   another conflicting path.
 

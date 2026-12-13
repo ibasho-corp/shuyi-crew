@@ -165,9 +165,12 @@ None.
   adds: not for writing or amending tickets (`write-ticket`).
 - **`work-ticket` step 2 becomes "Start or resume".** If a branch
   `t<NNNN>-*` exists locally or on origin, or a PR for the ticket is
-  open, continue on it and leave its status as it is. A local branch is
-  resumed only when it is checked out in no worktree, or is the one
-  already checked out in this session's own worktree. Otherwise
+  open, continue on it and leave its status as it is. A local branch
+  with no origin branch of its name is a start whose claim never
+  landed (its gates or its push failed): resuming it runs step 4's
+  checks and the claiming push below before any other work. A local
+  branch is resumed only when it is checked out in no worktree, or is
+  the one already checked out in this session's own worktree. Otherwise
   `git fetch origin main`, then `git switch -c t<NNNN>-<slug>
   origin/main` (which works in a worktree while `main` is checked out
   elsewhere), where `<slug>` is the ticket file's name after `NNNN-`,
@@ -180,10 +183,14 @@ None.
   included), and push with
   `git push --force-with-lease=refs/heads/<branch>: origin <branch>`,
   which creates the branch only if origin has none of that name. That
-  push is the claim, and step 1 of another session sees it. If it is
-  refused, another session took the ticket first: delete the local
-  branch and go back to step 1 (a ticket the user named: say it is
-  taken, and ask).
+  push is the claim, and step 1 of another session sees it. If it
+  fails, `git ls-remote origin refs/heads/<branch>` says why: a branch
+  there at a commit other than this session's means another session
+  took the ticket first, so delete the local branch and go back to
+  step 1 (a ticket the user named: say it is taken, and ask). Any other
+  failure (offline, no rights, a refusing hook, or `ls-remote` itself
+  failing) keeps the local branch, reports the error and stops; the
+  next run resumes it and pushes again.
 - **One gate list.** `tickets/TEMPLATE.md`'s last criterion becomes
   "- [ ] The checks in `AGENTS.md` rule 9 pass." `work-ticket` step 4
   gains one clause: the gates are rule 9's, whatever an older ticket's
@@ -248,6 +255,11 @@ A suggested plan; the order doesn't matter.
       back to step 1, also when both commit as one author in the same
       second (the claim token makes the commits differ). Step 2 runs
       step 4's checks before its push.
+- [ ] A start whose gates fail leaves a local branch with no origin
+      branch; the next run resumes it and runs the checks and the
+      claiming push before other work. A claiming push to an
+      unreachable origin keeps the local branch and reports the error,
+      not a lost claim.
 - [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
 - [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read

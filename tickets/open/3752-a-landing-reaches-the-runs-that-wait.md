@@ -159,9 +159,12 @@ None.
   its PR and the merge's commit, and says what the waiter does next:
   merge `main` into its branch (the `work-ticket` skill's §6) and carry
   on. A line that reaches a run by a shared resource (not by a wait)
-  also says to run the project's `checks` after that merge, now; a check
-  that fails there is journaled as `rework --caused-by <landed item>`
-  (it is not a defect of the run's own, and 3732 doesn't count it).
+  also says to run the project's `checks` after that merge, now. A check
+  that fails there is run once more on the merge's first parent (the
+  branch before the merge, in a scratch worktree): only if it passes
+  there is the failure journaled as `rework --caused-by <landed item>`
+  (it is not a defect of the run's own, and 3732 doesn't count it); a
+  check that fails on both is the run's own and is not attributed.
 - **The waits a project's PRs record.** A project's own skill may
   record a wait in a PR body as a `Waits on: #N` line (the engine's
   `work-ticket` skill does, `engine#3760`, after a `waits` reply,
@@ -184,7 +187,11 @@ None.
     through its harness's messaging (3731's one-line push). Without a
     conductor, a session's hooks (3731's) point at a given pending wake
     at most once per session, on any hook event, recorded in that
-    session's read marks; the session may then send it. A withdrawn
+    session's read marks; the session may then send it. A session that
+    is pointed and sends nothing is not pointed again (a documented
+    limit, *Out*): the wake stays pending, listed by `status` (or
+    `wakes`), pointed at by each session that starts later, and read by
+    the waiter at its own next action. A withdrawn
     `woke` (`--failed`, or unaccepted after 60 seconds, below), whoever
     wrote it, re-arms the wake for every session: a mark written before
     the withdrawal no longer counts, so each session's next hook points
@@ -262,6 +269,11 @@ None.
   when something fetches, never on a timer of Shuyi's (ADR-0187 §8).
 - A `landed` event sent between clones or machines: it stays in the
   clone's journal, as 3730's events do.
+- Re-pointing a session that was pointed at a wake and sent nothing,
+  with no conductor running: repeating it is the reminder in tool
+  results this ticket removed (H3). A documented limit: the wake stays
+  pending, a later session is pointed at it, and the conductor (3708)
+  is the path that sends every reachable wake.
 
 **Estimated size:** about 950 lines (code 380, tests 420, docs and
 skills 150).
@@ -333,6 +345,9 @@ skills 150).
       run's wake. With none, a session is pointed at a given pending wake
       once, on its first hook event of any kind (`PostToolUse`
       included), and no later `PostToolUse` repeats it.
+- [ ] With no conductor, a session pointed at a wake that sends nothing
+      is not pointed at it again; `status` (or `wakes`) still lists the
+      wake, and a session started later is pointed at it once.
 - [ ] With no conductor and one session: pointed at a wake, it sends,
       the send fails and it runs `woke --failed`; its next hook points
       at the wake once more, and it sends it.
@@ -353,6 +368,8 @@ skills 150).
 - [ ] Two fixture items whose merge is clean but whose combined checks
       fail: the second run's checks fail at its `landed` step, before
       its own `land`, and the journal has `rework --caused-by` the first.
+      A run whose check already fails before it merges `main` gets no
+      `rework --caused-by` the landed item.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

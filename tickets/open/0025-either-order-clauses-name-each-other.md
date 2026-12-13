@@ -51,9 +51,13 @@ None.
   the same either-order form, saying what that ticket does if it lands
   second.
 - **A ticket-lint check** in `xtask/src/ticket_lint.rs`: for each open
-  ticket A whose text holds "Either order with" followed by an id B of
-  this repository, where B is an open ticket, B's text must name A. The
-  error names both tickets. A clause whose B is done is not flagged: it
+  ticket A whose text holds "Either order with" (in any case: the
+  clause often starts mid-sentence, as 0012's and 3732's do) followed
+  by a list of ids (`B`, `B and C`, `B, C and D`, as 0028's "with 3708,
+  3730 and 3715"), each id B of this repository in that list that is
+  an open ticket must be named in B's text below its frontmatter (a
+  `blocked_by` entry is not a hand-off). The error names both tickets.
+  A clause whose B is done is not flagged: it
   is still a valid instruction for A's worker. `engine#` and `game#`
   ids are not checked. The text is matched after each run of
   whitespace, line breaks included, becomes one space, since clauses
@@ -64,6 +68,12 @@ None.
 **Out (do not do):**
 - Rewording clauses that already name each other.
 - Checking what the two halves say: only that both exist.
+- Requiring B's half to be an either-order clause of its own: a
+  documented limit. Valid halves are worded otherwise (0028's "The
+  same holds with 0015 and 3751" for those two tickets' clauses;
+  3719's clause for 3731, whose other branch is "nothing to do"), and
+  rewording them is out above. So a mention of A in B that isn't a
+  hand-off passes; step 2 reads each pair it touches by hand.
 
 ## Implementation steps
 
@@ -80,12 +90,16 @@ A suggested plan.
 - [ ] A fixture clause split across lines ("Either order" at a line's
       end, "with B" on the next) is found, and fails when B doesn't
       name A.
+- [ ] A fixture clause naming three ids ("with B, C and D") fails when
+      only D doesn't name A, naming A and D; a lower-case clause is
+      found; a B that names A only in `blocked_by` fails.
 - [ ] `cargo xtask ticket-lint` passes over this repository's tickets.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - Unit: the check over a fixture pair with one side missing, both sides
-  present, B done, and the clause split across lines.
+  present, B done, the clause split across lines, a three-id clause, a
+  lower-case clause, and a B that names A only in its frontmatter.
 
 ## Completion notes

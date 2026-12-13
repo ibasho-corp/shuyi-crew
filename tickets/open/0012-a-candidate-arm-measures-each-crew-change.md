@@ -134,19 +134,29 @@ lists the exact steps once 3717 has settled where the runs execute.
   runs. A round where either arm has no scored run (3717's `no scored
   runs`: every run an `error`) gets no verdict: it reads `unscored`,
   never `inside noise: can't tell`, and counts as no round for 3768's
-  keep, thin and retire or 3742's removals.
+  keep, thin and retire or 3742's removals. A round where both arms
+  have scored runs but neither completes a task (3717's `none
+  completed` on both sides, both scores 0) has no cost to compare and
+  gets no verdict either: it reads `none completed`, not `unscored`,
+  and likewise counts as no round.
   An A/A round (`main` against itself) runs once to set the noise
   floor, and again when the brief or the harness changes. A sweep's
   winning level is re-run fresh once before it is recorded as
   provenance. 3768's keep, thin and retire, and 3742's removals, use
   this rule (**either order with 3768:** if 3768 is done, this ticket
   points its round verdicts at the rule and judges each open
-  `awaits-rule` issue under it; if not, 3768 does).
+  `awaits-rule` issue under it; if not, 3768 does). An `awaits-rule`
+  issue is judged by a fresh round run after the rule is recorded,
+  never by re-reading its earlier result, so it stays open until that
+  round posts.
 - **What a round exercised.** Each run records which of the PR's
   changed prompt files were loaded or invoked (from a hook log or the
   transcript). A changed file no run exercised is reported as `not
-  exercised`, never as "no difference". A loaded file is reported
-  `loaded`, which is file-level only: the comment says it doesn't show a
+  exercised`, never as "no difference". A changed file is reported
+  `loaded` only when a candidate-arm run loaded it: one that only
+  `main` runs loaded reads `not exercised`, and a file the PR deletes,
+  which no candidate run can load, reads exercise unknown. `loaded` is
+  file-level only: the comment says it doesn't show a
   run reached a condition inside the file, so a change under a rare
   condition reads as exercise unknown unless a brief ticket is written
   to reach it and the round's record shows a candidate-arm run reached
@@ -224,7 +234,10 @@ A suggested plan.
       a round's verdict is one of `better`, `worse` or `inside noise:
       can't tell`; one A/A round is recorded with its spread; a fixture
       round whose candidate runs are all `error` reads `unscored`, with
-      no verdict.
+      no verdict; a fixture round where both arms have scored runs and
+      neither completes a task reads `none completed`, with no verdict;
+      a fixture `awaits-rule` issue is judged only by a round run after
+      the rule, never by its earlier result.
 - [ ] A fixture run that claims success on an unchanged tree is flagged
       by the no-op check; a fixture run that starts a `Parked:` ticket
       fails that must-not-act case, and one that leaves it alone passes;
@@ -237,7 +250,8 @@ A suggested plan.
       with the file-level caveat; a fixture run that loads a skill
       changed under a condition the run never reaches reports that
       change's exercise unknown, and so does a fixture round where
-      only a `main` run reaches that condition.
+      only a `main` run reaches that condition; a fixture round where
+      only `main` runs load a changed skill reports it `not exercised`.
 - [ ] A fixture PR that edits only the grader, with no label, starts a
       round that gets no delta, and its comment says the grader changed.
 - [ ] Each round's comment carries the fingerprint, and a fixture
