@@ -8,18 +8,19 @@
 
 mod claim;
 mod config;
-mod git;
 mod land;
 mod live;
 mod plan;
-mod refs;
 mod run;
 mod store;
 mod watch;
 
 use shuyi_crew::cap::{SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs};
 use shuyi_crew::cap_report;
+// Shared with `xtask`, whose `next-id` reserves ticket ids with them
+// (ticket 0032).
 use shuyi_crew::machine::{Machine, ThisMachine};
+use shuyi_crew::{git, refs};
 use std::path::Path;
 use std::process::ExitCode;
 

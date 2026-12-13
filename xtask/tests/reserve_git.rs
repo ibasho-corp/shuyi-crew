@@ -1,0 +1,201 @@
+//! `next-id` and the guard against a local bare repository as `origin`,
+//! as `shuyi-crew`'s claim tests do (ticket 0032): a reservation is
+//! created, read back with its owner, re-checked, judged by the guard and
+//! pruned once its id is on `main`. `gh` is a program that doesn't exist,
+//! so the open PRs are a warning, never the network.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use xtask::ids::{self, GitOrigin, Origin, ref_name, reserve};
+use xtask::ticket_lint::{Pr, reservations};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {out:?}",
+        dir.display()
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("reserve-git")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+fn identity(dir: &Path) {
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+}
+
+fn ticket(dir: &Path, path: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap_or(dir)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&path, "---\n---\n").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A bare `origin` whose `main` has ticket 0001, and a clone of it on the
+/// branch `t0002-x`.
+fn setup(name: &str) -> (PathBuf, GitOrigin) {
+    let root = folder(name);
+    let origin = root.join("origin.git");
+    let seed = root.join("seed");
+    fs::create_dir_all(&seed).unwrap_or_else(|e| panic!("{e}"));
+    git(
+        &root,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            &origin.to_string_lossy(),
+        ],
+    );
+    git(&seed, &["init", "--quiet", "--initial-branch=main"]);
+    identity(&seed);
+    ticket(&seed, "tickets/open/0001-a.md");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "start"]);
+    git(
+        &seed,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&seed, &["push", "--quiet", "origin", "main"]);
+    git(
+        &root,
+        &["clone", "--quiet", &origin.to_string_lossy(), "one"],
+    );
+    let one = root.join("one");
+    identity(&one);
+    git(&one, &["switch", "--quiet", "-c", "t0002-x"]);
+    let repo = GitOrigin {
+        root: one,
+        gh: "no-such-gh-program-0032".to_owned(),
+    };
+    (seed, repo)
+}
+
+#[test]
+fn a_reservation_is_created_read_back_judged_and_pruned() {
+    let (seed, repo) = setup("lifecycle");
+    let owner = repo.checkout_owner().unwrap_or_else(|e| panic!("{e}"));
+    assert!(owner.ends_with("/origin:t0002-x"), "{owner}");
+
+    let out = ids::next(&repo, 1, false, Ok(owner.clone()));
+    assert_eq!(out.lines, vec!["0002"], "{out:?}");
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("gh pr list --state open --limit 1000")),
+        "{out:?}"
+    );
+    let held = repo.reserved().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].name, ref_name(2));
+    assert_eq!(repo.owner(&held[0]), Ok(Some(owner.clone())));
+    // Every ref on origin is `main` or under refs/shuyi-crew/.
+    for line in git(&repo.root, &["ls-remote", "origin"]).lines() {
+        let name = line.split('\t').nth(1).unwrap_or_default();
+        assert!(
+            name == "HEAD" || name == "refs/heads/main" || name.starts_with("refs/shuyi-crew/"),
+            "{name}"
+        );
+    }
+
+    // A second run takes the next id: 0002 is reserved.
+    let dry = ids::next(&repo, 1, true, Ok(owner.clone()));
+    assert_eq!(dry.lines, vec!["0003"], "{dry:?}");
+
+    // The guard: this branch adds 0002, reserved for it.
+    ticket(&repo.root, "tickets/open/0002-x.md");
+    let pr = |owner: &str| Pr {
+        base: Some("refs/remotes/origin/main".to_owned()),
+        owner: Ok(owner.to_owned()),
+    };
+    let report = reservations(&repo, &pr(&owner));
+    assert!(report.passes(), "{report:?}");
+    let report = reservations(&repo, &pr("someone/origin:t0002-x"));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains(&format!("reserved for {owner}"))),
+        "{report:?}"
+    );
+
+    // Another branch can't reserve it; this one may again.
+    let out = reserve(&repo, 2, "someone/origin:other");
+    assert!(
+        out.errors.iter().any(|e| e.contains("reserved for")),
+        "{out:?}"
+    );
+    let out = reserve(&repo, 2, &owner);
+    assert!(out.errors.is_empty(), "{out:?}");
+
+    // 0002 merges: `reserve` names main, and a reserving run prunes its ref.
+    ticket(&seed, "tickets/open/0002-x.md");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "0002"]);
+    git(&seed, &["push", "--quiet", "origin", "main"]);
+    let out = reserve(&repo, 2, "someone/origin:other");
+    assert!(
+        out.errors.iter().any(|e| e.contains("on origin/main")),
+        "{out:?}"
+    );
+    let out = ids::next(&repo, 1, false, Ok(owner.clone()));
+    assert_eq!(out.lines, vec!["0003"], "{out:?}");
+    let names: Vec<String> = repo
+        .reserved()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|h| h.name)
+        .collect();
+    assert_eq!(names, vec![ref_name(3)]);
+}
+
+#[test]
+fn a_ref_another_run_holds_is_lost_and_deleted_only_with_its_own_commit() {
+    let (_seed, repo) = setup("race");
+    let first = repo
+        .create(&ref_name(5), "o/r:one")
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        repo.create(&ref_name(5), "o/r:two"),
+        Err(ids::NotCreated::Lost)
+    );
+    assert!(
+        repo.delete(&ref_name(5), "0000000000000000000000000000000000000000")
+            .is_err()
+    );
+    assert_eq!(repo.delete(&ref_name(5), &first), Ok(()));
+    assert_eq!(repo.reserved(), Ok(Vec::new()));
+}
+
+#[test]
+fn a_push_refused_prints_not_reserved_and_exits_clean() {
+    let (_seed, repo) = setup("refused");
+    git(
+        &repo.root,
+        &["remote", "set-url", "origin", "no-such-origin-0032.git"],
+    );
+    let out = ids::next(&repo, 1, false, Ok("o/r:b".to_owned()));
+    assert_eq!(out.lines, vec!["0002"], "{out:?}");
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(
+        out.warnings.iter().any(|w| w.starts_with("not reserved: ")),
+        "{out:?}"
+    );
+}

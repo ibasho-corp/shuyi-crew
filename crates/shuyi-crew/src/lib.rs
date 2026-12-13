@@ -4,7 +4,9 @@
 
 pub mod answers;
 pub mod cap;
+pub mod git;
 pub mod machine;
+pub mod refs;
 pub mod roles;
 pub mod wave;
 

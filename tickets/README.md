@@ -7,8 +7,26 @@ and the PR moves the ticket from `open/` to `done/`. The form is
 
 ## Numbering
 
-- This repository's tickets are `0001` and up, taken in order: the next
-  id is one past the highest in `open/` and `done/`.
+- This repository's tickets are `0001` and up, taken in order. Take the
+  id with `cargo xtask next-id ticket` (`--count <n>` for several, one a
+  line), from the branch that will open the PR: it gives one past the
+  highest below 3700 that neither `origin/main`, this checkout, an open
+  PR nor a reservation has taken, never fills a gap, and reserves it for
+  this branch's PR as `refs/shuyi-crew/ids/ticket/NNNN` on `origin`.
+  `--dry-run` only prints. An id chosen by hand is reserved with `cargo
+  xtask next-id reserve ticket NNNN`, which fails naming who holds it.
+- The guard: on a PR, `cargo xtask ticket-lint --base <rev>` fails each
+  ticket the PR adds whose id is new to the base and not reserved for
+  the PR's head, naming the `reserve` command that fixes it (ticket
+  0032). Ids reserved and never used stay reserved: an id is never
+  reused.
+- A fork's PR: its author doesn't run `next-id` (it would reserve on the
+  fork, where the guard never looks) but asks a maintainer for the id,
+  giving the fork's head branch. The maintainer picks it with `cargo
+  xtask next-id ticket --dry-run` from a clone whose `origin` is this
+  repository, then reserves it with `cargo xtask next-id reserve ticket
+  NNNN --for <fork-owner>/<repo>:<branch>`; if that fails naming a
+  holder, the maintainer picks again.
 - The tickets moved here from Shuyi Engine keep their numbers (37xx).
 - Another repository's ticket is written with its prefix: `engine#NNNN`
   for Shuyi Engine's, `game#NNNN` for Visions of Shuyi's. Shuyi Engine

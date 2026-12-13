@@ -9,6 +9,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde_json = "1.0.157"
+# Its `refs` create, list and delete the reservations' refs (ticket 0032).
+shuyi-crew = { path = "../crates/shuyi-crew" }
 
 [lints]
 workspace = true

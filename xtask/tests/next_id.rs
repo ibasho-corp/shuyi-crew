@@ -1,0 +1,312 @@
+//! `next-id` over an in-memory origin ([`FakeOrigin`]): the ids it takes
+//! and skips, the reservation, a lost race, the re-check, a refused push,
+//! pruning, and `next-id reserve` (ticket 0032). No git, no `gh`.
+
+use std::collections::BTreeSet;
+
+use xtask::ids::{
+    self, FakeOrigin, MAIN, OpenPr, Origin, first_after, next, next_ids, ref_name, reserve,
+};
+
+const OWNER: &str = "ibasho-corp/shuyi-crew:t0040-mine";
+
+fn paths(list: &[&str]) -> Vec<String> {
+    list.iter().map(|p| (*p).to_owned()).collect()
+}
+
+fn pr(number: u64, head: &str, files: &[&str]) -> OpenPr {
+    OpenPr {
+        number,
+        head: head.to_owned(),
+        paths: paths(files),
+        unlisted: 0,
+    }
+}
+
+/// `main` has 0001, 0002, 0010 (a gap before it) and the moved 37xx.
+fn origin() -> FakeOrigin {
+    FakeOrigin {
+        main: paths(&[
+            "tickets/done/0001-a.md",
+            "tickets/open/0002-b.md",
+            "tickets/open/0010-c.md",
+            "tickets/open/3705-moved.md",
+            "tickets/done/3768-moved.md",
+            "tickets/README.md",
+            "tickets/TEMPLATE.md",
+        ])
+        .into(),
+        ..FakeOrigin::default()
+    }
+}
+
+#[test]
+fn the_next_id_is_one_past_the_highest_below_3700_and_fills_no_gap() {
+    let taken: BTreeSet<u32> = [1, 2, 10, 3701, 3768].into();
+    assert_eq!(first_after(&taken), Ok(11));
+    assert_eq!(next_ids(&taken, 3), Ok(vec![11, 12, 13]));
+    assert_eq!(first_after(&BTreeSet::new()), Ok(1));
+    assert_eq!(first_after(&[3701].into()), Ok(1), "37xx is never extended");
+    assert!(first_after(&[3699].into()).is_err(), "3700 is never given");
+}
+
+#[test]
+fn ids_are_read_from_ticket_files_only() {
+    let found = ids::ids(&paths(&[
+        "tickets/open/0007-x.md",
+        "tickets/done/0008-y.md",
+        "tickets/open/0009-not-markdown.txt",
+        "tickets/open/12-short.md",
+        "tickets/other/0042-z.md",
+        "docs/0050-w.md",
+    ]));
+    assert_eq!(found.into_keys().collect::<Vec<_>>(), vec![7, 8]);
+}
+
+#[test]
+fn it_skips_what_main_an_open_pr_and_a_reservation_hold() {
+    let mut fake = origin();
+    fake.local = paths(&["tickets/open/0011-mine-unpushed.md"]);
+    fake.prs = Some(Ok(vec![pr(
+        15,
+        "ibasho-corp/shuyi-crew:t3704-x",
+        &["tickets/open/0012-in-a-pr.md", "src/lib.rs"],
+    )]));
+    let fake = fake.with_ref(&ref_name(13), Some("ibasho-corp/shuyi-crew:other"));
+    let out = next(&fake, 1, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0014"], "{out:?}");
+    assert!(out.warnings.is_empty() && out.errors.is_empty(), "{out:?}");
+}
+
+#[test]
+fn count_gives_that_many_in_order_and_reserves_each() {
+    let fake = origin();
+    let out = next(&fake, 3, false, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0011", "0012", "0013"], "{out:?}");
+    let owners = fake.owners();
+    for id in [11, 12, 13] {
+        assert_eq!(owners.get(&ref_name(id)), Some(&Some(OWNER.to_owned())));
+    }
+    assert_eq!(owners.len(), 3);
+}
+
+#[test]
+fn dry_run_creates_no_ref() {
+    let fake = origin();
+    let out = next(&fake, 2, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0011", "0012"]);
+    assert!(fake.owners().is_empty());
+}
+
+#[test]
+fn a_lost_race_takes_the_next_id() {
+    let fake = origin();
+    fake.races.borrow_mut().insert(ref_name(11));
+    let out = next(&fake, 1, false, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0012"], "{out:?}");
+    let owners = fake.owners();
+    assert_eq!(
+        owners.get(&ref_name(11)),
+        Some(&Some("other/repo:racer".to_owned()))
+    );
+    assert_eq!(owners.get(&ref_name(12)), Some(&Some(OWNER.to_owned())));
+}
+
+#[test]
+fn a_won_ref_whose_id_then_shows_on_main_is_deleted_and_counts_as_lost() {
+    let mut fake = origin();
+    // 0011 merges between the first read and the re-check.
+    fake.later_main = paths(&["tickets/open/0011-merged-meanwhile.md"]);
+    let out = next(&fake, 1, false, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0012"], "{out:?}");
+    let owners = fake.owners();
+    assert!(!owners.contains_key(&ref_name(11)), "{owners:?}");
+    assert!(owners.contains_key(&ref_name(12)), "{owners:?}");
+}
+
+#[test]
+fn more_lost_races_than_retries_fail() {
+    let fake = origin();
+    for id in 11..=20 {
+        fake.races.borrow_mut().insert(ref_name(id));
+    }
+    let out = next(&fake, 1, false, Ok(OWNER.to_owned()));
+    assert!(out.lines.is_empty(), "{out:?}");
+    assert!(
+        out.errors.iter().any(|e| e.contains("lost 6 ids in a row")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_refused_push_prints_the_ids_not_reserved_and_does_not_fail() {
+    let mut fake = origin();
+    fake.refuse = Some("permission denied".to_owned());
+    let out = next(&fake, 2, false, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0011", "0012"], "{out:?}");
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.starts_with("not reserved: permission denied")),
+        "{out:?}"
+    );
+    assert!(fake.owners().is_empty());
+}
+
+#[test]
+fn a_detached_head_prints_the_ids_not_reserved() {
+    let fake = origin();
+    let out = next(&fake, 1, false, Err("HEAD is detached".to_owned()));
+    assert_eq!(out.lines, vec!["0011"]);
+    assert!(out.warnings.iter().any(|w| w.contains("not reserved")));
+    assert!(fake.owners().is_empty());
+}
+
+#[test]
+fn without_gh_it_warns_and_says_to_check_by_hand() {
+    let mut fake = origin();
+    fake.prs = Some(Err("`gh` didn't run".to_owned()));
+    let out = next(&fake, 1, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0011"]);
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("gh pr list --state open --limit 1000")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_reserving_run_prunes_the_refs_whose_id_is_on_main_and_keeps_the_rest() {
+    let fake = origin()
+        .with_ref(&ref_name(2), Some("o/r:merged"))
+        .with_ref(&ref_name(9), Some("o/r:never-used"));
+    let out = next(&fake, 1, false, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0011"], "{out:?}");
+    let owners = fake.owners();
+    assert!(!owners.contains_key(&ref_name(2)), "pruned: {owners:?}");
+    assert!(owners.contains_key(&ref_name(9)), "kept: {owners:?}");
+}
+
+#[test]
+fn reserve_fails_naming_main() {
+    let out = reserve(&origin(), 10, OWNER);
+    assert!(
+        out.errors
+            .iter()
+            .any(|e| e.contains("on origin/main (tickets/open/0010-c.md)")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn reserve_fails_naming_another_open_pr_but_not_the_owners_own() {
+    let mut fake = origin();
+    fake.prs = Some(Ok(vec![
+        pr(
+            16,
+            "ibasho-corp/shuyi-crew:other",
+            &["tickets/open/0011-x.md"],
+        ),
+        pr(17, OWNER, &["tickets/open/0012-mine.md"]),
+    ]));
+    let out = reserve(&fake, 11, OWNER);
+    assert!(
+        out.errors.iter().any(|e| e.contains("open PR #16")),
+        "{out:?}"
+    );
+    let out = reserve(&fake, 12, OWNER);
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert_eq!(
+        out.lines,
+        vec![format!("reserved {} for {OWNER}", ref_name(12))]
+    );
+}
+
+#[test]
+fn reserve_fails_naming_another_owners_ref_and_accepts_its_own() {
+    let fake = origin().with_ref(&ref_name(11), Some("someone/shuyi-crew:theirs"));
+    let out = reserve(&fake, 11, OWNER);
+    assert!(
+        out.errors
+            .iter()
+            .any(|e| e.contains("reserved for someone/shuyi-crew:theirs")),
+        "{out:?}"
+    );
+    let out = reserve(&fake, 11, "SOMEONE/Shuyi-Crew:theirs");
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(out.lines[0].contains("already reserved"), "{out:?}");
+}
+
+#[test]
+fn reserve_refuses_a_37xx_id() {
+    let out = reserve(&origin(), 3769, OWNER);
+    assert!(
+        out.errors.iter().any(|e| e.contains("never extended")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn every_ref_written_is_under_refs_shuyi_crew() {
+    let fake = origin();
+    let _ = next(&fake, 3, false, Ok(OWNER.to_owned()));
+    let _ = reserve(&fake, 20, OWNER);
+    assert!(!fake.owners().is_empty());
+    for name in fake.owners().keys() {
+        assert!(name.starts_with("refs/shuyi-crew/ids/ticket/"), "{name}");
+    }
+    assert!(ref_name(1).starts_with("refs/shuyi-crew/"));
+    assert!(fake.tree(MAIN).is_ok());
+}
+
+#[test]
+fn owners_compare_the_repository_without_case_and_the_branch_exactly() {
+    assert!(ids::same_owner("O/R:b", "o/r:b"));
+    assert!(!ids::same_owner("o/r:B", "o/r:b"));
+    assert!(!ids::same_owner("fork/r:b", "o/r:b"));
+    assert!(ids::is_owner("o/r:feature/x"));
+    assert!(!ids::is_owner("o:b"));
+    assert!(!ids::is_owner("o/r:"));
+    assert!(!ids::is_owner("o/r/x:b"));
+}
+
+#[test]
+fn a_remotes_url_names_its_repository() {
+    for url in [
+        "https://github.com/ibasho-corp/shuyi-crew.git",
+        "https://github.com/ibasho-corp/shuyi-crew",
+        "git@github.com:ibasho-corp/shuyi-crew.git",
+        "/srv/git/ibasho-corp/shuyi-crew.git",
+    ] {
+        assert_eq!(ids::repo_of(url), "ibasho-corp/shuyi-crew", "{url}");
+    }
+}
+
+#[test]
+fn gh_pr_lists_answer_is_read_with_each_head_and_the_files_it_left_out() {
+    let json = r#"[{"number":15,"changedFiles":3,
+        "files":[{"path":"tickets/open/0011-a.md"},{"path":"x.rs"}],
+        "headRefName":"t3704-x","headRepository":{"name":"shuyi-crew"},
+        "headRepositoryOwner":{"login":"ibasho-corp"}}]"#;
+    let prs = ids::open_prs(json).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        prs,
+        vec![OpenPr {
+            number: 15,
+            head: "ibasho-corp/shuyi-crew:t3704-x".to_owned(),
+            paths: paths(&["tickets/open/0011-a.md", "x.rs"]),
+            unlisted: 1,
+        }]
+    );
+    assert!(ids::open_prs("{}").is_err());
+}
+
+#[test]
+fn a_reservations_message_names_its_owner() {
+    let message = ids::reservation_message(&ref_name(32), OWNER);
+    assert!(message.contains("refs/shuyi-crew/ids/ticket/0032"));
+    assert_eq!(ids::owner_in(&message).as_deref(), Some(OWNER));
+    assert_eq!(ids::owner_in("Reserve x\n\nNonce: 1"), None);
+}

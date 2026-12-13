@@ -9,11 +9,16 @@
 //! done tickets on GitHub ([`EngineTickets`]); when they can't be read
 //! the run warns, naming the ids it couldn't check, and doesn't fail.
 //! A `game#NNNN` is accepted by its form: the game is private.
+//!
+//! [`reservations`] is the guard of ticket 0032: a PR that adds a ticket
+//! whose id is new needs that id reserved for it by `cargo xtask next-id`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::ids::{self, Origin};
 
 /// The fields every ticket's frontmatter has (`tickets/README.md`).
 pub const FIELDS: [&str; 10] = [
@@ -192,6 +197,189 @@ pub fn lint(tickets: &Path, engine: &dyn EngineTickets) -> Report {
     }
     check_engine_ids(&engine_ids, engine, &mut report);
     report
+}
+
+/// The PR the guard of reserved ids judges: its base and its head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pr {
+    /// The base revision (`--base`): set in CI, where a failure is an
+    /// error. Without it the base is where `HEAD` left `origin/main`, and
+    /// each failure is a warning.
+    pub base: Option<String>,
+    /// The PR's head, `<owner>/<repo>:<branch>`, or why it can't be named.
+    pub owner: Result<String, String>,
+}
+
+/// A ticket file whose id is new to the base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewId {
+    /// Its id.
+    pub id: u32,
+    /// Its path, `tickets/open/0032-….md`.
+    pub path: String,
+    /// The base's file that already has this id, when one does: a
+    /// collision no reservation clears.
+    pub on_base: Option<String>,
+}
+
+/// The ticket files of `local` (a checkout's) whose id the base's files
+/// (`base`) don't carry over. Ids are compared, not folders: a file of
+/// the base's moved from `open/` to `done/` keeps its id, and a file
+/// renamed within the PR (a new slug, the same id) is the base's file
+/// still; a renamed file with a new id is checked by that new id. A
+/// second file with an id the base has, beside the base's own, is new,
+/// and collides with it.
+pub fn new_ids(local: &[String], base: &[String]) -> Vec<NewId> {
+    let by_id = |paths: &[String]| {
+        let mut found: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        for path in paths {
+            if let Some(id) = ids::file_id(path) {
+                found.entry(id).or_default().push(path.clone());
+            }
+        }
+        found
+    };
+    let file = |path: &str| path.rsplit_once('/').map_or(path, |(_, f)| f).to_owned();
+    let on_base = by_id(base);
+    let mut added = Vec::new();
+    for (id, paths) in by_id(local) {
+        let mut unmatched: Vec<String> = on_base
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|p| file(p))
+            .collect();
+        // First the files the base has by name, in either folder.
+        let mut rest = Vec::new();
+        for path in paths {
+            match unmatched.iter().position(|f| *f == file(&path)) {
+                Some(i) => {
+                    unmatched.remove(i);
+                }
+                None => rest.push(path),
+            }
+        }
+        // Then a base file of this id the PR renamed carries one of the rest.
+        for path in rest {
+            if unmatched.pop().is_some() {
+                continue;
+            }
+            added.push(NewId {
+                id,
+                path,
+                on_base: on_base.get(&id).and_then(|p| p.first()).cloned(),
+            });
+        }
+    }
+    added
+}
+
+/// The guard of reserved ids (ticket 0032): each ticket file the PR adds
+/// whose id is new to the base needs the ref
+/// `refs/shuyi-crew/ids/ticket/NNNN` on `origin`, whose commit names the
+/// PR's head; an id the base already has is a collision no ref clears. So
+/// an id picked by hand, or by a checkout that couldn't see another's open
+/// PR, fails on the PR's first push, not as a conflict at its merge.
+///
+/// With `pr.base` (CI) each failure is an error, and refs that can't be
+/// read fail the files they would have cleared; without it (a local run),
+/// each is a warning.
+pub fn reservations(origin: &dyn Origin, pr: &Pr) -> Report {
+    let strict = pr.base.is_some();
+    let mut problems = Vec::new();
+    let mut report = Report::default();
+    let base = pr
+        .base
+        .clone()
+        .map_or_else(|| origin.merge_base(), Ok)
+        .and_then(|rev| origin.tree(&rev));
+    match (base, origin.local()) {
+        (Ok(base), Ok(local)) => {
+            let added = new_ids(&local, &base);
+            if !added.is_empty() {
+                judge(origin, &pr.owner, &added, &mut problems);
+            }
+        }
+        (Err(e), _) => problems.push(format!("reserved ids: the base can't be read ({e})")),
+        (_, Err(e)) => problems.push(format!("reserved ids: the checkout can't be listed ({e})")),
+    }
+    if strict {
+        report.errors = problems;
+    } else {
+        report.warnings = problems;
+    }
+    report
+}
+
+/// The guard over `added`, given the PR's head (`owner`): reads the refs
+/// of the ids that need one.
+fn judge(
+    origin: &dyn Origin,
+    owner: &Result<String, String>,
+    added: &[NewId],
+    problems: &mut Vec<String>,
+) {
+    let next_id = "take a new one with `cargo xtask next-id ticket` and renumber";
+    let mut need = Vec::new();
+    for n in added {
+        match &n.on_base {
+            Some(other) => problems.push(format!(
+                "{}: {} is already the base's, {other}; {next_id}",
+                n.path,
+                ids::label(n.id)
+            )),
+            None => need.push(n),
+        }
+    }
+    if need.is_empty() {
+        return;
+    }
+    let found = owner.as_ref().map_err(Clone::clone).and_then(|owner| {
+        let refs = origin.reserved()?;
+        let mut owners = BTreeMap::new();
+        for n in &need {
+            let name = ids::ref_name(n.id);
+            if let Some(held) = refs.iter().find(|h| h.name == name) {
+                owners.insert(name, origin.owner(held)?);
+            }
+        }
+        Ok((owner.clone(), owners))
+    });
+    let (owner, owners) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            for n in need {
+                problems.push(format!(
+                    "{}: {} may not be reserved for this PR: the reservations can't be read \
+                     ({e}); a re-run of the job retries",
+                    n.path,
+                    ids::label(n.id)
+                ));
+            }
+            return;
+        }
+    };
+    for n in need {
+        let name = ids::ref_name(n.id);
+        let label = ids::label(n.id);
+        let path = &n.path;
+        match owners.get(&name) {
+            Some(Some(other)) if ids::same_owner(other, &owner) => {}
+            Some(other) => problems.push(format!(
+                "{path}: {label} is reserved for {} ({name}): it is another PR's id; {next_id}",
+                other.as_deref().unwrap_or("no named owner")
+            )),
+            None => problems.push(format!(
+                "{path}: {label} is new and not reserved for this PR ({owner}); run `cargo \
+                 xtask next-id reserve ticket {:04}` from its branch, or, for a fork's PR, a \
+                 maintainer runs `cargo xtask next-id reserve ticket {:04} --for {}` from a \
+                 clone whose `origin` is this repository",
+                n.id,
+                n.id,
+                ids::quoted(&owner)
+            )),
+        }
+    }
 }
 
 /// Splits a ticket file into its frontmatter's fields and its body.
