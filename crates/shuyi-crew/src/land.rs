@@ -855,25 +855,26 @@ impl Lander<'_> {
             )));
         }
         let head = git::head(self.root).ok_or("no HEAD")?;
-        match checked_out(self.root, &name)? {
-            Some(worktree) => {
-                git::text(
-                    Path::new(&worktree),
-                    &["merge", "--ff-only", "--quiet", &head],
-                )?;
+        // Only `into` moves, by compare-and-swap, whatever branch any
+        // worktree has checked out: a merge run in a worktree would move
+        // that worktree's branch, which may have switched meanwhile.
+        git::text(self.root, &["update-ref", &name, &head, &old])?;
+        // The worktree that has it checked out follows, its index and files
+        // taken from `old` to the item as a fast-forward would (its own
+        // changes kept, or the move refused); one that switched branch is
+        // left alone.
+        if let Some(worktree) = checked_out(self.root, &name)? {
+            let worktree = Path::new(&worktree);
+            let on = git::text(worktree, &["symbolic-ref", "--quiet", "HEAD"]).ok();
+            if on.as_deref() == Some(name.as_str())
+                && let Err(why) = git::text(worktree, &["read-tree", "-m", "-u", &old, &head])
+            {
+                let _ = git::text(self.root, &["update-ref", &name, &old, &head]);
+                return Err(Failure::new(format!(
+                    "the worktree that has `{into}` checked out ({}) can't take the item: {why}; `{into}` is left as it was",
+                    worktree.display()
+                )));
             }
-            None => {
-                git::text(self.root, &["update-ref", &name, &head, &old])?;
-            }
-        }
-        // The merge runs on that worktree's branch, which may have switched
-        // meanwhile: only `into` itself holding the item is a landing (at it,
-        // or past it, a `post-merge` hook's commit on top, say).
-        let now = git::text(self.root, &["rev-parse", "--verify", &name])?;
-        if now != head && !is_ancestor(self.root, &head, &now) {
-            return Err(Failure::new(format!(
-                "`{into}` is at {now}, not at the item ({head}): the worktree that had it checked out switched branch during the merge"
-            )));
         }
         self.published = true;
         self.recorded(self.step_event("merge", true, None, None, Some(head), Vec::new()));

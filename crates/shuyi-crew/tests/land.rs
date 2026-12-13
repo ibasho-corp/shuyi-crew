@@ -1038,6 +1038,33 @@ fn a_commit_made_while_waiting_stops_the_landing_and_is_kept() {
 }
 
 #[test]
+fn only_main_moves_whatever_branch_a_worktree_is_on() {
+    let main = folder("only-main/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    // The worktree that had `main` checked out is on `side` now.
+    git(&main, &["switch", "--quiet", "-c", "side"]);
+    let side = git(&main, &["rev-parse", "side"]);
+    landed(&a, "0001");
+    assert_eq!(
+        git(&main, &["rev-parse", "main"]),
+        git(&a, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(git(&main, &["rev-parse", "side"]), side);
+    assert!(
+        !main.join("notes/a").exists(),
+        "side's files are left alone"
+    );
+}
+
+#[test]
 fn a_mechanical_file_main_deleted_is_left_deleted() {
     let main = folder("deleted/repo");
     repo(&main, "LocalMain");

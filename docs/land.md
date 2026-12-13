@@ -56,8 +56,10 @@ program runs them in order and journals each:
      ends there. The lock is held until the pull request merges or
      closes, so the next item rebases on a `main` that has this one;
    - on the local `main` (`land.to: LocalMain`, the default, a game):
-     `main` is fast-forwarded to the branch (in the worktree that has
-     `main` checked out, if one does), and the lock is let go of.
+     `main` is moved to the branch by compare-and-swap, so no other branch
+     ever moves; the worktree that has `main` checked out, if one does,
+     follows as a fast-forward would (its own changes kept, or the move
+     undone and refused), and the lock is let go of.
 
 The rebase never moves another branch (`rebase.updateRefs` is off for
 it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
