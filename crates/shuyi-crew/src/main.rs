@@ -104,7 +104,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
     match subcommand {
         Subcommand::Items => {
             let command = ProjectCommand::new("commands.items", &commands.items, &[]);
-            for item in command.items(root)? {
+            for item in command.items(root, commands.items_none.as_deref())? {
                 if item.rest.is_empty() {
                     println!("{}", item.id);
                 } else {

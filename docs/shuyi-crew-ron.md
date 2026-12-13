@@ -17,6 +17,8 @@ on standard error and exits 0, doing nothing.
     commands: (
         // Lists the work items ready to start, one a line, its id first.
         items: String,
+        // The line `items` prints when no item is ready.
+        items_none: Option<String>,
         // A work item's footprint, as JSON: the files and shared
         // resources it is expected to change. `{id}` is the item.
         footprint: String,
@@ -50,7 +52,9 @@ What the program checks when it reads the file:
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`, and `new_id`, when
   given, has `{block}`.
-- `doubts` and `new_id` are written `Some("...")` or `None`, or left out.
+- `items_none`, when given, isn't blank.
+- `items_none`, `doubts` and `new_id` are written `Some("...")` or
+  `None`, or left out.
 
 A bad file is an error (exit 1) that starts with the field that is
 wrong, then says where and why:
@@ -75,7 +79,7 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 
 | Subcommand | Runs | Reads its output as | Prints |
 |---|---|---|---|
-| `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description | each item, its id first, then two spaces and the rest |
+| `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description; an output whose only non-blank line is `items_none` (trimmed) is no item | each item, its id first, then two spaces and the rest; nothing, exit 0, when there is none |
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew checks` | each of `checks`, its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
@@ -114,6 +118,7 @@ test keeps the block below and that file the same.
     version: 1,
     commands: (
         items: "cargo xtask tickets ready",
+        items_none: Some("No ticket is ready."),
         footprint: "cargo xtask tickets footprint {id} --json",
         conflicts: "cargo xtask tickets conflicts {ids} --json",
         doubts: Some("cargo xtask tickets doubt --json"),
@@ -123,6 +128,7 @@ test keeps the block below and that file the same.
 )
 ```
 
-The engine's `tickets ready` prints `No ticket is ready.` when none is,
-which Shuyi Crew reads as an item `No`; its `tickets conflicts` needs
-two ids or more.
+The engine's `tickets ready` prints `No ticket is ready.` when none is:
+its `items_none` (ticket 0008), so that day lists no item, and the
+nightly job says so in a notice and runs neither `footprint` nor
+`conflicts`. Its `tickets conflicts` needs two ids or more.

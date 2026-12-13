@@ -2,6 +2,7 @@
     version: 1,
     commands: (
         items: "cargo xtask tickets ready",
+        items_none: Some("No ticket is ready."),
         footprint: "cargo xtask tickets footprint {id} --json",
         conflicts: "cargo xtask tickets conflicts {ids} --json",
         doubts: Some("cargo xtask tickets doubt --json"),

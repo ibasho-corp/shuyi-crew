@@ -108,6 +108,24 @@ fn items_prints_each_item_its_id_first() {
 }
 
 #[test]
+fn items_prints_nothing_when_the_output_is_the_items_none_line() {
+    let none = "No ticket is ready.";
+    let with_none = ron(&echo(none), "y {id}", "z {ids}", &[]).replace(
+        "        footprint:",
+        &format!("        items_none: Some({none:?}),\n        footprint:"),
+    );
+    let out = crew(&project("items-none", Some(&with_none)), &["items"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "");
+
+    // Without the field, the line is an item, as before.
+    let without = ron(&echo(none), "y {id}", "z {ids}", &[]);
+    let out = crew(&project("items-none-left-out", Some(&without)), &["items"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "No  ticket is ready.\n");
+}
+
+#[test]
 fn footprint_replaces_id_and_prints_the_json() {
     let out = crew(&good("footprint"), &["footprint", "42"]);
     assert!(out.status.success(), "{out:?}");

@@ -73,10 +73,11 @@ impl ProjectCommand {
             .map_err(|e| format!("{} printed output that isn't JSON: {e}", self.name()))
     }
 
-    /// Its standard output, run in `root`, read as a list of items.
-    pub fn items(&self, root: &Path) -> Result<Vec<Item>, String> {
+    /// Its standard output, run in `root`, read as a list of items; `none`
+    /// is the project's `items_none` line.
+    pub fn items(&self, root: &Path, none: Option<&str>) -> Result<Vec<Item>, String> {
         let out = self.output(root)?;
-        items(&out).map_err(|e| format!("{} printed {e}", self.name()))
+        items(&out, none).map_err(|e| format!("{} printed {e}", self.name()))
     }
 }
 
@@ -118,8 +119,16 @@ pub struct Item {
 }
 
 /// The items of an `items` command's output: one a line, its id first, up
-/// to the first blank line after them (what follows is not counted).
-pub fn items(out: &str) -> Result<Vec<Item>, String> {
+/// to the first blank line after them (what follows is not counted). An
+/// output whose only non-blank line is `none` (both trimmed), the project's
+/// `items_none`, is no item.
+pub fn items(out: &str, none: Option<&str>) -> Result<Vec<Item>, String> {
+    if let Some(none) = none {
+        let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+        if lines.next() == Some(none.trim()) && lines.next().is_none() {
+            return Ok(Vec::new());
+        }
+    }
     let mut items = Vec::new();
     for line in out.lines().map(str::trim) {
         if line.is_empty() {
@@ -177,26 +186,71 @@ mod tests {
     fn items_are_the_lines_up_to_the_first_blank_one() {
         let out = "\n3701  MVP  The planner\r\n3702  MVP  Claims\n\nWaiting:\n3703  x\n";
         assert_eq!(
-            items(out).unwrap_or_else(|e| panic!("{e}")),
+            items(out, None).unwrap_or_else(|e| panic!("{e}")),
             [
                 item("3701", "MVP  The planner"),
                 item("3702", "MVP  Claims")
             ]
         );
-        assert_eq!(items("").unwrap_or_else(|e| panic!("{e}")), []);
+        assert_eq!(items("", None).unwrap_or_else(|e| panic!("{e}")), []);
         assert_eq!(
-            items("solo").unwrap_or_else(|e| panic!("{e}")),
+            items("solo", None).unwrap_or_else(|e| panic!("{e}")),
             [item("solo", "")]
         );
         assert_eq!(
-            items("  a\tb  \n").unwrap_or_else(|e| panic!("{e}")),
+            items("  a\tb  \n", None).unwrap_or_else(|e| panic!("{e}")),
             [item("a", "b")]
+        );
+    }
+
+    const NONE: &str = "No ticket is ready.";
+
+    #[test]
+    fn the_none_line_alone_is_no_item() {
+        for out in [
+            "No ticket is ready.\n",
+            "\n  No ticket is ready.  \r\n\n",
+            "No ticket is ready.",
+        ] {
+            assert_eq!(items(out, Some(NONE)), Ok(Vec::new()), "{out:?}");
+        }
+        // The field's own spaces are trimmed too.
+        assert_eq!(items(NONE, Some("  No ticket is ready. ")), Ok(Vec::new()));
+        assert_eq!(items("", Some(NONE)), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_none_line_among_items_or_unlike_it_is_read_as_items() {
+        assert_eq!(
+            items("3701 x\nNo ticket is ready.\n", Some(NONE)),
+            Ok(vec![item("3701", "x"), item("No", "ticket is ready.")])
+        );
+        // After a blank line, what follows is not counted, the none line too.
+        assert_eq!(
+            items("No ticket is ready.\n\n3701 x\n", Some(NONE)),
+            Ok(vec![item("No", "ticket is ready.")])
+        );
+        // Only the exact line: no other text, no guess.
+        for other in [
+            "No tickets are ready.",
+            "no ticket is ready.",
+            "No ticket is ready",
+        ] {
+            assert_eq!(items(other, Some(NONE)).map(|i| i.len()), Ok(1), "{other}");
+        }
+    }
+
+    #[test]
+    fn without_items_none_the_none_line_is_an_item_as_before() {
+        assert_eq!(
+            items("No ticket is ready.\n", None),
+            Ok(vec![item("No", "ticket is ready.")])
         );
     }
 
     #[test]
     fn an_item_whose_id_needs_quoting_is_refused() {
-        let e = items("ok\nrm;x y\n")
+        let e = items("ok\nrm;x y\n", None)
             .err()
             .unwrap_or_else(|| panic!("no error"));
         assert!(e.contains("`rm;x y`"), "{e}");
