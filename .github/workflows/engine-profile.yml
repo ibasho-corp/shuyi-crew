@@ -69,9 +69,11 @@ jobs:
           crew="$GITHUB_WORKSPACE/target/debug/shuyi-crew"
           "$crew" items | tee "$RUNNER_TEMP/items.txt"
           mapfile -t ids < <(awk '{ print $1 }' "$RUNNER_TEMP/items.txt" | head -n 3)
+          # No ready item (the profile's `items_none`) is a day like any
+          # other, not a change to the engine's commands (ticket 0008).
           if [ "${#ids[@]}" -eq 0 ]; then
-            echo "::error::shuyi-crew items listed no item on Shuyi Engine's main"
-            exit 1
+            echo "::notice::no item is ready on Shuyi Engine's main: footprint and conflicts not run"
+            exit 0
           fi
           for id in "${ids[@]}"; do
             echo "::group::footprint $id"

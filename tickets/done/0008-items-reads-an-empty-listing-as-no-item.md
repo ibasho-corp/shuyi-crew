@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: ["0002"]
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 0008 — `shuyi-crew items` reads a project's "none ready" line as no item
@@ -58,12 +58,12 @@ None.
 
 ## Acceptance criteria
 
-- [ ] An `items` output that is the profile's `items_none` line gives no
+- [x] An `items` output that is the profile's `items_none` line gives no
       item and exit 0.
-- [ ] Without `items_none`, the output is read as today.
-- [ ] The nightly job, on an engine output of `No ticket is ready.`,
+- [x] Without `items_none`, the output is read as today.
+- [x] The nightly job, on an engine output of `No ticket is ready.`,
       ends green with a notice.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -75,9 +75,25 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+- `Commands.items_none: Option<String>` in `config.rs`, refused when
+  blank (`commands.items_none: is blank`). `run::items` takes it: an
+  output whose only non-blank line is that line, both trimmed, is no
+  item; the line among items, after a blank line or in other words is
+  read as before. `shuyi-crew items` then prints nothing and exits 0.
+- The engine's profile and the docs page's example set it to
+  `Some("No ticket is ready.")`; the docs page lists the field, its
+  check and its reading, and drops the note about the item `No`.
+- `engine-profile.yml`: no item is a `::notice::` and exit 0, before
+  `footprint` and `conflicts`. Checked by running the step's script
+  locally on a fake engine whose `items` echoes the line and whose
+  `footprint` exits 9: it ended 0 with the notice.
+- No deviation from the steps. The profile test also asserts the
+  profile's `items_none`, so dropping it from the profile fails a test.
+
+Guard: `run::tests::the_none_line_alone_is_no_item` and
+`without_items_none_the_none_line_is_an_item_as_before`, the integration
+test `items_prints_nothing_when_the_output_is_the_items_none_line`, and
+`config::tests::the_engine_profile_is_the_docs_example_and_reads`, which
+now fails if the engine's profile loses its `items_none`.
+
+Follow-ups: none

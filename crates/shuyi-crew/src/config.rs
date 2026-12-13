@@ -30,6 +30,10 @@ pub struct Config {
 pub struct Commands {
     /// Lists the items ready to start, one a line, its id first.
     pub items: String,
+    /// The line `items` prints when no item is ready: an output whose only
+    /// non-blank line is this (trimmed) is no item.
+    #[serde(default)]
+    pub items_none: Option<String>,
     /// An item's footprint, as JSON; `{id}` is the item.
     pub footprint: String,
     /// Which items may run together, as JSON; `{ids}` is the items.
@@ -79,8 +83,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
     Ok(config)
 }
 
-/// What serde can't say: the version, empty commands and the placeholders
-/// each command needs.
+/// What serde can't say: the version, empty commands, the placeholders
+/// each command needs and a blank `items_none`.
 fn check(config: &Config) -> Result<(), (String, String)> {
     if config.version != VERSION {
         return Err((
@@ -92,6 +96,14 @@ fn check(config: &Config) -> Result<(), (String, String)> {
         ));
     }
     let c = &config.commands;
+    if let Some(none) = &c.items_none
+        && none.trim().is_empty()
+    {
+        return Err((
+            "commands.items_none".to_owned(),
+            "is blank: a line is needed, or leave it out".to_owned(),
+        ));
+    }
     let mut fields: Vec<(String, &str, Option<&str>)> = vec![
         ("commands.items".to_owned(), &c.items, None),
         ("commands.footprint".to_owned(), &c.footprint, Some("{id}")),
@@ -129,6 +141,7 @@ mod tests {
     version: 1,
     commands: (
         items: "list",
+        items_none: Some("none"),
         footprint: "footprint {id}",
         conflicts: "conflicts {ids}",
         doubts: Some("doubt"),
@@ -168,6 +181,7 @@ mod tests {
                 version: 1,
                 commands: Commands {
                     items: "list".to_owned(),
+                    items_none: Some("none".to_owned()),
                     footprint: "footprint {id}".to_owned(),
                     conflicts: "conflicts {ids}".to_owned(),
                     doubts: Some("doubt".to_owned()),
@@ -196,6 +210,24 @@ mod tests {
                 .new_id,
             None
         );
+    }
+
+    #[test]
+    fn items_none_is_read_and_may_be_left_out_but_not_blank() {
+        let left_out = with("        items_none: Some(\"none\"),\n", "");
+        assert_eq!(
+            parse(&left_out)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .commands
+                .items_none,
+            None
+        );
+        assert_names(
+            &with("Some(\"none\")", "Some(\"  \")"),
+            "commands.items_none",
+        );
+        assert!(error(&with("Some(\"none\")", "Some(\"\")")).contains("is blank"));
+        assert_names(&with("Some(\"none\")", "\"none\""), "commands.items_none");
     }
 
     #[test]
@@ -349,6 +381,11 @@ mod tests {
             profile.replace("\r\n", "\n"),
             "docs/shuyi-crew-ron.md's example and docs/profiles/shuyi-engine.ron differ"
         );
-        parse(profile).unwrap_or_else(|e| panic!("{e}"));
+        let config = parse(profile).unwrap_or_else(|e| panic!("{e}"));
+        // The engine's `tickets ready` on a day with none (ticket 0008).
+        assert_eq!(
+            config.commands.items_none.as_deref(),
+            Some("No ticket is ready.")
+        );
     }
 }
