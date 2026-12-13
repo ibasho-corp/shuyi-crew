@@ -1138,7 +1138,9 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     // `closed`, but something it started still holds its output past the
     // grace: the answer may go on, and is unread.
     fs::write(&script, "(sleep 8; echo more) &\necho closed\n").unwrap_or_else(|e| panic!("{e}"));
-    let out = kept(&two, "0003", "1");
+    // (Its `--wait` leaves room for the 5-second grace: an answer read
+    // after the limit is unread for that alone.)
+    let out = kept(&two, "0003", "9");
     assert!(stderr(&out).contains("still held its output"), "{out:?}");
 
     // `closed`, whole: freed.

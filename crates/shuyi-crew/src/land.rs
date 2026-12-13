@@ -590,13 +590,16 @@ impl Lander<'_> {
             return PrState::Unnamed;
         };
         // The branch comes from `origin`: one the shell would read as more
-        // than a name never reaches it.
+        // than a name never reaches it. Such a push (made before the
+        // project named `pr_state`) is read as without it, by `origin`
+        // alone, so it never holds the queue for good.
         if !branch_name(&record.branch) {
             self.say_once(format!(
-                "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name (letters, digits, `.`, `_`, `-` and `/`): the land lock is kept",
-                record.branch
+                "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name: its lock is read by {} alone",
+                record.branch,
+                refs::REMOTE
             ));
-            return PrState::Unread;
+            return PrState::Unnamed;
         }
         let command = ProjectCommand::new(
             "land.pr_state",
@@ -606,6 +609,11 @@ impl Lander<'_> {
         let limit = Instant::now() + PR_STATE_TIME;
         let limit = deadline.map_or(limit, |d| d.min(limit));
         let answer = capture(self.root, &command, None, None, Some(limit)).and_then(|ran| {
+            // An answer that came after its limit (its output read in the
+            // grace) is never used: the look was over.
+            if Instant::now() >= limit {
+                return Err(format!("{} answered after its time was up", command.name()));
+            }
             if !ran.status.success() {
                 return Err(format!("{} {}", command.name(), exited(ran.status)));
             }

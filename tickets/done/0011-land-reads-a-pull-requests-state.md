@@ -114,6 +114,9 @@ all-digit branch is never given (`gh pr view 123` reads a number); and
 with `pr_state` named, `land` refuses a branch it can't give before the
 lock, so no push of its own is ever stranded. Not done: stopping what a
 stopped lookup started (its process tree), which `land`'s other steps
-don't do either.
+don't do either. Third review: a pushed lock whose branch can't be
+given (one pushed before the project named `pr_state`) is read by
+`origin` alone rather than held for good, and an answer read after the
+lookup's limit is never used.
 
 Follow-ups: none.

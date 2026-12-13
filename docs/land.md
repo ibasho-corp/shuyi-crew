@@ -170,12 +170,14 @@ When may a lock whose holder crashed be taken, and by whom (ticket
     command. So does one still running at `--wait`'s end, or after 60
     seconds (it is stopped), and one whose output something it started
     still holds 5 seconds after it ended: a part of an answer is none.
+    An answer read after that limit is never used.
     A lander past `--wait` never takes its own lock over.
 
   A branch on `origin` that isn't a plain name (letters, digits, `.`,
   `_`, `-` and `/`, not all digits, which `gh pr view` would read as
   another pull request's number) is never given to the shell: that
-  answer is unread. With `land.pr_state` named, `land` refuses such a
+  lock, pushed before the project named `land.pr_state`, is read by
+  `origin` alone, as without it. With `land.pr_state` named, `land` refuses such a
   branch before it takes the lock, so none of its own is ever pushed.
   Without `land.pr_state`, `origin` is all it reads: a pull request
   closed with its branch kept holds the lock until the branch is
