@@ -855,25 +855,28 @@ impl Lander<'_> {
             )));
         }
         let head = git::head(self.root).ok_or("no HEAD")?;
-        // Only `into` moves, by compare-and-swap, whatever branch any
-        // worktree has checked out: a merge run in a worktree would move
-        // that worktree's branch, which may have switched meanwhile.
-        git::text(self.root, &["update-ref", &name, &head, &old])?;
-        // The worktree that has it checked out follows, its index and files
-        // taken from `old` to the item as a fast-forward would (its own
-        // changes kept, or the move refused); one that switched branch is
-        // left alone.
-        if let Some(worktree) = checked_out(self.root, &name)? {
-            let worktree = Path::new(&worktree);
-            let on = git::text(worktree, &["symbolic-ref", "--quiet", "HEAD"]).ok();
-            if on.as_deref() == Some(name.as_str())
-                && let Err(why) = git::text(worktree, &["read-tree", "-m", "-u", &old, &head])
-            {
-                let _ = git::text(self.root, &["update-ref", &name, &old, &head]);
-                return Err(Failure::new(format!(
-                    "the worktree that has `{into}` checked out ({}) can't take the item: {why}; `{into}` is left as it was",
-                    worktree.display()
-                )));
+        let worktree = checked_out(self.root, &name)?;
+        {
+            // The journal's lock, which `push-main` holds while it reads
+            // `into`, so it never reads a move half made.
+            let _journal = self.store.lock()?;
+            match &worktree {
+                None => {
+                    // Only `into` moves, by compare-and-swap.
+                    git::text(self.root, &["update-ref", &name, &head, &old])?;
+                }
+                Some(worktree) => move_checked_out(
+                    self.root,
+                    Path::new(worktree),
+                    &name,
+                    &old,
+                    &head,
+                )
+                .map_err(|why| {
+                    Failure::new(format!(
+                        "the worktree that has `{into}` checked out ({worktree}) can't take the item: {why}; `{into}` is left as it was"
+                    ))
+                })?,
             }
         }
         self.published = true;
@@ -884,7 +887,10 @@ impl Lander<'_> {
     /// After `step` failed: the branch back where it was, and the lock let
     /// go of when `releases`. The error to print.
     fn fail(mut self, step: &Step, failure: &Failure, releases: bool) -> String {
-        let rolls_back = self.mutated && !self.published && !failure.uncertain;
+        // A worktree switched to another branch meanwhile is the user's:
+        // it is never reset.
+        let switched = git::branch(self.root).ok().as_deref() != Some(self.branch.as_str());
+        let rolls_back = self.mutated && !self.published && !failure.uncertain && !switched;
         let mut rolled = Ok(());
         if rolls_back {
             // Only this landing, holding the lock, changed the worktree,
@@ -937,6 +943,12 @@ impl Lander<'_> {
             let _ = write!(out, "\nthe branch is kept at {head}, as pushed or not");
         } else if !self.mutated {
             let _ = write!(out, "\nnothing was changed");
+        } else if switched {
+            let _ = write!(
+                out,
+                "\nthe worktree is on another branch now: it is left as it is, and `{}` wasn't put back (it was at {})",
+                self.branch, self.before
+            );
         } else if let Err(why) = &rolled {
             let _ = write!(
                 out,
@@ -986,6 +998,105 @@ impl Lander<'_> {
 /// untracked files, so none may be there when the landing starts.
 fn clean(root: &Path) -> Result<bool, String> {
     git::text(root, &["status", "--porcelain", "--untracked-files=all"]).map(|s| s.is_empty())
+}
+
+/// Moves `name` (a full ref) from `old` to `new` when `worktree` has it
+/// checked out, its index and files following as a fast-forward takes
+/// them (its own changes kept, or the move refused, before anything
+/// changes; an ignored file at a path the item adds is overwritten, as a
+/// fast-forward does).
+///
+/// Git's own lock on the worktree's index, `index.lock`, is held from
+/// before its branch is read until the index is written, so no checkout,
+/// merge or reset can run there meanwhile: the files moved are always
+/// `name`'s, and only `name` moves, by compare-and-swap. A worktree that is
+/// on another branch by then is left alone. A failure before `name` moves
+/// changes nothing; once it has, the item is on `name`, and a failure to
+/// write the index is said, never undone.
+fn move_checked_out(
+    root: &Path,
+    worktree: &Path,
+    name: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), String> {
+    let git_dir = PathBuf::from(git::text(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    )?);
+    let index = git_dir.join("index");
+    let lock = git_dir.join("index.lock");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&lock)
+        .map_err(|e| {
+            format!(
+                "{}: {e} (another git command runs there; land again once it is done)",
+                lock.display()
+            )
+        })?;
+    // Let go of git's lock however this ends, unless the new index was
+    // renamed into place.
+    let mut held = IndexLock(&lock, false);
+    match fs::read(&index) {
+        Ok(bytes) => file
+            .write_all(&bytes)
+            .map_err(|e| format!("{}: {e}", lock.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", index.display())),
+    }
+    drop(file);
+    let on = git::text(worktree, &["symbolic-ref", "--quiet", "HEAD"]).ok();
+    if on.as_deref() != Some(name) {
+        // On another branch now: only `name` moves.
+        return git::text(root, &["update-ref", name, new, old]).map(|_| ());
+    }
+    with_index(worktree, &lock, &["read-tree", "-m", "-u", old, new])?;
+    if let Err(why) = git::text(root, &["update-ref", name, new, old]) {
+        // `name` moved outside the queue: the files go back.
+        let _ = with_index(worktree, &lock, &["read-tree", "-m", "-u", new, old]);
+        return Err(why);
+    }
+    match fs::rename(&lock, &index) {
+        Ok(()) => held.1 = true,
+        Err(e) => eprintln!(
+            "shuyi-crew: warning: {name} moved to the item, but its worktree's index wasn't written ({e}): run `git reset` there"
+        ),
+    }
+    Ok(())
+}
+
+/// Git's `index.lock` this program made, removed when dropped unless it
+/// was renamed into place (`.1`).
+struct IndexLock<'a>(&'a Path, bool);
+
+impl Drop for IndexLock<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            let _ = fs::remove_file(self.0);
+        }
+    }
+}
+
+/// Runs `git args` in `worktree` on the index file `index`.
+fn with_index(worktree: &Path, index: &Path, args: &[&str]) -> Result<(), String> {
+    let out = Process::new("git")
+        .args(args)
+        .current_dir(worktree)
+        .env("GIT_INDEX_FILE", index)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("`git` didn't run: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            git::reason(&out)
+        ))
+    }
 }
 
 /// A new folder under `under` for this attempt's logs, made exclusively

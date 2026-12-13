@@ -40,9 +40,14 @@ None.
 **In:**
 - `land.pr_state: Option<String>` in `shuyi-crew.ron` (`{branch}` its
   placeholder): prints `open`, `merged` or `closed` (any case), one
-  word. A lander that sees a pushed lock runs it when it is named, and
-  takes its answer over what it reads from `origin`; an answer it
-  doesn't read is an error naming the command, and the lock is kept.
+  word. A lander that sees a pushed lock runs it when it is named.
+  `closed` frees the lock. `merged` frees it only when `origin`'s `main`
+  has the recorded push (its commit, or its tree since its base, as
+  today): a pull request merged before a fix of its item took the lock
+  over describes an earlier push, so the lock is kept and the mismatch
+  said, until the fix lands or `land --break` is used as its rule says.
+  An answer it doesn't read is an error naming the command, and the
+  lock is kept.
 - Without it, as today.
 - `docs/land.md` and `docs/shuyi-crew-ron.md`.
 
@@ -60,8 +65,9 @@ None.
 
 - [ ] A pushed lock whose `pr_state` prints `closed`, its branch still on
       `origin`, is freed (`land-lock` `closed`), and the next item lands.
-- [ ] `merged` frees it as `merged`; `open` keeps it, even when the
-      branch is gone.
+- [ ] `merged` frees it as `merged` when `main` has the recorded push,
+      and keeps it, saying why, when it doesn't (a merge of an earlier
+      push); `open` keeps it, even when the branch is gone.
 - [ ] A `pr_state` that fails or prints another word keeps the lock, the
       landing waiting with the error said once.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.

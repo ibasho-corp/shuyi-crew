@@ -57,9 +57,16 @@ program runs them in order and journals each:
      closes, so the next item rebases on a `main` that has this one;
    - on the local `main` (`land.to: LocalMain`, the default, a game):
      `main` is moved to the branch by compare-and-swap, so no other branch
-     ever moves; the worktree that has `main` checked out, if one does,
-     follows as a fast-forward would (its own changes kept, or the move
-     undone and refused), and the lock is let go of.
+     ever moves, and the lock is let go of. The worktree that has `main`
+     checked out, if one does, follows as a fast-forward would: its own
+     changes are kept, or the move is refused before anything changes; an
+     ignored file at a path the item adds is overwritten, as `git merge
+     --ff-only` overwrites it. All the while git's own lock on that
+     worktree's index (`index.lock`) is held, so no checkout or merge can
+     run there; while another git command holds it, the landing fails, and
+     lands once that command is done. Once `main` has moved, the item is
+     on it: a failure to write that worktree's index is a warning, never
+     undone. `push-main` never reads `main` mid-move.
 
 The rebase never moves another branch (`rebase.updateRefs` is off for
 it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
@@ -81,6 +88,7 @@ folder an attempt, so an earlier failure's log stays its own. The
 branch is put back where it was before the landing, and the untracked
 files a step left are removed (the worktree was clean when the landing
 began, untracked files counted whatever `status.showUntrackedFiles`
+says; a worktree switched to another branch meanwhile is left as it is,
 says, and is looked at again once the lock is taken, so a change or a
 commit made while it waited stops the landing instead; ignored files are
 never touched). If the branch can't be put back, the error says so. Once the

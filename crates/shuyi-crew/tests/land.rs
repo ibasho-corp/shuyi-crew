@@ -1065,6 +1065,38 @@ fn only_main_moves_whatever_branch_a_worktree_is_on() {
 }
 
 #[test]
+fn a_main_worktree_busy_with_another_git_command_refuses_the_move() {
+    let main = folder("busy/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let before = git(&a, &["rev-parse", "HEAD"]);
+    let on_main = git(&main, &["rev-parse", "main"]);
+    // Git's own lock on the main worktree's index, as a running checkout
+    // holds it: no branch can switch there, and the landing waits for none.
+    let lock = main.join(".git/index.lock");
+    fs::write(&lock, "").unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&a, &["land", "0001"]);
+    fs::remove_file(&lock).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = stderr(&out);
+    assert!(e.contains("another git command runs there"), "{e}");
+    assert!(e.contains("`main` is left as it was"), "{e}");
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+    assert_eq!(git(&a, &["rev-parse", "HEAD"]), before);
+    assert!(!main.join("notes/a").exists());
+    // Once it is done, the item lands.
+    landed(&a, "0001");
+    assert!(main.join("notes/a").exists());
+}
+
+#[test]
 fn a_mechanical_file_main_deleted_is_left_deleted() {
     let main = folder("deleted/repo");
     repo(&main, "LocalMain");
