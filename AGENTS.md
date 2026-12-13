@@ -48,8 +48,9 @@ repository's own tickets shows the need.
    engine.
 9. **Tests are the review.** Before pushing: `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
-   --workspace` and `cargo deny check`. CI runs the same, and builds the
-   planner without `std`. Never weaken a gate to pass it.
+   --workspace`, `cargo deny check` and `cargo xtask ticket-lint`. CI
+   runs the same on every PR, and builds the planner without `std`.
+   Never weaken a gate to pass it.
 
 ### From Shuyi Engine, word for word
 

@@ -66,6 +66,24 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
+  # The ticket lint (ticket 0001): every ticket's frontmatter, and every
+  # blocker known; `engine#` ids are read from Shuyi Engine's tickets on
+  # GitHub with `gh`, a warning when they can't be read.
+  tickets:
+    name: tickets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo xtask ticket-lint
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # The planner builds for a target with no `std` (as Shuyi Engine's
   # no-std job builds its pure crates), so no dependency can bring back
   # files, the network or the clock.

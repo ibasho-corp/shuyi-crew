@@ -5,10 +5,10 @@ type: infra
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 0001 — A ticket lint of Shuyi Crew's own
@@ -60,12 +60,12 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Each failure above has a test whose fixture fails it.
-- [ ] An `engine#` id that doesn't exist fails, and with `gh` unreachable
+- [x] Each failure above has a test whose fixture fails it.
+- [x] An `engine#` id that doesn't exist fails, and with `gh` unreachable
       the run warns and passes (both tested, the second by an injected
       failure, not the network).
-- [ ] CI runs it on every PR, and it passes on `main`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
+- [x] CI runs it on every PR, and it passes on `main`.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -73,9 +73,26 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`cargo xtask ticket-lint` (a `.cargo/config.toml` alias for the new
+`xtask` crate) reads `tickets/open/` and `tickets/done/` and fails on
+each rule of the scope; its tests run it over one fixture folder per
+failure (`xtask/tests/fixtures/`) and a clean one. Shuyi Engine's
+tickets come through a trait: the tests give a fixed list, an injected
+failure, and the real `gh` reader pointed at a program that doesn't
+exist, so no test touches the network. CI runs it in a `tickets` job on
+every PR with `GH_TOKEN`; `AGENTS.md` rule 9 and the `work-ticket`
+skill's verify list name it. Over this repository's tickets it found
+nothing to fix: every `engine#` blocker exists.
+
+Deviations:
+- The engine's tickets are read from the git trees API
+  (`repos/ibasho-corp/shuyi-engine/git/trees/main:tickets/open` and
+  `…/done`), not the contents API the scope names: the contents API
+  lists at most 1000 files a folder, and the engine's `open/` holds 697
+  already. A truncated tree is a warning, like `gh` failing.
+- A missing `open/` or `done/` counts as empty (git keeps no empty
+  folder); a missing tickets folder fails.
+- Fields beyond `tickets/README.md`'s (the 37xx tickets' `tier`) are
+  allowed.
+
+Follow-ups: none
