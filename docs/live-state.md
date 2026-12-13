@@ -77,9 +77,8 @@ exclusive, so the claims show who writes what; a listed resource whose
 id starts `path:` is refused, as it would be read as a path. One an
 older version claimed exclusively refuses every claim of another branch
 until its branch lets go of it, since the project may name that resource
-otherwise now. Without a
-`resources` command, the paths are the only resources, and nothing is
-refused.
+otherwise now. Without a `resources` command, the paths are the only
+resources, and nothing is refused, but for such an older claim.
 
 A claim is **refused**, exit 1, claiming nothing, when another live run
 holds a resource it needs and that resource is exclusive. The error

@@ -93,8 +93,11 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 Output that isn't JSON where JSON is read is an error naming the
 command. `footprint` and `conflicts` print the project's JSON as it is;
 `plan` reads it as the v1 contract below. `doubts` and `new_id` are read
-and checked, and no subcommand runs them yet. Without a `resources` command, each path is
-its own resource and none is exclusive, so a claim is never refused.
+and checked, and no subcommand runs them yet. Without a `resources`
+command, each path is its own resource and none is exclusive, so a claim
+is never refused, but while another branch holds a `path:` resource
+exclusively, which only an older version could claim
+([`live-state.md`](live-state.md)).
 
 ## The footprint and conflicts JSON, version 1
 
