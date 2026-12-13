@@ -43,14 +43,23 @@ None.
 
 **In:**
 - Each help line says when to use the subcommand rather than its
-  sibling, as listed above, and lists the accepted values (every
-  `finish` outcome the parser accepts, 3708's closed set when it is
-  done).
+  sibling, as listed above, and lists the accepted values. Until 3708
+  closes the `finish` outcome set, the parser takes any id
+  (`live.rs`'s `parse`), so the help says `<outcome>` is any id and
+  gives `landed` and `abandoned` as examples; once the set is closed,
+  the help lists it whole.
 - A refusal (a claim refused, a release refused, a start refused) exits
   with a code distinct from an error, and its last line names the
   recovery. The codes are in the help and `docs/live-state.md`.
-- A unit test fails when a subcommand the dispatcher accepts, or a
-  `finish` outcome the parser accepts, is missing from the help.
+  **Either order with 0014:** if 0014 is done, its refused `journal
+  start` and `journal finish` exit with the refusal code; if not, 0014
+  gives them that code.
+- A unit test fails when a subcommand the dispatcher accepts is missing
+  from the help, or when the help's outcome text disagrees with the
+  parser: it says "any id" while the parser refuses an unlisted id, or
+  lists outcomes while the parser takes one it doesn't list. So
+  whichever of this ticket and 3708 lands second, the help is brought
+  in line.
 
 **Out (do not do):**
 - New subcommands.
@@ -66,12 +75,16 @@ A suggested plan.
 ## Acceptance criteria
 
 - [ ] The help names when to use `items` or `plan`, `claim --staged`,
-      `release --holder` and `watch --once`, and lists every `finish`
-      outcome.
+      `release --holder` and `watch --once`, and says what `finish`
+      accepts: any id before 3708's closed set, the set once it exists.
 - [ ] A refused claim exits with the refusal code and its last line
       names the recovery; a broken command exits with the error code.
+- [ ] With 0014 done, a refused `journal start` (another item's start
+      open on the branch) exits with the refusal code.
 - [ ] Removing a subcommand's line from the help fails the coverage
-      test, and so does adding a `finish` outcome without one.
+      test; so does the help saying "any id" while the parser refuses
+      an unlisted outcome, and, once the set is closed, adding an
+      outcome without listing it.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

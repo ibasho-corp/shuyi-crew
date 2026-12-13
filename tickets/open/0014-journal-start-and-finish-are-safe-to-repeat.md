@@ -57,6 +57,9 @@ None.
 - `--branch <b>` (or `--start E<n>`) lets a conductor finish a
   worker's start from its own worktree. The help line says which start
   a finish closes.
+- **Either order with 0029:** if 0029 is done, the refused `start` and
+  `finish` exit with its refusal code, not the error code, and their
+  last line names the recovery; if not, 0029 gives them that code.
 
 **Out (do not do):**
 - The `capped` outcome and the conductor's starts: 3708.
@@ -78,6 +81,8 @@ A suggested plan.
 - [ ] A `finish` from another branch without `--branch` is refused; with
       it, it closes the start, and a later sweep of the deleted branch
       writes no `outcome-unknown`.
+- [ ] With 0029 done, the refused `start` and `finish` exit with its
+      refusal code.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

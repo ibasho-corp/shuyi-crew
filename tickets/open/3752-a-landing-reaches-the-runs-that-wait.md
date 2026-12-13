@@ -181,9 +181,10 @@ None.
     through its harness's messaging (3731's one-line push). Without a
     conductor, a session's hooks (3731's) point at a given pending wake
     at most once per session, on any hook event, recorded in that
-    session's read marks; the session may then send it. A `woke` of
-    that session's own that is withdrawn (`--failed`, or unaccepted
-    after 60 seconds, below) clears that mark, so its next hook points
+    session's read marks; the session may then send it. A withdrawn
+    `woke` (`--failed`, or unaccepted after 60 seconds, below), whoever
+    wrote it, re-arms the wake for every session: a mark written before
+    the withdrawal no longer counts, so each session's next hook points
     at the wake once more. A worker's `PostToolUse` never repeats
     another run's wake otherwise;
   - **where a run's harness is recorded.** Neither 3572's claim (a ref
@@ -332,6 +333,11 @@ skills 150).
 - [ ] With no conductor and one session: pointed at a wake, it sends,
       the send fails and it runs `woke --failed`; its next hook points
       at the wake once more, and it sends it.
+- [ ] With no conductor, sessions B and C both pointed at one wake: C
+      records its `woke` under check-then-send and exits before the
+      harness accepts. After 60 seconds, B's next hook points at the
+      wake once more (its earlier mark no longer counts), and B sends
+      it.
 - [ ] With 3704 done, a `land-released` line addressed to a run with an
       open `land-queued` is a pending wake as a `landed` line is:
       listed, sent, and closed by `woke` or the run's read.
@@ -352,8 +358,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Unit: the done items between two commits; addressing by `waits`,
   `blocked_by` and `Discovered` edges; PR-to-item resolution; the
   derived pending wakes (pending until `woke` or the waiter's read;
-  `land-released` lines too; a withdrawn `woke` re-arms its sender's
-  pointer);
+  `land-released` lines too; a withdrawn `woke` re-arms every
+  session's pointer, the sender's and the others');
   the pending list filtered by harness.
 - Integration: a temporary repository with a bare remote and three
   worktrees: a merge pushed to the remote, a fetch, a call, the events;

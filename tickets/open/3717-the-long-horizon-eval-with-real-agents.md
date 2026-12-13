@@ -167,12 +167,16 @@ settles the spend. How often a round runs is a technical choice.
   `harness-crash`, `model-mismatch`, `tool`) plus `grader` for a grader
   crash, which is never a score of 0. Error rows are kept apart from
   scored rows, and each arm shows its error count beside its case
-  count. The score counts only `finished` runs the grader passed. The
-  page shows each arm's capped and error shares beside its score and
+  count. The score is the share of scored runs (`finished`, `failed`
+  and `capped`) that are `finished` and passed by the grader, so a
+  failing or capped run lowers it; only `error` runs leave the
+  denominator. The page shows each arm's capped and error shares beside its score and
   its cost per completed task.
-- **Cost per completed task, defined.** The numerator is every session
-  an item spawned: successors, sub-agents, retries, and capped and
-  errored attempts. The denominator is items landed and passing the
+- **Cost per completed task, defined.** The numerator is the tokens
+  (input, output and cache, each summed) of every session an item
+  spawned: successors, sub-agents, retries, and capped and errored
+  attempts; the session count is shown beside it, never as the cost.
+  The denominator is items landed and passing the
   grader. It is shown beside the score and the capped and error shares,
   never folded into one number with them. The conductor's and the
   retro's shared sessions are a line of their own, not split per item.
@@ -234,7 +238,11 @@ settles the spend. How often a round runs is a technical choice.
       each arm shows its error count beside its case count.
 - [ ] Cost per completed task is computed from a fixture results file
       with a retry and a capped run, both counted in the numerator and
-      neither in the denominator.
+      neither in the denominator; the numerator is summed tokens, and the
+      session count is a column of its own.
+- [ ] From a fixture results file of one passed and nine failed runs,
+      the arm's score is 1 of 10, and an `error` run beside them leaves
+      it unchanged.
 - [ ] A fixture result whose served model differs from the arm's target
       is `error{model-mismatch}` and left out of the deltas.
 - [ ] A second run in one job sees no memory file, journal event or

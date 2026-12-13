@@ -124,8 +124,12 @@ None. He picks which proposed tickets get written, as in every retro.
   arm can compare score and cost before and after (3717, or 0012's
   candidate arm), the proposed ticket names that round, and only a
   round that exercised the line's file (0012's `not exercised`) and
-  whose verdict under 0012's decision rule isn't "inside noise: can't
-  tell" for a loss. The
+  whose verdict on the removal under 0012's decision rule is `better`
+  (equal quality at lower cost counts, by that rule). A `worse` verdict
+  is evidence against the removal and is named as such, and `inside
+  noise: can't tell` supports nothing. A line that applies only under a
+  condition cites a round as evidence only when a brief ticket reaches
+  that condition; otherwise its exercise is stated as unknown. The
   repository's rules that are boundaries or Nick's decisions (`AGENTS.md`
   rules 1 to 9 and the rules from Shuyi Engine) are never proposed for
   removal; their wording may be. Nick still picks what is filed.
@@ -187,7 +191,10 @@ docs 200).
       id>/` folder, nothing under it is pushed, and a copy past the cap
       says it was cut.
 - [ ] A proposed removal ticket names no round that reports the line's
-      file as `not exercised`.
+      file as `not exercised`, and cites as support only a `better`
+      verdict: a fixture round with a `worse` verdict is named as
+      evidence against, and one `inside noise: can't tell` as no
+      evidence.
 - [ ] No retro or sweep item is queued while any item is ready.
 - [ ] A retro item ends in proposed tickets or "nothing this time", and
       files none on its own.

@@ -62,8 +62,11 @@ None.
   of a `regenerated` resource, `land` takes `main`'s side of them (`git
   checkout --ours`, which in a rebase is the side rebased onto), adds
   them and continues, at each such stop; `regenerate` then rewrites
-  them. A stop with any other path, or a conflict that has no `main`
-  side (a delete on `main`), fails the item as before. **Either order
+  them. A stop with any other path, or a conflict in which either side
+  deleted the path (git's `UD`, `DU` or `DD`: taking `main`'s side
+  would restore a file the item deleted, and `regenerate` need not
+  remove it), fails the item as before; only both-modified or
+  both-added paths (`UU`, `AA`) take `main`'s side. **Either order
   with 3704:** whichever of the two is done second adds the step to
   `land`'s rebase, with the two landing criteria below.
 - **Either order with 3708:** if 3708 is done, its journal-event table
@@ -101,6 +104,9 @@ A suggested plan.
       `regenerate` rewrites it to include both branches' entries.
 - [ ] With the rebase step, a rebase stop with a regenerated path and
       another conflicting path fails the item, with `main` untouched.
+- [ ] With the rebase step, an item that deletes a `regenerated` fixture
+      file which `main` modified fails at the rebase stop, with `main`
+      untouched and the file not restored on the item.
 - [ ] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture

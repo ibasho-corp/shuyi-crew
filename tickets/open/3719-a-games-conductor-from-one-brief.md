@@ -60,9 +60,12 @@ Shuyi Studio's mod, never in the engine's template (as 3731's do).
 message hooks beside 3708's; if not, nothing to do (3731 adds them
 beside this ticket's).
 
-**Either order with 3712:** if 3712 is done, the mod's push hook below
-accepts only a floor answer whose `via` is a user surface (3712's list,
-from Nick's answer); if not, 3712 adds that check here.
+**3712 is a blocker** (`blocked_by`), so it is done before this
+ticket starts, and the mod's push hook below accepts only a floor
+answer whose `via` is a user surface (3712's list, from Nick's answer).
+Until Nick names one, none counts (3712), so the hook refuses every
+push that needs a floor answer, and the user pushes by hand. 3712's
+clause for the other order doesn't arise here.
 
 Amended on 2026-12-13 against Anthropic's shared skills
 (`anthropics/skills`, commit c82f95b:
@@ -117,8 +120,8 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
   estimate stays under the cap; otherwise it holds the wave's items
   with a typed reason. The wave's estimate is the per-item budget in
   `direction:` times the item count, or, once 3708's `usage` events
-  exist for the project, the median measured per-item cost with its
-  sample size; both reach the planner as integers. `status` and the
+  exist for the project, the median measured per-item cost times the
+  item count, with its sample size; both reach the planner as integers. `status` and the
   hold reason label it `estimate (n=…)` or `budget`, apart from the
   measured spend.
 - **The floor's guards in every game** (`engine#3741`, a blocker) are
@@ -184,11 +187,15 @@ cap into a new ticket.
 - [ ] The mod carries 3708's two hooks for a game, and each exits 0
       in a repository without `shuyi-crew.ron`.
 - [ ] In a fixture game, the mod's push hook refuses a push with no
-      floor answer for it in the journal, and one whose floor answer's
-      `via` is not a user surface.
+      floor answer for it in the journal, one whose floor answer's
+      `via` is not a user surface, and, while Nick has named no user
+      surface, one with any floor answer.
 - [ ] With no `usage` events, `status` and a cap hold label the wave's
       estimate `budget`; with fixture `usage` events, `estimate (n=…)`
       with the sample size; measured spend is shown apart.
+- [ ] With a cap of 100, no spend and fixture `usage` events whose
+      median per-item cost is 40, a three-item wave is estimated at 120
+      and held.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

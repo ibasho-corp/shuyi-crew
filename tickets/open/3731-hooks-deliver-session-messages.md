@@ -182,9 +182,11 @@ None.
   a `shuyi-crew.ron`, a hook that can't run `shuyi-crew` still exits 0
   (rule 6 stands), and adds one line per session, as
   `additionalContext` or on stderr where the event has no context
-  field, naming the failure and saying which deliveries are off
-  (messages, the `Stop` guard) and that the CLI's own refusals still
-  hold. **Either order with 3708:** if 3708 is done, its `PreCompact`
+  field, naming the failure and the checks it turns off: the message
+  pointer, the edit's concern refusal and the `Stop` guard. It claims
+  no other check still holds: the commit guard is 3730's, and runs only
+  where a project's pre-commit hook can itself run `shuyi-crew` (never
+  in the engine, ADR-0210). **Either order with 3708:** if 3708 is done, its `PreCompact`
   and `SessionStart` hooks get the same line, naming the status
   re-inject after a compaction; if not, 3708 does.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 63): every hook fails closed on
@@ -237,7 +239,9 @@ None.
       a commit will be refused.
 - [ ] With `shuyi-crew` missing from PATH in a repository with a
       `shuyi-crew.ron`, a session gets the failure line once, naming the
-      deliveries that are off, and each hook exits 0.
+      message pointer, the edit's concern refusal and the `Stop` guard
+      as off and never saying that a refusal still holds, and each hook
+      exits 0.
 - [ ] With `disableAllHooks`, the commit is still refused by 3730's
       guard, in a temporary repository whose pre-commit hook runs it.
 - [ ] The trial's two sessions agree an owner before either commits the

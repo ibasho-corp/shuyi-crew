@@ -63,9 +63,14 @@ None.
   without them), so X stays on origin unseen. The refusal message
   names each ref left on origin and how it goes: the ref names B's
   branch, so B's next claim of X adopts it as its own claim
-  (`push_refs`'s same-branch case) and B's release deletes it; once B
-  is over, `release --holder <B's branch>` deletes it, as for any ref
-  of a run that is over.
+  (`push_refs`'s same-branch case) and B's release deletes it. If B
+  never claims X again, the ref outlives B: B's release frees only what
+  this clone stored, and `release --holder <B's branch>` deletes it;
+  once 0015 is done, that release meets its rule for a branch with refs
+  on origin and no claim here, so only the user's forced release
+  deletes it. The refusal says the ref then needs the user's release
+  of B's branch, without naming `--force` (0015 keeps it out of the
+  hook's refusal).
 - `docs/live-state.md` and the journal schema (a minor version) gain
   the event. **Either order with 3708:** if 3708 is done, its
   journal-event table's `blocked_on` is this event; if not, 3708 uses
@@ -77,6 +82,8 @@ None.
 - Retrying a failed rollback delete on its own, or keeping the
   leftover ref as a claim of the refused run: the refusal names it,
   and the paths above clear it. A documented limit.
+- Deleting a leftover ref of a run that is over without the user's
+  forced release (0015): a documented limit.
 
 ## Implementation steps
 
@@ -104,7 +111,11 @@ A suggested plan.
       ref for X: B, refused on Y, gets a refusal that names X's ref
       left on origin. With the hook then removed, B's next claim of X
       takes that ref as its claim, and B's release deletes it from
-      origin.
+      origin. The refusal contains no `--force`.
+- [ ] The same, but B never claims X again and ends: with 0015 done,
+      `release --holder <B's branch>` keeps X's ref and says its
+      liveness can't be read here, and the forced release, with
+      `--why`, deletes it; without 0015, the plain release deletes it.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

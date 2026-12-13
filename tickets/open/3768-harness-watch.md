@@ -99,7 +99,10 @@ step 0.5).
 **Either order with 0012:** if 0012 is done, a round's result here is
 its verdict under 0012's decision rule, and an `inside noise: can't
 tell` verdict closes an issue with *keep*; if not, 0012 points these
-verdicts at its rule.
+verdicts at its rule, and until it does, an issue with a round's
+result gets that result posted but stays open with the label
+`awaits-rule`, never closed with *keep*, *thin* or *retire*, and 0012
+judges each such issue under its rule when it lands.
 
 Feeds checked on 2026-12-11 (`gh api repos/<r>/releases`, `curl`):
 
@@ -351,6 +354,9 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       and is not merged, and the digest names it.
 - [ ] A round whose verdict is `inside noise: can't tell` retires and
       thins nothing.
+- [ ] With 0012 not done, a fixture issue with a round's result stays
+      open with `awaits-rule` and is closed with no *keep*, *thin* or
+      *retire*.
 - [ ] The backfill has run, and its issues are linked in the PR.
 - [ ] The scheduled task has run once on its own, and its PR is linked.
 - [ ] All of Shuyi Crew's checks pass.
@@ -362,7 +368,8 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
   schema and quote check (an extra field other than `problem`, a missing
   quote, a quote not in the entry all rejected; `problem` accepted and
   only logged); the action table (each verdict to its
-  label, the `awaits-eval` branch when 3717 isn't done).
+  label, the `awaits-eval` branch when 3717 isn't done, the
+  `awaits-rule` branch when 0012 isn't).
 - Integration: the ledger check on a fixture repository with a studio
   ticket missing from the ledger; the state-files path job on a fixture
   PR with and without a non-state path.

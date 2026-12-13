@@ -69,9 +69,10 @@ in the inbox it built; if not, nothing to do (3721 plans the inbox on
 `questions`).
 
 **Either order with 3712:** if 3712 is done, extend its `shuyi work
-answer` to take `--item <id>` for an engine ticket's waiting question,
-writing the `answered` event below; if not, add `shuyi work answer
-<item> --text <text>|--option <n> --ack R<n>` for a waiting item, and
+answer` to take `--item <id>` and `--revision <n>` for an engine
+ticket's waiting question, writing the `answered` event below; if not,
+add `shuyi work answer <item> --revision <n> --text <text>|--option <n>
+--ack R<n>` for a waiting item, and
 3712 extends it to a game's question files.
 
 **Either order with 3736:** if 3736 is done, an item held `unready` by
@@ -197,13 +198,18 @@ technical.
   with a blocking tool while anything runs or is ready. An answer
   given anywhere (the mod's inbox, the waiting session, the conductor's
   chat, `shuyi work answer`) is one `answered { item, revision, answer:
-  ref }` event; the conductor's next step reads it and plans what it
+  ref }` event, its `revision` the one the user was shown: every
+  surface submits it, and `answer` refuses a call without `--revision`,
+  so a delayed retry is never read as an answer to a later revision.
+  The conductor's next step reads it and plans what it
   frees. `answer` on an item that already has an `answered` event for
   that revision writes nothing: with the same answer it prints the
   existing event and exits 0; with a different one it is refused,
   naming the existing event and that only a reopen (below) asks again.
   After a reopen, `answer` takes one answer for the reopened revision,
-  under the same rule.
+  under the same rule; one naming a revision older than the reopened
+  one writes nothing, refused naming the reopen unless it repeats that
+  revision's recorded answer.
 - **The waiting session is idle, not gone.** Where the harness keeps a
   session open between turns (Claude Code's local sessions), it stays
   open and idle, holding no slot of `cap` or `sessions` (3733); where
@@ -336,6 +342,11 @@ ticket.
       of an answer to the latest revision is refused. The same reopen
       in hands-off mode records revision 3 unposted and holds the item
       with `hands-off`, not `human`.
+- [ ] After that reopen, a delayed `answer --revision 1` with a
+      different answer is refused naming the reopen, one with the same
+      answer prints revision 1's event, and neither writes an event or
+      frees the item, which stays held for revision 3; `answer` without
+      `--revision` is refused.
 - [ ] `questions --json` is byte-identical for one journal read twice,
       and lists a hands-off item as unposted.
 - [ ] In the recorded run the conductor's chat used no blocking

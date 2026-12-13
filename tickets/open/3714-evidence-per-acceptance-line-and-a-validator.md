@@ -93,7 +93,13 @@ None.
   for each; records each result's ref in the journal. `Human` lines go
   to the question queue. `done` reads `shuyi-crew.ron` from the commit
   the item lands onto (`git show <target>:shuyi-crew.ron`), never from
-  the item's branch, and says so in its output.
+  the item's branch, and says so in its output. A check whose program
+  is a file in the repository (as `./check.sh`) still runs from the
+  item's worktree, where the item may have changed it: `done` names
+  each such file the item's diff changes, in its output and its
+  journal record, without refusing (a check may change for good
+  reason), and the validator's brief lists those changes for it to
+  judge before the item lands.
 - A validator role in Shuyi Crew's own conductor skill (in its
   `.claude/skills/`; the engine's `shuyi-conduct` is not edited): after
   a milestone, a fresh worker gets the brief and `design/accept/` only,
@@ -131,7 +137,9 @@ None.
     it reproduced is a defect as above, and one it couldn't goes only
     into the `validated` event as `unconfirmed` (the claim alone,
     never blocking, never filed as an item), so 3742 and a later
-    validator can count or re-test it;
+    validator can count or re-test it; a run on a PR with no Crew item,
+    which writes no event, puts it in its PR comments instead, marked
+    unconfirmed and non-blocking;
   - it flags a test that reaches into internals, mocks the
     repository's own modules, or computes its expected value the
     way the code does;
@@ -161,6 +169,9 @@ None.
 - Judging fun by a model.
 - A record of a person's `validate-ticket` run on a PR with no Crew
   item: such runs are not counted by 3717 (a documented limit).
+- Tracing the files a check's own script reads or calls: `done` names
+  only a changed file that a check command runs directly (a documented
+  limit).
 - A gate that fails a PR on the validator's word: its comments are
   advice, as CodeRabbit's are (Shuyi Engine's `AGENTS.md`, rule 6).
 
@@ -189,13 +200,18 @@ ticket.
 - [ ] A fixture branch that sets its checks to always pass and breaks a
       test is refused by `done`, which names the target's checks as the
       ones that ran.
+- [ ] A fixture branch that rewrites the `./check.sh` its target's
+      checks run so that it exits 0 has `done` name that file as
+      changed by the item, and the validator's brief lists the change.
 - [ ] A planted suspicion the validator can't reproduce is in the
       `validated` event as `unconfirmed`, blocks nothing and files no
       item.
 - [ ] Each validator run on an item records its defects in a `validated`
       journal event on the item, blocking and backlog apart.
 - [ ] `validate-ticket` on a fixture PR with no Crew item writes no
-      journal event and still comments on the PR.
+      journal event and still comments on the PR, its unconfirmed
+      suspicions among the comments marked unconfirmed and
+      non-blocking.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

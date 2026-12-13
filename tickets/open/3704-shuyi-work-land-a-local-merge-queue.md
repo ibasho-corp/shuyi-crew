@@ -80,10 +80,14 @@ judged supplies the `checks` that judge it: a branch that sets `checks:
 Only rule 9's prose ("never weaken a gate") stops it. So `land` reads
 the project's config from the commit it lands onto.
 
-**Either order with 3712:** if 3712 is done, the game push guard below
-accepts only a floor answer whose `via` is a user surface (3712's list,
-from Nick's answer); if not, 3712 adds that check here. An answer an
-agent wrote never unlocks a push.
+**Either order with 3712:** if 3712 is done, the game push guard below,
+and the sign-off on a `shuyi-crew.ron` change, accept only an answer
+whose `via` is a user surface (3712's list, from Nick's answer); if
+not, both fail closed: no recorded answer unlocks them, the push stays
+held and the item unmerged, and the held message says the user pushes
+or merges by hand; 3712 then adds the `via` check here that lets a
+user-surface answer unlock them. An answer an agent wrote never unlocks
+a push.
 
 **Either order with 3752:** if 3752 is done, `land` writes its
 `landed { item, pr, commit, title }` event when it merges, and no event
@@ -133,7 +137,12 @@ None.
   failure, writes `land-queued { item, behind, pr }`, and prints the
   holder, its PR and what frees it: the holder's `landed` event, or its
   `land-released` (below), which reaches the queued run through 3752's
-  addressing and wake. Where 3752 is not done yet, or lists the run as
+  addressing and wake. An engine PR merges on GitHub, and a clone sees
+  that only when something fetches (3752's *Out*: nothing of Shuyi
+  Crew's fetches on a timer; `land` fetches `origin` before its
+  rebase), so for the engine the message says the merge's wake comes at
+  the clone's next fetch, and that `land` run again after the PR merges
+  fetches and lands. Where 3752 is not done yet, or lists the run as
   `unreachable`, the message says to run `land` again after that PR
   merges or closes and that `status` shows it, and promises no
   notification. The held-lock message names no way to take the lock
@@ -147,17 +156,26 @@ None.
   addressing and wake, when done), and its line says to run `land`
   again. The event stays in the releaser's clone (journals are per
   clone, 3752's and 0020's *Out*), so when the engine lock's holder is
-  another clone's (no `land` of that item in this clone's journal), the
-  held-lock message promises a wake only for the merge (3752's `landed`,
-  which each clone writes when it sees the merge on `origin/main`) and
+  another clone's (its attempt id, below, is in no `land` event of this
+  clone's journal), the held-lock message promises a wake only for the
+  merge (3752's `landed`, which each clone writes when a fetch shows it
+  the merge on `origin/main`, above) and
   says to run `land` again if the holder's PR closes or its landing
   fails. A closed PR is seen only by the next `land` or `status` call
   that reads the holder's PR, which releases the lock and writes the
   event; nothing watches GitHub for it (*Out*), so until such a call
   the lock stays held and no queued run is woken, and the held-lock
   message says so. A queued `land` run again after that takes the lock.
-- **A landing is keyed by item and resumes.** A lock held for the same
-  item is the run's own, and `land <item>` resumes it. Steps already
+- **A landing is keyed by item and resumes.** The lock names its
+  holder's attempt: the engine ref's commit, or `land.lock`, records the
+  item and an attempt id `land` draws when it takes the lock, which its
+  `land` event also records. A holder is this clone's only when this
+  clone's journal has a `land` with that attempt id, never because it
+  has some `land` of the item (an earlier attempt here at the same item
+  doesn't make another clone's lock its own). A lock held for the same
+  item by an attempt of this clone's is the run's own, and `land <item>`
+  resumes it; one held by another clone's attempt queues it like any
+  other holder. Steps already
   journaled as done for the branch's current head are skipped, and the
   landing goes on from the last step event, so a re-run after a crash
   makes no second renumber commit and no second push.
@@ -172,8 +190,12 @@ None.
   never from the item's branch, and its output says so. When the item's
   diff touches `shuyi-crew.ron`, `land`'s output names it; in a profile
   with no PR review (a game's local landing), such an item is held for
-  the user's sign-off, a floor-style answer under 3712's `via` rule,
-  before it merges.
+  the user's sign-off, a floor-style answer under 3712's `via` rule
+  (failing closed until 3712, above), before it merges. `land` checks
+  this before it takes the lock and, held, takes none, so the queue
+  goes on while the user is away; signed off, `land` run again lands it
+  from a fresh rebase and its checks like any item. A sign-off covers
+  the item's head it names, so a new commit on the item asks again.
 - `land: (renumber, regenerate, bless, checks)` in `shuyi-crew.ron`'s
   schema and its docs page, each optional: a project that names none
   rebases, runs `commands.checks` and lands.
@@ -237,8 +259,13 @@ None.
       again, takes the lock and lands.
 - [ ] A run queued in clone B behind a holder in clone A that fails
       before its push: B's held-lock message promised no wake for a
-      release, B's journal has no `land-released`, and B's `land`, run
-      again, takes the lock and lands.
+      release and said the merge's wake comes at B's next fetch, B's
+      journal has no `land-released`, and B's `land`, run again, takes
+      the lock and lands.
+- [ ] Clone B failed a `land` of X earlier, and clone A now holds the
+      lock for X: B's `land Y` is queued with a message that promises
+      only the merge's wake and says to run `land` again, and B's `land
+      X` is queued too, not resumed.
 - [ ] A lander killed after `renumber`, and again after its push, then
       run again: no second renumber commit, no second push, and one
       `landed` event.
@@ -251,9 +278,13 @@ None.
 - [ ] A fixture branch that sets its `checks` to always pass and breaks
       a test is refused by `land`, and the refusal names the target's
       checks as the ones that ran; in a game profile, an item that
-      changes `shuyi-crew.ron` is held for the user's sign-off.
+      changes `shuyi-crew.ron` is held for the user's sign-off without
+      taking the lock, another item lands meanwhile, and once signed off
+      it lands from a fresh rebase; a new commit on it asks again.
 - [ ] A game push with a floor answer whose `via` is not a user surface
-      stays held.
+      stays held. Where 3712 is not done, a game push with any floor
+      answer in the journal stays held, and so does an item that
+      changes `shuyi-crew.ron`, whatever answer it has.
 - [ ] An engine landing that fails or is stopped after its push keeps
       the lock until its PR merges or closes.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

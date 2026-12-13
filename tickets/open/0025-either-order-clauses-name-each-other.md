@@ -53,7 +53,11 @@ None.
   this repository, where B is an open ticket, B's text must name A. The
   error names both tickets. A clause whose B is done is not flagged: it
   is still a valid instruction for A's worker. `engine#` and `game#`
-  ids are not checked.
+  ids are not checked. The text is matched after each run of
+  whitespace, line breaks included, becomes one space, since clauses
+  wrap (0019's clause naming 3704 breaks between "order" and "with").
+  Quoting the phrase with a real id in a ticket would trip the check,
+  so tickets about it write B.
 
 **Out (do not do):**
 - Rewording clauses that already name each other.
@@ -71,12 +75,15 @@ A suggested plan.
 - [ ] The lint fails on a fixture pair whose B doesn't name A, naming
       both, and passes once B names A.
 - [ ] A fixture clause whose B is in `done/` passes.
+- [ ] A fixture clause split across lines ("Either order" at a line's
+      end, "with B" on the next) is found, and fails when B doesn't
+      name A.
 - [ ] `cargo xtask ticket-lint` passes over this repository's tickets.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - Unit: the check over a fixture pair with one side missing, both sides
-  present, and B done.
+  present, B done, and the clause split across lines.
 
 ## Completion notes

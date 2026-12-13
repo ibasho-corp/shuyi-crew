@@ -55,7 +55,12 @@ None.
   error is returned: "timed out after Ns: <command>". That error is in
   0013's "can't answer" class: never read as "absent" or "gone", never
   a release, and a `claim` that times out refuses the commit (it fails
-  closed).
+  closed). In `plan`, an `items` or `conflicts` command that times out
+  fails the plan; a `footprint` command that times out is a footprint
+  command that failed, so it holds only its own item. **Either order
+  with 0018:** if 0018 is done, a footprint timeout takes its
+  `no-footprint` hold, the timeout error as the why; if not, 0018 holds
+  it so, and until then the timeout fails `plan`.
 - **The lock waits up to a bound.** `Store::lock()` waits up to a bound,
   then fails naming the lock holder's pid and when it took the lock,
   which the holder writes into the lock file once it holds it. It never
@@ -93,8 +98,12 @@ A suggested plan.
 - [ ] While that `claim` holds the lock, a `journal` call in another
       worktree of the clone either succeeds or returns the bounded-wait
       error naming the holder's pid and lock time; it never hangs.
-- [ ] A project command that sleeps forever makes `plan` fail with the
-      timeout error naming the command, and a watcher pass the same.
+- [ ] An `items` command that sleeps forever makes `plan` fail with the
+      timeout error naming the command, and a watcher pass's project
+      command the same.
+- [ ] With 0018 done, three ready items and one `footprint` command
+      that sleeps forever: `plan` holds that item with `no-footprint`,
+      the timeout error as its why, and plans the other two.
 - [ ] A timed-out probe in the sweep releases nothing and journals no
       `outcome-unknown`.
 - [ ] Each default deadline and the lock's bound name their measured

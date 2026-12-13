@@ -89,9 +89,14 @@ None.
   started. When every ready item's footprint fails, `plan` exits
   non-zero naming the command, so a broken command never reads as a
   quiet "nothing to start". An items line that fails `check_id` becomes
-  a stderr note naming the line, and the other lines are still read.
+  a stderr note naming the line, and the other lines are still read;
+  when no line of a non-empty output is a valid item, `plan` exits
+  non-zero naming the command and the first bad line, as before.
   `plan` still fails when the items command itself fails or the
-  conflicts answer can't be read.
+  conflicts answer can't be read. **Either order with 0024:** if 0024
+  is done, a `footprint` command that times out is a failing one here,
+  held with `no-footprint` and the timeout error as its why; if not,
+  0024 holds it so.
 
 **Out (do not do):**
 - Guessing at a project's none lines (0008's Out still holds).
@@ -123,7 +128,9 @@ A suggested plan.
 - [ ] When every ready item's footprint command fails, `plan` exits
       non-zero naming the command.
 - [ ] An items output with one line that fails `check_id` gives a
-      stderr note naming the line, and the other items are planned.
+      stderr note naming the line, and the other items are planned; an
+      output whose every line fails it makes `plan` exit non-zero
+      naming the command, never "nothing is ready".
 - [ ] A failing items command, and an unreadable conflicts answer,
       still fail `plan`.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
@@ -135,7 +142,7 @@ A suggested plan.
   the planner.
 - Integration: `plan` with a removed worktree; `plan` on an empty items
   command; `plan` with one failing footprint, with all failing, with a
-  bad items line, with a failing items command and with an unreadable
-  conflicts answer.
+  bad items line, with every items line bad, with a failing items
+  command and with an unreadable conflicts answer.
 
 ## Completion notes

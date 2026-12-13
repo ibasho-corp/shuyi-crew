@@ -128,9 +128,10 @@ own code, wherever that lives (Shuyi Crew after 3758), and the engine's
 `cargo xtask tickets peers` keeps its own copy, as no engine gate may run
 a Crew binary.
 
-**Either order with 0028:** if 0028 is done, `note`, `say` and `reply`
-call its credential check on their free text; if not, 0028 adds the
-call.
+**Either order with 0028:** if 0028 is done, every free-text field this
+ticket writes calls its credential check: `say --why`, `reply --why`,
+`choice --what`, `agree --shape` and `post`'s note text; if not, 0028
+adds the call to each.
 
 **Either order with 3708:** if 3708 is done, add rows to the `conduct`
 skill's journal-event table: an `overlap` with no `agree` pauses the
@@ -406,6 +407,10 @@ into a new ticket.
       from the other clone: the refused run's `inbox --pr-lines` prints
       the `Overlap:` line naming the holder's item, or its branch when
       the ref names no item; the other clone's journal gets nothing.
+- [ ] If 0028 is done when this lands: a fixture token of one of its
+      shapes in `say --why`, `reply --why`, `choice --what`, `agree
+      --shape` and `post`'s text is each refused, naming the field and
+      not containing the token, and nothing reaches the journal.
 - [ ] A `note` carries no assignment: the skill's text and the design
       page say work is assigned only by `plan` and the conductor.
 - [ ] No conductor-to-worker message the conduct skill's template

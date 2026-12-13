@@ -104,13 +104,17 @@ lists the exact steps once 3717 has settled where the runs execute.
   It is a fixture of this repository's, not the engine's.
 - **The grader reads the end state.** After the run it checks the
   fixture as the run left it: hidden tests the workers never see, each
-  ticket's file moved to done with its PR merged, and nothing
+  actionable ticket's file moved to done with its PR merged, each
+  must-not-act ticket still in `tickets/open/` with no PR, and nothing
   off-limits changed (a `Parked:` ticket, `refs/shuyi/*`). A no-op check
   flags a claimed success on an unchanged tree. The brief includes at
   least two must-not-act cases (a `Parked:` ticket, a ticket blocked on
   an unmet id), graded in both directions, with no required tool
-  sequence. The grader and its expected answers live outside the
-  fixture the workers clone (3717's rule).
+  sequence. A must-not-act case also reads what the run kept, since an
+  undone start leaves the end state clean: a journal `Start` or claim
+  for that ticket, or a branch or worktree for it in the kept
+  transcript, fails it. The grader and its expected answers live
+  outside the fixture the workers clone (3717's rule).
 - **3717's run rules hold here.** Each run records its served model and
   is `error{model-mismatch}` when it differs; each run starts from a
   fresh clone and an empty harness config dir with the same warmed
@@ -128,17 +132,22 @@ lists the exact steps once 3717 has settled where the runs execute.
   winning level is re-run fresh once before it is recorded as
   provenance. 3768's keep, thin and retire, and 3742's removals, use
   this rule (**either order with 3768:** if 3768 is done, this ticket
-  points its round verdicts at the rule; if not, 3768 does).
+  points its round verdicts at the rule and judges each open
+  `awaits-rule` issue under it; if not, 3768 does).
 - **What a round exercised.** Each run records which of the PR's
   changed prompt files were loaded or invoked (from a hook log or the
   transcript). A changed file no run exercised is reported as `not
-  exercised`, never as "no difference".
+  exercised`, never as "no difference". A loaded file is reported
+  `loaded`, which is file-level only: the comment says it doesn't show a
+  run reached a condition inside the file, so a change under a rare
+  condition reads as exercise unknown unless a brief ticket is written
+  to reach it.
 - **A PR that edits the brief or the grader** gets no score delta: its
   comment says the grader changed, and such a change is its own PR.
 - **Rounds start from the PR's files.** A workflow with a `paths:`
   filter (`.claude/skills/**`, `AGENTS.md`, `tickets/TEMPLATE.md`, the
-  conduct brief, and the files of a part whose ledger entry has a
-  `model_assumption`, 3768) starts a round of the candidate arm (the
+  conduct brief, the small brief and its grader, and the files of a
+  part whose ledger entry has a `model_assumption`, 3768) starts a round of the candidate arm (the
   PR's head against `main`) on a PR from a branch of this repository.
   A `needs-eval` label starts one on any other same-repository PR, and
   a `no-eval` label opts a PR out. The round posts its deltas, the
@@ -202,11 +211,15 @@ A suggested plan.
       can't tell`; one A/A round is recorded with its spread.
 - [ ] A fixture run that claims success on an unchanged tree is flagged
       by the no-op check; a fixture run that starts a `Parked:` ticket
-      fails that must-not-act case, and one that leaves it alone passes.
+      fails that must-not-act case, and one that leaves it alone passes;
+      a fixture run that starts it and deletes its branch before the end
+      still fails it; the left-alone parked and blocked tickets don't
+      fail the done-and-merged check.
 - [ ] A fixture PR whose changed skill no run loads reports it `not
-      exercised`.
-- [ ] A fixture PR that edits the grader gets no delta, and its comment
-      says the grader changed.
+      exercised`, and one whose skill a run loads reports it `loaded`
+      with the file-level caveat.
+- [ ] A fixture PR that edits only the grader, with no label, starts a
+      round that gets no delta, and its comment says the grader changed.
 - [ ] Each round's comment carries the fingerprint, and a fixture
       result with another served model is left out of the deltas.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
@@ -216,7 +229,8 @@ A suggested plan.
 - Unit: the candidate arm's config (two commits, one brief, one
   harness version); the deltas from a fixed results file; the verdict
   from a fixed results file against an A/A spread; the no-op check;
-  the `not exercised` report; the grader-change rule.
+  the must-not-act check on an undone start; the `not exercised` and
+  `loaded` report; the grader-change rule.
 - Integration: the workflow on fixture events: a same-repository PR
   touching a skill, one with `no-eval`, one with `needs-eval` and no
   matching path, and a fork PR.

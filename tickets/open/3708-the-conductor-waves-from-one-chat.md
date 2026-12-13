@@ -156,8 +156,9 @@ those rows).
 never passes `release --holder --force`, which is the user's; if not,
 0015 adds that line here.
 
-**Either order with 0028:** if 0028 is done, `problem` and the work
-report call its credential check on their free text, and the worker
+**Either order with 0028:** if 0028 is done, `problem`, `finish`'s
+`why` and the work report call its credential check on their free
+text, and the worker
 brief says never to include a secret value or a file's contents; if
 not, 0028 adds both.
 
@@ -259,7 +260,9 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   actual footprint, the sub-agents used, and problems reported. At most
   4,096 bytes.
 - **The actual footprint is computed.** `shuyi-crew` computes it from
-  `git diff --name-only <start base>...HEAD` on the item's branch,
+  `git diff --no-renames --name-only <start base>...HEAD` on the item's
+  branch (so a rename lists both its paths; Git's default lists only
+  the new one),
   mapped through the project's commands (never by parsing project
   files, rule 4): the count outside the predicted footprint and a
   store ref to the full list. A list the worker supplies is a separate
@@ -420,8 +423,14 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   session" and "reports a session waiting for input". Where the
   harness can deny rather than pause, an unattended worker runs that
   way; where it reports a worker waiting for input, the conductor
-  writes a blocking `tool` problem, which holds the item and frees the
-  slot. Each denial is journaled, for 3742.
+  writes a blocking `tool` problem, which holds the item. A waiting
+  worker never reaches its next checkpoint, so the conductor stops that
+  session where `harnesses.ron` says the harness can stop its sessions
+  (the row in the starts item below), and
+  frees the slot once the session has ended, as for any blocking
+  problem; where it can't, the slot stays held and `status` names the
+  waiting session for the user to end. Each denial is journaled, for
+  3742.
 - **Worktrees are removed only after a landing.** The conductor removes
   an item's worktree only after its `landed` event, with `git worktree
   remove` without `--force`, and keeps the run's record and report. A
@@ -528,7 +537,10 @@ the worker replacement into a new ticket.
       not 0; a `usage` write that fails leaves the `finish` written.
 - [ ] A fixture branch that touches a file its worker report omits gets
       the computed count outside the footprint, and the mismatch is
-      recorded.
+      recorded; a renamed file counts both its old and new paths.
+- [ ] A fixture worker reported waiting at a permission prompt is held
+      with a blocking `tool` problem and stopped, and its slot is freed
+      only after its session has ended.
 - [ ] A ticket model word with no `harnesses.ron` mapping is an error
       naming the ticket and the known words.
 - [ ] A fixture worker calling a command outside the allowlist is

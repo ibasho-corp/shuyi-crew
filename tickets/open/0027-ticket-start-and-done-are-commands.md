@@ -45,14 +45,17 @@ None.
   `t<NNNN>-<slug>` from `origin/main` and commits the status with a
   claim token. It prints `started <branch>`, `resumed <branch>` or
   `taken by <what>`, and exits with a code for taken distinct from an
-  error.
+  error. `--named` is for a ticket the user named (0011's exception):
+  it skips the origin-branch and open-PR checks and resumes on the
+  pushed branch, tracking origin's; the other-worktree check stays.
 - `cargo xtask ticket claim NNNN`: the leased push, run after rule 9's
   gates; prints `claimed` or `taken`, with the same exit codes.
 - `cargo xtask ticket done NNNN`: sets `status: done` and `completed:`
   to today, runs `git mv` into `tickets/done/`, and runs the ticket
   lint.
-- `work-ticket` steps 2 and 5 call these commands; the prose keeps the
-  judgement (which ticket, what to do when taken).
+- `work-ticket` steps 2 and 5 call these commands, step 2 with
+  `--named` for a ticket the user named; the prose keeps the judgement
+  (which ticket, what to do when taken).
 
 **Out (do not do):**
 - Opening the PR: `work-ticket` step 6 stays as it is.
@@ -75,6 +78,9 @@ A suggested plan.
       no second commit.
 - [ ] `start` in a worktree while another worktree has the ticket's
       branch checked out prints `taken by` naming that worktree.
+- [ ] After one clone pushes the ticket's branch, `start` in the other
+      clone prints `taken by` that branch, and `start --named` there
+      prints `resumed` on it, with no new commit.
 - [ ] `done` moves the file, sets both fields, and the ticket lint
       passes.
 - [ ] `work-ticket` steps 2 and 5 name these commands.
