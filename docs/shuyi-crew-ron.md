@@ -165,10 +165,11 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   held exclusively making its resource `Exclusive`. An item a run has
   started isn't run again. Two branches that started one item are one
   running item holding both branches' claims, and the second takes a
-  slot off the cap. A branch that holds a resource exclusively with no
-  open start (it claimed before it started, or kept its claims after it
-  finished) is a run too, `branch:<branch>`, taking a slot, so nothing
-  its claim would refuse is planned beside it.
+  slot off the cap. A branch that holds claims with no open start (it
+  claimed before it started, or kept its claims after it finished) is a
+  run too, `branch:<branch>`, taking no slot, so nothing a claim would
+  refuse beside it is planned. The cap in a why's `cap: n of m running`
+  counts these branches on both sides.
 - The cap is `cap`'s: the lower of `--agents` and the building sessions
   the machine fits.
 - The planner's weights and thresholds are its defaults: nothing

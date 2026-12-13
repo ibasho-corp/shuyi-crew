@@ -198,10 +198,14 @@ Deviations:
   path and lose its kind; two branches that started one item are one
   running item with both branches' claims, the second taking a slot off
   the cap (the planner keeps one running entry an item); a branch that
-  holds a resource exclusively with no open start is a run of its own,
-  `branch:<branch>`, so nothing its claim would refuse is planned beside
-  it. The integration tests plan two sessions at most, and say so when
-  a machine fits fewer.
+  holds claims with no open start is a run of its own, `branch:<branch>`,
+  that gives its slot back to the cap, so nothing a claim would refuse
+  beside it is planned. The footprint schema refuses a `path:` resource
+  id too (a test checks the schema and the reader agree), and so does
+  `claim` when the project's `resources` command lists one
+  (`claim.rs`, 3703's: the same rule where claims enter the store). The
+  integration tests plan two sessions at most, and say so when a
+  machine fits fewer.
 
 The engine job ran `plan` on Shuyi Engine's `main` on this PR and passed:
 https://github.com/ibasho-corp/shuyi-crew/actions/runs/49068144169 (two

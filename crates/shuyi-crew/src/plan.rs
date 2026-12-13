@@ -131,9 +131,11 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         return Err("no ready item is sound: nothing to plan".to_owned());
     }
     let planned: BTreeSet<&str> = graph.items.iter().map(|i| i.id.as_str()).collect();
-    let (running, extra) = wave::running(&live);
-    let params = wave::params(cap.cap, extra, wave::verdicts(&conflicts, &planned));
-    let plan = shuyi_crew_plan::plan(&graph, &running, &params);
+    let params = wave::params(
+        wave::cap(cap.cap, &live),
+        wave::verdicts(&conflicts, &planned),
+    );
+    let plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
 
     if args.json {
         print_json(&plan)?;
@@ -153,10 +155,10 @@ fn print_json(plan: &shuyi_crew_plan::Plan) -> Result<(), String> {
 
 /// The runs in flight, read through the store under its lock: one per
 /// open `start`, its item, and the resources its branch holds. A branch
-/// that holds a resource exclusively with no open start (it claimed
-/// before it started, or kept its claims after it finished) is a run too,
-/// its item `branch:<branch>`, so no item that a claim would refuse is
-/// planned beside it.
+/// that holds claims with no open start (it claimed before it started, or
+/// kept its claims after it finished) is a run too, its item
+/// `branch:<branch>`, taking no slot, so no item that a claim would refuse
+/// is planned beside it.
 fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
@@ -179,13 +181,14 @@ fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
                 item: item.clone(),
                 branch: branch.clone(),
                 claims: held_by(branch),
+                started: true,
             })
         })
         .collect();
     let started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
     let holders: BTreeSet<&str> = claims
         .iter()
-        .filter(|c| c.exclusive && !started.contains(&c.branch))
+        .filter(|c| !started.contains(&c.branch))
         .map(|c| c.branch.as_str())
         .collect();
     for branch in holders {
@@ -193,6 +196,7 @@ fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
             item: format!("branch:{branch}"),
             branch: branch.to_owned(),
             claims: held_by(branch),
+            started: false,
         });
     }
     Ok(live)

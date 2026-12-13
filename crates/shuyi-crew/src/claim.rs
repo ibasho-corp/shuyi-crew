@@ -56,6 +56,14 @@ pub fn wanted(paths: &[String], listed: Option<serde_json::Value>) -> Result<Vec
             if r.id.trim().is_empty() {
                 return Err("it named a resource whose id is blank".to_owned());
             }
+            // `path:` is every path's own resource, never exclusive: a
+            // listed one would be read as a path, its exclusivity lost.
+            if r.id.starts_with("path:") {
+                return Err(format!(
+                    "it named a resource `{}`, whose id starts `path:`, which names a path",
+                    r.id
+                ));
+            }
             wanted.push(Wanted {
                 resource: r.id,
                 exclusive: r.exclusive,
@@ -401,6 +409,7 @@ mod tests {
             serde_json::json!([]),
             serde_json::json!({"resources": [{"exclusive": true}]}),
             serde_json::json!({"resources": [{"id": " "}]}),
+            serde_json::json!({"resources": [{"id": "path:x", "exclusive": true}]}),
         ] {
             assert!(wanted(&[], Some(bad.clone())).is_err(), "{bad}");
         }

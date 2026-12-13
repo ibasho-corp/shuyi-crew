@@ -25,6 +25,11 @@ pub struct LiveRun {
     /// The resources its branch holds, each with whether it holds it
     /// exclusively.
     pub claims: Vec<(String, bool)>,
+    /// Whether it has an open `start`. A branch that holds claims with
+    /// none (it claimed before it started, or kept its claims after it
+    /// finished) is a run whose item is `branch:<branch>`: its claims
+    /// count, and it takes no slot of the cap ([`cap`]).
+    pub started: bool,
 }
 
 /// The graph of the ready `items`, each with its footprint, beside the
@@ -91,11 +96,8 @@ fn stricter(a: Mode, b: Mode) -> Mode {
 }
 
 /// The planner's running items: one per item a live run works, with every
-/// resource its runs' branches hold, and the live runs beyond one an item
-/// (two branches that started the same item), which the planner, keeping
-/// one running entry an item, wouldn't count: each takes a slot off the
-/// cap ([`params`]).
-pub fn running(live: &[LiveRun]) -> (Vec<Running>, u32) {
+/// resource its runs' branches hold.
+pub fn running(live: &[LiveRun]) -> Vec<Running> {
     let mut claims: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for run in live {
         claims
@@ -103,14 +105,29 @@ pub fn running(live: &[LiveRun]) -> (Vec<Running>, u32) {
             .or_default()
             .extend(run.claims.iter().map(|(r, _)| r.as_str()));
     }
-    let extra = u32::try_from(live.len() - claims.len()).unwrap_or(u32::MAX);
-    let running = claims
+    claims
         .into_iter()
         .map(|(item, held)| {
             Running::new(item).with_claimed(held.into_iter().map(ResourceId::from).collect())
         })
+        .collect()
+}
+
+/// The cap the planner plans with, `cap` agents beside the `live` runs:
+/// each started run beyond one an item (two branches that started the
+/// same item, which the planner, keeping one running entry an item, sees
+/// as one) takes a slot off it; each branch holding claims with no start,
+/// which the planner counts as running, gives its slot back.
+pub fn cap(cap: u32, live: &[LiveRun]) -> u32 {
+    let started: Vec<&str> = live
+        .iter()
+        .filter(|r| r.started)
+        .map(|r| r.item.as_str())
         .collect();
-    (running, extra)
+    let items: BTreeSet<&str> = started.iter().copied().collect();
+    let extra = u32::try_from(started.len() - items.len()).unwrap_or(u32::MAX);
+    let holders = u32::try_from(live.len() - started.len()).unwrap_or(u32::MAX);
+    cap.saturating_sub(extra).saturating_add(holders)
 }
 
 /// The verdicts of `conflicts`' rows on two of `ids`: a row `together:
@@ -131,11 +148,10 @@ pub fn verdicts(conflicts: &Conflicts, ids: &BTreeSet<&str>) -> Vec<Given> {
         .collect()
 }
 
-/// The params of a plan: up to `cap` agents less the `extra` runs
-/// [`running`] found, `verdicts` given, every weight and threshold the
-/// planner's default.
-pub fn params(cap: u32, extra: u32, verdicts: Vec<Given>) -> Params {
-    Params::new(cap.saturating_sub(extra)).with_verdicts(verdicts)
+/// The params of a plan: up to `cap` agents (as [`cap`] gives it),
+/// `verdicts` given, every weight and threshold the planner's default.
+pub fn params(cap: u32, verdicts: Vec<Given>) -> Params {
+    Params::new(cap).with_verdicts(verdicts)
 }
 
 /// `graph` without the items a problem names, and a warning for each
@@ -429,6 +445,7 @@ mod tests {
             item: "9".to_owned(),
             branch: "t9".to_owned(),
             claims: vec![("held".to_owned(), true), ("path:x".to_owned(), true)],
+            started: true,
         }];
         let g = graph(&items, &live);
         let modes: Vec<(&str, Mode)> = g
@@ -445,18 +462,19 @@ mod tests {
             item: "9".to_owned(),
             branch: "t9".to_owned(),
             claims: vec![("held".to_owned(), true), ("path:x".to_owned(), false)],
+            started: true,
         }];
-        let (r, extra) = running(&live);
+        let r = running(&live);
         assert_eq!(
             r,
             [Running::new("9").with_claimed(vec!["held".into(), "path:x".into()])]
         );
-        assert_eq!(extra, 0);
+        assert_eq!(cap(4, &live), 4);
         let items = [(
             "1".to_owned(),
             footprint(&[], &[("held", Kind::Ordinary(10))]),
         )];
-        let p = plan(&graph(&items, &live), &r, &params(4, extra, vec![]));
+        let p = plan(&graph(&items, &live), &r, &params(cap(4, &live), vec![]));
         assert!(p.run.is_empty(), "{p:?}");
         assert_eq!(p.held[0].why.line, "1 waits: apart from 9: both write held");
     }
@@ -467,21 +485,22 @@ mod tests {
             item: "9".to_owned(),
             branch: branch.to_owned(),
             claims: vec![(claim.to_owned(), true)],
+            started: true,
         };
         let live = [run("a", "ra"), run("b", "rb")];
-        let (r, extra) = running(&live);
+        let r = running(&live);
         assert_eq!(
             r,
             [Running::new("9").with_claimed(vec!["ra".into(), "rb".into()])]
         );
-        assert_eq!(extra, 1);
+        assert_eq!(cap(3, &live), 2);
         let items = [
             ("1".to_owned(), footprint(&[], &[("rb", Kind::Append)])),
             ("2".to_owned(), footprint(&["x.rs"], &[])),
             ("3".to_owned(), footprint(&["y.rs"], &[])),
         ];
         // Three agents: the two runs take two, so one item runs.
-        let p = plan(&graph(&items, &live), &r, &params(3, extra, vec![]));
+        let p = plan(&graph(&items, &live), &r, &params(cap(3, &live), vec![]));
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         let whys: Vec<&str> = p.held.iter().map(|h| h.why.line.as_str()).collect();
         assert_eq!(
@@ -490,6 +509,33 @@ mod tests {
                 "1 waits: apart from 9: both write rb",
                 "3 waits: cap: 2 of 2 running"
             ]
+        );
+    }
+
+    #[test]
+    fn a_branch_holding_claims_without_a_start_holds_but_takes_no_slot() {
+        // `b` holds `r` though not exclusively: an item writing it
+        // exclusively would be refused its claim.
+        let live = [LiveRun {
+            item: "branch:b".to_owned(),
+            branch: "b".to_owned(),
+            claims: vec![("r".to_owned(), false)],
+            started: false,
+        }];
+        let items = [
+            ("1".to_owned(), footprint(&[], &[("r", Kind::Exclusive)])),
+            ("2".to_owned(), footprint(&["x.rs"], &[])),
+        ];
+        assert_eq!(cap(1, &live), 2);
+        let p = plan(
+            &graph(&items, &live),
+            &running(&live),
+            &params(cap(1, &live), vec![]),
+        );
+        assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
+        assert_eq!(
+            p.held[0].why.line,
+            "1 waits: apart from branch:b: both write r"
         );
     }
 

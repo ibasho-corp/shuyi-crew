@@ -216,14 +216,14 @@ fn a_live_runs_exclusive_claim_holds_an_item_and_its_own_item_isnt_run_again() {
     assert_eq!(v["run"], json!(["0003"]));
     assert_eq!(v["held"].as_array().map(Vec::len), Some(1));
 
-    // Finished but still holding `rules`, the branch is a run of its own:
-    // a claim would refuse 0001 beside it.
+    // Finished but still holding `rules`, the branch is a run of its own
+    // that takes no slot: a claim would refuse 0001 beside it.
     ok(&run, &["journal", "finish", "0002", "landed"]);
     assert_eq!(
         ok(&dir, &["plan", "--agents", "2"]),
         "run          0002\n\
-         held         0001 waits: apart from branch:a: both write rules\n\
-         held         0003 waits: cap: 2 of 2 running\n"
+         run          0003\n\
+         held         0001 waits: apart from branch:a: both write rules\n"
     );
 
     // Once it lets go, nothing it held counts.

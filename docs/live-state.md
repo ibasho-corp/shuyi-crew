@@ -73,8 +73,10 @@ command ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)), which gets them on
 its standard input and prints which resources they write and which of
 them are exclusive. Shuyi Crew never reads a project's resource tables
 itself. Every path is also a resource of its own, `path:<path>`, never
-exclusive, so the claims show who writes what. Without a `resources`
-command, the paths are the only resources, and nothing is refused.
+exclusive, so the claims show who writes what; a listed resource whose
+id starts `path:` is refused, as it would be read as a path. Without a
+`resources` command, the paths are the only resources, and nothing is
+refused.
 
 A claim is **refused**, exit 1, claiming nothing, when another live run
 holds a resource it needs and that resource is exclusive. The error

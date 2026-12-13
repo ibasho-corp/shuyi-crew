@@ -45,6 +45,7 @@ pub struct ResourceEntry {
     /// path goes in `paths`, and a resource with that id would be read as
     /// a path, its kind lost.
     #[serde(deserialize_with = "resource_id")]
+    #[schemars(regex(pattern = r"^(?!path:)"))]
     pub id: String,
     /// How two items both writing it fare.
     pub kind: Kind,

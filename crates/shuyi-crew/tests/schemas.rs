@@ -45,6 +45,30 @@ fn the_footprint_schema_is_its_types() {
     same_as_file::<Footprint>("footprint.v1.json");
 }
 
+/// The footprint schema refuses what reading a footprint refuses: a
+/// resource whose id starts `path:`.
+#[test]
+fn the_footprint_schema_refuses_a_path_id_as_reading_does() {
+    let schema = serde_json::to_value(schema_for!(Footprint)).unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    for (id, good) in [
+        ("registry", true),
+        ("path:registry", false),
+        ("a/path:b", true),
+    ] {
+        let answer = serde_json::json!({
+            "paths": [],
+            "resources": [{"id": id, "kind": "Exclusive", "reasons": []}],
+        });
+        assert_eq!(validator.is_valid(&answer), good, "the schema on {id}");
+        assert_eq!(
+            shuyi_crew::answers::read::<Footprint>(&answer).is_ok(),
+            good,
+            "reading {id}"
+        );
+    }
+}
+
 #[test]
 fn the_conflicts_schema_is_its_types() {
     same_as_file::<Conflicts>("conflicts.v1.json");
