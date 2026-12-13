@@ -257,7 +257,15 @@ given after a revert removes its file and its ref was pruned; `gh pr
 list` names `origin`'s repository with `--repo`; the lint and the guard
 share one file-name rule (`ids::ticket_number`: an empty slug or `.MD`
 is no ticket to either, and the lint fails it); `repo_of` reads a
-remote's path, never its host or port.
+remote's path, never its host or port. A second round: an id is
+exactly four digits everywhere (`00042` or a number too long is no
+ticket, which the lint fails); the history read takes merges (`-m`),
+raw names (`-z`) and fetches a shallow clone's past first, failing
+rather than reading less; the guard refuses an id the base's history
+gave before even when a ref survives (CI's `tickets` job checks out the
+whole history for it); and a `reserve` that confirms its owner's
+existing ref moves it to its own commit, so a run still about to let
+the old commit go no longer can.
 
 PRs open when this lands: none was open on 2026-12-13
 (`gh pr list --state open` empty), so no id needed reserving.

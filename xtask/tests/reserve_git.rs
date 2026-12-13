@@ -224,3 +224,60 @@ fn ticket_lint_takes_a_relative_tickets_folder_with_base() {
     assert!(!stderr.contains("the base can't be read"), "{stderr}");
     assert!(!stderr.contains("reserved ids"), "{stderr}");
 }
+
+#[test]
+fn history_counts_merges_odd_names_and_a_shallow_clones_past() {
+    let (seed, _repo) = setup("history");
+    // 0002 is added by a merge commit alone, 0003 has a non-ASCII name;
+    // both are then removed from main.
+    git(&seed, &["switch", "--quiet", "-c", "side"]);
+    ticket(&seed, "side.txt");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "side"]);
+    git(&seed, &["switch", "--quiet", "main"]);
+    git(
+        &seed,
+        &["merge", "--quiet", "--no-ff", "--no-commit", "side"],
+    );
+    ticket(&seed, "tickets/open/0002-in-the-merge.md");
+    ticket(&seed, "tickets/open/0003-café.md");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "merge"]);
+    git(
+        &seed,
+        &["rm", "--quiet", "tickets/open/0002-in-the-merge.md"],
+    );
+    git(&seed, &["rm", "--quiet", "tickets/open/0003-café.md"]);
+    git(&seed, &["commit", "--quiet", "-m", "revert"]);
+    git(&seed, &["push", "--quiet", "origin", "main"]);
+
+    // A shallow clone sees only the last commit until its history is fetched.
+    let root = seed.parent().unwrap_or(&seed).to_path_buf();
+    let url = format!(
+        "file:///{}",
+        root.join("origin.git")
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches('/')
+    );
+    git(
+        &root,
+        &["clone", "--quiet", "--depth", "1", &url, "shallow"],
+    );
+    let shallow = root.join("shallow");
+    identity(&shallow);
+    git(&shallow, &["switch", "--quiet", "-c", "t-x"]);
+    let repo = GitOrigin {
+        root: shallow,
+        gh: "no-such-gh-program-0032".to_owned(),
+    };
+    let found = ids::ids(&repo.history(ids::MAIN).unwrap_or_else(|e| panic!("{e}")));
+    assert_eq!(found.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+    let out = ids::next(&repo, 1, true, Ok("o/r:t-x".to_owned()));
+    assert_eq!(out.lines, vec!["0004"], "{out:?}");
+    let out = reserve(&repo, 2, "o/r:t-x");
+    assert!(
+        out.errors.iter().any(|e| e.contains("given before")),
+        "{out:?}"
+    );
+}

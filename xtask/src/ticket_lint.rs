@@ -220,6 +220,9 @@ pub struct NewId {
     /// The base's file that already has this id, when one does: a
     /// collision no reservation clears.
     pub on_base: Option<String>,
+    /// The file of the base's history that was given this id, since
+    /// removed: an id is never reused, so no reservation clears it either.
+    pub given_before: Option<String>,
 }
 
 /// The ticket files of `local` (a checkout's) whose id the base's files
@@ -268,6 +271,7 @@ pub fn new_ids(local: &[String], base: &[String]) -> Vec<NewId> {
                 id,
                 path,
                 on_base: on_base.get(&id).and_then(|p| p.first()).cloned(),
+                given_before: None,
             });
         }
     }
@@ -288,15 +292,36 @@ pub fn reservations(origin: &dyn Origin, pr: &Pr) -> Report {
     let strict = pr.base.is_some();
     let mut problems = Vec::new();
     let mut report = Report::default();
-    let base = pr
-        .base
-        .clone()
-        .map_or_else(|| origin.merge_base(), Ok)
-        .and_then(|rev| origin.tree(&rev));
+    let rev = pr.base.clone().map_or_else(|| origin.merge_base(), Ok);
+    let base = rev
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|rev| origin.tree(rev));
     match (base, origin.local()) {
         (Ok(base), Ok(local)) => {
-            let added = new_ids(&local, &base);
+            let mut added = new_ids(&local, &base);
             if !added.is_empty() {
+                // An id given before, since removed from the base (a
+                // revert), is never given again, reserved or not.
+                match rev.and_then(|rev| origin.history(&rev)) {
+                    Ok(history) => {
+                        let given = ids::ids(&history);
+                        for n in added.iter_mut().filter(|n| n.on_base.is_none()) {
+                            n.given_before = given.get(&n.id).cloned();
+                        }
+                    }
+                    Err(e) => {
+                        for n in added.iter().filter(|n| n.on_base.is_none()) {
+                            problems.push(format!(
+                                "{}: {} may have been given before: the base's history can't \
+                                 be read ({e})",
+                                n.path,
+                                ids::label(n.id)
+                            ));
+                        }
+                        added.retain(|n| n.on_base.is_some());
+                    }
+                }
                 judge(origin, &pr.owner, &added, &mut problems);
             }
         }
@@ -322,13 +347,19 @@ fn judge(
     let next_id = "take a new one with `cargo xtask next-id ticket` and renumber";
     let mut need = Vec::new();
     for n in added {
-        match &n.on_base {
-            Some(other) => problems.push(format!(
+        match (&n.on_base, &n.given_before) {
+            (Some(other), _) => problems.push(format!(
                 "{}: {} is already the base's, {other}; {next_id}",
                 n.path,
                 ids::label(n.id)
             )),
-            None => need.push(n),
+            (None, Some(old)) => problems.push(format!(
+                "{}: {} was given before ({old}, in the base's history), and an id is never \
+                 reused; {next_id}",
+                n.path,
+                ids::label(n.id)
+            )),
+            (None, None) => need.push(n),
         }
     }
     if need.is_empty() {

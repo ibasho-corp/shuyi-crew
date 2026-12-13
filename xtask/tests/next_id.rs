@@ -392,3 +392,27 @@ fn a_reserve_that_loses_to_its_own_owner_checks_main_again() {
     assert!(out.errors.is_empty(), "{out:?}");
     assert!(out.lines[0].contains("already reserved"), "{out:?}");
 }
+
+#[test]
+fn an_id_has_one_spelling_of_four_digits() {
+    assert_eq!(ids::ticket_number("00042-x.md"), None);
+    assert_eq!(ids::ticket_number("99999999999-x.md"), None);
+    assert_eq!(ids::file_id("tickets/open/00042-x.md"), None);
+    assert_eq!(ids::file_id("tickets/open/0042-x.md"), Some(42));
+}
+
+#[test]
+fn a_confirming_reserve_takes_its_owners_ref_over() {
+    let fake = origin().with_ref(&ref_name(11), Some(OWNER));
+    let before = fake.refs.borrow()[&ref_name(11)].0.clone();
+    let out = reserve(&fake, 11, OWNER);
+    assert!(out.errors.is_empty(), "{out:?}");
+    let after = fake.refs.borrow()[&ref_name(11)].clone();
+    assert_ne!(
+        after.0, before,
+        "the earlier run's commit no longer holds it"
+    );
+    assert_eq!(after.1.as_deref(), Some(OWNER));
+    // The run that made it can't delete it with its own commit any more.
+    assert!(fake.delete(&ref_name(11), &before).is_err());
+}

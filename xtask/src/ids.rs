@@ -82,15 +82,15 @@ pub fn label(id: u32) -> String {
     format!("ticket {id:04}")
 }
 
-/// The number of a ticket file's name, `0032` of `0032-slug.md`: four
-/// digits or more, a `-`, a slug that isn't empty, and `.md` (lower case,
-/// the only files the lint reads). The ticket lint and the guard share
-/// this one rule, so a file one of them reads is never skipped by the
-/// other.
+/// The number of a ticket file's name, `0032` of `0032-slug.md`: exactly
+/// four digits, a `-`, a slug that isn't empty, and `.md` (lower case, the
+/// only files the lint reads). The ticket lint and the guard share this
+/// one rule, so a file one of them reads is never skipped by the other,
+/// and an id has one spelling: `00032` or a number too long to hold is no
+/// ticket, which the lint fails.
 pub fn ticket_number(file: &str) -> Option<&str> {
     let (number, slug) = file.strip_suffix(".md")?.split_once('-')?;
-    let digits = number.len() >= 4 && number.bytes().all(|b| b.is_ascii_digit());
-    (digits && !slug.is_empty()).then_some(number)
+    (parse_id(number).is_some() && !slug.is_empty()).then_some(number)
 }
 
 /// The id of a ticket file, `tickets/open/0032-slug.md`; `None` for any
@@ -252,10 +252,17 @@ pub trait Origin {
     fn open_prs(&self) -> Result<Vec<OpenPr>, String>;
     /// `origin`'s repository, `<owner>/<repo>`.
     fn repo(&self) -> Result<String, String>;
-    /// Every ticket file ever added on [`MAIN`]: an id once given stays
-    /// taken after its file is gone (a revert), and after its reservation
-    /// was pruned.
-    fn history(&self) -> Result<Vec<String>, String>;
+    /// Every ticket file ever added in `rev`'s history, merges included:
+    /// an id once given stays taken after its file is gone (a revert), and
+    /// after its reservation was pruned. A shallow clone's history is
+    /// fetched in full first; when it can't be, this is an error, never a
+    /// shorter list.
+    fn history(&self, rev: &str) -> Result<Vec<String>, String>;
+    /// Moves `name` from `old`, another run's commit for the same owner, to
+    /// a new commit naming `owner`, while it still points at `old`; gives
+    /// the new commit. A run that still holds `old` can then no longer
+    /// delete the reservation.
+    fn replace(&self, name: &str, old: &str, owner: &str) -> Result<String, String>;
     /// The reservations' refs on `origin`.
     fn reserved(&self) -> Result<Vec<Held>, String>;
     /// The owner a reservation's commit names, if it names one.
@@ -391,28 +398,53 @@ impl Origin for GitOrigin {
         self.origin_repo()
     }
 
-    fn history(&self) -> Result<Vec<String>, String> {
-        let out = git::text(
+    fn history(&self, rev: &str) -> Result<Vec<String>, String> {
+        // A plain fetch keeps a shallow clone's boundary: its history would
+        // miss ids given before it.
+        if git::text(&self.root, &["rev-parse", "--is-shallow-repository"])? == "true" {
+            git::text(
+                &self.root,
+                &["fetch", "--no-tags", "-q", "--unshallow", refs::REMOTE],
+            )
+            .map_err(|e| {
+                format!(
+                    "this clone is shallow and its history couldn't be fetched ({e}); run \
+                     `git fetch --unshallow origin`"
+                )
+            })?;
+        }
+        // `-m`: a file a merge adds counts too; `-z`: names as they are,
+        // never quoted.
+        let out = git::run(
             &self.root,
             &[
-                "-c",
-                "core.quotePath=false",
                 "log",
+                "-z",
+                "-m",
                 "--format=",
                 "--name-only",
                 "--no-renames",
                 "--diff-filter=A",
-                MAIN,
+                rev,
                 "--",
                 "tickets/open/",
                 "tickets/done/",
             ],
         )?;
-        Ok(out
-            .lines()
-            .filter(|l| !l.trim().is_empty())
+        if !out.status.success() {
+            return Err(format!("`git log {rev}` failed: {}", git::reason(&out)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .map(|path| path.trim_matches('\n'))
+            .filter(|path| !path.is_empty())
             .map(str::to_owned)
             .collect())
+    }
+
+    fn replace(&self, name: &str, old: &str, owner: &str) -> Result<String, String> {
+        let commit = refs::commit_with(&self.root, &reservation_message(name, owner))?;
+        refs::replace(&self.root, name, old, &commit).map(|()| commit)
     }
 
     fn reserved(&self) -> Result<Vec<Held>, String> {
@@ -587,12 +619,15 @@ pub fn next(
             by_hand(origin)
         )),
     }
-    match origin.history() {
+    match origin.history(MAIN) {
         Ok(found) => paths.extend(found),
-        Err(e) => out.warnings.push(format!(
-            "origin/main's history was not read ({e}): an id given before and since removed \
-             may be printed"
-        )),
+        Err(e) => {
+            out.errors.push(format!(
+                "origin/main's history was not read ({e}), so an id given before and since \
+                 removed could be given again"
+            ));
+            return out;
+        }
     }
     let mut taken: BTreeSet<u32> = ids(&paths).into_keys().collect();
     taken.extend(held.iter().filter_map(|h| ref_id(&h.name)));
@@ -811,7 +846,7 @@ fn reserve_inner(
     if let Some(path) = ids(&main).get(&id) {
         return Err(format!("{label} is on origin/main ({path}); {take_new}"));
     }
-    if let Some(path) = ids(&origin.history()?).get(&id) {
+    if let Some(path) = ids(&origin.history(MAIN)?).get(&id) {
         return Err(format!(
             "{label} was given before ({path}, in origin/main's history), and an id is never \
              reused; {take_new}"
@@ -838,12 +873,10 @@ fn reserve_inner(
     }
     let held = origin.reserved()?;
     // An existing ref: this owner's already, or another's.
-    let existing = |held: &[Held]| -> Option<Result<String, String>> {
+    let existing = |held: &[Held]| -> Option<Result<Held, String>> {
         let found = held.iter().find(|h| h.name == name)?;
         Some(match origin.owner(found) {
-            Ok(Some(other)) if same_owner(&other, owner) => {
-                Ok(format!("{name} is already reserved for {other}"))
-            }
+            Ok(Some(other)) if same_owner(&other, owner) => Ok(found.clone()),
             Ok(Some(other)) => Err(format!(
                 "{label} is reserved for {other} ({name}): it is another PR's id; {take_new}"
             )),
@@ -856,17 +889,24 @@ fn reserve_inner(
         })
     };
     // Already this owner's: checked again, as a new ref would be, since a
-    // PR may have merged the id after the reads above. The ref isn't this
-    // run's, so it is never deleted here.
-    let confirm = |said: String, warnings: &mut Vec<String>| match recheck(origin, id, owner) {
-        Recheck::Clear => Ok(said),
-        Recheck::Unchecked(why) => {
-            warnings.push(format!("{name} is kept, but {why}"));
-            Ok(said)
+    // PR may have merged the id after the reads above; a holder found then
+    // is reported, and the ref, another run's, left alone. Confirmed, the
+    // ref moves to this run's own commit, so the run that made it, if it
+    // is still about to let it go, no longer can.
+    let confirm = |found: Held, warnings: &mut Vec<String>| {
+        match recheck(origin, id, owner) {
+            Recheck::Clear => {}
+            Recheck::Unchecked(why) => warnings.push(format!("{name} is kept, but {why}")),
+            Recheck::Held(holder) => {
+                return Err(format!(
+                    "{label} is {holder}, though {name} is reserved for {owner}; {take_new}"
+                ));
+            }
         }
-        Recheck::Held(holder) => Err(format!(
-            "{label} is {holder}, though {name} is reserved for {owner}; {take_new}"
-        )),
+        origin
+            .replace(&name, &found.commit, owner)
+            .map(|_| format!("{name} is already reserved for {owner}; confirmed"))
+            .map_err(|e| format!("{name} changed while it was confirmed ({e}); run it again"))
     };
     let said = if let Some(answer) = existing(&held) {
         confirm(answer?, warnings)?
@@ -990,10 +1030,22 @@ impl Origin for FakeOrigin {
         Err("no remote".to_owned())
     }
 
-    fn history(&self) -> Result<Vec<String>, String> {
+    fn history(&self, _rev: &str) -> Result<Vec<String>, String> {
         let mut found = self.main.borrow().clone();
         found.extend(self.history.iter().cloned());
         Ok(found)
+    }
+
+    fn replace(&self, name: &str, old: &str, owner: &str) -> Result<String, String> {
+        let mut refs = self.refs.borrow_mut();
+        match refs.get(name) {
+            Some((found, _)) if found == old => {
+                let commit = format!("{old}+");
+                refs.insert(name.to_owned(), (commit.clone(), Some(owner.to_owned())));
+                Ok(commit)
+            }
+            _ => Err(format!("{name} no longer points at {old}")),
+        }
     }
 
     fn reserved(&self) -> Result<Vec<Held>, String> {

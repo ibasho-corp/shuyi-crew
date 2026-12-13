@@ -123,6 +123,7 @@ fn a_rename_is_judged_by_its_new_id() {
             id: 30,
             path: "tickets/open/0030-b.md".to_owned(),
             on_base: None,
+            given_before: None,
         }]
     );
 }
@@ -249,6 +250,23 @@ fn a_head_that_cant_be_named_fails_the_new_tickets() {
             .errors
             .iter()
             .any(|e| e.contains("tickets/open/0033-x.md") && e.contains("HEAD is detached")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn an_id_the_bases_history_gave_before_fails_even_reserved() {
+    // 0003 merged, was reverted, and a later PR of the same head brings
+    // another ticket under it while its ref survived.
+    let local = checkout("given-before", &["tickets/open/0003-another.md"]);
+    let mut fake = origin(local, base()).with_ref(&ref_name(3), Some(OWNER));
+    fake.history = paths(&["tickets/open/0003-reverted.md"]);
+    let report = reservations(&fake, &pr(OWNER));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("given before") && e.contains("0003-reverted.md")),
         "{report:?}"
     );
 }
