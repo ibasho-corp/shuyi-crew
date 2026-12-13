@@ -193,7 +193,11 @@ does no I/O):
   key: the session is the model. The answer is JSON checked against
   `watch/verdict.schema.json`: `entry` (the inbox id), `harness` and
   `version` (from the entry's tag or heading), and `verdicts`, a list of
-  `{ part, verdict, quote, why }` with `part` a ledger id and
+  `{ part, verdict, model, quote, why }` with `part` a ledger id,
+  `model` the model id the verdict concerns (required for a model
+  release note, one verdict per model when a note names several;
+  `null` for a harness entry, whose round runs the harness's default
+  model and records it), and
   `additionalProperties: false` throughout. A verdict is one of:
   - `opens`: Crew could use it (a new hook, event, tool or API);
   - `overlaps`: the harness now does part of the part's job;
@@ -204,9 +208,9 @@ does no I/O):
     saying why. Parts it doesn't touch are left out.
 - **The actions,** taken by `shuyi-crew watch act`, never by the model:
   - `overlaps` or `closes`: an issue in Shuyi Crew's own repository,
-    labelled `harness-change` (each label created when missing), naming the part, the entry, the verdict
-    and the harness version, and asking for a round of 3717's eval on
-    that version (below);
+    labelled `harness-change` (each label created when missing), naming the part, the entry, the verdict,
+    the harness version and the verdict's `model`, and asking for a
+    round of 3717's eval on that version and that model (below);
   - `opens`: the same issue labelled `harness-opens`, proposing a
     ticket; the agent that reads it writes the ticket or closes the
     issue with why;
@@ -381,6 +385,9 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       entry without that sentence.
 - [ ] `watch act` files no issue from an answer that fails the schema
       or the quote check, and logs it `rejected`.
+- [ ] A fixture model release note naming two models gives one verdict
+      per model; each issue names its `model`, and its round runs that
+      model. A note verdict with no `model` fails the schema.
 - [ ] A fixture routine PR that also edits a skill fails the path job
       and is not merged, and the digest names it.
 - [ ] A round whose verdict is `inside noise: can't tell` retires and
