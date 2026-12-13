@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 
 [lints]
 workspace = true

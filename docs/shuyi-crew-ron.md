@@ -28,14 +28,33 @@ schema, and 0002 may change it.
         // block the id is taken from.
         new_id: Option<String>,
         // The checks a branch passes before it lands; exit 0 is a pass.
+        // `{jobs}`, if present, is the cores this session's build may use.
         checks: [String],
     ),
+    // What one building session needs; the default when absent.
+    session: Option<(
+        cores: u32,       // logical cores, default 2
+        memory_mib: u64,  // memory, default 4096
+        disk_mib: u64,    // disk for a worktree and its build, default 10240
+    )>,
 )
 ```
 
 Each command is run in the project's root, by the platform's shell, with
 its placeholders replaced. Shuyi Crew reads only its exit code and its
 standard output; standard error is shown, never parsed.
+
+## A run's cap and `session`
+
+A run starts at most as many building sessions at once as the machine
+fits: its logical cores, its free memory and the free disk on the
+worktrees' volume, each divided by what `session` says one session needs
+(each at least 1), and the lowest of the three. The user's agent count
+caps it again (`shuyi-crew cap --agents <n>` prints both and why). With
+more than one session building, each gets the machine's cores divided
+among them, as `{jobs}` in its `checks` commands: a Rust project writes
+`cargo build --jobs {jobs}` so ten builds don't each claim every core.
+A command without `{jobs}` runs as written.
 
 ## Example: Shuyi Engine's profile
 

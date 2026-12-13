@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 0003 — A run's agent cap
@@ -70,10 +70,10 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With fixed measures, each of the three resources can be the one
+- [x] With fixed measures, each of the three resources can be the one
       that binds, and the user's count binds when it is lower (tested).
-- [ ] The cap is never 0 on a machine that can build one session.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
+- [x] The cap is never 0 on a machine that can build one session.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -81,9 +81,32 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`shuyi-crew` is now a library and a binary. `machine` measures the
+machine behind the `Machine` trait (`ThisMachine`: `available_parallelism`
+for the cores, `sysinfo` (MIT) for free memory and the free disk of the
+volume holding the worktrees). `cap` does the integer arithmetic:
+`building_sessions` divides each resource by a `SessionNeed` (default 2
+cores, 4 GiB, 10 GiB) and keeps the lowest, `run_cap` takes the lower of
+that and the user's count, `jobs_per_session` splits the cores among the
+building sessions (at least 1 each) and `with_jobs` fills a command's
+`{jobs}` placeholder. `roles` holds the table of roles (planner, worker,
+validator, retro), each with a member of the item's model pair and an
+effort; the validator takes the other member, or with one member
+available that member or the user's chosen model. No nesting depth is set
+anywhere (report 2925, row 41). `shuyi-crew cap [--agents <n>]` prints
+the three shares, both limits, the cap, which one binds and why, and the
+jobs per session at the cap. It exits 1 when the machine fits no session.
+On Nick's machine it reports 10 sessions, bound by memory.
+
+Deviations:
+- Nothing reads `shuyi-crew.ron` yet; that is 0002, worked at the same
+  time. The docs page now has the `session` need and the `{jobs}`
+  placeholder in `checks`; reading them is 0007, after 0002. Until then
+  `cap` uses the default need.
+- `cap` measures the disk of the current directory. Nothing places
+  worktrees yet, so that stands in for the worktrees' volume.
+- The planner gets the cap as a plain `u32`. The planner has no input
+  type yet (3701), so nothing is added to `shuyi-crew-plan`.
+- 3705 isn't done, so `status` shows nothing here (3705 shows the caps).
+
+Follow-ups: 0007 (`cap` reads `session` from `shuyi-crew.ron`, `checks` get `{jobs}`)
