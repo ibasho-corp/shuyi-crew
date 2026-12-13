@@ -931,6 +931,62 @@ fn a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree() {
 }
 
 #[test]
+fn a_commit_made_while_waiting_stops_the_landing_and_is_kept() {
+    let main = folder("moved/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            note: Some("b"),
+            ..Change::default()
+        },
+    );
+    let go = main.with_file_name("moved-go");
+    let _ = fs::remove_file(&go);
+    let first = spawn(&a, &["land", "0001"], Some(&go));
+    wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
+    let second = spawn(&b, &["land", "0002", "--every", "1"], None);
+    wait_for(&main, |e| is(e, "land-lock", "0002", "action", "wait"));
+    // The user commits on the waiting item's branch.
+    commit(
+        &b,
+        &Change {
+            note: Some("b2"),
+            ..Change::default()
+        },
+    );
+    let committed = git(&b, &["rev-parse", "HEAD"]);
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let (first, second) = (finish(first), finish(second));
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(second.status.code(), Some(1), "{second:?}");
+    let e = stderr(&second);
+    assert!(
+        e.contains("the branch moved while the landing waited"),
+        "{e}"
+    );
+    assert!(e.contains("nothing was changed"), "{e}");
+    assert_eq!(git(&b, &["rev-parse", "HEAD"]), committed);
+    assert_eq!(git(&b, &["symbolic-ref", "--short", "HEAD"]), "b");
+    let journal = events(&main);
+    assert!(
+        !journal
+            .iter()
+            .any(|e| is(e, "land-step", "0002", "step", "rebase")),
+        "{journal:#?}"
+    );
+}
+
+#[test]
 fn a_mechanical_file_main_deleted_is_left_deleted() {
     let main = folder("deleted/repo");
     repo(&main, "LocalMain");

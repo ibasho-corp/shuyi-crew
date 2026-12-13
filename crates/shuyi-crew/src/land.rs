@@ -783,27 +783,38 @@ impl Lander<'_> {
             ],
         )?;
         // A push that reports a failure may have reached `origin` all the
-        // same: the land ref says which. Until it is known not to have, the
-        // lock stays as it was, and a release leases on `old`, which fails
-        // when the push went through.
+        // same. Only the land ref still at `old` proves it didn't: at `new`,
+        // it did; gone or another's (freed after a merge, say), the branch on
+        // `origin` says whether it did; and anything else is unknown, the
+        // branch kept as pushed. The release leases on `old`, so it never
+        // deletes a lock the push did write.
         if !out.status.success() {
-            match refs::listed(self.root, LAND_REF) {
-                Ok(Some(now)) if now == new => {}
-                Ok(_) => {
-                    let _ =
-                        self.step_event("push", false, out.status.code(), None, None, Vec::new());
+            let failed = |this: &Self| {
+                let _ = this.step_event("push", false, out.status.code(), None, None, Vec::new());
+            };
+            let reached = match refs::listed(self.root, LAND_REF) {
+                Ok(Some(now)) if now == new => Some(true),
+                Ok(Some(now)) if now == old => Some(false),
+                _ => match refs::listed(self.root, &branch) {
+                    Ok(Some(now)) if now == head => Some(true),
+                    _ => None,
+                },
+            };
+            match reached {
+                Some(true) => {}
+                Some(false) => {
+                    failed(self);
                     return Err(Failure::new(format!(
                         "the push of {} failed: {}",
                         self.branch,
                         git::reason(&out)
                     )));
                 }
-                Err(read) => {
-                    let _ =
-                        self.step_event("push", false, out.status.code(), None, None, Vec::new());
+                None => {
+                    failed(self);
                     return Err(Failure {
                         why: format!(
-                            "the push of {} may or may not have reached {}: {}; and {LAND_REF} can't be read: {read}. \
+                            "the push of {} may or may not have reached {}: {}. \
                              Compare {}'s `{}` and {LAND_REF} with {head} before landing again",
                             self.branch,
                             refs::REMOTE,
@@ -846,6 +857,14 @@ impl Lander<'_> {
             None => {
                 git::text(self.root, &["update-ref", &name, &head, &old])?;
             }
+        }
+        // The merge runs on that worktree's branch, which may have switched
+        // meanwhile: only `into` itself at the item is a landing.
+        let now = git::text(self.root, &["rev-parse", "--verify", &name])?;
+        if now != head {
+            return Err(Failure::new(format!(
+                "`{into}` is at {now}, not at the item ({head}): the worktree that had it checked out switched branch during the merge"
+            )));
         }
         self.published = true;
         self.recorded(self.step_event("merge", true, None, None, Some(head), Vec::new()));
