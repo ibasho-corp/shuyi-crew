@@ -168,7 +168,8 @@ None.
   (it is not a defect of the run's own, and 3732 doesn't count it). A
   merge that brought in several landed items, or a check that fails on
   both commits (it may fail more after the merge: an exit status can't
-  tell, and comparing test names would parse project output, rule 4),
+  tell, and comparing test names would mean reading a check's output,
+  which has no format a project's `shuyi-crew.ron` defines),
   leaves the cause undetermined: nothing is attributed (*Out*).
 - **The waits a project's PRs record.** A project's own skill may
   record a wait in a PR body as a `Waits on: #N` line (the engine's
