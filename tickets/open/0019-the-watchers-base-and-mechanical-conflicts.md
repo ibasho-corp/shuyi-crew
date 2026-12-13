@@ -57,6 +57,10 @@ None.
   A path of an `Append` resource isn't mechanical on that alone: git
   reports two appends at the same end of a file as a content conflict,
   the rebase stops on it, and `land` has no step that resolves it.
+  Nor is a path that either side deleted, since `land` fails that stop
+  (below): `watch` reads `merge-tree`'s stage lines (dropping
+  `--name-only`), and a path with no stage 2 or no stage 3 entry is a
+  deletion, not mechanical.
 - `land`'s rebase runs before `regenerate`, so it would stop on a
   mechanical path first. When a rebase stop's every conflicted path is
   of a `regenerated` resource, `land` takes `main`'s side of them (`git
@@ -104,9 +108,11 @@ A suggested plan.
       `regenerate` rewrites it to include both branches' entries.
 - [ ] With the rebase step, a rebase stop with a regenerated path and
       another conflicting path fails the item, with `main` untouched.
-- [ ] With the rebase step, an item that deletes a `regenerated` fixture
-      file which `main` modified fails at the rebase stop, with `main`
-      untouched and the file not restored on the item.
+- [ ] A branch that deletes a `regenerated` fixture file which another
+      branch modified gives a `conflict` with that path not mechanical;
+      the conductor fixture pauses on it. With the rebase step, landing
+      the deleting item after the other fails at the rebase stop, with
+      `main` untouched and the file not restored on the item.
 - [ ] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture
@@ -116,7 +122,9 @@ A suggested plan.
 ## Tests required
 
 - Unit: the mechanical marking from a fixture resources answer, an
-  `Append` resource without `regenerated` included.
+  `Append` resource without `regenerated` included, and a
+  `regenerated` path with only stages 1 and 2 (modify/delete) not
+  marked.
 - Integration: a bare remote and two clones for `--fetch`, one with a
   fetch refspec that doesn't cover `main`; two branches landed in turn
   over a conflicting `regenerated` fixture resource, and over it plus

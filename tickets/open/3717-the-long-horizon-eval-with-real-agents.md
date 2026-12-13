@@ -177,7 +177,9 @@ settles the spend. How often a round runs is a technical choice.
   spawned: successors, sub-agents, retries, and capped and errored
   attempts; the session count is shown beside it, never as the cost.
   The denominator is items landed and passing the
-  grader. It is shown beside the score and the capped and error shares,
+  grader. With none landed and passing, it reads `none completed` (the
+  numerator still shown), never a number; with every run an `error`,
+  the score reads `no scored runs`, never 0. It is shown beside the score and the capped and error shares,
   never folded into one number with them. The conductor's and the
   retro's shared sessions are a line of their own, not split per item.
 - **The served model is read, not assumed.** Each run records the
@@ -242,7 +244,9 @@ settles the spend. How often a round runs is a technical choice.
       session count is a column of its own.
 - [ ] From a fixture results file of one passed and nine failed runs,
       the arm's score is 1 of 10, and an `error` run beside them leaves
-      it unchanged.
+      it unchanged; a fixture with no passing item shows cost per
+      completed task as `none completed`, and one with every run an
+      `error` shows the score as `no scored runs`.
 - [ ] A fixture result whose served model differs from the arm's target
       is `error{model-mismatch}` and left out of the deltas.
 - [ ] A second run in one job sees no memory file, journal event or

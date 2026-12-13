@@ -355,8 +355,8 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
 - [ ] A round whose verdict is `inside noise: can't tell` retires and
       thins nothing.
 - [ ] With 0012 not done, a fixture issue with a round's result stays
-      open with `awaits-rule` and is closed with no *keep*, *thin* or
-      *retire*.
+      open with `awaits-rule` and is never closed with *keep*, *thin*
+      or *retire*.
 - [ ] The backfill has run, and its issues are linked in the PR.
 - [ ] The scheduled task has run once on its own, and its PR is linked.
 - [ ] All of Shuyi Crew's checks pass.

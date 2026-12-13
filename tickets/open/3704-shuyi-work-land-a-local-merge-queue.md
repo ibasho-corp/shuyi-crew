@@ -141,8 +141,10 @@ None.
   that only when something fetches (3752's *Out*: nothing of Shuyi
   Crew's fetches on a timer; `land` fetches `origin` before its
   rebase), so for the engine the message says the merge's wake comes at
-  the clone's next fetch, and that `land` run again after the PR merges
-  fetches and lands. Where 3752 is not done yet, or lists the run as
+  the clone's first `shuyi work` call (a `land` among them) after a
+  fetch shows the merge on `origin/main`, since that call writes
+  3752's `landed` and a fetch alone writes nothing, and that `land` run
+  again after the PR merges fetches and lands. Where 3752 is not done yet, or lists the run as
   `unreachable`, the message says to run `land` again after that PR
   merges or closes and that `status` shows it, and promises no
   notification. The held-lock message names no way to take the lock
@@ -158,8 +160,8 @@ None.
   clone, 3752's and 0020's *Out*), so when the engine lock's holder is
   another clone's (its attempt id, below, is in no `land` event of this
   clone's journal), the held-lock message promises a wake only for the
-  merge (3752's `landed`, which each clone writes when a fetch shows it
-  the merge on `origin/main`, above) and
+  merge (3752's `landed`, which a clone's first `shuyi work` call
+  writes once a fetch shows it the merge on `origin/main`, above) and
   says to run `land` again if the holder's PR closes or its landing
   fails. A closed PR is seen only by the next `land` or `status` call
   that reads the holder's PR, which releases the lock and writes the
@@ -175,10 +177,21 @@ None.
   doesn't make another clone's lock its own). A lock held for the same
   item by an attempt of this clone's is the run's own, and `land <item>`
   resumes it; one held by another clone's attempt queues it like any
-  other holder. Steps already
+  other holder. Only a dead attempt is resumed: a lander holds an OS
+  lock on `land-<attempt>.lock` in the store from taking the land lock
+  to its exit, which the OS frees when its process dies, and a resume
+  takes that lock without waiting first, so of two `land <item>` calls
+  in one clone one resumes and the other returns `land-queued` behind
+  its own item's live attempt. Steps already
   journaled as done for the branch's current head are skipped, and the
-  landing goes on from the last step event, so a re-run after a crash
-  makes no second renumber commit and no second push.
+  landing goes on from the last step event. A crash between a step's
+  side effect and its event is read from git, not the journal: each
+  commit `land` makes carries a `Shuyi-Crew-Land: <attempt> <step>`
+  trailer, and a step whose commit is on the branch is done; the push
+  is done when `git ls-remote origin` shows the branch at the local
+  head, and a game's merge when local `main` contains the item's head.
+  The resume writes the missing event and goes on, so a re-run after a
+  crash makes no second renumber commit and no second push.
 - **A held push says what happens next.** A game's push with no floor
   answer returns at once with: it leaves the machine, so it needs the
   user's floor answer Q<n> (posted, listed by `status`); the item is on
@@ -195,7 +208,10 @@ None.
   this before it takes the lock and, held, takes none, so the queue
   goes on while the user is away; signed off, `land` run again lands it
   from a fresh rebase and its checks like any item. A sign-off covers
-  the item's head it names, so a new commit on the item asks again.
+  the item's patch by 3732's patch identity (computed here as 3732
+  defines it if 3732 isn't done, and reused by 3732), never its head:
+  `land`'s own rebase that leaves the patch unchanged keeps it, and any
+  change to the patch asks again.
 - `land: (renumber, regenerate, bless, checks)` in `shuyi-crew.ron`'s
   schema and its docs page, each optional: a project that names none
   rebases, runs `commands.checks` and lands.
@@ -259,7 +275,9 @@ None.
       again, takes the lock and lands.
 - [ ] A run queued in clone B behind a holder in clone A that fails
       before its push: B's held-lock message promised no wake for a
-      release and said the merge's wake comes at B's next fetch, B's
+      release and said the merge's wake comes at B's first `shuyi work`
+      call after a fetch shows the merge (a fetch alone writes no
+      `landed`), B's
       journal has no `land-released`, and B's `land`, run again, takes
       the lock and lands.
 - [ ] Clone B failed a `land` of X earlier, and clone A now holds the
@@ -268,7 +286,12 @@ None.
       X` is queued too, not resumed.
 - [ ] A lander killed after `renumber`, and again after its push, then
       run again: no second renumber commit, no second push, and one
-      `landed` event.
+      `landed` event; the same when each kill falls after the side
+      effect (the `renumber` commit, the push, a game's merge) but
+      before its journal event.
+- [ ] Two `land X` calls at once in one clone, while X's attempt is
+      this clone's and its lander is alive: one resumes and the other
+      returns `land-queued`; with that lander killed, `land X` resumes.
 - [ ] A landing that fails (a moved replay) releases the lock, and the
       next item lands.
 - [ ] A game lands on local `main`, remote or not; its push is held
@@ -280,7 +303,9 @@ None.
       checks as the ones that ran; in a game profile, an item that
       changes `shuyi-crew.ron` is held for the user's sign-off without
       taking the lock, another item lands meanwhile, and once signed off
-      it lands from a fresh rebase; a new commit on it asks again.
+      it lands from a fresh rebase; a rebase that leaves its patch
+      unchanged keeps the sign-off, and a change to the patch asks
+      again.
 - [ ] A game push with a floor answer whose `via` is not a user surface
       stays held. Where 3712 is not done, a game push with any floor
       answer in the journal stays held, and so does an item that

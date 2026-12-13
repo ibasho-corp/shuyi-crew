@@ -90,6 +90,11 @@ line is its `landed` event (written for a PR merged on GitHub too, not
 only by 3704's `land`); if not, nothing to do (3752 makes this ticket
 read `landed`).
 
+**Either order with 0028:** whichever lands second makes the free text
+this ticket writes (`wait --revise --why`, `wait --reopen --why` and
+`answer --text`) pass 0028's credential check before any event is
+written; a refused call writes no event and changes no revision.
+
 **On the move from the engine (3758):** the step that prepares a
 `decision` or `setup` ticket's question before it is asked is the
 engine's own skill text, carved into `engine#3769` (its `work-ticket`
@@ -347,6 +352,10 @@ ticket.
       answer prints revision 1's event, and neither writes an event or
       frees the item, which stays held for revision 3; `answer` without
       `--revision` is refused.
+- [ ] Once 0028 is done, a fixture token of each of its shapes in
+      `wait --revise --why`, `wait --reopen --why` or `answer --text` is
+      refused, and the journal, the question's latest revision and the
+      item's hold are unchanged.
 - [ ] `questions --json` is byte-identical for one journal read twice,
       and lists a hands-off item as unposted.
 - [ ] In the recorded run the conductor's chat used no blocking

@@ -49,7 +49,11 @@ None.
   (3708's `problem --what`, the work report and `finish --why`; 3730's
   `say --why`, `reply --why`, `choice --what`, `agree --shape` and
   `post`'s note text; 3715's taste writer); if one lands first, this
-  ticket adds the call to each of those writers.
+  ticket adds the call to each of those writers. The same holds with
+  0015 (`release --force --why`) and 3751 (`wait --revise --why`,
+  `wait --reopen --why`, `answer --text`). Beyond the tickets named
+  here, any free-text writer added after this one calls the check, and
+  its ticket says so.
 - The help for each such writer, and the `work-ticket` brief, say: name
   what is broken, never a secret value or a file's contents. **Either
   order with 3708:** the conduct skill's worker brief gets the same
@@ -71,7 +75,8 @@ A suggested plan.
 
 - [ ] Each existing free-text writer refuses a fixture token of each
       shape, and the refusal names the field and pattern and doesn't
-      contain the token.
+      contain the token. A refused call writes nothing: no event, no
+      file, no other effect of the command.
 - [ ] Text with no credential shape is written as before.
 - [ ] The help of each free-text writer, and `work-ticket`, say never
       to include a secret value or a file's contents.

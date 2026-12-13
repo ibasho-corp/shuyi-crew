@@ -121,7 +121,13 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
   with a typed reason. The wave's estimate is the per-item budget in
   `direction:` times the item count, or, once 3708's `usage` events
   exist for the project, the median measured per-item cost times the
-  item count, with its sample size; both reach the planner as integers. `status` and the
+  item count, with its sample size; both reach the planner as integers.
+  The cap's fields are in whole units: tokens (an item's sessions'
+  counts summed over billing classes) and wall-clock milliseconds. An
+  item is a sample for a field only when each of its sessions' `usage`
+  events carries that field (3708 leaves an unreported field absent,
+  not 0), and with fewer than three samples for the cap's field the
+  estimate is the budget. `status` and the
   hold reason label it `estimate (n=…)` or `budget`, apart from the
   measured spend.
 - **The floor's guards in every game** (`engine#3741`, a blocker) are
@@ -192,7 +198,9 @@ cap into a new ticket.
       surface, one with any floor answer.
 - [ ] With no `usage` events, `status` and a cap hold label the wave's
       estimate `budget`; with fixture `usage` events, `estimate (n=…)`
-      with the sample size; measured spend is shown apart.
+      with the sample size; measured spend is shown apart. With fixture
+      `usage` events that lack the cap's field, or carry it for fewer
+      than three items, the label is `budget`.
 - [ ] With a cap of 100, no spend and fixture `usage` events whose
       median per-item cost is 40, a three-item wave is estimated at 120
       and held.

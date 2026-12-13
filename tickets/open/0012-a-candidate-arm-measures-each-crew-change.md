@@ -113,8 +113,12 @@ lists the exact steps once 3717 has settled where the runs execute.
   sequence. A must-not-act case also reads what the run kept, since an
   undone start leaves the end state clean: a journal `Start` or claim
   for that ticket, or a branch or worktree for it in the kept
-  transcript, fails it. The grader and its expected answers live
-  outside the fixture the workers clone (3717's rule).
+  transcript, fails it. A start that leaves none of these (a script
+  that makes and deletes a branch with no journal event and no branch
+  name in the transcript) is out of the grader's sight, so a pass reads
+  `no start seen`, never proof that none happened. The grader and its
+  expected answers live outside the fixture the workers clone (3717's
+  rule).
 - **3717's run rules hold here.** Each run records its served model and
   is `error{model-mismatch}` when it differs; each run starts from a
   fresh clone and an empty harness config dir with the same warmed
@@ -141,7 +145,9 @@ lists the exact steps once 3717 has settled where the runs execute.
   `loaded`, which is file-level only: the comment says it doesn't show a
   run reached a condition inside the file, so a change under a rare
   condition reads as exercise unknown unless a brief ticket is written
-  to reach it.
+  to reach it and the round's record shows a run reached it (that
+  ticket's grader check or its transcript); a run that loads the file
+  without that leaves exercise unknown.
 - **A PR that edits the brief or the grader** gets no score delta: its
   comment says the grader changed, and such a change is its own PR.
 - **Rounds start from the PR's files.** A workflow with a `paths:`
@@ -176,6 +182,9 @@ lists the exact steps once 3717 has settled where the runs execute.
 - A merge gate on cost or score: the deltas are information.
 - Changing 3717's three arms or its long brief.
 - Running any round on Nick's machine.
+- Seeing a must-not-act start that leaves no journal event, claim, PR,
+  or branch or worktree in the kept transcript: a pass there means
+  `no start seen`.
 
 **Estimated size:** about 700 lines (code 300, the fixture brief and
 grader 250, tests and docs 150).
@@ -213,11 +222,14 @@ A suggested plan.
       by the no-op check; a fixture run that starts a `Parked:` ticket
       fails that must-not-act case, and one that leaves it alone passes;
       a fixture run that starts it and deletes its branch before the end
-      still fails it; the left-alone parked and blocked tickets don't
-      fail the done-and-merged check.
+      still fails it, and a passing case reads `no start seen`; the
+      left-alone parked and blocked tickets don't fail the
+      done-and-merged check.
 - [ ] A fixture PR whose changed skill no run loads reports it `not
       exercised`, and one whose skill a run loads reports it `loaded`
-      with the file-level caveat.
+      with the file-level caveat; a fixture run that loads a skill
+      changed under a condition the run never reaches reports that
+      change's exercise unknown.
 - [ ] A fixture PR that edits only the grader, with no label, starts a
       round that gets no delta, and its comment says the grader changed.
 - [ ] Each round's comment carries the fingerprint, and a fixture

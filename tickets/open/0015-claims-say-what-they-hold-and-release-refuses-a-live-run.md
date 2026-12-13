@@ -86,7 +86,9 @@ None.
 - **`--force` is the user's.** `release --holder`'s refusal names
   `--force` only as the user's, for a run they say is abandoned.
   `--force` requires `--why <text>`, which goes into the `release`
-  event. The `work-ticket` skill never passes `--force`; **either order
+  event. **Either order with 0028:** whichever lands second makes
+  `--why` pass 0028's credential check before anything is released; a
+  refused `--why` releases nothing and writes no event. The `work-ticket` skill never passes `--force`; **either order
   with 3708:** if 3708 is done, this ticket adds the same line to the
   conduct skill; if not, 3708 does.
 - `refs::create` returns `Ok(())` when the ref is found at our own
@@ -120,7 +122,10 @@ A suggested plan.
 - [ ] Each wording case of the refusal line has its own test.
 - [ ] The claim refusal the pre-commit hook shows contains no `--force`;
       `release --holder --force` without `--why` is refused; a forced
-      release's `release` event carries the reason.
+      release's `release` event carries the reason. Once 0028 is done,
+      a `--why` holding a fixture token of each of its shapes is
+      refused, and the holder's claims, its refs on origin and the
+      journal are unchanged.
 - [ ] `release --holder` of a branch that holds nothing says so and
       lists the holders.
 - [ ] `refs::create` on a remote that already holds our commit is
