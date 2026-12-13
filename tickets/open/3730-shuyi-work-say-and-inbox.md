@@ -247,14 +247,22 @@ None.
   holds the next commit, not the one already admitted.
 - **The learning:** an `overlap` between two runs the planner let run
   together is a journal fact the conflict weights read as a missed pair.
-  It is computed, not only replied: when a live run's claim takes a
-  resource another live run holds, and that resource is outside at
-  least one of the two runs' predicted footprints, addressing writes a
-  synthesized `overlap` for the pair and resource, once. A shared
-  resource both footprints named is one the planner allowed on purpose,
-  and is not a missed pair. The conductor pauses on a synthesized
-  overlap as on a typed one; a typed `reply` stays for `tell_me`,
-  `concern` and `ack`.
+  It is computed, not only replied: when a live run's claim takes, or
+  is refused on, a resource another live run holds, and that resource
+  is outside at least one of the two runs' predicted footprints,
+  addressing writes a synthesized `overlap` for the pair and resource,
+  once. A refused claim takes nothing, and an exclusive resource is the
+  likeliest missed pair, so the refusal counts as the overlap.
+  **Either order with 0016:** if 0016 is done, the synthesized overlap
+  is written from its `refused` event, and addressing sends that event
+  to the holder's run; if not, the refusal path writes the synthesized
+  overlap under the same lock, and 0016 adds its `refused` beside it. A
+  shared resource both footprints named is one the planner allowed on
+  purpose, and is not a missed pair. The conductor pauses on a
+  synthesized overlap as on a typed one. The typed `reply --kind
+  overlap` stays (the engine's "me too" shape, and 3731's line points
+  at it), and every reply kind above stays; a synthesized overlap is
+  written whether or not anyone replies.
   Those weights are the engine's (`cargo xtask conflict-report`'s
   learner, `engine#3599` and `engine#3941`, and its weekly job), so this
   ticket only puts the evidence where the engine can read it: since the
@@ -363,6 +371,10 @@ into a new ticket.
       missed, with no reply sent: `inbox --pr-lines` prints the
       `Overlap:` line for both; a resource both footprints named gives
       none.
+- [ ] A claim refused on an exclusive resource another run holds, the
+      resource outside one run's footprint: `inbox --pr-lines` prints the
+      `Overlap:` line for both runs; a second refusal on the same pair
+      and resource adds none.
 - [ ] A `note` carries no assignment: the skill's text and the design
       page say work is assigned only by `plan` and the conductor.
 - [ ] The skill's session part says to read the inbox when there is

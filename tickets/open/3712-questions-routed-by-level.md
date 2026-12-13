@@ -8,7 +8,7 @@ model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3710", "engine#3758"]
-nick_input: none
+nick_input: decision
 completed:
 ---
 
@@ -70,8 +70,13 @@ the user's, so the only thing stopping an agent from answering the
 floor question that unlocks its own push is the model choosing not to:
 a guard that rests on model behaviour (H3). A floor answer now records
 the surface it came from, and only a surface the agent doesn't drive
-counts. The user's own prompt stays a surface (3751 lists the
-conductor's chat), captured by a hook rather than retyped by the agent.
+counts. A review of 2026-12-13 found the two the first amendment named
+both drivable: an agent allocates a pseudo-terminal (`script`, a pty
+library) and passes a TTY check, and Claude Code runs a
+`UserPromptSubmit` hook on a message another session sends and on a
+background subagent's report too, with nothing in its input saying
+which (Claude Code's hooks docs, checked 2026-12-13). Which channels
+count is Nick's to say; until he does, none does.
 
 **Either order with 3704 and 3719:** whichever of them lands after this
 ticket makes its push guard accept only a floor answer whose `via` is a
@@ -80,8 +85,23 @@ their guards.
 
 ## Nick input
 
-None. Nick chose the four levels and the floor on 2026-11-28
+Nick chose the four levels and the floor on 2026-11-28
 (`docs/decisions.md`, *the north star*).
+
+**Decision:** when an agent needs your yes to push, publish or spend,
+where may that yes come from?
+1. Only a button in Shuyi Studio's inbox, once its build shows an agent
+   can't press it. Safest; without the studio, you push and publish by
+   hand.
+2. That, or the harness's own question box (Claude Code's
+   `AskUserQuestion`), whose answer comes only from the person at the
+   screen, if that holds when checked. Works without the studio.
+3. Also anything typed in the conductor's chat. Easiest, but another
+   agent's message to that chat looks the same, so an agent could say
+   yes for you.
+
+Recommendation: 2. Or describe your own. Until you answer, no channel
+counts, and the floor actions are yours to do by hand.
 
 ## Scope
 
@@ -110,12 +130,14 @@ None. Nick chose the four levels and the floor on 2026-11-28
   fresh charter read (3705, ADR-0187 §4).
 - **A floor answer comes from the user.** The `answered` event records
   `via`. A `floor`-class answer is accepted only from a surface the
-  agent doesn't drive: Shuyi Studio's inbox button, an interactive TTY
-  prompt (refused on a non-interactive stdin), or a `UserPromptSubmit`
-  hook that records the user's own prompt (so an answer typed in the
-  conductor's chat counts). `answer` on a floor question from any
-  other surface is refused, naming the surfaces that count. Other
-  classes keep every surface 3751 lists.
+  agent doesn't drive, from the list Nick's answer gives (Nick input).
+  An interactive TTY prompt is not one (an agent allocates a
+  pseudo-terminal), nor is a `UserPromptSubmit` hook (it fires on
+  other sessions' messages too). Until Nick answers, the list is empty:
+  `answer` on a floor question is refused from every surface, naming
+  why, and the push guards find no floor answer, so the floor action
+  stays the user's to do by hand. Other classes keep every surface 3751
+  lists.
 - An open `AskBlocking` question holds the items it names: the planner
   gets them as `Params::open_blocking` (3701, ADR-0187 §2).
 - An answer that differs writes a `rework` journal event for each item
@@ -162,9 +184,12 @@ ticket.
 - [ ] At designer, an internal-technical question is never asked.
 - [ ] A differing answer files rework for the two items that assumed it
       and none other.
-- [ ] `answer` on a floor question with piped stdin is refused, naming
-      the surfaces; the same answer through the `UserPromptSubmit` hook
-      is recorded with a user `via`, and a push guard accepts only that.
+- [ ] With no surface named by Nick yet, `answer` on a floor question
+      is refused with piped stdin, under a pseudo-terminal the test
+      allocates, and through the `UserPromptSubmit` hook, naming why,
+      and a push guard then refuses the push. Once Nick answers, each
+      surface he names records a user `via` that a push guard accepts,
+      and every other surface is refused.
 - [ ] Switching from designer to engineer re-routes a queued
       internal-technical question to `AskBatched`; switching back drops
       it to `DecideSilently` and logs the decision.

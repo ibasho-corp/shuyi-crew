@@ -100,8 +100,10 @@ the run can still change course, not at its own `land`.
 
 **Either order with 3704:** if 3704 is done, its `land` writes this
 ticket's `landed` event when it merges, in place of an event of its own
-for the same fact; if not, nothing to do (3704 writes `landed` as
-defined here).
+for the same fact, an open `land-queued` is an implied wait (below),
+and its `land-released` reaches the runs with an open `land-queued`
+behind that item, addressed and woken as `landed` is; if not, nothing
+to do (3704 does all three).
 
 **Either order with 3731:** if 3731 is done, a `landed` line addressed
 to an idle run is sent with its push, the one-line pointer through the
@@ -134,8 +136,9 @@ None.
   `waits` is closed by the matching `landed` event, or by the run's own
   `release`.
 - **Implied waits.** A run also waits, without saying so, on each item
-  its own item's `blocked_by` names that is live, and on the owner of
-  each of its `Discovered` edges (3730's `agree`).
+  its own item's `blocked_by` names that is live, on the owner of
+  each of its `Discovered` edges (3730's `agree`), and on the item its
+  open `land-queued` (3704's) names as `behind`.
 - **`landed { item, pr, commit, title }`**, written once per item, by
   the first writer that sees the item done on `origin/main` (the
   done-on-`main` rule of 3572 and ADR-0187 §2):
@@ -167,7 +170,8 @@ None.
   that writes a message, and a `landed` event written by a `shuyi work` call
   from a terminal has no session behind it. So a *pending wake* is
   derived, never written: a `landed` line addressed to a run that has
-  not read it and has no `woke { line: E<n>, to: run, by }` for it:
+  not read it and has no `woke { line: E<n>, to: run, by }` for it that
+  still counts (*recorded after sending*, below):
   - pending wakes and their count appear only in the conductor's
     answers (`--as main`) and in `status` (or `wakes`, above), each with
     the harness's address of its run's session (3731's matching by
@@ -214,9 +218,15 @@ None.
     measures how many pushes reach the waiter from N concurrent
     senders; if it can be more than one, a sender checks for a `woke`
     and records its own under the journal's lock before it sends
-    (check-then-send), rather than taking back the full lease. A wake is
-    never lost: it stays pending until a session of the clone acts and
-    sends it, or the waiter acts and reads its own line;
+    (check-then-send), rather than taking back the full lease. A `woke`
+    recorded before the send is `accepted: false` until the sender
+    records `accepted: true` once the harness accepted the pointer; one
+    still unaccepted 60 seconds after it was written no longer counts,
+    and `woke E<n> --to <run> --failed` (the send failed) withdraws it at
+    once, so a sender that fails or exits mid-send leaves the wake
+    pending for the next sender. A wake is never lost: it stays pending
+    until a session of the clone acts and sends it, or the waiter acts
+    and reads its own line;
   - **a waiter no push reaches** (its harness has no messaging that
     wakes an idle session, like Codex's desktop app, or no session of
     its harness is running, or its `seen` is `unknown`) reads its
@@ -307,8 +317,14 @@ skills 150).
 - [ ] N concurrent senders (N = 10, 0003's cap on Nick's machine) on one
       pending wake: an integration test counts the pushes that reach
       the waiter, and with check-then-send under the lock it is one.
-- [ ] A worker's `PostToolUse` hook never shows another run's wake; a
-      session with no conductor is pointed at one pending wake once.
+- [ ] With check-then-send, a sender killed after its `woke` and before
+      the harness accepts, or one that runs `woke --failed`: the wake is
+      pending again (after 60 seconds, or at once), and the next
+      session's hook lists it and that session sends it.
+- [ ] With a conductor running, a worker's hooks never show another
+      run's wake. With none, a session is pointed at a given pending wake
+      once, on its first hook event of any kind (`PostToolUse`
+      included), and no later `PostToolUse` repeats it.
 - [ ] With 3705 not done, `shuyi work wakes` lists pending and
       `unreachable` waiters.
 - [ ] Two fixture items whose merge is clean but whose combined checks

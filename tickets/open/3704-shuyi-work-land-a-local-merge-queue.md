@@ -71,8 +71,11 @@ landing is keyed by item and resumes.
 
 **Either order with 3752:** if 3752 is done, `land` writes its
 `landed { item, pr, commit, title }` event when it merges, and no event
-of its own for the same fact; if not, nothing to do (3752 adds that
-event to `land`).
+of its own for the same fact; an open `land-queued` is one of 3752's
+implied waits on the item it is behind, and 3752's addressing and wake
+carry `land-released` (below) to the runs queued behind the item as
+they carry `landed`; if not, the queue works without them (a queued
+run is told to run `land` again, below), and 3752 adds all three.
 
 ## Nick input
 
@@ -112,13 +115,23 @@ None.
 - **`land` never blocks on the lock.** When another item holds it,
   `land <item>` returns at once with an exit code distinct from a
   failure, writes `land-queued { item, behind, pr }`, and prints the
-  holder, its PR and what frees it: the holder's `landed` event, which
-  reaches the queued run through 3752's addressing and wake. Where 3752
-  lists the run as `unreachable`, the message says to run `land` again
-  after that PR merges and that `status` shows it, and promises no
+  holder, its PR and what frees it: the holder's `landed` event, or its
+  `land-released` (below), which reaches the queued run through 3752's
+  addressing and wake. Where 3752 is not done yet, or lists the run as
+  `unreachable`, the message says to run `land` again after that PR
+  merges or closes and that `status` shows it, and promises no
   notification. The held-lock message names no way to take the lock
   except the stale-lock rule below. A `land-queued` is not a failed
   `land`, and 3732's retry bound doesn't count it.
+- **A lock released without a merge says so.** Whatever releases the
+  lock with the item not on `main` (a failed step, a stop, the holder's
+  PR closed unmerged, the stale-lock rule) writes `land-released { item,
+  pr, why }` in the same step. It reaches each run with an open
+  `land-queued` behind that item as `landed` does (3752's addressing and
+  wake, when done), and its line says to run `land` again. A closed PR
+  is seen by the next `land` or `status` call that reads the holder's
+  PR, which releases the lock and writes the event; a queued `land` run
+  again after that takes the lock.
 - **A landing is keyed by item and resumes.** A lock held for the same
   item is the run's own, and `land <item>` resumes it. Steps already
   journaled as done for the branch's current head are skipped, and the
@@ -177,8 +190,13 @@ None.
       (the fixture's `bless` command's output).
 - [ ] Two landers at once, in one clone or in two: the second returns
       within a second with `land-queued`, naming the holder's PR, and
-      lands only after the first item is on `main`, woken by the
-      holder's `landed`.
+      lands only after the first item is on `main`: woken by the
+      holder's `landed` where 3752 is done, and otherwise by running
+      `land` again, as its message says.
+- [ ] A holder that fails before its push, and one whose PR closes
+      unmerged: each writes `land-released` (the queued run woken by it
+      where 3752 is done), and the queued run's `land`, run again, takes
+      the lock and lands.
 - [ ] A lander killed after `renumber`, and again after its push, then
       run again: no second renumber commit, no second push, and one
       `landed` event.

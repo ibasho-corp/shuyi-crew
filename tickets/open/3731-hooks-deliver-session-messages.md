@@ -111,9 +111,14 @@ None.
     resource. It prints a line only when the intent reached someone,
     and is silent otherwise. When the file's resource is exclusive (the
     project's `resources` command) and another live run holds a claim
-    or an intent on it, the line says so: "registry is exclusive and
-    t3730-… is on it: your commit of it will be refused; `shuyi work
-    reply E<n> --kind overlap` or work elsewhere". It never claims. It denies the
+    on it, the line says so: "registry is exclusive and t3730-… holds
+    it: your commit of it will be refused; `shuyi work reply E<n> --kind
+    overlap` or work elsewhere". When the other run has only an intent
+    on it (no claim, so nothing refuses yet), the line says that
+    instead: "registry is exclusive and t3730-… intends to work on it:
+    whichever of you commits it first claims it, and the other's commit
+    is then refused; `shuyi work reply E<n> --kind overlap` or work
+    elsewhere". It never claims. It denies the
     edit, with 3730's message, when
     a concern on that resource waits for this run, the same refusal as
     the commit's, one step earlier;
@@ -199,8 +204,9 @@ None.
       `PostToolUse` with nothing new adds nothing.
 - [ ] `Stop` continues a session with an unanswered overlap, naming it;
       two `Stop`s on one unanswered thread give one continuation.
-- [ ] A first edit of an exclusive resource another live run holds or
-      intends prints the line saying the commit will be refused; a
+- [ ] A first edit of an exclusive resource another live run holds
+      prints the line saying the commit will be refused; one another run
+      only intends prints the line saying the first commit claims it; a
       non-exclusive one prints the plain line.
 - [ ] With `disableAllHooks`, the commit is still refused by 3730's
       guard, in a temporary repository whose pre-commit hook runs it.

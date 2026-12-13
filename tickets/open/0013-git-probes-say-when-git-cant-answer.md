@@ -47,9 +47,14 @@ None.
 ## Scope
 
 **In:**
-- `has_branch`, `has_ref` and `has_remote` return `Result<bool, String>`:
-  `show-ref --verify --quiet` or `config --get` exiting 1 means absent;
-  any other exit, or a failed spawn, is an error carrying `git::reason`.
+- `has_branch`, `has_ref` and `has_remote` return `Result<bool, String>`.
+  `has_ref` runs `show-ref --exists` (git 2.43 and later): exit 2 means
+  absent. `show-ref --verify --quiet` won't do: it exits 1 both for a
+  missing ref and for a broken one (a loose ref holding garbage), where
+  `--exists` exits 2 and 1. `config --get` exiting 1 means absent. Any
+  other exit (a broken ref, a repository git can't open, an older git
+  that lacks `--exists`) or a failed spawn is an error carrying
+  `git::reason`.
 - The sweep uses `Path::try_exists`. A run whose liveness can't be read
   is skipped, with a note naming the run and the error, and is never
   released or closed.
@@ -82,12 +87,15 @@ A suggested plan.
       `claim` report git's reason, not "HEAD is detached".
 - [ ] No probe in `git.rs` reads a failure as `false`: a test calls
       each with a failing git.
+- [ ] `has_branch` on a branch whose loose ref holds garbage is an
+      error, and on a missing branch is `Ok(false)`; the sweep skips a
+      run on the broken branch with a note.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- Unit: each probe with exit 0, exit 1 and a failing git; `branch` in a
-  non-repository.
+- Unit: each probe with a present name, an absent one and a failing
+  git, and `has_ref` with a broken ref; `branch` in a non-repository.
 - Integration: the sweep with a fake `git` that exits 128.
 
 ## Completion notes

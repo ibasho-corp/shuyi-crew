@@ -1,6 +1,6 @@
 ---
 id: "0016"
-title: "A refused claim is recorded: a `refused` event under the same lock, and `plan` reads it as a discovered edge from the refused run's item to the holder's"
+title: "A refused claim is recorded: a `refused` event under the same lock, and `plan` reads it as a discovered edge from the holder's item to the refused run's, which waits"
 type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
@@ -38,11 +38,23 @@ None.
 
 **In:**
 - A refused `claim` writes one `refused { resources, holder_branch,
-  holder_item }` event under the same lock, claiming nothing. A second
-  refusal on the same pair and resource writes no new event while the
-  first is open; the event closes when the holder releases or lands.
-- `plan` reads an open `refused` as a `Discovered` edge from the refused
-  run's item to the holder's item, with code `discovered`.
+  holder_item }` event per blocking holder, under the same lock,
+  claiming nothing: B refused on X held by A and on Y held by C writes
+  two events. A second refusal on the same pair and resource writes no
+  new event while the first is open; each event closes when its holder
+  releases or lands, or, for a holder in another clone, when its ref is
+  gone from origin.
+- `holder_item` is the item of the holder's open start in this
+  clone's journal. A holder in another clone has none here (the journal
+  is per clone, and its ref names a branch): the claim ref's commit
+  gains an `Item: <id>` line when its run has an open start, and
+  `holder_item` is read from it. When neither gives an item (a ref an
+  older version wrote, a run with no start) `holder_item` is absent: the
+  event is still written, and `plan` writes no edge for it but names
+  the holder branch in the refused item's reason.
+- `plan` reads an open `refused` as a `Discovered` edge from the
+  holder's item to the refused run's item (`from` goes first, `to`
+  waits), with code `discovered`.
 - The refusal message names the edge written.
 - `docs/live-state.md` and the journal schema (a minor version) gain
   the event. **Either order with 3708:** if 3708 is done, its
@@ -64,15 +76,24 @@ A suggested plan.
 ## Acceptance criteria
 
 - [ ] Two worktrees, B refused on A's exclusive resource: the journal has
-      one `refused`; `plan --json` shows the edge from B's item to A's
-      with code `discovered`; a second refusal on the same pair writes
-      no new event.
+      one `refused`; `plan --json` shows the edge from A's item to B's
+      (B waits) with code `discovered`; a second refusal on the same
+      pair writes no new event.
 - [ ] After A releases, the edge is gone from `plan`.
+- [ ] B refused on X held by A and on Y held by C: two `refused`
+      events and two edges, A to B and C to B; after A releases, only
+      C to B remains, and after C releases, none.
+- [ ] Two clones and a bare remote, B refused by A's ref on origin:
+      the `refused` event's `holder_item` is A's item, read from the
+      ref; with a ref that has no `Item:` line it is absent, `plan`
+      shows no edge and names A's branch in B's reason.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- Unit: the edge from a fixture journal; the dedup of a second refusal.
-- Integration: two worktrees and a bare remote.
+- Unit: the edge and its direction from a fixture journal; two holders;
+  an absent `holder_item`; the dedup of a second refusal.
+- Integration: two worktrees and a bare remote; two clones and a bare
+  remote, for a holder in another clone.
 
 ## Completion notes

@@ -103,8 +103,16 @@ in the decision; he may rename it, which changes only the words.
   event the conduct skill's table acts on that the conductor hasn't
   handled (a conflict, a problem, an answer, a `landed`) (Claude Code
   `Stop`, Codex `Stop`, ADR-0187 §6). Otherwise it lets the turn end:
-  ready items held by a full cap are not a reason to continue. It never
-  continues a turn the user stopped (`stop_hook_active`). The conductor
+  ready items held by a full cap are not a reason to continue. A user's
+  interrupt runs no `Stop` hook (Claude Code runs `Interrupt` instead),
+  and `stop_hook_active` says only that a stop hook already continued
+  the turn (Claude Code's hooks docs, checked 2026-12-13), so the hook
+  doesn't end the turn on it alone: it records in Shuyi Crew's live
+  state the reason it last continued for (the event, or the item
+  admitted), and with `stop_hook_active` set it continues again only for
+  a reason it hasn't continued for. A reason the conductor doesn't act
+  on then ends the turn instead of looping; Claude Code's cap of eight
+  continuations in a row is a backstop, not the guard. The conductor
   is resumed by the harness's own worker-completion notification where
   3708's `harnesses.ron` says it has one; where it has none, the loop
   lives in the workflow script, and no text promises a notification. A
@@ -155,11 +163,16 @@ in the decision; he may rename it, which changes only the words.
   every edge the planner adds or doubts. The engine keeps its fixed
   profile.
 - **A per-item retry bound:** two fix attempts by default, set in
-  `shuyi-crew.ron`. The attempts are counted from the journal: an
-  attempt is the item's refused `done`, failed `land` or blocking
-  validator finding, and at most one counts per distinct `head` (the
-  events carry it), so a repeat on the same commit is not a new
-  attempt. A `capped` call (3708), a held push (3704) and a
+  `shuyi-crew.ron`. The attempts are counted from the journal: a
+  failure is the item's refused `done`, failed `land` or blocking
+  validator finding, and failures count per execution, the item's
+  first run and each retry the conductor hands out, which writes a
+  `retry { item, attempt, after }` event naming the failure it answers.
+  However many failures one execution reports (a resumed `done` on the
+  same commit, one result read twice), they count once; each execution
+  that fails counts, whether or not its `head` moved, so a broken check
+  that fails without the commit changing still reaches the bound. A
+  `capped` call (3708), a held push (3704) and a
   `land-queued` (3704) are not attempts. `rework` events are never
   counted: the end report shows them beside the count. Past the
   bound, `plan` holds the item with a new typed code `failed` (in
@@ -237,10 +250,14 @@ into a new ticket.
       test, fed its input JSON).
 - [ ] With the cap full and two items ready, the stop hook lets the
       turn end; when a slot frees, the next `plan` starts an item; with
-      `stop_hook_active` set, it never continues.
+      `stop_hook_active` set, it continues for an unhandled event it
+      hasn't continued for, and lets the turn end when the only reason
+      is the one it last continued for.
 - [ ] On a fixture journal, two `rework` events and one refused `done`
-      count as one attempt, and two refused `done`s at one head count as
-      one.
+      count as one attempt, and two refused `done`s in one execution
+      count as one; refused `done`s at one unchanged head in three
+      executions (the first run and two `retry` events) hold the item
+      with code `failed`.
 - [ ] A retry brief says which attempt it is, of how many, and what
       happens past the bound.
 - [ ] An item that fails three times with the default bound is held
@@ -263,7 +280,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 - Unit: `plan` with a course, `--fill`, `human` holds in both modes;
   the retry count from a fixture journal (`rework` not counted, one
-  attempt per head) and the `failed` hold; the
+  attempt per execution, an unchanged head counted again in a new
+  execution) and the `failed` hold; the
   course's closure over `blocked_by` with a cycle refused.
 - Integration: the stop hook; `course` and `mode` in a temporary
   repository of tickets.

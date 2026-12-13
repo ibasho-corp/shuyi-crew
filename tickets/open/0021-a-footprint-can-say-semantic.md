@@ -42,6 +42,17 @@ None.
   `Mode::Semantic` with that rate. The schema is regenerated and
   `docs/shuyi-crew-ron.md` documents the kind. The engine's profile is
   unaffected: it doesn't emit the kind.
+- A resource two footprints give two kinds takes the stricter in either
+  order (`wave::stricter`, and the docs' rule): `Exclusive`; else, when
+  either is `Semantic`, `Semantic` at the higher of the two rates (an
+  `Ordinary` rate counts, `Append` has none); else the higher
+  `Ordinary` rate; else `Append`.
+- A `conflicts` row for a pair stays the project's word on it, as it is
+  for `Ordinary` today: the planner takes a given verdict over its own
+  score (`wave::verdicts`, the planner's `verdict`). A `Semantic` rate
+  scores a pair the answer has no row for; a project whose `conflicts`
+  answers every pair puts the semantic risk in its rows. The docs say
+  so.
 
 **Out (do not do):**
 - Checking a semantic pair together before either lands (3704's Out).
@@ -57,13 +68,22 @@ A suggested plan.
 ## Acceptance criteria
 
 - [ ] A fixture footprint with a `Semantic` resource of 300 permille,
-      shared by two items, is planned with that rate (`plan --json`
-      shows the pair scored), and an old footprint without the kind
-      still reads.
+      shared by two items that the fixture's `conflicts` gives no row,
+      is planned with that rate (`plan --json` shows the pair scored),
+      and an old footprint without the kind still reads.
+- [ ] The same pair with a `conflicts` row `together: true`, score 0, is
+      planned by the row: run together, the rate not counted.
+- [ ] `Semantic(100)` beside `Semantic(800)`, `Append` beside
+      `Semantic(300)`, and `Ordinary(500)` beside `Semantic(300)` take
+      `Semantic(800)`, `Semantic(300)` and `Semantic(500)`, in either
+      order.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- Unit: `wave::mode()` for each kind; the schema round-trip.
+- Unit: `wave::mode()` for each kind; `stricter` for each pair of kinds
+  in both orders; the schema round-trip.
+- Integration: `plan --json` with and without a `conflicts` row for the
+  semantic pair.
 
 ## Completion notes

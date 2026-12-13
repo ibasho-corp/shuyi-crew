@@ -108,7 +108,8 @@ if not, nothing to do (3731 adds the row).
 worker with the ticket's model and effort, and with its `agents` (1
 while `engine#3733` hasn't added that frontmatter key, or for a project
 without it) as the most slots reserved for the item against the run's
-cap (`Params::cap`). It is never worded as "use N agents".
+cap (`Params::cap`), the worker itself counted in them. It is never
+worded as "use N agents".
 
 ## Nick input
 
@@ -127,8 +128,10 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   conflict pauses the later run; a `blocked_on` adds a discovered edge),
   and the questions channel at the engine's fixed level (Nick: product
   classes and the floor; the agent: technical).
-- **Delegation is the worker's call.** The worker's instructions say it
-  may use up to its item's `agents` sub-agents; that delegation pays
+- **Delegation is the worker's call.** The worker is one of its item's
+  `agents`, so its instructions say it may run up to `agents` less one
+  sub-agents at once (none with `agents: 1`), and the item never runs
+  more agents than the slots it reserved; that delegation pays
   off when parts need disjoint context (parallel reads, independent
   sub-changes); and that working alone is fine. The report records how
   many sub-agents it actually used, so 3716's and 3717's evals can say
@@ -172,7 +175,13 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   3730 is done. A blocking
   problem holds the item with plan reason `problem` (a new hold code in
   `shuyi-crew-plan`, pure data), naming the event, and frees its slot.
-  A problem that needs Nick (the floor: accounts, credentials) is raised
+  `shuyi-crew problem <item> --resolve <ref> --ack R<n> [--why <text>]`
+  closes it with a typed `resolved` event, by the same writers; the
+  hold clears, and the item, back in `plan`, resumes in its open
+  start's worktree and branch. A problem whose `--ref` names a question
+  (3712's `ask`) is resolved only once that question has its answer;
+  before, the resolve is refused naming the question. A problem that
+  needs Nick (the floor: accounts, credentials) is raised
   through 3712's `ask` with class `floor`, not through a path of its
   own. A report is information, never approval: a reported broken
   credential is still Nick's to fix, and a `ticket` problem doesn't let
@@ -198,13 +207,20 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   gets a row "longest foreground tool call; runs a command in the
   background and notifies on exit". Where the harness notifies on exit,
   the conduct skill runs `land` and `done` in the background and acts
-  on the notification; where it doesn't, it runs them in the
-  foreground, streaming. The journal events 3704 and 3714 write for
-  each `land` step and `done` line carry the step's wall-clock duration.
-  A call that ends with no `finish` of its step is recorded as `capped`
-  (stopped by a time limit), not as a failed `land` or a refused `done`,
-  and doesn't count toward 3732's bound. No time value is set here:
-  the durations are measured first (3717's rows).
+  on the notification; where it doesn't, it runs them with `--detach`:
+  the call returns once the step's `start` is in the journal, the step
+  runs on and writes its own `finish`, and the skill reads that
+  `finish` at each conductor step it already takes, as `watch --once`
+  is, with no polling of its own. The journal events 3704 and 3714
+  write for each `land` step and `done` line carry the step's
+  wall-clock duration. A call that ends with no `finish` of its step is
+  recorded as `capped` (stopped by a time limit), not as a failed
+  `land` or a refused `done`, and doesn't count toward 3732's bound.
+  Capped calls have a bound of their own, 3732's per-item bound counted
+  apart: past it the conductor stops retrying and writes a blocking
+  `tool` problem naming the step and its durations, which holds the
+  item (`problem`). No time value is set here: the durations are
+  measured first (3717's rows).
 - **The watcher reaches the conductor.** `shuyi-crew watch
   --until-event` keeps passing every `--every` seconds and exits 0
   after the first pass that writes a `conflict` or `cleared` event,
@@ -246,6 +262,13 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   a restarted conductor, reads the open start and launches into that
   worktree and branch, never a new one. The old session ends without
   removing the worktree, so the sweep never takes the run for gone.
+  The start also records the worker's session handle (the harness's
+  task or session id). A restarted conductor launches into an open
+  start only once no worker runs on it: where the harness can list
+  and stop its sessions (a `harnesses.ron` row), it reattaches to the
+  live worker, or stops it and waits for its end, first; where it
+  can't, it launches nothing for that item until the user says the old
+  worker is gone, as `release --holder` waits on the user (0015).
 - The conduct skill says how a conducted run keeps "one ticket = one
   branch = one PR", in the words of the engine's `docs/decisions.md`
   rule "Rule 1 holds per worker". *(Cut on the move: the edit of the
@@ -302,9 +325,15 @@ the worker replacement into a new ticket.
       compaction.
 - [ ] The worker's instructions never say "use N agents"; a report
       carries the sub-agents used.
+- [ ] With `agents: 1` the worker's instructions allow no sub-agent,
+      and with `agents: 3` at most two at once.
 - [ ] `shuyi-crew problem <item> --kind env --blocking` holds the item
       with code `problem`, naming the event, and the rest of the wave
       runs.
+- [ ] `problem --resolve` on that problem clears the hold, and the next
+      `plan` runs the item in its open start's worktree and branch;
+      without `--ack`, or while its `--ref` question is unanswered, the
+      resolve is refused.
 - [ ] `roles` has no `Planner` row (unless 3737 uses it); the validator
       and the retro keep their fixed efforts, each with its provenance
       line.
@@ -320,6 +349,16 @@ the worker replacement into a new ticket.
 - [ ] Killing the conductor after it launches a worker and before the
       worker's first command, then restarting it, leaves one start, one
       branch and one worktree for the item.
+- [ ] Killing the conductor while its worker keeps running, then
+      restarting it, leaves one worker on the item: the restarted
+      conductor reattaches to it or stops it before it launches, and
+      where the harness can't tell, it launches nothing until the user
+      answers.
+- [ ] On a harness without exit notification, a `land` or `done` run
+      with `--detach` writes its `finish` after the call returns, and
+      the conductor acts on it at its next step; capped calls past
+      their bound hold the item with a `tool` problem and are not
+      retried.
 - [ ] During a worker replacement, the journal has no release and no
       `outcome-unknown` for the run.
 - [ ] A sub-agent branch started with `--parent` commits a resource its
@@ -346,8 +385,10 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Unit: the report schema; the `problem` hold code in the planner;
   the roles left and their efforts; `Effort::parse` over every lint
   word; `watch --until-event`'s loop end.
-- Integration: conductor restart before the worker's first command;
-  a `--parent` sub-agent branch's commit; `problem` over the limit.
+- Integration: conductor restart before the worker's first command,
+  and with its worker still running; a `--parent` sub-agent branch's
+  commit; `problem` over the limit; `problem --resolve`; `land
+  --detach` and the capped-call bound.
 - Integration: the skill's example workflow script and `harnesses.ron`
   read by a test of `shuyi-crew`, in Shuyi Crew's CI (the engine's
   `cargo xtask` skill-example checks aren't Shuyi Crew's).

@@ -117,26 +117,40 @@ None.
   `shuyi-crew plan` can read (0022); then take the wave `plan` prints. The
   blocker check, "unable to check an `engine#` id: don't start it", and
   never starting a `Parked:` ticket stay as they are.
-- **`work-ticket` step 1, a taken ticket.** A ticket with a branch
-  `origin/t<NNNN>-*` or an open PR titled `[NNNN]` is taken: skip it
-  and take the next ready one. Say why: other sessions of this clone
-  and other clones work tickets at once, and the pushed branch is what
-  they can see. This holds until 0022's `shuyi-crew.ron` lets `plan`
-  choose.
+- **`work-ticket` step 1, a taken ticket.** First `git fetch --prune
+  origin`: a clone's `origin/t*` refs are as old as its last full
+  fetch, and step 2's `git fetch origin main` refreshes only `main`.
+  A ticket with a branch `origin/t<NNNN>-*` or an open PR titled
+  `[NNNN]` is taken: skip it and take the next ready one. Say why:
+  other sessions of this clone and other clones work tickets at once,
+  and the pushed branch is what they can see. The check stays when
+  step 1 takes `plan`'s wave (0022): `plan` reads only this clone's
+  journal and claims, and the ready command reads `status` on `main`,
+  so neither sees a start pushed on a branch. A taken id in the wave is
+  skipped the same way.
 - **`work-ticket` step 2 becomes "Start or resume".** If a branch
   `t<NNNN>-*` exists locally or on origin, or a PR for the ticket is
   open, continue on it and leave its status as it is. Otherwise
   `git fetch origin main`, then `git switch -c t<NNNN>-<slug>
   origin/main` (which works in a worktree while `main` is checked out
-  elsewhere), set `status: in-progress`, commit, and push the branch
-  right away, so step 1 of another session sees it taken.
+  elsewhere), where `<slug>` is the ticket file's name after `NNNN-`,
+  so two sessions starting one ticket name the same branch. Set
+  `status: in-progress`, commit, run step 4's checks (rule 9 holds
+  before every push, this one included), and push with
+  `git push --force-with-lease=refs/heads/<branch>: origin <branch>`,
+  which creates the branch only if origin has none of that name. That
+  push is the claim, and step 1 of another session sees it. If it is
+  refused, another session took the ticket first: delete the local
+  branch and go back to step 1 (a ticket the user named: say it is
+  taken, and ask).
 - **One gate list.** `tickets/TEMPLATE.md`'s last criterion becomes
   "- [ ] The checks in `AGENTS.md` rule 9 pass." `work-ticket` step 4
   gains one clause: the gates are rule 9's, whatever an older ticket's
   last criterion lists.
 - **The default model pair.** `tickets/TEMPLATE.md` and the example in
   `tickets/README.md` read `model: opus-5.5 / gpt-6.1-sol` and
-  `effort: medium`. `write-ticket` step 3 says a cheaper pair or a
+  `effort: medium` (the effort is already `medium`; only 0012's sweep
+  changes it). `write-ticket` step 3 says a cheaper pair or a
   higher effort is set per ticket, with its reason in Context. No
   existing ticket's model or effort changes (0012's sweep measures
   effort first).
@@ -175,11 +189,15 @@ A suggested plan; the order doesn't matter.
 - [ ] `work-ticket` step 1 says the hand selection holds until this
       repository has a `shuyi-crew.ron`, and keeps the blocker and
       Parked rules.
-- [ ] `work-ticket` step 1 skips a ticket with an `origin/t<NNNN>-*`
-      branch or an open `[NNNN]` PR, and says why.
+- [ ] `work-ticket` step 1 runs `git fetch --prune origin` first, skips
+      a ticket with an `origin/t<NNNN>-*` branch or an open `[NNNN]` PR,
+      says why, and keeps that check on `plan`'s wave.
 - [ ] Running `work-ticket`'s start twice on one ticket, in a worktree
       while `main` is checked out elsewhere, leaves one branch and one
       status commit, pushed.
+- [ ] Two sessions in two clones starting one ticket at once: one push
+      creates the branch, the other is refused, and that session goes
+      back to step 1. Step 2 runs step 4's checks before its push.
 - [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
 - [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read

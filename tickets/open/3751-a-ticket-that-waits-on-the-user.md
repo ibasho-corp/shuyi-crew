@@ -101,7 +101,8 @@ blog, 2026-12-08), against its harness-audit doc: an answer can come
 from several surfaces, and a resumed conductor may run `answer` again,
 so two `answered` events for one item, perhaps with different answers,
 would leave the worker not knowing which to follow (H4, a step that
-isn't safe to repeat). A second `answer` now writes nothing.
+isn't safe to repeat). A second `answer` for one revision now writes
+nothing.
 
 ## Nick input
 
@@ -133,11 +134,12 @@ technical.
   unposted with it; one of a posted question replaces it in place, so
   a revision never adds to the count.
 - **An answer ends the preparation.** An `answered` event is final for
-  its item: the item is ready to work, and nothing holds it with
-  `human` again. A preparation that is still running when it comes is
-  not stopped: its session reads the answer at its next step (the
-  `inbox` piggyback, 3730) and goes on as the item's worker, from the
-  answer. A `waiting` event for an answered item is refused by `wait`,
+  its item unless its worker reopens it (*an answer to an older
+  revision*, below): the item is ready to work, and nothing else holds
+  it with `human` again. A preparation that is still running when it
+  comes is not stopped: its session reads the answer at its next step
+  (the `inbox` piggyback, 3730) and goes on as the item's worker, from
+  the answer. A `waiting` event for an answered item is refused by `wait`,
   naming the `answered` event, so a late post never holds it again or
   keeps its dependents blocked. An answer before the preparation
   starts skips it.
@@ -199,8 +201,9 @@ technical.
   frees. `answer` on an item that already has an `answered` event for
   that revision writes nothing: with the same answer it prints the
   existing event and exits 0; with a different one it is refused,
-  naming the existing event and the way to change it (a new revision of
-  the question).
+  naming the existing event and that only a reopen (below) asks again.
+  After a reopen, `answer` takes one answer for the reopened revision,
+  under the same rule.
 - **The waiting session is idle, not gone.** Where the harness keeps a
   session open between turns (Claude Code's local sessions), it stays
   open and idle, holding no slot of `cap` or `sessions` (3733); where
@@ -227,7 +230,15 @@ technical.
 - **An answer to an older revision is kept.** The resumed worker reads
   the revisions' whys and its inbox first, and asks again only when
   the option chosen no longer exists or changed in substance, saying
-  which revision changed it.
+  which revision changed it. Asking again is a reopen: `shuyi work wait
+  <item> --reopen <answered event> --question <file> --why <text>`
+  writes `revised { item, revision, why, reopens }`, a new revision of
+  the same question. It is accepted only when the answer is to a
+  revision older than the latest and the why names the newer one; an
+  answer to the latest revision can't be reopened, and any other `wait`
+  on an answered item stays refused. The item is held with `human`
+  again, its question posted under the limit of three, and its
+  dependents wait again until the reopened revision's answer.
 - **A design page in Shuyi Crew's `docs/`** recording how this departs
   from engine ADR-0187 §2 (the two phases, their order, the `waits for
   the user` reason, the course's addressing) and §5 (posting instead of
@@ -266,9 +277,9 @@ ticket.
 1. In `crates/work`: the prepare and waiting phases of a `Human` item,
    their order among ready items and the `waits for the user` reason;
    golden cases, Nick's graph among them.
-2. In `crates/cli/src/work/`: `wait` (with `--revise`), the `waiting`,
-   `posted`, `revised` and `answered` events (3703's schema, a new minor
-   version), and `answer` as the clauses above say.
+2. In `crates/cli/src/work/`: `wait` (with `--revise` and `--reopen`),
+   the `waiting`, `posted`, `revised` and `answered` events (3703's
+   schema, a new minor version), and `answer` as the clauses above say.
 3. 3730's addressing: the course's landings, and `choice`/`agree` on a
    waiting item's footprint; the wake rule, pure, with unit tests.
 4. `questions` and its `--json`; `status`'s waiting block, with what
@@ -283,9 +294,9 @@ ticket.
       cap of 3; after 2 posts and 1 and 3 land, it runs 4, then 7,
       then 8, and holds 5 and 6 with `waits for the user` until 2's
       `answered` event.
-- [ ] A second `answer` on an answered item writes no event: the same
-      answer prints the existing event, and a different one is refused,
-      naming it and the way to revise the question.
+- [ ] A second `answer` for an answered revision writes no event: the
+      same answer prints the existing event, and a different one is
+      refused, naming it and the reopen.
 - [ ] A `decision` item ready to prepare runs before a non-human item
       of the same rank.
 - [ ] With a cap of 1 and a ready item of a lower rank number, a ready
@@ -316,7 +327,10 @@ ticket.
 - [ ] With nothing ready and nothing running, each waiting item with
       unread lines gets exactly one refresh turn.
 - [ ] An answer to revision 1 after a revision 2 that removed its
-      option is asked again, naming revision 2.
+      option is asked again, naming revision 2: `wait --reopen` writes
+      revision 3 and holds the item with `human`; an answer to revision
+      3 is recorded once, and a repeat of it writes nothing; `--reopen`
+      of an answer to the latest revision is refused.
 - [ ] `questions --json` is byte-identical for one journal read twice,
       and lists a hands-off item as unposted.
 - [ ] In the recorded run the conductor's chat used no blocking
@@ -333,7 +347,7 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Unit: the two phases and their order in `plan`; the wake rule; the
   course's addressing; the four events' schema.
 - Snapshot / integration: Nick's graph as a golden plan, wave by wave;
-  `wait`, `wait --revise` and `answer` in a temporary repository of
-  tickets.
+  `wait`, `wait --revise`, `wait --reopen` and `answer` in a temporary
+  repository of tickets.
 
 ## Completion notes

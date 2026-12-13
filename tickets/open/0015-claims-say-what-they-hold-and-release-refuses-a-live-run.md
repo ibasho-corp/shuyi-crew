@@ -52,14 +52,20 @@ None.
 
 **In:**
 - The refusal names each holder and says it is live (its branch and
-  worktree exist). It tells the worker to commit what doesn't need the
+  worktree exist), or, for a holder in another clone, that its liveness
+  can't be read here. It tells the worker to commit what doesn't need the
   resource, report a blocking problem (3708's `problem`) or wait, and
   says `release --holder` is for a run the user says is abandoned.
 - The line reads "held exclusively by branch `<b>`" when the holder's
   claim is exclusive, and "held by branch `<b>`; this write needs it
   exclusively" otherwise.
 - `release --holder <b>` refuses a holder whose branch and worktree
-  both exist unless `--force` is given. It prints what it released
+  both exist unless `--force` is given. A holder whose liveness this
+  clone can't read counts as live too: a branch that holds refs on
+  origin but no claim here (a run in another clone, which needs no
+  branch or worktree here), or a probe that fails (0013). Without
+  `--force`, its refs on origin are kept and the refusal says its
+  liveness can't be read here. It prints what it released
   ("released 3 claims of `<b>`; deleted 1 ref on origin"), or "`<b>`
   holds no claim here or on origin" and the holders that do exist.
   Exit 0 either way when nothing was refused.
@@ -86,6 +92,9 @@ A suggested plan.
 - [ ] `release --holder` on a live fixture run is refused, naming it;
       with `--force` it releases. (Guard for the class: any route that
       frees another run's claims checks liveness first.)
+- [ ] `release --holder` of a branch that holds a ref on origin from
+      another clone, with no branch, worktree or claim here, is refused
+      and deletes nothing on origin; with `--force` it deletes the ref.
 - [ ] The refusal on a live holder names it as live and gives the three
       next steps; it names `release --holder` only for an abandoned run.
 - [ ] Each wording case of the refusal line has its own test.
@@ -100,6 +109,8 @@ A suggested plan.
 
 - Unit: the refusal lines; `refs::create` with our own commit present.
 - Integration: a bare remote and two worktrees: the live-holder
-  refusal, `--force`, the release report, the lost acknowledgement.
+  refusal, `--force`, the release report, the lost acknowledgement; a
+  bare remote and two clones: the refusal of a holder in the other
+  clone, and `--force`.
 
 ## Completion notes

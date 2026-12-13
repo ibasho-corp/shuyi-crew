@@ -1,6 +1,6 @@
 ---
 id: "0019"
-title: "The watcher compares against the base `land` uses, fetched when asked, and marks a conflict in an append-only or regenerated resource as mechanical, so the conductor pauses only on real ones"
+title: "The watcher compares against the base `land` uses, fetched when asked, and marks a conflict in a regenerated resource as mechanical, so the conductor pauses only on real ones"
 type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
@@ -44,13 +44,19 @@ None.
 - `watch` takes its base from the same setting `land` uses (local
   `main` for a project without a remote; 3704's, or `origin/main` until
   3704 is done). With `--fetch` it updates `origin`'s `main` before each
-  pass (`git fetch --no-write-fetch-head origin main`). Nothing else is
-  fetched, and nothing is pushed.
+  pass, into an explicit destination (`git fetch --no-write-fetch-head
+  origin +refs/heads/main:refs/remotes/origin/main`): a bare `git fetch
+  origin main` moves `origin/main` only when the configured fetch
+  refspec covers it, and succeeds without moving it when not. Nothing
+  else is fetched, and nothing is pushed.
 - `watch` maps each conflicting path through the project's `resources`
-  command, and marks paths of an `Append` resource, or of a resource
-  with a new optional `regenerated: true` flag in the resources answer,
-  as mechanical in the `conflict` event (journal schema minor version;
-  `resources` answer minor version, additive).
+  command, and marks paths of a resource with a new optional
+  `regenerated: true` flag in the resources answer as mechanical in the
+  `conflict` event (journal schema minor version; `resources` answer
+  minor version, additive): 3704's `regenerate` rewrites them at land.
+  A path of an `Append` resource isn't mechanical on that alone: git
+  reports two appends at the same end of a file as a content conflict,
+  the rebase stops on it, and `land` has no step that resolves it.
 - **Either order with 3708:** if 3708 is done, its journal-event table
   pauses a run only on a conflict with a non-mechanical path; if not,
   3708 does.
@@ -72,15 +78,23 @@ A suggested plan.
 - [ ] A bare remote advanced by another clone: `watch --once --fetch`
       reports the new base conflict, and without `--fetch` the docs'
       staleness note holds.
+- [ ] A clone whose `remote.origin.fetch` doesn't cover `main`: `watch
+      --once --fetch` still moves `origin/main` to the remote's `main`.
 - [ ] A project without a remote is watched against local `main`.
 - [ ] Two branches that both change a lockfile-like fixture resource
       marked `regenerated` give a `conflict` with that path marked
       mechanical; a conductor fixture doesn't pause on it.
+- [ ] Two branches that each append a different line to the end of an
+      `Append` fixture resource not marked `regenerated` give a
+      `conflict` with that path not mechanical; the conductor fixture
+      pauses on it.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- Unit: the mechanical marking from a fixture resources answer.
-- Integration: a bare remote and two clones for `--fetch`.
+- Unit: the mechanical marking from a fixture resources answer, an
+  `Append` resource without `regenerated` included.
+- Integration: a bare remote and two clones for `--fetch`, one with a
+  fetch refspec that doesn't cover `main`.
 
 ## Completion notes

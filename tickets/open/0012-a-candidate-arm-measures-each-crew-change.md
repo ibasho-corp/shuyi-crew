@@ -92,7 +92,9 @@ lists the exact steps once 3717 has settled where the runs execute.
   and the capped share. Its first sweep covers the workers' effort and
   the validator's and retro's fixed efforts (3708). The result is
   recorded as the effort's provenance in `tickets/README.md`; the
-  template's default or a ticket's value changes only on that result.
+  template's default effort or a ticket's effort changes only on that
+  result. The default model pair is 0011's, and the sweep doesn't
+  measure it.
 - **3768's rounds may reuse the arm**: an ablation of a part is a
   candidate commit with that part's `off_switch` set.
 

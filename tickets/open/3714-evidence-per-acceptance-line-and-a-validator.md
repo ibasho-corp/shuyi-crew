@@ -99,12 +99,11 @@ None.
   no evidence becomes one PR comment naming it; a defect found becomes a
   fix ticket in the PR's own repository (its `write-ticket`). A person
   runs it on any PR; a conductor runs it on an item before landing it.
-- **Each validator run is recorded** in the run records (3708) with the
-  defects it found, blocking and backlog, so 3717 can say what the
-  per-item check earns.
-- **Either order with 3708:** if 3708 is done, the runs are recorded in
-  its run records; if not, each run's defects are a journal event on the
-  item, and 3708 moves them into its run records.
+- **Each validator run is recorded** as a typed `validated` journal
+  event on the item, with the defects it found, blocking and backlog,
+  so 3717 can say what the per-item check earns. It is the record in
+  either order with 3708, which has no other store for it, so nothing
+  is moved later.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, rows 51 and 53–56;
   `docs/decisions.md`, 2026-12-03), the validator's habits:
   - a defect counts only when the validator ran something that
@@ -163,8 +162,8 @@ ticket.
       it under blocking with the run that shows it, and a
       tautological test under backlog.
 - [ ] A conducted item gets a validator run before it lands.
-- [ ] Each validator run's defects are recorded (3708's run records, or
-      a journal event when 3708 isn't done).
+- [ ] Each validator run's defects are recorded in a `validated`
+      journal event on the item, blocking and backlog apart.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
