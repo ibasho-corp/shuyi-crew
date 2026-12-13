@@ -7,7 +7,7 @@ tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["0010", "3704", "3706", "engine#3758"]
+blocked_by: ["0010", "0014", "3704", "3706", "engine#3758"]
 nick_input: none
 completed:
 ---
@@ -54,6 +54,46 @@ waves run as code and the chat sees only summaries. Hooks re-inject
 `status` after a compaction; where a harness has no hooks, the charter
 refusal (3705) does the same job.
 
+**Amended on 2026-12-13** after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08). Its findings that bear on the conductor:
+
+- A model plans around the limits it sees. A budget it can't see makes
+  it stop early with hand-off notes nobody reads, so a worker sees its
+  limits and is replaced only on a real compaction or a hard backstop,
+  and the conductor sees the usage limit that actually stops a wave.
+- A per-step ritual (a progress note after every step) costs tokens on
+  every step; a note at commits and before a compaction does the job.
+- Mandatory delegation and predefined roles cost more for no gain: the
+  `agents:` key is a reservation of slots, not an order, and the roles
+  table keeps only the sessions the conductor really starts.
+- An unattended agent needs a way to report a problem with its task or
+  its environment, so a broken credential or a false premise reaches
+  someone before the PR.
+- Retries are bounded (3732 owns the bound).
+
+A second pass the same day, against the post's harness-audit doc,
+narrowed and added:
+
+- A hook line showing budget use on every counted tool call is a
+  countdown in tool results (H3); it is dropped. The backstop is said
+  once in the brief, `status` shows it when asked, and a session it
+  ends is recorded as `capped`, not failed.
+- Effort is a per-model setting: the keep list says re-set it for the
+  target, never remove it wholesale. The validator's and retro's fixed
+  efforts stay until 0012's sweep measures them on Opus 5.5, and
+  `Effort` gains the `xhigh` level the target supports (the Opus 5.5
+  section of Anthropic's model-migration guide: all five levels are
+  supported).
+- Calls that outlast the harness's tool-call limit (`land`, `done`) and
+  a watcher that never exits need a completion path other than polling
+  (H3).
+- Start, restart and hand-off must be safe to repeat (H4): the
+  conductor writes the item's start before it launches the worker.
+- A blocking problem changes the plan, so it is a typed event with the
+  charter check (the keep list: deterministic gates), not a tag on a
+  free-text note.
+- A sub-agent in its own worktree must not be a rival run to its parent.
+
 **Either order with 3730:** if 3730 is done, the skill's journal-event
 table handles its events: an `overlap` with no `agree` pauses the later
 run, as a conflict does; an `agree` adds its `Discovered` edge; the
@@ -65,8 +105,10 @@ row "message a running session" from its hooks and each harness's push;
 if not, nothing to do (3731 adds the row).
 
 **Either order with `engine#3733`:** the conduct skill starts each
-worker with the ticket's `agents` (1 while `engine#3733` hasn't added
-that frontmatter key, or for a project without it), model and effort.
+worker with the ticket's model and effort, and with its `agents` (1
+while `engine#3733` hasn't added that frontmatter key, or for a project
+without it) as the most slots reserved for the item against the run's
+cap (`Params::cap`). It is never worded as "use N agents".
 
 ## Nick input
 
@@ -85,9 +127,92 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   conflict pauses the later run; a `blocked_on` adds a discovered edge),
   and the questions channel at the engine's fixed level (Nick: product
   classes and the floor; the agent: technical).
+- **Delegation is the worker's call.** The worker's instructions say it
+  may use up to its item's `agents` sub-agents; that delegation pays
+  off when parts need disjoint context (parallel reads, independent
+  sub-changes); and that working alone is fine. The report records how
+  many sub-agents it actually used, so 3716's and 3717's evals can say
+  whether the reservation earns its slots. Sub-agents work in the
+  worker's worktree and branch (shared reads, disjoint files). Where
+  the harness gives a sub-agent its own worktree and branch, that
+  branch is started with `shuyi-crew journal start <item> --parent
+  <branch>`, and claims and `plan` treat parent and child as one holder
+  and one run: neither's commit is refused on the other's claim.
+- **The roles table, at its first use.** This ticket is the first
+  caller of `roles::assign` (0003's `crates/shuyi-crew/src/roles.rs`),
+  and it keeps only the rows for sessions the conductor starts: the
+  worker, and the validator and retro where 3714 and 3742 start them.
+  The `Planner` row goes unless 3737's plan step is named as its user.
+  The validator keeps its fixed `High` and the retro its fixed
+  `Medium`, each with a provenance line beside it (set by 0003, not
+  measured on Opus 5.5); both are in 0012's effort sweep and are
+  re-set only on its result. The cross-family validator and the user's
+  validator-model override stay
+  (report 2925, row 39), and so does the rule that nesting depth is the
+  harness's limit (row 41). A removed row is added back only when 3716
+  or 3717 shows it helps.
+- **The `xhigh` effort.** `roles::Effort` gains `Xhigh` (`"xhigh"`)
+  between `High` and `Max`, in `parse` and in its name, so every level
+  `tickets/README.md` and the ticket lint accept parses. An effort word
+  that doesn't parse is an error naming the ticket and the allowed
+  words, never a silent default.
 - A worker report schema (`work-report/v1`): changed resources,
   acceptance results with refs, new questions, proposed items, the
-  actual footprint. At most 4,096 bytes.
+  actual footprint, the sub-agents used, and problems reported. At most
+  4,096 bytes.
+- **A problem report.** `shuyi-crew problem <item> --kind
+  env|tool|ticket|other --what <text> [--ref <ref>] [--blocking]` writes
+  a typed `problem` journal event (free text, at most 2,048 bytes;
+  longer text is refused naming the limit and its size, as 3730's
+  `note` is, never cut). It stays a typed event in either order with
+  3730: code acts on it, so it is not a tag on `post`'s free-text
+  `note`. `--blocking` changes the plan, so it takes `--ack R<n>` (3705's
+  list of state-changing calls), and only the item's own run or the
+  conductor may write it. A non-blocking problem may be a `note` once
+  3730 is done. A blocking
+  problem holds the item with plan reason `problem` (a new hold code in
+  `shuyi-crew-plan`, pure data), naming the event, and frees its slot.
+  A problem that needs Nick (the floor: accounts, credentials) is raised
+  through 3712's `ask` with class `floor`, not through a path of its
+  own. A report is information, never approval: a reported broken
+  credential is still Nick's to fix, and a `ticket` problem doesn't let
+  the worker change the ticket's Scope (a new ticket, `write-ticket`).
+  `finish` gains an optional `why`. **Either order with 3705:** if 3705
+  is done, this ticket adds to `status` the list of open problems (ref,
+  kind, blocking or not) and, in its unhashed block, the usage line of
+  the row below; if not, 3705 adds both. **Either order with 3732:** if
+  3732 is done, this ticket adds every open problem to its end report;
+  if not, 3732 does. The conduct skill and the
+  `work-ticket` skill each get one sentence: when the environment or
+  the ticket, not the code, is what's wrong, report it and carry on
+  with what doesn't depend on it.
+- **Retries are bounded** (3732's per-item bound). In the conduct
+  skill's journal-event table, a refused `done` or a failed `land` maps
+  to "retry with the recorded failure, up to the bound".
+- **The usage limit, where the harness reports it.** `harnesses.ron`
+  gets a capability row "reports usage or rate-limit state". Where a
+  harness has it, the conduct skill sizes the next wave from the
+  remaining window as well as the machine's fit. No budget question is
+  added: the runs use Nick's subscription.
+- **Long calls and the harness's tool-call limit.** `harnesses.ron`
+  gets a row "longest foreground tool call; runs a command in the
+  background and notifies on exit". Where the harness notifies on exit,
+  the conduct skill runs `land` and `done` in the background and acts
+  on the notification; where it doesn't, it runs them in the
+  foreground, streaming. The journal events 3704 and 3714 write for
+  each `land` step and `done` line carry the step's wall-clock duration.
+  A call that ends with no `finish` of its step is recorded as `capped`
+  (stopped by a time limit), not as a failed `land` or a refused `done`,
+  and doesn't count toward 3732's bound. No time value is set here:
+  the durations are measured first (3717's rows).
+- **The watcher reaches the conductor.** `shuyi-crew watch
+  --until-event` keeps passing every `--every` seconds and exits 0
+  after the first pass that writes a `conflict` or `cleared` event,
+  printing it. Where the harness notifies on a background command's
+  exit, the conduct skill runs it that way, handles the event, and
+  starts it again. Where it doesn't, the skill runs `watch --once` at
+  each conductor step it already takes, adds no polling of its own, and
+  says a conflict is seen at the next step.
 - An example Claude Code workflow script under the skill, and hooks for
   `PreCompact` (`shuyi-crew journal --handoff`) and `SessionStart` on
   compaction (`shuyi-crew journal --compacted`, then `shuyi-crew status`)
@@ -97,11 +222,30 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   against its docs on the day. These hooks only re-inject state and add
   no rule of their own: claims, the charter refusal, done and landing
   are checked by `shuyi-crew` whatever the harness (ADR-0187 §6).
-- **Fresh workers instead of long ones.** A worker writes its ticket's
-  `## Progress` (3573) after each step. A worker that reports a
-  compaction, or passes a tool-call or byte budget in `harnesses.ron`, is
-  stopped at its next step and a fresh worker continues from the progress
-  note and its branch. The user never compacts a worker.
+- **Fresh workers after a compaction.** A worker keeps its ticket's
+  `## Progress` (3573) current at its commits and before a hand-off (the
+  `PreCompact` hook's `journal --handoff`), not after every step. A
+  worker is replaced only when it reports a compaction or reaches the
+  harness's hard context limit: it stops at its next checkpoint, and a
+  fresh worker continues from the progress note and its branch. Any
+  tool-call or byte budget in `harnesses.ron` is a backstop sized well
+  above the expected need, from the harness's real context window. The
+  worker's brief states it once and says that crossing it ends the
+  session (and, if the harness compacts, that compaction is on);
+  `status` shows used and limit when asked. No hook injects a budget or
+  usage figure into a worker's tool results. A session the backstop
+  ends is recorded as `capped` (a journal `finish` outcome), not
+  failed, and its successor continues from the progress note and the
+  branch. Each such number records its provenance (the model, the
+  harness version, and the 3717 or 3768 round that set it), so a model
+  change marks it stale (3768). The user never compacts a worker.
+- **Starts are the conductor's, and safe to repeat.** Before it
+  launches a worker, the conductor writes the item's `start` (branch
+  `t<id>-<slug>`, worktree path), keyed by item: a second start for an
+  item with an open one writes nothing (0014). A replacement worker, or
+  a restarted conductor, reads the open start and launches into that
+  worktree and branch, never a new one. The old session ends without
+  removing the worktree, so the sweep never takes the run for gone.
 - The conduct skill says how a conducted run keeps "one ticket = one
   branch = one PR", in the words of the engine's `docs/decisions.md`
   rule "Rule 1 holds per worker". *(Cut on the move: the edit of the
@@ -151,7 +295,42 @@ the worker replacement into a new ticket.
       charter is read.
 - [ ] The recorded run lands at least six tickets with no renumber commit.
 - [ ] In the recorded run, a worker replaced mid-ticket finishes from its
-      progress note with no step done twice (the journal shows it).
+      progress note, and the successor redoes no work already committed
+      (the journal and the branch show it).
+- [ ] The worker's brief states its budget and what crossing it does;
+      no worker is stopped below the budget unless it reported a
+      compaction.
+- [ ] The worker's instructions never say "use N agents"; a report
+      carries the sub-agents used.
+- [ ] `shuyi-crew problem <item> --kind env --blocking` holds the item
+      with code `problem`, naming the event, and the rest of the wave
+      runs.
+- [ ] `roles` has no `Planner` row (unless 3737 uses it); the validator
+      and the retro keep their fixed efforts, each with its provenance
+      line.
+- [ ] Every effort word the ticket lint accepts, `xhigh` included,
+      parses; an unknown one is an error naming the ticket and the
+      allowed words.
+- [ ] No hook injects a budget or usage figure into a worker's tool
+      results; a session ended by the backstop is journaled `capped`.
+- [ ] `problem --blocking` without `--ack` is refused; a `problem` over
+      2,048 bytes is refused naming the limit and its size.
+- [ ] `watch --until-event`: a pass that writes an event ends the loop,
+      and a pass that writes none doesn't.
+- [ ] Killing the conductor after it launches a worker and before the
+      worker's first command, then restarting it, leaves one start, one
+      branch and one worktree for the item.
+- [ ] During a worker replacement, the journal has no release and no
+      `outcome-unknown` for the run.
+- [ ] A sub-agent branch started with `--parent` commits a resource its
+      parent holds exclusively, and is not refused.
+- [ ] Each `land` step and `done` line in the recorded run has its
+      duration in the journal, and the notes give the share of calls
+      that hit the harness's tool-call limit.
+- [ ] The per-step progress note and the budget stop are compared in
+      3717 (an arm with a note at checkpoints and a stop on compaction
+      only, against the old way), with score and cost recorded, before
+      a budget number is fixed in `harnesses.ron`.
 - [ ] The recorded run's notes give its wall-clock time and the same
       tickets' summed worker time, so the speed-up is known.
 - [ ] The user typed no `/compact` or `/clear` in the recorded run.
@@ -164,7 +343,11 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: the report schema.
+- Unit: the report schema; the `problem` hold code in the planner;
+  the roles left and their efforts; `Effort::parse` over every lint
+  word; `watch --until-event`'s loop end.
+- Integration: conductor restart before the worker's first command;
+  a `--parent` sub-agent branch's commit; `problem` over the limit.
 - Integration: the skill's example workflow script and `harnesses.ron`
   read by a test of `shuyi-crew`, in Shuyi Crew's CI (the engine's
   `cargo xtask` skill-example checks aren't Shuyi Crew's).

@@ -55,33 +55,44 @@ ticket's own flow, not a decision here.
 **In:**
 - **`shuyi work course <goal>` on a goal that names no tickets** (a
   milestone with none, or a phrase) starts a plan step in the conductor
-  instead of refusing:
-  1. **The question pass over the goal** (`engine#3735`'s order).
-     Facts are looked up; technical choices are the agent's; product
-     questions go to the user through `ask-nick`. A question only research can settle
-     goes to the plan step's own read-only sub-agents (0003's cap),
-     which write notes into the plan and change nothing else, while
-     the pass goes on with the questions that don't depend on it. No
-     item, research included, enters the course before the batch is
-     signed off.
-  2. **A search before writing anything.** For each piece, it searches
-     done and open tickets, ADRs, decisions.md and the code, and names
-     where it looked. A piece Nick has already refused (a "no" in
-     decisions.md) is dropped and cited.
-  3. **A plan** in `docs/research/` or the course's own note: the goal,
-     what was settled and by whom, the pieces, and what stays loose.
-  4. **Thin slices**, each written with `write-ticket`: each lands green
-     and can be shown alone. A wide change becomes add-new, move the
-     callers in batches, remove-old, each a ticket with `blocked_by`
-     edges. Each is typed (`research`, `feature`, `infra`, a prototype
-     as `research`), and `nick_input` says whether it needs the user.
-     An area too unclear to ticket stays in the plan as loose, and is
-     passed again when an answer lands.
-  5. **The cold read** (`engine#3735`) on every new ticket; one with
-     open product lines carries `nick_input: decision`.
-  6. **One ticket-only PR** with the batch (`write-ticket`, *A
-     ticket-only PR*), held as a `SignOff` (3732) until the user signs
-     it off. Then the course takes the new tickets.
+  instead of refusing. Its goal is a signed-off batch of tickets for the
+  goal. The step searches, asks, slices and searches again in whatever
+  order the goal needs. It is done when:
+  - (a) **the question pass over the goal** (`engine#3735`) is answered:
+    facts are looked up, technical choices are the agent's, and product
+    questions went to the user through `ask-nick`. A question only
+    research can settle goes to the plan step's own read-only
+    sub-agents (0003's cap), which write notes into the plan and change
+    nothing else, while the pass goes on with the questions that don't
+    depend on it;
+  - (b) **each piece was searched for**: done and open tickets, ADRs,
+    decisions.md and the code, with where it looked recorded. A piece
+    Nick has already refused (a "no" in decisions.md) is dropped and
+    cited. The search may come before and during the question pass, so
+    a question Nick already answered is cited, not asked;
+  - (c) **a plan** is in `docs/research/` or the course's own note: the
+    goal, what was settled and by whom, the pieces, and what stays
+    loose;
+  - (d) **thin slices** are written with `write-ticket`: each lands green
+    and can be shown alone. A wide change becomes add-new, move the
+    callers in batches, remove-old, each a ticket with `blocked_by`
+    edges. Each is typed (`research`, `feature`, `infra`, a prototype
+    as `research`), and `nick_input` says whether it needs the user.
+    An area too unclear to ticket stays in the plan as loose, and is
+    passed again when an answer lands. Every new ticket has had the
+    cold read (`engine#3735`); one with open product lines carries
+    `nick_input: decision`;
+  - (e) **one ticket-only PR** holds the batch (`write-ticket`, *A
+    ticket-only PR*), held as a `SignOff` (3732) until the user signs
+    it off. Then the course takes the new tickets.
+
+  Two orders are fixed, and only these. The plan is written from the
+  question pass's answers (questions before the plan), which is the
+  habit Nick chose on 2026-12-03. No item, research included, enters
+  the course before the batch PR is signed off and merged, which keeps
+  the user's sign-off a real gate. Fixing the rest of the order would
+  be the fixed step order "Unhobbling agent harnesses" (claude.dev
+  blog, 2026-12-08) warns about for exploratory work.
 - Hands-off: the plan step runs to the PR and holds there.
 - The `conduct` skill (Shuyi Crew's own). The engine's pack skills are
   the engine's, and this ticket changes none.
@@ -97,8 +108,8 @@ docs 300).
 
 1. `course` tells a goal with tickets from one without; the second
    starts the plan step (a journal event).
-2. The plan step's six parts in the `conduct` skill; the search's
-   record; the plan's format.
+2. The plan step's criteria (a) to (e) and its two fixed orders in the
+   `conduct` skill; the search's record; the plan's format.
 3. The batch PR held as a `SignOff`; the course takes the tickets after
    it merges.
 4. A recorded run: one goal with no tickets, through to the signed-off
@@ -114,6 +125,12 @@ docs 300).
       `blocked_by` edges between its slices, and has had the cold read.
 - [ ] The course runs none of the new tickets before the batch PR is
       signed off and merged.
+- [ ] On a fixture goal one of whose questions decisions.md already
+      answers, the step cites that decision and doesn't ask it.
+- [ ] The `conduct` skill's plan step states the goal, criteria (a) to
+      (e) and the two fixed orders, and no other order. Where 3717 (or
+      0012's candidate arm) can run it, a before/after round records
+      score and cost.
 - [ ] The recorded run is in the completion notes: questions asked of
       the user, tickets written, and the time to the signed-off batch.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

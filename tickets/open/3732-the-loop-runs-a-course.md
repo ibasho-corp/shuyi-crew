@@ -48,6 +48,25 @@ game's items read none, and 3712 sets it. Either way the floor holds:
 `shuyi work` refuses what leaves the machine without a floor answer
 (ADR-0187 §6), with no class needed.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08): verification earns its cost as one completion check,
+specific failures sent back, and bounded retries. A refused `done`
+(3714), a failed `land` (3704) and a blocking validator finding each
+lead to a retry, and nothing bounded them. An item whose failure is
+environmental (a broken command in `shuyi-crew.ron`, a flaky replay)
+would be retried for as long as the autopilot runs, burning slots, and
+never reach the user's end report. The bound stops one item from
+cycling; it doesn't stop the loop.
+A second pass the same day, against the post's harness-audit doc,
+corrected three things. The bound counted `rework` events, which
+`store.rs` defines as a redo another item caused, "not a defect of its
+own", and it counted a repeat on the same commit (a resumed `done`) as a
+new attempt, so it would hold good items early (H4). The retry worker
+couldn't see the bound it works under (H3, a cap the agent can't see).
+And the `Stop` hook continued the conductor while items were ready even
+when every slot was full, so it could only poll `status` until a worker
+finished, spending the usage window (H3, fire-then-poll).
+
 Today 85 open engine tickets need Nick (35 `decision`, 28 `setup`, 22
 `sign-off`, counted 2026-12-02 with `grep -h '^nick_input:'
 tickets/open/*.md`).
@@ -79,10 +98,18 @@ in the decision; he may rename it, which changes only the words.
   loop goes on after each wave until `plan` has nothing to run and
   nothing runs. Where the harness has one, a `Stop` hook on the
   conductor's own chat (in Shuyi Studio's mod, never a project's
-  tracked settings, ADR-0210) continues it with the next action while
-  `status` shows ready items (Claude Code `Stop`, Codex `Stop`,
-  ADR-0187 §6); a harness with none loops in its workflow script or
-  skill only.
+  tracked settings, ADR-0210) continues it with the next action only
+  when `plan` admits an item into a free slot now, or the journal has an
+  event the conduct skill's table acts on that the conductor hasn't
+  handled (a conflict, a problem, an answer, a `landed`) (Claude Code
+  `Stop`, Codex `Stop`, ADR-0187 §6). Otherwise it lets the turn end:
+  ready items held by a full cap are not a reason to continue. It never
+  continues a turn the user stopped (`stop_hook_active`). The conductor
+  is resumed by the harness's own worker-completion notification where
+  3708's `harnesses.ron` says it has one; where it has none, the loop
+  lives in the workflow script, and no text promises a notification. A
+  harness with no `Stop` hook loops in its workflow script or skill
+  only.
 - **Items that need a human:** in `shuyi-crew-plan`, an `Item` gains
   `human: Option<Human>` (`Decision`, `Setup`, `SignOff`), read from an
   engine ticket's `nick_input` through the items command the engine's
@@ -127,8 +154,25 @@ in the decision; he may rename it, which changes only the words.
   never asks less than the level says, and an `engineer` level is asked
   every edge the planner adds or doubts. The engine keeps its fixed
   profile.
+- **A per-item retry bound:** two fix attempts by default, set in
+  `shuyi-crew.ron`. The attempts are counted from the journal: an
+  attempt is the item's refused `done`, failed `land` or blocking
+  validator finding, and at most one counts per distinct `head` (the
+  events carry it), so a repeat on the same commit is not a new
+  attempt. A `capped` call (3708), a held push (3704) and a
+  `land-queued` (3704) are not attempts. `rework` events are never
+  counted: the end report shows them beside the count. Past the
+  bound, `plan` holds the item with a new typed code `failed` (in
+  `shuyi-crew-plan`, pure data), naming the last failing event's ref.
+  The rest of the graph keeps running. The end report lists `failed`
+  items beside the ones held for the user, with what each blocks, and
+  lists every open `problem` report (3708), not only those on failed
+  items (**either order with 3708:** if 3708 is done, this ticket adds
+  the list; if not, 3708 does). The retry briefs of 3714 and 3704 carry
+  the failing run, and say once: "attempt n of N; past N the item is
+  held with this failure and the rest of the course goes on".
 - **A design page in Shuyi Crew's `docs/`** recording `human`, the
-  codes `human`, `hands-off` and `parked`, the course as an input of
+  codes `human`, `hands-off`, `parked` and `failed`, the course as an input of
   `plan`, and hands-off beside the levels, and how they depart from
   engine ADR-0187 §2 and §5. No engine ADR is edited.
 - The `conduct` skill (Shuyi Crew's own): setting a course, the modes,
@@ -188,10 +232,26 @@ into a new ticket.
       `human`, and the next wave runs the other ready items.
 - [ ] Hands-off: no question is asked; every `human` item is held with
       code `hands-off`; the end report lists them with what each frees.
-- [ ] The conductor's chat doesn't end its turn while `plan` has items
-      to run (the stop hook's test, fed its input JSON).
+- [ ] The conductor's chat doesn't end its turn while `plan` admits an
+      item into a free slot or an unhandled event waits (the stop hook's
+      test, fed its input JSON).
+- [ ] With the cap full and two items ready, the stop hook lets the
+      turn end; when a slot frees, the next `plan` starts an item; with
+      `stop_hook_active` set, it never continues.
+- [ ] On a fixture journal, two `rework` events and one refused `done`
+      count as one attempt, and two refused `done`s at one head count as
+      one.
+- [ ] A retry brief says which attempt it is, of how many, and what
+      happens past the bound.
+- [ ] An item that fails three times with the default bound is held
+      with code `failed`, naming its last failing event; the other
+      ready items still run, and the end report lists it with what it
+      blocks.
 - [ ] The recorded run's notes give the items landed, the questions
       asked, the conflicts and the wall-clock time.
+- [ ] The retry bound's default is validated by a before/after round
+      of 3717 (or 0012's candidate arm) where one can run, with score
+      and cost recorded; the completion notes say whether one ran.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -201,7 +261,9 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: `plan` with a course, `--fill`, `human` holds in both modes; the
+- Unit: `plan` with a course, `--fill`, `human` holds in both modes;
+  the retry count from a fixture journal (`rework` not counted, one
+  attempt per head) and the `failed` hold; the
   course's closure over `blocked_by` with a cycle refused.
 - Integration: the stop hook; `course` and `mode` in a temporary
   repository of tickets.

@@ -52,6 +52,15 @@ agent habits the studio's loop takes*). He also said self-checks on
 every ticket waste tokens, so this ticket samples runs and uses idle
 slots, and never adds work to every ticket.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08): rules written for an earlier model's mistakes
+over-constrain a newer one, and Claude Code cut most of its system
+prompt with no loss. A retro that can only add lines ratchets the
+prompts up. The retro already asks "what instruction made no
+difference", so that answer now has a path: a ticket that removes or
+shortens the line. And a repeated mistake becomes prose only when no
+check can express it, as rule 14 and the habit above already say.
+
 ## Nick input
 
 None. He picks which proposed tickets get written, as in every retro.
@@ -72,9 +81,20 @@ None. He picks which proposed tickets get written, as in every retro.
   (as the `retro` skill does), or an explicit "nothing this time".
 - **A mistake seen twice.** When a sampled retro finds a correction that
   an earlier retro, `decisions.md` or a memory note already holds, it
-  proposes the strongest guard that fits: a check, a lint, a test, or a
-  line in `AGENTS.md` or a skill. A correction held in one harness's
-  memory is proposed for the shared files.
+  proposes the strongest guard that fits: a check, a lint, a test or a
+  type. A line in `AGENTS.md` or a skill is proposed only for a
+  judgement call that none of those can express, and the line says when
+  it applies and why (rule 14: a sentence is not a guard). A correction
+  held in one harness's memory is proposed for the shared files.
+- **An instruction that made no difference.** When two sampled retros
+  flag the same instruction (a line of a skill, `AGENTS.md`,
+  `tickets/TEMPLATE.md` or the conduct brief) as making no difference,
+  the retro proposes a ticket that removes or shortens it. Where an eval
+  arm can compare score and cost before and after (3717, or 0012's
+  candidate arm), the proposed ticket names that round. The
+  repository's rules that are boundaries or Nick's decisions (`AGENTS.md`
+  rules 1 to 9 and the rules from Shuyi Engine) are never proposed for
+  removal; their wording may be. Nick still picks what is filed.
 - **Idle-slot items**, at most one per idle window, only where off-course
   work is allowed: no course is set, or the course runs with `--fill`
   (3732), and a slot is free with nothing ready:
@@ -93,8 +113,10 @@ None. He picks which proposed tickets get written, as in every retro.
   the recorded run shows. If not, nothing to do (the engine reads the
   variable when `engine#3738` lands).
 - **Each habit names its measure** (3716, 3717): the run records count
-  the retro items, the tickets they proposed and the ones picked, so a
-  later eval can say whether the sampling earns its cost.
+  the retro items, the tickets they proposed and the ones picked, and
+  the total size in bytes of the prompt and skills the workers read, so
+  a later eval can say whether the sampling earns its cost and whether
+  the prompts grow.
 - The `conduct` skill (Shuyi Crew's own), with the retro item's brief.
   The engine's `retro` skill is the engine's, and this ticket doesn't
   change it.
@@ -127,7 +149,13 @@ docs 200).
 - [ ] No retro or sweep item is queued while any item is ready.
 - [ ] A retro item ends in proposed tickets or "nothing this time", and
       files none on its own.
-- [ ] A planted correction seen twice yields a proposed check.
+- [ ] A planted correction seen twice yields a proposed check, not a
+      prose line, when a check can express it.
+- [ ] A planted instruction flagged "made no difference" by two
+      sampled retros yields a proposed removal ticket that names a
+      before/after round (score and cost); an `AGENTS.md` boundary rule
+      flagged the same way yields none.
+- [ ] The run records carry the size of the prompt and skills read.
 - [ ] A deeper property run that finds a planted failure files a bug
       ticket naming the shrunk case.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

@@ -54,6 +54,21 @@ core's determinism makes the fixes mechanical when the only conflict is
 a pinned value. Golden replays are the semantic-conflict check: two items
 that pass alone but move a replay together have interacted.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08), against its harness-audit doc. An engine lock is
+held through CI and review, which can take hours, and a `land` that
+blocks on it runs inside an agent's tool call far past any harness's
+tool-call limit: the harness kills the call, the agent runs it again,
+and that is a poll loop (H3, fire-then-poll). A refused game push in a
+hands-off or overnight run (3732, 3751) asks for an approval nobody
+can give until morning, and nothing said that it isn't a failure (H3).
+And nothing said what a second `land <item>` does after a lander
+crashed mid-way, which a restarted conductor (3708) or a retry (3732)
+would run: it would wait on its own lock or redo a renumber or a push
+(H4, a start that isn't safe to repeat). So `land` returns at once
+when the lock is held, a held push says what happens next, and a
+landing is keyed by item and resumes.
+
 **Either order with 3752:** if 3752 is done, `land` writes its
 `landed { item, pr, commit, title }` event when it merges, and no event
 of its own for the same fact; if not, nothing to do (3752 adds that
@@ -94,6 +109,27 @@ None.
   answer recorded in the journal; a push that fails leaves local `main`
   as it is, and the queue goes on from it. A step that fails (a moved
   replay, say) fails the item with the step's output.
+- **`land` never blocks on the lock.** When another item holds it,
+  `land <item>` returns at once with an exit code distinct from a
+  failure, writes `land-queued { item, behind, pr }`, and prints the
+  holder, its PR and what frees it: the holder's `landed` event, which
+  reaches the queued run through 3752's addressing and wake. Where 3752
+  lists the run as `unreachable`, the message says to run `land` again
+  after that PR merges and that `status` shows it, and promises no
+  notification. The held-lock message names no way to take the lock
+  except the stale-lock rule below. A `land-queued` is not a failed
+  `land`, and 3732's retry bound doesn't count it.
+- **A landing is keyed by item and resumes.** A lock held for the same
+  item is the run's own, and `land <item>` resumes it. Steps already
+  journaled as done for the branch's current head are skipped, and the
+  landing goes on from the last step event, so a re-run after a crash
+  makes no second renumber commit and no second push.
+- **A held push says what happens next.** A game's push with no floor
+  answer returns at once with: it leaves the machine, so it needs the
+  user's floor answer Q<n> (posted, listed by `status`); the item is on
+  local `main`; carry on with the next item; the push runs when Q<n>
+  is answered. A held push is neither a failed `land` nor counted
+  toward 3732's bound.
 - `land: (renumber, regenerate, bless, checks)` in `shuyi-crew.ron`'s
   schema and its docs page, each optional: a project that names none
   rebases, runs `commands.checks` and lands.
@@ -139,13 +175,19 @@ None.
       committed with a journal event.
 - [ ] A moved golden replay fails the landing with the replay diff
       (the fixture's `bless` command's output).
-- [ ] Two landers at once, in one clone or in two: the second waits for
-      the lock, and starts only after the first item is on `main`.
+- [ ] Two landers at once, in one clone or in two: the second returns
+      within a second with `land-queued`, naming the holder's PR, and
+      lands only after the first item is on `main`, woken by the
+      holder's `landed`.
+- [ ] A lander killed after `renumber`, and again after its push, then
+      run again: no second renumber commit, no second push, and one
+      `landed` event.
 - [ ] A landing that fails (a moved replay) releases the lock, and the
       next item lands.
-- [ ] A game lands on local `main`, remote or not; its push waits for a
-      floor answer, and a failed push doesn't stop the next landing,
-      which rebases on local `main`.
+- [ ] A game lands on local `main`, remote or not; its push is held
+      until a floor answer, returning at once with the held-push
+      message, and neither a held nor a failed push stops the next
+      landing, which rebases on local `main`.
 - [ ] An engine landing that fails or is stopped after its push keeps
       the lock until its PR merges or closes.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

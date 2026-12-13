@@ -1,0 +1,199 @@
+---
+id: "0011"
+title: "A ticket's steps are the writer's suggested plan, not a contract: the work-ticket and write-ticket skills and the template say so, the per-ticket Split lines give way to one rule with its reason, and the stale selection clause says when it holds"
+type: infra
+milestone: First release
+model: sonnet-5 / gpt-6.1-terra
+effort: low
+status: todo
+blocked_by: []
+nick_input: none
+completed:
+---
+
+# 0011 — A ticket's steps are a plan, not a contract
+
+## Context
+
+"Unhobbling agent harnesses" (claude.dev blog, 2026-12-08) finds that
+structure written for an earlier model over-constrains a newer one.
+One of its patterns is fixed process guidance: a fixed step order, a
+sprint-like split, or a rule with no reason, where a goal, its reason
+and completion criteria would do. Its advice is to prescribe order only
+where order truly matters, and to have every kept rule say when it
+applies and why.
+
+This repository's ticket process has three such places:
+
+- **The steps as a contract.** The `work-ticket` skill's step 3 says
+  "Implement the steps in order. A step that turns out wrong: deviate
+  minimally and say so in the completion notes." The template asks for
+  "deviations" in the completion notes. So every done ticket has a
+  `Deviations:` block, even with nothing to say (0008 and 0009 write
+  "No deviation from the steps."). The real ones (0001's git trees API,
+  0010's wrapped conflicts answer and `PlanV1`) were good choices made
+  against steps written before the code existed. Scope In/Out and the
+  acceptance criteria already define done; the steps are the writer's
+  guess at an order.
+- **The Split lines.** Fourteen open tickets carry "**Split:** past
+  1,000 lines, split off X into a new ticket" (3704, 3705, 3706, 3708,
+  3709, 3710, 3712, 3714, 3719, 3730, 3732, 3736, 3751, 3768). Nothing
+  says why the rule exists. Every done ticket that went past the line
+  (3701, 3703, 0010) declined to split and spent a paragraph on why:
+  the named part had its own criteria in the ticket, or the count was
+  test and doc lines that don't make review harder.
+- **A stale scope.** `work-ticket` step 1 ends "This selection holds
+  until 0001 and the planner exist." Both are done (0001, 3701, and
+  0010's `shuyi-crew plan`), yet this repository has no
+  `shuyi-crew.ron`, so the hand selection is still the one that works
+  here. Read literally, the rule has expired.
+
+The ticket lint (`xtask/src/ticket_lint.rs`) checks the completion
+notes only for `Follow-ups:`, so none of this touches a gate. (`AGENTS.md`
+rule 14 says the lint asks for a bug's `Guard:` too; it doesn't yet,
+and 0023 adds that check.)
+
+Amended on 2026-12-13, a second pass against the post's prompt-audit
+and harness-audit docs, which found four more places in the same files:
+
+- **Two sessions take the same ticket.** Step 1 picks the lowest ready
+  id, and `status: in-progress` lives only on an unpushed local branch,
+  while several worktrees of this clone are live at once. Two sessions
+  told "do the next ticket" pick the same one, and nothing either can
+  see marks it taken until a PR opens (prompt-audit, coordination gap).
+- **The start step isn't safe to repeat** (harness-audit, H4). Step 2's
+  `git switch main` fails in a worktree while `main` is checked out in
+  another, and `git switch -c` fails on a resumed session or 3708's
+  replacement worker, whose prompt starts with `/work-ticket NNNN`.
+- **Three gate lists that disagree** (prompt-audit, duplication). The
+  template's last criterion leaves out `cargo xtask ticket-lint`, which
+  `AGENTS.md` rule 9 and `work-ticket` step 4 require, and most open
+  tickets still list `cargo test --workspace` from before 0009's switch
+  to nextest. A worker ticking its ticket's own list can skip a gate.
+  The list belongs in one place: rule 9.
+- **The template's default model** (prompt-audit, a per-model value).
+  `model: sonnet-5 / gpt-6.1-terra` is the seed commit's placeholder,
+  and 3708 starts each worker with its ticket's model. The target for
+  workers is Opus 5.5, which the Opus 5.5 section of Anthropic's
+  model-migration guide names the default for most work, agentic coding
+  included, with a default effort of `medium`. The pairs follow Shuyi
+  Engine's convention, so the whole pair changes. This ticket's own
+  `sonnet-5` at `low` effort stays: it is a chosen pair for a prose
+  change.
+
+## Nick input
+
+None.
+
+## Scope
+
+**In:**
+- **`work-ticket` step 3**, reworded: meet every acceptance criterion
+  within Scope. The steps are the writer's suggested plan; follow
+  their order where the ticket says order matters, and otherwise choose
+  your own path. In the completion notes, name only the choices a
+  reader would not expect (an interface or a format that differs from
+  what Scope names). Anything else worth doing still becomes a ticket,
+  and the `AGENTS.md` rules it lists stay.
+- **`tickets/TEMPLATE.md`**: the heading `## Implementation steps`
+  stays (the open tickets keep their shape), with one line under it:
+  "A suggested plan; say where order matters and why." The completion
+  notes' note drops "deviations" and asks for the unexpected choices
+  instead. `Follow-ups:`, `Guard:` and the unticked-criterion form stay.
+- **`write-ticket` step 3**: the steps are a suggestion, and a step
+  whose order is a real constraint says why (as 3719's step 6 and
+  3710's step 4 do: the engine request is filed only after the format
+  is settled).
+- **The Split lines.** The fourteen `**Split:**` lines are removed from
+  the open tickets; `**Estimated size:**` stays as information. One rule
+  with its reason goes in `tickets/README.md`, and `write-ticket` points
+  at it: split when a part can land green and be useful on its own, and
+  keeping it would make the PR hard to review or hold back work others
+  wait on; leave unsplit a part whose acceptance criteria are in this
+  ticket. The implementer chooses the cut, and a split is a new ticket
+  with `blocked_by` (one ticket = one branch = one PR).
+- **`work-ticket` step 1's last sentence**, reworded: use this
+  selection until this repository has a `shuyi-crew.ron` that
+  `shuyi-crew plan` can read (0022); then take the wave `plan` prints. The
+  blocker check, "unable to check an `engine#` id: don't start it", and
+  never starting a `Parked:` ticket stay as they are.
+- **`work-ticket` step 1, a taken ticket.** A ticket with a branch
+  `origin/t<NNNN>-*` or an open PR titled `[NNNN]` is taken: skip it
+  and take the next ready one. Say why: other sessions of this clone
+  and other clones work tickets at once, and the pushed branch is what
+  they can see. This holds until 0022's `shuyi-crew.ron` lets `plan`
+  choose.
+- **`work-ticket` step 2 becomes "Start or resume".** If a branch
+  `t<NNNN>-*` exists locally or on origin, or a PR for the ticket is
+  open, continue on it and leave its status as it is. Otherwise
+  `git fetch origin main`, then `git switch -c t<NNNN>-<slug>
+  origin/main` (which works in a worktree while `main` is checked out
+  elsewhere), set `status: in-progress`, commit, and push the branch
+  right away, so step 1 of another session sees it taken.
+- **One gate list.** `tickets/TEMPLATE.md`'s last criterion becomes
+  "- [ ] The checks in `AGENTS.md` rule 9 pass." `work-ticket` step 4
+  gains one clause: the gates are rule 9's, whatever an older ticket's
+  last criterion lists.
+- **The default model pair.** `tickets/TEMPLATE.md` and the example in
+  `tickets/README.md` read `model: opus-5.5 / gpt-6.1-sol` and
+  `effort: medium`. `write-ticket` step 3 says a cheaper pair or a
+  higher effort is set per ticket, with its reason in Context. No
+  existing ticket's model or effort changes (0012's sweep measures
+  effort first).
+- While editing these files, any line that gives a rule with no reason
+  or scope gets its reason, and none gains an emphasis word. No rule is
+  removed: the repository's rules in `AGENTS.md` are boundaries.
+
+**Out (do not do):**
+- Rewriting the Implementation steps or the completion notes of other
+  tickets, open or done: they read as suggested plans from now on.
+- A `shuyi-crew.ron` for this repository: 0022.
+- The ticket lint's `Guard:` check: 0023.
+- The last criterion of other open tickets: they keep their old gate
+  lists, and step 4's clause says rule 9 wins.
+- `AGENTS.md`'s rules themselves, the CI gates and the ticket lint's
+  checks.
+
+## Implementation steps
+
+A suggested plan; the order doesn't matter.
+
+1. The two skills and the template.
+2. `tickets/README.md`'s split rule, and the fourteen `Split:` lines.
+3. `work-ticket` steps 1 and 2.
+
+## Acceptance criteria
+
+- [ ] `work-ticket` no longer says "in order" or "deviate minimally";
+      it says the steps are a suggested plan, when order binds, and
+      what the completion notes name.
+- [ ] `tickets/TEMPLATE.md` keeps `## Implementation steps` with its
+      one line, and its completion-notes note no longer asks for
+      deviations.
+- [ ] `grep -l '^\*\*Split:\*\*' tickets/open/*.md` finds nothing, and
+      `tickets/README.md` has the split rule with its reason.
+- [ ] `work-ticket` step 1 says the hand selection holds until this
+      repository has a `shuyi-crew.ron`, and keeps the blocker and
+      Parked rules.
+- [ ] `work-ticket` step 1 skips a ticket with an `origin/t<NNNN>-*`
+      branch or an open `[NNNN]` PR, and says why.
+- [ ] Running `work-ticket`'s start twice on one ticket, in a worktree
+      while `main` is checked out elsewhere, leaves one branch and one
+      status commit, pushed.
+- [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
+      rule 9, and `work-ticket` step 4 says rule 9's gates win.
+- [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read
+      `opus-5.5 / gpt-6.1-sol` at `medium`, and `write-ticket` says when
+      and why a ticket sets another pair or effort.
+- [ ] Validated by a before/after eval where one exists: if 0012's
+      candidate arm runs, a round compares this commit with `main`
+      (score and cost) and the PR records it; if not, the completion
+      notes say so, and 0012's first round includes this change.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- None new: the change is to prose. `cargo xtask ticket-lint` runs over
+  the edited tickets.
+
+## Completion notes

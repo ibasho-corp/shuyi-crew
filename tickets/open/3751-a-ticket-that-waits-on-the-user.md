@@ -96,6 +96,13 @@ skill, which stays the protocol without Shuyi Crew). This ticket hands
 a human item's preparation to its worker, who follows its project's
 step; it edits no engine skill, and adds nothing to the engine's MCP.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08), against its harness-audit doc: an answer can come
+from several surfaces, and a resumed conductor may run `answer` again,
+so two `answered` events for one item, perhaps with different answers,
+would leave the worker not knowing which to follow (H4, a step that
+isn't safe to repeat). A second `answer` now writes nothing.
+
 ## Nick input
 
 None. Nick set the behaviour on 2026-12-03; how it is built is
@@ -189,7 +196,11 @@ technical.
   given anywhere (the mod's inbox, the waiting session, the conductor's
   chat, `shuyi work answer`) is one `answered { item, revision, answer:
   ref }` event; the conductor's next step reads it and plans what it
-  frees.
+  frees. `answer` on an item that already has an `answered` event for
+  that revision writes nothing: with the same answer it prints the
+  existing event and exits 0; with a different one it is refused,
+  naming the existing event and the way to change it (a new revision of
+  the question).
 - **The waiting session is idle, not gone.** Where the harness keeps a
   session open between turns (Claude Code's local sessions), it stays
   open and idle, holding no slot of `cap` or `sessions` (3733); where
@@ -272,6 +283,9 @@ ticket.
       cap of 3; after 2 posts and 1 and 3 land, it runs 4, then 7,
       then 8, and holds 5 and 6 with `waits for the user` until 2's
       `answered` event.
+- [ ] A second `answer` on an answered item writes no event: the same
+      answer prints the existing event, and a different one is refused,
+      naming it and the way to revise the question.
 - [ ] A `decision` item ready to prepare runs before a non-human item
       of the same rank.
 - [ ] With a cap of 1 and a ready item of a lower rank number, a ready

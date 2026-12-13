@@ -65,6 +65,34 @@ in a step opening "If Shuyi Crew is installed," (ADR-0210): that is
 filed as a request in the engine (its `AGENTS.md`, *Sibling
 repositories*) when this ticket needs it.
 
+**Amended on 2026-12-13** after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08). The article found that a narrow messaging tool set a
+ceiling, while a shared store plus git let agents build the notes and
+hand-offs they needed, faster and on fewer tokens. So
+the typed kinds below stay only where code acts on them (the commit
+guard, the planner's edge, `choice` routing, conflict evidence, and the
+engine's message shapes), and beside them sit a free-form `note`, a
+filtered read of the journal, and size limits sized to a real
+explanation. A run's first `claim` event is its start signal, so no
+second event records the same fact. And the skill asks a session to read
+its inbox when there is mail, not at every step: the piggyback, 3731's
+hooks and the commit guard already say when there is.
+A second pass the same day, against the post's harness-audit and
+prompt-audit docs, narrowed this. The user doubts that a model finds
+implicit cross-dependencies unaided, and these messages are how runs
+find them, so no further coordination cut is made here (or in 3731 or
+3752) until that doubt is answered: a note never assigns work (Nick's
+decision of 2026-12-02 makes peer messages advice, never instructions;
+work is assigned only by `plan` and the conductor), and an overlap is
+answered before the next commit again, as Nick's "tell me early what
+you decide" asks. The coordination facts code acts on are computed,
+not left to an agent's choice of kind: a claim that crosses into
+another run's resource outside a predicted footprint is an `overlap`
+whether or not anyone replies, and a watcher `conflict` reaches both
+runs. A cut `inbox` no longer marks unread what it never printed (H4,
+truncation that drops data). And this ticket's wording on intents now
+matches 3731's `say --auto`.
+
 **Either order with 3705:** if 3705 is done, `status` gains the
 reader's unread count and its open threads, each a ref; if not, nothing
 to do (3705 shows them).
@@ -113,16 +141,33 @@ None.
   - `choice { run, resources, what, thread: E<n> }`: a run's decision on
     a resource, sent to those who asked `tell_me`;
   - `agree { thread: E<n>, owner: run, shape }`: who builds the shared
-    piece, and its shape (a signature, a file, a name).
+    piece, and its shape (a signature, a file, a name);
+  - `note { run, resources, re: E<n>?, tags, text }`: anything else a
+    run wants others to read (progress, a hand-off, a non-blocking
+    problem), free text, with tags in the run's own words. No code acts
+    on a note's tags: a blocking problem is 3708's typed `problem`
+    event, never a note. A note never assigns work: work is assigned
+    only by `plan` and the conductor, and 3731's advice-only framing
+    covers notes as it covers every peer message.
   A run is a live claim (3703's: for an engine ticket, the engine's
   claim of `engine#3572` where an engine command reads it, as 3703 says;
   `claims.ron` for a game's item): its item id and branch. `why`,
-  `what` and `shape` are at most 280 bytes each.
+  `what`, `shape` and `text` are at most 2,048 bytes each: a sanity
+  limit sized to a real explanation, not a budget to squeeze into.
 - **Addressing is computed, never chosen.** An event reaches every other
   live run whose claims, predicted footprint (3567's for a ticket, read
   through the footprint command `shuyi-crew.ron` names; `engine#3711`'s
   for a game's item, as 3703 maps paths) or open intents share one of
-  its resources; `--to <run>` adds one by hand. The answer names each
+  its resources; `--to <run>` adds one by hand. A run's first `claim`
+  event on a resource (3703's, written by `claim --staged`) counts as
+  its start on that resource for addressing, with the item's id and
+  title as its why. A `note` with no resources reaches only its `--to`
+  runs and the conductor (`main`); every note stays readable to any run
+  through `journal`. A watcher's `conflict` and `cleared` events (3703)
+  name branches, not resources, so they are addressed to the live runs
+  of their branch `a` and branch `b` (a base pair reaches its one run),
+  with the paths and the other run's item. A synthesized `overlap`
+  (below) is addressed to both runs of its pair. The answer names each
   addressee and why (`shares registry:contract-version`).
   **Either order with `engine#3711`:** if `engine#3711` is done, a
   game's run is addressed by its item's footprint too; if not, a game's
@@ -134,13 +179,21 @@ None.
     --why <text>`;
   - `choice <resources> --what <text> [--thread E<n>]`;
   - `agree E<n> --owner <run> --shape <text>`;
+  - `post [--on <paths|resources>] [--re E<n>] [--tag <word>]... [--to
+    <run>] <text>`: writes a `note`;
+  - `journal [--for <run>] [--since E<n>] [--on <resource>] [--kind <k>]
+    [--tag <word>] [--json]`: 3703's `journal` read gains filters, so a
+    run can query the shared journal for what it needs. `journal.jsonl`
+    stays plain JSONL, readable with `jq` or `grep` too;
   - `inbox [--as <run>] [--since E<n>] [--budget BYTES] [--peek]
-    [--json]`: the unread events addressed to the run, by thread,
-    oldest first, deterministic, 2,048 bytes by default, each line a
-    ref; reading marks them read for that run, and `--peek` reads
-    without marking.
+    [--json]`: the `journal` read filtered to the unread events
+    addressed to the run, by thread, oldest first, deterministic, 8,192
+    bytes by default, each line a ref. Reading marks read only the lines
+    it printed; lines cut for the budget stay unread, and the closing
+    line gives their count and the oldest one's ref ("12 more unread
+    from E512: shuyi work inbox"). `--peek` reads without marking.
   None leaves the machine: they write the clone's journal only. Each
-  takes `--as <run>`; `say` and `reply` take no `--ack` (they change no
+  takes `--as <run>`; `say`, `reply` and `post` take no `--ack` (they change no
   item, as `claim --staged` takes none, ADR-0187 §4); `agree` changes
   the plan, so it takes `--ack R<n>` (3705).
 - **A run speaks only for itself.** `--as` defaults to the run whose
@@ -150,15 +203,18 @@ None.
   ADR-0187 §4) may read a worker's inbox for it, with `--peek`. As with
   the charter's read ids, this guards against mistakes, not against a
   session of the same user set on doing harm.
-- **The automatic intent.** 3703's `claim --staged`, run by a project's
-  own pre-commit hook where it calls it (the engine's tracked hooks
-  never do, ADR-0210, so there 3731's harness hooks say it), writes an
-  `intent` whenever the run first claims a resource, whether or not
-  another run names it yet, so a later run on that resource finds it
-  and both are addressed. Its `why` is the item's id and title (a
-  pre-commit hook runs before git has the message), or the step of its
-  `## Progress` note (3573) when it has one. It reaches only the runs
-  addressing finds, and none when there are none. A run that never
+- **The first claim is the start signal.** 3703's `claim --staged`, run
+  by a project's own pre-commit hook where it calls it (the engine's
+  tracked hooks never do, ADR-0210, so there 3731's harness hooks say
+  it), already writes a `claim { resources }` event when the run first
+  claims a resource. Addressing reads that event as the run's start on
+  the resource, whether or not another run names it yet, so a later run
+  on that resource finds it and both are addressed. Its why is the
+  item's id and title (a pre-commit hook runs before git has the
+  message), or the step of its `## Progress` note (3573) when it has
+  one. `claim --staged` writes no separate `intent` for it; an `intent`
+  comes from an explicit `say`, or from 3731's `say --auto` at a run's
+  first edit of a resource where the mod's hooks run. A run that never
   calls `say` is still heard, at its first commit.
 - **The piggyback.** Every `shuyi work` answer carries `inbox: { unread:
   <n>, oldest: E<n> }` for the run named by `--as` or the branch, so a
@@ -191,6 +247,14 @@ None.
   holds the next commit, not the one already admitted.
 - **The learning:** an `overlap` between two runs the planner let run
   together is a journal fact the conflict weights read as a missed pair.
+  It is computed, not only replied: when a live run's claim takes a
+  resource another live run holds, and that resource is outside at
+  least one of the two runs' predicted footprints, addressing writes a
+  synthesized `overlap` for the pair and resource, once. A shared
+  resource both footprints named is one the planner allowed on purpose,
+  and is not a missed pair. The conductor pauses on a synthesized
+  overlap as on a typed one; a typed `reply` stays for `tell_me`,
+  `concern` and `ack`.
   Those weights are the engine's (`cargo xtask conflict-report`'s
   learner, `engine#3599` and `engine#3941`, and its weekly job), so this
   ticket only puts the evidence where the engine can read it: since the
@@ -208,9 +272,12 @@ None.
   commit refusal), and how they extend engine ADR-0187 §1 and §6. No
   engine ADR is edited.
 - A skill Shuyi Crew ships (in its own `.claude/skills/`) gains the
-  session's part: say at the start, read the inbox at each step, answer
-  an overlap or a concern before the next commit, record each `agree`
-  in the PR body's `Coordinated:` line. The engine's pack skills
+  session's part: say at the start; read your inbox when a `shuyi work`
+  answer or a hook shows unread mail; answer an overlap or a concern
+  before your next commit (the commit guard refuses a commit that
+  leaves a concern unanswered), and a tell-me while the work is still
+  open; post a note when others would want to know; record each `agree` in the PR
+  body's `Coordinated:` line. The engine's pack skills
   (`shuyi-worktrees`) and its `work-ticket` skill are the engine's, and
   this ticket changes neither.
 - **Either order with 3739:** if 3739 is done, write the ownership
@@ -242,15 +309,15 @@ into a new ticket.
 
 ## Implementation steps
 
-1. The four events in the journal schema; their version bump.
+1. The five events in the journal schema; their version bump.
 2. Addressing over claims, footprints and intents, pure, in a module
    of `crates/shuyi-crew` that does no I/O, with unit tests; the order is by resource id
    then run, never by a map's iteration.
-3. `say`, `reply`, `choice`, `agree` and `inbox`; the read marks per run
-   under `<git common dir>/shuyi-crew/`.
+3. `say`, `reply`, `choice`, `agree`, `post`, `journal`'s filters and
+   `inbox`; the read marks per run under `<git common dir>/shuyi-crew/`.
 4. The piggyback field on every `shuyi work` answer.
-5. `claim --staged`'s automatic intent and concern refusal, for a
-   project's own pre-commit hook to call.
+5. Addressing from `claim --staged`'s `claim` event, and its concern
+   refusal, for a project's own pre-commit hook to call.
 6. `agree`'s `Discovered` edge into `shuyi_crew_plan::plan`'s inputs.
 7. The design page, the skill parts, the docs (the engine's
    `sync-agent-skills.ps1 -Check` is the engine's: Shuyi Crew has no
@@ -263,11 +330,17 @@ into a new ticket.
       shared resource; a third run with no shared resource gets nothing.
 - [ ] A commit in A to that file, with B's `concern` unanswered, is
       refused, naming B and the thread; after A's `ack` it succeeds.
-- [ ] A run that never called `say` sends an intent at its first commit
-      on a resource another run names.
+- [ ] A run that never called `say` is heard at its first commit on a
+      resource another run names: that run's `inbox` shows the `claim`
+      with the item's id and title, and `claim --staged` writes no
+      `intent` event (runs without the mod's hooks).
 - [ ] Two runs whose footprints both miss a file: the first to commit
-      it records an intent addressed to no one, and the second's first
-      commit of it addresses the first.
+      it records only its `claim`, and the second's first commit of it
+      addresses the first.
+- [ ] `post --on <file> --tag progress <text>` reaches the runs sharing
+      the file; `journal --tag progress --for <run>` lists it; a
+      `note` of 2,048 bytes is kept whole, and a longer one is refused
+      naming the limit.
 - [ ] `agree` with B as the owner makes `plan` hold A's landing after B
       with code `discovered`.
 - [ ] Every `shuyi work` answer carries the `inbox` field.
@@ -280,8 +353,21 @@ into a new ticket.
 - [ ] `inbox --pr-lines` prints one `Overlap:` line per overlap thread
       of the run, naming the other item and the resources.
 - [ ] `inbox --peek` is byte-identical for one journal read twice, and
-      fits its budget, saying what it cut; a plain `inbox` then answers
-      the same, and the next one answers nothing new.
+      fits its budget, naming what it cut and the ref to the rest; a
+      plain `inbox` then answers the same, the next one answers the
+      lines that were cut, and the one after that nothing new.
+- [ ] Two worktrees whose commits conflict: after `watch --once`, each
+      run's `inbox` shows the conflict naming the other's item and the
+      paths; a third run gets nothing.
+- [ ] Two runs claim a `path:` resource that one run's footprint
+      missed, with no reply sent: `inbox --pr-lines` prints the
+      `Overlap:` line for both; a resource both footprints named gives
+      none.
+- [ ] A `note` carries no assignment: the skill's text and the design
+      page say work is assigned only by `plan` and the conductor.
+- [ ] The skill's session part says to read the inbox when there is
+      unread mail, not at each step. Where 3717 (or 0012's candidate
+      arm) can run it, a before/after round records score and cost.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -292,7 +378,7 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 ## Tests required
 
 - Unit: addressing (claims, footprints, intents, `--to`), its order,
-  the 280-byte limits.
+  the 2,048-byte limits, `journal`'s filters.
 - Integration: two worktrees of a temporary repository whose
   pre-commit hook calls `claim --staged`; each case above; two writers saying at once (two threads).
 

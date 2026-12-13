@@ -1,0 +1,86 @@
+---
+id: "0019"
+title: "The watcher compares against the base `land` uses, fetched when asked, and marks a conflict in an append-only or regenerated resource as mechanical, so the conductor pauses only on real ones"
+type: feature
+milestone: First release
+model: opus-5.5 / gpt-6.1-sol
+effort: medium
+status: todo
+blocked_by: []
+nick_input: none
+completed:
+---
+
+# 0019 — The watcher's base and mechanical conflicts
+
+## Context
+
+Found by the coordination lens of the second unhobbling pass
+(2026-12-13), after "Unhobbling agent harnesses" (claude.dev blog,
+2026-12-08). Both gaps hide or drown the implicit concurrency the
+watcher exists to show.
+
+- **A stale or wrong base.** `watch`'s base defaults to `origin/main`
+  (`live.rs`), and nothing in `src` fetches it except `refs.rs`'s
+  claim-ref fetch. `pass()` merges against whatever was last fetched,
+  so a landing made from another clone or on GitHub doesn't show up as
+  a conflict for in-flight runs. A game lands on local `main` (3704), so
+  for it the default base is the wrong ref, and the base comparison
+  drops out with only a note.
+- **Mechanical conflicts look like real ones.** The watcher journals
+  every path `git merge-tree --name-only` reports. Lockfiles conflict
+  whenever two items add dependencies, and generated files conflict
+  though 3704's `regenerate` rewrites them at land. 3708's conductor
+  pauses the later run on each, which costs slots and wall-clock time
+  and teaches agents to ignore conflict events.
+
+## Nick input
+
+None.
+
+## Scope
+
+**In:**
+- `watch` takes its base from the same setting `land` uses (local
+  `main` for a project without a remote; 3704's, or `origin/main` until
+  3704 is done). With `--fetch` it updates `origin`'s `main` before each
+  pass (`git fetch --no-write-fetch-head origin main`). Nothing else is
+  fetched, and nothing is pushed.
+- `watch` maps each conflicting path through the project's `resources`
+  command, and marks paths of an `Append` resource, or of a resource
+  with a new optional `regenerated: true` flag in the resources answer,
+  as mechanical in the `conflict` event (journal schema minor version;
+  `resources` answer minor version, additive).
+- **Either order with 3708:** if 3708 is done, its journal-event table
+  pauses a run only on a conflict with a non-mechanical path; if not,
+  3708 does.
+- `docs/live-state.md` says how stale the base may be with and without
+  `--fetch`.
+
+**Out (do not do):**
+- Watching other clones' branches: 0020.
+
+## Implementation steps
+
+A suggested plan.
+
+1. The base setting and `--fetch`.
+2. The resources mapping and the `mechanical` field.
+
+## Acceptance criteria
+
+- [ ] A bare remote advanced by another clone: `watch --once --fetch`
+      reports the new base conflict, and without `--fetch` the docs'
+      staleness note holds.
+- [ ] A project without a remote is watched against local `main`.
+- [ ] Two branches that both change a lockfile-like fixture resource
+      marked `regenerated` give a `conflict` with that path marked
+      mechanical; a conductor fixture doesn't pause on it.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- Unit: the mechanical marking from a fixture resources answer.
+- Integration: a bare remote and two clones for `--fetch`.
+
+## Completion notes

@@ -58,6 +58,32 @@ core of this ticket is a **gap ledger**: one entry per Crew part, saying
 the harness gap it fills and what a harness would have to ship to close
 it. A model reads each new release entry against the whole ledger.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08): structure that helped an earlier model over-constrains
+a newer one. Some Crew parts patch model behaviour, not a harness gap:
+3705's read ids expire after 25 state-changing calls on reports of
+forgetting that its own Context calls "user reports, not measurements",
+and 3708's numbers in `harnesses.ron` bound a worker whatever model it
+runs. A ledger that lists only harness gaps can never tie a model
+release to such a part, and a part with no off-switch is never ablated.
+So each entry also names the model behaviour it compensates for, and
+those parts get an off-switch and a place in the monthly round.
+A second pass the same day, against the post's harness-audit doc and
+its keep list, bounded this. The 25-call expiry fills a harness gap
+(a client with no compaction hook, 3705's Context), not a model
+weakness, so a model release note must not retire it. An off-switch on
+a gate (the charter refusal is one) must not become a project setting
+that turns the gate off outside an eval. The coordination parts (claims
+and the watcher, `plan`, `land` and `landed`) handle information
+outside any one session's context: a stronger model in one worktree
+still can't read another worktree's uncommitted edits or a merge made
+from another chat, so no pass may ablate them as model scaffolding. The
+byte caps the agent-facing tickets fix (3731, 3730, 3708, 3705) had no
+measurement and no provenance, and join the list of numbers a model
+change marks stale. And the triage agent, with no shell and no write
+tool, had no way to say a source or the ledger is broken, so a broken
+feed read as the model failing.
+
 Feeds checked on 2026-12-11 (`gh api repos/<r>/releases`, `curl`):
 
 | Source | What it gives |
@@ -90,7 +116,10 @@ does no I/O):
   part (`part`, the tickets it is, `gap`: the harness gap it fills,
   `closed_if`: what a harness would have to ship to close it, and
   `measures`: the 3716/3717 scores or `docs/ROADMAP.md` targets that
-  show it helping), and a `not_parts` list: studio tickets that build no
+  show it helping, `model_assumption`: the model behaviour the part
+  compensates for, or `none`, and `off_switch`: the eval-arm setting
+  that disables or relaxes the part, required only when
+  `model_assumption` is not `none`), and a `not_parts` list: studio tickets that build no
   part (the evals 3716 and 3717, the research 3766 and 3721, the parked
   research of the tier-3 app 3718, this ticket), each with why. The mod's
   entry names the build tickets 3721's report files; until they exist it
@@ -120,7 +149,9 @@ does no I/O):
   `additionalProperties: false` throughout. A verdict is one of:
   - `opens`: Crew could use it (a new hook, event, tool or API);
   - `overlaps`: the harness now does part of the part's job;
-  - `closes`: the harness may now do the part's job without it;
+  - `closes`: the harness may now do the part's job without it, or,
+    from a model release note, the model no longer shows the behaviour
+    a part's `model_assumption` names;
   - each with the sentence of the entry it rests on, quoted, and a line
     saying why. Parts it doesn't touch are left out.
 - **The actions,** taken by `shuyi-crew watch act`, never by the model:
@@ -145,7 +176,33 @@ does no I/O):
   takes every open `awaits-eval` issue's version as its own.
 - **A full round regardless**, once a month, on whatever versions are
   current, so a change no release note mentions is still measured (a
-  model update, a silent prompt change).
+  model update, a silent prompt change). It ablates each part whose
+  `model_assumption` is not `none`: one more arm with its `off_switch`
+  set, reported with score and cost beside the full conductor.
+- **An off-switch is an eval-arm setting only.** It is read from 3717's
+  arm config, never from a project's `shuyi-crew.ron`. A gate's switch
+  (the charter refusal's read-id expiry, a staleness check) may relax
+  its number inside an arm but never remove the check outside one.
+- **Coordination parts are never ablated.** The claims and live state,
+  planner and landing entries, and `landed` within the messages entry,
+  carry `model_assumption: none` with the reason "information outside
+  any one session's context". The CI check below refuses an
+  `off_switch` on them. 3730's message wording may still be ablated;
+  its addressing and its commit guard may not.
+- **Fixed numbers carry their provenance.** A number that encodes a
+  model assumption (3708's budgets in `harnesses.ron`, 3705's 25) names
+  the model, the harness version and the round that set it, or says no
+  round has. A model or harness change the watch sees marks such a
+  number stale in the weekly digest, so the next round tests it. The
+  same list holds the byte caps on what an agent writes or is shown:
+  3731's hook cap (1,024 bytes), 3730's `why` and `text` (2,048) and
+  `inbox` default (8,192), 3708's work report (4,096) and `problem`
+  (2,048), and 3705's `status` default (6,144). None is changed here,
+  and each gets its provenance line beside it in its ticket's docs (who
+  set it, and that no round measured it). 3717's rows record how often
+  each cuts or refuses, whether the agent then reads the ref to the
+  rest, and score and cost per completed task; a value changes only on
+  a round's result.
 - **Where it runs:** one scheduled Claude Code cloud task (a routine) on
   Shuyi Crew's repository, daily, on Nick's subscription (the decision
   of 2026-11-28: no token budget). It runs `watch fetch`, triages the
@@ -157,14 +214,20 @@ does no I/O):
   and no write tool, and `watch act` acts only on answers that pass the
   schema, with a quote found in the entry (whitespace runs counted as
   one space, nothing else forgiven). An answer that
-  fails is logged as `rejected` and acts on nothing.
+  fails is logged as `rejected` and acts on nothing. The schema has one
+  optional field, `problem: { kind: source | ledger | other, what }`,
+  through which the triage agent says an entry is unreadable, a source
+  is broken or the ledger is wrong; `watch act` logs it to the digest
+  with a fixed acknowledgement and acts on nothing else.
 - **The ledger stays whole:** a check in Shuyi Crew's CI fails when a
   ticket of Crew's `tickets/open/` or `tickets/done/` that builds a part
   (its front matter's `milestone` is `"Engine: studio"`, which the
   moved tickets keep, or the milestone Crew's `tickets/README.md` names
   for its parts by then) is in neither an entry's tickets nor
   `not_parts`, naming the ticket. A new part can't be added without saying what gap
-  it fills.
+  it fills. The same check fails on an entry whose `model_assumption`
+  is not `none` and that has no `off_switch`, and on an `off_switch` on
+  a coordination part.
 
 **Out (do not do):**
 - Retiring or thinning a part on a verdict alone: only on a round's
@@ -193,6 +256,14 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
 2. Write `watch/ledger.ron`, starting from this table (checked against
    each ticket's file in Crew's repository on the day: tickets may have
    changed):
+
+   Each entry's `model_assumption` is filled on the day from its
+   tickets. The conductor part (the worker budget: a long session
+   degrades) carries one. The status-and-charter part's 25-call expiry
+   records its gap as "the harness has no compaction hook", with
+   `closed_if` "every supported harness has one", and its
+   `model_assumption` is `none` (or at most "a compaction summary keeps
+   a stale read id").
 
    | Part | Tickets | Gap it fills | Closed if a harness ships |
    | ---- | ------- | ------------ | ------------------------- |
@@ -228,6 +299,22 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
 - [ ] `watch/ledger.ron` has an entry for every part in the table, and
       Crew's CI fails on a studio ticket in no entry (shown by a test
       on a fixture repository).
+- [ ] Crew's CI fails on a ledger entry with a `model_assumption` and
+      no `off_switch` (shown by a test on a fixture ledger).
+- [ ] A fixture harness release note that adds a compaction hook gets
+      `overlaps` or `closes` on the status-and-charter part; a model
+      release note alone doesn't close it.
+- [ ] Crew's CI fails on a fixture ledger that gives an `off_switch` to
+      the claims, planner, landing or `landed` part, and a
+      `shuyi-crew.ron` that sets an off-switch is refused.
+- [ ] An answer with a `problem` field is logged to the digest and acts
+      on nothing else; an answer with any other extra field is still
+      rejected.
+- [ ] Each byte cap in the list above has its provenance line, and
+      3717's rows carry how often each cut or refused.
+- [ ] The monthly round's arms include one per part with a
+      `model_assumption`, with that part off, and the round records
+      score and cost for each.
 - [ ] `watch fetch` run twice on the same fixture feeds writes each
       entry once.
 - [ ] A fixture entry worded like Nick's example ("sessions can now
@@ -248,8 +335,9 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
 
 - Unit: each source kind's parser on a saved fixture; the cursor
   (a second run writes nothing; a changed page writes one entry); the
-  schema and quote check (an extra field, a missing quote, a quote not
-  in the entry all rejected); the action table (each verdict to its
+  schema and quote check (an extra field other than `problem`, a missing
+  quote, a quote not in the entry all rejected; `problem` accepted and
+  only logged); the action table (each verdict to its
   label, the `awaits-eval` branch when 3717 isn't done).
 - Integration: the ledger check on a fixture repository with a studio
   ticket missing from the ledger.

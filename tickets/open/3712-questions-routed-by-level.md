@@ -60,6 +60,24 @@ if not, nothing to do (3732 reads them).
 answer` to a game's question files; if not, nothing to do (3751 adds
 `answer --item` for a waiting item, and this ticket extends it).
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08), against its harness-audit doc. The floor (money,
+accounts, publishing, anything that leaves the machine) is Nick's at
+every level, and 3704's and 3719's push guards check for a floor answer
+in the journal. But `answer` is a CLI command any agent session can run
+with a read id it got for itself (3705), and nothing marks an answer as
+the user's, so the only thing stopping an agent from answering the
+floor question that unlocks its own push is the model choosing not to:
+a guard that rests on model behaviour (H3). A floor answer now records
+the surface it came from, and only a surface the agent doesn't drive
+counts. The user's own prompt stays a surface (3751 lists the
+conductor's chat), captured by a hook rather than retyped by the agent.
+
+**Either order with 3704 and 3719:** whichever of them lands after this
+ticket makes its push guard accept only a floor answer whose `via` is a
+user surface; if this ticket lands after them, it adds that check to
+their guards.
+
 ## Nick input
 
 None. Nick chose the four levels and the floor on 2026-11-28
@@ -90,6 +108,14 @@ None. Nick chose the four levels and the floor on 2026-11-28
   rework items for exactly those, and the planner schedules them.
 - `answer` and `level` change state, so each takes `--ack R<n>`, a
   fresh charter read (3705, ADR-0187 §4).
+- **A floor answer comes from the user.** The `answered` event records
+  `via`. A `floor`-class answer is accepted only from a surface the
+  agent doesn't drive: Shuyi Studio's inbox button, an interactive TTY
+  prompt (refused on a non-interactive stdin), or a `UserPromptSubmit`
+  hook that records the user's own prompt (so an answer typed in the
+  conductor's chat counts). `answer` on a floor question from any
+  other surface is refused, naming the surfaces that count. Other
+  classes keep every surface 3751 lists.
 - An open `AskBlocking` question holds the items it names: the planner
   gets them as `Params::open_blocking` (3701, ADR-0187 §2).
 - An answer that differs writes a `rework` journal event for each item
@@ -136,6 +162,9 @@ ticket.
 - [ ] At designer, an internal-technical question is never asked.
 - [ ] A differing answer files rework for the two items that assumed it
       and none other.
+- [ ] `answer` on a floor question with piped stdin is refused, naming
+      the surfaces; the same answer through the `UserPromptSubmit` hook
+      is recorded with a user `via`, and a push guard accepts only that.
 - [ ] Switching from designer to engineer re-routes a queued
       internal-technical question to `AskBatched`; switching back drops
       it to `DecideSilently` and logs the decision.

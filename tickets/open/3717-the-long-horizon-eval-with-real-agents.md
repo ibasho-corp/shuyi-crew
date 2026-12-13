@@ -87,6 +87,21 @@ as 3768 defines it; its result goes on each issue, which closes with
 *keep*, *thin* or *retire* as 3768 says; if not, nothing to do (3768
 starts later rounds itself from its issues).
 
+**Cost beside score, amended 2026-12-13** after "Unhobbling agent
+harnesses" (claude.dev blog, 2026-12-08): every cut to a prompt or a
+part is validated by comparing score and cost before and after. A
+results page that reports only scores can't show a cut that saves a
+third of the tokens at the same score, or one that saves tokens and
+loses points. "No token budget questions" settles who pays, not whether
+cost is measured. So each row carries its cost, and k and the spread
+are fixed. Running a round per Crew commit (a candidate arm against
+`main`) is 0012's. A second pass the same day, against the post's
+harness-audit doc ("record capped runs as capped"): the cuts these
+rounds validate (3708's backstop, 3732's retry bound, 3719's spend cap)
+are caps themselves, and 0012's brief must fit one CI job, so a run
+stopped by a limit has to be told apart from one that failed, or a cut
+that saves tokens by capping more runs reads as a gain.
+
 The arms run on Nick's subscription, not on `engine#2525`'s API key and
 its budget (ADR-0187 §7). `engine#2525` stays a blocker for its adapter
 and grader code. Where the runs execute is this ticket's to settle
@@ -110,7 +125,15 @@ settles the spend. How often a round runs is a technical choice.
   grader of `engine#3716`; the engine's CI never runs it.
 - Its rows on a results page in Shuyi Crew's `docs/`, in 3432's
   columns, with `engine#3433`'s `follow_ups` and `minutes_to_design`,
-  plus `engine#3716`'s scores.
+  plus `engine#3716`'s scores. Each row also carries, where 3432's
+  columns don't already: input, output and cache tokens, wall-clock
+  time, tool calls and turns, per arm. Each arm runs k >= 3 times, and
+  the page shows the median and the range.
+- **An outcome per row:** `finished`, `failed` or `capped`, and a capped
+  row names the cap that stopped it: 3708's backstop, 3732's retry
+  bound, a spend cap, or the CI job's time limit. A CI-job timeout
+  marks the run `capped`, never `failed`. The page shows each arm's
+  capped share beside its score and its cost per completed task.
 - The setup step timed from a clean runner to the first playable build.
 
 **Out (do not do):**
@@ -140,6 +163,12 @@ settles the spend. How often a round runs is a technical choice.
 
 - [ ] One round of all three arms completes and is on the page, the
       packs-off arm in a column of its own beside the conductor's.
+- [ ] Each arm's rows carry tokens (input, output, cache), wall-clock
+      time, tool calls and turns, over k >= 3 runs with the median and
+      range shown.
+- [ ] Each row has an outcome, a capped row names its cap, and each arm
+      shows its capped share; a fixture run killed by the job's time
+      limit is `capped`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -150,6 +179,7 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 ## Tests required
 
 - Unit: the arm config, the packs-off arm's included (its workers get
-  the reading list, not a pack); the page rows from a fixed results file.
+  the reading list, not a pack); the page rows from a fixed results file,
+  the cost columns, the spread and the outcome column included.
 
 ## Completion notes

@@ -52,6 +52,20 @@ spent 34% of its work on fixes, found that way. Shuyi can do it
 reproducibly: a playtest band over fixed seeds gives the same answer
 every time, and a failure is a replay id and a tick, not a screenshot.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08): one completion check of the final result earns its
+cost, and a model reviewer after every step costs much more for no gain.
+The validator is that one completion check of an item, not a reviewer
+per step, so it still runs on each item before it lands (the keep list
+of the harness-audit doc, item 5: a completion check against written
+criteria). On an engine item it is the only check that ties each box to
+evidence. What the first pass added and this keeps: each run's defects
+are recorded, so 3717 can say what the check earns. Running it on a
+sample of items instead is a separate change, made only when a 3717
+round shows no defect escapes at the sampled rate. (Nick's call of 2026-12-03
+that 3742 cites is about retros; this ticket kept the per-item run
+after it, so it is not cited here as covering the validator.)
+
 ## Nick input
 
 None.
@@ -85,6 +99,12 @@ None.
   no evidence becomes one PR comment naming it; a defect found becomes a
   fix ticket in the PR's own repository (its `write-ticket`). A person
   runs it on any PR; a conductor runs it on an item before landing it.
+- **Each validator run is recorded** in the run records (3708) with the
+  defects it found, blocking and backlog, so 3717 can say what the
+  per-item check earns.
+- **Either order with 3708:** if 3708 is done, the runs are recorded in
+  its run records; if not, each run's defects are a journal event on the
+  item, and 3708 moves them into its run records.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, rows 51 and 53–56;
   `docs/decisions.md`, 2026-12-03), the validator's habits:
   - a defect counts only when the validator ran something that
@@ -142,6 +162,9 @@ ticket.
 - [ ] A validator report on a fixture PR with a planted defect puts
       it under blocking with the run that shows it, and a
       tautological test under backlog.
+- [ ] A conducted item gets a validator run before it lands.
+- [ ] Each validator run's defects are recorded (3708's run records, or
+      a journal event when 3708 isn't done).
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

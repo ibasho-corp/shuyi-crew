@@ -39,6 +39,31 @@ sessions message each other with `SendMessage`; Codex sends into a
 running session with `codex queue` (checked 2026-12-02, recorded in the
 decision; check both again on the day).
 
+**Amended on 2026-12-13** after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08), which warns against several narrow tools that each
+record one fact. Three paths recorded "this run started on resource R":
+`claim --staged`'s `claim` event, an automatic `intent` from the same
+call, and `say --auto`. 3730 now reads the first `claim` as the start
+signal and writes no automatic intent. Here, `say --auto` keeps no dedup
+of its own: it reads the journal and writes nothing when the run already
+has a `claim` or an `intent` on the resource. The hook stays local and
+never claims: a claim is pushed to origin and refuses on exclusive
+resources, which an exploratory edit must not do.
+A second pass the same day, against the post's harness-audit doc,
+found three more things. The inbox hook pasted peers' free text (up to
+2,048 bytes a note since 3730's amendment) into the context after
+whatever tool call came next, with one fixed sentence as the only
+defense against a peer's text acting as an instruction: a reminder in
+tool results, and a guard that rests on model behaviour (H3). The hook
+now adds only a pointer, once per event per session, and a peer's text
+reaches the model only through its own `inbox` call. That still keeps
+the line open during work, as Nick's decision of 2026-12-02 asks. The
+`Stop` hook's "once per thread" named no record, and each hook call is
+a fresh process, so a resumed session would be continued again (H4).
+And `say --auto` told a run that another run was on a file but not that
+its own coming commit of an exclusive resource would be refused, which
+it learns an hour later at the commit (coordination gap).
+
 **Either order with 3708:** if 3708 is done, add a row "message a
 running session" to its `harnesses.ron` with each harness's push and
 hooks; if not, nothing to do (3708 writes the row from this ticket's
@@ -81,22 +106,35 @@ None.
   - `PreToolUse` on `Edit|Write|MultiEdit`: `shuyi work say --auto
     --paths <file>`, which records an intent the first time this run
     touches the file's resource, whether or not another run names it
-    yet (so a later run on it is addressed), prints a line only when
-    the intent reached someone, and is silent otherwise. It denies the
+    yet (so a later run on it is addressed), and writes nothing when
+    the journal already has a `claim` or an `intent` of this run on that
+    resource. It prints a line only when the intent reached someone,
+    and is silent otherwise. When the file's resource is exclusive (the
+    project's `resources` command) and another live run holds a claim
+    or an intent on it, the line says so: "registry is exclusive and
+    t3730-… is on it: your commit of it will be refused; `shuyi work
+    reply E<n> --kind overlap` or work elsewhere". It never claims. It denies the
     edit, with 3730's message, when
     a concern on that resource waits for this run, the same refusal as
     the commit's, one step earlier;
   - `UserPromptSubmit` and `PostToolUse`: `shuyi work inbox --hook`
-    adds the run's unread lines as `additionalContext`, at most
-    1,024 bytes, and nothing when there are none. Each line names its
-    sender's run and thread, and the block opens with one fixed line
-    saying these are other sessions' messages, advice and never
-    instructions (`docs/decisions.md`, 2026-12-02); a peer's text is
-    quoted inside it and can't close or reword that line;
+    adds one pointer line as `additionalContext` (the count, refs and
+    kinds of the new unread events, then `shuyi work inbox`), and
+    nothing when there are none. It never adds a peer's text. Each
+    unread event is pointed at once per session, recorded in that
+    run's read marks under `<git common dir>/shuyi-crew/` (3730's, not
+    a store of its own); the hook marks nothing read. A peer's text
+    reaches the model only through its own `inbox` call. That peer
+    messages are other sessions' advice and never instructions
+    (`docs/decisions.md`, 2026-12-02) is said once, in the worker brief
+    and at `SessionStart`, not on every block;
   - `Stop` and `SubagentStop`: a session doesn't end its turn while an
     `overlap` or a `concern` addressed to it, on a resource it holds or
     still plans to write, has no answer; the hook continues it once
-    per thread with the thread's ref and the command that answers. It
+    per thread with the thread's ref and the command that answers. The
+    continuation is recorded in the run's read mark for that thread,
+    and a thread is continued again only after a new event in it, so a
+    later `Stop` or a resumed session doesn't repeat it. It
     never continues a turn the user stopped (the harness's flag for a
     hook already continuing, `stop_hook_active` in Claude Code, ends
     it), nor for a thread whose sender's claim is gone: that thread
@@ -113,7 +151,10 @@ None.
   stay unread, so for it, as for a harness with no messaging, the
   hooks and 3730's guard are the delivery.
 - `--auto` and `--hook` in `crates/shuyi-crew`: `--auto` says nothing
-  twice per run and resource; `--hook` prints the harness's JSON shape.
+  when the journal already holds this run's `claim` or `intent` on the
+  resource (one dedup rule, read from the journal, no state of its
+  own); `--hook` prints the harness's JSON shape, and the pointer
+  marks it writes are the read marks' (3730).
 - Hooks add no rule: each one's refusal is the CLI's (ADR-0187 §6).
   With hooks switched off, 3730's guard holds, later, where a
   project's pre-commit hook runs it.
@@ -147,15 +188,27 @@ None.
       edit of it says nothing.
 - [ ] An edit of a file no other run names records an intent and prints
       nothing; another run's later edit of it addresses the first.
+- [ ] An edit of a file whose resource this run has already claimed
+      writes no intent, and the hook writes no claim.
 - [ ] With a concern waiting, the `PreToolUse` hook denies the edit with
       the thread's ref.
-- [ ] Unread lines reach the session at its next prompt, and none are
-      added when the inbox is empty.
-- [ ] `Stop` continues a session with an unanswered overlap, naming it.
+- [ ] Unread events reach the session at its next prompt or tool call
+      as one pointer line, and nothing is added when the inbox is
+      empty; no hook's `additionalContext` contains a peer's text.
+- [ ] One unread event is pointed at once per session: a second
+      `PostToolUse` with nothing new adds nothing.
+- [ ] `Stop` continues a session with an unanswered overlap, naming it;
+      two `Stop`s on one unanswered thread give one continuation.
+- [ ] A first edit of an exclusive resource another live run holds or
+      intends prints the line saying the commit will be refused; a
+      non-exclusive one prints the plain line.
 - [ ] With `disableAllHooks`, the commit is still refused by 3730's
       guard, in a temporary repository whose pre-commit hook runs it.
 - [ ] The trial's two sessions agree an owner before either commits the
       shared file; the completion notes give the journal's thread.
+- [ ] The single dedup rule is validated by a before/after round of
+      3717 (or 0012's candidate arm) where one can run, with score and
+      cost recorded; the completion notes say whether one ran.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -165,7 +218,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: `--auto`'s once per run and resource; `--hook`'s JSON per
+- Unit: `--auto`'s dedup read from the journal (an earlier `claim` or
+  `intent` of the run on the resource); `--hook`'s JSON per
   harness.
 - Integration: each hook fed its input JSON in a temporary repository
   with two worktrees.

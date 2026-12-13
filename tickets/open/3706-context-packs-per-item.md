@@ -1,6 +1,6 @@
 ---
 id: "3706"
-title: "shuyi-crew context builds a budgeted pack for one item, and an item whose pack can't fit must be split"
+title: "shuyi-crew context builds a budgeted pack for one item, says what it cut, and warns when the item's fixed part is over budget"
 type: feature
 milestone: First release
 tier: 2
@@ -49,8 +49,26 @@ text below says otherwise they win:
 An engine ticket starts with about 50k tokens of reading
 (`engine#3513`). A worker given a pack instead gets what its item needs
 and the decisions that bind it (Cognition's point: sub-agents need the
-decisions, not only the task). If the pack can't fit its budget, the item is too big; that
-rule is what keeps a worker from ever needing compaction.
+decisions, not only the task).
+
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08). A pack doesn't bound a session's context: the worker
+still reads files and runs builds, and their output dwarfs the pack. A
+fixed refusal that forces a split makes items smaller than the work
+needs, on a number nobody has measured. So an over-budget fixed part is
+a warning, and the pack tells the worker what it cut and to read
+further as it needs.
+A second pass the same day, against the post's prompt-audit and
+harness-audit docs, corrected three things. The prompt-audit keep list
+allows one end-of-prompt recap of key constraints (only scattered
+duplication is cruft), so the closing block that restates the goal,
+the acceptance and the standing rules stays, and removing it is a 3717
+arm, changed only on its result. Showing the worker "N of B bytes"
+reads as a context budget it should respect, when B bounds only the
+generator (H3, a budget shown to the agent), so the byte count goes to
+the conductor and the evals instead. And no current 3717 arm measures
+over-budget items: its third arm compares packs with the full reading
+list. A refusal therefore needs an arm of its own.
 
 ## Nick input
 
@@ -64,8 +82,12 @@ None.
   and its acceptance; standing rules (3705's charter); the decisions
   governing its paths; the footprint's files as outlines (items and line
   ranges); docs hits at the pinned revision; the last journal events on
-  its resources; a closing block restating the goal, the acceptance and
-  the standing rules. Each section has a digest and a ref to its whole.
+  its resources; a closing block restating the goal, the acceptance
+  and the standing rules once, with the charter read id and "cut:
+  <sections, with refs>; read further as you need". Each section has a
+  digest and a ref to its whole. The pack's byte count against its
+  budget goes in `--json` and on stderr, for the conductor, 3717 and
+  3742's prompt-size measure, never in the pack the worker reads.
   A section of the project's own comes from a command its
   `shuyi-crew.ron` names, its output taken as given, never from parsing
   the project's files (`AGENTS.md`, rule 4): for the engine, `shuyi
@@ -76,14 +98,21 @@ None.
 - The engine's half: the commands it lacks for those sections are asked
   of the engine as a request (Shuyi Engine's `AGENTS.md`, *Sibling repositories*) when
   this ticket needs them.
-- Over budget: an error naming each section's size and "split the item".
+- Over budget: the cut order drops the outlines, docs and journal
+  sections first. A fixed part (the item, its acceptance and the
+  standing rules) that is still over is a warning naming each section's
+  size, and the pack is still printed. No current 3717 arm measures
+  over-budget items (its third arm compares packs with the full reading
+  list), so a refusal ("split the item") needs a new arm, split against
+  unsplit over-budget items, in a ticket of its own, and is built only
+  on its result.
 - The pack prints the standing rules verbatim, so it issues the worker's
   charter read id (`--as <worker>`, 3705, ADR-0187 §4) in its closing
-  block. A `--since` pack that leaves the rules out issues no id.
+  block. The rules always print, whatever is cut. A `--since` pack that leaves the rules out issues no id.
 - *(Cut on the move: the change to the engine's `work-ticket` skill, §0
   and §1. A worker Shuyi Crew starts gets the pack in place of the
-  reading list (3708); `engine#3513`'s budget caps the pack's fixed
-  part.)*
+  reading list (3708); `engine#3513`'s budget is the target the
+  over-budget warning reports against, not a cap.)*
 
 **Out (do not do):**
 - Running workers: 3708.
@@ -105,8 +134,15 @@ list footprint paths only.
 - [ ] A pack for an open engine ticket, through the engine's profile,
       fits 24,576 bytes and holds its standing rules and governing
       decisions.
-- [ ] A pack whose fixed sections exceed the budget fails, naming each
-      section's size.
+- [ ] A pack whose fixed sections exceed the budget prints, exits 0, and
+      warns naming each section's size.
+- [ ] A pack that cut sections names each one with its ref in the
+      closing block; the pack's byte count against the budget is in
+      `--json` and on stderr, and not in the pack's text.
+- [ ] The closing block restates the goal, the acceptance and the
+      standing rules once. Removing it is an arm of 3717 (score and
+      cost), changed only on that round's result; the completion notes
+      say whether one ran.
 - [ ] `--since` returns only changed sections, and issues no read id
       when it leaves the standing rules out.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
@@ -118,7 +154,9 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: the cut order; the over-budget error; `--since`.
+- Unit: the cut order; the over-budget warning; the closing block's
+  restatement and cut list; the byte count only in `--json`;
+  `--since`.
 - Snapshot: a pack for a fixed item.
 
 ## Completion notes
