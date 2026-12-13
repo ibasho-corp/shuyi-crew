@@ -6,10 +6,10 @@ milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["3703", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 3704 — The local merge queue
@@ -130,25 +130,25 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a repository whose `shuyi-crew.ron` names a `renumber` that
+- [x] In a repository whose `shuyi-crew.ron` names a `renumber` that
       bumps a version file of its own, two items that each bump it,
       landed one after the other, get `main`'s version plus one and
       plus two, and its `checks` pass after each.
-- [ ] An item that doesn't bump it lands with the version unchanged.
-- [ ] A golden that conflicts is re-blessed by the `bless` command and
+- [x] An item that doesn't bump it lands with the version unchanged.
+- [x] A golden that conflicts is re-blessed by the `bless` command and
       committed with a journal event.
-- [ ] A moved golden replay fails the landing with the replay diff
+- [x] A moved golden replay fails the landing with the replay diff
       (the fixture's `bless` command's output).
-- [ ] Two landers at once, in one clone or in two: the second waits for
+- [x] Two landers at once, in one clone or in two: the second waits for
       the lock, and starts only after the first item is on `main`.
-- [ ] A landing that fails (a moved replay) releases the lock, and the
+- [x] A landing that fails (a moved replay) releases the lock, and the
       next item lands.
-- [ ] A game lands on local `main`, remote or not; its push waits for a
+- [x] A game lands on local `main`, remote or not; its push waits for a
       floor answer, and a failed push doesn't stop the next landing,
       which rebases on local `main`.
-- [ ] An engine landing that fails or is stopped after its push keeps
+- [x] An engine landing that fails or is stopped after its push keeps
       the lock until its PR merges or closes.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -163,3 +163,73 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   each acceptance case.
 
 ## Completion notes
+
+`shuyi-crew land <item>` lands one item at a time. The planner's
+`land_steps(item, main, &land)` (`shuyi-crew-plan`, pure) lists the
+steps: take the land lock; rebase on `origin/main`, fetched (a project
+landing by pull request), or on the local `main` (a game, remote or
+not); the project's `land.renumber`, `land.regenerate`, `land.bless`,
+each when named, what each rewrites committed on the branch; then
+`land.checks`, or each of `commands.checks`; then the push for the pull
+request, the lock kept, or a fast-forward of the local `main` and the
+lock let go of. `releases_on_failure` says a failure or a stop lets go
+at once before the push and never after it, and `verdict` is the
+stale-lock rule, both unit-tested case by case. The program
+(`crates/shuyi-crew/src/land.rs`) runs each step, reads each command's
+exit code, keeps its output in `<git common dir>/shuyi-crew/land/<item>/`
+and repeats its last 40 lines in a failure, puts the branch back where
+it was on a failure, and journals every step (`land-lock`, `land-step`).
+The lock is `refs/shuyi-crew/land` on `origin`, taken by
+compare-and-swap with 3703's ref helper, for a pull request, and
+`land.lock` in the store, locked by the system, for a local `main`.
+`docs/land.md` is the page; `docs/shuyi-crew-ron.md` has the `land`
+schema; the engine's profile lands `to: PullRequest`.
+
+The stale-lock rule (`docs/land.md`): `land.lock` is let go of by the
+system when its lander's process ends. The ref, pushed, is freed by any
+lander once its pull request merged (`origin`'s `main` has the pushed
+commit, or its tree since the rebase's base) or closed (the branch gone
+from `origin`); only its own item on its own branch takes it over before
+that. The ref, taken before its push, is freed by a lander on its
+holder's machine once the holder's process (its id and start time) is
+gone; across machines, by hand with `land --break`, which refuses a
+pushed lock.
+
+Deviations, each minimal:
+
+- `land` has three fields the ticket's `(renumber, regenerate, bless,
+  checks)` doesn't name: `to` (`LocalMain` or `PullRequest`) and `main`,
+  since the program must know which lock and which `main` without
+  knowing the project, and `mechanical`, which says which of a rebase's
+  conflicted paths the steps write again. Without it a conflicting
+  golden can't be told from a conflicting source file without parsing
+  the project's files (rule 4); with it, such a conflict is taken from
+  `main` and re-blessed (criterion 3). The commands get `{item}`,
+  `{onto}`, `{fork}`, `{before}` and `{jobs}`, which a renumber needs to
+  tell whether the item took a number and which one `main` is at.
+- "A floor answer recorded in the journal" had nothing to record it:
+  `shuyi-crew floor push-main <yes|no>` writes a `floor` event, and
+  `shuyi-crew push-main` pushes once per `yes`, journaling a
+  `push-main` event either way.
+- A stop is Ctrl-C, caught with the `ctrlc` crate (MIT OR Apache-2.0):
+  the step's command ends, and the landing lets go as a failure does.
+- Not split, though past 1,000 lines (about 3,200 with the tests and
+  docs; the estimate was 1,400): renumbering is one command in the
+  step list, about 40 lines, so splitting it off would not have brought
+  the rest under. The size is the lock, the rebase with its conflicts,
+  the push and the integration fixture.
+- `land` writes no `finish` event: the worker's `journal finish` stays
+  the worker's, and 3752 adds `landed`.
+- The integration fixture's steps are this test binary itself
+  (`--ignored --exact fixture_<step>`), so it runs on every platform
+  without a shell script.
+
+3739 and 3752 aren't done: nothing to do for either (3739 writes the
+lock's model; 3752 adds `landed` to `land`). The engine's half is not
+asked yet: its `renumber`, `regenerate` and `bless` are requested of the
+engine as a ticket there when the engine is planned with Shuyi Crew, as
+the ticket says; `docs/land.md`, *Shuyi Engine's half*, says what to
+ask. A pull request closed with its branch kept holds the lock until
+the branch is deleted, since Shuyi Crew reads no pull request: 0011.
+
+Follow-ups: 0011.

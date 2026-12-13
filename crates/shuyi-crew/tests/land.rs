@@ -1,0 +1,834 @@
+//! `shuyi-crew land` on fixture projects (ticket 3704): git repositories in
+//! temporary folders with a version file, a golden, a replay and a
+//! `shuyi-crew.ron` of their own, never Shuyi Engine's.
+//!
+//! The fixture's commands (`renumber`, `bless`, `mechanical`, the checks)
+//! are this test binary itself, run with `--ignored --exact fixture_<step>`:
+//! the `fixture_*` tests below are its steps, which do nothing unless
+//! `SHUYI_CREW_FIXTURE` is set, so they run the same on every platform with
+//! no shell script.
+//!
+//! The fixture project:
+//!
+//! - `VERSION`, a number: an item that bumps it gets `main`'s plus one
+//!   (`renumber`);
+//! - `code/*.txt`, its code;
+//! - `golden.txt`, a mechanical golden: every line of the code on one line,
+//!   which two items changing the code both conflict in; `mechanical`
+//!   takes it from `main`, and `bless` writes it again;
+//! - `replay.txt`, a semantic set's replay: how many lines the code has.
+//!   `bless` checks it and fails with the diff when it moved.
+
+use std::fs;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
+
+// ---- The fixture's steps ------------------------------------------------
+
+/// Whether a `fixture_*` test runs as a step of a landing.
+fn as_step() -> bool {
+    std::env::var_os(FIXTURE).is_some()
+}
+
+/// The arguments after `name` on the command line.
+fn step_args(name: &str) -> Vec<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let at = args
+        .iter()
+        .position(|a| a == name)
+        .unwrap_or_else(|| panic!("no {name} in {args:?}"));
+    args[at + 1..].to_vec()
+}
+
+/// The code's lines, its files in name order.
+fn code_lines(dir: &Path) -> Vec<String> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir.join("code"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|e| e.unwrap_or_else(|e| panic!("{e}")).path())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .flat_map(|f| {
+            fs::read_to_string(f)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn golden_of(dir: &Path) -> String {
+    format!("{}\n", code_lines(dir).join("|"))
+}
+
+fn replay_of(dir: &Path) -> String {
+    format!("lines: {}\n", code_lines(dir).len())
+}
+
+fn read(dir: &Path, path: &str) -> String {
+    fs::read_to_string(dir.join(path))
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .replace("\r\n", "\n")
+}
+
+/// `VERSION` at `rev`.
+fn version_at(rev: &str) -> u32 {
+    let out = Command::new("git")
+        .args(["show", &format!("{rev}:VERSION")])
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `land.renumber {fork} {before} {onto}`: an item whose `VERSION` its
+/// branch changed gets `main`'s plus one; one that didn't keeps `main`'s.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_renumber() {
+    if !as_step() {
+        return;
+    }
+    let args = step_args("fixture_renumber");
+    let [fork, before, onto] = &args[..] else {
+        panic!("renumber takes {{fork}} {{before}} {{onto}}: {args:?}");
+    };
+    if version_at(before) != version_at(fork) {
+        let next = version_at(onto) + 1;
+        fs::write("VERSION", format!("{next}\n")).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// `land.bless`: writes the golden again, then checks the replay, failing
+/// with its diff when it moved.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_bless() {
+    if !as_step() {
+        return;
+    }
+    let here = Path::new(".");
+    fs::write("golden.txt", golden_of(here)).unwrap_or_else(|e| panic!("{e}"));
+    let pinned = read(here, "replay.txt");
+    let now = replay_of(here);
+    assert!(
+        pinned == now,
+        "the replay moved:\n--- replay.txt (pinned)\n+++ replay (now)\n-{pinned}+{now}"
+    );
+}
+
+/// `land.mechanical`: of the conflicted paths on its input, the golden and
+/// the version.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_mechanical() {
+    if !as_step() {
+        return;
+    }
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // libtest has written `test fixture_mechanical ... ` with no newline:
+    // the paths start on a line of their own.
+    println!();
+    for path in input.lines().map(str::trim) {
+        if path == "golden.txt" || path == "VERSION" {
+            println!("{path}");
+        }
+    }
+}
+
+/// `commands.checks`: the golden and the replay are the code's, and the
+/// version is a number. With `slow` in the code folder's sibling `notes/`,
+/// it takes two seconds, so a landing is still running when the next
+/// starts.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_checks() {
+    if !as_step() {
+        return;
+    }
+    let here = Path::new(".");
+    if here.join("notes/slow").exists() {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    assert_eq!(read(here, "golden.txt"), golden_of(here), "golden.txt");
+    assert_eq!(read(here, "replay.txt"), replay_of(here), "replay.txt");
+    let version = read(here, "VERSION");
+    assert!(version.trim().parse::<u32>().is_ok(), "VERSION: {version}");
+}
+
+// ---- Running things -------------------------------------------------------
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {out:?}",
+        dir.display()
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn crew_command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
+    command.args(args).current_dir(dir).env(FIXTURE, "1");
+    command
+}
+
+fn crew(dir: &Path, args: &[&str]) -> Output {
+    crew_command(dir, args)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+fn spawn(dir: &Path, args: &[&str]) -> Child {
+    crew_command(dir, args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = crew(dir, args);
+    assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
+}
+
+fn events(dir: &Path) -> Vec<Value> {
+    ok(dir, &["journal"])
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect()
+}
+
+/// The index of the first event matching `f`.
+fn find(events: &[Value], f: impl Fn(&Value) -> bool) -> usize {
+    events
+        .iter()
+        .position(f)
+        .unwrap_or_else(|| panic!("no such event in {events:#?}"))
+}
+
+fn is(e: &Value, kind: &str, item: &str, field: &str, value: &str) -> bool {
+    e["kind"] == kind && e["item"] == item && e[field] == value
+}
+
+/// Waits until `dir`'s journal has an event matching `f`.
+fn wait_for(dir: &Path, f: impl Fn(&Value) -> bool) {
+    let end = Instant::now() + Duration::from_secs(120);
+    while !events(dir).iter().any(&f) {
+        assert!(Instant::now() < end, "no such event: {:#?}", events(dir));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn finish(child: Child) -> Output {
+    child.wait_with_output().unwrap_or_else(|e| panic!("{e}"))
+}
+
+// ---- The fixture project --------------------------------------------------
+
+/// A fresh folder for `name`.
+fn folder(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("land")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+fn identity(dir: &Path) {
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+}
+
+/// The command running the fixture's step `name`, then `args`.
+fn step(name: &str, args: &str) -> String {
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    format!(
+        "\"{}\" --ignored --exact --nocapture --test-threads=1 fixture_{name}{args}",
+        exe.display()
+    )
+}
+
+/// The fixture's `shuyi-crew.ron`, landing `to`.
+fn ron(to: &str) -> String {
+    format!(
+        "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
+         footprint: \"x {{id}}\",\n        conflicts: \"x {{ids}}\",\n        \
+         checks: [{checks:?}],\n    ),\n    land: (\n        to: {to},\n        \
+         renumber: Some({renumber:?}),\n        bless: Some({bless:?}),\n        \
+         mechanical: Some({mechanical:?}),\n    ),\n)\n",
+        checks = step("checks", ""),
+        renumber = step("renumber", " {fork} {before} {onto}"),
+        bless = step("bless", ""),
+        mechanical = step("mechanical", ""),
+    )
+}
+
+/// A repository on `main`: version 1, two code files, their golden and
+/// replay, landing `to`.
+fn repo(dir: &Path, to: &str) {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    identity(dir);
+    fs::write(dir.join("shuyi-crew.ron"), ron(to)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("VERSION"), "1\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(dir.join("code")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("code/a.txt"), "a1\na2\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("code/b.txt"), "b1\nb2\n").unwrap_or_else(|e| panic!("{e}"));
+    bless(dir);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+}
+
+/// Writes the golden and the replay of `dir`'s code.
+fn bless(dir: &Path) {
+    fs::write(dir.join("golden.txt"), golden_of(dir)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("replay.txt"), replay_of(dir)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A worktree of `main_dir` beside it, on a new branch `branch`.
+fn worktree(main_dir: &Path, branch: &str) -> PathBuf {
+    let path = main_dir.with_file_name(format!(
+        "{}-{branch}",
+        main_dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    ));
+    let _ = fs::remove_dir_all(&path);
+    git(
+        main_dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &path.to_string_lossy(),
+        ],
+    );
+    path
+}
+
+/// What an item changes.
+#[derive(Default)]
+struct Change<'a> {
+    /// Bumps `VERSION`, as each item that does bumps it: to its fork's
+    /// plus one.
+    bump: bool,
+    /// A file of its own under `notes/`.
+    note: Option<&'a str>,
+    /// Code files, written whole; the golden and the replay are blessed
+    /// with them, unless `stale_replay`.
+    code: &'a [(&'a str, &'a str)],
+    /// Leaves `replay.txt` as it was.
+    stale_replay: bool,
+}
+
+/// Commits `change` in `dir`, on its branch.
+fn commit(dir: &Path, change: &Change<'_>) {
+    if change.bump {
+        let v: u32 = read(dir, "VERSION")
+            .trim()
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}"));
+        fs::write(dir.join("VERSION"), format!("{}\n", v + 1)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    if let Some(note) = change.note {
+        fs::create_dir_all(dir.join("notes")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(dir.join("notes").join(note), "note\n").unwrap_or_else(|e| panic!("{e}"));
+    }
+    for (path, text) in change.code {
+        fs::write(dir.join("code").join(path), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    if change.stale_replay {
+        fs::write(dir.join("golden.txt"), golden_of(dir)).unwrap_or_else(|e| panic!("{e}"));
+    } else {
+        bless(dir);
+    }
+    git(dir, &["add", "--all"]);
+    git(dir, &["commit", "--quiet", "-m", "item"]);
+}
+
+/// An item: a worktree of `main_dir` on `branch` with `change` committed.
+fn item(main_dir: &Path, branch: &str, change: &Change<'_>) -> PathBuf {
+    let dir = worktree(main_dir, branch);
+    commit(&dir, change);
+    dir
+}
+
+fn version_on(dir: &Path, rev: &str) -> String {
+    git(dir, &["show", &format!("{rev}:VERSION")])
+}
+
+fn landed(dir: &Path, item: &str) {
+    let out = ok(dir, &["land", item]);
+    assert!(out.starts_with(&format!("landed {item} on main")), "{out}");
+}
+
+// ---- A project landing on its local `main` --------------------------------
+
+#[test]
+fn versions_renumber_one_after_another_and_an_item_without_a_bump_keeps_it() {
+    let main = folder("versions/repo");
+    repo(&main, "LocalMain");
+    let bump = |note| Change {
+        bump: true,
+        note: Some(note),
+        ..Change::default()
+    };
+    let a = item(&main, "a", &bump("a"));
+    let b = item(&main, "b", &bump("b"));
+    let c = item(
+        &main,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    landed(&a, "0001");
+    assert_eq!(version_on(&main, "main"), "2");
+    landed(&b, "0002");
+    assert_eq!(version_on(&main, "main"), "3");
+    landed(&c, "0003");
+    assert_eq!(version_on(&main, "main"), "3");
+    // The main worktree followed, and has every item.
+    assert_eq!(read(&main, "VERSION"), "3\n");
+    for note in ["a", "b", "c"] {
+        assert!(main.join("notes").join(note).exists(), "{note}");
+    }
+
+    let journal = events(&main);
+    for item in ["0001", "0002", "0003"] {
+        let checks = find(&journal, |e| is(e, "land-step", item, "step", "checks"));
+        assert_eq!(journal[checks]["ok"], true, "{item}");
+        let log = journal[checks]["log"].as_str().unwrap_or_default();
+        assert!(Path::new(log).exists(), "{log}");
+        find(&journal, |e| is(e, "land-step", item, "step", "merge"));
+        find(&journal, |e| is(e, "land-lock", item, "why", "landed"));
+    }
+    // 0002's renumber committed VERSION 3; 0003's had nothing to commit.
+    let renumber = find(&journal, |e| is(e, "land-step", "0002", "step", "renumber"));
+    assert!(journal[renumber]["commit"].is_string(), "{journal:#?}");
+    let renumber = find(&journal, |e| is(e, "land-step", "0003", "step", "renumber"));
+    assert!(journal[renumber]["commit"].is_null(), "{journal:#?}");
+}
+
+#[test]
+fn a_golden_that_conflicts_is_taken_from_main_reblessed_and_committed() {
+    let main = folder("golden/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1, by a\na2\n")],
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    landed(&a, "0001");
+    landed(&b, "0002");
+    assert_eq!(read(&main, "golden.txt"), "a1, by a|a2|b1, by b|b2\n");
+
+    let journal = events(&main);
+    let rebase = find(&journal, |e| is(e, "land-step", "0002", "step", "rebase"));
+    assert_eq!(
+        journal[rebase]["paths"],
+        serde_json::json!(["golden.txt"]),
+        "{journal:#?}"
+    );
+    let bless = find(&journal, |e| is(e, "land-step", "0002", "step", "bless"));
+    let commit = journal[bless]["commit"].as_str().unwrap_or_default();
+    assert!(!commit.is_empty(), "{journal:#?}");
+    assert_eq!(
+        git(&main, &["show", "--name-only", "--format=%s", commit]),
+        "shuyi-crew land 0002: bless\n\ngolden.txt"
+    );
+}
+
+#[test]
+fn a_moved_replay_fails_with_its_diff_lets_go_and_the_next_item_lands() {
+    let main = folder("replay/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1\na2\na3\n")],
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1\nb2\nb3\n")],
+            ..Change::default()
+        },
+    );
+    let c = item(
+        &main,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    let b_before = git(&b, &["rev-parse", "HEAD"]);
+    landed(&a, "0001");
+
+    // Alone, each passes; together, the code has 6 lines, not the 5 each
+    // pinned.
+    let out = crew(&b, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = stderr(&out);
+    assert!(e.contains("landing 0002 failed at bless"), "{e}");
+    assert!(e.contains("-lines: 5\n+lines: 6"), "{e}");
+    assert!(e.contains("the land lock is let go of"), "{e}");
+    assert_eq!(git(&b, &["rev-parse", "HEAD"]), b_before);
+    assert_eq!(git(&b, &["status", "--porcelain"]), "");
+
+    let journal = events(&main);
+    let bless = find(&journal, |e| is(e, "land-step", "0002", "step", "bless"));
+    assert_eq!(journal[bless]["ok"], false);
+    let log = journal[bless]["log"].as_str().unwrap_or_default();
+    let kept = fs::read_to_string(log).unwrap_or_else(|e| panic!("{log}: {e}"));
+    assert!(kept.contains("the replay moved"), "{kept}");
+    find(&journal, |e| {
+        is(e, "land-lock", "0002", "why", "failed at bless")
+    });
+
+    landed(&c, "0003");
+    assert!(main.join("notes/c").exists());
+    assert_eq!(read(&main, "code/b.txt"), "b1\nb2\n");
+}
+
+#[test]
+fn two_landers_in_one_clone_take_turns() {
+    let main = folder("turns/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            bump: true,
+            note: Some("slow"),
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            bump: true,
+            note: Some("b"),
+            ..Change::default()
+        },
+    );
+    let first = spawn(&a, &["land", "0001"]);
+    wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
+    let second = spawn(&b, &["land", "0002", "--every", "1"]);
+    let (first, second) = (finish(first), finish(second));
+    assert!(first.status.success(), "{first:?}");
+    assert!(second.status.success(), "{second:?}");
+
+    let journal = events(&main);
+    let waited = find(&journal, |e| is(e, "land-lock", "0002", "action", "wait"));
+    assert_eq!(journal[waited]["why"], "0001 on a", "{journal:#?}");
+    let merged = find(&journal, |e| is(e, "land-step", "0001", "step", "merge"));
+    let took = find(&journal, |e| is(e, "land-lock", "0002", "action", "take"));
+    let rebased = find(&journal, |e| is(e, "land-step", "0002", "step", "rebase"));
+    assert!(merged < took && took < rebased, "{journal:#?}");
+    assert_eq!(version_on(&main, "main"), "3");
+}
+
+#[test]
+fn a_game_pushes_main_only_after_a_floor_answer_and_a_failed_push_stops_nothing() {
+    let root = folder("game");
+    let main = root.join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+    repo(&main, "LocalMain");
+    let nowhere = root.join("no-such-origin.git");
+    git(
+        &main,
+        &["remote", "add", "origin", &nowhere.to_string_lossy()],
+    );
+    let bump = |note| Change {
+        bump: true,
+        note: Some(note),
+        ..Change::default()
+    };
+    let a = item(&main, "a", &bump("a"));
+    let b = item(&main, "b", &bump("b"));
+    landed(&a, "0001");
+
+    let out = crew(&main, &["push-main"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).contains("waits for the user's floor answer"),
+        "{out:?}"
+    );
+    ok(&main, &["floor", "push-main", "yes"]);
+    let out = crew(&main, &["push-main"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).contains("the local main is as it was"),
+        "{out:?}"
+    );
+    let journal = events(&main);
+    let push = find(&journal, |e| e["kind"] == "push-main");
+    assert_eq!(journal[push]["ok"], false);
+
+    // The queue goes on from the local main.
+    landed(&b, "0002");
+    assert_eq!(version_on(&main, "main"), "3");
+
+    // With an origin there, a yes pushes once; the next push asks again.
+    let origin = root.join("origin.git");
+    git(
+        &root,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            &origin.to_string_lossy(),
+        ],
+    );
+    git(
+        &main,
+        &["remote", "set-url", "origin", &origin.to_string_lossy()],
+    );
+    assert_eq!(crew(&main, &["push-main"]).status.code(), Some(1));
+    ok(&main, &["floor", "push-main", "yes"]);
+    assert!(ok(&main, &["push-main"]).starts_with("pushed main at "));
+    assert_eq!(
+        git(&origin, &["rev-parse", "main"]),
+        git(&main, &["rev-parse", "main"])
+    );
+    assert_eq!(crew(&main, &["push-main"]).status.code(), Some(1));
+    ok(&main, &["floor", "push-main", "no"]);
+    let out = crew(&main, &["push-main"]);
+    assert!(stderr(&out).contains("is no"), "{out:?}");
+}
+
+// ---- A project landing by pull request ------------------------------------
+
+/// A bare `origin` and two clones of it, `one` and `two`, landing by pull
+/// request.
+fn clones(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let root = folder(name);
+    let origin = root.join("origin.git");
+    let one = root.join("one");
+    fs::create_dir_all(&one).unwrap_or_else(|e| panic!("{e}"));
+    git(
+        &root,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            &origin.to_string_lossy(),
+        ],
+    );
+    repo(&one, "PullRequest");
+    git(
+        &one,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    git(
+        &root,
+        &["clone", "--quiet", &origin.to_string_lossy(), "two"],
+    );
+    let two = root.join("two");
+    identity(&two);
+    (origin, one, two)
+}
+
+/// `branch` in `clone`, from `origin/main`, with `change` committed.
+fn branch(clone: &Path, branch: &str, change: &Change<'_>) {
+    git(clone, &["fetch", "--quiet", "origin"]);
+    git(clone, &["switch", "--quiet", "-c", branch, "origin/main"]);
+    commit(clone, change);
+}
+
+/// Merges the pull request of `branch`, as pushed: `origin`'s `main` moves
+/// to it.
+fn merge_pr(clone: &Path, branch: &str) {
+    git(clone, &["fetch", "--quiet", "origin"]);
+    git(
+        clone,
+        &[
+            "push",
+            "--quiet",
+            "origin",
+            &format!("refs/remotes/origin/{branch}:refs/heads/main"),
+        ],
+    );
+}
+
+fn land_ref(clone: &Path) -> String {
+    git(clone, &["ls-remote", "origin", "refs/shuyi-crew/land"])
+}
+
+#[test]
+fn two_landers_in_two_clones_wait_for_the_first_pull_request_to_merge() {
+    let (origin, one, two) = clones("prs");
+    branch(
+        &one,
+        "a",
+        &Change {
+            bump: true,
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    branch(
+        &two,
+        "b",
+        &Change {
+            bump: true,
+            note: Some("b"),
+            ..Change::default()
+        },
+    );
+    let out = ok(&one, &["land", "0001"]);
+    assert!(out.contains("held until it merges or closes"), "{out}");
+    assert_eq!(git(&origin, &["show", "a:VERSION"]), "2");
+    assert!(land_ref(&one).contains("refs/shuyi-crew/land"));
+
+    let second = spawn(&two, &["land", "0002", "--every", "1"]);
+    wait_for(&two, |e| is(e, "land-lock", "0002", "action", "wait"));
+    merge_pr(&one, "a");
+    let second = finish(second);
+    assert!(second.status.success(), "{second:?}");
+
+    let journal = events(&two);
+    let freed = find(&journal, |e| is(e, "land-lock", "0001", "why", "merged"));
+    let took = find(&journal, |e| is(e, "land-lock", "0002", "action", "take"));
+    assert!(freed < took, "{journal:#?}");
+    // 0002 rebased on a main that has 0001, and renumbered after it.
+    assert_eq!(git(&origin, &["show", "b:VERSION"]), "3");
+    assert_eq!(git(&origin, &["show", "b:notes/a"]), "note");
+    assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
+}
+
+#[test]
+fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
+    let (_origin, one, two) = clones("kept");
+    branch(
+        &one,
+        "a",
+        &Change {
+            bump: true,
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    branch(
+        &two,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    ok(&one, &["land", "0001"]);
+
+    // Its lander is gone and its checks may be red on the pull request:
+    // the lock holds, for any clone.
+    let out = crew(&two, &["land", "0003", "--every", "1", "--wait", "2"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    assert!(stderr(&out).contains("0001 on `a` (pushed"), "{out:?}");
+    let out = crew(&two, &["land", "--break"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
+
+    // Its own item lands again (a fix), keeping the lock.
+    commit(
+        &one,
+        &Change {
+            note: Some("fix"),
+            ..Change::default()
+        },
+    );
+    ok(&one, &["land", "0001"]);
+    let journal = events(&one);
+    find(&journal, |e| is(e, "land-lock", "0001", "why", "adopted"));
+
+    // Closed: its branch is gone from origin.
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    ok(&two, &["land", "0003"]);
+    let journal = events(&two);
+    find(&journal, |e| is(e, "land-lock", "0001", "why", "closed"));
+
+    // A landing that fails before its push lets go at once.
+    merge_pr(&two, "c");
+    git(&one, &["fetch", "--quiet", "origin"]);
+    git(&one, &["switch", "--quiet", "-c", "d", "origin/main"]);
+    commit(
+        &one,
+        &Change {
+            code: &[("a.txt", "a1\na2\na3\n")],
+            stale_replay: true,
+            ..Change::default()
+        },
+    );
+    let out = crew(&one, &["land", "0004"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("failed at bless"), "{out:?}");
+    assert_eq!(land_ref(&one), "");
+}
+
+#[test]
+fn bad_landings_are_refused_before_the_lock() {
+    let main = folder("refused/repo");
+    repo(&main, "LocalMain");
+    let out = crew(&main, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("this is `main`"), "{out:?}");
+    let a = worktree(&main, "a");
+    fs::write(a.join("loose.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&a, &["land", "0001"]);
+    assert!(stderr(&out).contains("the worktree has changes"), "{out:?}");
+    assert_eq!(crew(&a, &["land", "a b"]).status.code(), Some(2));
+    let out = crew(&a, &["land", "--break"]);
+    assert!(stderr(&out).contains("nothing to break"), "{out:?}");
+    assert_eq!(events(&main), Vec::<Value>::new());
+}

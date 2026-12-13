@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use shuyi_crew::cap::SessionNeed;
+use shuyi_crew_plan::{Command, Target};
 
 /// The file's name, at a project's root.
 pub const FILE: &str = "shuyi-crew.ron";
@@ -27,6 +28,9 @@ pub struct Config {
     /// left out.
     #[serde(default)]
     pub session: Option<Session>,
+    /// How an item lands (`shuyi-crew land`); every field has a default.
+    #[serde(default)]
+    pub land: Land,
 }
 
 impl Config {
@@ -70,6 +74,90 @@ fn default_memory_mib() -> u64 {
 
 fn default_disk_mib() -> u64 {
     SessionNeed::DEFAULT.disk_mib
+}
+
+/// `land`: how `shuyi-crew land` lands an item, and the project's own
+/// steps, each optional. A project that names none rebases, runs
+/// `commands.checks` and lands.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Land {
+    /// Where an item lands: its local `main` (the default) or a pull
+    /// request.
+    #[serde(default)]
+    pub to: Target,
+    /// The main branch's name, `main` by default.
+    #[serde(default = "default_main")]
+    pub main: String,
+    /// Renumbers an id, a version or an ADR number that `main` took
+    /// without a reservation, and its links.
+    #[serde(default)]
+    pub renumber: Option<String>,
+    /// Rewrites what the project generates.
+    #[serde(default)]
+    pub regenerate: Option<String>,
+    /// Re-blesses the mechanical goldens and re-runs the check of each
+    /// semantic set the item touches.
+    #[serde(default)]
+    pub bless: Option<String>,
+    /// The item's checks; `commands.checks` when left out.
+    #[serde(default)]
+    pub checks: Option<String>,
+    /// Which of the paths a rebase conflicts in (on its standard input,
+    /// one a line) the steps above rewrite: it prints those, one a line,
+    /// and their conflict is taken from `main`. Without it, any conflict
+    /// fails the landing.
+    #[serde(default)]
+    pub mechanical: Option<String>,
+}
+
+impl Default for Land {
+    fn default() -> Self {
+        Self {
+            to: Target::default(),
+            main: default_main(),
+            renumber: None,
+            regenerate: None,
+            bless: None,
+            checks: None,
+            mechanical: None,
+        }
+    }
+}
+
+impl Land {
+    /// What the planner's [`land_steps`](shuyi_crew_plan::land_steps)
+    /// needs: where to, and which commands are named.
+    pub fn plan(&self) -> shuyi_crew_plan::Land {
+        let named = [
+            (&self.renumber, Command::Renumber),
+            (&self.regenerate, Command::Regenerate),
+            (&self.bless, Command::Bless),
+            (&self.checks, Command::Checks),
+        ]
+        .into_iter()
+        .filter_map(|(line, command)| line.as_ref().map(|_| command))
+        .collect();
+        shuyi_crew_plan::Land {
+            target: self.to,
+            named,
+        }
+    }
+
+    /// The line `command` names; `None` for `commands.checks`.
+    pub fn line(&self, command: Command) -> Option<&str> {
+        match command {
+            Command::Renumber => self.renumber.as_deref(),
+            Command::Regenerate => self.regenerate.as_deref(),
+            Command::Bless => self.bless.as_deref(),
+            Command::Checks => self.checks.as_deref(),
+            Command::ProjectChecks => None,
+        }
+    }
+}
+
+fn default_main() -> String {
+    "main".to_owned()
 }
 
 /// The project's commands, each run in its root by the platform's shell.
@@ -155,6 +243,20 @@ fn check(config: &Config) -> Result<(), (String, String)> {
             shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
         ));
     }
+    let land = &config.land;
+    let branch_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
+    if land.main.is_empty()
+        || !land.main.chars().all(branch_char)
+        || land.main.starts_with(['-', '/'])
+    {
+        return Err((
+            "land.main".to_owned(),
+            format!(
+                "`{}` isn't a branch name: letters, digits, `.`, `_`, `-` and `/`",
+                land.main
+            ),
+        ));
+    }
     let c = &config.commands;
     if let Some(none) = &c.items_none
         && none.trim().is_empty()
@@ -182,6 +284,17 @@ fn check(config: &Config) -> Result<(), (String, String)> {
         let mut field = "commands.checks".to_owned();
         let _ = write!(field, "[{i}]");
         fields.push((field, check, None));
+    }
+    for (name, line) in [
+        ("renumber", &land.renumber),
+        ("regenerate", &land.regenerate),
+        ("bless", &land.bless),
+        ("checks", &land.checks),
+        ("mechanical", &land.mechanical),
+    ] {
+        if let Some(line) = line {
+            fields.push((format!("land.{name}"), line, None));
+        }
     }
     for (field, command, placeholder) in fields {
         if command.trim().is_empty() {
@@ -254,6 +367,7 @@ mod tests {
                     checks: vec!["check a".to_owned(), "check b".to_owned()],
                 },
                 session: None,
+                land: Land::default(),
             }
         );
     }
@@ -340,6 +454,46 @@ mod tests {
         );
         assert!(error(&with("Some(\"none\")", "Some(\"\")")).contains("is blank"));
         assert_names(&with("Some(\"none\")", "\"none\""), "commands.items_none");
+    }
+
+    /// `GOOD` with `land` set to `land`.
+    fn with_land(land: &str) -> String {
+        GOOD.replacen("\n)", &format!("\n    land: {land},\n)"), 1)
+    }
+
+    #[test]
+    fn land_is_read_each_field_optional() {
+        let config = parse(&with_land(
+            "(to: PullRequest, main: \"trunk\", renumber: Some(\"r {item}\"), \
+             bless: Some(\"b\"), mechanical: Some(\"m\"))",
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let land = &config.land;
+        assert_eq!(land.to, Target::PullRequest);
+        assert_eq!(land.main, "trunk");
+        assert_eq!(land.line(Command::Renumber), Some("r {item}"));
+        assert_eq!(land.line(Command::Regenerate), None);
+        assert_eq!(land.line(Command::ProjectChecks), None);
+        assert_eq!(land.plan().named, [Command::Renumber, Command::Bless]);
+        assert_eq!(land.mechanical.as_deref(), Some("m"));
+
+        let config = parse(&with_land("()")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.land, Land::default());
+        assert_eq!(config.land.to, Target::LocalMain);
+        assert_eq!(config.land.main, "main");
+        assert_eq!(config.land.plan().named, Vec::<Command>::new());
+    }
+
+    #[test]
+    fn land_errors_name_their_field() {
+        assert_names(&with_land("(bless: Some(\" \"))"), "land.bless");
+        assert_names(&with_land("(checks: \"c\")"), "land.checks");
+        assert_names(&with_land("(main: \"a b\")"), "land.main");
+        assert_names(&with_land("(main: \"\")"), "land.main");
+        assert_names(&with_land("(main: \"-x\")"), "land.main");
+        assert_names(&with_land("(to: Somewhere)"), "land.to");
+        let e = error(&with_land("(bles: None)"));
+        assert!(e.starts_with(&format!("{FILE}: land")), "{e}");
     }
 
     #[test]

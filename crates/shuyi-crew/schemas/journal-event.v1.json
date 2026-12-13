@@ -21,7 +21,11 @@
     { "$ref": "#/$defs/release" },
     { "$ref": "#/$defs/rework" },
     { "$ref": "#/$defs/conflict" },
-    { "$ref": "#/$defs/cleared" }
+    { "$ref": "#/$defs/cleared" },
+    { "$ref": "#/$defs/land-lock" },
+    { "$ref": "#/$defs/land-step" },
+    { "$ref": "#/$defs/floor" },
+    { "$ref": "#/$defs/push-main" }
   ],
   "$defs": {
     "start": {
@@ -96,6 +100,50 @@
         "kind": { "const": "cleared" },
         "a": { "type": "string" },
         "b": { "type": "string" }
+      }
+    },
+    "land-lock": {
+      "description": "The land lock of `item`'s landing (ticket 3704): `ref` is refs/shuyi-crew/land on origin, `file` is land.lock in the store; `action` is take, wait or release, and `why` says why (taken, adopted, its holder, merged, closed, holder-gone, failed, broken, landed).",
+      "required": ["kind", "item", "lock", "action", "why"],
+      "properties": {
+        "kind": { "const": "land-lock" },
+        "item": { "type": "string" },
+        "lock": { "enum": ["ref", "file"] },
+        "action": { "enum": ["take", "wait", "release"] },
+        "why": { "type": "string" }
+      }
+    },
+    "land-step": {
+      "description": "A step of `item`'s landing ran: rebase, renumber, regenerate, bless, checks, push or merge. `code` is a command's exit code, `log` the file its output is kept in, `commit` the commit it made or moved to, `paths` a rebase's paths whose conflict was taken from main.",
+      "required": ["kind", "item", "step", "ok", "code", "log", "commit", "paths"],
+      "properties": {
+        "kind": { "const": "land-step" },
+        "item": { "type": "string" },
+        "step": { "enum": ["rebase", "renumber", "regenerate", "bless", "checks", "push", "merge"] },
+        "ok": { "type": "boolean" },
+        "code": { "type": ["integer", "null"] },
+        "log": { "type": ["string", "null"] },
+        "commit": { "type": ["string", "null"] },
+        "paths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "floor": {
+      "description": "The user's answer to a floor question: what leaves the machine. `push-main` is the one question so far: may the local main be pushed to origin, once.",
+      "required": ["kind", "question", "answer"],
+      "properties": {
+        "kind": { "const": "floor" },
+        "question": { "enum": ["push-main"] },
+        "answer": { "enum": ["yes", "no"] }
+      }
+    },
+    "push-main": {
+      "description": "The local main, at `commit`, pushed to origin (`ok`), or tried and refused (`why`).",
+      "required": ["kind", "commit", "ok", "why"],
+      "properties": {
+        "kind": { "const": "push-main" },
+        "commit": { "type": "string" },
+        "ok": { "type": "boolean" },
+        "why": { "type": ["string", "null"] }
       }
     }
   }

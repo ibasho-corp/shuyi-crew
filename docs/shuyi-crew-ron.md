@@ -44,6 +44,27 @@ on standard error and exits 0, doing nothing.
         memory_mib: u64,  // memory, default 4096
         disk_mib: u64,    // disk for a worktree and its build, default 10240
     )>,
+    // How `shuyi-crew land` lands an item (docs/land.md); left out, or
+    // any field left out, is its default.
+    land: (
+        // `LocalMain` (the default): merged into the local `main`, with or
+        // without a remote. `PullRequest`: its branch pushed for its pull
+        // request, which merges it into origin's `main`.
+        to: LocalMain | PullRequest,
+        main: String,                 // the main branch, default "main"
+        // The project's own steps, each optional, run in this order after
+        // the rebase; what each rewrites is committed on the branch.
+        renumber: Option<String>,     // renumbers what `main` took
+        regenerate: Option<String>,   // rewrites what the project generates
+        bless: Option<String>,        // re-blesses goldens, re-runs replays
+        // The item's checks; `commands.checks` when left out.
+        checks: Option<String>,
+        // Which of the paths a rebase conflicts in (on its standard input,
+        // one a line) the steps above write again: it prints those, and
+        // their conflict is taken from `main`. Without it, any conflict
+        // fails the landing.
+        mechanical: Option<String>,
+    ),
 )
 ```
 
@@ -57,7 +78,10 @@ What the program checks when it reads the file:
 - `session`'s fields, when given, are at least 1.
 - `items_none`, `doubts`, `new_id`, `resources` and `session` are written
   `Some(...)` or `None`, or left out: `session: Some((cores: 4,
-  memory_mib: 8192))`.
+  memory_mib: 8192))`. So are `land`'s commands; `land` itself is written
+  `(...)`: `land: (to: PullRequest, bless: Some("cargo xtask bless"))`.
+- `land.main` is a branch name: letters, digits, `.`, `_`, `-` and `/`,
+  not starting with `-` or `/`.
 
 A bad file is an error (exit 1) that starts with the field that is
 wrong, then says where and why:
@@ -88,11 +112,14 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>...` | `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew plan [--agents <n>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
+| `shuyi-crew land <item>` | `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
 command. `footprint` and `conflicts` print the project's JSON as it is;
-`plan` reads it as the v1 contract below. `doubts` and `new_id` are read
+`plan` reads it as the v1 contract below. `land`'s commands also get
+`{item}`, `{onto}`, `{fork}`, `{before}` and `{jobs}`
+([`land.md`](land.md), *The steps*). `doubts` and `new_id` are read
 and checked, and no subcommand runs them yet. Without a `resources`
 command, each path is its own resource and none is exclusive, so a claim
 is never refused, but while another branch holds a `path:` resource
@@ -238,8 +265,15 @@ test keeps the block below and that file the same.
         new_id: Some("cargo xtask next-id ticket {block}"),
         checks: ["cargo xtask gates --fast"],
     ),
+    land: (
+        to: PullRequest,
+    ),
 )
 ```
+
+It lands by pull request, with its checks alone: its `renumber`,
+`regenerate` and `bless` are the engine's to write
+([`land.md`](land.md), *Shuyi Engine's half*).
 
 The engine's `tickets ready` prints `No ticket is ready.` when none is:
 its `items_none` (ticket 0008), so that day lists no item, and the

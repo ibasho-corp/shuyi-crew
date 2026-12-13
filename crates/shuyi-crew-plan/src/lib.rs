@@ -33,6 +33,13 @@
 //! - [`check`] reports what is wrong with a graph: cycles, unknown ids,
 //!   dangling resources and `assumes`.
 //!
+//! # Landing (ticket 3704)
+//!
+//! - [`land_steps`] is the list of steps `shuyi-crew land` takes for an
+//!   item: the lock, the rebase, the project's commands, the push or the
+//!   merge; [`releases_on_failure`] says whether a failed step lets go of
+//!   the lock, and [`verdict`] is the stale-lock rule.
+//!
 //! A resource id that starts `path:` names a file (`path:a/b.rs`), a folder
 //! (`path:a/b/`) or a glob (`path:a/*/c.rs`) the item writes, scored as
 //! 3568 scores paths; any other id names a declared [`Resource`].
@@ -44,11 +51,16 @@ extern crate alloc;
 
 mod check;
 mod glob;
+mod land;
 mod model;
 mod plan;
 mod score;
 
 pub use check::{Problem, check};
+pub use land::{
+    Command, Freed, Land, Lock, LockHeld, LockVerdict, Step, Target, land_steps,
+    releases_on_failure, verdict,
+};
 pub use model::{
     Code, DecisionId, Discovered, Edge, EdgeKind, Given, Graph, Held, Item, ItemId, Lift, LiftWord,
     Mode, OutOfRange, PATH, Params, PathWeight, Permille, Plan, QuestionId, Resource, ResourceId,

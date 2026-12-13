@@ -31,7 +31,11 @@ branches against each other ([`docs/live-state.md`](docs/live-state.md)). `shuyi
 plan` says what can run now: it reads the ready items, their footprints
 and the project's conflict verdicts through the project's commands, and
 the runs in flight from the live state, and prints the planner's wave,
-with a reason for each item it holds. The work is in
+with a reason for each item it holds. `shuyi-crew land` is a local
+merge queue: one item at a time, rebased, renumbered, regenerated,
+re-blessed and checked through the project's own commands, then pushed
+for its pull request or merged into the local `main`
+([`docs/land.md`](docs/land.md)). The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License

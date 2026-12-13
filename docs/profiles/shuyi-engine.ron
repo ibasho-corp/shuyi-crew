@@ -9,4 +9,7 @@
         new_id: Some("cargo xtask next-id ticket {block}"),
         checks: ["cargo xtask gates --fast"],
     ),
+    land: (
+        to: PullRequest,
+    ),
 )

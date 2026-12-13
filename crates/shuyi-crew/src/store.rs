@@ -8,6 +8,10 @@
 //!   one more than the last line's. Schema:
 //!   `schemas/journal-event.v1.json`.
 //! - `claims.ron`: the resources each live run holds ([`Claims`]).
+//! - `land.lock`: the land lock of a project that lands on its local
+//!   `main`, held by the system while its lander runs ([`LandLock`]), and
+//!   `land.holder`, which landing holds it; `land/`, each landing step's
+//!   output (ticket 3704).
 //!
 //! A line is written whole, with its newline, and synced before the lock
 //! is let go: a reader takes only lines that end in a newline, so it never
@@ -33,6 +37,8 @@ pub const CLAIMS_VERSION: u32 = 1;
 const LOCK: &str = "lock";
 const JOURNAL: &str = "journal.jsonl";
 const CLAIMS: &str = "claims.ron";
+const LAND_LOCK: &str = "land.lock";
+const LAND_HOLDER: &str = "land.holder";
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +124,54 @@ pub enum Kind {
         /// The other side.
         b: String,
     },
+    /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
+    /// `action` is `take`, `wait` or `release`.
+    LandLock {
+        /// The item whose landing holds it, or waits for it.
+        item: String,
+        /// `ref` (`refs/shuyi-crew/land` on `origin`) or `file`
+        /// (`land.lock`).
+        lock: String,
+        /// `take`, `wait` or `release`.
+        action: String,
+        /// Why: `taken`, `adopted`, who holds it, or why it is let go of.
+        why: String,
+    },
+    /// A step of `item`'s landing ran: `rebase`, a project command
+    /// (`renumber`, `regenerate`, `bless`, `checks`), `push` or `merge`.
+    LandStep {
+        /// The item.
+        item: String,
+        /// The step.
+        step: String,
+        /// Whether it passed.
+        ok: bool,
+        /// A command's exit code, if it ran and exited.
+        code: Option<i32>,
+        /// The file its output is kept in, if it printed any.
+        log: Option<String>,
+        /// The commit it made or moved to, if any.
+        commit: Option<String>,
+        /// A rebase's paths whose conflict was taken from `main`.
+        paths: Vec<String>,
+    },
+    /// The user's answer to a floor question (`push-main`): the floor is
+    /// what leaves the machine.
+    Floor {
+        /// The question.
+        question: String,
+        /// `yes` or `no`.
+        answer: String,
+    },
+    /// The local `main`, at `commit`, pushed to `origin`, or tried.
+    PushMain {
+        /// The commit pushed.
+        commit: String,
+        /// Whether `origin` took it.
+        ok: bool,
+        /// Why not, if it didn't.
+        why: Option<String>,
+    },
 }
 
 /// Who writes an event: the branch and the commit it is at.
@@ -193,6 +247,19 @@ pub struct Store {
     dir: PathBuf,
 }
 
+/// The land lock of a project landing on its local `main`, held until
+/// this is dropped or its process ends.
+pub struct LandLock {
+    holder: PathBuf,
+    _lock: File,
+}
+
+impl Drop for LandLock {
+    fn drop(&mut self) {
+        let _ = fs::write(&self.holder, "");
+    }
+}
+
 /// The store, its lock held until this is dropped.
 pub struct Locked<'a> {
     store: &'a Store,
@@ -226,6 +293,44 @@ impl Store {
             store: self,
             _lock: file,
         })
+    }
+
+    /// The folder the store is in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Takes the land lock for `holder` (who lands what), or `Ok(None)`
+    /// while another lander holds it. The system lets go of it when its
+    /// process ends, a crash too.
+    pub fn try_land(&self, holder: &str) -> Result<Option<LandLock>, String> {
+        let path = self.dir.join(LAND_LOCK);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        match file.try_lock() {
+            Ok(()) => {
+                let holder_path = self.dir.join(LAND_HOLDER);
+                fs::write(&holder_path, holder)
+                    .map_err(|e| format!("{}: {e}", holder_path.display()))?;
+                Ok(Some(LandLock {
+                    holder: holder_path,
+                    _lock: file,
+                }))
+            }
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => {
+                Err(format!("{}: can't lock: {e}", path.display()))
+            }
+        }
+    }
+
+    /// Who holds the land lock, as its holder wrote it; empty when none.
+    pub fn land_holder(&self) -> String {
+        fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default()
     }
 
     /// Every whole event in the journal, in order; a last line without its
@@ -446,6 +551,31 @@ mod tests {
     }
 
     #[test]
+    fn the_land_lock_is_one_holders_until_dropped() {
+        let store = temp("land");
+        let held = store
+            .try_land("0001 on a")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("not taken"));
+        assert_eq!(store.land_holder(), "0001 on a");
+        assert!(
+            store
+                .try_land("0002 on b")
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_none()
+        );
+        drop(held);
+        assert_eq!(store.land_holder(), "");
+        assert!(
+            store
+                .try_land("0002 on b")
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_some()
+        );
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
     fn claims_round_trip_and_start_out_empty() {
         let store = temp("claims");
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
@@ -545,6 +675,30 @@ mod tests {
                 paths: vec![],
             },
             Kind::Cleared { a: w(), b: w() },
+            Kind::LandLock {
+                item: w(),
+                lock: w(),
+                action: w(),
+                why: w(),
+            },
+            Kind::LandStep {
+                item: w(),
+                step: w(),
+                ok: true,
+                code: None,
+                log: None,
+                commit: None,
+                paths: vec![],
+            },
+            Kind::Floor {
+                question: w(),
+                answer: w(),
+            },
+            Kind::PushMain {
+                commit: w(),
+                ok: true,
+                why: None,
+            },
         ];
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
         for kind in samples {
