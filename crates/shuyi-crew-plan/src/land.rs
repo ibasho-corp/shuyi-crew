@@ -255,15 +255,21 @@ pub enum LockVerdict {
 /// The stale-lock rule: what a lander does about a land ref `held`, which
 /// is its own item's on its own branch when `mine`.
 ///
-/// - Pushed: merged or closed, anyone frees it; else only its own item
+/// - Pushed: while a landing of its item takes it over, everyone waits.
+///   Otherwise, merged or closed, anyone frees it; else only its own item
 ///   takes it over, one landing at a time (a compare-and-swap writes who
 ///   is taking it over first), and every other lander waits. Nothing else
-///   frees it, not a crash and not `land --break`.
+///   frees it, not a crash and not `land --break`, which only clears an
+///   adopter that is gone.
 /// - Taken: only a lander on its holder's machine can tell its holder is
 ///   gone, and frees it then. Across machines, a lander waits; a person
 ///   who knows the holder crashed frees it with `land --break`.
 pub fn verdict(held: LockHeld, mine: bool) -> LockVerdict {
     match held {
+        // A landing taking it over is still running: nothing frees it,
+        // not even the merge of the push before, until it ends (or
+        // `land --break` clears an adopter that is gone).
+        LockHeld::Pushed { adopting: true, .. } => LockVerdict::Wait,
         LockHeld::Pushed { merged: true, .. } => LockVerdict::Free(Freed::Merged),
         LockHeld::Pushed { closed: true, .. } => LockVerdict::Free(Freed::Closed),
         LockHeld::Pushed {
@@ -422,14 +428,19 @@ mod tests {
             adopting,
         };
         for mine in [false, true] {
-            for adopting in [false, true] {
+            assert_eq!(
+                verdict(pushed(true, false, false), mine),
+                LockVerdict::Free(Freed::Merged)
+            );
+            assert_eq!(
+                verdict(pushed(false, true, false), mine),
+                LockVerdict::Free(Freed::Closed)
+            );
+            // A landing taking it over still runs: merged or closed, it waits.
+            for (merged, closed) in [(true, false), (false, true), (false, false)] {
                 assert_eq!(
-                    verdict(pushed(true, false, adopting), mine),
-                    LockVerdict::Free(Freed::Merged)
-                );
-                assert_eq!(
-                    verdict(pushed(false, true, adopting), mine),
-                    LockVerdict::Free(Freed::Closed)
+                    verdict(pushed(merged, closed, true), mine),
+                    LockVerdict::Wait
                 );
             }
         }

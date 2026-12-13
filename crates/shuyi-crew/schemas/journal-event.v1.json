@@ -128,12 +128,13 @@
       }
     },
     "floor": {
-      "description": "The user's answer to a floor question: what leaves the machine. `push-main` is the one question so far: may the local main be pushed to origin, once.",
-      "required": ["kind", "question", "answer"],
+      "description": "The user's answer to a floor question: what leaves the machine. `push-main` is the one question so far: may the local main, the branch `target`, be pushed to origin, once.",
+      "required": ["kind", "question", "answer", "target"],
       "properties": {
         "kind": { "const": "floor" },
         "question": { "enum": ["push-main"] },
-        "answer": { "enum": ["yes", "no"] }
+        "answer": { "enum": ["yes", "no"] },
+        "target": { "type": "string" }
       }
     },
     "push-main": {

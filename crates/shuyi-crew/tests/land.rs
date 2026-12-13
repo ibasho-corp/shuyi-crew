@@ -730,6 +730,36 @@ fn merge_pr(clone: &Path, branch: &str) {
     );
 }
 
+/// The message of the land ref's commit on origin.
+fn land_message(clone: &Path) -> String {
+    git(
+        clone,
+        &["fetch", "--quiet", "origin", "refs/shuyi-crew/land"],
+    );
+    git(clone, &["log", "-1", "--format=%B", "FETCH_HEAD"])
+}
+
+/// Rewrites the land ref on origin as taken over by a landing on another
+/// machine, which is gone.
+fn adopted_elsewhere(clone: &Path) {
+    let message = format!(
+        "{}\nAdopter-Host: a-machine-that-is-gone\nAdopter-Pid: 1\nAdopter-Started: 1\n",
+        land_message(clone)
+    );
+    let tree = git(clone, &["rev-parse", "FETCH_HEAD^{tree}"]);
+    let commit = git(clone, &["commit-tree", &tree, "-m", &message]);
+    git(
+        clone,
+        &[
+            "push",
+            "--quiet",
+            "--force",
+            "origin",
+            &format!("{commit}:refs/shuyi-crew/land"),
+        ],
+    );
+}
+
 fn land_ref(clone: &Path) -> String {
     git(clone, &["ls-remote", "origin", "refs/shuyi-crew/land"])
 }
@@ -819,6 +849,21 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     ok(&one, &["land", "0001"]);
     let journal = events(&one);
     find(&journal, |e| is(e, "land-lock", "0001", "why", "adopted"));
+
+    // A landing on another machine took it over and was lost: its item
+    // can't take it over again until a person clears that landing, which
+    // leaves the push holding the lock.
+    adopted_elsewhere(&one);
+    let out = crew(&one, &["land", "0001", "--every", "1", "--wait", "1"]);
+    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    let out = ok(&two, &["land", "--break"]);
+    assert!(out.contains("its push still holds it"), "{out}");
+    assert!(!land_message(&two).contains("Adopter-Host"));
+    let out = crew(&two, &["land", "0003", "--every", "1", "--wait", "1"]);
+    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    // A pull request's project never pushes main itself.
+    let out = crew(&two, &["push-main"]);
+    assert!(stderr(&out).contains("lands by pull request"), "{out:?}");
 
     // Closed: its branch is gone from origin.
     git(&one, &["push", "--quiet", "origin", "--delete", "a"]);

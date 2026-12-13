@@ -142,6 +142,9 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 Kind::Floor {
                     question: PUSH_MAIN.to_owned(),
                     answer,
+                    // The branch the answer is for: another profile's main
+                    // can't use it.
+                    target: config.land.main.clone(),
                 },
                 &Writer::here(root),
             )?;
@@ -206,6 +209,7 @@ fn land(
             std::process::id()
         )),
         mutated: false,
+        published: false,
     };
     for (i, step) in steps.iter().enumerate() {
         let done = if STOPPED.load(Ordering::SeqCst) {
@@ -233,6 +237,8 @@ fn land(
 struct Failure {
     why: String,
     output: Option<String>,
+    /// A push whose outcome isn't known: the branch is kept as pushed.
+    uncertain: bool,
 }
 
 impl Failure {
@@ -240,6 +246,7 @@ impl Failure {
         Self {
             why: why.into(),
             output: None,
+            uncertain: false,
         }
     }
 }
@@ -289,6 +296,9 @@ struct Lander<'a> {
     /// Whether this landing has begun to change the worktree (it holds the
     /// lock): only then does a failure put it back.
     mutated: bool,
+    /// Whether the item is out (pushed, or merged into `main`): nothing
+    /// after that puts the branch back.
+    published: bool,
 }
 
 impl Lander<'_> {
@@ -416,7 +426,7 @@ impl Lander<'_> {
     fn try_ref(&mut self) -> Result<Tried, String> {
         let me = me();
         let Some(commit) = refs::listed(self.root, LAND_REF)? else {
-            let record = Record::taken(self.item, &self.branch, &me);
+            let record = Record::taken(self.item, &self.branch, &self.config.land.main, &me);
             let commit = refs::commit_with(self.root, &record.message())?;
             return match refs::create(self.root, LAND_REF, &commit) {
                 Ok(()) => {
@@ -467,10 +477,23 @@ impl Lander<'_> {
                 };
                 let new = refs::commit_with(self.root, &adopting.message())?;
                 if let Err(why) = refs::replace(self.root, LAND_REF, &commit, &new) {
-                    return Ok(Tried::Busy(format!(
-                        "{}, not taken over: {why}",
-                        record.describe()
-                    )));
+                    // The update may have reached `origin` all the same: the
+                    // ref says whether it is this landing's now.
+                    match refs::listed(self.root, LAND_REF) {
+                        Ok(Some(now)) if now == new => {}
+                        Ok(_) => {
+                            return Ok(Tried::Busy(format!(
+                                "{}, not taken over: {why}",
+                                record.describe()
+                            )));
+                        }
+                        Err(read) => {
+                            return Err(format!(
+                                "taking over {LAND_REF} may or may not have reached {}: {why}; it can't be read: {read}",
+                                refs::REMOTE
+                            ));
+                        }
+                    }
                 }
                 self.held = Some(Held::Ref(new));
                 self.adopted = Some(commit);
@@ -491,7 +514,8 @@ impl Lander<'_> {
                 }
             }
             Some(pushed) => {
-                let main = &self.config.land.main;
+                // Its own main, whatever this lander's profile names.
+                let main = &record.main;
                 let merged = fetch_main(self.root, main).is_ok()
                     && merged(self.root, &format!("origin/{main}"), pushed);
                 let closed = !merged
@@ -515,6 +539,13 @@ impl Lander<'_> {
     /// Rebases the branch on `onto`, a conflict the project calls
     /// mechanical taken from `onto`.
     fn rebase(&mut self, onto: &str, fetch: bool) -> Result<(), Failure> {
+        // Looked at again now the lock is held: a change made while it
+        // waited is the user's, and a failure's cleanup would take it.
+        if !git::text(self.root, &["status", "--porcelain"])?.is_empty() {
+            return Err(Failure::new(
+                "the worktree changed while the landing waited for the lock: commit the change, or set it aside, then land again",
+            ));
+        }
         self.mutated = true;
         let main = &self.config.land.main;
         if fetch {
@@ -676,6 +707,7 @@ impl Lander<'_> {
                 return Err(Failure {
                     why: format!("{} {}", command.name(), exited(ran.status)),
                     output: Some(String::from_utf8_lossy(&ran.all).into_owned()),
+                    uncertain: false,
                 });
             }
         }
@@ -719,7 +751,7 @@ impl Lander<'_> {
                 head: head.clone(),
                 tree,
             }),
-            ..Record::taken(self.item, &self.branch, &me())
+            ..Record::taken(self.item, &self.branch, &self.config.land.main, &me())
         };
         let new = refs::commit_with(self.root, &record.message())?;
         eprintln!("shuyi-crew: pushing {}", self.branch);
@@ -744,16 +776,38 @@ impl Lander<'_> {
         // same: the land ref says which. Until it is known not to have, the
         // lock stays as it was, and a release leases on `old`, which fails
         // when the push went through.
-        let reached = out.status.success()
-            || refs::listed(self.root, LAND_REF).is_ok_and(|now| now.as_deref() == Some(&new));
-        if !reached {
-            let _ = self.step_event("push", false, out.status.code(), None, None, Vec::new());
-            return Err(Failure::new(format!(
-                "the push of {} failed: {}",
-                self.branch,
-                git::reason(&out)
-            )));
+        if !out.status.success() {
+            match refs::listed(self.root, LAND_REF) {
+                Ok(Some(now)) if now == new => {}
+                Ok(_) => {
+                    let _ =
+                        self.step_event("push", false, out.status.code(), None, None, Vec::new());
+                    return Err(Failure::new(format!(
+                        "the push of {} failed: {}",
+                        self.branch,
+                        git::reason(&out)
+                    )));
+                }
+                Err(read) => {
+                    let _ =
+                        self.step_event("push", false, out.status.code(), None, None, Vec::new());
+                    return Err(Failure {
+                        why: format!(
+                            "the push of {} may or may not have reached {}: {}; and {LAND_REF} can't be read: {read}. \
+                             Compare {}'s `{}` and {LAND_REF} with {head} before landing again",
+                            self.branch,
+                            refs::REMOTE,
+                            git::reason(&out),
+                            refs::REMOTE,
+                            self.branch
+                        ),
+                        output: None,
+                        uncertain: true,
+                    });
+                }
+            }
         }
+        self.published = true;
         self.held = Some(Held::Ref(new));
         self.adopted = None;
         self.recorded(self.step_event("push", true, None, None, Some(head), Vec::new()));
@@ -762,7 +816,7 @@ impl Lander<'_> {
 
     /// Fast-forwards the local `into` to the branch, in the worktree that
     /// has it checked out, if one does.
-    fn merge(&self, into: &str) -> Result<(), Failure> {
+    fn merge(&mut self, into: &str) -> Result<(), Failure> {
         let name = format!("refs/heads/{into}");
         let old = git::text(self.root, &["rev-parse", "--verify", &name])?;
         if old != self.onto {
@@ -783,6 +837,7 @@ impl Lander<'_> {
                 git::text(self.root, &["update-ref", &name, &head, &old])?;
             }
         }
+        self.published = true;
         self.recorded(self.step_event("merge", true, None, None, Some(head), Vec::new()));
         Ok(())
     }
@@ -790,13 +845,26 @@ impl Lander<'_> {
     /// After `step` failed: the branch back where it was, and the lock let
     /// go of when `releases`. The error to print.
     fn fail(mut self, step: &Step, failure: &Failure, releases: bool) -> String {
-        if self.mutated {
+        let rolls_back = self.mutated && !self.published && !failure.uncertain;
+        let mut rolled = Ok(());
+        if rolls_back {
             // Only this landing, holding the lock, changed the worktree,
-            // which was clean when it started: the branch goes back, and
-            // the untracked files a step left (never ignored ones) go.
+            // which was clean when the lock was taken: the branch goes
+            // back, and the untracked files a step left (never ignored
+            // ones) go.
             abort_rebase(self.root);
-            let _ = git::run(self.root, &["reset", "--quiet", "--hard", &self.before]);
-            let _ = git::run(self.root, &["clean", "--quiet", "--force", "-d"]);
+            rolled = git::run(self.root, &["reset", "--quiet", "--hard", &self.before]).and_then(
+                |out| {
+                    if out.status.success() {
+                        Ok(())
+                    } else {
+                        Err(git::reason(&out))
+                    }
+                },
+            );
+            if rolled.is_ok() {
+                let _ = git::run(self.root, &["clean", "--quiet", "--force", "-d"]);
+            }
         }
         let name = match step {
             Step::Take { .. } => "take the land lock",
@@ -820,10 +888,24 @@ impl Lander<'_> {
             }
             let _ = write!(out, "\n---");
         }
-        if self.mutated {
-            let _ = write!(out, "\nthe branch is back at {}", self.before);
-        } else {
+        let head = git::head(self.root).unwrap_or_default();
+        if self.published {
+            let _ = write!(
+                out,
+                "\nthe item is out already, at {head}: the branch is kept as it is"
+            );
+        } else if failure.uncertain {
+            let _ = write!(out, "\nthe branch is kept at {head}, as pushed or not");
+        } else if !self.mutated {
             let _ = write!(out, "\nnothing was changed");
+        } else if let Err(why) = &rolled {
+            let _ = write!(
+                out,
+                "\nthe branch could NOT be put back at {} ({why}): repair the worktree before landing again",
+                self.before
+            );
+        } else {
+            let _ = write!(out, "\nthe branch is back at {}", self.before);
         }
         let why = format!("failed at {name}");
         match self.held.take() {
@@ -1016,6 +1098,9 @@ fn capture(
         });
     }
     let kept = Arc::new(Mutex::new((Vec::new(), Vec::new())));
+    // Set once the grace is over: a pump still reading then lets go of
+    // its pipe at its next read, keeping and showing nothing more.
+    let closed = Arc::new(AtomicBool::new(false));
     let (done, finished) = mpsc::channel();
     let echo_stdout = log.is_some();
     let streams = [
@@ -1032,11 +1117,12 @@ fn capture(
     for (mut from, is_stdout) in streams.into_iter().flatten() {
         pumps += 1;
         let kept = Arc::clone(&kept);
+        let closed = Arc::clone(&closed);
         let done = done.clone();
         std::thread::spawn(move || {
             let mut chunk = [0; 8192];
             while let Ok(n) = from.read(&mut chunk) {
-                if n == 0 {
+                if n == 0 || closed.load(Ordering::SeqCst) {
                     break;
                 }
                 if !is_stdout || echo_stdout {
@@ -1064,6 +1150,7 @@ fn capture(
             break;
         }
     }
+    closed.store(true, Ordering::SeqCst);
     let (stdout, all) = std::mem::take(&mut *kept.lock().unwrap_or_else(PoisonError::into_inner));
     if let Some(log) = log {
         let mut file = OpenOptions::new()
@@ -1123,6 +1210,8 @@ fn alive(pid: u32, at: u64) -> bool {
 struct Record {
     item: String,
     branch: String,
+    /// The branch it lands on: its merge is looked for there.
+    main: String,
     host: String,
     pid: u32,
     started: u64,
@@ -1143,10 +1232,11 @@ struct Pushed {
 }
 
 impl Record {
-    fn taken(item: &str, branch: &str, me: &Me) -> Self {
+    fn taken(item: &str, branch: &str, main: &str, me: &Me) -> Self {
         Self {
             item: item.to_owned(),
             branch: branch.to_owned(),
+            main: main.to_owned(),
             host: me.host.clone(),
             pid: me.pid,
             started: me.started,
@@ -1157,8 +1247,8 @@ impl Record {
 
     fn message(&self) -> String {
         let mut m = format!(
-            "Land {LAND_REF}\n\nItem: {}\nBranch: {}\nHost: {}\nPid: {}\nStarted: {}\n",
-            self.item, self.branch, self.host, self.pid, self.started
+            "Land {LAND_REF}\n\nItem: {}\nBranch: {}\nMain: {}\nHost: {}\nPid: {}\nStarted: {}\n",
+            self.item, self.branch, self.main, self.host, self.pid, self.started
         );
         match &self.pushed {
             None => m.push_str("State: taken\n"),
@@ -1208,6 +1298,7 @@ impl Record {
         Some(Self {
             item: field("Item")?,
             branch: field("Branch")?,
+            main: field("Main")?,
             host: field("Host")?,
             pid: field("Pid")?.parse().ok()?,
             started: field("Started")?.parse().ok()?,
@@ -1230,7 +1321,9 @@ impl Record {
     }
 }
 
-/// `land --break`: frees a land ref taken before its push.
+/// `land --break`: frees a land ref taken before its push, or clears the
+/// landing that took a pushed one over (gone, a person says), the push
+/// still holding it.
 fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, String> {
     if config.land.to != Target::PullRequest {
         return Err(
@@ -1250,24 +1343,42 @@ fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
             "{LAND_REF} at {commit} can't be read as a land lock (offline?): it is left as it is"
         ));
     };
+    let journal = |why: &str| {
+        store.lock()?.append(
+            Kind::LandLock {
+                item: record.item.clone(),
+                lock: "ref".to_owned(),
+                action: "release".to_owned(),
+                why: why.to_owned(),
+            },
+            &Writer::here(root),
+        )
+    };
     if record.pushed.is_some() {
-        return Err(format!(
-            "the land lock is {}: only that merge or close frees it",
-            record.describe()
-        ));
+        if record.adopter.is_none() {
+            return Err(format!(
+                "the land lock is {}: only that merge or close frees it",
+                record.describe()
+            ));
+        }
+        // A landing that took the push over is gone: only it is cleared,
+        // and the push still holds the lock.
+        let cleared = Record {
+            adopter: None,
+            ..record.clone()
+        };
+        let new = refs::commit_with(root, &cleared.message())?;
+        refs::replace(root, LAND_REF, &commit, &new)?;
+        journal("adopter broken")?;
+        println!(
+            "cleared the landing that took over {}'s lock; its push still holds it",
+            record.item
+        );
+        return Ok(ExitCode::SUCCESS);
     }
     refs::delete(root, LAND_REF, &commit)?;
-    let item = record.item;
-    store.lock()?.append(
-        Kind::LandLock {
-            item: item.clone(),
-            lock: "ref".to_owned(),
-            action: "release".to_owned(),
-            why: "broken".to_owned(),
-        },
-        &Writer::here(root),
-    )?;
-    println!("freed the land lock of {item}");
+    journal("broken")?;
+    println!("freed the land lock of {}", record.item);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1279,6 +1390,12 @@ fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
 /// outcome is a second event. So one yes is one push, even for two at
 /// once, or one whose outcome never reached the journal.
 fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, String> {
+    if config.land.to == Target::PullRequest {
+        return Err(
+            "this project lands by pull request: its main moves only by a pull request's merge, never by push-main"
+                .to_owned(),
+        );
+    }
     if !git::has_remote(root, refs::REMOTE) {
         return Err(format!("this clone has no `{}` remote", refs::REMOTE));
     }
@@ -1288,12 +1405,18 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
     let commit = {
         let lock = store.lock()?;
         let events = lock.events()?;
+        // A reservation uses the answers before it; an outcome uses none,
+        // so a yes given while a push runs is still there after it.
         let since = events
             .iter()
-            .rposition(|e| matches!(e.kind, Kind::PushMain { .. }))
+            .rposition(|e| matches!(&e.kind, Kind::PushMain { state, .. } if state == "started"))
             .map_or(0, |i| i + 1);
         let answer = events[since..].iter().rev().find_map(|e| match &e.kind {
-            Kind::Floor { question, answer } if question == PUSH_MAIN => Some(answer.as_str()),
+            Kind::Floor {
+                question,
+                answer,
+                target,
+            } if question == PUSH_MAIN && target == main => Some(answer.as_str()),
             _ => None,
         });
         match answer {
@@ -1325,11 +1448,14 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
         commit
     };
     // The commit itself, not the branch, which a landing may move meanwhile.
-    let out = git::run(
+    // A git that doesn't start is a failed push too, journaled as one.
+    let why = match git::run(
         root,
         &["push", "--quiet", refs::REMOTE, &format!("{commit}:{name}")],
-    )?;
-    let why = (!out.status.success()).then(|| git::reason(&out));
+    ) {
+        Ok(out) => (!out.status.success()).then(|| git::reason(&out)),
+        Err(e) => Some(e),
+    };
     let recorded = store.lock().and_then(|lock| {
         lock.append(
             Kind::PushMain {
@@ -1403,7 +1529,7 @@ mod tests {
             pid: 42,
             started: 1_765_500_000,
         };
-        let taken = Record::taken("0001", "t0001-x", &me);
+        let taken = Record::taken("0001", "t0001-x", "main", &me);
         assert_eq!(Record::parse(&taken.message()), Some(taken.clone()));
         let pushed = Record {
             pushed: Some(Pushed {

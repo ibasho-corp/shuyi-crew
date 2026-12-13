@@ -162,6 +162,8 @@ pub enum Kind {
         question: String,
         /// `yes` or `no`.
         answer: String,
+        /// What it is about: for `push-main`, the branch pushed.
+        target: String,
     },
     /// The local `main`'s commit `commit` pushed to `origin`: `started`
     /// (the floor answer used, before git runs), then `pushed` or `failed`.
@@ -694,6 +696,7 @@ mod tests {
             Kind::Floor {
                 question: w(),
                 answer: w(),
+                target: w(),
             },
             Kind::PushMain {
                 commit: w(),

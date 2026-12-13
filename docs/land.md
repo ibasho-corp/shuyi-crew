@@ -78,7 +78,11 @@ output: its last 40 lines in the error, all of it in
 folder an attempt, so an earlier failure's log stays its own. The
 branch is put back where it was before the landing, and the untracked
 files a step left are removed (the worktree was clean when the landing
-began; ignored files are never touched). Before a push, the lock is let
+began, and is looked at again once the lock is taken, so a change made
+while it waited stops the landing instead; ignored files are never
+touched). If the branch can't be put back, the error says so. Once the
+item is out (pushed, or merged into `main`), nothing puts the branch
+back, a stop then included. Before a push, the lock is let
 go of at once, so the next item lands. Ctrl-C stops a landing the same
 way. A landing that never took the lock (it gave up waiting) changes
 nothing. A command's output is read for 5 seconds at most after it
@@ -86,7 +90,9 @@ ends, so a background process it left holding the pipes never holds the
 lock.
 
 A push that reports a failure may have reached `origin` all the same:
-the lock's record there says which. The lock is let go of by a
+the lock's record there says which. When even that can't be read, the
+branch is kept as it was pushed, and the error asks to compare
+`origin`'s branch and lock before landing again. The lock is let go of by a
 compare-and-swap on the record it had before the push, which fails if
 the push went through, so a published branch always keeps its lock.
 Once an item is pushed or merged, a journal write that fails is a
@@ -98,7 +104,8 @@ request's merge or close, so a late merge never bypasses the queue. Its
 own item may land again (a fix): it takes its own lock over, first
 writing who is taking it over by compare-and-swap, so two landings of
 the item never both do; if that landing fails, the pushed record it took
-over is put back.
+over is put back. While it runs, the lock is held whatever becomes of
+the push before (merged or closed).
 
 ## The land lock
 
@@ -134,6 +141,14 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   process with its id and start time). A lander on another machine can't
   see that, and waits. A person who knows the holder is gone frees it
   with `shuyi-crew land --break`, which refuses a pushed lock.
+- **The ref, pushed and being taken over** by a landing of its item, is
+  held while that landing runs. A lander on another machine can't see
+  whether it does; a person who knows it is gone clears it with
+  `shuyi-crew land --break`, which clears only that landing, by
+  compare-and-swap, and leaves the push holding the lock.
+
+The ref names the branch its item lands on, and its merge is looked for
+there, whatever the profile of the lander looking.
 
 Each is a compare-and-swap on the ref's commit, so a lander never lets
 go of a lock someone took after it looked. The planner's `verdict` is
@@ -143,20 +158,24 @@ this rule, unit-tested case by case.
 
 Pushing leaves the machine, which is on the floor at every control
 level: `land` never pushes a game's `main`. `shuyi-crew push-main` does,
-once the user's answer is in the journal:
+once the user's answer is in the journal; a project that lands by pull
+request is refused, its `main` moving only by a merge:
 
 ```text
 shuyi-crew floor push-main yes     the user's answer, a `floor` event
 shuyi-crew push-main               pushes main to origin, once
 ```
 
-Each push needs its own `yes`, recorded after the last push. Under the
+Each push needs its own `yes`, for the profile's `main` (the answer
+names it), recorded after the last push began. Under the
 journal's lock, `push-main` first reserves the yes, a `push-main` event
 `started` naming the commit; only then does git push that commit (not
 the branch, which a landing may move meanwhile), and a second event says
 `pushed` or `failed`. So one yes is one push, even for two at once, or
 for one whose outcome never reached the journal. A push that fails
-leaves the local `main` as it is: the queue goes on from it.
+leaves the local `main` as it is: the queue goes on from it. Only the
+answer's giving is checked: who may run `floor` is the harness's to
+restrict (Shuyi Studio's).
 
 ## The journal
 
