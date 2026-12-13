@@ -8,7 +8,14 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# `serde` is the planner's only dependency (Shuyi Engine's ADR-0187 §2),
+# without `std`: CI builds the crate for a target that has none.
 [dependencies]
+serde = { version = "1.0.230", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+ron = "0.12.3"
+serde_json = "1.0.157"
 
 [lints]
 workspace = true

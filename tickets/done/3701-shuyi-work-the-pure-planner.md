@@ -6,10 +6,10 @@ milestone: "Engine: studio"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["engine#2923", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 3701 — shuyi-crew-plan, the pure planner
@@ -153,22 +153,22 @@ score and the whys.
 
 ## Acceptance criteria
 
-- [ ] The crate stays pure: CI's no-std build, clippy's
+- [x] The crate stays pure: CI's no-std build, clippy's
       `float_arithmetic` and `disallowed-types`, and its `no_floats`
       test pass with `serde` its only dependency.
-- [ ] The golden table holds at least 12 cases: an exclusive clash, a
+- [x] The golden table holds at least 12 cases: an exclusive clash, a
       shared high-lift word, a soft hold, a speculative pick, the cap, a
       cycle, a blocking question, rank order, critical-path order, a done
       blocker that releases its item and an open one that holds it among
       them.
-- [ ] 3568's unit cases, copied from the engine with a line saying where
+- [x] 3568's unit cases, copied from the engine with a line saying where
       from, pass against `pair` unchanged (`engine#3569`'s wave pick is
       the engine's and isn't done: none of its cases is copied).
-- [ ] With given verdicts, `plan` holds a pair apart exactly as the
+- [x] With given verdicts, `plan` holds a pair apart exactly as the
       verdict says, whatever `pair` would score.
-- [ ] The same inputs in a shuffled order give the same plan.
-- [ ] Every held item has a `why`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] The same inputs in a shuffled order give the same plan.
+- [x] Every held item has a `why`.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -191,3 +191,66 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   every cycle. The `Permille` fold over every pair in 0..=1000.
 
 ## Completion notes
+
+`shuyi-crew-plan` is now the planner: `no_std`, `serde` (without `std`)
+its only dependency, no float. `model` holds ADR-0187 §2's types, each
+`#[non_exhaustive]` with `new` and `with_<field>` setters; the ids,
+`Permille` (private field, `0..=1000`, checked when deserialized) and
+`Lift` are plain values and say why they stay exhaustive. `score` is
+3568's `pair`, `score`, `holds_of` and lift words, copied from the
+engine's `conflicts.rs` with a header saying from where and what changed
+(paths are `path:` resource ids, the kinds and globs come from
+`Graph::resources`, the weights from `Params::weights`, a duplicate reads
+the same in any order). `glob` is the engine's `docs_rules::matches`,
+copied. `check` reports cycles (each strongly connected set), unknown
+blockers and discovered ids, a doubted id that isn't a blocker, dangling
+resources and `assumes`, duplicate ids and an item with no agent. `plan`
+normalizes its inputs (so a shuffled input gives the same plan, byte for
+byte), holds what isn't ready (cycle, blocker, discovered blocker,
+blocking question), sorts the ready by (rank, critical path descending,
+id), takes while `cap` agents and `sessions` sessions allow, no
+`Exclusive` resource is shared with a running or taken item (claims
+included) and the verdict (given, else `pair`'s) is together; an item
+scoring in `[speculate_from, hold_at)` waits for a second pass and runs
+as speculative with a `Soft` edge. Each held item has one why in
+ADR-0187 §2's form, cut to 160 bytes, its JSON carrying the code.
+
+Tests: 3568's pair cases (`src/score/tests.rs`, from the engine's
+`conflicts/tests.rs`, each ticket text written out as its footprint);
+the `Permille` fold over every pair in `0..=1000`; the golden table
+(`tests/golden/plans.ron`, 18 cases); the exhaustive sweep, shuffle
+invariance, random-graph cap and exclusive checks and the given-verdict
+test (`tests/properties.rs`). The shuffle test caught a bug before the
+PR: two given verdicts on one pair, written in opposite orders, picked
+different winners. The fix sorts them after normalizing the pair.
+
+Deviations:
+- Fields beyond ADR-0187 §2's list, all needed by the ticket's own text:
+  `Item::agents` and `Params::sessions` (as the ticket says), `u32` like
+  0003's cap rather than the ADR's `u8`; `Params::verdicts` (the given
+  verdicts); `Graph::decisions` (what `assumes` must name, for `check`);
+  `Graph::discovered` (the `Discovered` edges and `discovered` code);
+  `Resource::globs` (3568 counts a file both name as its resource, so
+  the score needs the globs); `Weights` is the engine's learned paths,
+  resources and words plus its seeded lift words, and `lift_words_in_use`
+  merges them as 3568 does. `Verdict` keeps 3568's JSON shape
+  (`together`, `score_permille`, `reasons`), so a project's `conflicts`
+  output reads straight into it. `Edge` has a `doubted` mark.
+- A learned rate is read whenever the weights list it, as 3568's code
+  does, not only at a support of 10 as ADR-0187 §2's text says: the copy
+  is unchanged, and the loader (3703) chooses what it lists.
+- 3568's cases of the report, its rendering, open PRs, the precision
+  file and the command are the engine's and aren't copied. The holds
+  part of its trust case is (`an_apart_is_held_by_its_rule_or_its_score`).
+- The four-item exhaustive sweep is about 27 million plans: a minute
+  even optimized, and far more unoptimized. `cargo test` sweeps every
+  graph of up to three items, and the four-item test is `#[ignore]`d with
+  its reason. A new CI job, `exhaustive`, runs it in release on every
+  pull request.
+- Not split, though past 1,000 lines: the split would move speculation
+  and the critical path (about 100 lines) to a new ticket while this
+  ticket's criteria ask for their golden cases. The size is mostly the
+  types' constructors and docs (ADR-0039, ADR-0151) and the copied score.
+
+Follow-ups: none (3703 loads a graph and hands it to `plan`; 3720 runs
+an item stacked on a doubted blocker).

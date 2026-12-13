@@ -1,0 +1,649 @@
+// The planner's golden table (ticket 3701): each case a graph, the running
+// items and the params in, the plan and its whys out. `tests/golden.rs`
+// plans each and compares, byte for byte.
+//
+// A resource id `path:<file>` is a file the item writes (scored by its
+// kind: a `.rs` file 350 permille); any other id is a declared resource.
+[
+    (
+        name: "an exclusive clash",
+        graph: (
+            items: [
+                (id: "1", resources: ["registry:keymap"]),
+                (id: "2", resources: ["registry:keymap"]),
+            ],
+            resources: [(id: "registry:keymap", mode: Exclusive)],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: exclusive,
+                        line: "2 waits: apart from 1: both write registry:keymap",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: InferredExclusive,
+                    why: (
+                        code: exclusive,
+                        line: "2 waits: apart from 1: both write registry:keymap",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a shared high-lift word",
+        graph: (
+            items: [
+                (id: "1", words: ["sprite"]),
+                (id: "2", words: ["sprite"]),
+                (id: "3", words: ["schema"]),
+            ],
+        ),
+        params: (
+            cap: 3,
+            weights: (
+                seeded_words: [
+                    (word: "sprite", lift: 4800, p: 377, support: 13),
+                    (word: "schema", lift: 2800, p: 220, support: 18),
+                ],
+            ),
+        ),
+        plan: Some((
+            run: [
+                "1",
+                "3",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: lift,
+                        line: "2 waits: apart from 1: both say \"sprite\" (4.8×)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: InferredExclusive,
+                    why: (
+                        code: lift,
+                        line: "2 waits: apart from 1: both say \"sprite\" (4.8×)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a soft hold",
+        graph: (
+            items: [
+                (id: "1", resources: ["path:src/a.rs", "path:src/b.rs", "path:src/c.rs"]),
+                (id: "2", resources: ["path:src/a.rs", "path:src/b.rs", "path:src/c.rs"]),
+            ],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: score,
+                        line: "2 waits: apart from 1: 726‰ (both write src/a.rs (350), both write src/b.rs (350), both write src/c.rs (350))",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "a speculative pick",
+        graph: (
+            items: [
+                (id: "1", resources: ["path:src/a.rs"]),
+                (id: "2", resources: ["path:src/a.rs"]),
+                (id: "3", resources: ["path:src/z.rs"]),
+            ],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "1",
+                "3",
+            ],
+            speculative: [
+                "2",
+            ],
+            held: [],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Soft,
+                    why: (
+                        code: score,
+                        line: "2 lands after 1: 350‰ (both write src/a.rs (350))",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a speculative pick waits for a clean item's slot",
+        graph: (
+            items: [
+                (id: "1", resources: ["path:src/a.rs"]),
+                (id: "2", resources: ["path:src/a.rs"]),
+                (id: "3", resources: ["path:src/z.rs"]),
+            ],
+        ),
+        params: (cap: 2),
+        plan: Some((
+            run: [
+                "1",
+                "3",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: cap,
+                        line: "2 waits: cap: 2 of 2 running",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "the cap",
+        graph: (items: [(id: "1"), (id: "2"), (id: "3")]),
+        params: (cap: 2),
+        plan: Some((
+            run: [
+                "1",
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "3",
+                    why: (
+                        code: cap,
+                        line: "3 waits: cap: 2 of 2 running",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "a cycle",
+        graph: (
+            items: [
+                (id: "1", blocked_by: ["3"]),
+                (id: "2", blocked_by: ["1"]),
+                (id: "3", blocked_by: ["2"]),
+                (id: "4"),
+            ],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "4",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: cycle,
+                        line: "1 waits: in a cycle: 1 → 3 → 2 → 1; blocked by 3 (open)",
+                    ),
+                ),
+                (
+                    item: "2",
+                    why: (
+                        code: cycle,
+                        line: "2 waits: in a cycle: 2 → 1 → 3 → 2; blocked by 1 (open)",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: cycle,
+                        line: "3 waits: in a cycle: 3 → 2 → 1 → 3; blocked by 2 (open)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (open)",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "2",
+                    to: "3",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 2 (open)",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "3",
+                    to: "1",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "1 waits: blocked by 3 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a blocking question",
+        graph: (items: [(id: "1"), (id: "2")]),
+        params: (cap: 3, open_blocking: [("Q-7", "1")]),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: question,
+                        line: "1 waits: waits for Q-7 (blocking question)",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "rank order",
+        graph: (items: [(id: "1", rank: 2), (id: "2", rank: 1), (id: "3", rank: 3)]),
+        params: (cap: 1),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: cap,
+                        line: "1 waits: cap: 1 of 1 running",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: cap,
+                        line: "3 waits: cap: 1 of 1 running",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "critical-path order",
+        graph: (
+            items: [
+                (id: "1"),
+                (id: "2"),
+                (id: "3", blocked_by: ["2"]),
+                (id: "4", blocked_by: ["3"]),
+            ],
+        ),
+        params: (cap: 1),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "3",
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 2 (open)",
+                    ),
+                ),
+                (
+                    item: "1",
+                    why: (
+                        code: cap,
+                        line: "1 waits: cap: 1 of 1 running",
+                    ),
+                ),
+                (
+                    item: "4",
+                    why: (
+                        code: blocked,
+                        line: "4 waits: blocked by 3 (open)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "2",
+                    to: "3",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "3 waits: blocked by 2 (open)",
+                    ),
+                    doubted: false,
+                ),
+                (
+                    from: "3",
+                    to: "4",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "4 waits: blocked by 3 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a done blocker releases its item",
+        graph: (items: [(id: "2", blocked_by: ["1"])], done: ["1"]),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (done)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "an open blocker holds its item",
+        graph: (items: [(id: "1"), (id: "2", blocked_by: ["1"])]),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (open)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a doubted blocker stays a hard edge, marked",
+        graph: (items: [(id: "1"), (id: "2", blocked_by: ["1"], doubted: ["1"])]),
+        running: [(item: "1")],
+        params: (cap: 3),
+        plan: Some((
+            run: [],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (running, doubted)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (running, doubted)",
+                    ),
+                    doubted: true,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a discovered blocker holds its item",
+        graph: (
+            items: [(id: "1"), (id: "2")],
+            discovered: [(item: "2", on: "1", worker: "w2")],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: discovered,
+                        line: "2 waits: blocked on 1 (found by w2)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Discovered,
+                    why: (
+                        code: discovered,
+                        line: "2 waits: blocked on 1 (found by w2)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a running item's claim clashes",
+        graph: (
+            items: [(id: "1"), (id: "2", resources: ["registry:keymap"]), (id: "3")],
+            resources: [(id: "registry:keymap", mode: Exclusive)],
+        ),
+        running: [(item: "1", claimed: ["registry:keymap"])],
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "3",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: exclusive,
+                        line: "2 waits: apart from 1: both write registry:keymap",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: InferredExclusive,
+                    why: (
+                        code: exclusive,
+                        line: "2 waits: apart from 1: both write registry:keymap",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "given verdicts in place of the score",
+        graph: (
+            items: [
+                (id: "1", resources: ["path:src/a.rs", "path:src/b.rs", "path:src/c.rs"]),
+                (id: "2", resources: ["path:src/a.rs", "path:src/b.rs", "path:src/c.rs"]),
+                (id: "3"),
+            ],
+        ),
+        params: (
+            cap: 3,
+            verdicts: [
+                (a: "2", b: "1", verdict: (together: true, score_permille: 0, reasons: [])),
+                (
+                    a: "1",
+                    b: "3",
+                    verdict: (
+                        together: false,
+                        score_permille: 1000,
+                        reasons: ["both write registry:contract-version (exclusive)"],
+                    ),
+                ),
+            ],
+        ),
+        plan: Some((
+            run: [
+                "1",
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "3",
+                    why: (
+                        code: exclusive,
+                        line: "3 waits: apart from 1: both write registry:contract-version",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "3",
+                    kind: InferredExclusive,
+                    why: (
+                        code: exclusive,
+                        line: "3 waits: apart from 1: both write registry:contract-version",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "agents and sessions count against their caps",
+        graph: (items: [(id: "1", agents: 2), (id: "2"), (id: "3")]),
+        running: [(item: "9")],
+        params: (cap: 3, sessions: 2),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: cap,
+                        line: "2 waits: cap: 2 of 2 sessions running",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: cap,
+                        line: "3 waits: cap: 2 of 2 sessions running",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "an item's agents count against the cap",
+        graph: (items: [(id: "1", agents: 3), (id: "2")]),
+        running: [(item: "9")],
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: cap,
+                        line: "1 waits: cap: 1 of 3 running, it needs 3",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+]

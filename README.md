@@ -23,9 +23,11 @@ users; they don't depend on either.
 
 ## Status
 
-Nothing works yet. The program prints its version and its help, and the
-planner's crate is empty but for the checks that keep it pure. The work
-is in [`tickets/open/`](tickets/open/).
+Nothing runs a session yet. The program reads a project's
+`shuyi-crew.ron`, runs the commands it names and prints a run's cap. The
+planner plans a wave from a graph of items, with a reason for each item
+it holds, but nothing hands it a graph yet. The work is in
+[`tickets/open/`](tickets/open/).
 
 ## License
 
