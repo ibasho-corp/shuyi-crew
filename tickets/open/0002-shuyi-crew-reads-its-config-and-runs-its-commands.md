@@ -36,6 +36,10 @@ None.
   and `ron`, both permissive): the schema of the docs page, with a clear
   error naming the field for a bad file, and "no `shuyi-crew.ron`
   here" (exit 0, nothing done) for a project without one.
+- `shuyi-crew cap` takes the file's `session` need in place of
+  `SessionNeed::DEFAULT` (`crates/shuyi-crew/src/main.rs`, from 0003),
+  through `SessionNeed::new`, and `checks` get `{jobs}` filled by
+  `cap::with_jobs`.
 - `shuyi-crew items`, `footprint <id>`, `conflicts <id>...` and
   `checks`: each runs the project's command in its root, replaces the
   placeholders, and prints the command's output, parsed where the schema
