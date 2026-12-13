@@ -1,40 +1,158 @@
 //! `shuyi-crew`, the program: runs many agent sessions on one repository's
-//! tickets at once. Nothing works yet; it prints its version and its help.
+//! tickets at once. Today it reads a project's `shuyi-crew.ron` and runs
+//! the commands it names (ticket 0002); planning comes with the planner.
 
+mod config;
+mod run;
+
+use std::path::Path;
 use std::process::ExitCode;
+
+use config::{Commands, FILE};
+use run::{ProjectCommand, check_id};
 
 const HELP: &str = "\
 shuyi-crew: run many agent sessions on one repository's tickets at once
 
-Nothing works yet: the commands come with Shuyi Crew's tickets.
+It reaches a project only through the commands its shuyi-crew.ron names
+(docs/shuyi-crew-ron.md), run in the current folder, the project's root.
+Without a shuyi-crew.ron there, it says so and exits 0, doing nothing.
 
 usage:
-  shuyi-crew --help       print this help
-  shuyi-crew --version    print the version
+  shuyi-crew items                print the items ready to start, one a line,
+                                  its id first
+  shuyi-crew footprint <id>       print an item's footprint (JSON)
+  shuyi-crew conflicts <id>...    print which items may run together (JSON)
+  shuyi-crew checks               run the checks; exit 1 when one fails
+  shuyi-crew --help               print this help
+  shuyi-crew --version            print the version
+
+Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage.
 ";
+
+/// A subcommand, its arguments checked.
+enum Subcommand {
+    Items,
+    Footprint(String),
+    Conflicts(Vec<String>),
+    Checks,
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let subcommand = match words.as_slice() {
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
         ["--version" | "-V"] => {
             println!("shuyi-crew {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
-        _ => {
-            eprintln!(
-                "shuyi-crew: unknown arguments `{}`\n\n{HELP}",
-                args.join(" ")
-            );
-            ExitCode::from(2)
+        ["items"] => Subcommand::Items,
+        ["footprint", id] => Subcommand::Footprint((*id).to_owned()),
+        ["conflicts", ids @ ..] if !ids.is_empty() => {
+            Subcommand::Conflicts(ids.iter().map(|id| (*id).to_owned()).collect())
+        }
+        ["checks"] => Subcommand::Checks,
+        _ => return usage(&format!("unknown arguments `{}`", args.join(" "))),
+    };
+    let ids: &[String] = match &subcommand {
+        Subcommand::Footprint(id) => std::slice::from_ref(id),
+        Subcommand::Conflicts(ids) => ids,
+        Subcommand::Items | Subcommand::Checks => &[],
+    };
+    for id in ids {
+        if let Err(e) = check_id(id) {
+            return usage(&e);
         }
     }
+
+    let root = Path::new(".");
+    let config = match config::load(root) {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            eprintln!("shuyi-crew: no `{FILE}` here: nothing to do");
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => return error(&e),
+    };
+    match run(root, &config.commands, &subcommand) {
+        Ok(code) => code,
+        Err(e) => error(&e),
+    }
+}
+
+/// Runs `subcommand` with `commands` in `root`.
+fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<ExitCode, String> {
+    match subcommand {
+        Subcommand::Items => {
+            let command = ProjectCommand::new("commands.items", &commands.items, &[]);
+            for item in command.items(root)? {
+                if item.rest.is_empty() {
+                    println!("{}", item.id);
+                } else {
+                    println!("{}  {}", item.id, item.rest);
+                }
+            }
+        }
+        Subcommand::Footprint(id) => {
+            let command =
+                ProjectCommand::new("commands.footprint", &commands.footprint, &[("{id}", id)]);
+            print_json(&command.json(root)?)?;
+        }
+        Subcommand::Conflicts(ids) => {
+            let ids = ids.join(" ");
+            let command = ProjectCommand::new(
+                "commands.conflicts",
+                &commands.conflicts,
+                &[("{ids}", &ids)],
+            );
+            print_json(&command.json(root)?)?;
+        }
+        Subcommand::Checks => return checks(root, &commands.checks),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Runs every check, then says which passed: exit 1 when one failed.
+fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
+    let mut results = Vec::new();
+    for (i, check) in checks.iter().enumerate() {
+        let command = ProjectCommand::new(&format!("commands.checks[{i}]"), check, &[]);
+        let result = command.status(root)?;
+        results.push((command, result));
+    }
+    let mut passed = true;
+    for (command, result) in &results {
+        match result {
+            Ok(()) => println!("pass  {}", command.line),
+            Err(why) => {
+                passed = false;
+                println!("fail  {}  ({why})", command.line);
+            }
+        }
+    }
+    Ok(if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn print_json(value: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    println!("{text}");
+    Ok(())
+}
+
+fn usage(why: &str) -> ExitCode {
+    eprintln!("shuyi-crew: {why}\n\n{HELP}");
+    ExitCode::from(2)
+}
+
+fn error(why: &str) -> ExitCode {
+    eprintln!("shuyi-crew: {why}");
+    ExitCode::FAILURE
 }
