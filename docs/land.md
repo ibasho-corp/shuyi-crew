@@ -133,7 +133,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   merge; the lock kept `main` there meanwhile) or closed (`origin` no
   longer has the branch). Until then every other lander waits, whatever
   became of the lander that pushed; only the same item, on the same
-  branch, takes it over, while no other landing of it is (one alive, or
+  branch and for the same `main`, takes it over, while no other landing
+  of it is (one alive, or
   on another machine). Shuyi Crew reads no pull request from the host:
   a pull request closed with its branch kept holds the lock until the
   branch is deleted.
@@ -168,7 +169,7 @@ shuyi-crew push-main               pushes main to origin, once
 ```
 
 Each push needs its own `yes`, for the profile's `main` (the answer
-names it), recorded after the last push began. Under the
+names it), recorded after the last push of that branch began. Under the
 journal's lock, `push-main` first reserves the yes, a `push-main` event
 `started` naming the commit; only then does git push that commit (not
 the branch, which a landing may move meanwhile), and a second event says

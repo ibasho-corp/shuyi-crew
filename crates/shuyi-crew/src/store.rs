@@ -170,6 +170,8 @@ pub enum Kind {
     PushMain {
         /// The commit pushed.
         commit: String,
+        /// The branch pushed: a push of it uses only the answers for it.
+        target: String,
         /// `started`, `pushed` or `failed`.
         state: String,
         /// Why it failed, if it did.
@@ -700,6 +702,7 @@ mod tests {
             },
             Kind::PushMain {
                 commit: w(),
+                target: w(),
                 state: w(),
                 why: None,
             },

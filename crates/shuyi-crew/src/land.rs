@@ -448,7 +448,12 @@ impl Lander<'_> {
                 "{LAND_REF} at {commit}, which isn't a land lock this program reads"
             )));
         };
-        let mine = record.item == self.item && record.branch == self.branch;
+        // Its own item, on its own branch, landing on the same main: a
+        // profile naming another main can't take over a push made for this
+        // one.
+        let mine = record.item == self.item
+            && record.branch == self.branch
+            && record.main == self.config.land.main;
         match verdict(self.see(&record, &me), mine) {
             LockVerdict::Wait => Ok(Tried::Busy(record.describe())),
             LockVerdict::Free(freed) => {
@@ -1482,7 +1487,10 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
         // so a yes given while a push runs is still there after it.
         let since = events
             .iter()
-            .rposition(|e| matches!(&e.kind, Kind::PushMain { state, .. } if state == "started"))
+            .rposition(|e| {
+                matches!(&e.kind, Kind::PushMain { state, target, .. }
+                    if state == "started" && target == main)
+            })
             .map_or(0, |i| i + 1);
         let answer = events[since..].iter().rev().find_map(|e| match &e.kind {
             Kind::Floor {
@@ -1513,6 +1521,7 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
         lock.append(
             Kind::PushMain {
                 commit: commit.clone(),
+                target: main.clone(),
                 state: "started".to_owned(),
                 why: None,
             },
@@ -1533,6 +1542,7 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
         lock.append(
             Kind::PushMain {
                 commit: commit.clone(),
+                target: main.clone(),
                 state: if why.is_none() { "pushed" } else { "failed" }.to_owned(),
                 why: why.clone(),
             },
