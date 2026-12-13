@@ -400,8 +400,13 @@ impl Origin for GitOrigin {
 
     fn history(&self, rev: &str) -> Result<Vec<String>, String> {
         // A plain fetch keeps a shallow clone's boundary: its history would
-        // miss ids given before it.
-        if git::text(&self.root, &["rev-parse", "--is-shallow-repository"])? == "true" {
+        // miss ids given before it. `--unshallow` can succeed and leave it
+        // shallow when `origin` is shallow too, so it is asked again.
+        let shallow = || {
+            git::text(&self.root, &["rev-parse", "--is-shallow-repository"])
+                .map(|answer| answer == "true")
+        };
+        if shallow()? {
             git::text(
                 &self.root,
                 &["fetch", "--no-tags", "-q", "--unshallow", refs::REMOTE],
@@ -412,6 +417,14 @@ impl Origin for GitOrigin {
                      `git fetch --unshallow origin`"
                 )
             })?;
+            if shallow()? {
+                return Err(
+                    "this clone is still shallow after `git fetch --unshallow origin`: \
+                     `origin`'s own history is cut short, so ids given before it can't be \
+                     read; run it from a clone of the whole history"
+                        .to_owned(),
+                );
+            }
         }
         // `-m`: a file a merge adds counts too; `-z`: names as they are,
         // never quoted.

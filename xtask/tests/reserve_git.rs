@@ -281,3 +281,60 @@ fn history_counts_merges_odd_names_and_a_shallow_clones_past() {
         "{out:?}"
     );
 }
+
+#[test]
+fn a_clone_still_shallow_because_origin_is_shallow_is_an_error() {
+    let (seed, _repo) = setup("shallow-origin");
+    for i in 2..=4 {
+        ticket(&seed, &format!("notes/{i}.txt"));
+        git(&seed, &["add", "."]);
+        git(&seed, &["commit", "--quiet", "-m", &format!("commit {i}")]);
+    }
+    let root = seed.parent().unwrap_or(&seed).to_path_buf();
+    let url = |dir: &Path| {
+        format!(
+            "file:///{}",
+            dir.to_string_lossy()
+                .replace('\\', "/")
+                .trim_start_matches('/')
+        )
+    };
+    // `origin` itself holds only the last two commits.
+    git(
+        &root,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            "--depth",
+            "2",
+            &url(&seed),
+            "cut.git",
+        ],
+    );
+    git(
+        &root,
+        &[
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            &url(&root.join("cut.git")),
+            "client",
+        ],
+    );
+    let repo = GitOrigin {
+        root: root.join("client"),
+        gh: "no-such-gh-program-0032".to_owned(),
+    };
+    let Err(err) = repo.history(ids::MAIN) else {
+        panic!("a history cut short is an error, never a shorter list");
+    };
+    assert!(err.contains("still shallow"), "{err}");
+    let out = ids::next(&repo, 1, true, Ok("o/r:b".to_owned()));
+    assert!(out.lines.is_empty(), "{out:?}");
+    assert!(
+        out.errors.iter().any(|e| e.contains("still shallow")),
+        "{out:?}"
+    );
+}
