@@ -163,13 +163,14 @@ pub enum Kind {
         /// `yes` or `no`.
         answer: String,
     },
-    /// The local `main`, at `commit`, pushed to `origin`, or tried.
+    /// The local `main`'s commit `commit` pushed to `origin`: `started`
+    /// (the floor answer used, before git runs), then `pushed` or `failed`.
     PushMain {
         /// The commit pushed.
         commit: String,
-        /// Whether `origin` took it.
-        ok: bool,
-        /// Why not, if it didn't.
+        /// `started`, `pushed` or `failed`.
+        state: String,
+        /// Why it failed, if it did.
         why: Option<String>,
     },
 }
@@ -696,7 +697,7 @@ mod tests {
             },
             Kind::PushMain {
                 commit: w(),
-                ok: true,
+                state: w(),
                 why: None,
             },
         ];

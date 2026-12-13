@@ -94,7 +94,8 @@ pub fn replace(root: &Path, name: &str, old: &str, new: &str) -> Result<(), Stri
     push(
         root,
         &format!("--force-with-lease={name}:{old}"),
-        &format!("+{new}:{name}"),
+        // No `+`: it would force the update past a stale lease.
+        &format!("{new}:{name}"),
         name,
     )
     .map_err(|p| match p {

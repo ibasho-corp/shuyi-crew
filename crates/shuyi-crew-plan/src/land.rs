@@ -181,6 +181,10 @@ pub fn land_steps(item: &str, main: &str, land: &Land) -> Vec<Step> {
 /// or was stopped there, lets go of the lock at once. It does until its
 /// push has begun: after it, nothing lets go but the pull request's merge
 /// or close ([`verdict`]), so a late merge never bypasses the queue. A
+/// push that fails is let go of only as the lock was before it: the push
+/// writes the branch and the lock's pushed record in one atomic update,
+/// and the release is a compare-and-swap on the record before it, so a
+/// push that reached `origin` after all keeps its lock. A
 /// landing that took over its own pushed lock ([`LockVerdict::Adopt`]) is
 /// past a push already: it keeps the lock too.
 pub fn releases_on_failure(steps: &[Step], failed: usize, adopted: bool) -> bool {
@@ -207,6 +211,9 @@ pub enum LockHeld {
         merged: bool,
         /// `origin` no longer has the branch, and it isn't merged.
         closed: bool,
+        /// Another landing of its item is taking it over: its lander is
+        /// alive, or on another machine, where it can't be seen.
+        adopting: bool,
     },
 }
 
@@ -249,8 +256,9 @@ pub enum LockVerdict {
 /// is its own item's on its own branch when `mine`.
 ///
 /// - Pushed: merged or closed, anyone frees it; else only its own item
-///   takes it over, and every other lander waits. Nothing else frees it,
-///   not a crash and not `land --break`.
+///   takes it over, one landing at a time (a compare-and-swap writes who
+///   is taking it over first), and every other lander waits. Nothing else
+///   frees it, not a crash and not `land --break`.
 /// - Taken: only a lander on its holder's machine can tell its holder is
 ///   gone, and frees it then. Across machines, a lander waits; a person
 ///   who knows the holder crashed frees it with `land --break`.
@@ -258,7 +266,9 @@ pub fn verdict(held: LockHeld, mine: bool) -> LockVerdict {
     match held {
         LockHeld::Pushed { merged: true, .. } => LockVerdict::Free(Freed::Merged),
         LockHeld::Pushed { closed: true, .. } => LockVerdict::Free(Freed::Closed),
-        LockHeld::Pushed { .. } if mine => LockVerdict::Adopt,
+        LockHeld::Pushed {
+            adopting: false, ..
+        } if mine => LockVerdict::Adopt,
         LockHeld::Taken {
             here: true,
             alive: false,
@@ -406,19 +416,33 @@ mod tests {
 
     #[test]
     fn a_pushed_lock_is_freed_only_by_its_merge_or_close() {
-        let pushed = |merged, closed| LockHeld::Pushed { merged, closed };
+        let pushed = |merged, closed, adopting| LockHeld::Pushed {
+            merged,
+            closed,
+            adopting,
+        };
         for mine in [false, true] {
-            assert_eq!(
-                verdict(pushed(true, false), mine),
-                LockVerdict::Free(Freed::Merged)
-            );
-            assert_eq!(
-                verdict(pushed(false, true), mine),
-                LockVerdict::Free(Freed::Closed)
-            );
+            for adopting in [false, true] {
+                assert_eq!(
+                    verdict(pushed(true, false, adopting), mine),
+                    LockVerdict::Free(Freed::Merged)
+                );
+                assert_eq!(
+                    verdict(pushed(false, true, adopting), mine),
+                    LockVerdict::Free(Freed::Closed)
+                );
+            }
         }
-        assert_eq!(verdict(pushed(false, false), false), LockVerdict::Wait);
-        assert_eq!(verdict(pushed(false, false), true), LockVerdict::Adopt);
+        assert_eq!(
+            verdict(pushed(false, false, false), false),
+            LockVerdict::Wait
+        );
+        assert_eq!(
+            verdict(pushed(false, false, false), true),
+            LockVerdict::Adopt
+        );
+        // Another landing of the same item is taking it over: one at a time.
+        assert_eq!(verdict(pushed(false, false, true), true), LockVerdict::Wait);
     }
 
     #[test]

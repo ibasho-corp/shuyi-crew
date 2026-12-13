@@ -50,14 +50,17 @@ program runs them in order and journals each:
 5. **Push or merge**:
    - by pull request (`land.to: PullRequest`, Shuyi Engine, whose
      profile counts a pull request's push as approved, ADR-0187 §6): the
-     branch is pushed, and the landing ends there. The lock is held
-     until the pull request merges or closes, so the next item rebases on
-     a `main` that has this one;
+     branch and the lock's pushed record go to `origin` in one atomic
+     push (`git push --atomic`), each leased on what the landing last
+     saw, so no lander ever sees one without the other, and the landing
+     ends there. The lock is held until the pull request merges or
+     closes, so the next item rebases on a `main` that has this one;
    - on the local `main` (`land.to: LocalMain`, the default, a game):
      `main` is fast-forwarded to the branch (in the worktree that has
      `main` checked out, if one does), and the lock is let go of.
 
-The commands get these placeholders: `{item}`; `{onto}`, the `main`
+The rebase never moves another branch (`rebase.updateRefs` is off for
+it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
 commit rebased on; `{fork}`, where the branch forked from it; `{before}`,
 the branch's commit before the landing; `{jobs}`, the machine's cores. A
 renumber tells whether the item took a number from `{fork}` to
@@ -71,16 +74,31 @@ lands.
 A step that fails (a command's exit other than 0, a conflict that isn't
 mechanical, a push refused) fails the landing, exit 1, with the step's
 output: its last 40 lines in the error, all of it in
-`<git common dir>/shuyi-crew/land/<item>/<step>.log`. The branch is put
-back where it was before the landing, and, before a push, the lock is
-let go of at once, so the next item lands. Ctrl-C stops a landing the
-same way.
+`<git common dir>/shuyi-crew/land/<item>/<attempt>/<step>.log`, one
+folder an attempt, so an earlier failure's log stays its own. The
+branch is put back where it was before the landing, and the untracked
+files a step left are removed (the worktree was clean when the landing
+began; ignored files are never touched). Before a push, the lock is let
+go of at once, so the next item lands. Ctrl-C stops a landing the same
+way. A landing that never took the lock (it gave up waiting) changes
+nothing. A command's output is read for 5 seconds at most after it
+ends, so a background process it left holding the pipes never holds the
+lock.
+
+A push that reports a failure may have reached `origin` all the same:
+the lock's record there says which. The lock is let go of by a
+compare-and-swap on the record it had before the push, which fails if
+the push went through, so a published branch always keeps its lock.
+Once an item is pushed or merged, a journal write that fails is a
+warning, never a failure that would put back a branch already out.
 
 After its push, a landing that fails (its pull request's checks go red)
 or is stopped keeps the lock: nothing lets go of it but the pull
 request's merge or close, so a late merge never bypasses the queue. Its
-own item may land again (a fix): it takes its own lock over, and keeps
-it.
+own item may land again (a fix): it takes its own lock over, first
+writing who is taking it over by compare-and-swap, so two landings of
+the item never both do; if that landing fails, the pushed record it took
+over is put back.
 
 ## The land lock
 
@@ -107,7 +125,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   merge; the lock kept `main` there meanwhile) or closed (`origin` no
   longer has the branch). Until then every other lander waits, whatever
   became of the lander that pushed; only the same item, on the same
-  branch, takes it over. Shuyi Crew reads no pull request from the host:
+  branch, takes it over, while no other landing of it is (one alive, or
+  on another machine). Shuyi Crew reads no pull request from the host:
   a pull request closed with its branch kept holds the lock until the
   branch is deleted.
 - **The ref, taken before its push**, is let go of by a lander on the
@@ -131,9 +150,13 @@ shuyi-crew floor push-main yes     the user's answer, a `floor` event
 shuyi-crew push-main               pushes main to origin, once
 ```
 
-Each push needs its own `yes`, recorded after the last push. A push that
-fails is journaled, and leaves the local `main` as it is: the queue goes
-on from it.
+Each push needs its own `yes`, recorded after the last push. Under the
+journal's lock, `push-main` first reserves the yes, a `push-main` event
+`started` naming the commit; only then does git push that commit (not
+the branch, which a landing may move meanwhile), and a second event says
+`pushed` or `failed`. So one yes is one push, even for two at once, or
+for one whose outcome never reached the journal. A push that fails
+leaves the local `main` as it is: the queue goes on from it.
 
 ## The journal
 
@@ -146,7 +169,7 @@ Every step is an event ([`live-state.md`](live-state.md)):
   `renumber`, `regenerate`, `bless`, `checks`, `push`, `merge`, each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
-- `floor` and `push-main`.
+- `floor`, and `push-main` (`started`, then `pushed` or `failed`).
 
 When ticket 3752 is done, `land` writes its `landed` event when the
 item is on `main`.

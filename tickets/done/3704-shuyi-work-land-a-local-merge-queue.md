@@ -209,8 +209,9 @@ Deviations, each minimal:
   tell whether the item took a number and which one `main` is at.
 - "A floor answer recorded in the journal" had nothing to record it:
   `shuyi-crew floor push-main <yes|no>` writes a `floor` event, and
-  `shuyi-crew push-main` pushes once per `yes`, journaling a
-  `push-main` event either way.
+  `shuyi-crew push-main` pushes once per `yes`: it reserves the yes
+  (a `push-main` event `started`, under the journal's lock) before git
+  runs, pushes that commit, and journals how it ended.
 - A stop is Ctrl-C, caught with the `ctrlc` crate (MIT OR Apache-2.0):
   the step's command ends, and the landing lets go as a failure does.
 - Not split, though past 1,000 lines (about 3,200 with the tests and
@@ -231,5 +232,14 @@ engine as a ticket there when the engine is planned with Shuyi Crew, as
 the ticket says; `docs/land.md`, *Shuyi Engine's half*, says what to
 ask. A pull request closed with its branch kept holds the lock until
 the branch is deleted, since Shuyi Crew reads no pull request: 0011.
+
+After review: the pull request's push writes the branch and the lock's
+pushed record in one atomic push, so no lander sees one without the
+other, and a push that reports a failure but reached `origin` keeps its
+lock (the release leases on the record before it). Taking over one's
+own pushed lock is a compare-and-swap first. A landing that never took
+the lock changes nothing; a failed one removes the untracked files its
+steps left. The wait's deadline holds before every retry, each attempt
+keeps its own logs, and a journal write after publication only warns.
 
 Follow-ups: 0011.

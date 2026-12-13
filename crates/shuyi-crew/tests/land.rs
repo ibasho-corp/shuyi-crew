@@ -28,6 +28,9 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
+/// A file the fixture's checks wait for, when set: the test writes it once
+/// the other lander is seen waiting.
+const GO: &str = "SHUYI_CREW_FIXTURE_GO";
 
 // ---- The fixture's steps ------------------------------------------------
 
@@ -119,7 +122,10 @@ fn fixture_bless() {
         return;
     }
     let here = Path::new(".");
-    fs::write("golden.txt", golden_of(here)).unwrap_or_else(|e| panic!("{e}"));
+    // The goldens there are: a project that dropped its golden has none.
+    if here.join("golden.txt").exists() {
+        fs::write("golden.txt", golden_of(here)).unwrap_or_else(|e| panic!("{e}"));
+    }
     let pinned = read(here, "replay.txt");
     let now = replay_of(here);
     assert!(
@@ -151,8 +157,8 @@ fn fixture_mechanical() {
 }
 
 /// `commands.checks`: the golden and the replay are the code's, and the
-/// version is a number. With `slow` in the code folder's sibling `notes/`,
-/// it takes two seconds, so a landing is still running when the next
+/// version is a number. With [`GO`] set, it first waits (two minutes at
+/// most) for that file, so a landing is still running when the next
 /// starts.
 #[test]
 #[ignore = "a step of the fixture project, run by `land`"]
@@ -161,10 +167,16 @@ fn fixture_checks() {
         return;
     }
     let here = Path::new(".");
-    if here.join("notes/slow").exists() {
-        std::thread::sleep(Duration::from_secs(2));
+    if let Some(go) = std::env::var_os(GO) {
+        let end = Instant::now() + Duration::from_secs(120);
+        while !Path::new(&go).exists() {
+            assert!(Instant::now() < end, "no go file: {}", go.display());
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
-    assert_eq!(read(here, "golden.txt"), golden_of(here), "golden.txt");
+    if here.join("golden.txt").exists() {
+        assert_eq!(read(here, "golden.txt"), golden_of(here), "golden.txt");
+    }
     assert_eq!(read(here, "replay.txt"), replay_of(here), "replay.txt");
     let version = read(here, "VERSION");
     assert!(version.trim().parse::<u32>().is_ok(), "VERSION: {version}");
@@ -198,8 +210,12 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
 }
 
-fn spawn(dir: &Path, args: &[&str]) -> Child {
-    crew_command(dir, args)
+fn spawn(dir: &Path, args: &[&str], go: Option<&Path>) -> Child {
+    let mut command = crew_command(dir, args);
+    if let Some(go) = go {
+        command.env(GO, go);
+    }
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -546,7 +562,7 @@ fn two_landers_in_one_clone_take_turns() {
         "a",
         &Change {
             bump: true,
-            note: Some("slow"),
+            note: Some("a"),
             ..Change::default()
         },
     );
@@ -559,9 +575,15 @@ fn two_landers_in_one_clone_take_turns() {
             ..Change::default()
         },
     );
-    let first = spawn(&a, &["land", "0001"]);
+    // The first landing's checks wait for `go`, written only once the
+    // second is seen waiting for the lock.
+    let go = main.with_file_name("turns-go");
+    let _ = fs::remove_file(&go);
+    let first = spawn(&a, &["land", "0001"], Some(&go));
     wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
-    let second = spawn(&b, &["land", "0002", "--every", "1"]);
+    let second = spawn(&b, &["land", "0002", "--every", "1"], None);
+    wait_for(&main, |e| is(e, "land-lock", "0002", "action", "wait"));
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
     let (first, second) = (finish(first), finish(second));
     assert!(first.status.success(), "{first:?}");
     assert!(second.status.success(), "{second:?}");
@@ -610,8 +632,14 @@ fn a_game_pushes_main_only_after_a_floor_answer_and_a_failed_push_stops_nothing(
         "{out:?}"
     );
     let journal = events(&main);
-    let push = find(&journal, |e| e["kind"] == "push-main");
-    assert_eq!(journal[push]["ok"], false);
+    let pushes: Vec<&Value> = journal
+        .iter()
+        .filter(|e| e["kind"] == "push-main")
+        .collect();
+    assert_eq!(pushes.len(), 2, "{journal:#?}");
+    assert_eq!(pushes[0]["state"], "started");
+    assert_eq!(pushes[1]["state"], "failed");
+    assert_eq!(pushes[0]["commit"], git(&main, &["rev-parse", "main"]));
 
     // The queue goes on from the local main.
     landed(&b, "0002");
@@ -732,7 +760,7 @@ fn two_landers_in_two_clones_wait_for_the_first_pull_request_to_merge() {
     assert_eq!(git(&origin, &["show", "a:VERSION"]), "2");
     assert!(land_ref(&one).contains("refs/shuyi-crew/land"));
 
-    let second = spawn(&two, &["land", "0002", "--every", "1"]);
+    let second = spawn(&two, &["land", "0002", "--every", "1"], None);
     wait_for(&two, |e| is(e, "land-lock", "0002", "action", "wait"));
     merge_pr(&one, "a");
     let second = finish(second);
@@ -814,6 +842,75 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("failed at bless"), "{out:?}");
     assert_eq!(land_ref(&one), "");
+}
+
+#[test]
+fn a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree() {
+    let main = folder("deadline/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let go = main.with_file_name("deadline-go");
+    let _ = fs::remove_file(&go);
+    let first = spawn(&a, &["land", "0001"], Some(&go));
+    wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
+    // A second landing of the same worktree: it waits, gives up, and
+    // leaves the first one's work alone.
+    let out = crew(&a, &["land", "0001", "--every", "1", "--wait", "1"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = stderr(&out);
+    assert!(e.contains("gave up waiting"), "{e}");
+    assert!(e.contains("nothing was changed"), "{e}");
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let first = finish(first);
+    assert!(first.status.success(), "{first:?}");
+    assert!(main.join("notes/a").exists());
+    let journal = events(&main);
+    let takes = journal
+        .iter()
+        .filter(|e| is(e, "land-lock", "0001", "action", "take"))
+        .count();
+    assert_eq!(takes, 1, "{journal:#?}");
+}
+
+#[test]
+fn a_mechanical_file_main_deleted_is_left_deleted() {
+    let main = folder("deleted/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    // `a` drops the golden, which `b` changes.
+    fs::remove_file(a.join("golden.txt")).unwrap_or_else(|e| panic!("{e}"));
+    git(&a, &["add", "--all"]);
+    git(&a, &["commit", "--quiet", "-m", "no golden"]);
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    landed(&a, "0001");
+    // `b`'s change to it conflicts with the deletion, which is kept.
+    landed(&b, "0002");
+    let journal = events(&main);
+    let rebase = find(&journal, |e| is(e, "land-step", "0002", "step", "rebase"));
+    assert_eq!(journal[rebase]["paths"], serde_json::json!(["golden.txt"]));
+    assert!(!main.join("golden.txt").exists());
+    assert_eq!(read(&main, "code/b.txt"), "b1, by b\nb2\n");
 }
 
 #[test]
