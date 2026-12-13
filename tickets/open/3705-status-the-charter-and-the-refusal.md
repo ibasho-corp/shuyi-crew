@@ -2,7 +2,7 @@
 id: "3705"
 title: "shuyi-crew status rebuilds a chat's working memory in one budgeted answer, and a state-changing call without a fresh charter read is refused"
 type: feature
-milestone: "Engine: studio"
+milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high

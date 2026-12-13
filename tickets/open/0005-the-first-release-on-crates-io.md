@@ -6,7 +6,7 @@ milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0001", "0002", "0003", "0006"]
+blocked_by: ["0001", "0002", "0003", "0010", "3701", "3703", "3704", "3705", "3706", "3708", "engine#3513", "engine#3516", "engine#3758", "engine#3917"]
 nick_input: setup
 completed:
 ---
@@ -19,16 +19,27 @@ The crate names `shuyi-crew` and `shuyi-crew-plan` are held on crates.io
 by `0.0.0` placeholders (`engine#3757`). The first release is a version
 that does something: Shuyi Crew reads a project's `shuyi-crew.ron` and
 runs its commands (0002), with the agent cap (0003), its tickets linted
-(0001), and whichever of the tickets moved from Shuyi Engine
-(`engine#3758`) Nick wants in it.
+(0001), and the MVP the tickets moved from Shuyi Engine
+(`engine#3758`) and 0010 make of it (*Nick input*).
 
 ## Nick input
 
 **Setup:** publish the two crates with a crates.io token of your own,
 scoped to them and short-lived, when the agent says they are ready
-(the agent never handles the token). Before that, a product decision:
-which of the moved tickets the first release waits for (`blocked_by`
-here then names them).
+(the agent never handles the token).
+
+**Decided** (Nick, 2026-12-12): the first release is the MVP, "minimally
+useful", not the skeleton `main` is today: one chat runs several
+tickets at once, each on its own branch, none on another's files, and
+lands each that passes the project's checks. It waits for 0010 (`plan`),
+3703 (done the same day), 3704 and 3708, none of them cut down, and everything they wait
+on: 3705 and 3706 (3708's blockers), and the engine's `engine#3513` and
+`engine#3917` (theirs). `blocked_by` names them all, the done ones too.
+
+0006 is no longer a blocker (the agent's call, 2026-12-12): its
+acceptance needs the engine's `crew-watch.yml` (`engine#3772`), which
+waits on `engine#3771`, so it could only hold the release on the
+engine. It wires the releases after the first to the engine's watcher.
 
 ## Scope
 
@@ -45,8 +56,8 @@ here then names them).
 
 ## Implementation steps
 
-1. Ask Nick which moved tickets the release waits for; write them into
-   `blocked_by`.
+1. *(Done 2026-12-12: Nick's answer is in* Nick input *and*
+   `blocked_by`*.)*
 2. When they're done, prepare the crates and dry-run them.
 3. Hand Nick the publish commands; tag and release after.
 

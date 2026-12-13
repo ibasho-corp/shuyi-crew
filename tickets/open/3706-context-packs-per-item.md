@@ -2,7 +2,7 @@
 id: "3706"
 title: "shuyi-crew context builds a budgeted pack for one item, and an item whose pack can't fit must be split"
 type: feature
-milestone: "Engine: studio"
+milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
