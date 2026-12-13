@@ -290,9 +290,10 @@ fn gh_pr_lists_answer_is_read_with_each_head_and_the_files_it_left_out() {
         "files":[{"path":"tickets/open/0011-a.md"},{"path":"x.rs"}],
         "headRefName":"t3704-x","headRepository":{"name":"shuyi-crew"},
         "headRepositoryOwner":{"login":"ibasho-corp"}}]"#;
-    let prs = ids::open_prs(json).unwrap_or_else(|e| panic!("{e}"));
+    let list = ids::open_prs(json).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!list.cut);
     assert_eq!(
-        prs,
+        list.prs,
         vec![OpenPr {
             number: 15,
             head: "ibasho-corp/shuyi-crew:t3704-x".to_owned(),
@@ -452,7 +453,7 @@ impl Origin for Flaky {
     fn local(&self) -> Result<Vec<String>, String> {
         self.inner.local()
     }
-    fn open_prs(&self) -> Result<Vec<OpenPr>, String> {
+    fn open_prs(&self) -> Result<ids::PrList, String> {
         self.calls.set(self.calls.get() + 1);
         if self.calls.get() > 1 {
             return Err("offline".to_owned());
@@ -488,8 +489,44 @@ fn a_pr_list_as_long_as_its_limit_is_not_a_whole_read() {
         "headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"}}"#;
     let limit: usize = ids::PR_LIMIT.parse().unwrap_or_else(|e| panic!("{e}"));
     let full = format!("[{}]", vec![one; limit].join(","));
-    let err = ids::open_prs(&full).err().unwrap_or_default();
-    assert!(err.contains("may be unseen"), "{err}");
+    let list = ids::open_prs(&full).unwrap_or_else(|e| panic!("{e}"));
+    assert!(list.cut, "as long as its limit: more may be open");
+    assert_eq!(list.prs.len(), limit, "the PRs given are kept");
     let fewer = format!("[{}]", vec![one; limit - 1].join(","));
-    assert!(ids::open_prs(&fewer).is_ok());
+    assert!(!ids::open_prs(&fewer).unwrap_or_else(|e| panic!("{e}")).cut);
+}
+
+#[test]
+fn a_cut_pr_list_still_refuses_a_conflict_it_shows_and_leaves_the_rest_unverified() {
+    let mut fake = origin();
+    fake.prs = Some(Ok(vec![pr(
+        16,
+        "ibasho-corp/shuyi-crew:other",
+        &["tickets/open/0042-x.md"],
+    )]));
+    fake.prs_cut = true;
+    let out = reserve(&fake, 42, OWNER);
+    assert!(
+        out.errors.iter().any(|e| e.contains("open PR #16")),
+        "{out:?}"
+    );
+    let out = next(&fake, 1, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0043"], "past the PR it shows: {out:?}");
+    assert!(
+        out.warnings.iter().any(|w| w.contains("more may be open")),
+        "{out:?}"
+    );
+    let out = reserve(&fake, 50, OWNER);
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(out.lines[0].contains("NOT VERIFIED"), "{out:?}");
+}
+
+#[test]
+fn the_recheck_reads_mains_history_too() {
+    // 0011 merges and is reverted between the first read and the re-check.
+    let mut fake = origin();
+    fake.later_history = paths(&["tickets/open/0011-merged-then-reverted.md"]);
+    let out = next(&fake, 1, false, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0012"], "{out:?}");
+    assert!(!fake.owners().contains_key(&ref_name(11)));
 }

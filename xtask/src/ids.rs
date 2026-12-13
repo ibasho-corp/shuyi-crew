@@ -232,6 +232,16 @@ pub struct OpenPr {
     pub unlisted: u64,
 }
 
+/// The open PRs `gh pr list` gave, and whether that may not be all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrList {
+    /// Each PR given: a conflict among them is known, whatever `cut` says.
+    pub prs: Vec<OpenPr>,
+    /// Whether `gh` gave as many as its limit, [`PR_LIMIT`]: more may be
+    /// open, unseen, so a read without a conflict is not a clean one.
+    pub cut: bool,
+}
+
 /// A reservation's ref on `origin`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
@@ -261,7 +271,7 @@ pub trait Origin {
     /// This checkout's ticket files, on disk.
     fn local(&self) -> Result<Vec<String>, String>;
     /// The open PRs of `origin`'s repository.
-    fn open_prs(&self) -> Result<Vec<OpenPr>, String>;
+    fn open_prs(&self) -> Result<PrList, String>;
     /// `origin`'s repository, `<owner>/<repo>`.
     fn repo(&self) -> Result<String, String>;
     /// Every ticket file ever added in `rev`'s history, merges included:
@@ -376,7 +386,7 @@ impl Origin for GitOrigin {
         listed(&self.root)
     }
 
-    fn open_prs(&self) -> Result<Vec<OpenPr>, String> {
+    fn open_prs(&self) -> Result<PrList, String> {
         // `origin`'s, named: `gh` would otherwise follow `GH_REPO` or its
         // own choice of remote.
         let repo = self.origin_repo()?;
@@ -527,23 +537,17 @@ pub fn listed(root: &Path) -> Result<Vec<String>, String> {
 
 /// The PRs in `gh pr list --json number,files,changedFiles,headRefName,
 /// headRepository,headRepositoryOwner`'s answer.
-pub fn open_prs(json: &str) -> Result<Vec<OpenPr>, String> {
+pub fn open_prs(json: &str) -> Result<PrList, String> {
     let prs: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("`gh pr list` answered no JSON: {e}"))?;
     let Some(prs) = prs.as_array() else {
         return Err("`gh pr list` answered no list".to_owned());
     };
-    // As many as asked for: more may be open, unseen, so the read is not
-    // whole and is never taken for a clean one.
-    if PR_LIMIT
+    // As many as asked for: more may be open, unseen. The ones given are
+    // kept, so a conflict among them still counts.
+    let cut = PR_LIMIT
         .parse()
-        .is_ok_and(|limit: usize| prs.len() >= limit)
-    {
-        return Err(format!(
-            "`gh pr list` gave {} open PRs, its limit of {PR_LIMIT}: some may be unseen",
-            prs.len()
-        ));
-    }
+        .is_ok_and(|limit: usize| prs.len() >= limit);
     let text = |pr: &serde_json::Value, path: &[&str]| -> String {
         path.iter()
             .try_fold(pr, |value, key| value.get(key))
@@ -551,7 +555,7 @@ pub fn open_prs(json: &str) -> Result<Vec<OpenPr>, String> {
             .unwrap_or_default()
             .to_owned()
     };
-    Ok(prs
+    let prs = prs
         .iter()
         .map(|pr| {
             let paths: Vec<String> = pr
@@ -582,13 +586,16 @@ pub fn open_prs(json: &str) -> Result<Vec<OpenPr>, String> {
                 paths,
             }
         })
-        .collect())
+        .collect();
+    Ok(PrList { prs, cut })
 }
 
-/// A warning for each PR whose files `gh` didn't all list: an id among the
-/// others is not seen.
-fn unlisted(prs: &[OpenPr]) -> Vec<String> {
-    prs.iter()
+/// A warning for each PR whose files `gh` didn't all list, and for a list
+/// cut at its limit: an id there is not seen.
+fn unlisted(list: &PrList) -> Vec<String> {
+    let mut warnings: Vec<String> = list
+        .prs
+        .iter()
         .filter(|pr| pr.unlisted > 0)
         .map(|pr| {
             format!(
@@ -597,7 +604,15 @@ fn unlisted(prs: &[OpenPr]) -> Vec<String> {
                 pr.number, pr.unlisted
             )
         })
-        .collect()
+        .collect();
+    if list.cut {
+        warnings.push(format!(
+            "`gh pr list` gave {} open PRs, its limit of {PR_LIMIT}: more may be open, and an \
+             id one of them holds is not seen",
+            list.prs.len()
+        ));
+    }
+    warnings
 }
 
 /// What a run gave: the lines to print, its warnings and its errors.
@@ -649,9 +664,9 @@ pub fn next(
             .push(format!("this checkout was not read: {e}")),
     }
     match origin.open_prs() {
-        Ok(prs) => {
-            out.warnings.extend(unlisted(&prs));
-            paths.extend(prs.into_iter().flat_map(|pr| pr.paths));
+        Ok(list) => {
+            out.warnings.extend(unlisted(&list));
+            paths.extend(list.prs.into_iter().flat_map(|pr| pr.paths));
         }
         Err(e) => out.warnings.push(format!(
             "the open PRs were not read ({e}): an id an open PR has taken may be printed; \
@@ -789,8 +804,8 @@ enum Recheck {
 fn recheck(origin: &dyn Origin, id: u32, owner: &str) -> Recheck {
     let mut unread = Vec::new();
     match origin.open_prs() {
-        Ok(prs) => {
-            let others = || prs.iter().filter(|pr| !same_owner(&pr.head, owner));
+        Ok(list) => {
+            let others = || list.prs.iter().filter(|pr| !same_owner(&pr.head, owner));
             if let Some(pr) = others().find(|pr| ids(&pr.paths).contains_key(&id)) {
                 return Recheck::Held(format!("in open PR #{}", pr.number));
             }
@@ -804,6 +819,11 @@ fn recheck(origin: &dyn Origin, id: u32, owner: &str) -> Recheck {
                     cut.join(", ")
                 ));
             }
+            if list.cut {
+                unread.push(format!(
+                    "`gh pr list` gave its limit of {PR_LIMIT} open PRs, so more may be open"
+                ));
+            }
         }
         Err(e) => unread.push(format!("the open PRs were not read again ({e})")),
     }
@@ -814,6 +834,18 @@ fn recheck(origin: &dyn Origin, id: u32, owner: &str) -> Recheck {
             }
         }
         Err(e) => unread.push(format!("origin/main was not read again ({e})")),
+    }
+    // Its history too: a ticket that merged and was reverted since the
+    // first read gave the id, which is never given again.
+    match origin.history(MAIN) {
+        Ok(history) => {
+            if let Some(path) = ids(&history).get(&id) {
+                return Recheck::Held(format!(
+                    "given before ({path}, in origin/main's history), and an id is never reused"
+                ));
+            }
+        }
+        Err(e) => unread.push(format!("origin/main's history was not read again ({e})")),
     }
     if unread.is_empty() {
         Recheck::Clear
@@ -895,9 +927,10 @@ fn held_elsewhere(
         ));
     }
     match origin.open_prs() {
-        Ok(prs) => {
-            warnings.extend(unlisted(&prs));
-            if let Some((pr, path)) = prs
+        Ok(list) => {
+            warnings.extend(unlisted(&list));
+            if let Some((pr, path)) = list
+                .prs
                 .iter()
                 .filter(|pr| !same_owner(&pr.head, owner))
                 .find_map(|pr| Some((pr, ids(&pr.paths).remove(&id)?)))
@@ -1013,6 +1046,9 @@ pub struct FakeOrigin {
     pub later_main: Vec<String>,
     /// Ticket files once added on `main`, since removed.
     pub history: Vec<String>,
+    /// Ticket files that enter `main`'s history from the second fetch on,
+    /// as a ticket merged and reverted meanwhile would.
+    pub later_history: Vec<String>,
     /// Names another run creates first for this same owner, each the moment
     /// it is pushed.
     pub own_races: RefCell<BTreeSet<String>>,
@@ -1022,6 +1058,8 @@ pub struct FakeOrigin {
     pub local: Vec<String>,
     /// The open PRs, or why `gh` failed.
     pub prs: Option<Result<Vec<OpenPr>, String>>,
+    /// Whether `gh` gave as many PRs as its limit: more may be open.
+    pub prs_cut: bool,
     /// The refs: name to (commit, owner).
     pub refs: RefCell<BTreeMap<String, (String, Option<String>)>>,
     /// Names another run creates first, each the moment it is pushed.
@@ -1087,8 +1125,12 @@ impl Origin for FakeOrigin {
         Ok(self.local.clone())
     }
 
-    fn open_prs(&self) -> Result<Vec<OpenPr>, String> {
-        self.prs.clone().unwrap_or_else(|| Ok(Vec::new()))
+    fn open_prs(&self) -> Result<PrList, String> {
+        let prs = self.prs.clone().unwrap_or_else(|| Ok(Vec::new()))?;
+        Ok(PrList {
+            prs,
+            cut: self.prs_cut,
+        })
     }
 
     fn repo(&self) -> Result<String, String> {
@@ -1098,6 +1140,9 @@ impl Origin for FakeOrigin {
     fn history(&self, _rev: &str) -> Result<Vec<String>, String> {
         let mut found = self.main.borrow().clone();
         found.extend(self.history.iter().cloned());
+        if self.fetches.get() >= 2 {
+            found.extend(self.later_history.iter().cloned());
+        }
         Ok(found)
     }
 
