@@ -1,7 +1,8 @@
 name: CI
 
-# Shuyi Crew's gates: fmt, clippy, the tests, cargo-deny, and the
-# planner's build without `std`. None of Shuyi Engine's heavy gates
+# Shuyi Crew's gates: fmt, clippy, the tests (on cargo-nextest) and the
+# doctests, cargo-deny, the ticket lint, and the planner's build without
+# `std`. None of Shuyi Engine's heavy gates
 # (Sonar, mutants, coverage, the docs map, the API gate) until one of
 # Shuyi Crew's own tickets shows the need. Actions are pinned by hash.
 
@@ -64,7 +65,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --workspace --locked
+      # The tests run on nextest, each in its own process across the
+      # cores, and the doctests on cargo, which nextest doesn't run
+      # (ticket 0009). The doctests run after a failing test too, and
+      # either fails the leg; not when the tests never ran (a setup step
+      # failed). The `ci` profile (.config/nextest.toml) retries nothing.
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-nextest
+      - name: The tests
+        id: tests
+        run: cargo nextest run --workspace --locked --profile ci
+      - name: The doctests
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: cargo test --workspace --locked --doc
 
   # The ticket lint (ticket 0001): every ticket's frontmatter, and every
   # blocker known; `engine#` ids are read from Shuyi Engine's tickets on

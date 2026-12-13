@@ -47,10 +47,12 @@ repository's own tickets shows the need.
    `engine#` id may be a blocker here; a `crew#` id is never one in the
    engine.
 9. **Tests are the review.** Before pushing: `cargo fmt --all --check`,
-   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test
-   --workspace`, `cargo deny check` and `cargo xtask ticket-lint`. CI
-   runs the same on every PR, and builds the planner without `std`.
-   Never weaken a gate to pass it.
+   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo
+   nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny
+   check` and `cargo xtask ticket-lint`. cargo-nextest is the test
+   runner (`cargo install cargo-nextest --locked`); it runs no doctests,
+   so `cargo test --doc` runs them. CI runs the same on every PR, and
+   builds the planner without `std`. Never weaken a gate to pass it.
 
 ### From Shuyi Engine, word for word
 

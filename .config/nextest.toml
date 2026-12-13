@@ -1,0 +1,12 @@
+# cargo-nextest runs the tests, locally and in CI's `test` job (ticket
+# 0009, as Shuyi Engine's CI runs its own). nextest runs no doctests:
+# `cargo test --workspace --doc` runs them after it. Locally the default
+# profile runs; CI chooses `--profile ci`.
+
+# CI's `test` job: every test runs, so one leg names every failure. No
+# retry: a retried pass would hide a flaky test. A test past 60 seconds
+# is reported `SLOW`, and nothing is ended for it.
+[profile.ci]
+fail-fast = false
+retries = 0
+slow-timeout = { period = "60s" }
