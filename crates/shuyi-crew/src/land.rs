@@ -864,9 +864,10 @@ impl Lander<'_> {
             }
         }
         // The merge runs on that worktree's branch, which may have switched
-        // meanwhile: only `into` itself at the item is a landing.
+        // meanwhile: only `into` itself holding the item is a landing (at it,
+        // or past it, a `post-merge` hook's commit on top, say).
         let now = git::text(self.root, &["rev-parse", "--verify", &name])?;
-        if now != head {
+        if now != head && !is_ancestor(self.root, &head, &now) {
             return Err(Failure::new(format!(
                 "`{into}` is at {now}, not at the item ({head}): the worktree that had it checked out switched branch during the merge"
             )));

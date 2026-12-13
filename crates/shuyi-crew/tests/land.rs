@@ -674,6 +674,57 @@ fn a_game_pushes_main_only_after_a_floor_answer_and_a_failed_push_stops_nothing(
     assert!(stderr(&out).contains("is no"), "{out:?}");
 }
 
+#[test]
+fn a_push_of_one_branch_uses_only_that_branchs_answers() {
+    let root = folder("answers");
+    let main = root.join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+    repo(&main, "LocalMain");
+    let origin = root.join("origin.git");
+    git(
+        &root,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            "--initial-branch=main",
+            &origin.to_string_lossy(),
+        ],
+    );
+    git(
+        &main,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    // A worktree whose profile lands on `trunk`.
+    let trunk = worktree(&main, "trunk");
+    let ron = read(&trunk, "shuyi-crew.ron")
+        .replace("to: LocalMain,", "to: LocalMain,\n        main: \"trunk\",");
+    fs::write(trunk.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+
+    ok(&main, &["floor", "push-main", "yes"]);
+    ok(&trunk, &["floor", "push-main", "yes"]);
+    assert!(ok(&trunk, &["push-main"]).starts_with("pushed trunk at "));
+    // Pushing trunk used trunk's yes only: main's is still there, once.
+    assert!(ok(&main, &["push-main"]).starts_with("pushed main at "));
+    let out = crew(&main, &["push-main"]);
+    assert!(
+        stderr(&out).contains("waits for the user's floor answer"),
+        "{out:?}"
+    );
+    let out = crew(&trunk, &["push-main"]);
+    assert!(
+        stderr(&out).contains("waits for the user's floor answer"),
+        "{out:?}"
+    );
+    let journal = events(&main);
+    let targets: Vec<&Value> = journal
+        .iter()
+        .filter(|e| e["kind"] == "push-main" && e["state"] == "pushed")
+        .map(|e| &e["target"])
+        .collect();
+    assert_eq!(targets, [&Value::from("trunk"), &Value::from("main")]);
+}
+
 // ---- A project landing by pull request ------------------------------------
 
 /// A bare `origin` and two clones of it, `one` and `two`, landing by pull
