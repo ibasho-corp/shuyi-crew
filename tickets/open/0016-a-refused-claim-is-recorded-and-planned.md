@@ -56,6 +56,16 @@ None.
   holder's item to the refused run's item (`from` goes first, `to`
   waits), with code `discovered`.
 - The refusal message names the edge written.
+- A refusal keeps its rollback's warnings. When another clone's ref
+  refuses B after B pushed a ref for X in the same call, and the
+  rollback can't delete X's ref, `claim` today drops that warning with
+  the refusal (`push_refs` puts it in `notes`, and the `Err` returns
+  without them), so X stays on origin unseen. The refusal message
+  names each ref left on origin and how it goes: the ref names B's
+  branch, so B's next claim of X adopts it as its own claim
+  (`push_refs`'s same-branch case) and B's release deletes it; once B
+  is over, `release --holder <B's branch>` deletes it, as for any ref
+  of a run that is over.
 - `docs/live-state.md` and the journal schema (a minor version) gain
   the event. **Either order with 3708:** if 3708 is done, its
   journal-event table's `blocked_on` is this event; if not, 3708 uses
@@ -64,6 +74,9 @@ None.
 
 **Out (do not do):**
 - The refusal's wording otherwise: 0015.
+- Retrying a failed rollback delete on its own, or keeping the
+  leftover ref as a claim of the refused run: the refusal names it,
+  and the paths above clear it. A documented limit.
 
 ## Implementation steps
 
@@ -87,6 +100,11 @@ A suggested plan.
       the `refused` event's `holder_item` is A's item, read from the
       ref; with a ref that has no `Item:` line it is absent, `plan`
       shows no edge and names A's branch in B's reason.
+- [ ] Two clones and a bare remote whose hook refuses deleting B's
+      ref for X: B, refused on Y, gets a refusal that names X's ref
+      left on origin. With the hook then removed, B's next claim of X
+      takes that ref as its claim, and B's release deletes it from
+      origin.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -94,6 +112,7 @@ A suggested plan.
 - Unit: the edge and its direction from a fixture journal; two holders;
   an absent `holder_item`; the dedup of a second refusal.
 - Integration: two worktrees and a bare remote; two clones and a bare
-  remote, for a holder in another clone.
+  remote, for a holder in another clone, and with a remote hook that
+  refuses the rollback's delete.
 
 ## Completion notes

@@ -92,6 +92,16 @@ whether or not anyone replies, and a watcher `conflict` reaches both
 runs. A cut `inbox` no longer marks unread what it never printed (H4,
 truncation that drops data). And this ticket's wording on intents now
 matches 3731's `say --auto`.
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b: `claude-api/SKILL.md` on
+mid-conversation system messages and the operator channel,
+`claude-api/shared/managed-agents-events.md` on system context sent
+mid-session, `claude-api/shared/prompt-audit.md` group 4 on user text
+against harness text, and `claude-api/shared/harness-audit.md` H3's
+reminder row), found that the conduct-skill row this ticket and 3708
+both planned, "the conductor hands each worker its unread lines", let a
+peer's free text reach a worker as its lead's instructions, around
+3731's pointer-only rule. The row now sends a pointer stated as a fact.
 
 **Either order with 3705:** if 3705 is done, `status` gains the
 reader's unread count and its open threads, each a ref; if not, nothing
@@ -121,8 +131,13 @@ a Crew binary.
 **Either order with 3708:** if 3708 is done, add rows to the `conduct`
 skill's journal-event table: an `overlap` with no `agree` pauses the
 later run, as a conflict does; an `agree` adds its `Discovered` edge;
-the conductor hands each worker its unread lines at its next step; if
-not, nothing to do (3708 writes those rows).
+at its next step the conductor sends a worker with unread events only a
+one-line pointer stated as a fact (the count, refs and kinds of the new
+events, then `shuyi work inbox`), never a peer's text and never worded
+as an order, as 3731's hooks do; a landed blocker or a changed
+footprint is likewise sent as a statement of what happened, and the
+worker's own ticket stays its brief; if not, nothing to do (3708 writes
+those rows).
 
 ## Nick input
 
@@ -167,7 +182,8 @@ None.
   name branches, not resources, so they are addressed to the live runs
   of their branch `a` and branch `b` (a base pair reaches its one run),
   with the paths and the other run's item. A synthesized `overlap`
-  (below) is addressed to both runs of its pair. The answer names each
+  (below) is addressed to both runs of its pair, or only to the local
+  one when the holder is in another clone. The answer names each
   addressee and why (`shares registry:contract-version`).
   **Either order with `engine#3711`:** if `engine#3711` is done, a
   game's run is addressed by its item's footprint too; if not, a game's
@@ -256,7 +272,13 @@ None.
   **Either order with 0016:** if 0016 is done, the synthesized overlap
   is written from its `refused` event, and addressing sends that event
   to the holder's run; if not, the refusal path writes the synthesized
-  overlap under the same lock, and 0016 adds its `refused` beside it. A
+  overlap under the same lock, and 0016 adds its `refused` beside it.
+  A holder in another clone (0016's ref on origin) has no run in this
+  clone's journal and is not reached: messages stay in their clone
+  (Out). The refused run alone gets the synthesized overlap, naming the
+  holder's item (0016's `holder_item`) or, without one, its branch,
+  and counted as outside the holder's footprint when no item gives
+  one; its `Overlap:` PR line is the pair's record. A
   shared resource both footprints named is one the planner allowed on
   purpose, and is not a missed pair. The conductor pauses on a
   synthesized overlap as on a typed one. The typed `reply --kind
@@ -305,7 +327,8 @@ None.
   and to a run that waits on the user): 3751.
 - Running the non-owner stacked on the owner's branch: 3720.
 - Messages between clones or machines: not planned; a message stays in
-  the clone's journal.
+  the clone's journal, so a holder in another clone never hears of a
+  refusal its claim caused (a documented limit).
 - Reading a message as an instruction: a reply is advice; it never
   changes an item's scope (`docs/decisions.md`, 2026-12-02).
 
@@ -375,8 +398,15 @@ into a new ticket.
       resource outside one run's footprint: `inbox --pr-lines` prints the
       `Overlap:` line for both runs; a second refusal on the same pair
       and resource adds none.
+- [ ] Two clones and a bare remote, a claim refused by a holder's ref
+      from the other clone: the refused run's `inbox --pr-lines` prints
+      the `Overlap:` line naming the holder's item, or its branch when
+      the ref names no item; the other clone's journal gets nothing.
 - [ ] A `note` carries no assignment: the skill's text and the design
       page say work is assigned only by `plan` and the conductor.
+- [ ] No conductor-to-worker message the conduct skill's template
+      produces contains a peer event's `text` or `why`: a test fills the
+      template from a fixture journal and checks it.
 - [ ] The skill's session part says to read the inbox when there is
       unread mail, not at each step. Where 3717 (or 0012's candidate
       arm) can run it, a before/after round records score and cost.

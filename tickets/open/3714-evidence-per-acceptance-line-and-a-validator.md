@@ -103,7 +103,9 @@ None.
   event on the item, with the defects it found, blocking and backlog,
   so 3717 can say what the per-item check earns. It is the record in
   either order with 3708, which has no other store for it, so nothing
-  is moved later.
+  is moved later. Only a run on a Crew item writes it: a person's run on
+  a PR with no item writes no journal event, and its PR comments and
+  fix tickets are its whole record, outside 3717's count.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, rows 51 and 53–56;
   `docs/decisions.md`, 2026-12-03), the validator's habits:
   - a defect counts only when the validator ran something that
@@ -137,6 +139,8 @@ None.
   an engine crate Shuyi Crew may not depend on, `AGENTS.md` rule 4;
   3710 has no such check kind).
 - Judging fun by a model.
+- A record of a person's `validate-ticket` run on a PR with no Crew
+  item: such runs are not counted by 3717 (a documented limit).
 - A gate that fails a PR on the validator's word: its comments are
   advice, as CodeRabbit's are (Shuyi Engine's `AGENTS.md`, rule 6).
 
@@ -162,8 +166,10 @@ ticket.
       it under blocking with the run that shows it, and a
       tautological test under backlog.
 - [ ] A conducted item gets a validator run before it lands.
-- [ ] Each validator run's defects are recorded in a `validated`
+- [ ] Each validator run on an item records its defects in a `validated`
       journal event on the item, blocking and backlog apart.
+- [ ] `validate-ticket` on a fixture PR with no Crew item writes no
+      journal event and still comments on the PR.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

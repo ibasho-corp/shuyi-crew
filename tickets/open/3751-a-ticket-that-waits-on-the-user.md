@@ -236,9 +236,12 @@ technical.
   the same question. It is accepted only when the answer is to a
   revision older than the latest and the why names the newer one; an
   answer to the latest revision can't be reopened, and any other `wait`
-  on an answered item stays refused. The item is held with `human`
-  again, its question posted under the limit of three, and its
-  dependents wait again until the reopened revision's answer.
+  on an answered item stays refused. The reopened question is posted
+  or not as a new one is: attended, the item is held with `human`
+  again and its question posted under the limit of three; hands-off,
+  it is recorded `posted: false` and held with `hands-off` until the
+  mode turns attended. Either way its dependents wait again until the
+  reopened revision's answer.
 - **A design page in Shuyi Crew's `docs/`** recording how this departs
   from engine ADR-0187 §2 (the two phases, their order, the `waits for
   the user` reason, the course's addressing) and §5 (posting instead of
@@ -330,7 +333,9 @@ ticket.
       option is asked again, naming revision 2: `wait --reopen` writes
       revision 3 and holds the item with `human`; an answer to revision
       3 is recorded once, and a repeat of it writes nothing; `--reopen`
-      of an answer to the latest revision is refused.
+      of an answer to the latest revision is refused. The same reopen
+      in hands-off mode records revision 3 unposted and holds the item
+      with `hands-off`, not `human`.
 - [ ] `questions --json` is byte-identical for one journal read twice,
       and lists a hands-off item as unposted.
 - [ ] In the recorded run the conductor's chat used no blocking

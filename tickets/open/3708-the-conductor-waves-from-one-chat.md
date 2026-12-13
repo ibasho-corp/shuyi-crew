@@ -174,7 +174,10 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   conductor may write it. A non-blocking problem may be a `note` once
   3730 is done. A blocking
   problem holds the item with plan reason `problem` (a new hold code in
-  `shuyi-crew-plan`, pure data), naming the event, and frees its slot.
+  `shuyi-crew-plan`, pure data), naming the event. Its worker stops at
+  its next checkpoint (its progress note current), and the slot is
+  freed only once that worker's session has ended: until then the
+  slot stays held, so no other item starts in it.
   `shuyi-crew problem <item> --resolve <ref> --ack R<n> [--why <text>]`
   closes it with a typed `resolved` event, by the same writers; the
   hold clears, and the item, back in `plan`, resumes in its open
@@ -193,8 +196,9 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   3732 is done, this ticket adds every open problem to its end report;
   if not, 3732 does. The conduct skill and the
   `work-ticket` skill each get one sentence: when the environment or
-  the ticket, not the code, is what's wrong, report it and carry on
-  with what doesn't depend on it.
+  the ticket, not the code, is what's wrong, report it, and carry on
+  with what doesn't depend on it unless it is blocking, which stops
+  the worker at its next checkpoint.
 - **Retries are bounded** (3732's per-item bound). In the conduct
   skill's journal-event table, a refused `done` or a failed `land` maps
   to "retry with the recorded failure, up to the bound".
@@ -211,11 +215,17 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   the call returns once the step's `start` is in the journal, the step
   runs on and writes its own `finish`, and the skill reads that
   `finish` at each conductor step it already takes, as `watch --once`
-  is, with no polling of its own. The journal events 3704 and 3714
+  is, with no polling of its own. When no other step is scheduled,
+  that next step is the user's next message: the conductor ends its
+  turn naming the open detached step, and `status` lists it (a
+  documented limit, in Out). The journal events 3704 and 3714
   write for each `land` step and `done` line carry the step's
-  wall-clock duration. A call that ends with no `finish` of its step is
-  recorded as `capped` (stopped by a time limit), not as a failed
-  `land` or a refused `done`, and doesn't count toward 3732's bound.
+  wall-clock duration. A foreground or background call that the
+  harness reports it ended at its time limit, before its step's
+  `finish`, is recorded as `capped` (stopped by a time limit), not as
+  a failed `land` or a refused `done`, and doesn't count toward 3732's
+  bound. A `--detach` call's return is not such an end: its step is
+  never recorded as `capped`, and its outcome is its own `finish`.
   Capped calls have a bound of their own, 3732's per-item bound counted
   apart: past it the conductor stops retrying and writes a blocking
   `tool` problem naming the step and its durations, which holds the
@@ -296,6 +306,11 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
 **Out (do not do):**
 - Launching workers itself: the harness does.
 - Games: 3719 (on 3709 to 3714).
+- Waking a conductor on a harness with no exit notification: a
+  detached step that finishes when no other step is scheduled is read
+  at the user's next message, and one whose process dies with no
+  `finish` stays an open start that `status` shows, for the user to
+  clear. A documented limit, not machinery here.
 
 **Estimated size:** about 1,200 lines (skills 500, schema and code 350,
 tests 250, docs 100).
@@ -342,6 +357,9 @@ the worker replacement into a new ticket.
       allowed words.
 - [ ] No hook injects a budget or usage figure into a worker's tool
       results; a session ended by the backstop is journaled `capped`.
+- [ ] With a cap of one, a worker that writes a blocking `problem`
+      keeps its slot until its session has ended, and no other item
+      starts before then.
 - [ ] `problem --blocking` without `--ack` is refused; a `problem` over
       2,048 bytes is refused naming the limit and its size.
 - [ ] `watch --until-event`: a pass that writes an event ends the loop,
@@ -356,9 +374,11 @@ the worker replacement into a new ticket.
       answers.
 - [ ] On a harness without exit notification, a `land` or `done` run
       with `--detach` writes its `finish` after the call returns, and
-      the conductor acts on it at its next step; capped calls past
-      their bound hold the item with a `tool` problem and are not
-      retried.
+      the conductor acts on it at its next step; with no other step
+      scheduled, the conductor's turn ends naming the open step, and
+      the next turn reads its `finish`. A `--detach` call's return is
+      never journaled `capped`; capped calls past their bound hold the
+      item with a `tool` problem and are not retried.
 - [ ] During a worker replacement, the journal has no release and no
       `outcome-unknown` for the run.
 - [ ] A sub-agent branch started with `--parent` commits a resource its

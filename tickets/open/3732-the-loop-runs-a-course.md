@@ -108,10 +108,12 @@ in the decision; he may rename it, which changes only the words.
   and `stop_hook_active` says only that a stop hook already continued
   the turn (Claude Code's hooks docs, checked 2026-12-13), so the hook
   doesn't end the turn on it alone: it records in Shuyi Crew's live
-  state the reason it last continued for (the event, or the item
-  admitted), and with `stop_hook_active` set it continues again only for
-  a reason it hasn't continued for. A reason the conductor doesn't act
-  on then ends the turn instead of looping; Claude Code's cap of eight
+  state every reason it has continued for (each event, or item
+  admitted) since it last ran without `stop_hook_active`, which clears
+  the set, and with `stop_hook_active` set it continues again only for
+  a reason not in the set. A reason the conductor doesn't act on then
+  ends the turn instead of looping, and two such reasons can't take
+  turns; Claude Code's cap of eight
   continuations in a row is a backstop, not the guard. The conductor
   is resumed by the harness's own worker-completion notification where
   3708's `harnesses.ron` says it has one; where it has none, the loop
@@ -251,8 +253,10 @@ into a new ticket.
 - [ ] With the cap full and two items ready, the stop hook lets the
       turn end; when a slot frees, the next `plan` starts an item; with
       `stop_hook_active` set, it continues for an unhandled event it
-      hasn't continued for, and lets the turn end when the only reason
-      is the one it last continued for.
+      hasn't continued for, and lets the turn end when every reason left
+      is one it has continued for: with one unhandled event it continues
+      once, and with two, A and B, it continues for A, then B, then
+      ends rather than continuing for A again.
 - [ ] On a fixture journal, two `rework` events and one refused `done`
       count as one attempt, and two refused `done`s in one execution
       count as one; refused `done`s at one unchanged head in three

@@ -169,7 +169,8 @@ None.
 - **Who wakes an idle waiter.** 3731's push is a step of the session
   that writes a message, and a `landed` event written by a `shuyi work` call
   from a terminal has no session behind it. So a *pending wake* is
-  derived, never written: a `landed` line addressed to a run that has
+  derived, never written: a `landed` line, or a `land-released` line
+  (3704's, addressed as `landed` is), addressed to a run that has
   not read it and has no `woke { line: E<n>, to: run, by }` for it that
   still counts (*recorded after sending*, below):
   - pending wakes and their count appear only in the conductor's
@@ -180,8 +181,11 @@ None.
     through its harness's messaging (3731's one-line push). Without a
     conductor, a session's hooks (3731's) point at a given pending wake
     at most once per session, on any hook event, recorded in that
-    session's read marks; the session may then send it. A worker's
-    `PostToolUse` never repeats another run's wake;
+    session's read marks; the session may then send it. A `woke` of
+    that session's own that is withdrawn (`--failed`, or unaccepted
+    after 60 seconds, below) clears that mark, so its next hook points
+    at the wake once more. A worker's `PostToolUse` never repeats
+    another run's wake otherwise;
   - **where a run's harness is recorded.** Neither 3572's claim (a ref
     whose commit names `<owner>/<repo>:<branch>`) nor 3730's run (an item
     id and a branch) says which harness a run's session is in, so this
@@ -325,6 +329,12 @@ skills 150).
       run's wake. With none, a session is pointed at a given pending wake
       once, on its first hook event of any kind (`PostToolUse`
       included), and no later `PostToolUse` repeats it.
+- [ ] With no conductor and one session: pointed at a wake, it sends,
+      the send fails and it runs `woke --failed`; its next hook points
+      at the wake once more, and it sends it.
+- [ ] With 3704 done, a `land-released` line addressed to a run with an
+      open `land-queued` is a pending wake as a `landed` line is:
+      listed, sent, and closed by `woke` or the run's read.
 - [ ] With 3705 not done, `shuyi work wakes` lists pending and
       `unreachable` waiters.
 - [ ] Two fixture items whose merge is clean but whose combined checks
@@ -341,7 +351,9 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 - Unit: the done items between two commits; addressing by `waits`,
   `blocked_by` and `Discovered` edges; PR-to-item resolution; the
-  derived pending wakes (pending until `woke` or the waiter's read);
+  derived pending wakes (pending until `woke` or the waiter's read;
+  `land-released` lines too; a withdrawn `woke` re-arms its sender's
+  pointer);
   the pending list filtered by harness.
 - Integration: a temporary repository with a bare remote and three
   worktrees: a merge pushed to the remote, a fetch, a call, the events;

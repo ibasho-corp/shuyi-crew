@@ -126,12 +126,20 @@ None.
 - **A lock released without a merge says so.** Whatever releases the
   lock with the item not on `main` (a failed step, a stop, the holder's
   PR closed unmerged, the stale-lock rule) writes `land-released { item,
-  pr, why }` in the same step. It reaches each run with an open
-  `land-queued` behind that item as `landed` does (3752's addressing and
-  wake, when done), and its line says to run `land` again. A closed PR
-  is seen by the next `land` or `status` call that reads the holder's
-  PR, which releases the lock and writes the event; a queued `land` run
-  again after that takes the lock.
+  pr, why }` in the same step. It reaches each run of the same clone
+  with an open `land-queued` behind that item as `landed` does (3752's
+  addressing and wake, when done), and its line says to run `land`
+  again. The event stays in the releaser's clone (journals are per
+  clone, 3752's and 0020's *Out*), so when the engine lock's holder is
+  another clone's (no `land` of that item in this clone's journal), the
+  held-lock message promises a wake only for the merge (3752's `landed`,
+  which each clone writes when it sees the merge on `origin/main`) and
+  says to run `land` again if the holder's PR closes or its landing
+  fails. A closed PR is seen only by the next `land` or `status` call
+  that reads the holder's PR, which releases the lock and writes the
+  event; nothing watches GitHub for it (*Out*), so until such a call
+  the lock stays held and no queued run is woken, and the held-lock
+  message says so. A queued `land` run again after that takes the lock.
 - **A landing is keyed by item and resumes.** A lock held for the same
   item is the run's own, and `land <item>` resumes it. Steps already
   journaled as done for the branch's current head are skipped, and the
@@ -164,6 +172,12 @@ None.
   ticket's).
 - Testing two items together before either lands: a follow-up once
   single landing holds.
+- An observer that sees a holder's PR closed unmerged with no `land` or
+  `status` call: a documented limit. No timer of Shuyi Crew's reads
+  GitHub (ADR-0187 §8, as 3752's *Out*), so the lock stays held until
+  such a call.
+- A `land-released` that reaches a run queued in another clone: events
+  stay per clone; that run runs `land` again, as its message says.
 
 **Estimated size:** about 1,400 lines (code 650, tests 550, docs 200).
 
@@ -194,9 +208,14 @@ None.
       holder's `landed` where 3752 is done, and otherwise by running
       `land` again, as its message says.
 - [ ] A holder that fails before its push, and one whose PR closes
-      unmerged: each writes `land-released` (the queued run woken by it
-      where 3752 is done), and the queued run's `land`, run again, takes
-      the lock and lands.
+      unmerged: each writes `land-released` (the closed PR's at the next
+      `land` or `status` call, and nothing before one; the queued run
+      woken by it where 3752 is done), and the queued run's `land`, run
+      again, takes the lock and lands.
+- [ ] A run queued in clone B behind a holder in clone A that fails
+      before its push: B's held-lock message promised no wake for a
+      release, B's journal has no `land-released`, and B's `land`, run
+      again, takes the lock and lands.
 - [ ] A lander killed after `renumber`, and again after its push, then
       run again: no second renumber commit, no second push, and one
       `landed` event.

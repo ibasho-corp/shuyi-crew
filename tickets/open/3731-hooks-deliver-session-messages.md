@@ -61,8 +61,19 @@ the line open during work, as Nick's decision of 2026-12-02 asks. The
 `Stop` hook's "once per thread" named no record, and each hook call is
 a fresh process, so a resumed session would be continued again (H4).
 And `say --auto` told a run that another run was on a file but not that
-its own coming commit of an exclusive resource would be refused, which
-it learns an hour later at the commit (coordination gap).
+its own coming claim of an exclusive resource would be refused, which
+it learns an hour later when it claims (coordination gap).
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b:
+`claude-api/shared/harness-audit.md` H4 on honest tool results,
+`claude-api/shared/managed-agents-self-hosted-sandboxes.md`'s
+troubleshooting, where a failure only logged leaves a session idle, and
+`claude-api/shared/model-migration.md` on silent degradations), found
+that `AGENTS.md` rule 6 sets fail-open only for a repository without a
+`shuyi-crew.ron`. In a Crew repository where a hook can't run
+`shuyi-crew` (not on PATH, too old, an unreadable store), a hook that
+just exits 0 turns off the inbox pointer and the `Stop` guard without a
+word, and the session believes nothing waits for it.
 
 **Either order with 3708:** if 3708 is done, add a row "message a
 running session" to its `harnesses.ron` with each harness's push and
@@ -112,13 +123,17 @@ None.
     and is silent otherwise. When the file's resource is exclusive (the
     project's `resources` command) and another live run holds a claim
     on it, the line says so: "registry is exclusive and t3730-… holds
-    it: your commit of it will be refused; `shuyi work reply E<n> --kind
+    it: your claim of it will be refused; `shuyi work reply E<n> --kind
     overlap` or work elsewhere". When the other run has only an intent
     on it (no claim, so nothing refuses yet), the line says that
     instead: "registry is exclusive and t3730-… intends to work on it:
-    whichever of you commits it first claims it, and the other's commit
-    is then refused; `shuyi work reply E<n> --kind overlap` or work
-    elsewhere". It never claims. It denies the
+    whichever of you claims it first holds it, and the other's claim is
+    then refused; `shuyi work reply E<n> --kind overlap` or work
+    elsewhere". The line names the claim, never the commit: this ticket
+    adds no guard that claims at a commit (that is 3721's mod hook, or a
+    project's own pre-commit hook where it runs `claim --staged`), so
+    where none runs, a commit claims nothing and is not refused. It
+    never claims. It denies the
     edit, with 3730's message, when
     a concern on that resource waits for this run, the same refusal as
     the commit's, one step earlier;
@@ -163,12 +178,23 @@ None.
 - Hooks add no rule: each one's refusal is the CLI's (ADR-0187 §6).
   With hooks switched off, 3730's guard holds, later, where a
   project's pre-commit hook runs it.
+- **A hook that can't run `shuyi-crew` says so.** In a repository with
+  a `shuyi-crew.ron`, a hook that can't run `shuyi-crew` still exits 0
+  (rule 6 stands), and adds one line per session, as
+  `additionalContext` or on stderr where the event has no context
+  field, naming the failure and saying which deliveries are off
+  (messages, the `Stop` guard) and that the CLI's own refusals still
+  hold. **Either order with 3708:** if 3708 is done, its `PreCompact`
+  and `SessionStart` hooks get the same line, naming the status
+  re-inject after a compaction; if not, 3708 does.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 63): every hook fails closed on
   input it can't read or that passes its size cap: a hook that refuses
   refuses, and one that only adds context adds nothing.
 
 **Out (do not do):**
 - The events and the commit refusal: 3730.
+- A hook that claims at a commit: 3721's (3703's follow-up), or a
+  project's own pre-commit hook; this ticket adds none.
 - A Cursor adapter: checked by 3721 first, since its hook docs moved.
 - A daemon or a watcher that pushes on its own: no process of Shuyi's
   runs between a session's actions (ADR-0187 §8).
@@ -205,9 +231,13 @@ None.
 - [ ] `Stop` continues a session with an unanswered overlap, naming it;
       two `Stop`s on one unanswered thread give one continuation.
 - [ ] A first edit of an exclusive resource another live run holds
-      prints the line saying the commit will be refused; one another run
-      only intends prints the line saying the first commit claims it; a
-      non-exclusive one prints the plain line.
+      prints the line saying this run's claim will be refused; one
+      another run only intends prints the line saying the first claim
+      holds it; a non-exclusive one prints the plain line. No line says
+      a commit will be refused.
+- [ ] With `shuyi-crew` missing from PATH in a repository with a
+      `shuyi-crew.ron`, a session gets the failure line once, naming the
+      deliveries that are off, and each hook exits 0.
 - [ ] With `disableAllHooks`, the commit is still refused by 3730's
       guard, in a temporary repository whose pre-commit hook runs it.
 - [ ] The trial's two sessions agree an owner before either commits the
@@ -228,6 +258,6 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   `intent` of the run on the resource); `--hook`'s JSON per
   harness.
 - Integration: each hook fed its input JSON in a temporary repository
-  with two worktrees.
+  with two worktrees; each hook with `shuyi-crew` off PATH.
 
 ## Completion notes

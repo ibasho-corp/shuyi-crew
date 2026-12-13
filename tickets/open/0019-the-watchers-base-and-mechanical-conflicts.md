@@ -57,9 +57,19 @@ None.
   A path of an `Append` resource isn't mechanical on that alone: git
   reports two appends at the same end of a file as a content conflict,
   the rebase stops on it, and `land` has no step that resolves it.
+- `land`'s rebase runs before `regenerate`, so it would stop on a
+  mechanical path first. When a rebase stop's every conflicted path is
+  of a `regenerated` resource, `land` takes `main`'s side of them (`git
+  checkout --ours`, which in a rebase is the side rebased onto), adds
+  them and continues, at each such stop; `regenerate` then rewrites
+  them. A stop with any other path, or a conflict that has no `main`
+  side (a delete on `main`), fails the item as before. **Either order
+  with 3704:** whichever of the two is done second adds the step to
+  `land`'s rebase, with the two landing criteria below.
 - **Either order with 3708:** if 3708 is done, its journal-event table
   pauses a run only on a conflict with a non-mechanical path; if not,
-  3708 does.
+  3708 does. The pause is dropped only once the rebase step above
+  exists.
 - `docs/live-state.md` says how stale the base may be with and without
   `--fetch`.
 
@@ -72,6 +82,7 @@ A suggested plan.
 
 1. The base setting and `--fetch`.
 2. The resources mapping and the `mechanical` field.
+3. The rebase step for mechanical paths, in 3704's `land` or here.
 
 ## Acceptance criteria
 
@@ -83,7 +94,13 @@ A suggested plan.
 - [ ] A project without a remote is watched against local `main`.
 - [ ] Two branches that both change a lockfile-like fixture resource
       marked `regenerated` give a `conflict` with that path marked
-      mechanical; a conductor fixture doesn't pause on it.
+      mechanical; a conductor fixture doesn't pause on it; and (with
+      the rebase step) `land` lands the second one after the first: its
+      rebase stops on that
+      path, takes `main`'s side, continues, and the fixture's
+      `regenerate` rewrites it to include both branches' entries.
+- [ ] With the rebase step, a rebase stop with a regenerated path and
+      another conflicting path fails the item, with `main` untouched.
 - [ ] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture
@@ -95,6 +112,8 @@ A suggested plan.
 - Unit: the mechanical marking from a fixture resources answer, an
   `Append` resource without `regenerated` included.
 - Integration: a bare remote and two clones for `--fetch`, one with a
-  fetch refspec that doesn't cover `main`.
+  fetch refspec that doesn't cover `main`; two branches landed in turn
+  over a conflicting `regenerated` fixture resource, and over it plus
+  another conflicting path.
 
 ## Completion notes

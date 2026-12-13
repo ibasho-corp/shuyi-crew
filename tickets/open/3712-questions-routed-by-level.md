@@ -70,7 +70,7 @@ the user's, so the only thing stopping an agent from answering the
 floor question that unlocks its own push is the model choosing not to:
 a guard that rests on model behaviour (H3). A floor answer now records
 the surface it came from, and only a surface the agent doesn't drive
-counts. A review of 2026-12-13 found the two the first amendment named
+counts (unless Nick takes option 3's risk, below). A review of 2026-12-13 found the two the first amendment named
 both drivable: an agent allocates a pseudo-terminal (`script`, a pty
 library) and passes a TTY check, and Claude Code runs a
 `UserPromptSubmit` hook on a message another session sends and on a
@@ -98,7 +98,7 @@ where may that yes come from?
    screen, if that holds when checked. Works without the studio.
 3. Also anything typed in the conductor's chat. Easiest, but another
    agent's message to that chat looks the same, so an agent could say
-   yes for you.
+   yes for you. Allowed if you pick it, as a risk you take knowingly.
 
 Recommendation: 2. Or describe your own. Until you answer, no channel
 counts, and the floor actions are yours to do by hand.
@@ -133,7 +133,11 @@ counts, and the floor actions are yours to do by hand.
   agent doesn't drive, from the list Nick's answer gives (Nick input).
   An interactive TTY prompt is not one (an agent allocates a
   pseudo-terminal), nor is a `UserPromptSubmit` hook (it fires on
-  other sessions' messages too). Until Nick answers, the list is empty:
+  other sessions' messages too), with one exception that is Nick's
+  alone: if he picks option 3, the conductor's chat, read through that
+  hook, counts with `via: conductor-chat`, a surface an agent can drive
+  that he accepts knowingly, and the design page records that risk.
+  Until Nick answers, the list is empty:
   `answer` on a floor question is refused from every surface, naming
   why, and the push guards find no floor answer, so the floor action
   stays the user's to do by hand. Other classes keep every surface 3751
@@ -189,7 +193,9 @@ ticket.
       allocates, and through the `UserPromptSubmit` hook, naming why,
       and a push guard then refuses the push. Once Nick answers, each
       surface he names records a user `via` that a push guard accepts,
-      and every other surface is refused.
+      and every other surface is refused; if he picks option 3, a floor
+      answer typed in the conductor's chat is accepted with `via:
+      conductor-chat`, and the design page names the risk he accepted.
 - [ ] Switching from designer to engineer re-routes a queued
       internal-technical question to `AskBatched`; switching back drops
       it to `DecideSilently` and logs the decision.
