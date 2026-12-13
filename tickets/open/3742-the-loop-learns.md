@@ -60,6 +60,26 @@ prompts up. The retro already asks "what instruction made no
 difference", so that answer now has a path: a ticket that removes or
 shortens the line. And a repeated mistake becomes prose only when no
 check can express it, as rule 14 and the habit above already say.
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found three more:
+
+- **The retro grades the worker's own account.** It reads the ticket,
+  diff, report and CI, but not the transcript, the record of what was
+  called, where repeated failing calls and workarounds show
+  (`claude-api/shared/evals/eval-audit.md` §2, full trajectories;
+  `claude-api/shared/harness-audit.md` step 1). Claude Code deletes
+  local transcripts after its cleanup period, so a run sampled later
+  may have none.
+- **Plumbing read as a defect.** "Failed runs first" takes in a run
+  that ended on an API error or a usage limit; 3708's closed outcome
+  set now names those (`errored`, `capped`) apart from a failure
+  (`claude-api/shared/evals/build-eval.md` step 3).
+- **"No difference" from a round that never reached the line.** A round
+  whose brief never loaded the changed file reports no difference, and
+  a removal would cite it (`claude-api/shared/harness-audit.md` step 7,
+  `claude-api/shared/prompt-audit.md` step 7). 0012 now records which
+  changed files a round exercised, and its decision rule says when a
+  round can't tell.
 
 ## Nick input
 
@@ -69,9 +89,12 @@ None. He picks which proposed tickets get written, as in every retro.
 
 **In:**
 - **A sampled retro item.** About one in five finished runs is
-  sampled, from 3708's run records, failed or reworked runs first. The
+  sampled, from 3708's run records, failed or reworked runs first;
+  runs that ended `errored` or `capped` (3708) are counted apart and
+  are not read as failed. The
   conductor queues a `retro` item for it only when a slot is idle. The
-  item reads the run's ticket, diff, report and CI, and asks:
+  item reads the run's ticket, diff, report, CI and transcripts, and
+  asks:
   - what pointer was missing;
   - what check would have caught the mistake;
   - what instruction made no difference;
@@ -79,6 +102,14 @@ None. He picks which proposed tickets get written, as in every retro.
 
   Its output is proposed tickets, filed only after the user picks them
   (as the `retro` skill does), or an explicit "nothing this time".
+  Findings are stated as counts over the sampled runs ("3 of 5 runs
+  retried the same failing command").
+- **Transcripts kept for a sampled run.** When a run is sampled, the
+  transcripts of its sessions (the paths or ids in 3708's `usage`
+  events) are copied under `<git common dir>/shuyi-crew/runs/<start
+  id>/`: local, never pushed, under a size cap in `shuyi-crew.ron`;
+  a copy cut at the cap says so. A transcript already gone is named as
+  missing in the retro.
 - **A mistake seen twice.** When a sampled retro finds a correction that
   an earlier retro, `decisions.md` or a memory note already holds, it
   proposes the strongest guard that fits: a check, a lint, a test or a
@@ -91,7 +122,10 @@ None. He picks which proposed tickets get written, as in every retro.
   `tickets/TEMPLATE.md` or the conduct brief) as making no difference,
   the retro proposes a ticket that removes or shortens it. Where an eval
   arm can compare score and cost before and after (3717, or 0012's
-  candidate arm), the proposed ticket names that round. The
+  candidate arm), the proposed ticket names that round, and only a
+  round that exercised the line's file (0012's `not exercised`) and
+  whose verdict under 0012's decision rule isn't "inside noise: can't
+  tell" for a loss. The
   repository's rules that are boundaries or Nick's decisions (`AGENTS.md`
   rules 1 to 9 and the rules from Shuyi Engine) are never proposed for
   removal; their wording may be. Nick still picks what is filed.
@@ -146,6 +180,14 @@ docs 200).
 
 - [ ] With five finished runs, one of them failed, the failed run is
       the one sampled.
+- [ ] With five finished runs, one `errored` and one failed, the
+      failed run is sampled first and the `errored` one is counted
+      apart.
+- [ ] A sampled run's transcripts are copied under its `runs/<start
+      id>/` folder, nothing under it is pushed, and a copy past the cap
+      says it was cut.
+- [ ] A proposed removal ticket names no round that reports the line's
+      file as `not exercised`.
 - [ ] No retro or sweep item is queued while any item is ready.
 - [ ] A retro item ends in proposed tickets or "nothing this time", and
       files none on its own.
@@ -167,7 +209,9 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: the sampling order; the idle-slot rule.
+- Unit: the sampling order, `errored` and `capped` apart; the
+  idle-slot rule; the removal ticket's round check.
+- Integration: a sampled run's transcript copy and its cap.
 - Integration: in a temporary repository, a planted failing property
   found by the deeper run.
 

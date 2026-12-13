@@ -81,6 +81,30 @@ and harness-audit docs, which found four more places in the same files:
   `sonnet-5` at `low` effort stays: it is a chosen pair for a prose
   change.
 
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found two more:
+
+- **A branch checked out in another worktree** (as
+  `claude-api/shared/managed-agents-self-hosted-sandboxes.md` refuses to
+  reuse a mount another sandbox holds). Local branches are shared by
+  every worktree of a clone. Step 1 counts a ticket as taken only by an
+  origin branch or an open PR, and step 2 resumes any local `t<NNNN>-*`
+  branch. Between one session's branch creation and its claiming push,
+  which waits on rule 9's gates for minutes, a session in another
+  worktree picks the same ticket, "resumes" the branch, and its `git
+  switch` fails because the branch is checked out elsewhere; the skill
+  doesn't cover that case.
+- **No stop when nothing is ready** (as
+  `claude-api/shared/preserved-thinking-migration.md` step 1 says
+  "nothing to migrate: say so and stop", and
+  `claude-api/shared/prompt-audit.md` groups 2 and 3 ask a skill's
+  description to say when not to use it). Step 1 covers a named ticket
+  that isn't ready, but not the case where no ticket is ready and
+  untaken, which the taken-ticket skip above makes more likely; an
+  unattended session would improvise. The skill's description gives
+  triggers but doesn't say that writing or amending tickets is
+  `write-ticket`'s.
+
 ## Nick input
 
 None.
@@ -127,16 +151,33 @@ None.
   step 1 takes `plan`'s wave (0022): `plan` reads only this clone's
   journal and claims, and the ready command reads `status` on `main`,
   so neither sees a start pushed on a branch. A taken id in the wave is
-  skipped the same way.
+  skipped the same way. The skip is for a ticket step 1 chooses; a
+  ticket the user named (`/work-ticket NNNN`, as 3708's replacement
+  worker is started) goes to step 2 even with a pushed branch, and
+  step 2 resumes on it.
+  A ticket is also taken when a local branch `t<NNNN>-*` is checked out
+  in another worktree of this clone (`git worktree list --porcelain`):
+  skip it and say why, a named ticket included (say it is taken, and
+  ask).
+- **`work-ticket` step 1, nothing ready.** When no ticket is ready and
+  untaken, list each one that is blocked, taken or parked with its
+  reason, and stop without creating a branch. The skill's description
+  adds: not for writing or amending tickets (`write-ticket`).
 - **`work-ticket` step 2 becomes "Start or resume".** If a branch
   `t<NNNN>-*` exists locally or on origin, or a PR for the ticket is
-  open, continue on it and leave its status as it is. Otherwise
+  open, continue on it and leave its status as it is. A local branch is
+  resumed only when it is checked out in no worktree, or is the one
+  already checked out in this session's own worktree. Otherwise
   `git fetch origin main`, then `git switch -c t<NNNN>-<slug>
   origin/main` (which works in a worktree while `main` is checked out
   elsewhere), where `<slug>` is the ticket file's name after `NNNN-`,
   so two sessions starting one ticket name the same branch. Set
-  `status: in-progress`, commit, run step 4's checks (rule 9 holds
-  before every push, this one included), and push with
+  `status: in-progress` and commit, with a random claim token in the
+  message: two sessions with one author can otherwise make the same
+  commit in the same second, and git answers the second push
+  "Everything up-to-date" with exit 0, so both would think they won.
+  Then run step 4's checks (rule 9 holds before every push, this one
+  included), and push with
   `git push --force-with-lease=refs/heads/<branch>: origin <branch>`,
   which creates the branch only if origin has none of that name. That
   push is the claim, and step 1 of another session sees it. If it is
@@ -191,13 +232,22 @@ A suggested plan; the order doesn't matter.
       Parked rules.
 - [ ] `work-ticket` step 1 runs `git fetch --prune origin` first, skips
       a ticket with an `origin/t<NNNN>-*` branch or an open `[NNNN]` PR,
-      says why, and keeps that check on `plan`'s wave.
+      says why, and keeps that check on `plan`'s wave; a ticket the
+      user named with a pushed branch is resumed on it, not skipped.
+- [ ] Two worktrees of one clone start one ticket: while the first
+      runs its gates before its claiming push, the second skips the
+      ticket and names the other worktree.
+- [ ] `work-ticket` step 1 says what to do when nothing is ready and
+      untaken (list each with its reason, stop, no branch), and its
+      description says it is not for writing or amending tickets.
 - [ ] Running `work-ticket`'s start twice on one ticket, in a worktree
       while `main` is checked out elsewhere, leaves one branch and one
       status commit, pushed.
 - [ ] Two sessions in two clones starting one ticket at once: one push
       creates the branch, the other is refused, and that session goes
-      back to step 1. Step 2 runs step 4's checks before its push.
+      back to step 1, also when both commit as one author in the same
+      second (the claim token makes the commits differ). Step 2 runs
+      step 4's checks before its push.
 - [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
 - [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read

@@ -68,6 +68,22 @@ would run: it would wait on its own lock or redo a renumber or a push
 (H4, a start that isn't safe to repeat). So `land` returns at once
 when the lock is held, a held push says what happens next, and a
 landing is keyed by item and resumes.
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b: `claude-api/shared/harness-audit.md`
+H3's last row, a guardrail that rests on the model;
+`claude-api/shared/prompt-audit.md` 1d, unenforced instructions;
+`claude-api/shared/evals/eval-audit.md` §4, cheat-resistant checks),
+found that `shuyi-crew` reads `shuyi-crew.ron` from the current folder,
+which for `land` is the item's own worktree and branch. The item being
+judged supplies the `checks` that judge it: a branch that sets `checks:
+["true"]` would pass a game's local landing, which has no PR review.
+Only rule 9's prose ("never weaken a gate") stops it. So `land` reads
+the project's config from the commit it lands onto.
+
+**Either order with 3712:** if 3712 is done, the game push guard below
+accepts only a floor answer whose `via` is a user surface (3712's list,
+from Nick's answer); if not, 3712 adds that check here. An answer an
+agent wrote never unlocks a push.
 
 **Either order with 3752:** if 3752 is done, `land` writes its
 `landed { item, pr, commit, title }` event when it merges, and no event
@@ -151,6 +167,13 @@ None.
   local `main`; carry on with the next item; the push runs when Q<n>
   is answered. A held push is neither a failed `land` nor counted
   toward 3732's bound.
+- **The target's config judges the item.** `land` reads `shuyi-crew.ron`
+  from the commit it lands onto (`git show <target>:shuyi-crew.ron`),
+  never from the item's branch, and its output says so. When the item's
+  diff touches `shuyi-crew.ron`, `land`'s output names it; in a profile
+  with no PR review (a game's local landing), such an item is held for
+  the user's sign-off, a floor-style answer under 3712's `via` rule,
+  before it merges.
 - `land: (renumber, regenerate, bless, checks)` in `shuyi-crew.ron`'s
   schema and its docs page, each optional: a project that names none
   rebases, runs `commands.checks` and lands.
@@ -225,6 +248,12 @@ None.
       until a floor answer, returning at once with the held-push
       message, and neither a held nor a failed push stops the next
       landing, which rebases on local `main`.
+- [ ] A fixture branch that sets its `checks` to always pass and breaks
+      a test is refused by `land`, and the refusal names the target's
+      checks as the ones that ran; in a game profile, an item that
+      changes `shuyi-crew.ron` is held for the user's sign-off.
+- [ ] A game push with a floor answer whose `via` is not a user surface
+      stays held.
 - [ ] An engine landing that fails or is stopped after its push keeps
       the lock until its PR merges or closes.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
@@ -236,7 +265,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Tests required
 
-- Unit: `land_steps` for each case.
+- Unit: `land_steps` for each case; the config read from the target
+  commit.
 - Integration: a temporary repository with a golden, a version file
   and a `shuyi-crew.ron` of its own (never the engine's `VERSION`);
   each acceptance case.

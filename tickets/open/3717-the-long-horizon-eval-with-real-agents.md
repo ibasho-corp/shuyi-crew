@@ -101,6 +101,36 @@ rounds validate (3708's backstop, 3732's retry bound, 3719's spend cap)
 are caps themselves, and 0012's brief must fit one CI job, so a run
 stopped by a limit has to be told apart from one that failed, or a cut
 that saves tokens by capping more runs reads as a gain.
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found the rest of that class and
+four more:
+
+- **Plumbing scored as a bad ticket.** An API error after retries, a
+  harness crash, a grader crash or a served-model mismatch can only be
+  written `failed` (`claude-api/shared/evals/build-eval.md` step 3's
+  errors file and step 4's induced API error;
+  `claude-api/shared/evals/eval-hillclimb.md` step 0.5, a harness error
+  against a grader verdict; `claude-api/shared/evals/report/SCHEMA.md`).
+- **"Cost per completed task" is undefined.** It doesn't say what the
+  cost counts or what "completed" means, so a setting that caps or
+  retries more can look cheaper (`claude-api/shared/cost-optimization.md`,
+  `claude-api/shared/evals/cost-hillclimb.md`'s adoption gates).
+- **The served model is assumed.** On a subscription the harness can
+  serve another model (a fallback, a switch under usage pressure), and
+  a substituted run reads as a score or cost delta
+  (`claude-api/shared/evals/build-eval.md`, assert the served model;
+  `claude-api/shared/evals/cost-hillclimb.md`, serving identity).
+- **Runs share state.** Runs on one runner share the harness's config
+  dir (user memory, plugins), the fixture's git common dir and a warm
+  build cache, so an arm can win on leftovers
+  (`claude-api/shared/evals/eval-audit.md` §2,
+  `claude-api/shared/evals/eval-hillclimb.md`, pin the environment).
+- **Ground truth in reach.** Nothing says where the grader and its
+  expected answers sit relative to the workers
+  (`claude-api/shared/evals/eval-audit.md` §4). And a surprising score
+  can't be traced without a re-run, as no run keeps its transcript
+  (`claude-api/shared/evals/report/SCHEMA.md`: every number leads to
+  evidence).
 
 The arms run on Nick's subscription, not on `engine#2525`'s API key and
 its budget (ADR-0187 §7). `engine#2525` stays a blocker for its adapter
@@ -129,11 +159,41 @@ settles the spend. How often a round runs is a technical choice.
   columns don't already: input, output and cache tokens, wall-clock
   time, tool calls and turns, per arm. Each arm runs k >= 3 times, and
   the page shows the median and the range.
-- **An outcome per row:** `finished`, `failed` or `capped`, and a capped
-  row names the cap that stopped it: 3708's backstop, 3732's retry
-  bound, a spend cap, or the CI job's time limit. A CI-job timeout
-  marks the run `capped`, never `failed`. The page shows each arm's
-  capped share beside its score and its cost per completed task.
+- **An outcome per row:** `finished`, `failed`, `capped` or
+  `error{class}`, and a capped row names the cap that stopped it: 3708's
+  backstop, 3732's retry bound, a spend cap, or the CI job's time
+  limit. A CI-job timeout marks the run `capped`, never `failed`.
+  `error`'s classes are 3708's `errored` classes (`api`, `usage-limit`,
+  `harness-crash`, `model-mismatch`, `tool`) plus `grader` for a grader
+  crash, which is never a score of 0. Error rows are kept apart from
+  scored rows, and each arm shows its error count beside its case
+  count. The score counts only `finished` runs the grader passed. The
+  page shows each arm's capped and error shares beside its score and
+  its cost per completed task.
+- **Cost per completed task, defined.** The numerator is every session
+  an item spawned: successors, sub-agents, retries, and capped and
+  errored attempts. The denominator is items landed and passing the
+  grader. It is shown beside the score and the capped and error shares,
+  never folded into one number with them. The conductor's and the
+  retro's shared sessions are a line of their own, not split per item.
+- **The served model is read, not assumed.** Each run records the
+  served model or models from the harness's result and the harness
+  version. A run whose served model differs from the arm's target
+  beyond alias resolution is `error{model-mismatch}`, left out of the
+  deltas. Each round's record names the Crew commit, the harness
+  version and the model ids.
+- **Each run starts clean.** Each run gets a fresh clone of the fixture
+  at a pinned commit and its own empty harness config dir, with only
+  the Studio mod and the skills under test installed. Both arms get the
+  same pre-warmed build cache. Each round records a fingerprint: the
+  fixture commit, the Crew commit per arm, the harness version, the
+  model and the `Cargo.lock` hash.
+- **Ground truth out of reach.** The grader and its expected answers are
+  not in the repository the workers run in, and are loaded only after
+  the runs end; a round fails if the workers' clone holds a grader
+  file.
+- **Each run's transcript is kept** as a CI artifact of the round (or
+  beside the local results), linked from its row.
 - The setup step timed from a clean runner to the first playable build.
 
 **Out (do not do):**
@@ -169,6 +229,19 @@ settles the spend. How often a round runs is a technical choice.
 - [ ] Each row has an outcome, a capped row names its cap, and each arm
       shows its capped share; a fixture run killed by the job's time
       limit is `capped`.
+- [ ] An induced API error in a fixture run is an `error{api}` row, not
+      `failed`, and a grader crash is `error{grader}`, not a score of 0;
+      each arm shows its error count beside its case count.
+- [ ] Cost per completed task is computed from a fixture results file
+      with a retry and a capped run, both counted in the numerator and
+      neither in the denominator.
+- [ ] A fixture result whose served model differs from the arm's target
+      is `error{model-mismatch}` and left out of the deltas.
+- [ ] A second run in one job sees no memory file, journal event or
+      worktree left by the first, and the round's record carries its
+      fingerprint.
+- [ ] A round whose workers' clone holds a grader file fails.
+- [ ] Each row links its run's transcript.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -180,6 +253,10 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 - Unit: the arm config, the packs-off arm's included (its workers get
   the reading list, not a pack); the page rows from a fixed results file,
-  the cost columns, the spread and the outcome column included.
+  the cost columns, the spread and the outcome column included; the
+  `error` classes; cost per completed task; the model-mismatch check;
+  the grader-file check.
+- Integration: two runs in one job, the second checked for the first's
+  leftovers.
 
 ## Completion notes

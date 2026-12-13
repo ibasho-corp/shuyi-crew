@@ -51,6 +51,10 @@ users (Cursor's forum). Recording each answer verbatim beside the
 prediction made before asking makes "ask less" auditable data, not a
 model's whim.
 
+**Either order with 0028:** if 0028 is done, the writer of
+`design/taste.ron` calls its credential check on each answer it keeps
+verbatim; if not, 0028 adds the call.
+
 ## Nick input
 
 None.

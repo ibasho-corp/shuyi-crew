@@ -83,6 +83,23 @@ measurement and no provenance, and join the list of numbers a model
 change marks stale. And the triage agent, with no shell and no write
 tool, had no way to say a source or the ledger is broken, so a broken
 feed read as the model failing.
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found two more. The routine
+merges its own PR on a condition only its prompt states ("state files
+only"), while it processes outside text and the agent running it has
+write tools (`claude-api/shared/harness-audit.md` H3's last row, an
+action that must never run on its own barred only in a prompt;
+`claude-api/SKILL.md`, the approval gate inside the side effect;
+`claude-api/shared/evals/eval-hillclimb.md`, an agent never approves
+its own change). And keep, thin and retire act on "a round's result"
+with no rule written before the round and no "can't tell" outcome;
+0012 now holds that rule (`claude-api/shared/evals/eval-hillclimb.md`
+step 0.5).
+
+**Either order with 0012:** if 0012 is done, a round's result here is
+its verdict under 0012's decision rule, and an `inside noise: can't
+tell` verdict closes an issue with *keep*; if not, 0012 points these
+verdicts at its rule.
 
 Feeds checked on 2026-12-11 (`gh api repos/<r>/releases`, `curl`):
 
@@ -208,7 +225,10 @@ does no I/O):
   of 2026-11-28: no token budget). It runs `watch fetch`, triages the
   new entries, runs `watch act`, and opens one PR with the log, cursor,
   inbox and digest, which it merges when its CI passes (state files
-  only). A day with no new entry opens no PR.
+  only). A CI job on the routine's PR fails unless every changed path is
+  one of those named state files, and the routine merges only when that
+  job passes; any other diff stays open for Nick, and the routine says
+  so in the digest. A day with no new entry opens no PR.
 - **Untrusted text.** Release notes are other people's text. The
   triage step reads them as data: its prompt says so, it has no shell
   and no write tool, and `watch act` acts only on answers that pass the
@@ -327,6 +347,10 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       entry without that sentence.
 - [ ] `watch act` files no issue from an answer that fails the schema
       or the quote check, and logs it `rejected`.
+- [ ] A fixture routine PR that also edits a skill fails the path job
+      and is not merged, and the digest names it.
+- [ ] A round whose verdict is `inside noise: can't tell` retires and
+      thins nothing.
 - [ ] The backfill has run, and its issues are linked in the PR.
 - [ ] The scheduled task has run once on its own, and its PR is linked.
 - [ ] All of Shuyi Crew's checks pass.
@@ -340,7 +364,8 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
   only logged); the action table (each verdict to its
   label, the `awaits-eval` branch when 3717 isn't done).
 - Integration: the ledger check on a fixture repository with a studio
-  ticket missing from the ledger.
+  ticket missing from the ledger; the state-files path job on a fixture
+  PR with and without a non-state path.
 - Recorded: the two triage fixtures above, their answers kept beside
   them, re-run when the prompt changes.
 

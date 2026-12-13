@@ -66,6 +66,17 @@ couldn't see the bound it works under (H3, a cap the agent can't see).
 And the `Stop` hook continued the conductor while items were ready even
 when every slot was full, so it could only poll `status` until a worker
 finished, spending the usage window (H3, fire-then-poll).
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b: the communication notes of
+`claude-api/shared/model-migration.md`, "lead with the outcome";
+`claude-api/shared/harness-audit.md` H2;
+`claude-api/shared/managed-agents-onboarding-from-url.md` §6, an honest
+hand-off), found that the end report's contents were listed but not its
+form. Nick doesn't read code and wants no technical questions
+(`AGENTS.md`), and a report of bare hold codes and refs (`hands-off`,
+`R<n>`, `E<n>`, bare ids) is one he can't act on. It also counts 3708's
+`errored` and `ended-unfinished` session ends with `capped` as not
+attempts.
 
 Today 85 open engine tickets need Nick (35 `decision`, 28 `setup`, 22
 `sign-off`, counted 2026-12-02 with `grep -h '^nick_input:'
@@ -174,7 +185,8 @@ in the decision; he may rename it, which changes only the words.
   same commit, one result read twice), they count once; each execution
   that fails counts, whether or not its `head` moved, so a broken check
   that fails without the commit changing still reaches the bound. A
-  `capped` call (3708), a held push (3704) and a
+  `capped` call (3708), an `errored` or `ended-unfinished` session
+  end (3708, each with its own bound there), a held push (3704) and a
   `land-queued` (3704) are not attempts. `rework` events are never
   counted: the end report shows them beside the count. Past the
   bound, `plan` holds the item with a new typed code `failed` (in
@@ -186,6 +198,12 @@ in the decision; he may rename it, which changes only the words.
   the list; if not, 3708 does). The retry briefs of 3714 and 3704 carry
   the failing run, and say once: "attempt n of N; past N the item is
   held with this failure and the rest of the course goes on".
+- **The end report's form.** It starts with one outcome sentence
+  (landed N of M; what is open and why). Then what the user must do,
+  one plain sentence and one action each; then the assumptions,
+  unverified items and defaults turned on, each with how to turn it
+  off; then a pointer to `status` and the journal. No hold code or ref
+  appears without a plain clause saying what it means.
 - **A design page in Shuyi Crew's `docs/`** recording `human`, the
   codes `human`, `hands-off`, `parked` and `failed`, the course as an input of
   `plan`, and hands-off beside the levels, and how they depart from
@@ -268,6 +286,8 @@ into a new ticket.
       with code `failed`, naming its last failing event; the other
       ready items still run, and the end report lists it with what it
       blocks.
+- [ ] The fixture end report's first line is the outcome sentence, and
+      it contains no hold code or ref without a plain clause.
 - [ ] The recorded run's notes give the items landed, the questions
       asked, the conflicts and the wall-clock time.
 - [ ] The retry bound's default is validated by a before/after round
@@ -286,7 +306,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   the retry count from a fixture journal (`rework` not counted, one
   attempt per execution, an unchanged head counted again in a new
   execution) and the `failed` hold; the
-  course's closure over `blocked_by` with a cycle refused.
+  course's closure over `blocked_by` with a cycle refused; the end
+  report's first line and its plain clauses.
 - Integration: the stop hook; `course` and `mode` in a temporary
   repository of tickets.
 

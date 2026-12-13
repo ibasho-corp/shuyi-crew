@@ -65,6 +65,19 @@ sample of items instead is a separate change, made only when a 3717
 round shows no defect escapes at the sampled rate. (Nick's call of 2026-12-03
 that 3742 cites is about retros; this ticket kept the per-item run
 after it, so it is not cited here as covering the validator.)
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found two more. `done` reads
+`shuyi-crew.ron` from the current folder, the item's own worktree, so
+the item it judges can rewrite its checks
+(`claude-api/shared/harness-audit.md` H3's last row,
+`claude-api/shared/evals/eval-audit.md` §4); 3704 has the same fix for
+`land`. And the validator applies its bar while it searches: a
+suspicion it couldn't reproduce leaves no record, so the `validated`
+event can't show what the bar threw away, and no later step can try to
+prove it (the code-review notes of `claude-api/shared/model-migration.md`:
+report every finding with its confidence and severity and filter in a
+later step; `claude-api/shared/managed-agents-quickstarts/bug-hunter.md`,
+find, then prove).
 
 ## Nick input
 
@@ -78,7 +91,9 @@ None.
   worktree, each check through the command the project's
   `shuyi-crew.ron` names for its kind; refuses without passing evidence
   for each; records each result's ref in the journal. `Human` lines go
-  to the question queue.
+  to the question queue. `done` reads `shuyi-crew.ron` from the commit
+  the item lands onto (`git show <target>:shuyi-crew.ron`), never from
+  the item's branch, and says so in its output.
 - A validator role in Shuyi Crew's own conductor skill (in its
   `.claude/skills/`; the engine's `shuyi-conduct` is not edited): after
   a milestone, a fresh worker gets the brief and `design/accept/` only,
@@ -112,6 +127,11 @@ None.
     shows it (a failing test, a reproduction, a contradicting
     output); its report splits into blocking, with that run and a
     brief a retry worker can act on, and backlog;
+  - every suspicion is reported with a confidence and a severity; one
+    it reproduced is a defect as above, and one it couldn't goes only
+    into the `validated` event as `unconfirmed` (the claim alone,
+    never blocking, never filed as an item), so 3742 and a later
+    validator can count or re-test it;
   - it flags a test that reaches into internals, mocks the
     repository's own modules, or computes its expected value the
     way the code does;
@@ -166,6 +186,12 @@ ticket.
       it under blocking with the run that shows it, and a
       tautological test under backlog.
 - [ ] A conducted item gets a validator run before it lands.
+- [ ] A fixture branch that sets its checks to always pass and breaks a
+      test is refused by `done`, which names the target's checks as the
+      ones that ran.
+- [ ] A planted suspicion the validator can't reproduce is in the
+      `validated` event as `unconfirmed`, blocks nothing and files no
+      item.
 - [ ] Each validator run on an item records its defects in a `validated`
       journal event on the item, blocking and backlog apart.
 - [ ] `validate-ticket` on a fixture PR with no Crew item writes no

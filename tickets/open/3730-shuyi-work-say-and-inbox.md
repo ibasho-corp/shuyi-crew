@@ -128,6 +128,10 @@ own code, wherever that lives (Shuyi Crew after 3758), and the engine's
 `cargo xtask tickets peers` keeps its own copy, as no engine gate may run
 a Crew binary.
 
+**Either order with 0028:** if 0028 is done, `note`, `say` and `reply`
+call its credential check on their free text; if not, 0028 adds the
+call.
+
 **Either order with 3708:** if 3708 is done, add rows to the `conduct`
 skill's journal-event table: an `overlap` with no `agree` pauses the
 later run, as a conflict does; an `agree` adds its `Discovered` edge;

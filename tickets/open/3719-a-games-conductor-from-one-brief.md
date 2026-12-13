@@ -60,6 +60,20 @@ Shuyi Studio's mod, never in the engine's template (as 3731's do).
 message hooks beside 3708's; if not, nothing to do (3731 adds them
 beside this ticket's).
 
+**Either order with 3712:** if 3712 is done, the mod's push hook below
+accepts only a floor answer whose `via` is a user surface (3712's list,
+from Nick's answer); if not, 3712 adds that check here.
+
+Amended on 2026-12-13 against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b:
+`claude-api/shared/cost-optimization.md` on sizing from evidence,
+`claude-api/shared/latency-optimization/measuring.md` on sizing). `plan`
+admits a wave against "the wave's estimate", which named no source, and
+`status` didn't say which figures are measured and which projected. With
+no measured history (a new project, or a harness that reports no
+usage), any figure is a guess that reads as a measurement and gates
+waves.
+
 ## Nick input
 
 None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
@@ -101,7 +115,12 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, row 37): `plan` admits a wave only
   when the spend so far, plus what running items hold, plus the wave's
   estimate stays under the cap; otherwise it holds the wave's items
-  with a typed reason.
+  with a typed reason. The wave's estimate is the per-item budget in
+  `direction:` times the item count, or, once 3708's `usage` events
+  exist for the project, the median measured per-item cost with its
+  sample size; both reach the planner as integers. `status` and the
+  hold reason label it `estimate (n=…)` or `budget`, apart from the
+  measured spend.
 - **The floor's guards in every game** (`engine#3741`, a blocker) are
   the engine's half, filed as a request in the engine (step 6), as
   follows. Per harness as `engine#3741` lists them: the template's
@@ -165,7 +184,11 @@ cap into a new ticket.
 - [ ] The mod carries 3708's two hooks for a game, and each exits 0
       in a repository without `shuyi-crew.ron`.
 - [ ] In a fixture game, the mod's push hook refuses a push with no
-      floor answer for it in the journal.
+      floor answer for it in the journal, and one whose floor answer's
+      `via` is not a user surface.
+- [ ] With no `usage` events, `status` and a cap hold label the wave's
+      estimate `budget`; with fixture `usage` events, `estimate (n=…)`
+      with the sample size; measured spend is shown apart.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

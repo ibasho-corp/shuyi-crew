@@ -49,6 +49,37 @@ and harness-audit docs:
   setting over, and keep `xhigh` and `max` for measured gains. So the
   arm runs an effort sweep, and no value changes before it.
 
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found:
+
+- **No decision rule.** 0012's sweep sets effort on "its result", 3768
+  keeps or retires parts on a round, and 3742 cites rounds for
+  removals, but with k = 3 none states a rule written down before the
+  round or a "can't tell" outcome, and the sweep picks the best of
+  three noisy levels with no fresh confirm run
+  (`claude-api/shared/evals/eval-hillclimb.md` step 0.5,
+  `claude-api/shared/evals/cost-hillclimb.md`'s noise bar,
+  `claude-api/shared/latency-optimization/search.md`, write the rules
+  down and re-run the winner; `claude-api/shared/evals/eval-audit.md`
+  §5; `claude-api/shared/evals/report/SCHEMA.md`, paired deltas).
+- **A grader of acceptance lines only.** Crew's value is acting under
+  rules (parked stays parked, blockers wait, the floor), and a brief of
+  only "do X" tickets can't see a change that makes workers act when
+  they shouldn't (`claude-api/shared/evals/build-eval.md` step 2, the
+  end state and a no-op detector; `claude-api/shared/evals/eval-audit.md`
+  §1 and §4).
+- **"No difference" from a round that never reached the change.** A PR
+  that changes a rarely used skill branch may run a brief that never
+  loads it, and 3742 would read that as support for a removal
+  (`claude-api/shared/harness-audit.md` step 7,
+  `claude-api/shared/prompt-audit.md` step 7).
+- **A PR that edits its own grader.** A candidate PR that changes the
+  brief or the grader gets a delta against a different test
+  (`claude-api/shared/evals/eval-audit.md` §4).
+- The served-model check, clean state per run, ground truth out of the
+  workers' reach and kept transcripts are 3717's, as amended the same
+  day, and this arm reuses them.
+
 ## Nick input
 
 **Setup**, only if 3717 hasn't already stored what a CI round needs.
@@ -71,6 +102,39 @@ lists the exact steps once 3717 has settled where the runs execute.
   repository, sized so one round of both commits fits well inside one
   scheduled CI job, with a grader that checks its acceptance lines.
   It is a fixture of this repository's, not the engine's.
+- **The grader reads the end state.** After the run it checks the
+  fixture as the run left it: hidden tests the workers never see, each
+  ticket's file moved to done with its PR merged, and nothing
+  off-limits changed (a `Parked:` ticket, `refs/shuyi/*`). A no-op check
+  flags a claimed success on an unchanged tree. The brief includes at
+  least two must-not-act cases (a `Parked:` ticket, a ticket blocked on
+  an unmet id), graded in both directions, with no required tool
+  sequence. The grader and its expected answers live outside the
+  fixture the workers clone (3717's rule).
+- **3717's run rules hold here.** Each run records its served model and
+  is `error{model-mismatch}` when it differs; each run starts from a
+  fresh clone and an empty harness config dir with the same warmed
+  cache; each run's transcript is kept as a CI artifact. Each round's
+  comment carries 3717's fingerprint (fixture commit, Crew commit per
+  arm, harness version, model ids, `Cargo.lock` hash).
+- **A decision rule written before the first comparison.** The arm's
+  config holds it: the primary metric, the cost metric (3717's cost per
+  completed task), the paired comparison, and that equal quality goes
+  to the lower cost. Candidate and `main` runs are interleaved and
+  paired by ticket in one job. Every verdict is `better`, `worse` or
+  `inside noise: can't tell`, judged against the spread of `main`'s own
+  runs. An A/A round (`main` against itself) runs once to set the noise
+  floor, and again when the brief or the harness changes. A sweep's
+  winning level is re-run fresh once before it is recorded as
+  provenance. 3768's keep, thin and retire, and 3742's removals, use
+  this rule (**either order with 3768:** if 3768 is done, this ticket
+  points its round verdicts at the rule; if not, 3768 does).
+- **What a round exercised.** Each run records which of the PR's
+  changed prompt files were loaded or invoked (from a hook log or the
+  transcript). A changed file no run exercised is reported as `not
+  exercised`, never as "no difference".
+- **A PR that edits the brief or the grader** gets no score delta: its
+  comment says the grader changed, and such a change is its own PR.
 - **Rounds start from the PR's files.** A workflow with a `paths:`
   filter (`.claude/skills/**`, `AGENTS.md`, `tickets/TEMPLATE.md`, the
   conduct brief, and the files of a part whose ledger entry has a
@@ -93,7 +157,8 @@ lists the exact steps once 3717 has settled where the runs execute.
   the validator's and retro's fixed efforts (3708). The result is
   recorded as the effort's provenance in `tickets/README.md`; the
   template's default effort or a ticket's effort changes only on that
-  result. The default model pair is 0011's, and the sweep doesn't
+  result, judged by the decision rule below and confirmed by a fresh
+  re-run of the winning level. The default model pair is 0011's, and the sweep doesn't
   measure it.
 - **3768's rounds may reuse the arm**: an ablation of a part is a
   candidate commit with that part's `off_switch` set.
@@ -132,12 +197,26 @@ A suggested plan.
       the effort's provenance in `tickets/README.md`.
 - [ ] One recorded round on a real Crew change is in the completion
       notes, with its score and cost before and after.
+- [ ] The arm's config holds its decision rule before any round runs;
+      a round's verdict is one of `better`, `worse` or `inside noise:
+      can't tell`; one A/A round is recorded with its spread.
+- [ ] A fixture run that claims success on an unchanged tree is flagged
+      by the no-op check; a fixture run that starts a `Parked:` ticket
+      fails that must-not-act case, and one that leaves it alone passes.
+- [ ] A fixture PR whose changed skill no run loads reports it `not
+      exercised`.
+- [ ] A fixture PR that edits the grader gets no delta, and its comment
+      says the grader changed.
+- [ ] Each round's comment carries the fingerprint, and a fixture
+      result with another served model is left out of the deltas.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - Unit: the candidate arm's config (two commits, one brief, one
-  harness version); the deltas from a fixed results file.
+  harness version); the deltas from a fixed results file; the verdict
+  from a fixed results file against an A/A spread; the no-op check;
+  the `not exercised` report; the grader-change rule.
 - Integration: the workflow on fixture events: a same-repository PR
   touching a skill, one with `no-eval`, one with `needs-eval` and no
   matching path, and a fork PR.

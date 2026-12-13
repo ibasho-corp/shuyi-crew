@@ -45,6 +45,20 @@ with a clean end report.
   returns an empty string and exits 0, while an empty listing prints
   "nothing is ready".
 
+A third pass of 2026-12-13, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b:
+`claude-api/shared/managed-agents-multiagent.md` on keeping one failed
+item of a fan-out from failing the batch, and `skills/pdf/REFERENCE.md`'s
+batch with per-item error handling), added one more:
+
+- **One bad item aborts the plan.** `plan` applies `?` to each item's
+  `footprint` command and its answer, and `run::items` to each line's
+  `check_id`, so one item whose footprint command fails or prints a
+  non-v1 answer, or one malformed items line, leaves every other ready
+  item unplanned. Under 3732's autopilot one ticket with a broken
+  footprint stops every wave. 0017 fixes this class for the watcher
+  only.
+
 ## Nick input
 
 None.
@@ -67,6 +81,17 @@ None.
   reads them" says so.
 - In text mode, `plan` prints "nothing to start: N running (ids)" when
   every ready item runs. `plan/v1` JSON is unchanged.
+- **One bad item is held, not fatal.** When one item's `footprint`
+  command fails or its answer isn't footprint v1, that item is held
+  with a new hold code `no-footprint` (pure data in
+  `shuyi-crew-plan`), whose why names the command and the error; the
+  other items are planned. An item whose footprint is unknown is never
+  started. When every ready item's footprint fails, `plan` exits
+  non-zero naming the command, so a broken command never reads as a
+  quiet "nothing to start". An items line that fails `check_id` becomes
+  a stderr note naming the line, and the other lines are still read.
+  `plan` still fails when the items command itself fails or the
+  conflicts answer can't be read.
 
 **Out (do not do):**
 - Guessing at a project's none lines (0008's Out still holds).
@@ -79,6 +104,7 @@ A suggested plan.
 2. The conflicts warning.
 3. The liveness warning.
 4. The "nothing to start" line.
+5. The `no-footprint` hold and the per-line items note.
 
 ## Acceptance criteria
 
@@ -90,13 +116,26 @@ A suggested plan.
       and the journal is unchanged.
 - [ ] With every ready item running, text `plan` prints the "nothing to
       start" line; JSON is unchanged.
+- [ ] With three ready items and one whose footprint command fails,
+      `plan` holds that one with `no-footprint`, naming the command and
+      the error, and plans the other two; with one whose answer isn't
+      footprint v1, the same.
+- [ ] When every ready item's footprint command fails, `plan` exits
+      non-zero naming the command.
+- [ ] An items output with one line that fails `check_id` gives a
+      stderr note naming the line, and the other items are planned.
+- [ ] A failing items command, and an unreadable conflicts answer,
+      still fail `plan`.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - Unit: `items` on empty output, with and without `items_none`; the
-  missing-pair warning; the text line.
+  missing-pair warning; the text line; the `no-footprint` hold code in
+  the planner.
 - Integration: `plan` with a removed worktree; `plan` on an empty items
-  command.
+  command; `plan` with one failing footprint, with all failing, with a
+  bad items line, with a failing items command and with an unreadable
+  conflicts answer.
 
 ## Completion notes
