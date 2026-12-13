@@ -1,0 +1,206 @@
+//! `shuyi-crew plan`: what can run now. It runs the project's `items`,
+//! then `footprint` for each item, then `conflicts` once for all of them;
+//! reads the live runs from the store, under its lock; and hands the
+//! planner the graph, the runs and the cap.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::ExitCode;
+
+use shuyi_crew::answers::{self, Conflicts, Footprint};
+use shuyi_crew::cap::{SessionNeed, building_sessions, run_cap};
+use shuyi_crew::machine::{Machine, ThisMachine};
+use shuyi_crew::wave::{self, LiveRun, PlanV1};
+
+use crate::config::Config;
+use crate::run::ProjectCommand;
+use crate::store::{Kind, Store, open_starts};
+
+/// `plan`'s arguments.
+pub struct Args {
+    /// The user's agent count.
+    pub agents: Option<u32>,
+    /// Print the plan as JSON.
+    pub json: bool,
+}
+
+/// `words`, after `plan`, as its arguments.
+pub fn parse(mut words: &[&str]) -> Result<Args, String> {
+    let mut args = Args {
+        agents: None,
+        json: false,
+    };
+    loop {
+        words = match words {
+            [] => return Ok(args),
+            ["--json", rest @ ..] => {
+                args.json = true;
+                rest
+            }
+            ["--agents", n, rest @ ..] => {
+                args.agents =
+                    Some(n.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        format!("`--agents` takes a whole number from 1, not `{n}`")
+                    })?);
+                rest
+            }
+            [other, ..] => return Err(format!("`plan` doesn't take `{other}`")),
+        };
+    }
+}
+
+/// Runs `plan` in the project's root `root`.
+pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    let commands = &config.commands;
+    let listing = ProjectCommand::new("commands.items", &commands.items, &[]);
+    let mut ids: Vec<String> = Vec::new();
+    for item in listing.items(root, commands.items_none.as_deref())? {
+        if ids.contains(&item.id) {
+            eprintln!(
+                "shuyi-crew: warning: {} lists {} twice: planned once",
+                listing.name(),
+                item.id
+            );
+        } else {
+            ids.push(item.id);
+        }
+    }
+    if ids.is_empty() {
+        if args.json {
+            print_json(&shuyi_crew_plan::Plan::new())?;
+        } else {
+            println!("nothing is ready");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut items: Vec<(String, Footprint)> = Vec::new();
+    for id in &ids {
+        let command =
+            ProjectCommand::new("commands.footprint", &commands.footprint, &[("{id}", id)]);
+        let footprint = answers::read(&command.json(root)?).map_err(|e| {
+            format!(
+                "{} printed a footprint of {id} that isn't footprint v1 \
+                 (docs/shuyi-crew-ron.md): {e}",
+                command.name()
+            )
+        })?;
+        items.push((id.clone(), footprint));
+    }
+    // A project's `conflicts` may need two ids or more.
+    let conflicts = if ids.len() >= 2 {
+        let joined = ids.join(" ");
+        let command = ProjectCommand::new(
+            "commands.conflicts",
+            &commands.conflicts,
+            &[("{ids}", &joined)],
+        );
+        answers::read(&command.json(root)?).map_err(|e| {
+            format!(
+                "{} printed conflicts of {joined} that aren't conflicts v1 \
+                 (docs/shuyi-crew-ron.md): {e}",
+                command.name()
+            )
+        })?
+    } else {
+        Conflicts { pairs: Vec::new() }
+    };
+
+    let live = live_runs(root)?;
+    if let Some(why) = wave::unplannable(&live) {
+        return Err(why);
+    }
+    let need = config.session_need().unwrap_or(SessionNeed::DEFAULT);
+    let measures = ThisMachine
+        .measure(root)
+        .map_err(|e| format!("can't measure the machine: {e}"))?;
+    let cap = run_cap(args.agents, building_sessions(measures, need));
+    if cap.cap == 0 {
+        eprintln!(
+            "shuyi-crew: warning: the machine can't build one session ({} is short): \
+             every item waits for the cap",
+            cap.fit.bound.name()
+        );
+    }
+
+    let graph = wave::graph(&items, &live);
+    let problems = shuyi_crew_plan::check(&graph);
+    let had = graph.items.len();
+    let (graph, warnings) = wave::sound(graph, &problems);
+    for warning in warnings {
+        eprintln!("shuyi-crew: {warning}");
+    }
+    if had > 0 && graph.items.is_empty() {
+        return Err("no ready item is sound: nothing to plan".to_owned());
+    }
+    let planned: BTreeSet<&str> = graph.items.iter().map(|i| i.id.as_str()).collect();
+    let params = wave::params(
+        wave::cap(cap.cap, &live),
+        wave::verdicts(&conflicts, &planned),
+    );
+    let plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
+
+    if args.json {
+        print_json(&plan)?;
+    } else {
+        print!("{}", wave::text(&plan));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Prints `plan` as plan/v1's JSON.
+fn print_json(plan: &shuyi_crew_plan::Plan) -> Result<(), String> {
+    let v1 = PlanV1::new(plan)?;
+    let text = serde_json::to_string_pretty(&v1).map_err(|e| e.to_string())?;
+    println!("{text}");
+    Ok(())
+}
+
+/// The runs in flight, read through the store under its lock: one per
+/// open `start`, its item, and the resources its branch holds. A branch
+/// that holds claims with no open start (it claimed before it started, or
+/// kept its claims after it finished) is a run too, its item
+/// `branch:<branch>`, taking no slot, so no item that a claim would refuse
+/// is planned beside it.
+fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
+    let store = Store::open(root)?;
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    let claims = lock.claims()?.claims;
+    let held_by = |branch: &str| -> Vec<(String, bool)> {
+        claims
+            .iter()
+            .filter(|c| c.branch == branch)
+            .map(|c| (c.resource.clone(), c.exclusive))
+            .collect()
+    };
+    let mut live: Vec<LiveRun> = open_starts(&events)
+        .into_iter()
+        .filter_map(|start| {
+            let (Kind::Start { item, .. }, Some(branch)) = (&start.kind, &start.branch) else {
+                return None;
+            };
+            Some(LiveRun {
+                item: item.clone(),
+                branch: branch.clone(),
+                claims: held_by(branch),
+                started: true,
+            })
+        })
+        .collect();
+    let started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
+    let holders: BTreeSet<&str> = claims
+        .iter()
+        .filter(|c| !started.contains(&c.branch))
+        .map(|c| c.branch.as_str())
+        .collect();
+    for branch in holders {
+        live.push(LiveRun {
+            item: format!("branch:{branch}"),
+            branch: branch.to_owned(),
+            claims: held_by(branch),
+            started: false,
+        });
+    }
+    Ok(live)
+}

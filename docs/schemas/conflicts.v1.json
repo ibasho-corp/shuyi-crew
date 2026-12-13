@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/conflicts/v1",
+  "description": "Which of some items may run together: one row a pair.",
+  "type": "object",
+  "properties": {
+    "pairs": {
+      "description": "The pairs. A row naming an item the plan doesn't plan (an open\npull request, `#812`) is left out.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Row"
+      }
+    }
+  },
+  "required": [
+    "pairs"
+  ],
+  "$defs": {
+    "Row": {
+      "description": "One pair's verdict.",
+      "type": "object",
+      "properties": {
+        "a": {
+          "description": "One item.",
+          "type": "string"
+        },
+        "b": {
+          "description": "The other.",
+          "type": "string"
+        },
+        "reasons": {
+          "description": "Why, sorted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "score_permille": {
+          "description": "The pair's conflict score; 1000 when a rule holds them apart.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 1000,
+          "minimum": 0
+        },
+        "together": {
+          "description": "Whether they may run together.",
+          "type": "boolean"
+        },
+        "trusted": {
+          "description": "An `apart` whose reason is precise enough to hold the pair apart.\nAn `apart` that isn't trusted runs only as speculative.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "together",
+        "score_permille",
+        "reasons",
+        "trusted"
+      ]
+    }
+  }
+}

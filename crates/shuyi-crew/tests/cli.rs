@@ -28,7 +28,7 @@ fn version_prints_the_crates_version() {
 
 #[test]
 fn an_unknown_argument_exits_two() {
-    let out = run(&["plan"]);
+    let out = run(&["frobnicate"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 

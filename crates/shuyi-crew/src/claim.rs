@@ -56,6 +56,14 @@ pub fn wanted(paths: &[String], listed: Option<serde_json::Value>) -> Result<Vec
             if r.id.trim().is_empty() {
                 return Err("it named a resource whose id is blank".to_owned());
             }
+            // `path:` is every path's own resource, never exclusive: a
+            // listed one would be read as a path, its exclusivity lost.
+            if r.id.starts_with("path:") {
+                return Err(format!(
+                    "it named a resource `{}`, whose id starts `path:`, which names a path",
+                    r.id
+                ));
+            }
             wanted.push(Wanted {
                 resource: r.id,
                 exclusive: r.exclusive,
@@ -156,9 +164,23 @@ pub fn claim(
 }
 
 /// A line for each resource in `wanted` that another branch than
-/// `branch` holds, when it or the claim is exclusive.
+/// `branch` holds, when it or the claim is exclusive; and one for each
+/// `path:` resource another branch holds exclusively, which only an
+/// older version could claim (the project's `resources` command may since
+/// name that resource otherwise, so no id here ties the two): until it
+/// lets go, no claim is taken.
 fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<String> {
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> = claims
+        .iter()
+        .filter(|c| c.branch != branch && c.exclusive && c.resource.starts_with("path:"))
+        .map(|c| {
+            format!(
+                "  {} is held exclusively by branch `{}` (worktree {}), a claim only an \
+                 older shuyi-crew made: no claim is taken until it lets go",
+                c.resource, c.branch, c.worktree
+            )
+        })
+        .collect();
     for w in wanted {
         for c in claims.iter().filter(|c| c.resource == w.resource) {
             if c.branch != branch && (c.exclusive || w.exclusive) {
@@ -396,11 +418,38 @@ mod tests {
     }
 
     #[test]
+    fn an_exclusive_path_claim_an_older_version_stored_refuses_every_claim_elsewhere() {
+        let held = |resource: &str, exclusive: bool| Claim {
+            resource: resource.to_owned(),
+            exclusive,
+            branch: "old".to_owned(),
+            worktree: "D:/w/old".to_owned(),
+            event: "E1".to_owned(),
+            shared: None,
+        };
+        let wanted = wanted(&["other.txt".to_owned()], None).unwrap_or_else(|e| panic!("{e}"));
+        let lines = held_elsewhere(&[held("path:rules.txt", true)], &wanted, "new");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("path:rules.txt is held exclusively by branch `old`"));
+        // Its own branch, or a `path:` claim that isn't exclusive, refuses
+        // nothing.
+        assert_eq!(
+            held_elsewhere(&[held("path:rules.txt", true)], &wanted, "old"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            held_elsewhere(&[held("path:rules.txt", false)], &wanted, "new"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn a_bad_listing_is_refused() {
         for bad in [
             serde_json::json!([]),
             serde_json::json!({"resources": [{"exclusive": true}]}),
             serde_json::json!({"resources": [{"id": " "}]}),
+            serde_json::json!({"resources": [{"id": "path:x", "exclusive": true}]}),
         ] {
             assert!(wanted(&[], Some(bad.clone())).is_err(), "{bad}");
         }
