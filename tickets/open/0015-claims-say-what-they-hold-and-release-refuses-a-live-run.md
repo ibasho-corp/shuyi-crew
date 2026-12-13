@@ -1,0 +1,145 @@
+---
+id: "0015"
+title: "Claims say true things: the refusal names live holders and safe next steps, `release --holder` refuses a live run without `--force` and says what it freed, and a claim ref whose push was lost is cleaned up"
+type: bug
+milestone: First release
+model: opus-5.5 / gpt-6.1-sol
+effort: medium
+status: todo
+blocked_by: []
+nick_input: none
+completed:
+---
+
+# 0015 — Claims say true things, and `release` refuses a live run
+
+## Context
+
+Found by the prompt-audit and harness-audit docs of "Unhobbling agent
+harnesses" (claude.dev blog, 2026-12-08), second pass of 2026-12-13.
+
+- **A refusal that hands over the guard's off-switch** (prompt-audit,
+  a denial asking for a judgement the agent can't make). `claim`'s
+  refusal reaches an unattended worker through the pre-commit hook and
+  says "Wait for that run to land, or, once it is over, free its claims
+  with `shuyi-crew release --holder <branch>`". The sweep already lets
+  go of runs that are gone, so each holder named is live, unless its
+  chat crashed, which the worker can't tell from a working run. And
+  `release --holder` has no liveness check: it deletes the holder's
+  refs, on origin too.
+- **A false refusal line** (harness-audit, H4). `held_elsewhere` pushes
+  the line when `c.exclusive || w.exclusive`, but it always reads
+  "held exclusively by branch `<b>`", which is false when only this
+  write needs exclusivity.
+- **A release of nothing reads as success** (H4). `release --holder
+  <b>` prints "released the claims of `<b>`" and exits 0 whatever it
+  found, and writes no event when nothing was released. A mistyped
+  branch reads as a release, and the agent's next claim is refused
+  again.
+- **A claim ref left on origin** (H4). When a push reaches origin but
+  reports failure, `refs::create` finds the ref at our own commit and
+  returns `Refused("... was not created")`; `repush` drops `Refused`
+  without a note, and `release` deletes only `pushed: true` refs. The
+  ref stays on origin, and other clones are refused that resource,
+  naming a branch that let go. A claim taken while the clone had no
+  `origin` stores `shared: None`, and `repush` never retries it.
+
+A third pass of 2026-12-13, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b: `claude-api/shared/anthropic-cli.md`
+and `claude-api/shared/managed-agents-onboarding.md`, where `--yes` is
+the user's; `claude-api/shared/evals/eval-hillclimb.md`, an agent never
+approves its own change; `claude-api/shared/harness-audit.md` H3,
+denial messages), added one more:
+
+- **`--force` reads as the agent's to use.** This ticket adds `--force`
+  to free a live run's claims, but nothing says it is the user's flag.
+  A refusal, the pre-commit hook's message or a skill that offers it to
+  an unattended agent lets the agent approve its own override, and a
+  forced release records neither a reason nor who asked.
+
+## Nick input
+
+None.
+
+## Scope
+
+**In:**
+- The refusal names each holder and says it is live (its branch and
+  worktree exist), or, for a holder in another clone, that its liveness
+  can't be read here. It tells the worker to commit what doesn't need the
+  resource, report a blocking problem (3708's `problem`) or wait, and
+  says `release --holder` is for a run the user says is abandoned.
+  The claim refusal the pre-commit hook shows never mentions `--force`.
+- The line reads "held exclusively by branch `<b>`" when the holder's
+  claim is exclusive, and "held by branch `<b>`; this write needs it
+  exclusively" otherwise.
+- `release --holder <b>` refuses a holder whose branch and worktree
+  both exist unless `--force` is given. A holder whose liveness this
+  clone can't read counts as live too: a branch that holds refs on
+  origin but no claim here (a run in another clone, which needs no
+  branch or worktree here), or a probe that fails (0013). Without
+  `--force`, its refs on origin are kept and the refusal says its
+  liveness can't be read here. It prints what it released
+  ("released 3 claims of `<b>`; deleted 1 ref on origin"), or "`<b>`
+  holds no claim here or on origin" and the holders that do exist.
+  Exit 0 either way when nothing was refused.
+- **`--force` is the user's.** `release --holder`'s refusal names
+  `--force` only as the user's, for a run they say is abandoned.
+  `--force` requires `--why <text>`, which goes into the `release`
+  event. **Either order with 0028:** whichever lands second makes
+  `--why` pass 0028's credential check before anything is released; a
+  refused `--why` releases nothing and writes no event. The `work-ticket` skill never passes `--force`; **either order
+  with 3708:** if 3708 is done, this ticket adds the same line to the
+  conduct skill; if not, 3708 does.
+- `refs::create` returns `Ok(())` when the ref is found at our own
+  commit. `repush` notes a `Refused`, as `push_refs` does. `release`
+  also tries the leased delete for `pushed: false` refs (the lease on
+  our own commit makes it safe). An exclusive claim with `shared: None`
+  gets a commit and a push at the next claim once `origin` exists.
+
+**Out (do not do):**
+- Recording a refusal in the journal: 0016.
+- The liveness probes themselves: 0013.
+
+## Implementation steps
+
+A suggested plan.
+
+1. The refusal's wording, both cases.
+2. `release --holder`'s liveness check, `--force` and its report.
+3. The lost acknowledgement in `refs.rs` and `claim.rs`.
+
+## Acceptance criteria
+
+- [ ] `release --holder` on a live fixture run is refused, naming it;
+      with `--force` it releases. (Guard for the class: any route that
+      frees another run's claims checks liveness first.)
+- [ ] `release --holder` of a branch that holds a ref on origin from
+      another clone, with no branch, worktree or claim here, is refused
+      and deletes nothing on origin; with `--force` it deletes the ref.
+- [ ] The refusal on a live holder names it as live and gives the three
+      next steps; it names `release --holder` only for an abandoned run.
+- [ ] Each wording case of the refusal line has its own test.
+- [ ] The claim refusal the pre-commit hook shows contains no `--force`;
+      `release --holder --force` without `--why` is refused; a forced
+      release's `release` event carries the reason. Once 0028 is done,
+      a `--why` holding a fixture token of each of its shapes is
+      refused, and the holder's claims, its refs on origin and the
+      journal are unchanged.
+- [ ] `release --holder` of a branch that holds nothing says so and
+      lists the holders.
+- [ ] `refs::create` on a remote that already holds our commit is
+      `Ok`; claim, a simulated lost acknowledgement, then release,
+      leaves no ref on origin.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- Unit: the refusal lines; `refs::create` with our own commit present;
+  the hook's refusal has no `--force`; `--force` without `--why`.
+- Integration: a bare remote and two worktrees: the live-holder
+  refusal, `--force`, the release report, the lost acknowledgement; a
+  bare remote and two clones: the refusal of a holder in the other
+  clone, and `--force`.
+
+## Completion notes

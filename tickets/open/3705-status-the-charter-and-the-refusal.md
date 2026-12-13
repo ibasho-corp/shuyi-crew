@@ -64,6 +64,25 @@ page itself (`AGENTS.md`, rule 4), and the engine's command for it is
 asked of the engine as a request (Shuyi Engine's `AGENTS.md`, *Sibling repositories*)
 when this ticket needs it.
 
+**Amended on 2026-12-13** after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08): a model plans around the limits it sees, and paces
+and parallelizes when it sees elapsed time against a real limit. Three
+limits were hidden from the conductor and its workers: the
+subscription's usage window (what really stops a wave of several
+agents), wall-clock time (a count of journal events can't tell a fast
+item from a quiet stall), and a read id's remaining uses (found only by
+being refused). `status` and `--ack` now show them. The planner stays
+clock-free (rule 7): the clock is the CLI's output, outside the digest.
+The 25 is a guess, not a measurement, so it records its provenance and
+3768's rounds may test it.
+A second pass the same day, against the post's harness-audit doc:
+the `--ack` refusal had one message for four causes, so an agent
+couldn't tell which next step applies (H4, errors as one fixed
+string); it now names its cause. The read-id expiry is part of the
+charter gate (the keep list: a staleness check), so its 25 may be
+changed only by an eval arm, never by a project's `shuyi-crew.ron`,
+and the change from ADR-0187 §4's fixed 25 is recorded as a departure.
+
 **Either order with 3730:** if 3730 is done, `status` shows the
 reader's unread message count and its open threads, each a ref; if not,
 nothing to do (3730 adds them).
@@ -98,14 +117,45 @@ None.
   context` (3706) issues one too, since its pack prints the rules; an id
   used by another worker is refused.
 - `--ack R<n>` on every call that changes state (ADR-0187 §4: `claim`,
-  `land`, `answer`, `decide`, `done`, `stack`, `level`; one not built
-  yet takes it in the ticket that adds it: `answer` and `level` in
-  3712, `done` in 3714, `stack` in 3720). Refused with an error code of
-  Shuyi Crew's own and its message ("read `shuyi-crew charter`") when
+  `land`, `answer`, `decide`, `done`, `stack`, `level`, and 3708's
+  `problem --blocking`; one not built yet takes it in the ticket that
+  adds it: `answer` and `level` in 3712, `done` in 3714, `stack` in
+  3720, `problem --blocking` in 3708). Refused with one error code of
+  Shuyi Crew's own when
   the id is missing, the charter changed since, a `compacted` event for the
   same worker came after it (the event names the worker; another
   worker's compaction expires nothing of this one's), or 25
   state-changing calls used it. 3703's `claim --staged` takes none.
+  The message names the cause and its evidence, then the one next
+  step: "no --ack given"; "R12 is used: 25 of 25"; "charter changed
+  since R12 (digest a1b2 to c3d4)"; "compacted at E431 after R12";
+  "R12 was issued to worker w2". Each ends "read `shuyi-crew charter`
+  for a new id". `--json` carries the cause as a field beside the code.
+  Every accepted `--ack` call prints the read id's remaining uses
+  (`R12: 3 of 25 left`). The 25 is a setting with its provenance
+  recorded beside it (who set it, and that no round has measured it
+  yet), so 3768 can mark it for a round. It is read only from an eval
+  arm's config (3717, 3768's `off_switch`), never from a project's
+  `shuyi-crew.ron`; an arm may change the number but not remove the
+  check. The docs page this ticket writes records the setting as a
+  departure from ADR-0187 §4, which fixes it at 25, with this reason.
+- **A clock beside the body.** `status` gains a `clock` block that is
+  not hashed: it is left out of the digest, of `--since` and of the
+  byte-identical tests. It gives now, the run's elapsed time since its
+  first event, and each running, held or waiting row's wall-clock age
+  since its last event (from the events' `at`), beside the event-count
+  age. If 3708 or 3732 add a run or item time limit, it shows the time
+  left; none is invented here.
+- **The usage limit, where the harness reports it.** **Either order
+  with 3708:** if 3708's `harnesses.ron` has the row "reports usage or
+  rate-limit state", `status` shows `usage: <pct> of window, resets in
+  <t>` beside the caps, in the unhashed block; where it doesn't, it
+  shows nothing. If 3708 isn't done, nothing to do (3708 adds the row
+  and this line, its either-order clause with 3705 says so). No spend cap or budget question is added (3719's
+  "status shows spend" stays the games' line).
+- **Open problems.** **Either order with 3708:** if 3708 is done,
+  `status` lists each open problem (ref, kind, blocking or not); if
+  not, 3708 adds the list when it lands.
 - **Either order with 3739:** if 3739 is done, check read ids
   exhaustively with its harness over every journal of up to six
   events for two workers: refused when issued to another worker,
@@ -143,6 +193,11 @@ refusal into a new ticket.
 - [ ] `claim` without `--ack`, or with a read id older than the last
       `compacted` event or the last charter change, or after 25 calls,
       is refused with the code; with a fresh read id it runs.
+- [ ] Each refusal cause (no id, used up, charter changed, compacted,
+      another worker's id) gives its own message naming the evidence,
+      and `--json` names the cause.
+- [ ] A `shuyi-crew.ron` that sets the read-id expiry is refused or
+      ignored with a note; only an eval arm's config changes it.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
@@ -151,6 +206,14 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 `run-gates` line became Shuyi Crew's checks.)*
 - [ ] A held item's row shows its age in journal events, and the
       age grows as other events are written.
+- [ ] `status` shows the run's elapsed time and each row's wall-clock
+      age in its `clock` block, and two calls on unchanged state a
+      minute apart still have the same digest.
+- [ ] An accepted `--ack` call prints the read id's remaining uses.
+- [ ] With a fixture harness row that reports usage, `status` shows the
+      usage line; without one, it shows none.
+- [ ] Whether the 25-call expiry earns its cost is left to a
+      before/after round of 3717 or 3768; the completion notes say so.
 
 ## Tests required
 

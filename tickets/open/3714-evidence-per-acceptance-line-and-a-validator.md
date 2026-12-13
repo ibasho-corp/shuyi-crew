@@ -52,6 +52,33 @@ spent 34% of its work on fixes, found that way. Shuyi can do it
 reproducibly: a playtest band over fixed seeds gives the same answer
 every time, and a failure is a replay id and a tick, not a screenshot.
 
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08): one completion check of the final result earns its
+cost, and a model reviewer after every step costs much more for no gain.
+The validator is that one completion check of an item, not a reviewer
+per step, so it still runs on each item before it lands (the keep list
+of the harness-audit doc, item 5: a completion check against written
+criteria). On an engine item it is the only check that ties each box to
+evidence. What the first pass added and this keeps: each run's defects
+are recorded, so 3717 can say what the check earns. Running it on a
+sample of items instead is a separate change, made only when a 3717
+round shows no defect escapes at the sampled rate. (Nick's call of 2026-12-03
+that 3742 cites is about retros; this ticket kept the per-item run
+after it, so it is not cited here as covering the validator.)
+A third pass the same day, against Anthropic's shared skills
+(`anthropics/skills`, commit c82f95b), found two more. `done` reads
+`shuyi-crew.ron` from the current folder, the item's own worktree, so
+the item it judges can rewrite its checks
+(`claude-api/shared/harness-audit.md` H3's last row,
+`claude-api/shared/evals/eval-audit.md` §4); 0031 has the same fix for
+`land`. And the validator applies its bar while it searches: a
+suspicion it couldn't reproduce leaves no record, so the `validated`
+event can't show what the bar threw away, and no later step can try to
+prove it (the code-review notes of `claude-api/shared/model-migration.md`:
+report every finding with its confidence and severity and filter in a
+later step; `claude-api/shared/managed-agents-quickstarts/bug-hunter.md`,
+find, then prove).
+
 ## Nick input
 
 None.
@@ -64,7 +91,15 @@ None.
   worktree, each check through the command the project's
   `shuyi-crew.ron` names for its kind; refuses without passing evidence
   for each; records each result's ref in the journal. `Human` lines go
-  to the question queue.
+  to the question queue. `done` reads `shuyi-crew.ron` from the commit
+  the item lands onto (`git show <target>:shuyi-crew.ron`), never from
+  the item's branch, and says so in its output. A check whose program
+  is a file in the repository (as `./check.sh`) still runs from the
+  item's worktree, where the item may have changed it: `done` names
+  each such file the item's diff changes, in its output and its
+  journal record, without refusing (a check may change for good
+  reason), and the validator's brief lists those changes for it to
+  judge before the item lands.
 - A validator role in Shuyi Crew's own conductor skill (in its
   `.claude/skills/`; the engine's `shuyi-conduct` is not edited): after
   a milestone, a fresh worker gets the brief and `design/accept/` only,
@@ -85,12 +120,26 @@ None.
   no evidence becomes one PR comment naming it; a defect found becomes a
   fix ticket in the PR's own repository (its `write-ticket`). A person
   runs it on any PR; a conductor runs it on an item before landing it.
+- **Each validator run is recorded** as a typed `validated` journal
+  event on the item, with the defects it found, blocking and backlog,
+  so 3717 can say what the per-item check earns. It is the record in
+  either order with 3708, which has no other store for it, so nothing
+  is moved later. Only a run on a Crew item writes it: a person's run on
+  a PR with no item writes no journal event, and its PR comments and
+  fix tickets are its whole record, outside 3717's count.
 - **From 2925** (`docs/research/2925-skills-as-glue.md`, rows 51 and 53–56;
   `docs/decisions.md`, 2026-12-03), the validator's habits:
   - a defect counts only when the validator ran something that
     shows it (a failing test, a reproduction, a contradicting
     output); its report splits into blocking, with that run and a
     brief a retry worker can act on, and backlog;
+  - every suspicion is reported with a confidence and a severity; one
+    it reproduced is a defect as above, and one it couldn't goes only
+    into the `validated` event as `unconfirmed` (the claim alone,
+    never blocking, never filed as an item), so 3742 and a later
+    validator can count or re-test it; a run on a PR with no Crew item,
+    which writes no event, puts it in its PR comments instead, marked
+    unconfirmed and non-blocking;
   - it flags a test that reaches into internals, mocks the
     repository's own modules, or computes its expected value the
     way the code does;
@@ -118,6 +167,11 @@ None.
   an engine crate Shuyi Crew may not depend on, `AGENTS.md` rule 4;
   3710 has no such check kind).
 - Judging fun by a model.
+- A record of a person's `validate-ticket` run on a PR with no Crew
+  item: such runs are not counted by 3717 (a documented limit).
+- Tracing the files a check's own script reads or calls: `done` names
+  only a changed file that a check command runs directly (a documented
+  limit).
 - A gate that fails a PR on the validator's word: its comments are
   advice, as CodeRabbit's are (Shuyi Engine's `AGENTS.md`, rule 6).
 
@@ -142,6 +196,22 @@ ticket.
 - [ ] A validator report on a fixture PR with a planted defect puts
       it under blocking with the run that shows it, and a
       tautological test under backlog.
+- [ ] A conducted item gets a validator run before it lands.
+- [ ] A fixture branch that sets its checks to always pass and breaks a
+      test is refused by `done`, which names the target's checks as the
+      ones that ran.
+- [ ] A fixture branch that rewrites the `./check.sh` its target's
+      checks run so that it exits 0 has `done` name that file as
+      changed by the item, and the validator's brief lists the change.
+- [ ] A planted suspicion the validator can't reproduce is in the
+      `validated` event as `unconfirmed`, blocks nothing and files no
+      item.
+- [ ] Each validator run on an item records its defects in a `validated`
+      journal event on the item, blocking and backlog apart.
+- [ ] `validate-ticket` on a fixture PR with no Crew item writes no
+      journal event and still comments on the PR, its unconfirmed
+      suspicions among the comments marked unconfirmed and
+      non-blocking.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

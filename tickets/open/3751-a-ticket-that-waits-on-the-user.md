@@ -69,9 +69,10 @@ in the inbox it built; if not, nothing to do (3721 plans the inbox on
 `questions`).
 
 **Either order with 3712:** if 3712 is done, extend its `shuyi work
-answer` to take `--item <id>` for an engine ticket's waiting question,
-writing the `answered` event below; if not, add `shuyi work answer
-<item> --text <text>|--option <n> --ack R<n>` for a waiting item, and
+answer` to take `--item <id>` and `--revision <n>` for an engine
+ticket's waiting question, writing the `answered` event below; if not,
+add `shuyi work answer <item> --revision <n> --text <text>|--option <n>
+--ack R<n>` for a waiting item, and
 3712 extends it to a game's question files.
 
 **Either order with 3736:** if 3736 is done, an item held `unready` by
@@ -89,12 +90,25 @@ line is its `landed` event (written for a PR merged on GitHub too, not
 only by 3704's `land`); if not, nothing to do (3752 makes this ticket
 read `landed`).
 
+**Either order with 0028:** whichever lands second makes the free text
+this ticket writes (`wait --revise --why`, `wait --reopen --why` and
+`answer --text`) pass 0028's credential check before any event is
+written; a refused call writes no event and changes no revision.
+
 **On the move from the engine (3758):** the step that prepares a
 `decision` or `setup` ticket's question before it is asked is the
 engine's own skill text, carved into `engine#3769` (its `work-ticket`
 skill, which stays the protocol without Shuyi Crew). This ticket hands
 a human item's preparation to its worker, who follows its project's
 step; it edits no engine skill, and adds nothing to the engine's MCP.
+
+Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
+blog, 2026-12-08), against its harness-audit doc: an answer can come
+from several surfaces, and a resumed conductor may run `answer` again,
+so two `answered` events for one item, perhaps with different answers,
+would leave the worker not knowing which to follow (H4, a step that
+isn't safe to repeat). A second `answer` for one revision now writes
+nothing.
 
 ## Nick input
 
@@ -126,11 +140,12 @@ technical.
   unposted with it; one of a posted question replaces it in place, so
   a revision never adds to the count.
 - **An answer ends the preparation.** An `answered` event is final for
-  its item: the item is ready to work, and nothing holds it with
-  `human` again. A preparation that is still running when it comes is
-  not stopped: its session reads the answer at its next step (the
-  `inbox` piggyback, 3730) and goes on as the item's worker, from the
-  answer. A `waiting` event for an answered item is refused by `wait`,
+  its item unless its worker reopens it (*an answer to an older
+  revision*, below): the item is ready to work, and nothing else holds
+  it with `human` again. A preparation that is still running when it
+  comes is not stopped: its session reads the answer at its next step
+  (the `inbox` piggyback, 3730) and goes on as the item's worker, from
+  the answer. A `waiting` event for an answered item is refused by `wait`,
   naming the `answered` event, so a late post never holds it again or
   keeps its dependents blocked. An answer before the preparation
   starts skips it.
@@ -188,8 +203,18 @@ technical.
   with a blocking tool while anything runs or is ready. An answer
   given anywhere (the mod's inbox, the waiting session, the conductor's
   chat, `shuyi work answer`) is one `answered { item, revision, answer:
-  ref }` event; the conductor's next step reads it and plans what it
-  frees.
+  ref }` event, its `revision` the one the user was shown: every
+  surface submits it, and `answer` refuses a call without `--revision`,
+  so a delayed retry is never read as an answer to a later revision.
+  The conductor's next step reads it and plans what it
+  frees. `answer` on an item that already has an `answered` event for
+  that revision writes nothing: with the same answer it prints the
+  existing event and exits 0; with a different one it is refused,
+  naming the existing event and that only a reopen (below) asks again.
+  After a reopen, `answer` takes one answer for the reopened revision,
+  under the same rule; one naming a revision older than the reopened
+  one writes nothing, refused naming the reopen unless it repeats that
+  revision's recorded answer.
 - **The waiting session is idle, not gone.** Where the harness keeps a
   session open between turns (Claude Code's local sessions), it stays
   open and idle, holding no slot of `cap` or `sessions` (3733); where
@@ -216,7 +241,18 @@ technical.
 - **An answer to an older revision is kept.** The resumed worker reads
   the revisions' whys and its inbox first, and asks again only when
   the option chosen no longer exists or changed in substance, saying
-  which revision changed it.
+  which revision changed it. Asking again is a reopen: `shuyi work wait
+  <item> --reopen <answered event> --question <file> --why <text>`
+  writes `revised { item, revision, why, reopens }`, a new revision of
+  the same question. It is accepted only when the answer is to a
+  revision older than the latest and the why names the newer one; an
+  answer to the latest revision can't be reopened, and any other `wait`
+  on an answered item stays refused. The reopened question is posted
+  or not as a new one is: attended, the item is held with `human`
+  again and its question posted under the limit of three; hands-off,
+  it is recorded `posted: false` and held with `hands-off` until the
+  mode turns attended. Either way its dependents wait again until the
+  reopened revision's answer.
 - **A design page in Shuyi Crew's `docs/`** recording how this departs
   from engine ADR-0187 §2 (the two phases, their order, the `waits for
   the user` reason, the course's addressing) and §5 (posting instead of
@@ -255,9 +291,9 @@ ticket.
 1. In `crates/work`: the prepare and waiting phases of a `Human` item,
    their order among ready items and the `waits for the user` reason;
    golden cases, Nick's graph among them.
-2. In `crates/cli/src/work/`: `wait` (with `--revise`), the `waiting`,
-   `posted`, `revised` and `answered` events (3703's schema, a new minor
-   version), and `answer` as the clauses above say.
+2. In `crates/cli/src/work/`: `wait` (with `--revise` and `--reopen`),
+   the `waiting`, `posted`, `revised` and `answered` events (3703's
+   schema, a new minor version), and `answer` as the clauses above say.
 3. 3730's addressing: the course's landings, and `choice`/`agree` on a
    waiting item's footprint; the wake rule, pure, with unit tests.
 4. `questions` and its `--json`; `status`'s waiting block, with what
@@ -272,6 +308,9 @@ ticket.
       cap of 3; after 2 posts and 1 and 3 land, it runs 4, then 7,
       then 8, and holds 5 and 6 with `waits for the user` until 2's
       `answered` event.
+- [ ] A second `answer` for an answered revision writes no event: the
+      same answer prints the existing event, and a different one is
+      refused, naming it and the reopen.
 - [ ] A `decision` item ready to prepare runs before a non-human item
       of the same rank.
 - [ ] With a cap of 1 and a ready item of a lower rank number, a ready
@@ -302,7 +341,21 @@ ticket.
 - [ ] With nothing ready and nothing running, each waiting item with
       unread lines gets exactly one refresh turn.
 - [ ] An answer to revision 1 after a revision 2 that removed its
-      option is asked again, naming revision 2.
+      option is asked again, naming revision 2: `wait --reopen` writes
+      revision 3 and holds the item with `human`; an answer to revision
+      3 is recorded once, and a repeat of it writes nothing; `--reopen`
+      of an answer to the latest revision is refused. The same reopen
+      in hands-off mode records revision 3 unposted and holds the item
+      with `hands-off`, not `human`.
+- [ ] After that reopen, a delayed `answer --revision 1` with a
+      different answer is refused naming the reopen, one with the same
+      answer prints revision 1's event, and neither writes an event or
+      frees the item, which stays held for revision 3; `answer` without
+      `--revision` is refused.
+- [ ] Once 0028 is done, a fixture token of each of its shapes in
+      `wait --revise --why`, `wait --reopen --why` or `answer --text` is
+      refused, and the journal, the question's latest revision and the
+      item's hold are unchanged.
 - [ ] `questions --json` is byte-identical for one journal read twice,
       and lists a hands-off item as unposted.
 - [ ] In the recorded run the conductor's chat used no blocking
@@ -319,7 +372,7 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Unit: the two phases and their order in `plan`; the wake rule; the
   course's addressing; the four events' schema.
 - Snapshot / integration: Nick's graph as a golden plan, wave by wave;
-  `wait`, `wait --revise` and `answer` in a temporary repository of
-  tickets.
+  `wait`, `wait --revise`, `wait --reopen` and `answer` in a temporary
+  repository of tickets.
 
 ## Completion notes
