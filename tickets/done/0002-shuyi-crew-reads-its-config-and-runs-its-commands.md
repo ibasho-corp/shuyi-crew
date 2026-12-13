@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 0002 — Shuyi Crew reads `shuyi-crew.ron` and runs its commands
@@ -66,11 +66,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A project without `shuyi-crew.ron` exits 0 and does nothing.
-- [ ] A bad file names the field that's wrong.
-- [ ] The nightly job's manual run passes on Shuyi Engine's `main`
+- [x] A project without `shuyi-crew.ron` exits 0 and does nothing.
+- [x] A bad file names the field that's wrong.
+- [x] The nightly job's manual run passes on Shuyi Engine's `main`
       (link in the completion notes).
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -79,9 +79,39 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done. `shuyi-crew` reads `shuyi-crew.ron` from the current folder
+(`crates/shuyi-crew/src/config.rs`: serde, `ron` and
+`serde_path_to_error`, so every error starts with the field's path, as
+`commands.checks[1]`). It also checks the version, blank commands and
+each command's placeholder (`{id}`, `{ids}`, `{block}`).
+`src/run.rs` runs a command by `sh -c` or `cmd /D /S /C` in the root,
+standard error passed through, and reads its exit code and output.
+`items`, `footprint <id>`, `conflicts <id>...` and `checks` are in
+`main.rs`. Without the file every subcommand exits 0 and does nothing.
+Unit tests cover each field's error, and `tests/project.rs` runs each
+subcommand on a fake project, under `cmd` on Windows and `sh` on Linux and macOS in CI.
+
+The nightly job `.github/workflows/engine-profile.yml` checks out Shuyi
+Engine's `main`, writes the profile as its `shuyi-crew.ron` and runs
+`items`, then `footprint` on the first three items and `conflicts` on
+them together. Manual run, passing on the engine's `main` at 72df117:
+https://github.com/ibasho-corp/shuyi-crew/actions/runs/49052600071
+
+Deviations:
+- The profile is a file of its own, `docs/profiles/shuyi-engine.ron`,
+  which the job copies. A unit test checks that the docs page's example
+  block is that file, and that it reads.
+- The job also runs on a PR that changes it or the profile. A
+  `workflow_dispatch` works only for a workflow GitHub already knows,
+  and a new file on a branch is known only once some event has run it.
+- An id is letters, digits, `.`, `_` and `-`, so a placeholder never
+  needs shell quoting: another id given on the command line is bad usage
+  (exit 2), and another in `items`' output is an error.
+- `items` reads up to the first blank line after the first item (the
+  engine prints its game-waiting tickets after one), and prints each item
+  as `id  rest`.
+- `doubts` and `new_id` are read and checked; no subcommand runs them
+  yet (the ticket asked for none).
+
+Follow-ups: 0008 (the engine's `No ticket is ready.` is read as an item
+`No`, so the nightly job would go red on a day with no ready ticket).
