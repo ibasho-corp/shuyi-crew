@@ -32,7 +32,7 @@ scoped to them and short-lived, when the agent says they are ready
 useful", not the skeleton `main` is today: one chat runs several
 tickets at once, each on its own branch, none on another's files, and
 lands each that passes the project's checks. It waits for 0010 (`plan`),
-3703, 3704 and 3708, none of them cut down, and everything they wait
+3703 (done the same day), 3704 and 3708, none of them cut down, and everything they wait
 on: 3705 and 3706 (3708's blockers), and the engine's `engine#3513` and
 `engine#3917` (theirs). `blocked_by` names them all, the done ones too.
 

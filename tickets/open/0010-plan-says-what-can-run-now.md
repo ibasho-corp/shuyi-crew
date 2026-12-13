@@ -6,7 +6,7 @@ milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["0002", "0003", "3701"]
+blocked_by: ["0002", "0003", "3701", "3703"]
 nick_input: none
 completed:
 ---
@@ -21,7 +21,11 @@ The program (0002) already runs a project's `items`, `footprint` and
 `conflicts` commands, and prints their output without reading the JSON
 (`docs/shuyi-crew-ron.md`, *Running the commands*: "Shuyi Crew doesn't
 interpret the JSON yet: the planner (3701 onward) does"). The run's cap
-is 0003's and 0007's.
+is 0003's and 0007's. The runs in flight are 3703's: each open `start`
+event of the journal is a run's item and branch, and `claims.ron` holds
+the resources each branch has claimed (`docs/live-state.md`). 3703's
+completion notes leave loading a graph and handing it to `plan` to the
+loop; this ticket is that loader.
 
 This ticket joins them: `shuyi-crew plan` is the step the conductor's
 loop calls between `status` and starting workers (3708's *Context*:
@@ -62,9 +66,11 @@ None.
   them to a `Graph` (each item's paths as `path:` resources, its
   resources with their mode from `kind`), the conflict rows to
   `Params::verdicts` (`together: false` and `trusted` a held pair), and
-  the cap to 0003's `cap` with `--agents`; calls `plan` with no
-  `Running` (3703 adds the runs in flight) and the planner's default
-  weights and thresholds; prints the items to run, then the speculative
+  the cap to 0003's `cap` with `--agents`; fills `Running` from 3703's
+  live state (one per open `start`: its item, and the resources its
+  branch holds in `claims.ron`), read through 3703's store and its lock,
+  never by parsing the files apart from it; calls `plan` with the
+  planner's default weights and thresholds; prints the items to run, then the speculative
   ones, then each held item with its `Why` line. `--json` prints the
   `Plan` as JSON, the form the conductor (3708) reads, with a
   `"schema": "shuyi-crew/plan/v1"` field and a schema under
@@ -83,16 +89,10 @@ None.
   table gain `plan`.
 
 **Out (do not do):**
-- The runs in flight and their claims: 3703 feeds `Running` from its
-  claims (an either-order note there, below).
 - Learned weights (`Weights` from past runs): a later ticket; v1 uses
   the planner's defaults.
 - Starting sessions: 3708.
 - Reading `doubts` or `new_id`: 3720 and 3704.
-
-**Either order with 3703:** if 3703 is done, `plan` fills `Running`
-from its live claims, so an item whose resources a live run holds is
-held with that run's id; if not, 3703 adds that.
 
 **Estimated size:** about 900 lines (code 400, tests 350, docs and
 schemas 150).
@@ -117,6 +117,9 @@ schema into a new ticket.
       runs two items that share no resource, holds a third that shares an
       `Exclusive` resource with one of them, and prints a `Why` line
       for the held one.
+- [ ] An item whose resource a live run (an open `start` with a claim)
+      holds exclusively is held, its `Why` naming that run's item; an
+      item that run has started isn't run again.
 - [ ] A conflicts row `together: false, trusted: true` holds the pair
       apart even when their footprints share nothing.
 - [ ] `--agents 1` runs one item and holds the rest for the cap.
@@ -134,8 +137,9 @@ schema into a new ticket.
 - Unit: the mapping (paths to `path:` resources, each `kind` to its
   mode, a conflict row to a verdict), and each error.
 - Integration: `plan` on a fixture project with script commands (no
-  network, no engine): the run, the cap, a held pair, no item, a bad
-  footprint.
+  network, no engine): the run, the cap, a held pair, a live run's
+  claim (written with `shuyi-crew journal start` and `claim`, as
+  `tests/live.rs` does), no item, a bad footprint.
 - The schemas' drift test.
 
 ## Completion notes

@@ -2,7 +2,7 @@
 id: "3703"
 title: "shuyi-crew keeps live state in the git common directory: an append-only journal, claims that grow on first write, and a watcher that merges live branches against each other"
 type: feature
-milestone: First release
+milestone: "Engine: studio"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
@@ -100,10 +100,6 @@ None.
 event takes the shape its grader's fixture defines; if not, this
 ticket defines it, and Shuyi Crew adapts it to the fixture once 3716
 lands (the engine never waits on Shuyi Crew's schema).
-- **Either order with 0010:** if 0010 is done, `shuyi-crew plan` fills
-  the planner's `Running` from the live claims, so an item whose
-  resources a live run holds is held with that run's id; if not, 0010
-  does it.
 - **Either order with 3739:** if 3739 is done, write the
   resource-claim and journal models in its harness (two writers, a
   crash at any step) and list their invariants in *Tests required*:
