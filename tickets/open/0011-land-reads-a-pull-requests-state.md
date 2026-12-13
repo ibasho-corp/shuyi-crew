@@ -23,7 +23,9 @@ request from the host, so it sees a merge in `origin`'s `main` (the
 pushed commit, or its tree) and a close only as the branch gone from
 `origin`. A pull request closed with its branch kept holds the lock
 until someone deletes the branch, and `land --break` refuses a pushed
-lock by design.
+lock by design. So does a pull request the host merged while a landing
+of its own item was taking the lock over (a fix on top): the new record
+waits for a tree the merge never had.
 
 The host's answer is the project's to give, as everything else is
 (`AGENTS.md`, rule 4): a command it names, such as `gh pr view {branch}

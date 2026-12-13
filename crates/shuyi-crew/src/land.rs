@@ -800,6 +800,9 @@ impl Lander<'_> {
             let reached = match refs::listed(self.root, LAND_REF) {
                 Ok(Some(now)) if now == new => Some(true),
                 Ok(Some(now)) if now == old => Some(false),
+                // The branch at the pushed commit is evidence only when it
+                // wasn't there already (a rerun that added nothing).
+                _ if self.remote_branch.as_deref() == Some(head.as_str()) => None,
                 _ => match refs::listed(self.root, &branch) {
                     Ok(Some(now)) if now == head => Some(true),
                     _ => None,
