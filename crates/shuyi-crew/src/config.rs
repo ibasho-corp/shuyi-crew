@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::Deserialize;
+use shuyi_crew::cap::SessionNeed;
 
 /// The file's name, at a project's root.
 pub const FILE: &str = "shuyi-crew.ron";
@@ -22,6 +23,53 @@ pub struct Config {
     pub version: u32,
     /// The project's commands.
     pub commands: Commands,
+    /// What one building session needs; [`SessionNeed::DEFAULT`] when
+    /// left out.
+    #[serde(default)]
+    pub session: Option<Session>,
+}
+
+impl Config {
+    /// The project's need for one building session, if it sets one. A
+    /// [`parse`]d file's is never refused.
+    pub fn session_need(&self) -> Option<SessionNeed> {
+        self.session.and_then(|s| s.need().ok())
+    }
+}
+
+/// `session`: what one building session needs. A field left out is
+/// [`SessionNeed::DEFAULT`]'s.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    /// Logical cores, at least 1.
+    #[serde(default = "default_cores")]
+    pub cores: u32,
+    /// Memory, in MiB, at least 1.
+    #[serde(default = "default_memory_mib")]
+    pub memory_mib: u64,
+    /// Disk for a worktree and its build, in MiB, at least 1.
+    #[serde(default = "default_disk_mib")]
+    pub disk_mib: u64,
+}
+
+impl Session {
+    /// The need it says, or which field is 0.
+    fn need(self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
+        SessionNeed::new(self.cores, self.memory_mib, self.disk_mib)
+    }
+}
+
+fn default_cores() -> u32 {
+    SessionNeed::DEFAULT.cores
+}
+
+fn default_memory_mib() -> u64 {
+    SessionNeed::DEFAULT.memory_mib
+}
+
+fn default_disk_mib() -> u64 {
+    SessionNeed::DEFAULT.disk_mib
 }
 
 /// The project's commands, each run in its root by the platform's shell.
@@ -84,7 +132,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
 }
 
 /// What serde can't say: the version, empty commands, the placeholders
-/// each command needs and a blank `items_none`.
+/// each command needs, a blank `items_none` and a 0 in `session`.
 fn check(config: &Config) -> Result<(), (String, String)> {
     if config.version != VERSION {
         return Err((
@@ -93,6 +141,14 @@ fn check(config: &Config) -> Result<(), (String, String)> {
                 "{} is not a version this program reads (only {VERSION})",
                 config.version
             ),
+        ));
+    }
+    if let Some(session) = config.session
+        && let Err(zero) = session.need()
+    {
+        return Err((
+            format!("session.{}", zero.field),
+            shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
         ));
     }
     let c = &config.commands;
@@ -188,8 +244,55 @@ mod tests {
                     new_id: Some("next {block}".to_owned()),
                     checks: vec!["check a".to_owned(), "check b".to_owned()],
                 },
+                session: None,
             }
         );
+    }
+
+    /// `GOOD` with `session` set to `session`.
+    fn with_session(session: &str) -> String {
+        GOOD.replacen("\n)", &format!("\n    session: {session},\n)"), 1)
+    }
+
+    #[test]
+    fn session_is_read_and_left_out_is_the_default() {
+        assert_eq!(
+            parse(GOOD).unwrap_or_else(|e| panic!("{e}")).session_need(),
+            None
+        );
+        let need = |c, m, d| SessionNeed::new(c, m, d).ok();
+        for (session, expected) in [
+            (
+                "Some((cores: 4, memory_mib: 8192, disk_mib: 20480))",
+                need(4, 8192, 20480),
+            ),
+            ("Some((memory_mib: 1))", need(2, 1, 10 * 1024)),
+            ("Some(())", Some(SessionNeed::DEFAULT)),
+            ("None", None),
+        ] {
+            let config = parse(&with_session(session)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(config.session_need(), expected, "{session}");
+        }
+    }
+
+    #[test]
+    fn a_zero_in_session_is_refused_by_name() {
+        for field in ["cores", "memory_mib", "disk_mib"] {
+            let text = with_session(&format!("Some(({field}: 0))"));
+            assert_names(&text, &format!("session.{field}"));
+            assert!(error(&text).ends_with("is 0; a session needs at least 1"));
+        }
+    }
+
+    #[test]
+    fn session_errors_name_session() {
+        assert_names(&with_session("Some((cores: \"4\"))"), "session.cores");
+        assert_names(&with_session("Some((cores: -1))"), "session.cores");
+        let e = error(&with_session("Some((threads: 4))"));
+        assert!(e.starts_with(&format!("{FILE}: session")), "{e}");
+        assert!(e.contains("threads"), "{e}");
+        // An option is written `Some(...)`.
+        assert_names(&with_session("(cores: 4)"), "session");
     }
 
     #[test]
