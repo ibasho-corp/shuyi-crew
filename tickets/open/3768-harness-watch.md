@@ -192,11 +192,12 @@ does no I/O):
   replaces another's. No API
   key: the session is the model. The answer is JSON checked against
   `watch/verdict.schema.json`: `entry` (the inbox id), `harness` and
-  `version` (from the entry's tag or heading; a model release note
-  names no harness release, so its `version` is the harness version
-  `watch act` finds installed when it files the issue, which the issue
-  records and its round runs, and the pending-issue rule matches on
-  that same recorded value), and `verdicts`, a list of
+  `version` (from the entry's tag or heading; `null` for a model
+  release note, which names no harness release and whose answer can't
+  know what is installed: after the answer passes the schema, `watch
+  act` fills in the harness version it finds installed, the issue
+  records that value, its round runs it, and the pending-issue rule
+  matches on it), and `verdicts`, a list of
   `{ part, verdict, model, quote, why }` with `part` a ledger id,
   `model` the model id the verdict concerns (required for a model
   release note, one verdict per model when a note names several;
@@ -392,8 +393,9 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
 - [ ] A fixture model release note naming two models gives one verdict
       per model; each issue names its `model`, and its round runs that
       model. A note verdict with no `model` fails the schema.
-- [ ] An issue from a fixture model release note records the installed
-      harness version as its `version`, and its round runs that version.
+- [ ] A fixture model release note's answer with `version: null` passes
+      the schema; its issue records the installed harness version that
+      `watch act` adds, and its round runs that version.
 - [ ] A fixture routine PR that also edits a skill fails the path job
       and is not merged, and the digest names it.
 - [ ] A round whose verdict is `inside noise: can't tell` retires and
