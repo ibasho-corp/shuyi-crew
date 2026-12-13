@@ -1031,8 +1031,9 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     // many times it looks.
     fs::write(&answers.0, "").unwrap_or_else(|e| panic!("{e}"));
     let out = kept(&two, "0003", "3");
-    assert_eq!(said(&out, "`land.pr_state`"), 1, "{out:?}");
-    assert!(stderr(&out).contains("exited with"), "{out:?}");
+    // (A look begun just before `--wait` ends is stopped at it, and says
+    // so: another error.)
+    assert_eq!(said(&out, "exited with 1"), 1, "{out:?}");
     answers.set("a", "draft");
     let out = kept(&two, "0003", "3");
     assert_eq!(said(&out, "printed `draft`"), 1, "{out:?}");
@@ -1073,6 +1074,67 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     let journal = events(&one);
     find(&journal, |e| is(e, "land-lock", "0003", "why", "merged"));
     find(&journal, |e| is(e, "land-lock", "0004", "action", "take"));
+}
+
+/// A `land.pr_state` running the shell script at `script`, by git's own
+/// shell (an alias), so it runs the same on every platform.
+fn pr_script(script: &Path) -> String {
+    format!(
+        "git -c \"alias.pr-state=!sh '{}'\" pr-state {{branch}}",
+        script.to_string_lossy().replace('\\', "/")
+    )
+}
+
+#[test]
+fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
+    let root = folder("pr-slow");
+    let script = root.join("pr-state.sh");
+    let (_origin, one, two) = clones_with("pr-slow", Some(&pr_script(&script)));
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    branch(
+        &two,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    ok(&one, &["land", "0001"]);
+    let before = land_message(&one);
+
+    // Its own item, a fix, whose answer (open) comes after `--wait`: it
+    // never takes its lock over, and the lookup is stopped.
+    commit(
+        &one,
+        &Change {
+            note: Some("fix"),
+            ..Change::default()
+        },
+    );
+    fs::write(&script, "sleep 4; echo open\n").unwrap_or_else(|e| panic!("{e}"));
+    let out = kept(&one, "0001", "1");
+    assert!(stderr(&out).contains("took too long"), "{out:?}");
+    assert_eq!(land_message(&one), before);
+
+    // `closed`, but something it started still holds its output past the
+    // grace: the answer may go on, and is unread.
+    fs::write(&script, "(sleep 8; echo more) &\necho closed\n").unwrap_or_else(|e| panic!("{e}"));
+    let out = kept(&two, "0003", "1");
+    assert!(stderr(&out).contains("still held its output"), "{out:?}");
+
+    // `closed`, whole: freed.
+    fs::write(&script, "echo closed\n").unwrap_or_else(|e| panic!("{e}"));
+    ok(&two, &["land", "0003"]);
+    find(&events(&two), |e| {
+        is(e, "land-lock", "0001", "why", "closed")
+    });
 }
 
 #[test]

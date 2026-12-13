@@ -167,7 +167,10 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   - `open` keeps it, even with its branch gone;
   - a command that fails, or prints another word, keeps it, its own item
     waiting too: the landing waits, the error said once, naming the
-    command.
+    command. So does one still running at `--wait`'s end, or after 60
+    seconds (it is stopped), and one whose output something it started
+    still holds 5 seconds after it ended: a part of an answer is none.
+    A lander past `--wait` never takes its own lock over.
 
   A branch on `origin` that isn't a plain name (letters, digits, `.`,
   `_`, `-` and `/`) is never given to the shell: that answer is unread.

@@ -100,4 +100,14 @@ answer. The fixture's `pr_state` is `git config --file <answers>
 pr.{branch}`, not a step of the test binary: libtest prints its own
 lines on standard output, and the answer must be one word.
 
+After review (CodeRabbit): a `pr_state` is stopped at `--wait`'s end
+(or after 60 seconds without one), and a lander past `--wait` never
+takes its own lock over; an answer whose output something it started
+still holds past the 5-second grace is unread, so a cut `closed` frees
+nothing. Not done: a release rule recorded in the lock itself, so a
+clone without `pr_state` can't free a lock another clone holds by it
+(both read the same committed `shuyi-crew.ron` on `main`, so they differ
+only while one is behind), and a pull request reopened between the look
+and the release (no host's answer can outlast its own reading).
+
 Follow-ups: none.

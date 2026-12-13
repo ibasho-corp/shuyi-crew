@@ -418,7 +418,7 @@ impl Lander<'_> {
                         found
                     }
                 }
-                Lock::Ref => match self.try_ref()? {
+                Lock::Ref => match self.try_ref(deadline)? {
                     Tried::Taken => return Ok(()),
                     Tried::Again => continue,
                     Tried::Busy(holder) => holder,
@@ -436,8 +436,9 @@ impl Lander<'_> {
         }
     }
 
-    /// One look at the land ref: taken, freed (look again), or busy.
-    fn try_ref(&mut self) -> Result<Tried, String> {
+    /// One look at the land ref: taken, freed (look again), or busy. Past
+    /// `deadline`, a pushed lock is never taken over.
+    fn try_ref(&mut self, deadline: Option<Instant>) -> Result<Tried, String> {
         let me = me();
         let Some(commit) = refs::listed(self.root, LAND_REF)? else {
             let record = Record::taken(self.item, &self.branch, &self.config.land.main, &me);
@@ -466,7 +467,7 @@ impl Lander<'_> {
         let mine = record.item == self.item
             && record.branch == self.branch
             && record.main == self.config.land.main;
-        match verdict(self.see(&record, &me), mine) {
+        match verdict(self.see(&record, &me, deadline), mine) {
             LockVerdict::Wait => Ok(Tried::Busy(record.describe())),
             LockVerdict::Free(freed) => {
                 // Refused (offline), or moved since it was read: look again
@@ -485,6 +486,11 @@ impl Lander<'_> {
                 );
                 self.lock_event(&record.item, Lock::Ref, "release", freed.word())?;
                 Ok(Tried::Again)
+            }
+            // The look (the project's `land.pr_state`) may have taken
+            // the rest of `--wait`: no landing starts past it.
+            LockVerdict::Adopt if deadline.is_some_and(|d| Instant::now() >= d) => {
+                Ok(Tried::Busy(record.describe()))
             }
             LockVerdict::Adopt => {
                 // Say who takes it over before any work, by compare-and-swap,
@@ -523,7 +529,7 @@ impl Lander<'_> {
     }
 
     /// What this lander sees of the land ref `record`.
-    fn see(&mut self, record: &Record, me: &Me) -> LockHeld {
+    fn see(&mut self, record: &Record, me: &Me, deadline: Option<Instant>) -> LockHeld {
         match &record.pushed {
             None => {
                 let here = record.host == me.host;
@@ -537,7 +543,7 @@ impl Lander<'_> {
                 let main = &record.main;
                 let merged = fetch_main(self.root, main).is_ok()
                     && merged(self.root, &format!("origin/{main}"), pushed);
-                let pr = self.pr_state(record);
+                let pr = self.pr_state(record, deadline);
                 // The branch gone is read only when the project's command
                 // doesn't say: an open pull request's branch may be gone.
                 let closed = !merged
@@ -570,8 +576,9 @@ impl Lander<'_> {
 
     /// What the project's `land.pr_state` says of `record`'s pull request:
     /// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
-    /// when it fails or prints another word.
-    fn pr_state(&mut self, record: &Record) -> PrState {
+    /// when it fails, prints another word, or isn't done by `deadline` or
+    /// within [`PR_STATE_TIME`] (it is stopped then).
+    fn pr_state(&mut self, record: &Record, deadline: Option<Instant>) -> PrState {
         let Some(line) = &self.config.land.pr_state else {
             return PrState::Unnamed;
         };
@@ -589,9 +596,19 @@ impl Lander<'_> {
             line,
             &[("{branch}", record.branch.as_str())],
         );
-        let answer = capture(self.root, &command, None, None).and_then(|ran| {
+        let limit = Instant::now() + PR_STATE_TIME;
+        let limit = deadline.map_or(limit, |d| d.min(limit));
+        let answer = capture(self.root, &command, None, None, Some(limit)).and_then(|ran| {
             if !ran.status.success() {
                 return Err(format!("{} {}", command.name(), exited(ran.status)));
+            }
+            // A prefix of its answer is no answer: `closed` read before
+            // more output came would free a lock it never said to.
+            if !ran.complete {
+                return Err(format!(
+                    "{} ended, but something it started still held its output",
+                    command.name()
+                ));
             }
             let out = String::from_utf8_lossy(&ran.stdout).into_owned();
             pr_word(&out).ok_or_else(|| {
@@ -722,7 +739,7 @@ impl Lander<'_> {
             &self.placeholders(),
         );
         let input = conflicted.join("\n") + "\n";
-        let ran = capture(self.root, &command, Some(&input), None).and_then(|ran| {
+        let ran = capture(self.root, &command, Some(&input), None, None).and_then(|ran| {
             if ran.status.success() {
                 String::from_utf8(ran.stdout)
                     .map_err(|e| format!("{} printed output that isn't UTF-8: {e}", command.name()))
@@ -783,7 +800,7 @@ impl Lander<'_> {
         let mut code = None;
         for command in &lines {
             eprintln!("shuyi-crew: {name}: {}", command.line);
-            let ran = capture(self.root, command, None, Some(&log))?;
+            let ran = capture(self.root, command, None, Some(&log), None)?;
             code = ran.status.code();
             if !ran.status.success() {
                 self.step_event(name, false, code, Some(&log), None, Vec::new())?;
@@ -1363,9 +1380,14 @@ fn checked_out(root: &Path, name: &str) -> Result<Option<String>, String> {
 /// process it left may hold the pipes open, and the landing goes on.
 const OUTPUT_GRACE: Duration = Duration::from_secs(5);
 
+/// How long a `land.pr_state` may run, `--wait` or not.
+const PR_STATE_TIME: Duration = Duration::from_secs(60);
+
 /// What [`capture`] read of a command.
 struct Ran {
     status: ExitStatus,
+    /// Whether its output was read to its end, not cut at [`OUTPUT_GRACE`].
+    complete: bool,
     /// Its standard output.
     stdout: Vec<u8>,
     /// Its standard output and error, as they came.
@@ -1389,12 +1411,14 @@ fn exited(status: ExitStatus) -> String {
 /// Runs `command` in `root`, `input` on its standard input, its standard
 /// error shown as it comes (and its standard output too when it is a step's,
 /// `log` given, which it is appended to). Once the command ends, its output
-/// is read for at most [`OUTPUT_GRACE`] more.
+/// is read for at most [`OUTPUT_GRACE`] more. Still running at `limit`, it
+/// is stopped, and that is an error.
 fn capture(
     root: &Path,
     command: &ProjectCommand,
     input: Option<&str>,
     log: Option<&Path>,
+    limit: Option<Instant>,
 ) -> Result<Ran, String> {
     let started = |e| format!("{} didn't start: {e}", command.name());
     let mut child = run::shell(&command.line)
@@ -1458,11 +1482,13 @@ fn capture(
         });
     }
     drop(done);
-    let status = child.wait().map_err(started)?;
+    let status = wait_until(&mut child, command, limit)?;
     let end = Instant::now() + OUTPUT_GRACE;
+    let mut complete = true;
     for _ in 0..pumps {
         let left = end.saturating_duration_since(Instant::now());
         if finished.recv_timeout(left).is_err() {
+            complete = false;
             eprintln!(
                 "shuyi-crew: {} ended, but something it started still holds its output: not read further",
                 command.name()
@@ -1486,9 +1512,34 @@ fn capture(
     }
     Ok(Ran {
         status,
+        complete,
         stdout,
         all,
     })
+}
+
+/// Waits for `child`, `command`'s process, to end: stopped, and an
+/// error, when it still runs at `limit` or on Ctrl-C (with a `limit`).
+fn wait_until(
+    child: &mut std::process::Child,
+    command: &ProjectCommand,
+    limit: Option<Instant>,
+) -> Result<ExitStatus, String> {
+    let started = |e| format!("{} didn't start: {e}", command.name());
+    let Some(limit) = limit else {
+        return child.wait().map_err(started);
+    };
+    loop {
+        if let Some(status) = child.try_wait().map_err(started)? {
+            return Ok(status);
+        }
+        if Instant::now() >= limit || STOPPED.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{} took too long, and was stopped", command.name()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// This process: its machine, its id, and when it started.
