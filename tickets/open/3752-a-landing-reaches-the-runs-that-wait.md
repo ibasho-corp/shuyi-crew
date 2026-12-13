@@ -98,12 +98,15 @@ shared resource now asks for the project's checks at once, so a
 semantic conflict (a clean merge that breaks the checks) is found while
 the run can still change course, not at its own `land`.
 
-**Either order with 3704:** if 3704 is done, its `land` writes this
-ticket's `landed` event when it merges, in place of an event of its own
-for the same fact, an open `land-queued` is an implied wait (below),
-and its `land-released` reaches the runs with an open `land-queued`
-behind that item, addressed and woken as `landed` is; if not, nothing
-to do (3704 does all three).
+**3704 is done** without this ticket: its `land` writes no `landed`
+event (its `land-lock` `release` `landed` is the lock's own record), so
+this ticket makes `land` write `landed` when it merges, in place of an
+event of its own for the same fact.
+
+**Either order with 0031:** if 0031 is done, an open `land-queued` is
+an implied wait (below), and its `land-released` reaches the runs with
+an open `land-queued` behind that item, addressed and woken as `landed`
+is; if not, nothing to do (0031 does both).
 
 **Either order with 3731:** if 3731 is done, a `landed` line addressed
 to an idle run is sent with its push, the one-line pointer through the
@@ -138,7 +141,7 @@ None.
 - **Implied waits.** A run also waits, without saying so, on each item
   its own item's `blocked_by` names that is live, on the owner of
   each of its `Discovered` edges (3730's `agree`), and on the item its
-  open `land-queued` (3704's) names as `behind`.
+  open `land-queued` (0031's) names as `behind`.
 - **`landed { item, pr, commit, title }`**, written once per item, by
   the first writer that sees the item done on `origin/main` (the
   done-on-`main` rule of 3572 and ADR-0187 §2):
@@ -170,7 +173,7 @@ None.
   that writes a message, and a `landed` event written by a `shuyi work` call
   from a terminal has no session behind it. So a *pending wake* is
   derived, never written: a `landed` line, or a `land-released` line
-  (3704's, addressed as `landed` is), addressed to a run that has
+  (0031's, addressed as `landed` is), addressed to a run that has
   not read it and has no `woke { line: E<n>, to: run, by }` for it that
   still counts (*recorded after sending*, below):
   - pending wakes and their count appear only in the conductor's
@@ -272,7 +275,7 @@ skills 150).
    commits, the events, the addressing; pure where it can be, with unit
    tests.
 4. The check on every `shuyi work` answer.
-5. `land`'s event (if 3704 is done).
+5. `land`'s event.
 6. The open PRs' `Waits on: #N` lines read as implied waits; the
    `conduct` skill's step after a `landed` line.
 7. A trial: two sessions, one waiting on the other's PR, merged on
@@ -338,7 +341,7 @@ skills 150).
       harness accepts. After 60 seconds, B's next hook points at the
       wake once more (its earlier mark no longer counts), and B sends
       it.
-- [ ] With 3704 done, a `land-released` line addressed to a run with an
+- [ ] With 0031 done, a `land-released` line addressed to a run with an
       open `land-queued` is a pending wake as a `landed` line is:
       listed, sent, and closed by `woke` or the run's read. This holds
       when the line comes from a `land` run in a terminal that released

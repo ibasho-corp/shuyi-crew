@@ -6,7 +6,7 @@ milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
-blocked_by: ["0011"]
+blocked_by: ["0030"]
 nick_input: none
 completed:
 ---
@@ -23,18 +23,18 @@ between them: overlaps that aren't blockers. This repository is the
 cheapest place to test that Crew does, and it has the problem itself.
 
 - This repository has no `shuyi-crew.ron`, so `shuyi-crew plan` can't
-  plan its own tickets. 0011's Out named it "a ticket of its own if
-  dogfooding wants it", and 0011 makes `work-ticket` take `plan`'s wave
+  plan its own tickets. 0030's Out named it "a ticket of its own if
+  dogfooding wants it", and 0030 makes `work-ticket` take `plan`'s wave
   once it exists.
-- The collisions are concrete: 3704 and 3730 are each blocked only by
-  3703 (done) and `engine#3758`, and both add journal `Kind` variants to
+- The collisions are concrete: 0031 and 3730 don't block each other,
+  and both add journal `Kind` variants to
   `crates/shuyi-crew/src/store.rs` and change
   `crates/shuyi-crew/schemas/journal-event.v1.json`; neither names the
   other. 3708 and 3732 both add a planner `Code` (`problem`, `failed`)
   to `crates/shuyi-crew-plan/src/model.rs` and `docs/schemas/plan.v1.json`.
 - Neither the template nor `write-ticket` records the files a ticket
   expects to touch, so an overlap that isn't a dependency (two tickets
-  editing `work-ticket`'s `SKILL.md`, as 0011 and this one do) can only
+  editing `work-ticket`'s `SKILL.md`, as 0030 and this one do) can only
   be written as `blocked_by`, which serializes the tickets, or not at
   all, which leaves the collision for the PR. `write-ticket` says
   `blocked_by` is "only what truly must land first".
@@ -66,7 +66,7 @@ None.
 - **`shuyi-crew.ron`** at the root, naming those commands and this
   repository's checks (`AGENTS.md` rule 9).
 - **The `Touches:` lines of the open tickets** that will run soonest:
-  at least 3704, 3705, 3706, 3708, 3730, 3731, 3732 and this
+  at least 0031, 3705, 3706, 3708, 3730, 3731, 3732 and this
   repository's 00xx tickets. A ticket with no line gets an empty
   footprint and a note from `plan`.
 - **`work-ticket` step 1**, where this repository's `shuyi-crew` isn't
@@ -89,7 +89,7 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] `shuyi-crew plan` in this repository prints a wave, and with 3704
+- [ ] `shuyi-crew plan` in this repository prints a wave, and with 0031
       and 3730 both ready it holds them apart (or plans them with a
       speculative reason) on the journal schema resource; so for 3708
       and 3732 on the planner's `Code`.

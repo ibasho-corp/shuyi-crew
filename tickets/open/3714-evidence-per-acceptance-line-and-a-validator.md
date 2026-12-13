@@ -70,7 +70,7 @@ A third pass the same day, against Anthropic's shared skills
 `shuyi-crew.ron` from the current folder, the item's own worktree, so
 the item it judges can rewrite its checks
 (`claude-api/shared/harness-audit.md` H3's last row,
-`claude-api/shared/evals/eval-audit.md` §4); 3704 has the same fix for
+`claude-api/shared/evals/eval-audit.md` §4); 0031 has the same fix for
 `land`. And the validator applies its bar while it searches: a
 suspicion it couldn't reproduce leaves no record, so the `validated`
 event can't show what the bar threw away, and no later step can try to

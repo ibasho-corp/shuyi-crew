@@ -41,9 +41,9 @@ None.
 ## Scope
 
 **In:**
-- `watch` takes its base from the same setting `land` uses (local
-  `main` for a project without a remote; 3704's, or `origin/main` until
-  3704 is done). With `--fetch` it updates `origin`'s `main` before each
+- `watch` takes its base from the same setting `land` uses (3704's
+  `land.to` and `land.main`: the local `main` for `LocalMain`, and
+  `origin/<main>` for `PullRequest`). With `--fetch` it updates `origin`'s `main` before each
   pass, into an explicit destination (`git fetch --no-write-fetch-head
   origin +refs/heads/main:refs/remotes/origin/main`): a bare `git fetch
   origin main` moves `origin/main` only when the configured fetch
@@ -57,26 +57,24 @@ None.
   A path of an `Append` resource isn't mechanical on that alone: git
   reports two appends at the same end of a file as a content conflict,
   the rebase stops on it, and `land` has no step that resolves it.
-  Nor is a path that either side deleted, since `land` fails that stop
-  (below): `watch` reads `merge-tree`'s stage lines (dropping
+  Nor is a path that either side deleted, which `regenerate` need not
+  rewrite (and the item's deletion fails the landing, below): `watch` reads `merge-tree`'s stage lines (dropping
   `--name-only`), and a path with no stage 2 or no stage 3 entry is a
   deletion, not mechanical.
-- `land`'s rebase runs before `regenerate`, so it would stop on a
-  mechanical path first. When a rebase stop's every conflicted path is
-  of a `regenerated` resource, `land` takes `main`'s side of them (`git
-  checkout --ours`, which in a rebase is the side rebased onto), adds
-  them and continues, at each such stop; `regenerate` then rewrites
-  them. A stop with any other path, or a conflict in which either side
-  deleted the path (git's `UD`, `DU` or `DD`: taking `main`'s side
-  would restore a file the item deleted, and `regenerate` need not
-  remove it), fails the item as before; only both-modified or
-  both-added paths (`UU`, `AA`) take `main`'s side. **Either order
-  with 3704:** whichever of the two is done second adds the step to
-  `land`'s rebase, with the two landing criteria below.
+- `land`'s rebase step exists: 3704 is done, and its rebase takes
+  `main`'s side (`git checkout --ours`) of each conflicted path the
+  project's `land.mechanical` command prints, and fails a stop with any
+  other path (`docs/land.md`, step 2). This ticket adds no rebase step.
+  The watcher's `regenerated` marking and `land.mechanical` must agree:
+  `docs/land.md` and `docs/live-state.md` say a project's
+  `land.mechanical` prints the paths of its `regenerated` resources,
+  and the fixture's does. A path the item
+  deleted, which that step restores from `main`, fails the landing
+  once 0031 is done (0031's last rule).
 - **Either order with 3708:** if 3708 is done, its journal-event table
   pauses a run only on a conflict with a non-mechanical path; if not,
-  3708 does. The pause is dropped only once the rebase step above
-  exists.
+  3708 does. The rebase step that lets the pause go is 3704's
+  (above).
 - `docs/live-state.md` says how stale the base may be with and without
   `--fetch`.
 
@@ -89,7 +87,7 @@ A suggested plan.
 
 1. The base setting and `--fetch`.
 2. The resources mapping and the `mechanical` field.
-3. The rebase step for mechanical paths, in 3704's `land` or here.
+3. The fixture's `land.mechanical`, printing its `regenerated` paths.
 
 ## Acceptance criteria
 
@@ -101,18 +99,16 @@ A suggested plan.
 - [ ] A project without a remote is watched against local `main`.
 - [ ] Two branches that both change a lockfile-like fixture resource
       marked `regenerated` give a `conflict` with that path marked
-      mechanical; a conductor fixture doesn't pause on it; and (with
-      the rebase step) `land` lands the second one after the first: its
-      rebase stops on that
+      mechanical; a conductor fixture doesn't pause on it; and `land`
+      lands the second one after the first: its rebase stops on that
       path, takes `main`'s side, continues, and the fixture's
       `regenerate` rewrites it to include both branches' entries.
-- [ ] With the rebase step, a rebase stop with a regenerated path and
-      another conflicting path fails the item, with `main` untouched.
+- [ ] A rebase stop with a regenerated path and another conflicting
+      path fails the item, with `main` untouched.
 - [ ] A branch that deletes a `regenerated` fixture file which another
       branch modified gives a `conflict` with that path not mechanical;
-      the conductor fixture pauses on it. With the rebase step, landing
-      the deleting item after the other fails at the rebase stop, with
-      `main` untouched and the file not restored on the item.
+      the conductor fixture pauses on it. (Landing the deleting item
+      after the other: 0031's criterion.)
 - [ ] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture

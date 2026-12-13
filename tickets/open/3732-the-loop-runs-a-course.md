@@ -141,7 +141,10 @@ in the decision; he may rename it, which changes only the words.
   it lands, since the user signs off on its result. `shuyi work land`
   (3704) itself refuses a `SignOff` item unless the journal holds the
   user's sign-off for its current patch (`docs/decisions.md`,
-  2026-12-03). The patch's identity is the SHA-256 of `git diff --no-color --no-ext-diff -U0` from its
+  2026-12-03). An item whose diff changes `shuyi-crew.ron`, landing on
+  a local `main` (no pull request review), is a `SignOff` item too:
+  0031 holds it with no answer that unlocks it, and this sign-off is
+  that unlock. The patch's identity is the SHA-256 of `git diff --no-color --no-ext-diff -U0` from its
   merge base to its head (`--binary` too), with the line numbers
   dropped from each hunk header and each text file's `index` line
   dropped, since its blob ids change when `main` changes other lines
@@ -186,8 +189,8 @@ in the decision; he may rename it, which changes only the words.
   that fails counts, whether or not its `head` moved, so a broken check
   that fails without the commit changing still reaches the bound. A
   `capped` call (3708), an `errored` or `ended-unfinished` session
-  end (3708, each with its own bound there), a held push (3704) and a
-  `land-queued` (3704) are not attempts. `rework` events are never
+  end (3708, each with its own bound there), a held push and a
+  `land-queued` (0031's, each exit 3) are not attempts. `rework` events are never
   counted: the end report shows them beside the count. Past the
   bound, `plan` holds the item with a new typed code `failed` (in
   `shuyi-crew-plan`, pure data), naming the last failing event's ref.
@@ -195,7 +198,7 @@ in the decision; he may rename it, which changes only the words.
   items beside the ones held for the user, with what each blocks, and
   lists every open `problem` report (3708), not only those on failed
   items (**either order with 3708:** if 3708 is done, this ticket adds
-  the list; if not, 3708 does). The retry briefs of 3714 and 3704 carry
+  the list; if not, 3708 does). The retry briefs after a refused `done` (3714) and a failed `land` carry
   the failing run, and say once: "attempt n of N; past N the item is
   held with this failure and the rest of the course goes on".
 - **The end report's form.** It starts with one outcome sentence

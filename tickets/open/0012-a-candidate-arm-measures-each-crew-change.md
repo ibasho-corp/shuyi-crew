@@ -18,7 +18,7 @@ completed:
 "Unhobbling agent harnesses" (claude.dev blog, 2026-12-08) says to
 validate each cut to a prompt or a part with an eval that compares
 score and cost before and after. Unhobbling Shuyi Crew is a series of
-such cuts: 0011 loosens the ticket steps, 3706 turns a refusal into a
+such cuts: 0030 loosens the ticket steps, 3706 turns a refusal into a
 warning, 3708 changes when a worker is replaced, 3730 changes when a
 session reads its inbox, and 3742's retro will propose removing lines
 that made no difference.
@@ -173,7 +173,7 @@ lists the exact steps once 3717 has settled where the runs execute.
   recorded as the effort's provenance in `tickets/README.md`; the
   template's default effort or a ticket's effort changes only on that
   result, judged by the decision rule below and confirmed by a fresh
-  re-run of the winning level. The default model pair is 0011's, and the sweep doesn't
+  re-run of the winning level. The default model pair is 0030's, and the sweep doesn't
   measure it.
 - **3768's rounds may reuse the arm**: an ablation of a part is a
   candidate commit with that part's `off_switch` set.
@@ -196,7 +196,7 @@ A suggested plan.
 1. The `candidate` arm in 3717's arm config.
 2. The small brief and its grader.
 3. The label's workflow and its PR comment.
-4. One round on a real change (0011's, or the first open PR with the
+4. One round on a real change (0030's, or the first open PR with the
    label), in the completion notes.
 
 ## Acceptance criteria

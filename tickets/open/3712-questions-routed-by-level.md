@@ -63,8 +63,8 @@ answer` to a game's question files; if not, nothing to do (3751 adds
 Amended on 2026-12-13 after "Unhobbling agent harnesses" (claude.dev
 blog, 2026-12-08), against its harness-audit doc. The floor (money,
 accounts, publishing, anything that leaves the machine) is Nick's at
-every level, and 3704's and 3719's push guards check for a floor answer
-in the journal. But `answer` is a CLI command any agent session can run
+every level, and 3704's `push-main` and 3719's push hook check for a
+floor answer in the journal. But `answer` is a CLI command any agent session can run
 with a read id it got for itself (3705), and nothing marks an answer as
 the user's, so the only thing stopping an agent from answering the
 floor question that unlocks its own push is the model choosing not to:
@@ -78,10 +78,13 @@ background subagent's report too, with nothing in its input saying
 which (Claude Code's hooks docs, checked 2026-12-13). Which channels
 count is Nick's to say; until he does, none does.
 
-**Either order with 3704 and 3719:** whichever of them lands after this
+**Either order with 0031 and 3719:** whichever of them lands after this
 ticket makes its push guard accept only a floor answer whose `via` is a
 user surface; if this ticket lands after them, it adds that check to
-their guards.
+their guards. 3704 is done: its guard is `push-main`
+(`crates/shuyi-crew/src/land.rs`), which pushes on any `floor` event
+`yes` (`shuyi-crew floor push-main`), and 0031 makes it accept none
+until this ticket's check exists.
 
 ## Nick input
 

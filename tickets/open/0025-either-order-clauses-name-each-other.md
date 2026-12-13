@@ -27,13 +27,15 @@ done, do X; if not, B does". A worker reads only its own ticket and
 pack, so a hand-off that only one side holds is lost when the other
 side lands second. The most serious one, 3712's `via` rule for 3704's
 and 3719's push guards (an agent-written floor answer would unlock a
-push), was fixed in both tickets by the same review. A script over
+push), was fixed in both tickets by the same review, and its 3704 half
+was lost all the same: 3704 landed from its text before that review
+(0031 carries it). A script over
 `tickets/open/` then still found these one-sided pairs, where A names B
 and B doesn't name A:
 
 - 0016 names 3708;
 - 0017 names 3705;
-- 0019 names 3704 and 3708;
+- 0019 names 3708;
 - 3752 names 3705.
 
 Rule 14 asks for a guard, not care, so the lint checks it.
@@ -55,7 +57,7 @@ None.
   is still a valid instruction for A's worker. `engine#` and `game#`
   ids are not checked. The text is matched after each run of
   whitespace, line breaks included, becomes one space, since clauses
-  wrap (0019's clause naming 3704 breaks between "order" and "with").
+  wrap (a clause may break between "order" and "with").
   Quoting the phrase with a real id in a ticket would trip the check,
   so tickets about it write B.
 

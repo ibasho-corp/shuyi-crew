@@ -22,7 +22,7 @@ name its guard "on a `Guard:` line, which the ticket lint asks for",
 and the template and `work-ticket` step 5 ask for it too. But
 `xtask/src/ticket_lint.rs` checks the completion notes only for
 `Follow-ups:` (its module doc and `check_ticket`), and `Guard` appears
-nowhere in `xtask/src`. Rule 14's own guard is missing, and 0011's
+nowhere in `xtask/src`. Rule 14's own guard is missing, and 0030's
 first draft repeated the claim that it exists. The effort is `low`: one
 check beside an existing one.
 

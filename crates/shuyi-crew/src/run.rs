@@ -43,7 +43,7 @@ impl ProjectCommand {
     }
 
     /// [`output`](Self::output), with `input` on its standard input.
-    fn output_with(&self, root: &Path, input: Option<&str>) -> Result<String, String> {
+    pub fn output_with(&self, root: &Path, input: Option<&str>) -> Result<String, String> {
         let started = |e| format!("{} didn't start: {e}", self.name());
         let mut child = shell(&self.line)
             .current_dir(root)
@@ -112,7 +112,7 @@ impl ProjectCommand {
 
 /// The shell command running `line`.
 #[cfg(windows)]
-fn shell(line: &str) -> Command {
+pub fn shell(line: &str) -> Command {
     use std::os::windows::process::CommandExt as _;
     let mut command = Command::new("cmd");
     // `/S` strips only the outer quotes, so the line reaches cmd as it is.
@@ -124,7 +124,7 @@ fn shell(line: &str) -> Command {
 
 /// The shell command running `line`.
 #[cfg(not(windows))]
-fn shell(line: &str) -> Command {
+pub fn shell(line: &str) -> Command {
     let mut command = Command::new("sh");
     command.arg("-c").arg(line);
     command

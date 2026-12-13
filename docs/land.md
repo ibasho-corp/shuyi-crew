@@ -1,0 +1,224 @@
+# Landing: the local merge queue
+
+Each item's branch goes green against its own snapshot of `main`. When
+two land one after the other, the second one's pinned values (a version,
+an id, an ADR number, a golden) are stale, and someone re-blesses them
+by hand after each merge of `main`: 158 of Shuyi Engine's first 478
+pull requests needed that. `shuyi-crew land` does it itself (ticket
+3704): it lands one item at a time, rebases it on a `main` that has
+every item landed before it, runs the project's own fixes and checks,
+and only then pushes it or merges it.
+
+```text
+shuyi-crew land <item> [--every <seconds>] [--wait <seconds>]
+shuyi-crew land --break
+shuyi-crew floor push-main <yes|no>
+shuyi-crew push-main
+```
+
+`land` runs in the item's worktree, on its branch, with nothing
+uncommitted. It knows none of the project's files (`AGENTS.md`, rule
+4): every fix is a command the project's `shuyi-crew.ron` names
+([`shuyi-crew-ron.md`](shuyi-crew-ron.md), `land`).
+
+## The steps
+
+The planner's `land_steps` (`shuyi-crew-plan`, pure) lists them; the
+program runs them in order and journals each:
+
+1. **Take the land lock**, waiting while another landing holds it,
+   looking every `--every` seconds (10), for at most `--wait` seconds
+   (no limit). While it waits it says who holds the lock.
+2. **Rebase** on `origin/main`, fetched (a project landing by pull
+   request), or on the local `main` (a project landing on it, with or
+   without a remote). A conflict in a path the project's
+   `land.mechanical` names is taken from `main`, for the steps below to
+   write again; any other conflict fails the landing, naming the paths.
+3. **The project's steps**, each named or not, in this order:
+   - `renumber`: renumbers an id, a version or an ADR number that `main`
+     took without a reservation, and its links;
+   - `regenerate`: rewrites what the project generates;
+   - `bless`: re-blesses the mechanical goldens, and re-runs the check of
+     each semantic set the item touches (a golden replay: two items that
+     pass alone but move a replay together have interacted, and the
+     landing fails with the replay's diff).
+
+   Each one's exit code is read and its output kept, and what it
+   rewrote is committed on the branch, `shuyi-crew land <item>: <step>`.
+4. **The checks**: `land.checks`, or each of `commands.checks` when it
+   isn't named.
+5. **Push or merge**:
+   - by pull request (`land.to: PullRequest`, Shuyi Engine, whose
+     profile counts a pull request's push as approved, ADR-0187 §6): the
+     branch and the lock's pushed record go to `origin` in one atomic
+     push (`git push --atomic`), each leased on what the landing last
+     saw, so no lander ever sees one without the other, and the landing
+     ends there. The lock is held until the pull request merges or
+     closes, so the next item rebases on a `main` that has this one;
+   - on the local `main` (`land.to: LocalMain`, the default, a game):
+     `main` is moved to the branch by compare-and-swap, so no other branch
+     ever moves, and the lock is let go of. The worktree that has `main`
+     checked out, if one does, follows as a fast-forward would: its own
+     changes are kept, or the move is refused before anything changes; an
+     ignored file at a path the item adds is overwritten, as `git merge
+     --ff-only` overwrites it. All the while git's own lock on that
+     worktree's index (`index.lock`) is held, so no checkout or merge can
+     run there; while another git command holds it, the landing fails, and
+     lands once that command is done. A failure before `main` moves puts
+     that worktree's files back, and says so if it can't. Once `main` has
+     moved, the item is on it: a failure to write that worktree's index is
+     a warning, never undone. `push-main` never reads `main` mid-move.
+     One case git leaves open: `git switch` lets go of `index.lock` just
+     before it writes `HEAD`, and no lock of git's covers both, so a
+     switch made in that worktree at the very moment of a landing may
+     find the item's changes in its index. The landing looks at `HEAD`
+     before and after, puts the files back when it sees the switch in
+     time, and warns when it sees it only after.
+
+The rebase never moves another branch (`rebase.updateRefs` is off for
+it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
+commit rebased on; `{fork}`, where the branch forked from it; `{before}`,
+the branch's commit before the landing; `{jobs}`, the machine's cores. A
+renumber tells whether the item took a number from `{fork}` to
+`{before}`, and which number `main` is at from `{onto}`.
+
+A project that names no `land` step rebases, runs `commands.checks` and
+lands.
+
+### A failure
+
+A step that fails (a command's exit other than 0, a conflict that isn't
+mechanical, a push refused) fails the landing, exit 1, with the step's
+output: its last 40 lines in the error, all of it in
+`<git common dir>/shuyi-crew/land/<item>/<attempt>/<step>.log`, one
+folder an attempt, so an earlier failure's log stays its own. The
+branch is put back where it was before the landing, and the untracked
+files a step left are removed (the worktree was clean when the landing
+began, untracked files counted whatever `status.showUntrackedFiles`
+says; a worktree switched to another branch meanwhile is left as it is,
+says, and is looked at again once the lock is taken, so a change or a
+commit made while it waited stops the landing instead; ignored files are
+never touched). If the branch can't be put back, the error says so. Once the
+item is out (pushed, or merged into `main`), nothing puts the branch
+back, a stop then included. Before a push, the lock is let
+go of at once, so the next item lands. Ctrl-C stops a landing the same
+way. A landing that never took the lock (it gave up waiting) changes
+nothing. A command's output is read for 5 seconds at most after it
+ends, so a background process it left holding the pipes never holds the
+lock.
+
+A push that reports a failure may have reached `origin` all the same:
+the lock's record there says which. When even that can't be read, the
+branch is kept as it was pushed, and the error asks to compare
+`origin`'s branch and lock before landing again. The lock is let go of by a
+compare-and-swap on the record it had before the push, which fails if
+the push went through, so a published branch always keeps its lock.
+Once an item is pushed or merged, a journal write that fails is a
+warning, never a failure that would put back a branch already out.
+
+After its push, a landing that fails (its pull request's checks go red)
+or is stopped keeps the lock: nothing lets go of it but the pull
+request's merge or close, so a late merge never bypasses the queue. Its
+own item may land again (a fix): it takes its own lock over, first
+writing who is taking it over by compare-and-swap, so two landings of
+the item never both do; if that landing fails, the pushed record it took
+over is put back. While it runs, the lock is held whatever becomes of
+the push before (merged or closed).
+
+## The land lock
+
+| Project | Lock | Held |
+|---|---|---|
+| by pull request | the ref `refs/shuyi-crew/land` on `origin`, taken by compare-and-swap like a claim's ref ([`live-state.md`](live-state.md)), so landers in two clones exclude each other | from the rebase until its pull request merges or closes |
+| on its local `main` | `land.lock` in `<git common dir>/shuyi-crew/`, locked by the system, which every worktree of the clone shares | from the rebase until the item is merged into `main` |
+
+The ref's commit is made for it: the empty tree, its message naming
+the item, the branch, the lander's machine, process and start time, and
+once pushed, the commit pushed, its tree and the `main` commit it was
+rebased on.
+
+### The stale-lock rule
+
+When may a lock whose holder crashed be taken, and by whom (ticket
+2925's report, §5, found this unstated):
+
+- **`land.lock`** is the system's: it is let go of when its lander's
+  process ends, a crash too. Nothing else can hold it.
+- **The ref, pushed**, is let go of by any lander that sees its pull
+  request merged (`origin`'s `main` has the pushed commit, or a commit
+  with its tree since the commit it was rebased on: a squash or a rebase
+  merge; the lock kept `main` there meanwhile) or closed (`origin` no
+  longer has the branch). Until then every other lander waits, whatever
+  became of the lander that pushed; only the same item, on the same
+  branch and for the same `main`, takes it over, while no other landing
+  of it is (one alive, or
+  on another machine). Shuyi Crew reads no pull request from the host:
+  a pull request closed with its branch kept holds the lock until the
+  branch is deleted.
+- **The ref, taken before its push**, is let go of by a lander on the
+  same machine as its holder, once the holder's process is gone (no
+  process with its id and start time). A lander on another machine can't
+  see that, and waits. A person who knows the holder is gone frees it
+  with `shuyi-crew land --break`, which refuses a pushed lock.
+- **The ref, pushed and being taken over** by a landing of its item, is
+  held while that landing runs. A lander on another machine can't see
+  whether it does; a person who knows it is gone clears it with
+  `shuyi-crew land --break`, which clears only that landing, by
+  compare-and-swap, and leaves the push holding the lock.
+
+The ref names the branch its item lands on, and its merge is looked for
+there, whatever the profile of the lander looking.
+
+Each is a compare-and-swap on the ref's commit, so a lander never lets
+go of a lock someone took after it looked. The planner's `verdict` is
+this rule, unit-tested case by case.
+
+## Pushing a game's `main`
+
+Pushing leaves the machine, which is on the floor at every control
+level: `land` never pushes a game's `main`. `shuyi-crew push-main` does,
+once the user's answer is in the journal; a project that lands by pull
+request is refused, its `main` moving only by a merge:
+
+```text
+shuyi-crew floor push-main yes     the user's answer, a `floor` event
+shuyi-crew push-main               pushes main to origin, once
+```
+
+Each push needs its own `yes`, for the profile's `main` (the answer
+names it), recorded after the last push of that branch began. Under the
+journal's lock, `push-main` first reserves the yes, a `push-main` event
+`started` naming the commit; only then does git push that commit (not
+the branch, which a landing may move meanwhile), and a second event says
+`pushed` or `failed`. So one yes is one push, even for two at once, or
+for one whose outcome never reached the journal. A push that fails
+leaves the local `main` as it is: the queue goes on from it. Only the
+answer's giving is checked: who may run `floor` is the harness's to
+restrict (Shuyi Studio's).
+
+## The journal
+
+Every step is an event ([`live-state.md`](live-state.md)):
+
+- `land-lock`: the lock taken (`taken`, or `adopted`, its own pushed
+  lock taken over), waited for (who holds it), or let go of (`landed`,
+  `failed at <step>`, `merged`, `closed`, `holder-gone`, `broken`);
+- `land-step`: `rebase` (`paths`, the conflicts taken from `main`),
+  `renumber`, `regenerate`, `bless`, `checks`, `push`, `merge`, each
+  with `ok`, a command's exit `code`, its `log`, and the `commit` it
+  made or moved to;
+- `floor`, and `push-main` (`started`, then `pushed` or `failed`).
+
+When ticket 3752 is done, `land` writes its `landed` event when the
+item is on `main`.
+
+## Shuyi Engine's half
+
+The engine names no `renumber`, `regenerate` or `bless` yet. Its
+commands for them (its ADR numbers, its contract and pack `VERSION`
+with its `versions.json` line, ADR-0150; its goldens; but not the text
+its adr-index bot writes on `main`, ADR-0182, which stays the bot's) are
+asked of the engine as a request, which becomes a ticket there (Shuyi
+Engine's `AGENTS.md`, *Sibling repositories*), when the engine is
+planned with Shuyi Crew. Until then its profile lands by pull request
+with its checks alone.

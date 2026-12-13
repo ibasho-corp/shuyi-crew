@@ -88,10 +88,11 @@ None.
     and journal models here (two writers, crash at any step: ids unique
     and rising, no half line read, every acknowledged event in the
     file). If not, nothing to do (3703 writes them).
-  - **Either order with 3704:** if 3704 is done, write the land-lock
-    model here (one lander between rebase and push, the lock released
-    only by its holder, a crashed lander's lock recoverable, a stacked
-    item never before its base). If not, nothing to do (3704 writes it).
+  - 3704 is done: write the land-lock model here (one lander between
+    rebase and push, the lock released only by its holder, a crashed
+    lander's lock recoverable, a stacked item never before its base),
+    from its stale-lock rule (`docs/land.md`) and the planner's
+    `verdict`.
   - **Either order with 3705:** if 3705 is done, check read ids
     exhaustively here over every journal of up to six events for two
     workers. A read id is refused when it was issued to another worker,

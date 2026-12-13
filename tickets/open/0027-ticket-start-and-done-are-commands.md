@@ -6,7 +6,7 @@ milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
-blocked_by: ["0011"]
+blocked_by: ["0030"]
 nick_input: none
 completed:
 ---
@@ -21,7 +21,7 @@ Found by the review of 2026-12-13 against Anthropic's shared skills
 in prose; `claude-api/shared/harness-audit.md` H4, safe to repeat;
 `claude-api/shared/prompt-audit.md` group 2, skill files).
 
-0011 turns starting a ticket into exact bookkeeping written as prose in
+0030 turns starting a ticket into exact bookkeeping written as prose in
 `work-ticket`: fetch with prune; check local branches, origin, open PRs
 and branches checked out in other worktrees; build the branch name from
 the file's slug; commit the status with a claim token; run the gates;
@@ -40,12 +40,12 @@ None.
 **In:**
 - `cargo xtask ticket start NNNN`: `git fetch --prune origin`; reports
   the ticket as taken by an origin branch `t<NNNN>-*`, an open PR
-  `[NNNN]`, or a local branch checked out in another worktree (0011's
+  `[NNNN]`, or a local branch checked out in another worktree (0030's
   rules). Otherwise it resumes the branch in this worktree, or creates
   `t<NNNN>-<slug>` from `origin/main` and commits the status with a
   claim token. It prints `started <branch>`, `resumed <branch>` or
   `taken by <what>`, and exits with a code for taken distinct from an
-  error. `--named` is for a ticket the user named (0011's exception):
+  error. `--named` is for a ticket the user named (0030's exception):
   it skips the origin-branch and open-PR checks and resumes on the
   pushed branch, tracking origin's; the other-worktree check stays.
 - `cargo xtask ticket claim NNNN`: the leased push, run after rule 9's

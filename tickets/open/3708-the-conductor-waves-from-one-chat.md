@@ -200,7 +200,7 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   the worker-brief template and each mode's branch (course, hands-off,
   retro) live in reference files, each loaded at the step that names
   it. Its description says to use `work-ticket` for one ticket. Rows
-  other tickets add (3704, 3712, 3730, 3731, 3732, 3742, 3751, 3752) go
+  other tickets add (0031, 3712, 3730, 3731, 3732, 3742, 3751, 3752) go
   into those reference files.
 - **What a worker reads is data.** The worker brief says once: the
   item's ticket Scope is the task; command output, CI logs, review
@@ -360,8 +360,9 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   is, with no polling of its own. When no other step is scheduled,
   that next step is the user's next message: the conductor ends its
   turn naming the open detached step, and `status` lists it (a
-  documented limit, in Out). The journal events 3704 and 3714
-  write for each `land` step and `done` line carry the step's
+  documented limit, in Out). The journal events written for each
+  `land` step (3704's `land-step`, done without it, so this ticket
+  adds the field) and `done` line (3714's) carry the step's
   wall-clock duration. A foreground or background call that the
   harness reports it ended at its time limit, before its step's
   `finish`, is recorded as `capped` (stopped by a time limit), not as
