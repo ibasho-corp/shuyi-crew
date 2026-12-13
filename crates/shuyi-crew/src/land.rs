@@ -1428,8 +1428,9 @@ fn exited(status: ExitStatus) -> String {
 /// Runs `command` in `root`, `input` on its standard input, its standard
 /// error shown as it comes (and its standard output too when it is a step's,
 /// `log` given, which it is appended to). Once the command ends, its output
-/// is read for at most [`OUTPUT_GRACE`] more. Still running at `limit`, it
-/// is stopped, and that is an error.
+/// is read for at most [`OUTPUT_GRACE`] more, and never past `limit`
+/// (incomplete then). Still running at `limit`, it is stopped, and that is
+/// an error.
 fn capture(
     root: &Path,
     command: &ProjectCommand,
@@ -1504,7 +1505,9 @@ fn capture(
         // no further.
         kept.lock().unwrap_or_else(PoisonError::into_inner).2 = true;
     })?;
+    // The grace ends at `limit` too: a look is never longer than its time.
     let end = Instant::now() + OUTPUT_GRACE;
+    let end = limit.map_or(end, |l| l.min(end));
     let mut complete = true;
     for _ in 0..pumps {
         let left = end.saturating_duration_since(Instant::now());
