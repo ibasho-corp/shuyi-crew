@@ -37,6 +37,7 @@ this page are the review.
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
    cargo deny check
+   cargo xtask ticket-lint
    ```
 
    Walk the acceptance criteria and tick each box honestly.
