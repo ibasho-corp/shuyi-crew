@@ -128,7 +128,7 @@ schema into a new ticket.
 - [x] `--json` output validates against `docs/schemas/plan.v1.json`
       (test), and the schemas test fails when a type changes without its
       schema.
-- [ ] The nightly engine job runs `plan` (its run linked in the
+- [x] The nightly engine job runs `plan` (its run linked in the
       completion notes).
 - [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
@@ -193,6 +193,18 @@ Deviations:
 - The engine job runs on a PR that touches `answers.rs` or `plan.rs`
   too.
 
-The nightly engine job's run of `plan`: RUN_LINK.
+- After review (CodeRabbit): a footprint resource whose id starts
+  `path:` is refused at its field, since the planner would read it as a
+  path and lose its kind; two branches that started one item are one
+  running item with both branches' claims, the second taking a slot off
+  the cap (the planner keeps one running entry an item); a branch that
+  holds a resource exclusively with no open start is a run of its own,
+  `branch:<branch>`, so nothing its claim would refuse is planned beside
+  it. The integration tests plan two sessions at most, and say so when
+  a machine fits fewer.
+
+The engine job ran `plan` on Shuyi Engine's `main` on this PR and passed:
+https://github.com/ibasho-corp/shuyi-crew/actions/runs/49068144169 (two
+tickets to run at the runner's cap of 2, the rest held for the cap).
 
 Follow-ups: none.

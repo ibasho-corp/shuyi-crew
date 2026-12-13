@@ -41,7 +41,10 @@ pub struct PathEntry {
 /// A shared resource an item writes, how two writers fare, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResourceEntry {
-    /// The resource's id, as the project names it.
+    /// The resource's id, as the project names it. Never `path:...`: a
+    /// path goes in `paths`, and a resource with that id would be read as
+    /// a path, its kind lost.
+    #[serde(deserialize_with = "resource_id")]
     pub id: String,
     /// How two items both writing it fare.
     pub kind: Kind,
@@ -102,6 +105,17 @@ fn permille<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
         )));
     }
     Ok(n)
+}
+
+/// A resource's id, refused when it starts `path:`.
+fn resource_id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let id = String::deserialize(d)?;
+    if id.starts_with("path:") {
+        return Err(serde::de::Error::custom(format!(
+            "`{id}` starts `path:`, which names a path: a path goes in `paths`"
+        )));
+    }
+    Ok(id)
 }
 
 /// `value` read as a `T`, or why not: the path of the field that is wrong
@@ -180,6 +194,20 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(e.starts_with("at `pairs[0].score_permille`"), "{e}");
+    }
+
+    #[test]
+    fn a_resource_whose_id_names_a_path_is_refused() {
+        let e = read::<Footprint>(&json!({
+            "paths": [],
+            "resources": [{"id": "path:registry", "kind": "Exclusive", "reasons": []}],
+        }))
+        .err()
+        .unwrap_or_default();
+        assert!(
+            e.starts_with("at `resources[0].id`: `path:registry` starts `path:`"),
+            "{e}"
+        );
     }
 
     #[test]

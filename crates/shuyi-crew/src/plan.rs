@@ -131,8 +131,9 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         return Err("no ready item is sound: nothing to plan".to_owned());
     }
     let planned: BTreeSet<&str> = graph.items.iter().map(|i| i.id.as_str()).collect();
-    let params = wave::params(cap.cap, wave::verdicts(&conflicts, &planned));
-    let plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
+    let (running, extra) = wave::running(&live);
+    let params = wave::params(cap.cap, extra, wave::verdicts(&conflicts, &planned));
+    let plan = shuyi_crew_plan::plan(&graph, &running, &params);
 
     if args.json {
         print_json(&plan)?;
@@ -151,13 +152,24 @@ fn print_json(plan: &shuyi_crew_plan::Plan) -> Result<(), String> {
 }
 
 /// The runs in flight, read through the store under its lock: one per
-/// open `start`, its item, and the resources its branch holds.
+/// open `start`, its item, and the resources its branch holds. A branch
+/// that holds a resource exclusively with no open start (it claimed
+/// before it started, or kept its claims after it finished) is a run too,
+/// its item `branch:<branch>`, so no item that a claim would refuse is
+/// planned beside it.
 fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
     let events = lock.events()?;
     let claims = lock.claims()?.claims;
-    Ok(open_starts(&events)
+    let held_by = |branch: &str| -> Vec<(String, bool)> {
+        claims
+            .iter()
+            .filter(|c| c.branch == branch)
+            .map(|c| (c.resource.clone(), c.exclusive))
+            .collect()
+    };
+    let mut live: Vec<LiveRun> = open_starts(&events)
         .into_iter()
         .filter_map(|start| {
             let (Kind::Start { item, .. }, Some(branch)) = (&start.kind, &start.branch) else {
@@ -166,12 +178,22 @@ fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
             Some(LiveRun {
                 item: item.clone(),
                 branch: branch.clone(),
-                claims: claims
-                    .iter()
-                    .filter(|c| &c.branch == branch)
-                    .map(|c| (c.resource.clone(), c.exclusive))
-                    .collect(),
+                claims: held_by(branch),
             })
         })
-        .collect())
+        .collect();
+    let started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
+    let holders: BTreeSet<&str> = claims
+        .iter()
+        .filter(|c| c.exclusive && !started.contains(&c.branch))
+        .map(|c| c.branch.as_str())
+        .collect();
+    for branch in holders {
+        live.push(LiveRun {
+            item: format!("branch:{branch}"),
+            branch: branch.to_owned(),
+            claims: held_by(branch),
+        });
+    }
+    Ok(live)
 }

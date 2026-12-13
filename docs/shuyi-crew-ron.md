@@ -121,6 +121,8 @@ A footprint, an item's files and shared resources:
 
 - A path is a file (`a/b.rs`), a folder (`a/b/`) or a glob
   (`a/*/c.rs`); `planned` is a path not in the repository yet.
+- A resource's `id` never starts `path:`, which names a path: a path
+  goes in `paths`.
 - `kind` is `"Exclusive"` (never two at once), `"Append"` (they merge
   mechanically) or `{ "Ordinary": <permille> }` (a text merge that
   conflicted in that many pairs of 1,000, at most 1000).
@@ -161,7 +163,12 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   ([`live-state.md`](live-state.md)), read through the store under its
   lock: each is its item, with every resource its branch claims, a claim
   held exclusively making its resource `Exclusive`. An item a run has
-  started isn't run again.
+  started isn't run again. Two branches that started one item are one
+  running item holding both branches' claims, and the second takes a
+  slot off the cap. A branch that holds a resource exclusively with no
+  open start (it claimed before it started, or kept its claims after it
+  finished) is a run too, `branch:<branch>`, taking a slot, so nothing
+  its claim would refuse is planned beside it.
 - The cap is `cap`'s: the lower of `--agents` and the building sessions
   the machine fits.
 - The planner's weights and thresholds are its defaults: nothing

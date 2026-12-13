@@ -86,7 +86,7 @@
       "type": "object",
       "properties": {
         "id": {
-          "description": "The resource's id, as the project names it.",
+          "description": "The resource's id, as the project names it. Never `path:...`: a\npath goes in `paths`, and a resource with that id would be read as\na path, its kind lost.",
           "type": "string"
         },
         "kind": {
