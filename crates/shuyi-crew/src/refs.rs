@@ -1,6 +1,7 @@
 //! An exclusive claim's shared ref on `origin`,
 //! `refs/shuyi-crew/claims/res/<h>`, created by compare-and-swap so that
-//! two clones never hold one resource at once (ADR-0187 §1).
+//! two clones never hold one resource at once (ADR-0187 §1); the land
+//! lock, `refs/shuyi-crew/land`, is taken the same way (ticket 3704).
 //!
 //! Copied from Shuyi Engine's `crates/cli/src/refs.rs` (its `main` of
 //! 2026-12-12) and cut to what a claim needs, its namespace Shuyi Crew's.
@@ -87,12 +88,36 @@ pub fn delete(root: &Path, name: &str, own: &str) -> Result<(), String> {
     })
 }
 
-/// The commit `name` points at on [`REMOTE`], if it exists there.
+/// Moves `name` on [`REMOTE`] from `old` to `new`, only while it still
+/// points at `old`.
+pub fn replace(root: &Path, name: &str, old: &str, new: &str) -> Result<(), String> {
+    push(
+        root,
+        &format!("--force-with-lease={name}:{old}"),
+        // No `+`: it would force the update past a stale lease.
+        &format!("{new}:{name}"),
+        name,
+    )
+    .map_err(|p| match p {
+        Pushed::Lost => format!("{name} was not moved: it no longer points at {old}"),
+        Pushed::Refused(why) => format!("{name} was not moved: {why}"),
+    })
+}
+
+/// The commit `name` (a full ref) points at on [`REMOTE`], if it exists
+/// there. `ls-remote` matches a pattern's last components too
+/// (`refs/heads/refs/shuyi-crew/land` for `refs/shuyi-crew/land`): only the
+/// ref of that exact name counts.
 pub fn listed(root: &Path, name: &str) -> Result<Option<String>, String> {
-    Ok(list(root, name)?
+    Ok(exact(list(root, name)?, name))
+}
+
+/// The commit of the ref named exactly `name` among `found`.
+fn exact(found: Vec<(String, String)>, name: &str) -> Option<String> {
+    found
         .into_iter()
-        .next()
-        .map(|(_, commit)| commit))
+        .find(|(found, _)| found == name)
+        .map(|(_, commit)| commit)
 }
 
 /// The refs on [`REMOTE`] matching `pattern`, with their commits.
@@ -110,6 +135,15 @@ pub fn list(root: &Path, pattern: &str) -> Result<Vec<(String, String)>, String>
 /// The branch the commit `commit` of [`REMOTE`]'s `name` names, fetched
 /// without writing a ref or `FETCH_HEAD`.
 pub fn holder(root: &Path, name: &str, commit: &str) -> Option<String> {
+    message(root, name, commit)?
+        .lines()
+        .find_map(|l| l.strip_prefix(BRANCH))
+        .map(|b| b.trim().to_owned())
+}
+
+/// The message of the commit `commit` of [`REMOTE`]'s `name`, fetched
+/// without writing a ref or `FETCH_HEAD`.
+pub fn message(root: &Path, name: &str, commit: &str) -> Option<String> {
     git::run(
         root,
         &[
@@ -123,9 +157,8 @@ pub fn holder(root: &Path, name: &str, commit: &str) -> Option<String> {
     )
     .ok()?;
     let text = git::text(root, &["cat-file", "commit", commit]).ok()?;
-    text.lines()
-        .find_map(|l| l.strip_prefix(BRANCH))
-        .map(|b| b.trim().to_owned())
+    text.split_once("\n\n")
+        .map(|(_, message)| message.to_owned())
 }
 
 /// How a push of one ref went wrong.
@@ -176,12 +209,18 @@ fn push(root: &Path, lease: &str, refspec: &str, name: &str) -> Result<(), Pushe
 /// A commit of the empty tree with no parent, made for `name`: its
 /// message names the ref, `resource`, `branch` and a nonce.
 pub fn commit_for(root: &Path, name: &str, resource: &str, branch: &str) -> Result<String, String> {
+    commit_with(
+        root,
+        &format!("Claim {name}\n\nResource: {resource}\n{BRANCH}{branch}"),
+    )
+}
+
+/// A commit of the empty tree with no parent whose message is `message`
+/// and a random nonce, so no two are the same commit.
+pub fn commit_with(root: &Path, message: &str) -> Result<String, String> {
     // Standard input is empty: the empty tree.
     let tree = git::text(root, &["hash-object", "-t", "tree", "-w", "--stdin"])?;
-    let message = format!(
-        "Claim {name}\n\nResource: {resource}\n{BRANCH}{branch}\nNonce: {:016x}\n",
-        nonce()
-    );
+    let message = format!("{message}\nNonce: {:016x}\n", nonce());
     let out = Command::new("git")
         .args(["commit-tree", &tree, "-m", &message])
         .env("GIT_AUTHOR_NAME", IDENTITY)
@@ -211,6 +250,21 @@ fn nonce() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_ref_of_that_exact_name_is_listed() {
+        let pair = |n: &str, c: &str| (n.to_owned(), c.to_owned());
+        // `ls-remote` lists a branch ending in the same components first.
+        let found = vec![
+            pair("refs/heads/refs/shuyi-crew/land", "old"),
+            pair("refs/shuyi-crew/land", "new"),
+        ];
+        assert_eq!(
+            exact(found.clone(), "refs/shuyi-crew/land").as_deref(),
+            Some("new")
+        );
+        assert_eq!(exact(found[..1].to_vec(), "refs/shuyi-crew/land"), None);
+    }
 
     #[test]
     fn a_resources_ref_is_16_hex_digits_of_its_sha256() {

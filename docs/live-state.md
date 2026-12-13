@@ -17,6 +17,8 @@ tracks and `cargo clean` doesn't touch:
 | `lock` | held while the journal or the claims are written, so two writers take turns |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
+| `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it ([`land.md`](land.md)) |
+| `land/<item>/<step>.log` | each landing step's output |
 
 A file here can be lost without harm to the repository: the journal is
 the record of the runs, not the source of an item or a decision.
@@ -41,8 +43,9 @@ Each line is a JSON object, its schema
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
-  `release`, `rework`, `conflict` and `cleared`, each with its own
-  fields (the schema).
+  `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
+  `land-step`, `floor` and `push-main`, a landing's
+  ([`land.md`](land.md)), each with its own fields (the schema).
 - `rework`'s `caused_by` names the item or decision that made the redo
   necessary, so a grader tells a redo another item caused from an item's
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,

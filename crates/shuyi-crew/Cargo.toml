@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ctrlc = "3.5.4"
 ron = "0.12.3"
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
