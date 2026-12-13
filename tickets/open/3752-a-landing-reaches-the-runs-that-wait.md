@@ -165,12 +165,21 @@ None.
   there, and the merge brought in exactly one landed item (one `landed`
   commit reachable from the merged `main` and not from the first
   parent), is the failure journaled as `rework --caused-by <that item>`
-  (it is not a defect of the run's own, and 3732 doesn't count it). A
-  merge that brought in several landed items, or a check that fails on
-  both commits (it may fail more after the merge: an exit status can't
-  tell, and comparing test names would mean reading a check's output,
-  which has no format a project's `shuyi-crew.ron` defines),
-  leaves the cause undetermined: nothing is attributed (*Out*).
+  (it is not a defect of the run's own, and 3732 doesn't count it).
+  "Exactly one" means the merge brought in nothing else: the commits of
+  `main`'s first-parent history it brought in (`git rev-list
+  --first-parent <first parent>..<merged main>`) are that one `landed`
+  commit, so the item is not blamed for a change on `main` with no done
+  item that came in with it. And the comparison is made only when the
+  run's worktree had no uncommitted change when its check ran (`git
+  status --porcelain` empty): git keeps an uncommitted edit through a
+  merge, and the scratch worktree lacks it. A merge that brought in
+  several landed items or any other commit of `main`, a worktree with
+  uncommitted changes, or a check that fails on both commits (it may
+  fail more after the merge: an exit status can't tell, and comparing
+  test names would mean reading a check's output, which has no format
+  a project's `shuyi-crew.ron` defines), leaves the cause undetermined:
+  nothing is attributed (*Out*).
 - **The waits a project's PRs record.** A project's own skill may
   record a wait in a PR body as a `Waits on: #N` line (the engine's
   `work-ticket` skill does, `engine#3760`, after a `waits` reply,
@@ -281,9 +290,11 @@ None.
   pending, a later session is pointed at it, and the conductor (3708)
   is the path that sends every reachable wake.
 - Isolating which landed item broke a run's checks when one merge
-  brought in several, or whether a merge made an already failing check
-  worse: a documented limit; the cause stays undetermined and no
-  `rework --caused-by` is written.
+  brought in several, or a landed item with other commits of `main`,
+  whether a merge made an already failing check worse, or whether a
+  run's uncommitted edits or the merge broke a check: a documented
+  limit; the cause stays undetermined and no `rework --caused-by` is
+  written.
 
 **Estimated size:** about 950 lines (code 380, tests 420, docs and
 skills 150).
@@ -378,8 +389,10 @@ skills 150).
 - [ ] Two fixture items whose merge is clean but whose combined checks
       fail: the second run's checks fail at its `landed` step, before
       its own `land`, and the journal has `rework --caused-by` the first.
-      A run whose check already fails before it merges `main`, or whose
-      merge brings in two landed items, gets no `rework --caused-by`.
+      A run whose check already fails before it merges `main`, whose
+      merge brings in two landed items or one landed item and a commit
+      on `main` with no done item, or whose worktree has an uncommitted
+      edit when its check runs, gets no `rework --caused-by`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

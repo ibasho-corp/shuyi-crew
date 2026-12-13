@@ -111,6 +111,17 @@ result gets that result posted but stays open with the label
 `awaits-rule`, never closed with *keep*, *thin* or *retire*, and 0012
 judges each such issue under its rule when it lands.
 
+**A pending issue** (`unscored` or `none-completed`) is judged by the
+next round with a verdict that measures its part: the monthly round's
+arm with that part off when the part has an `off_switch`, or else the
+round of a later `harness-change` issue on the same part, whose verdict
+closes both. 0012's fresh-round rule covers `awaits-rule` issues only,
+not these, and its candidate arm starts on no part with
+`model_assumption: none`. One still open once the second monthly round
+since its own round has posted closes with the label `unjudged` and no
+decision: the part stays as it is, that week's digest names it, and it
+is never read as *keep*.
+
 Feeds checked on 2026-12-11 (`gh api repos/<r>/releases`, `curl`):
 
 | Source | What it gives |
@@ -265,7 +276,8 @@ does no I/O):
 - Running the eval rounds themselves, their arms or their grader: 3717
   and 3716.
 - Re-running a round because it read `unscored` or `none completed`:
-  its issue waits, listed in the digest, for a later round to judge it.
+  its issue waits, listed in the digest, for a later round to judge it,
+  or closes `unjudged` (*Context*, a pending issue).
 - Any step in the engine's CI, hooks or skills: the engine never runs
   Shuyi Crew (ADR-0210).
 - Opening an issue or a PR on a harness's repository, or writing to any
@@ -367,6 +379,10 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       its issue open with the label `unscored`, never closed with
       *keep*; one that reads `none completed` does the same with the
       label `none-completed`, and the weekly digest lists both issues.
+- [ ] A fixture `unscored` issue on a part with no `off_switch` and no
+      later `harness-change` issue closes `unjudged` once the second
+      monthly round since its own has posted, with no rerun and never
+      with *keep*, *thin* or *retire*.
 - [ ] With 0012 not done, a fixture issue with a round's result stays
       open with `awaits-rule` and is never closed with *keep*, *thin*
       or *retire*.

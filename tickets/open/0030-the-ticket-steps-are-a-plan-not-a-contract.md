@@ -172,18 +172,24 @@ None.
   does have a branch of its name, the local branch's status commit (the
   one with its claim token) tells the two apart: if origin's branch
   contains it (`git merge-base --is-ancestor <commit>
-  origin/<branch>`), it is this clone's pushed claim, and a resumed
-  session or a replacement worker continues on it. A session with no
-  local branch, continuing on origin's, can't see from git whether the
-  session that pushed it has ended, since that session may be in another
-  clone. It continues only when this clone's journal shows that start's
-  last session ended (a `finish`, or 3708's `ended-unfinished`), or when
-  it is the replacement 3708's conductor launched for that start. With
-  no such record here, it says the ticket's branch may still be in use
-  elsewhere and asks the user, and continues only on their yes. If not,
-  another session claimed the
-  ticket after this one's claim failed, and the session takes the
-  refused-push path below at once, with no checks and no push. A local
+  origin/<branch>`), it is this clone's pushed claim; if not, another
+  session claimed the ticket after this one's claim failed, and the
+  session takes the refused-push path below at once, with no checks and
+  no push. A claim being this clone's doesn't show that no other session
+  works the branch now: git can't tell whether a session in another
+  clone has ended. So a session continues on origin's branch, with or
+  without a local copy, only when (a) origin's branch has no commit the
+  local branch lacks (`git rev-list <local>..origin/<branch>` is empty;
+  with no local copy, this never holds) and this clone's journal shows
+  no session of that start still open, or (b) this clone's journal
+  shows that start's last session ended (a `finish`, or 3708's
+  `ended-unfinished`), or (c) it is the replacement 3708's conductor
+  launched for that start. Otherwise it says the ticket's branch may
+  still be in use elsewhere and asks the user, and continues only on
+  their yes. A session in another clone that resumed the branch and
+  has pushed nothing yet leaves no trace this clone can read; that is a
+  documented limit, and the two pushes then diverge, which the next
+  push's refusal shows. A local
   branch is resumed only when it is checked out in no worktree, or is
   the one already checked out in this session's own worktree. Otherwise
   `git fetch origin main`, then `git switch -c t<NNNN>-<slug>
@@ -202,7 +208,12 @@ None.
   fails, `git ls-remote origin refs/heads/<branch>` says why: a branch
   there at a commit other than this session's means another session
   took the ticket first, so delete the local branch and go back to
-  step 1 (a ticket the user named: say it is taken, and ask). Any other
+  step 1 (a ticket the user named: say it is taken, and ask). The
+  branch is deleted only while its tip is its status commit, so nothing
+  but the claim is lost; one with commits after it (work made after a
+  failed claim, or this clone's claim that another clone rewrote on
+  origin) is kept as it is, and the session names it and origin's
+  branch, and stops for the user. Any other
   failure (offline, no rights, a refusing hook, or `ls-remote` itself
   failing) keeps the local branch, reports the error and stops; the
   next run resumes it and pushes again.
@@ -280,11 +291,19 @@ A suggested plan; the order doesn't matter.
       doesn't resume the local branch; it deletes it, says the ticket
       is taken, and asks. A local branch whose status commit origin's
       branch contains is resumed.
+- [ ] The refused-push path, with a local branch holding a commit after
+      its status commit (origin's branch not containing it): the branch
+      is not deleted; the session names it and origin's branch, and
+      stops.
 - [ ] A named ticket whose branch is on origin, with no local branch
       and no record in this clone's journal that the pushing session
       ended, is not resumed: the session says the branch may be in use
       elsewhere and asks. With a `finish` or `ended-unfinished` for that
-      start, or as 3708's replacement worker, it resumes.
+      start, or as 3708's replacement worker, it resumes. A session that
+      still has its local branch, when origin's branch has commits the
+      local one lacks (another clone resumed and pushed), is not
+      resumed either without that record: it says the branch may be in
+      use elsewhere and asks.
 - [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
 - [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read

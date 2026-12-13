@@ -91,10 +91,18 @@ None.
   3708 does. The rebase step that lets the pause go is 3704's
   (above).
 - `docs/live-state.md` says how stale the base may be with and without
-  `--fetch`.
+  `--fetch`, and that a submodule both sides moved is judged with the
+  submodule commits this clone has (below).
 
 **Out (do not do):**
 - Watching other clones' branches: 0020.
+- Telling a submodule conflict that only missing commits cause from a
+  real one. When both sides move a submodule, `merge-tree` fast-forwards
+  it only if this clone has both commits, and otherwise reports a
+  conflict (probed on Git 2.55), which `watch` journals as it reports
+  it, not mechanical. `land`'s rebase, lacking the same commits, stops on
+  it too, so the pause isn't needless there; `--fetch` stays non-recursive
+  (above). Documented limit.
 
 ## Implementation steps
 
