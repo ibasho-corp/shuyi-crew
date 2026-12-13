@@ -162,9 +162,14 @@ None.
   also says to run the project's `checks` after that merge, now. A check
   that fails there is run once more on the merge's first parent (the
   branch before the merge, in a scratch worktree): only if it passes
-  there is the failure journaled as `rework --caused-by <landed item>`
-  (it is not a defect of the run's own, and 3732 doesn't count it); a
-  check that fails on both is the run's own and is not attributed.
+  there, and the merge brought in exactly one landed item (one `landed`
+  commit reachable from the merged `main` and not from the first
+  parent), is the failure journaled as `rework --caused-by <that item>`
+  (it is not a defect of the run's own, and 3732 doesn't count it). A
+  merge that brought in several landed items, or a check that fails on
+  both commits (it may fail more after the merge: an exit status can't
+  tell, and comparing test names would parse project output, rule 4),
+  leaves the cause undetermined: nothing is attributed (*Out*).
 - **The waits a project's PRs record.** A project's own skill may
   record a wait in a PR body as a `Waits on: #N` line (the engine's
   `work-ticket` skill does, `engine#3760`, after a `waits` reply,
@@ -274,6 +279,10 @@ None.
   results this ticket removed (H3). A documented limit: the wake stays
   pending, a later session is pointed at it, and the conductor (3708)
   is the path that sends every reachable wake.
+- Isolating which landed item broke a run's checks when one merge
+  brought in several, or whether a merge made an already failing check
+  worse: a documented limit; the cause stays undetermined and no
+  `rework --caused-by` is written.
 
 **Estimated size:** about 950 lines (code 380, tests 420, docs and
 skills 150).
@@ -368,8 +377,8 @@ skills 150).
 - [ ] Two fixture items whose merge is clean but whose combined checks
       fail: the second run's checks fail at its `landed` step, before
       its own `land`, and the journal has `rework --caused-by` the first.
-      A run whose check already fails before it merges `main` gets no
-      `rework --caused-by` the landed item.
+      A run whose check already fails before it merges `main`, or whose
+      merge brings in two landed items, gets no `rework --caused-by`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

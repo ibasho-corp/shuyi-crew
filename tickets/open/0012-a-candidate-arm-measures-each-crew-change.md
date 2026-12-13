@@ -138,7 +138,12 @@ lists the exact steps once 3717 has settled where the runs execute.
   have scored runs but neither completes a task (3717's `none
   completed` on both sides, both scores 0) has no cost to compare and
   gets no verdict either: it reads `none completed`, not `unscored`,
-  and likewise counts as no round.
+  and likewise counts as no round. Cost breaks a tie only when both
+  arms have a cost per completed task: when one reads `none completed`
+  and the other a number (a capped or failed run can land a passing
+  item while the score stays 0), the verdict rests on the score alone,
+  so equal scores read `inside noise: can't tell`, and the comment shows
+  each arm's count of items landed and passing.
   An A/A round (`main` against itself) runs once to set the noise
   floor, and again when the brief or the harness changes. A sweep's
   winning level is re-run fresh once before it is recorded as
@@ -236,7 +241,9 @@ A suggested plan.
       round whose candidate runs are all `error` reads `unscored`, with
       no verdict; a fixture round where both arms have scored runs and
       neither completes a task reads `none completed`, with no verdict;
-      a fixture `awaits-rule` issue is judged only by a round run after
+      a fixture round with equal scores where only one arm lands a
+      passing item reads `inside noise: can't tell`, never `better` or
+      `worse` on cost; a fixture `awaits-rule` issue is judged only by a round run after
       the rule, never by its earlier result.
 - [ ] A fixture run that claims success on an unchanged tree is flagged
       by the no-op check; a fixture run that starts a `Parked:` ticket

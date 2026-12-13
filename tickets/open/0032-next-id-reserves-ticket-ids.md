@@ -126,7 +126,13 @@ None.
 - The `write-ticket` skill's step 2 and `tickets/README.md`'s
   *Numbering* say to take the id with `cargo xtask next-id ticket`
   (`--count` for several), from the branch that will open the PR, and
-  name the guard and the `reserve` command. The `xtask` help lists both
+  name the guard and the `reserve` command. They say a fork's author
+  doesn't run `next-id` (it would reserve on the fork) but asks a
+  maintainer for the id, giving the fork's head branch; the maintainer
+  picks it with `next-id ticket --dry-run` from a clone whose `origin`
+  is this repository, then reserves it with `next-id reserve ticket
+  NNNN --for <fork-owner>/<repo>:<branch>` (if that fails naming a
+  holder, the maintainer picks again). The `xtask` help lists both
   commands.
 - PRs open when this lands reserve the ids they already use, with
   `next-id reserve`, in this PR's completion notes.
@@ -188,7 +194,10 @@ A suggested plan.
 - [ ] No code or test writes a ref outside `refs/shuyi-crew/`.
 - [ ] CI's `tickets` job runs the guard on pull requests.
 - [ ] The `write-ticket` skill's step 2 and `tickets/README.md`'s
-      *Numbering* use `next-id`.
+      *Numbering* use `next-id`, and say that a fork's author asks a
+      maintainer for the id, who picks it with `next-id ticket
+      --dry-run` from a clone of this repository and reserves it with
+      `--for`.
 - [ ] The completion notes have a `Guard:` line naming the lint check
       and its tests.
 - [ ] The checks in `AGENTS.md` rule 9 pass.

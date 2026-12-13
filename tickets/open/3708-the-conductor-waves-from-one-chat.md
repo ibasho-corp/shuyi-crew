@@ -262,8 +262,11 @@ agent count is a hard cap; the conductor takes it as `Params::cap`
   actual footprint, the sub-agents used, and problems reported. At most
   4,096 bytes.
 - **The actual footprint is computed.** `shuyi-crew` computes it from
-  `git diff --no-renames --name-only origin/main...HEAD` on the item's
-  branch, `origin/main` as last fetched (so a rename lists both its
+  `git diff --no-renames --name-only <target>...HEAD` on the item's
+  branch, where `<target>` is the `main` that `land` rebases on
+  (`docs/land.md`, step 2): `origin/<land.main>` as last fetched for
+  `land.to: PullRequest`, the local `<land.main>` for `LocalMain`, which
+  needs no remote (so a rename lists both its
   paths; Git's default lists only the new one; and since the diff
   starts at the branch's merge base with the current `main`, an item
   that landed mid-run and was merged into the branch, 3752's step,
@@ -547,7 +550,9 @@ the worker replacement into a new ticket.
       the computed count outside the footprint, and the mismatch is
       recorded; a renamed file counts both its old and new paths; a
       fixture branch that merged `main` after another item landed
-      mid-run counts none of that item's files.
+      mid-run counts none of that item's files; a `LocalMain` fixture
+      with no remote and `land.main` set to another branch name diffs
+      against that local branch.
 - [ ] A fixture worker reported waiting at a permission prompt is held
       with a blocking `tool` problem and stopped, and its slot is freed
       only after its session has ended.

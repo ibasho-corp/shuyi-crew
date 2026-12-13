@@ -75,12 +75,21 @@ None.
   `shuyi-crew` isn't built in the session's clone: `plan` sees only
   this clone's journal and claims, so another clone's pushed ticket is
   in flight for it only through this check (0030 skips that ticket's
-  own id, not its overlaps).
+  own id, not its overlaps). The check is as fresh as step 1's fetch,
+  and `work-ticket` says so: two clones that fetch before either's
+  claiming push lands can start two overlapping tickets (different
+  branches, so both claims succeed). That window stays open (Out).
 
 **Out (do not do):**
 - Running the conductor on this repository: 3708's recorded run is the
   engine's.
 - Rewriting other tickets beyond their `Touches:` line.
+- Closing the window between step 1's fetch and another clone's
+  claiming push for overlapping tickets (a re-check after the claim and
+  a back-off rule): a documented limit. `Touches:` is an estimate, so
+  the check is advisory; a race costs what a missed overlap costs
+  today, a conflict found at the PR or by `land`'s rebase. Two sessions
+  on the same ticket are 0030's claiming push, which this leaves as is.
 
 ## Implementation steps
 
@@ -103,7 +112,9 @@ A suggested plan.
 - [ ] `work-ticket` step 1 states the overlap check and applies it to
       `plan`'s wave as well as to the hand selection: a ticket whose
       `Touches:` overlap one on another clone's `origin/t*` branch is
-      skipped even when `plan` put it in the wave.
+      skipped even when `plan` put it in the wave. It says the check is
+      as fresh as its fetch, and that two clones can still start
+      overlapping tickets in the window before either's claim lands.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

@@ -168,7 +168,15 @@ None.
   open, continue on it and leave its status as it is. A local branch
   with no origin branch of its name is a start whose claim never
   landed (its gates or its push failed): resuming it runs step 4's
-  checks and the claiming push below before any other work. A local
+  checks and the claiming push below before any other work. When origin
+  does have a branch of its name, the local branch's status commit (the
+  one with its claim token) tells the two apart: if origin's branch
+  contains it (`git merge-base --is-ancestor <commit>
+  origin/<branch>`), it is this clone's pushed claim, and a resumed
+  session or a replacement worker continues on it, as one with no local
+  branch continues on origin's; if not, another session claimed the
+  ticket after this one's claim failed, and the session takes the
+  refused-push path below at once, with no checks and no push. A local
   branch is resumed only when it is checked out in no worktree, or is
   the one already checked out in this session's own worktree. Otherwise
   `git fetch origin main`, then `git switch -c t<NNNN>-<slug>
@@ -260,6 +268,11 @@ A suggested plan; the order doesn't matter.
       claiming push before other work. A claiming push to an
       unreachable origin keeps the local branch and reports the error,
       not a lost claim.
+- [ ] A start whose gates failed, then another clone's claim of the
+      same branch name: a run naming the ticket (`/work-ticket NNNN`)
+      doesn't resume the local branch; it deletes it, says the ticket
+      is taken, and asks. A local branch whose status commit origin's
+      branch contains is resumed.
 - [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
 - [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read

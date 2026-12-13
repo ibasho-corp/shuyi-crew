@@ -102,7 +102,10 @@ tell` verdict closes an issue with *keep*, while a round 0012 reads
 `unscored` (an arm with no scored run) gives no verdict: its result is
 posted, the issue stays open with the label `unscored` and is listed in
 each weekly digest until a scored round judges it, and is never closed
-with *keep*, *thin* or *retire* on it; if not, 0012 points these
+with *keep*, *thin* or *retire* on it; a round 0012 reads `none
+completed` (both arms scored, neither completing a task) is handled the
+same way with the label `none-completed`, until a round with a verdict
+judges it; if not, 0012 points these
 verdicts at its rule, and until it does, an issue with a round's
 result gets that result posted but stays open with the label
 `awaits-rule`, never closed with *keep*, *thin* or *retire*, and 0012
@@ -261,8 +264,8 @@ does no I/O):
   result, by a ticket of its own.
 - Running the eval rounds themselves, their arms or their grader: 3717
   and 3716.
-- Re-running a round because it read `unscored`: its issue waits,
-  listed in the digest, for a later round to judge it.
+- Re-running a round because it read `unscored` or `none completed`:
+  its issue waits, listed in the digest, for a later round to judge it.
 - Any step in the engine's CI, hooks or skills: the engine never runs
   Shuyi Crew (ADR-0210).
 - Opening an issue or a PR on a harness's repository, or writing to any
@@ -362,7 +365,8 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       thins nothing.
 - [ ] A fixture round that reads `unscored` posts its result and leaves
       its issue open with the label `unscored`, never closed with
-      *keep*.
+      *keep*; one that reads `none completed` does the same with the
+      label `none-completed`, and the weekly digest lists both issues.
 - [ ] With 0012 not done, a fixture issue with a round's result stays
       open with `awaits-rule` and is never closed with *keep*, *thin*
       or *retire*.
