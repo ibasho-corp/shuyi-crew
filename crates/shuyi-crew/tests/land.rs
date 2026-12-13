@@ -1143,6 +1143,23 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     let out = kept(&two, "0003", "9");
     assert!(stderr(&out).contains("still held its output"), "{out:?}");
 
+    // The same, `--wait` shorter than the grace: the look ends at it, not
+    // after the whole grace. Timed by the process's exit, not its pipes,
+    // which what the script left may hold.
+    let log = root.join("short-wait.log");
+    let started = Instant::now();
+    let status = crew_command(&two, &["land", "0003", "--every", "1", "--wait", "2"])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap_or_else(|e| panic!("{e}")))
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let took = started.elapsed();
+    let said = fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(status.code(), Some(1), "{said}");
+    assert!(said.contains("gave up waiting"), "{said}");
+    assert!(took < Duration::from_millis(4500), "{took:?}: {said}");
+    assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
+
     // `closed`, whole: freed.
     fs::write(&script, "echo closed\n").unwrap_or_else(|e| panic!("{e}"));
     ok(&two, &["land", "0003"]);

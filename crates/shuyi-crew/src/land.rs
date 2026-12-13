@@ -476,6 +476,10 @@ impl Lander<'_> {
             && record.main == self.config.land.main;
         match verdict(self.see(&record, &me, deadline), mine) {
             LockVerdict::Wait => Ok(Tried::Busy(record.describe())),
+            // Stopped (Ctrl-C) since the look: nothing is let go of.
+            LockVerdict::Free(_) if STOPPED.load(Ordering::SeqCst) => {
+                Ok(Tried::Busy(record.describe()))
+            }
             LockVerdict::Free(freed) => {
                 // Refused (offline), or moved since it was read: look again
                 // after the pause, never at once, so a refusal never spins.
@@ -613,6 +617,9 @@ impl Lander<'_> {
             // grace) is never used: the look was over.
             if Instant::now() >= limit {
                 return Err(format!("{} answered after its time was up", command.name()));
+            }
+            if STOPPED.load(Ordering::SeqCst) {
+                return Err(format!("{}: stopped", command.name()));
             }
             if !ran.status.success() {
                 return Err(format!("{} {}", command.name(), exited(ran.status)));
@@ -1457,9 +1464,9 @@ fn capture(
         });
     }
     // Standard output, both streams, and whether the snapshot was taken:
-    // set under the same lock as a pump appends and shows a chunk, so no
-    // chunk is ever shown or kept after the snapshot, and a pump still
-    // reading lets go of its pipe at its next read.
+    // set under the same lock as a pump appends a chunk, so no chunk is
+    // ever kept after the snapshot (one being shown may still finish), and
+    // a pump still reading lets go of its pipe at its next read.
     let kept = Arc::new(Mutex::new((Vec::new(), Vec::new(), false)));
     let (done, finished) = mpsc::channel();
     let echo_stdout = log.is_some();
@@ -1484,17 +1491,21 @@ fn capture(
                 if n == 0 {
                     break;
                 }
-                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                if kept.2 {
-                    break;
+                {
+                    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                    if kept.2 {
+                        break;
+                    }
+                    if is_stdout {
+                        kept.0.extend_from_slice(&chunk[..n]);
+                    }
+                    kept.1.extend_from_slice(&chunk[..n]);
                 }
+                // Shown outside the lock: a blocked standard error never
+                // holds up the snapshot, nor a stop at `limit`.
                 if !is_stdout || echo_stdout {
                     let _ = std::io::stderr().write_all(&chunk[..n]);
                 }
-                if is_stdout {
-                    kept.0.extend_from_slice(&chunk[..n]);
-                }
-                kept.1.extend_from_slice(&chunk[..n]);
             }
             let _ = done.send(());
         });
@@ -1513,10 +1524,13 @@ fn capture(
         let left = end.saturating_duration_since(Instant::now());
         if finished.recv_timeout(left).is_err() {
             complete = false;
-            eprintln!(
-                "shuyi-crew: {} ended, but something it started still holds its output: not read further",
-                command.name()
-            );
+            // A bounded look (`land.pr_state`) says it itself, once.
+            if limit.is_none() {
+                eprintln!(
+                    "shuyi-crew: {} ended, but something it started still holds its output: not read further",
+                    command.name()
+                );
+            }
             break;
         }
     }
