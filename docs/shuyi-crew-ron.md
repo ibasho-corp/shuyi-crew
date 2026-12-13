@@ -30,6 +30,9 @@ on standard error and exits 0, doing nothing.
         // A new id, reserved for the branch it runs on. `{block}` is the
         // block the id is taken from.
         new_id: Option<String>,
+        // The resources some paths write, as JSON. The paths come on its
+        // standard input, one a line.
+        resources: Option<String>,
         // The checks a branch passes before it lands; exit 0 is a pass.
         // `{jobs}`, if present, is the cores this session's build may use.
         checks: [String],
@@ -52,7 +55,7 @@ What the program checks when it reads the file:
   given, has `{block}`.
 - `items_none`, when given, isn't blank.
 - `session`'s fields, when given, are at least 1.
-- `items_none`, `doubts`, `new_id` and `session` are written
+- `items_none`, `doubts`, `new_id`, `resources` and `session` are written
   `Some(...)` or `None`, or left out: `session: Some((cores: 4,
   memory_mib: 8192))`.
 
@@ -83,12 +86,14 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description; an output whose only non-blank line is `items_none` (trimmed) is no item | each item, its id first, then two spaces and the rest; nothing, exit 0, when there is none |
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
+| `shuyi-crew claim --staged`, `claim <path>...` | `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
 command. Shuyi Crew doesn't interpret the JSON yet: the planner (3701
 onward) does. `doubts` and `new_id` are read and checked, and no
-subcommand runs them yet.
+subcommand runs them yet. Without a `resources` command, each path is
+its own resource and none is exclusive, so a claim is never refused.
 
 ## A run's cap and `session`
 

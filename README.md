@@ -24,7 +24,10 @@ users; they don't depend on either.
 ## Status
 
 Nothing runs a session yet. The program reads a project's
-`shuyi-crew.ron`, runs the commands it names and prints a run's cap. The
+`shuyi-crew.ron`, runs the commands it names and prints a run's cap. It
+keeps the live state every worktree of a clone shares: a journal,
+claims that grow on first write, and a watcher that merges the live
+branches against each other ([`docs/live-state.md`](docs/live-state.md)). The
 planner plans a wave from a graph of items, with a reason for each item
 it holds, but nothing hands it a graph yet. The work is in
 [`tickets/open/`](tickets/open/).
