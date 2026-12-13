@@ -186,7 +186,12 @@ None.
   `ended-unfinished`), or (c) it is the replacement 3708's conductor
   launched for that start. Otherwise it says the ticket's branch may
   still be in use elsewhere and asks the user, and continues only on
-  their yes. A session in another clone that resumed the branch and
+  their yes. Continuing means working from origin's tip: under (b),
+  (c) or the user's yes, a local branch that lacks origin's commits is
+  first fast-forwarded to it (`git merge --ff-only origin/<branch>`);
+  one that has diverged (commits of its own too) is kept as it is, and
+  the session names it and origin's branch and stops for the user, as
+  on the refused-push path (no automatic rebase). A session in another clone that resumed the branch and
   has pushed nothing yet leaves no trace this clone can read; that is a
   documented limit, and the two pushes then diverge, which the next
   push's refusal shows. A local
@@ -304,6 +309,11 @@ A suggested plan; the order doesn't matter.
       local one lacks (another clone resumed and pushed), is not
       resumed either without that record: it says the branch may be in
       use elsewhere and asks.
+- [ ] A session resuming under a `finish`/`ended-unfinished` record or
+      as 3708's replacement, whose local branch lacks commits origin's
+      branch has, fast-forwards to origin's tip before any work; one
+      whose local branch has diverged from origin's keeps it, names
+      both branches, and stops.
 - [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
 - [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read

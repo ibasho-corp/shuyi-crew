@@ -142,9 +142,12 @@ None.
   its own item's `blocked_by` names that is live, on the owner of
   each of its `Discovered` edges (3730's `agree`), and on the item its
   open `land-queued` (0031's) names as `behind`.
-- **`landed { item, pr, commit, title }`**, written once per item, by
+- **`landed { item, pr, commit, base, title }`**, written once per item, by
   the first writer that sees the item done on `origin/main` (the
-  done-on-`main` rule of 3572 and ADR-0187 §2):
+  done-on-`main` rule of 3572 and ADR-0187 §2). `base` is `main` just
+  before the item came in: the commit `land` rebased it onto, else
+  `commit`'s first parent, so the item's own commits are `main`'s
+  first-parent history from `base` to `commit`. Its writers:
   - `land` (3704), when it merges;
   - any `shuyi work` call, which checks `origin/main` against the
     journal's last `landed` commit before it answers, and so 3731's
@@ -160,22 +163,26 @@ None.
   merge `main` into its branch (the `work-ticket` skill's §6) and carry
   on. A line that reaches a run by a shared resource (not by a wait)
   also says to run the project's `checks` after that merge, now. A check
-  that fails there is run once more on the merge's first parent (the
-  branch before the merge, in a scratch worktree): only if it passes
-  there, and the merge brought in exactly one landed item (one `landed`
-  commit reachable from the merged `main` and not from the first
-  parent), is the failure journaled as `rework --caused-by <that item>`
-  (it is not a defect of the run's own, and 3732 doesn't count it).
-  "Exactly one" means the merge brought in nothing else: the commits of
-  `main`'s first-parent history it brought in (`git rev-list
-  --first-parent <first parent>..<merged main>`) are that one `landed`
-  commit, so the item is not blamed for a change on `main` with no done
-  item that came in with it. And the comparison is made only when the
-  run's worktree had no uncommitted change when its check ran (`git
-  status --porcelain` empty): git keeps an uncommitted edit through a
-  merge, and the scratch worktree lacks it. A merge that brought in
-  several landed items or any other commit of `main`, a worktree with
-  uncommitted changes, or a check that fails on both commits (it may
+  that fails there is run again in two fresh scratch worktrees, one at
+  the merge commit and one at its first parent (the branch before the
+  merge), never in the run's own worktree, so neither side has the
+  run's uncommitted or ignored files (an edit git kept through the
+  merge, a stale file under `target/`). Only if it fails at the merge
+  and passes at the first parent, and the merge brought in exactly one
+  landed item, is the failure journaled as `rework --caused-by <that
+  item>` (it is not a defect of the run's own, and 3732 doesn't count
+  it). "Exactly one" means the merge brought in that item's own commits
+  and nothing else: the merged `main` is that item's `landed` commit,
+  and its `base` is an ancestor of the first parent (`git merge-base
+  --is-ancestor`), so every commit of `git rev-list --first-parent
+  <first parent>..<merged main>` is one of the item's, however many it
+  has (`land` moves `main` to the item's rebased branch), and the item
+  is not blamed for a change on `main` with no done item that came in
+  with it. A check that passes in the scratch worktree at the merge (it
+  failed only through the run's own files), a merge that brought in
+  several landed items or any other commit of `main`, an item merged
+  on GitHub as several commits (a rebase merge: its `base` is only its
+  last commit's parent), or a check that fails on both commits (it may
   fail more after the merge: an exit status can't tell, and comparing
   test names would mean reading a check's output, which has no format
   a project's `shuyi-crew.ron` defines), leaves the cause undetermined:
@@ -291,10 +298,11 @@ None.
   is the path that sends every reachable wake.
 - Isolating which landed item broke a run's checks when one merge
   brought in several, or a landed item with other commits of `main`,
+  which of a GitHub rebase merge's several commits are the item's,
   whether a merge made an already failing check worse, or whether a
-  run's uncommitted edits or the merge broke a check: a documented
-  limit; the cause stays undetermined and no `rework --caused-by` is
-  written.
+  run's own uncommitted or ignored files and the merge together broke a
+  check: a documented limit; the cause stays undetermined and no
+  `rework --caused-by` is written.
 
 **Estimated size:** about 950 lines (code 380, tests 420, docs and
 skills 150).
@@ -388,11 +396,14 @@ skills 150).
       `unreachable` waiters.
 - [ ] Two fixture items whose merge is clean but whose combined checks
       fail: the second run's checks fail at its `landed` step, before
-      its own `land`, and the journal has `rework --caused-by` the first.
-      A run whose check already fails before it merges `main`, whose
-      merge brings in two landed items or one landed item and a commit
-      on `main` with no done item, or whose worktree has an uncommitted
-      edit when its check runs, gets no `rework --caused-by`.
+      its own `land`, and the journal has `rework --caused-by` the first;
+      so does it when the first landed through `land` as several
+      commits. A run whose check already fails before it merges `main`,
+      whose merge brings in two landed items or one landed item and a
+      commit on `main` with no done item, or whose check fails only
+      through its own worktree's files (an uncommitted edit, or an
+      ignored file under `target/` the check reads), gets no `rework
+      --caused-by`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 

@@ -111,11 +111,16 @@ result gets that result posted but stays open with the label
 `awaits-rule`, never closed with *keep*, *thin* or *retire*, and 0012
 judges each such issue under its rule when it lands.
 
-**A pending issue** (`unscored` or `none-completed`) is judged by the
-next round with a verdict that measures its part: the monthly round's
-arm with that part off when the part has an `off_switch`, or else the
-round of a later `harness-change` issue on the same part, whose verdict
-closes both. 0012's fresh-round rule covers `awaits-rule` issues only,
+**A pending issue** (`unscored` or `none-completed`) is judged only by
+a later round's verdict on an arm with its part off (the part's
+`off_switch`), run on the issue's harness at its version or a later
+one: the monthly round's, or the round of a later `harness-change`
+issue on the same part and harness, whose verdict closes both. A
+verdict on another harness says nothing of this one, and an older
+version is no longer what users run. A whole-Crew-against-plain
+verdict doesn't isolate the part, so it judges no pending issue, and
+a part with no `off_switch` (every coordination part) waits for the
+deadline below. 0012's fresh-round rule covers `awaits-rule` issues only,
 not these, and its candidate arm starts on no part with
 `model_assumption: none`. One still open once the second monthly round
 since its own round has posted closes with the label `unjudged` and no
@@ -379,10 +384,13 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       its issue open with the label `unscored`, never closed with
       *keep*; one that reads `none completed` does the same with the
       label `none-completed`, and the weekly digest lists both issues.
-- [ ] A fixture `unscored` issue on a part with no `off_switch` and no
-      later `harness-change` issue closes `unjudged` once the second
-      monthly round since its own has posted, with no rerun and never
-      with *keep*, *thin* or *retire*.
+- [ ] A fixture `unscored` issue on a part with no `off_switch` closes
+      `unjudged` once the second monthly round since its own has
+      posted, even after a later `harness-change` round on that part
+      gave a whole-Crew verdict, with no rerun and never with *keep*,
+      *thin* or *retire*; a fixture `unscored` Claude Code issue on a
+      part with an `off_switch` is not closed by a Codex round's
+      verdict on that part.
 - [ ] With 0012 not done, a fixture issue with a round's result stays
       open with `awaits-rule` and is never closed with *keep*, *thin*
       or *retire*.
