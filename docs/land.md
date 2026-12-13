@@ -152,9 +152,38 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   became of the lander that pushed; only the same item, on the same
   branch and for the same `main`, takes it over, while no other landing
   of it is (one alive, or
-  on another machine). Shuyi Crew reads no pull request from the host:
-  a pull request closed with its branch kept holds the lock until the
-  branch is deleted.
+  on another machine). Shuyi Crew calls no host's API itself: what a
+  pull request is, the project says by the command it names,
+  `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
+  such as `gh pr view {branch} --json state --jq .state`. A lander that
+  sees a pushed lock runs it, `{branch}` the lock's branch, and reads
+  one word, any case:
+  - `closed` frees it (`closed`), its branch kept on `origin` or not;
+  - `merged` frees it (`merged`) only when `origin`'s `main` has the
+    recorded push, as above. A pull request the host merged while a
+    landing of its item was taking the lock over (a fix on top) merged
+    an earlier push: the lock is kept, and the mismatch said, until the
+    recorded push lands;
+  - `open` keeps it, even with its branch gone;
+  - a command that fails, or prints another word, keeps it, its own item
+    waiting too: the landing waits, the error said once, naming the
+    command. So does one still running at `--wait`'s end, or after 60
+    seconds (it is stopped), and one whose output something it started
+    still holds 5 seconds after it ended: a part of an answer is none.
+    An answer read after that limit is never used, and nor is one longer
+    than 4096 bytes; a lookup's standard error is shown, never kept.
+    A lander past `--wait` never takes its own lock over.
+
+  A branch on `origin` that isn't a plain name (letters, digits, `.`,
+  `_`, `-` and `/`, not all digits, which `gh pr view` would read as
+  another pull request's number) is never given to the shell: that
+  lock, pushed before the project named `land.pr_state`, is read by
+  `origin` alone, as without it. With `land.pr_state` named, `land` refuses such a
+  branch a new lock, so none is pushed anew; one pushed before still
+  lands again (a fix), taking its own lock over.
+  Without `land.pr_state`, `origin` is all it reads: a pull request
+  closed with its branch kept holds the lock until the branch is
+  deleted.
 - **The ref, taken before its push**, is let go of by a lander on the
   same machine as its holder, once the holder's process is gone (no
   process with its id and start time). A lander on another machine can't

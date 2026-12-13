@@ -109,6 +109,11 @@ pub struct Land {
     /// fails the landing.
     #[serde(default)]
     pub mechanical: Option<String>,
+    /// The state of the pull request of the branch `{branch}`: it prints
+    /// `open`, `merged` or `closed` (any case). A lander that sees a
+    /// pushed lock runs it; without it, only `origin` is read.
+    #[serde(default)]
+    pub pr_state: Option<String>,
 }
 
 impl Default for Land {
@@ -121,6 +126,7 @@ impl Default for Land {
             bless: None,
             checks: None,
             mechanical: None,
+            pr_state: None,
         }
     }
 }
@@ -296,6 +302,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
             fields.push((format!("land.{name}"), line, None));
         }
     }
+    if let Some(line) = &land.pr_state {
+        fields.push(("land.pr_state".to_owned(), line, Some("{branch}")));
+    }
     for (field, command, placeholder) in fields {
         if command.trim().is_empty() {
             return Err((field, "is empty: a command is needed".to_owned()));
@@ -465,7 +474,8 @@ mod tests {
     fn land_is_read_each_field_optional() {
         let config = parse(&with_land(
             "(to: PullRequest, main: \"trunk\", renumber: Some(\"r {item}\"), \
-             bless: Some(\"b\"), mechanical: Some(\"m\"))",
+             bless: Some(\"b\"), mechanical: Some(\"m\"), \
+             pr_state: Some(\"pr {branch}\"))",
         ))
         .unwrap_or_else(|e| panic!("{e}"));
         let land = &config.land;
@@ -476,6 +486,7 @@ mod tests {
         assert_eq!(land.line(Command::ProjectChecks), None);
         assert_eq!(land.plan().named, [Command::Renumber, Command::Bless]);
         assert_eq!(land.mechanical.as_deref(), Some("m"));
+        assert_eq!(land.pr_state.as_deref(), Some("pr {branch}"));
 
         let config = parse(&with_land("()")).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.land, Land::default());
@@ -488,6 +499,8 @@ mod tests {
     fn land_errors_name_their_field() {
         assert_names(&with_land("(bless: Some(\" \"))"), "land.bless");
         assert_names(&with_land("(checks: \"c\")"), "land.checks");
+        assert_names(&with_land("(pr_state: Some(\"pr\"))"), "land.pr_state");
+        assert_names(&with_land("(pr_state: Some(\" \"))"), "land.pr_state");
         assert_names(&with_land("(main: \"a b\")"), "land.main");
         assert_names(&with_land("(main: \"\")"), "land.main");
         assert_names(&with_land("(main: \"-x\")"), "land.main");

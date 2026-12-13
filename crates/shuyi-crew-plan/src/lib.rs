@@ -58,7 +58,7 @@ mod score;
 
 pub use check::{Problem, check};
 pub use land::{
-    Command, Freed, Land, Lock, LockHeld, LockVerdict, Step, Target, land_steps,
+    Command, Freed, Land, Lock, LockHeld, LockVerdict, PrState, Step, Target, land_steps,
     releases_on_failure, verdict,
 };
 pub use model::{

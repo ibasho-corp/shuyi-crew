@@ -730,6 +730,11 @@ fn a_push_of_one_branch_uses_only_that_branchs_answers() {
 /// A bare `origin` and two clones of it, `one` and `two`, landing by pull
 /// request.
 fn clones(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    clones_with(name, None)
+}
+
+/// [`clones`], their `land.pr_state` `pr_state` when given.
+fn clones_with(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, PathBuf) {
     let root = folder(name);
     let origin = root.join("origin.git");
     let one = root.join("one");
@@ -745,6 +750,18 @@ fn clones(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         ],
     );
     repo(&one, "PullRequest");
+    if let Some(line) = pr_state {
+        let ron = read(&one, "shuyi-crew.ron").replacen(
+            "    land: (\n",
+            &format!("    land: (\n        pr_state: Some({line:?}),\n"),
+            1,
+        );
+        fs::write(one.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+        git(
+            &one,
+            &["commit", "--quiet", "--all", "--amend", "--no-edit"],
+        );
+    }
     git(
         &one,
         &["remote", "add", "origin", &origin.to_string_lossy()],
@@ -944,6 +961,220 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("failed at bless"), "{out:?}");
     assert_eq!(land_ref(&one), "");
+}
+
+/// The answers of the fixture's `land.pr_state` (ticket 0011): a git
+/// config file the test writes, `pr.<branch> = <state>`, read by git
+/// itself, so the command prints the one word on every platform.
+struct PrAnswers(PathBuf);
+
+impl PrAnswers {
+    fn new(root: &Path) -> Self {
+        Self(root.join("pr-state"))
+    }
+
+    /// The fixture's `land.pr_state`.
+    fn command(&self) -> String {
+        format!(
+            "git config --file \"{}\" pr.{{branch}}",
+            self.0.to_string_lossy().replace('\\', "/")
+        )
+    }
+
+    /// The pull request of `branch` answers `state`; nothing answers for
+    /// the others (the command fails).
+    fn set(&self, branch: &str, state: &str) {
+        fs::write(&self.0, format!("[pr]\n\t{branch} = {state}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// How many times `what` is in `out`'s standard error.
+fn said(out: &Output, what: &str) -> usize {
+    stderr(out).matches(what).count()
+}
+
+/// `land` of `item` in `clone`, looking every second for at most `wait`
+/// seconds, gives up: the lock is kept.
+fn kept(clone: &Path, item: &str, wait: &str) -> Output {
+    let out = crew(clone, &["land", item, "--every", "1", "--wait", wait]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    assert!(land_ref(clone).contains("refs/shuyi-crew/land"));
+    out
+}
+
+#[test]
+fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
+    let root = folder("pr-state");
+    let answers = PrAnswers::new(&root);
+    let (_origin, one, two) = clones_with("pr-state", Some(&answers.command()));
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    branch(
+        &two,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    ok(&one, &["land", "0001"]);
+
+    // An answer it can't read keeps the lock, the error said once however
+    // many times it looks.
+    fs::write(&answers.0, "").unwrap_or_else(|e| panic!("{e}"));
+    let out = kept(&two, "0003", "3");
+    // (A look begun just before `--wait` ends is stopped at it, and says
+    // so: another error.)
+    assert_eq!(said(&out, "exited with 1"), 1, "{out:?}");
+    answers.set("a", "draft");
+    let out = kept(&two, "0003", "3");
+    assert_eq!(said(&out, "printed `draft`"), 1, "{out:?}");
+
+    // Merged, but `main` hasn't its push: an earlier push merged. Kept,
+    // and said why, once.
+    answers.set("a", "MERGED");
+    let out = kept(&two, "0003", "3");
+    assert_eq!(said(&out, "doesn't have its recorded push"), 1, "{out:?}");
+
+    // Closed, its branch still on origin: freed, and the next item lands.
+    answers.set("a", "closed");
+    assert!(git(&one, &["ls-remote", "origin", "refs/heads/a"]).contains("refs/heads/a"));
+    ok(&two, &["land", "0003"]);
+    let journal = events(&two);
+    let freed = find(&journal, |e| is(e, "land-lock", "0001", "why", "closed"));
+    let took = find(&journal, |e| is(e, "land-lock", "0003", "action", "take"));
+    assert!(freed < took, "{journal:#?}");
+
+    // Open keeps it, even with its branch gone from origin.
+    git(&one, &["fetch", "--quiet", "origin"]);
+    git(&one, &["switch", "--quiet", "-c", "d", "origin/main"]);
+    commit(
+        &one,
+        &Change {
+            note: Some("d"),
+            ..Change::default()
+        },
+    );
+    git(&two, &["push", "--quiet", "origin", "--delete", "c"]);
+    answers.set("c", "open");
+    kept(&one, "0004", "2");
+
+    // Merged, `main` having its push: freed as merged.
+    git(&two, &["push", "--quiet", "origin", "c:refs/heads/main"]);
+    answers.set("c", "merged");
+    ok(&one, &["land", "0004"]);
+    let journal = events(&one);
+    find(&journal, |e| is(e, "land-lock", "0003", "why", "merged"));
+    find(&journal, |e| is(e, "land-lock", "0004", "action", "take"));
+}
+
+/// A `land.pr_state` running the shell script at `script`, by git's own
+/// shell (an alias), so it runs the same on every platform.
+fn pr_script(script: &Path) -> String {
+    format!(
+        "git -c \"alias.pr-state=!sh '{}'\" pr-state {{branch}}",
+        script.to_string_lossy().replace('\\', "/")
+    )
+}
+
+#[test]
+fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
+    let root = folder("pr-slow");
+    let script = root.join("pr-state.sh");
+    let (_origin, one, two) = clones_with("pr-slow", Some(&pr_script(&script)));
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    branch(
+        &two,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    // A branch `pr_state` can't be given (all digits, which `gh pr view`
+    // reads as a number) is refused before the lock, never pushed.
+    git(&two, &["switch", "--quiet", "-c", "123"]);
+    let out = crew(&two, &["land", "0005"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).contains("can't be given to `land.pr_state`"),
+        "{out:?}"
+    );
+    assert_eq!(land_ref(&two), "");
+    git(&two, &["switch", "--quiet", "c"]);
+
+    ok(&one, &["land", "0001"]);
+    let before = land_message(&one);
+
+    // Its own item, a fix, whose answer (open) comes after `--wait`: it
+    // never takes its lock over, and the lookup is stopped.
+    commit(
+        &one,
+        &Change {
+            note: Some("fix"),
+            ..Change::default()
+        },
+    );
+    fs::write(&script, "sleep 4; echo open\n").unwrap_or_else(|e| panic!("{e}"));
+    let out = kept(&one, "0001", "1");
+    assert!(stderr(&out).contains("took too long"), "{out:?}");
+    assert_eq!(land_message(&one), before);
+
+    // `closed`, but something it started still holds its output past the
+    // grace: the answer may go on, and is unread.
+    fs::write(&script, "(sleep 8; echo more) &\necho closed\n").unwrap_or_else(|e| panic!("{e}"));
+    // (Its `--wait` leaves room for the 5-second grace: an answer read
+    // after the limit is unread for that alone.)
+    let out = kept(&two, "0003", "9");
+    assert!(stderr(&out).contains("still held its output"), "{out:?}");
+
+    // The same, `--wait` shorter than the grace: the look ends at it, not
+    // after the whole grace. Timed by the process's exit, not its pipes,
+    // which what the script left may hold.
+    let log = root.join("short-wait.log");
+    let started = Instant::now();
+    let status = crew_command(&two, &["land", "0003", "--every", "1", "--wait", "2"])
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&log).unwrap_or_else(|e| panic!("{e}")))
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let took = started.elapsed();
+    let said = fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(status.code(), Some(1), "{said}");
+    assert!(said.contains("gave up waiting"), "{said}");
+    assert!(took < Duration::from_millis(4500), "{took:?}: {said}");
+    assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
+
+    // `closed`, then more than a lookup's answer may be: unread, and not
+    // kept (a waiter's memory is never the command's).
+    fs::write(&script, "printf 'closed%5000s\\n' ''\n").unwrap_or_else(|e| panic!("{e}"));
+    let out = kept(&two, "0003", "2");
+    assert!(
+        stderr(&out).contains("printed more than 4096 bytes"),
+        "{out:?}"
+    );
+
+    // `closed`, whole: freed.
+    fs::write(&script, "echo closed\n").unwrap_or_else(|e| panic!("{e}"));
+    ok(&two, &["land", "0003"]);
+    find(&events(&two), |e| {
+        is(e, "land-lock", "0001", "why", "closed")
+    });
 }
 
 #[test]

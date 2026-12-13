@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use shuyi_crew::cap::{jobs_per_session, with_jobs};
 use shuyi_crew_plan::{
-    Command, Lock, LockHeld, LockVerdict, Step, Target, land_steps, releases_on_failure, verdict,
+    Command, Lock, LockHeld, LockVerdict, PrState, Step, Target, land_steps, releases_on_failure,
+    verdict,
 };
 
 use crate::config::Config;
@@ -204,6 +205,7 @@ fn land(
         logs: attempt_folder(&store.dir().join("land").join(item))?,
         mutated: false,
         published: false,
+        said: Vec::new(),
     };
     for (i, step) in steps.iter().enumerate() {
         let done = if STOPPED.load(Ordering::SeqCst) {
@@ -293,9 +295,19 @@ struct Lander<'a> {
     /// Whether the item is out (pushed, or merged into `main`): nothing
     /// after that puts the branch back.
     published: bool,
+    /// What it said already while it waited for the lock, each said once.
+    said: Vec<String>,
 }
 
 impl Lander<'_> {
+    /// Says `what` on standard error, unless it was said already.
+    fn say_once(&mut self, what: String) {
+        if !self.said.contains(&what) {
+            eprintln!("shuyi-crew: {what}");
+            self.said.push(what);
+        }
+    }
+
     fn note(&self, kind: Kind) -> Result<(), String> {
         self.store
             .lock()?
@@ -406,7 +418,7 @@ impl Lander<'_> {
                         found
                     }
                 }
-                Lock::Ref => match self.try_ref()? {
+                Lock::Ref => match self.try_ref(deadline)? {
                     Tried::Taken => return Ok(()),
                     Tried::Again => continue,
                     Tried::Busy(holder) => holder,
@@ -424,10 +436,20 @@ impl Lander<'_> {
         }
     }
 
-    /// One look at the land ref: taken, freed (look again), or busy.
-    fn try_ref(&mut self) -> Result<Tried, String> {
+    /// One look at the land ref: taken, freed (look again), or busy. Past
+    /// `deadline`, a pushed lock is never taken over.
+    fn try_ref(&mut self, deadline: Option<Instant>) -> Result<Tried, String> {
         let me = me();
         let Some(commit) = refs::listed(self.root, LAND_REF)? else {
+            // A new push of a branch `land.pr_state` can't be given would
+            // be read by `origin` alone: refused before the lock. Its own
+            // lock pushed before, taken over below, isn't.
+            if self.config.land.pr_state.is_some() && !branch_name(&self.branch) {
+                return Err(format!(
+                    "`{}` can't be given to `land.pr_state`: a branch that lands by pull request is letters, digits, `.`, `_`, `-` and `/`, not all digits, and doesn't start with `-`",
+                    self.branch
+                ));
+            }
             let record = Record::taken(self.item, &self.branch, &self.config.land.main, &me);
             let commit = refs::commit_with(self.root, &record.message())?;
             return match refs::create(self.root, LAND_REF, &commit) {
@@ -454,8 +476,12 @@ impl Lander<'_> {
         let mine = record.item == self.item
             && record.branch == self.branch
             && record.main == self.config.land.main;
-        match verdict(self.see(&record, &me), mine) {
+        match verdict(self.see(&record, &me, deadline), mine) {
             LockVerdict::Wait => Ok(Tried::Busy(record.describe())),
+            // Stopped (Ctrl-C) since the look: nothing is let go of.
+            LockVerdict::Free(_) if STOPPED.load(Ordering::SeqCst) => {
+                Ok(Tried::Busy(record.describe()))
+            }
             LockVerdict::Free(freed) => {
                 // Refused (offline), or moved since it was read: look again
                 // after the pause, never at once, so a refusal never spins.
@@ -473,6 +499,11 @@ impl Lander<'_> {
                 );
                 self.lock_event(&record.item, Lock::Ref, "release", freed.word())?;
                 Ok(Tried::Again)
+            }
+            // The look (the project's `land.pr_state`) may have taken
+            // the rest of `--wait`: no landing starts past it.
+            LockVerdict::Adopt if deadline.is_some_and(|d| Instant::now() >= d) => {
+                Ok(Tried::Busy(record.describe()))
             }
             LockVerdict::Adopt => {
                 // Say who takes it over before any work, by compare-and-swap,
@@ -511,7 +542,7 @@ impl Lander<'_> {
     }
 
     /// What this lander sees of the land ref `record`.
-    fn see(&self, record: &Record, me: &Me) -> LockHeld {
+    fn see(&mut self, record: &Record, me: &Me, deadline: Option<Instant>) -> LockHeld {
         match &record.pushed {
             None => {
                 let here = record.host == me.host;
@@ -525,11 +556,23 @@ impl Lander<'_> {
                 let main = &record.main;
                 let merged = fetch_main(self.root, main).is_ok()
                     && merged(self.root, &format!("origin/{main}"), pushed);
+                let pr = self.pr_state(record, deadline);
+                // The branch gone is read only when the project's command
+                // doesn't say: an open pull request's branch may be gone.
                 let closed = !merged
+                    && pr == PrState::Unnamed
                     && matches!(
                         refs::listed(self.root, &format!("refs/heads/{}", record.branch)),
                         Ok(None)
                     );
+                if pr == PrState::Merged && !merged {
+                    self.say_once(format!(
+                        "{}'s pull request is merged, but {}'s `{main}` doesn't have its recorded push ({}): the merge was of an earlier push, so the land lock is kept until this one lands",
+                        record.item,
+                        refs::REMOTE,
+                        pushed.head
+                    ));
+                }
                 let adopting = record
                     .adopter
                     .as_ref()
@@ -537,8 +580,74 @@ impl Lander<'_> {
                 LockHeld::Pushed {
                     merged,
                     closed,
+                    pr,
                     adopting,
                 }
+            }
+        }
+    }
+
+    /// What the project's `land.pr_state` says of `record`'s pull request:
+    /// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
+    /// when it fails, prints another word, or isn't done by `deadline` or
+    /// within [`PR_STATE_TIME`] (it is stopped then).
+    fn pr_state(&mut self, record: &Record, deadline: Option<Instant>) -> PrState {
+        let Some(line) = &self.config.land.pr_state else {
+            return PrState::Unnamed;
+        };
+        // The branch comes from `origin`: one the shell would read as more
+        // than a name never reaches it. Such a push (made before the
+        // project named `pr_state`) is read as without it, by `origin`
+        // alone, so it never holds the queue for good.
+        if !branch_name(&record.branch) {
+            self.say_once(format!(
+                "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name: its lock is read by {} alone",
+                record.branch,
+                refs::REMOTE
+            ));
+            return PrState::Unnamed;
+        }
+        let command = ProjectCommand::new(
+            "land.pr_state",
+            line,
+            &[("{branch}", record.branch.as_str())],
+        );
+        let limit = Instant::now() + PR_STATE_TIME;
+        let limit = deadline.map_or(limit, |d| d.min(limit));
+        let answer = capture(self.root, &command, None, None, Some(limit)).and_then(|ran| {
+            // An answer that came after its limit (its output read in the
+            // grace) is never used: the look was over.
+            if Instant::now() >= limit {
+                return Err(format!("{} answered after its time was up", command.name()));
+            }
+            if STOPPED.load(Ordering::SeqCst) {
+                return Err(format!("{}: stopped", command.name()));
+            }
+            if !ran.status.success() {
+                return Err(format!("{} {}", command.name(), exited(ran.status)));
+            }
+            // A prefix of its answer is no answer: `closed` read before
+            // more output came would free a lock it never said to.
+            if !ran.complete {
+                return Err(format!(
+                    "{} printed more than {BOUNDED_OUTPUT} bytes, or ended while something it started still held its output",
+                    command.name()
+                ));
+            }
+            let out = String::from_utf8_lossy(&ran.stdout).into_owned();
+            pr_word(&out).ok_or_else(|| {
+                format!(
+                    "{} printed `{}`, not `open`, `merged` or `closed`",
+                    command.name(),
+                    out.trim()
+                )
+            })
+        });
+        match answer {
+            Ok(pr) => pr,
+            Err(why) => {
+                self.say_once(format!("{why}: the land lock is kept"));
+                PrState::Unread
             }
         }
     }
@@ -654,7 +763,7 @@ impl Lander<'_> {
             &self.placeholders(),
         );
         let input = conflicted.join("\n") + "\n";
-        let ran = capture(self.root, &command, Some(&input), None).and_then(|ran| {
+        let ran = capture(self.root, &command, Some(&input), None, None).and_then(|ran| {
             if ran.status.success() {
                 String::from_utf8(ran.stdout)
                     .map_err(|e| format!("{} printed output that isn't UTF-8: {e}", command.name()))
@@ -715,7 +824,7 @@ impl Lander<'_> {
         let mut code = None;
         for command in &lines {
             eprintln!("shuyi-crew: {name}: {}", command.line);
-            let ran = capture(self.root, command, None, Some(&log))?;
+            let ran = capture(self.root, command, None, Some(&log), None)?;
             code = ran.status.code();
             if !ran.status.success() {
                 self.step_event(name, false, code, Some(&log), None, Vec::new())?;
@@ -991,6 +1100,28 @@ impl Lander<'_> {
         }
         out
     }
+}
+
+/// The state `out`, a `land.pr_state`'s output, says: one word, any case.
+fn pr_word(out: &str) -> Option<PrState> {
+    match out.trim().to_ascii_lowercase().as_str() {
+        "open" => Some(PrState::Open),
+        "merged" => Some(PrState::Merged),
+        "closed" => Some(PrState::Closed),
+        _ => None,
+    }
+}
+
+/// Whether `branch` is a plain branch name, which a shell reads as one
+/// word, and a host's tool as a branch: not all digits, which `gh pr view`
+/// would read as another pull request's number.
+fn branch_name(branch: &str) -> bool {
+    !branch.is_empty()
+        && !branch.starts_with('-')
+        && !branch.chars().all(|c| c.is_ascii_digit())
+        && branch
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
 /// Whether the worktree has no change and no untracked file, whatever the
@@ -1275,12 +1406,23 @@ fn checked_out(root: &Path, name: &str) -> Result<Option<String>, String> {
 /// process it left may hold the pipes open, and the landing goes on.
 const OUTPUT_GRACE: Duration = Duration::from_secs(5);
 
+/// The most standard output a bounded look keeps: past it, its output
+/// isn't complete.
+const BOUNDED_OUTPUT: usize = 4096;
+
+/// How long a `land.pr_state` may run, `--wait` or not.
+const PR_STATE_TIME: Duration = Duration::from_secs(60);
+
 /// What [`capture`] read of a command.
 struct Ran {
     status: ExitStatus,
+    /// Whether its output was read to its end, not cut at [`OUTPUT_GRACE`]
+    /// nor past [`BOUNDED_OUTPUT`].
+    complete: bool,
     /// Its standard output.
     stdout: Vec<u8>,
-    /// Its standard output and error, as they came.
+    /// Its standard output and error, as they came (a step's, `log` given;
+    /// else empty).
     all: Vec<u8>,
 }
 
@@ -1301,12 +1443,15 @@ fn exited(status: ExitStatus) -> String {
 /// Runs `command` in `root`, `input` on its standard input, its standard
 /// error shown as it comes (and its standard output too when it is a step's,
 /// `log` given, which it is appended to). Once the command ends, its output
-/// is read for at most [`OUTPUT_GRACE`] more.
+/// is read for at most [`OUTPUT_GRACE`] more, and never past `limit`
+/// (incomplete then). Still running at `limit`, it is stopped, and that is
+/// an error.
 fn capture(
     root: &Path,
     command: &ProjectCommand,
     input: Option<&str>,
     log: Option<&Path>,
+    limit: Option<Instant>,
 ) -> Result<Ran, String> {
     let started = |e| format!("{} didn't start: {e}", command.name());
     let mut child = run::shell(&command.line)
@@ -1327,12 +1472,19 @@ fn capture(
         });
     }
     // Standard output, both streams, and whether the snapshot was taken:
-    // set under the same lock as a pump appends and shows a chunk, so no
-    // chunk is ever shown or kept after the snapshot, and a pump still
-    // reading lets go of its pipe at its next read.
-    let kept = Arc::new(Mutex::new((Vec::new(), Vec::new(), false)));
+    // set under the same lock as a pump appends a chunk, so no chunk is
+    // ever kept after the snapshot (one being shown may still finish), and
+    // a pump still reading lets go of its pipe at its next read.
+    // A bounded look (`land.pr_state`) keeps at most [`BOUNDED_OUTPUT`] of
+    // its standard output, more being no answer (`.3`), and both streams
+    // only for a step's log: a waiter's memory is never the command's.
+    let kept: Shared = Arc::new(Mutex::new((Vec::new(), Vec::new(), false, false)));
+    let how = Pump {
+        bounded: limit.is_some(),
+        keep_all: log.is_some(),
+        echo_stdout: log.is_some(),
+    };
     let (done, finished) = mpsc::channel();
-    let echo_stdout = log.is_some();
     let streams = [
         child
             .stdout
@@ -1344,47 +1496,43 @@ fn capture(
             .map(|r| (Box::new(r) as Box<dyn Read + Send>, false)),
     ];
     let mut pumps = 0;
-    for (mut from, is_stdout) in streams.into_iter().flatten() {
+    for (from, is_stdout) in streams.into_iter().flatten() {
         pumps += 1;
         let kept = Arc::clone(&kept);
         let done = done.clone();
         std::thread::spawn(move || {
-            let mut chunk = [0; 8192];
-            while let Ok(n) = from.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                if kept.2 {
-                    break;
-                }
-                if !is_stdout || echo_stdout {
-                    let _ = std::io::stderr().write_all(&chunk[..n]);
-                }
-                if is_stdout {
-                    kept.0.extend_from_slice(&chunk[..n]);
-                }
-                kept.1.extend_from_slice(&chunk[..n]);
-            }
+            how.run(from, is_stdout, &kept);
             let _ = done.send(());
         });
     }
     drop(done);
-    let status = child.wait().map_err(started)?;
+    let status = wait_until(&mut child, command, limit).inspect_err(|_| {
+        // Stopped: whatever it started that still holds its pipes is read
+        // no further.
+        kept.lock().unwrap_or_else(PoisonError::into_inner).2 = true;
+    })?;
+    // The grace ends at `limit` too: a look is never longer than its time.
     let end = Instant::now() + OUTPUT_GRACE;
+    let end = limit.map_or(end, |l| l.min(end));
+    let mut complete = true;
     for _ in 0..pumps {
         let left = end.saturating_duration_since(Instant::now());
         if finished.recv_timeout(left).is_err() {
-            eprintln!(
-                "shuyi-crew: {} ended, but something it started still holds its output: not read further",
-                command.name()
-            );
+            complete = false;
+            // A bounded look (`land.pr_state`) says it itself, once.
+            if limit.is_none() {
+                eprintln!(
+                    "shuyi-crew: {} ended, but something it started still holds its output: not read further",
+                    command.name()
+                );
+            }
             break;
         }
     }
     let (stdout, all) = {
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.2 = true;
+        complete &= !kept.3;
         (std::mem::take(&mut kept.0), std::mem::take(&mut kept.1))
     };
     if let Some(log) = log {
@@ -1398,9 +1546,84 @@ fn capture(
     }
     Ok(Ran {
         status,
+        complete,
         stdout,
         all,
     })
+}
+
+/// What [`capture`]'s pumps share: standard output, both streams, whether
+/// the snapshot was taken, and whether standard output went past
+/// [`BOUNDED_OUTPUT`].
+type Shared = Arc<Mutex<(Vec<u8>, Vec<u8>, bool, bool)>>;
+
+/// How a pump of [`capture`] reads.
+#[derive(Clone, Copy)]
+struct Pump {
+    /// A bounded look: at most [`BOUNDED_OUTPUT`] of standard output kept.
+    bounded: bool,
+    /// Both streams kept, for a step's log.
+    keep_all: bool,
+    /// Standard output shown too.
+    echo_stdout: bool,
+}
+
+impl Pump {
+    /// Reads `from` (standard output when `is_stdout`) into `kept` until
+    /// its end, or the snapshot.
+    fn run(self, mut from: Box<dyn Read + Send>, is_stdout: bool, kept: &Shared) {
+        let mut chunk = [0; 8192];
+        while let Ok(n) = from.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            {
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if kept.2 {
+                    break;
+                }
+                if is_stdout {
+                    if self.bounded && kept.0.len() + n > BOUNDED_OUTPUT {
+                        kept.3 = true;
+                    } else {
+                        kept.0.extend_from_slice(&chunk[..n]);
+                    }
+                }
+                if self.keep_all {
+                    kept.1.extend_from_slice(&chunk[..n]);
+                }
+            }
+            // Shown outside the lock: a blocked standard error never holds
+            // up the snapshot, nor a stop at `limit`.
+            if !is_stdout || self.echo_stdout {
+                let _ = std::io::stderr().write_all(&chunk[..n]);
+            }
+        }
+    }
+}
+
+/// Waits for `child`, `command`'s process, to end: stopped, and an
+/// error, when it still runs at `limit` or on Ctrl-C (with a `limit`).
+fn wait_until(
+    child: &mut std::process::Child,
+    command: &ProjectCommand,
+    limit: Option<Instant>,
+) -> Result<ExitStatus, String> {
+    let started = |e| format!("{} didn't start: {e}", command.name());
+    let Some(limit) = limit else {
+        return child.wait().map_err(started);
+    };
+    loop {
+        if let Some(status) = child.try_wait().map_err(started)? {
+            return Ok(status);
+        }
+        if Instant::now() >= limit || STOPPED.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{} took too long, and was stopped", command.name()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// This process: its machine, its id, and when it started.
@@ -1795,6 +2018,22 @@ mod tests {
             Record::parse(&pushed.message().replace("Tree: t\n", "")),
             None
         );
+    }
+
+    #[test]
+    fn a_pr_state_is_one_word_of_three_any_case() {
+        assert_eq!(pr_word("open\n"), Some(PrState::Open));
+        assert_eq!(pr_word("  MERGED\r\n"), Some(PrState::Merged));
+        assert_eq!(pr_word("Closed"), Some(PrState::Closed));
+        for bad in ["", "draft", "open merged", "\"OPEN\"", "opened"] {
+            assert_eq!(pr_word(bad), None, "{bad}");
+        }
+        assert!(branch_name("t0011-land/pr_state.2"));
+        for bad in [
+            "", "-x", "a;b", "a b", "$(x)", "a`b`", "a'b", "123", "\u{e9}",
+        ] {
+            assert!(!branch_name(bad), "{bad}");
+        }
     }
 
     #[test]

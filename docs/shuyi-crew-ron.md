@@ -64,6 +64,11 @@ on standard error and exits 0, doing nothing.
         // their conflict is taken from `main`. Without it, any conflict
         // fails the landing.
         mechanical: Option<String>,
+        // The state of the pull request of the branch `{branch}`, one
+        // word: `open`, `merged` or `closed`, any case. A lander that sees
+        // a pushed land lock runs it; without it, only origin is read
+        // (docs/land.md, *The stale-lock rule*). Only by pull request.
+        pr_state: Option<String>,
     ),
 )
 ```
@@ -72,8 +77,8 @@ What the program checks when it reads the file:
 
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
-- `footprint` has `{id}`, `conflicts` has `{ids}`, and `new_id`, when
-  given, has `{block}`.
+- `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
+  given, has `{block}`, and `land.pr_state`, when given, `{branch}`.
 - `items_none`, when given, isn't blank.
 - `session`'s fields, when given, are at least 1.
 - `items_none`, `doubts`, `new_id`, `resources` and `session` are written
@@ -112,7 +117,7 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>...` | `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew plan [--agents <n>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
-| `shuyi-crew land <item>` | `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
+| `shuyi-crew land <item>` | `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
