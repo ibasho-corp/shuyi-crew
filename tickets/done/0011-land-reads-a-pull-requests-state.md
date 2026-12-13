@@ -109,5 +109,11 @@ clone without `pr_state` can't free a lock another clone holds by it
 (both read the same committed `shuyi-crew.ron` on `main`, so they differ
 only while one is behind), and a pull request reopened between the look
 and the release (no host's answer can outlast its own reading).
+Second review: a stopped lookup's output is read no further; an
+all-digit branch is never given (`gh pr view 123` reads a number); and
+with `pr_state` named, `land` refuses a branch it can't give before the
+lock, so no push of its own is ever stranded. Not done: stopping what a
+stopped lookup started (its process tree), which `land`'s other steps
+don't do either.
 
 Follow-ups: none.

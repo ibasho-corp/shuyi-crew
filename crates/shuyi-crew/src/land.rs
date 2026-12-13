@@ -179,6 +179,13 @@ fn land(
             land.main
         ));
     }
+    // A branch `land.pr_state` can't be given would hold the lock once
+    // pushed, every answer of it unread: refused before anything.
+    if land.to == Target::PullRequest && land.pr_state.is_some() && !branch_name(&branch) {
+        return Err(format!(
+            "`{branch}` can't be given to `land.pr_state`: a branch that lands by pull request is letters, digits, `.`, `_`, `-` and `/`, not all digits, and doesn't start with `-`"
+        ));
+    }
     if !clean(root)? {
         return Err(
             "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
@@ -1089,10 +1096,12 @@ fn pr_word(out: &str) -> Option<PrState> {
 }
 
 /// Whether `branch` is a plain branch name, which a shell reads as one
-/// word.
+/// word, and a host's tool as a branch: not all digits, which `gh pr view`
+/// would read as another pull request's number.
 fn branch_name(branch: &str) -> bool {
     !branch.is_empty()
         && !branch.starts_with('-')
+        && !branch.chars().all(|c| c.is_ascii_digit())
         && branch
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
@@ -1482,7 +1491,11 @@ fn capture(
         });
     }
     drop(done);
-    let status = wait_until(&mut child, command, limit)?;
+    let status = wait_until(&mut child, command, limit).inspect_err(|_| {
+        // Stopped: whatever it started that still holds its pipes is read
+        // no further.
+        kept.lock().unwrap_or_else(PoisonError::into_inner).2 = true;
+    })?;
     let end = Instant::now() + OUTPUT_GRACE;
     let mut complete = true;
     for _ in 0..pumps {
@@ -1945,7 +1958,9 @@ mod tests {
             assert_eq!(pr_word(bad), None, "{bad}");
         }
         assert!(branch_name("t0011-land/pr_state.2"));
-        for bad in ["", "-x", "a;b", "a b", "$(x)", "a`b`", "a'b"] {
+        for bad in [
+            "", "-x", "a;b", "a b", "$(x)", "a`b`", "a'b", "123", "\u{e9}",
+        ] {
             assert!(!branch_name(bad), "{bad}");
         }
     }

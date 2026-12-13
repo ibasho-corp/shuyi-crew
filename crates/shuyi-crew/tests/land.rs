@@ -1106,6 +1106,18 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
             ..Change::default()
         },
     );
+    // A branch `pr_state` can't be given (all digits, which `gh pr view`
+    // reads as a number) is refused before the lock, never pushed.
+    git(&two, &["switch", "--quiet", "-c", "123"]);
+    let out = crew(&two, &["land", "0005"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).contains("can't be given to `land.pr_state`"),
+        "{out:?}"
+    );
+    assert_eq!(land_ref(&two), "");
+    git(&two, &["switch", "--quiet", "c"]);
+
     ok(&one, &["land", "0001"]);
     let before = land_message(&one);
 
