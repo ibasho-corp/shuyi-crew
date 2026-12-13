@@ -180,7 +180,11 @@ None.
   clone has ended. So a session continues on origin's branch, with or
   without a local copy, only when (a) origin's branch is at a head this
   clone's journal recorded for that start (its own claiming push, or the
-  head a `finish` or 3708's `ended-unfinished` names), no session of
+  head a `finish` or 3708's `ended-unfinished` names; a standalone
+  `/work-ticket` session writes these too, a journal `start` with its
+  claiming push's head and a `finish` with the branch's head when it
+  ends, and where Crew isn't built there is no journal, so it always
+  asks), no session of
   that start is still open here (where the local branch points doesn't
   matter, so fast-forwarding it first proves nothing): a commit on origin that no record here names means a
   session elsewhere took the branch up, and this clone's journal can't
@@ -189,7 +193,8 @@ None.
   still be in use elsewhere and asks the user, and continues only on
   their yes. Continuing means working from origin's tip: under (a),
   (b) or the user's yes, a local branch that lacks origin's commits is
-  first fast-forwarded to it (`git switch t<NNNN>-<slug>`, then
+  first fast-forwarded to it (`git switch <branch>`, the branch the
+  check above found, whatever slug it has, then
   `git merge --ff-only origin/<branch>`, so the merge never moves
   whatever branch the session was on, such as `main`);
   one that has diverged (commits of its own too) is kept as it is, and

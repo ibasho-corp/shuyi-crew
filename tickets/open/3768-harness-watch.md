@@ -117,7 +117,10 @@ a later round's verdict on an arm with its part off (the part's
 one and on the issue's model: the monthly round's, or the round of a
 later `harness-change` issue on the same part, harness and model,
 whose verdict closes both. Each issue records the model its round ran
-on (a model release note's own model, else the round's). A verdict on
+on, and an issue from a model release note runs its round on that
+note's model (so the two are the same). A verdict on another model
+never keeps, thins or retires an issue, pending or judged by 0012's
+rule. A verdict on
 another harness or model says nothing of this one, and an older
 version is no longer what users run. A whole-Crew-against-plain
 verdict doesn't isolate the part, so it judges no pending issue, and
