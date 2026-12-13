@@ -183,7 +183,10 @@ None.
   with no local copy, this never holds) and this clone's journal shows
   no session of that start still open, or (b) this clone's journal
   shows that start's last session ended (a `finish`, or 3708's
-  `ended-unfinished`), or (c) it is the replacement 3708's conductor
+  `ended-unfinished`, each recording the branch's head when it was
+  written) and origin's branch is still at that head: a commit pushed
+  since means a session elsewhere took the branch up, and this clone's
+  journal can't say whether it has ended, or (c) it is the replacement 3708's conductor
   launched for that start. Otherwise it says the ticket's branch may
   still be in use elsewhere and asks the user, and continues only on
   their yes. Continuing means working from origin's tip: under (b),
@@ -310,7 +313,10 @@ A suggested plan; the order doesn't matter.
       still has its local branch, when origin's branch has commits the
       local one lacks (another clone resumed and pushed), is not
       resumed either without that record: it says the branch may be in
-      use elsewhere and asks.
+      use elsewhere and asks. Nor is one whose journal records that its
+      start's last session ended, when origin's branch has moved past
+      the head that record names: it asks too. Only 3708's replacement
+      worker resumes without asking in that case.
 - [ ] A session resuming under a `finish`/`ended-unfinished` record or
       as 3708's replacement, whose local branch lacks commits origin's
       branch has, fast-forwards to origin's tip before any work; one
