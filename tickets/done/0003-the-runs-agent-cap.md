@@ -99,14 +99,14 @@ jobs per session at the cap. It exits 1 when the machine fits no session.
 On Nick's machine it reports 10 sessions, bound by memory.
 
 Deviations:
-- Nothing reads `shuyi-crew.ron` yet; that is 0002. The docs page now
-  has the `session` need and the `{jobs}` placeholder in `checks`, and
-  0002's scope says to feed them to `cap`. Until then `cap` uses the
-  default need.
+- Nothing reads `shuyi-crew.ron` yet; that is 0002, worked at the same
+  time. The docs page now has the `session` need and the `{jobs}`
+  placeholder in `checks`; reading them is 0007, after 0002. Until then
+  `cap` uses the default need.
 - `cap` measures the disk of the current directory. Nothing places
   worktrees yet, so that stands in for the worktrees' volume.
 - The planner gets the cap as a plain `u32`. The planner has no input
   type yet (3701), so nothing is added to `shuyi-crew-plan`.
 - 3705 isn't done, so `status` shows nothing here (3705 shows the caps).
 
-Follow-ups: none (the `session` reading is already in 0002's scope)
+Follow-ups: 0007 (`cap` reads `session` from `shuyi-crew.ron`, `checks` get `{jobs}`)
