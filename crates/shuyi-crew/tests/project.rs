@@ -39,7 +39,7 @@ fn good(name: &str) -> PathBuf {
     project(
         name,
         Some(&ron(
-            "echo 3701  MVP  first&& echo 3702 second",
+            "echo 3701 MVP first&& echo 3702 second",
             &echo(r#"{"id": "{id}", "paths": ["a/b"]}"#),
             &echo(r#"{"ids": "{ids}"}"#),
             &["exit 0"],
@@ -104,7 +104,7 @@ fn a_bad_file_names_the_field_for_every_subcommand() {
 fn items_prints_each_item_its_id_first() {
     let out = crew(&good("items"), &["items"]);
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(stdout(&out), "3701  MVP  first\n3702  second\n");
+    assert_eq!(stdout(&out), "3701  MVP first\n3702  second\n");
 }
 
 #[test]
