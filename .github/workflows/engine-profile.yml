@@ -1,0 +1,87 @@
+name: Engine profile
+
+# Every night, Shuyi Crew reads Shuyi Engine's profile and runs its
+# commands on the engine's `main` (ticket 0002), so a change to the
+# engine's commands or their output shows here first, as a red job in
+# Shuyi Crew's CI and nowhere in the engine's: the engine never waits on
+# Shuyi Crew (its decision of 2026-12-03). The engine keeps no
+# `shuyi-crew.ron`; this job writes `docs/profiles/shuyi-engine.ron`, the
+# docs page's example, as its own. A PR that changes this job or the
+# profile runs it too. Actions are pinned by hash.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/engine-profile.yml
+      - docs/profiles/shuyi-engine.ron
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-profile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  engine:
+    name: engine profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The engine's whole history: its footprints read the last commits
+      # of its `origin/main`.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ibasho-corp/shuyi-engine
+          ref: main
+          path: engine
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            engine -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build shuyi-crew
+        run: cargo build -p shuyi-crew --locked
+      - name: Write the engine's shuyi-crew.ron
+        run: |
+          cp docs/profiles/shuyi-engine.ron engine/shuyi-crew.ron
+          echo "Shuyi Engine's main: $(git -C engine rev-parse HEAD)"
+      # The engine's commands build its xtask with its own pinned Rust. Its
+      # `ready` reads the game's tickets with `gh`.
+      - name: Items, then footprint and conflicts on the first ready items
+        working-directory: engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          crew="$GITHUB_WORKSPACE/target/debug/shuyi-crew"
+          "$crew" items | tee "$RUNNER_TEMP/items.txt"
+          mapfile -t ids < <(awk '{ print $1 }' "$RUNNER_TEMP/items.txt" | head -n 3)
+          if [ "${#ids[@]}" -eq 0 ]; then
+            echo "::error::shuyi-crew items listed no item on Shuyi Engine's main"
+            exit 1
+          fi
+          for id in "${ids[@]}"; do
+            echo "::group::footprint $id"
+            "$crew" footprint "$id"
+            echo "::endgroup::"
+          done
+          if [ "${#ids[@]}" -ge 2 ]; then
+            echo "::group::conflicts ${ids[*]}"
+            "$crew" conflicts "${ids[@]}"
+            echo "::endgroup::"
+          else
+            echo "::notice::only one item is ready: conflicts needs two, not run"
+          fi
