@@ -1097,6 +1097,37 @@ fn a_main_worktree_busy_with_another_git_command_refuses_the_move() {
 }
 
 #[test]
+fn a_move_of_main_that_fails_after_the_files_puts_them_back() {
+    let main = folder("restore/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let on_main = git(&main, &["rev-parse", "main"]);
+    // Git's lock on `main` itself: the compare-and-swap fails after the
+    // worktree took the item's files, which go back.
+    let lock = main.join(".git/refs/heads/main.lock");
+    fs::write(&lock, "").unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&a, &["land", "0001"]);
+    fs::remove_file(&lock).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = stderr(&out);
+    assert!(e.contains("`main` is left as it was"), "{e}");
+    assert!(!e.contains("could NOT be put back"), "{e}");
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+    assert!(!main.join("notes/a").exists(), "the files went back");
+    assert_eq!(git(&main, &["status", "--porcelain"]), "");
+    assert!(!main.join(".git/index.lock").exists());
+    landed(&a, "0001");
+    assert!(main.join("notes/a").exists());
+}
+
+#[test]
 fn a_mechanical_file_main_deleted_is_left_deleted() {
     let main = folder("deleted/repo");
     repo(&main, "LocalMain");
