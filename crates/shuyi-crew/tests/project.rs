@@ -208,3 +208,75 @@ fn an_id_that_needs_quoting_is_bad_usage_and_runs_nothing() {
         assert_eq!(stdout(&out), "", "{args:?}");
     }
 }
+
+#[test]
+fn a_check_with_jobs_gets_a_whole_number_from_one() {
+    let dir = project(
+        "checks-jobs",
+        Some(&ron("x", "y {id}", "z {ids}", &[&echo("jobs={jobs}")])),
+    );
+    let out = crew(&dir, &["checks"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = stdout(&out);
+    let jobs = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("jobs="))
+        .unwrap_or_else(|| panic!("no `jobs=` line in:\n{text}"));
+    let n: u32 = jobs.parse().unwrap_or_else(|e| panic!("`{jobs}`: {e}"));
+    assert!(n >= 1, "{n}");
+    assert!(
+        text.contains(&format!("pass  {}", echo(&format!("jobs={n}")))),
+        "{text}"
+    );
+}
+
+/// A `shuyi-crew.ron` whose commands are never run, with `session`.
+fn with_session(session: &str) -> String {
+    ron("x", "y {id}", "z {ids}", &[]).replacen("\n)", &format!("\n    session: {session},\n)"), 1)
+}
+
+#[test]
+fn cap_uses_the_projects_session_need_and_says_whose() {
+    let out = crew(&project("cap-default", None), &["cap"]);
+    let text = stdout(&out);
+    assert!(
+        text.contains("(the default; no shuyi-crew.ron here)"),
+        "{text}"
+    );
+    assert!(text.contains(" / 2 a session = "), "{text}");
+
+    let out = crew(&good("cap-file-without-session"), &["cap"]);
+    let text = stdout(&out);
+    assert!(
+        text.contains("(the default; shuyi-crew.ron sets none)"),
+        "{text}"
+    );
+
+    let dir = project(
+        "cap-session",
+        Some(&with_session(
+            "Some((cores: 1, memory_mib: 1, disk_mib: 1))",
+        )),
+    );
+    let out = crew(&dir, &["cap"]);
+    let text = stdout(&out);
+    assert!(
+        text.contains("session:  1 cores, 1 MiB memory, 1 MiB disk (shuyi-crew.ron's `session`)"),
+        "{text}"
+    );
+    assert!(text.contains(" / 1 a session = "), "{text}");
+    assert!(text.contains(" / 1 MiB a session = "), "{text}");
+    assert!(!text.contains(" / 2 a session = "), "{text}");
+}
+
+#[test]
+fn cap_refuses_a_zero_in_session_by_name() {
+    let dir = project("cap-session-zero", Some(&with_session("Some((cores: 0))")));
+    let out = crew(&dir, &["cap"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).starts_with("shuyi-crew: shuyi-crew.ron: session.cores: is 0"),
+        "{out:?}"
+    );
+    assert_eq!(stdout(&out), "");
+}

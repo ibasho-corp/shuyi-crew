@@ -33,14 +33,14 @@ impl SessionNeed {
 
     /// The need, or an error naming the field that is 0 (a session that
     /// needs none of a resource would make that resource unbounded).
-    pub fn new(cores: u32, memory_mib: u64, disk_mib: u64) -> Result<Self, String> {
-        for (name, value) in [
+    pub fn new(cores: u32, memory_mib: u64, disk_mib: u64) -> Result<Self, ZeroNeed> {
+        for (field, value) in [
             ("cores", u64::from(cores)),
             ("memory_mib", memory_mib),
             ("disk_mib", disk_mib),
         ] {
             if value == 0 {
-                return Err(format!("`session.{name}` is 0; a session needs at least 1"));
+                return Err(ZeroNeed { field });
             }
         }
         Ok(Self {
@@ -48,6 +48,24 @@ impl SessionNeed {
             memory_mib,
             disk_mib,
         })
+    }
+}
+
+/// A [`SessionNeed`] with a 0 in it: which field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZeroNeed {
+    /// The field under `session` that is 0 (`memory_mib`).
+    pub field: &'static str,
+}
+
+impl ZeroNeed {
+    /// Why the field is refused, without its name.
+    pub const WHY: &'static str = "is 0; a session needs at least 1";
+}
+
+impl std::fmt::Display for ZeroNeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "`session.{}` {}", self.field, Self::WHY)
     }
 }
 
@@ -339,8 +357,14 @@ mod tests {
 
     #[test]
     fn a_need_of_zero_is_refused_by_name() {
-        let e = SessionNeed::new(2, 0, 1).err().unwrap_or_default();
+        let e = SessionNeed::new(2, 0, 1)
+            .err()
+            .map_or_else(String::new, |e| e.to_string());
         assert!(e.contains("session.memory_mib"), "{e}");
+        assert_eq!(
+            SessionNeed::new(1, 1, 0),
+            Err(ZeroNeed { field: "disk_mib" })
+        );
         assert!(SessionNeed::new(0, 1, 1).is_err());
         assert!(SessionNeed::new(1, 1, 0).is_err());
         assert_eq!(SessionNeed::new(2, 4096, 10240), Ok(SessionNeed::DEFAULT));

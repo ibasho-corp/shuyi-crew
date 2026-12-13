@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: ["0002"]
 nick_input: none
-completed:
+completed: 2026-12-12
 ---
 
 # 0007 — The cap reads the project's session need
@@ -52,10 +52,10 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A `shuyi-crew.ron` with `session` changes `cap`'s numbers; one
+- [x] A `shuyi-crew.ron` with `session` changes `cap`'s numbers; one
       with a 0 in it is refused naming the field (tested).
-- [ ] A check with `{jobs}` gets a whole number from 1 (tested).
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
+- [x] A check with `{jobs}` gets a whole number from 1 (tested).
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -63,9 +63,25 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+- `config.rs`: `Config` gains `session: Option<Session>`
+  (`#[serde(default)]`, `deny_unknown_fields`); each of `cores`,
+  `memory_mib`, `disk_mib` left out is `SessionNeed::DEFAULT`'s. It goes
+  through `SessionNeed::new`; a 0 is refused as
+  `shuyi-crew.ron: session.<field>: is 0; a session needs at least 1`.
+- `cap.rs`: `SessionNeed::new`'s error is now a `ZeroNeed { field }`
+  (its `Display` the old message), so the config names the field
+  without parsing a string.
+- `shuyi-crew cap` reads the `shuyi-crew.ron` in the current folder and
+  prints a `session:` line with the need and whose it is (the file's,
+  or the default with no file or no `session`). A bad file is an
+  error (exit 1), as for the other subcommands.
+- `shuyi-crew checks` fills `{jobs}` through `cap::with_jobs` with
+  `jobs_per_session(cores, 1)`: all the cores, one session building.
+- Tests: the field's parse, defaults and refusals (unit, `config.rs`);
+  `{jobs}` filled (unit, `main.rs`, and an end-to-end check that prints
+  it); `cap` with the default, a file without `session`, a file with one
+  (its numbers change), and a 0 refused by name (`tests/project.rs`).
+- Deviation: per-field defaults inside `session` are a small addition
+  the docs' "default 2" comments suggested; documented on the page.
+
+Follow-ups: none

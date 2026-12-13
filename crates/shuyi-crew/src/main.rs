@@ -6,7 +6,7 @@
 mod config;
 mod run;
 
-use shuyi_crew::cap::{SessionNeed, building_sessions, run_cap};
+use shuyi_crew::cap::{SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs};
 use shuyi_crew::cap_report;
 use shuyi_crew::machine::{Machine, ThisMachine};
 use std::path::Path;
@@ -24,12 +24,14 @@ Without a shuyi-crew.ron there, it says so and exits 0, doing nothing.
 
 usage:
   shuyi-crew cap [--agents <n>]   the run's cap: the lower of <n> and the
-                                  building sessions this machine fits
+                                  building sessions this machine fits, at
+                                  the need shuyi-crew.ron's `session` sets
   shuyi-crew items                print the items ready to start, one a line,
                                   its id first
   shuyi-crew footprint <id>       print an item's footprint (JSON)
   shuyi-crew conflicts <id>...    print which items may run together (JSON)
-  shuyi-crew checks               run the checks; exit 1 when one fails
+  shuyi-crew checks               run the checks, `{jobs}` all the cores;
+                                  exit 1 when one fails
   shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
@@ -132,10 +134,16 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
 }
 
 /// Runs every check, then says which passed: exit 1 when one failed.
+///
+/// Until a run exists, the checks are one building session's: `{jobs}` is
+/// all the machine's cores.
 fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
+    let cores = std::thread::available_parallelism()
+        .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
+    let jobs = jobs_per_session(cores, 1);
     let mut results = Vec::new();
     for (i, check) in checks.iter().enumerate() {
-        let command = ProjectCommand::new(&format!("commands.checks[{i}]"), check, &[]);
+        let command = check_command(i, check, jobs);
         let result = command.status(root)?;
         results.push((command, result));
     }
@@ -156,6 +164,15 @@ fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
     })
 }
 
+/// The `i`th check, `template`, its `{jobs}` replaced by `jobs`.
+fn check_command(i: usize, template: &str, jobs: u32) -> ProjectCommand {
+    ProjectCommand::new(
+        &format!("commands.checks[{i}]"),
+        &with_jobs(template, jobs),
+        &[],
+    )
+}
+
 fn print_json(value: &serde_json::Value) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     println!("{text}");
@@ -173,9 +190,19 @@ fn error(why: &str) -> ExitCode {
 }
 
 /// Prints the run's cap. The worktrees are measured where the program
-/// runs; the per-session need is the default until `shuyi-crew.ron` is
-/// read (ticket 0007).
+/// runs, at the need the `shuyi-crew.ron` there sets, or the default.
 fn cap(agents: Option<u32>) -> ExitCode {
+    let (need, whose) = match config::load(Path::new(".")) {
+        Ok(Some(config)) => match config.session_need() {
+            Some(need) => (need, format!("{FILE}'s `session`")),
+            None => (
+                SessionNeed::DEFAULT,
+                format!("the default; {FILE} sets none"),
+            ),
+        },
+        Ok(None) => (SessionNeed::DEFAULT, format!("the default; no {FILE} here")),
+        Err(e) => return error(&e),
+    };
     let measures = match ThisMachine.measure(Path::new(".")) {
         Ok(m) => m,
         Err(e) => {
@@ -183,11 +210,32 @@ fn cap(agents: Option<u32>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cap = run_cap(agents, building_sessions(measures, SessionNeed::DEFAULT));
+    println!(
+        "session:  {} cores, {} MiB memory, {} MiB disk ({whose})",
+        need.cores, need.memory_mib, need.disk_mib
+    );
+    let cap = run_cap(agents, building_sessions(measures, need));
     print!("{}", cap_report(&cap));
     if cap.cap == 0 {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_gets_jobs_and_one_without_it_runs_as_written() {
+        let c = check_command(1, "cargo build --jobs {jobs}", 3);
+        assert_eq!(c.field, "commands.checks[1]");
+        assert_eq!(c.line, "cargo build --jobs 3");
+        assert_eq!(
+            check_command(0, "make -j{jobs} {jobs}", 1).line,
+            "make -j1 1"
+        );
+        assert_eq!(check_command(0, "make", 8).line, "make");
     }
 }
