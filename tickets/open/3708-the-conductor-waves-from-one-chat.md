@@ -2,12 +2,12 @@
 id: "3708"
 title: "The conductor: one chat runs waves of tickets with fresh workers, reloads itself from status after a compaction, and lands what passes"
 type: feature
-milestone: "Engine: studio"
+milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3704", "3706", "engine#3758"]
+blocked_by: ["0010", "3704", "3706", "engine#3758"]
 nick_input: none
 completed:
 ---

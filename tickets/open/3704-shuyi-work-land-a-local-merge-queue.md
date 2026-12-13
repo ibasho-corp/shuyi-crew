@@ -2,7 +2,7 @@
 id: "3704"
 title: "shuyi-crew land is a local merge queue: rebase, renumber what was taken, regenerate, re-bless mechanical goldens and run the item's checks through the commands the project names, then merge"
 type: feature
-milestone: "Engine: studio"
+milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
