@@ -6,7 +6,7 @@ milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0001", "0002", "0003"]
+blocked_by: ["0001", "0002", "0003", "0006"]
 nick_input: setup
 completed:
 ---
