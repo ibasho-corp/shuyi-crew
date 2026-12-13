@@ -74,6 +74,28 @@ pub fn graph(items: &[(String, Footprint)], live: &[LiveRun]) -> Graph {
     )
 }
 
+/// Why `live` can't be planned, if it can't: a branch holds a `path:`
+/// resource exclusively, which `claim` no longer takes but an older
+/// version could have stored. The planner reads a `path:` id as a path,
+/// never exclusive, so it would plan an item that claim then refuses.
+pub fn unplannable(live: &[LiveRun]) -> Option<String> {
+    let held: BTreeSet<(&str, &str)> = live
+        .iter()
+        .flat_map(|run| {
+            run.claims
+                .iter()
+                .filter(|(r, exclusive)| *exclusive && r.starts_with(PATH))
+                .map(|(r, _)| (run.branch.as_str(), r.as_str()))
+        })
+        .collect();
+    let (branch, resource) = held.first()?;
+    Some(format!(
+        "branch `{branch}` holds {resource} exclusively, which an older shuyi-crew \
+         could claim and the plan can't weigh: free it with \
+         `shuyi-crew release --holder {branch}` once that run is over, then plan again"
+    ))
+}
+
 /// The planner's mode of a footprint's kind.
 pub fn mode(kind: Kind) -> Mode {
     match kind {
@@ -510,6 +532,31 @@ mod tests {
                 "3 waits: cap: 2 of 2 running"
             ]
         );
+    }
+
+    #[test]
+    fn an_exclusive_path_claim_stored_by_an_older_version_stops_the_plan() {
+        let run = |claims: Vec<(String, bool)>| LiveRun {
+            item: "9".to_owned(),
+            branch: "t9".to_owned(),
+            claims,
+            started: true,
+        };
+        let old = [run(vec![
+            ("rules".to_owned(), true),
+            ("path:rules.txt".to_owned(), true),
+        ])];
+        let e = unplannable(&old).unwrap_or_default();
+        assert!(
+            e.starts_with("branch `t9` holds path:rules.txt exclusively"),
+            "{e}"
+        );
+        assert!(e.contains("shuyi-crew release --holder t9"), "{e}");
+        let now = [run(vec![
+            ("rules".to_owned(), true),
+            ("path:rules.txt".to_owned(), false),
+        ])];
+        assert_eq!(unplannable(&now), None);
     }
 
     #[test]

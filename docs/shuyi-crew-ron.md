@@ -168,7 +168,9 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   slot off the cap. A branch that holds claims with no open start (it
   claimed before it started, or kept its claims after it finished) is a
   run too, `branch:<branch>`, taking no slot, so nothing a claim would
-  refuse beside it is planned. The cap in a why's `cap: n of m running`
+  refuse beside it is planned. A `path:` resource held exclusively, which
+  only an older version could claim, stops `plan` (exit 1) until its
+  branch lets go of it. The cap in a why's `cap: n of m running`
   counts these branches on both sides.
 - The cap is `cap`'s: the lower of `--agents` and the building sessions
   the machine fits.

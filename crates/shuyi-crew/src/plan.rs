@@ -107,6 +107,9 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     };
 
     let live = live_runs(root)?;
+    if let Some(why) = wave::unplannable(&live) {
+        return Err(why);
+    }
     let need = config.session_need().unwrap_or(SessionNeed::DEFAULT);
     let measures = ThisMachine
         .measure(root)

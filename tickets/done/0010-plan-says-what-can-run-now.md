@@ -203,7 +203,9 @@ Deviations:
   beside it is planned. The footprint schema refuses a `path:` resource
   id too (a test checks the schema and the reader agree), and so does
   `claim` when the project's `resources` command lists one
-  (`claim.rs`, 3703's: the same rule where claims enter the store). The
+  (`claim.rs`, 3703's: the same rule where claims enter the store); an
+  exclusive `path:` claim an older version stored stops `plan`, naming
+  its branch and how to free it. The
   integration tests plan two sessions at most, and say so when a
   machine fits fewer.
 
