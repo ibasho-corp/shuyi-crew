@@ -522,8 +522,8 @@ impl Lander<'_> {
                     && merged(self.root, &format!("origin/{main}"), pushed);
                 let closed = !merged
                     && matches!(
-                        refs::list(self.root, &format!("refs/heads/{}", record.branch)),
-                        Ok(found) if found.is_empty()
+                        refs::listed(self.root, &format!("refs/heads/{}", record.branch)),
+                        Ok(None)
                     );
                 let adopting = record
                     .adopter
@@ -1145,10 +1145,11 @@ fn capture(
             let _ = stdin.write_all(input.as_bytes());
         });
     }
-    let kept = Arc::new(Mutex::new((Vec::new(), Vec::new())));
-    // Set once the grace is over: a pump still reading then lets go of
-    // its pipe at its next read, keeping and showing nothing more.
-    let closed = Arc::new(AtomicBool::new(false));
+    // Standard output, both streams, and whether the snapshot was taken:
+    // set under the same lock as a pump appends and shows a chunk, so no
+    // chunk is ever shown or kept after the snapshot, and a pump still
+    // reading lets go of its pipe at its next read.
+    let kept = Arc::new(Mutex::new((Vec::new(), Vec::new(), false)));
     let (done, finished) = mpsc::channel();
     let echo_stdout = log.is_some();
     let streams = [
@@ -1165,18 +1166,20 @@ fn capture(
     for (mut from, is_stdout) in streams.into_iter().flatten() {
         pumps += 1;
         let kept = Arc::clone(&kept);
-        let closed = Arc::clone(&closed);
         let done = done.clone();
         std::thread::spawn(move || {
             let mut chunk = [0; 8192];
             while let Ok(n) = from.read(&mut chunk) {
-                if n == 0 || closed.load(Ordering::SeqCst) {
+                if n == 0 {
+                    break;
+                }
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if kept.2 {
                     break;
                 }
                 if !is_stdout || echo_stdout {
                     let _ = std::io::stderr().write_all(&chunk[..n]);
                 }
-                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
                 if is_stdout {
                     kept.0.extend_from_slice(&chunk[..n]);
                 }
@@ -1198,8 +1201,11 @@ fn capture(
             break;
         }
     }
-    closed.store(true, Ordering::SeqCst);
-    let (stdout, all) = std::mem::take(&mut *kept.lock().unwrap_or_else(PoisonError::into_inner));
+    let (stdout, all) = {
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.2 = true;
+        (std::mem::take(&mut kept.0), std::mem::take(&mut kept.1))
+    };
     if let Some(log) = log {
         let mut file = OpenOptions::new()
             .append(true)

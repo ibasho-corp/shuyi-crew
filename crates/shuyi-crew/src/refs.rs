@@ -104,12 +104,20 @@ pub fn replace(root: &Path, name: &str, old: &str, new: &str) -> Result<(), Stri
     })
 }
 
-/// The commit `name` points at on [`REMOTE`], if it exists there.
+/// The commit `name` (a full ref) points at on [`REMOTE`], if it exists
+/// there. `ls-remote` matches a pattern's last components too
+/// (`refs/heads/refs/shuyi-crew/land` for `refs/shuyi-crew/land`): only the
+/// ref of that exact name counts.
 pub fn listed(root: &Path, name: &str) -> Result<Option<String>, String> {
-    Ok(list(root, name)?
+    Ok(exact(list(root, name)?, name))
+}
+
+/// The commit of the ref named exactly `name` among `found`.
+fn exact(found: Vec<(String, String)>, name: &str) -> Option<String> {
+    found
         .into_iter()
-        .next()
-        .map(|(_, commit)| commit))
+        .find(|(found, _)| found == name)
+        .map(|(_, commit)| commit)
 }
 
 /// The refs on [`REMOTE`] matching `pattern`, with their commits.
@@ -242,6 +250,21 @@ fn nonce() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_ref_of_that_exact_name_is_listed() {
+        let pair = |n: &str, c: &str| (n.to_owned(), c.to_owned());
+        // `ls-remote` lists a branch ending in the same components first.
+        let found = vec![
+            pair("refs/heads/refs/shuyi-crew/land", "old"),
+            pair("refs/shuyi-crew/land", "new"),
+        ];
+        assert_eq!(
+            exact(found.clone(), "refs/shuyi-crew/land").as_deref(),
+            Some("new")
+        );
+        assert_eq!(exact(found[..1].to_vec(), "refs/shuyi-crew/land"), None);
+    }
 
     #[test]
     fn a_resources_ref_is_16_hex_digits_of_its_sha256() {
