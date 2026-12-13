@@ -49,8 +49,13 @@ pub const MAX_COUNT: u32 = 9;
 pub const MOVED_FROM: u32 = 3700;
 
 /// The command that lists the open PRs, for a person to run when `gh`
-/// couldn't.
-const LIST_BY_HAND: &str = "gh pr list --state open --limit 1000";
+/// couldn't: of `origin`'s repository when it can be named.
+fn by_hand(origin: &dyn Origin) -> String {
+    match origin.repo() {
+        Ok(repo) => format!("gh pr list --repo {repo} --state open --limit 1000"),
+        Err(_) => "gh pr list --state open --limit 1000".to_owned(),
+    }
+}
 /// The line of a reservation's commit message that names its owner.
 const OWNER: &str = "Owner: ";
 
@@ -77,6 +82,17 @@ pub fn label(id: u32) -> String {
     format!("ticket {id:04}")
 }
 
+/// The number of a ticket file's name, `0032` of `0032-slug.md`: four
+/// digits or more, a `-`, a slug that isn't empty, and `.md` (lower case,
+/// the only files the lint reads). The ticket lint and the guard share
+/// this one rule, so a file one of them reads is never skipped by the
+/// other.
+pub fn ticket_number(file: &str) -> Option<&str> {
+    let (number, slug) = file.strip_suffix(".md")?.split_once('-')?;
+    let digits = number.len() >= 4 && number.bytes().all(|b| b.is_ascii_digit());
+    (digits && !slug.is_empty()).then_some(number)
+}
+
 /// The id of a ticket file, `tickets/open/0032-slug.md`; `None` for any
 /// other path.
 pub fn file_id(path: &str) -> Option<u32> {
@@ -84,11 +100,7 @@ pub fn file_id(path: &str) -> Option<u32> {
     if !TICKET_DIRS.contains(&dir) {
         return None;
     }
-    let (digits, rest) = name.split_once('-')?;
-    let markdown = Path::new(rest)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
-    if markdown { parse_id(digits) } else { None }
+    ticket_number(name)?.parse().ok()
 }
 
 /// The ids among `paths`, each with the first path that has it.
@@ -167,18 +179,23 @@ pub fn reservation_message(name: &str, owner: &str) -> String {
     format!("Reserve {name}\n\n{OWNER}{owner}")
 }
 
-/// The `<owner>/<repo>` a remote's URL names: after `github.com` for
-/// GitHub's (`https://github.com/o/r.git`, `git@github.com:o/r`), else its
-/// last two path segments.
+/// The `<owner>/<repo>` a remote's URL names: the last two segments of
+/// its path, never of its host or port. The path of a URL with a scheme
+/// (`ssh://git@ssh.github.com:443/o/r.git`) follows its authority; of an
+/// scp-like one (`git@github.com:o/r.git`) the first `:`; else it is the
+/// whole (a local path).
 pub fn repo_of(url: &str) -> String {
-    let url = url.trim().trim_end_matches('/');
+    let url = url.trim().trim_end_matches(['/', '\\']);
     let url = url.strip_suffix(".git").unwrap_or(url);
-    if let Some((_, rest)) = url.split_once("github.com")
-        && let Some(path) = rest.get(1..)
-    {
-        return path.to_owned();
-    }
-    let mut parts = url.rsplit(['/', '\\', ':']);
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),
+        None => match url.split_once(':') {
+            // `C:\…` is a Windows drive, not an scp-like host.
+            Some((host, path)) if host.len() > 1 && !host.contains(['/', '\\']) => path,
+            _ => url,
+        },
+    };
+    let mut parts = path.rsplit(['/', '\\']).filter(|p| !p.is_empty());
     let repo = parts.next().unwrap_or_default();
     let owner = parts.next().unwrap_or_default();
     format!("{owner}/{repo}")
@@ -231,8 +248,14 @@ pub trait Origin {
     fn merge_base(&self) -> Result<String, String>;
     /// This checkout's ticket files, on disk.
     fn local(&self) -> Result<Vec<String>, String>;
-    /// The open PRs.
+    /// The open PRs of `origin`'s repository.
     fn open_prs(&self) -> Result<Vec<OpenPr>, String>;
+    /// `origin`'s repository, `<owner>/<repo>`.
+    fn repo(&self) -> Result<String, String>;
+    /// Every ticket file ever added on [`MAIN`]: an id once given stays
+    /// taken after its file is gone (a revert), and after its reservation
+    /// was pruned.
+    fn history(&self) -> Result<Vec<String>, String>;
     /// The reservations' refs on `origin`.
     fn reserved(&self) -> Result<Vec<Held>, String>;
     /// The owner a reservation's commit names, if it names one.
@@ -335,10 +358,15 @@ impl Origin for GitOrigin {
     }
 
     fn open_prs(&self) -> Result<Vec<OpenPr>, String> {
+        // `origin`'s, named: `gh` would otherwise follow `GH_REPO` or its
+        // own choice of remote.
+        let repo = self.origin_repo()?;
         let out = Command::new(&self.gh)
             .args([
                 "pr",
                 "list",
+                "--repo",
+                &repo,
                 "--state",
                 "open",
                 "--limit",
@@ -357,6 +385,34 @@ impl Origin for GitOrigin {
             ));
         }
         open_prs(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    fn repo(&self) -> Result<String, String> {
+        self.origin_repo()
+    }
+
+    fn history(&self) -> Result<Vec<String>, String> {
+        let out = git::text(
+            &self.root,
+            &[
+                "-c",
+                "core.quotePath=false",
+                "log",
+                "--format=",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=A",
+                MAIN,
+                "--",
+                "tickets/open/",
+                "tickets/done/",
+            ],
+        )?;
+        Ok(out
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect())
     }
 
     fn reserved(&self) -> Result<Vec<Held>, String> {
@@ -527,7 +583,15 @@ pub fn next(
         }
         Err(e) => out.warnings.push(format!(
             "the open PRs were not read ({e}): an id an open PR has taken may be printed; \
-             check them by hand (`{LIST_BY_HAND}`)"
+             check them by hand (`{}`)",
+            by_hand(origin)
+        )),
+    }
+    match origin.history() {
+        Ok(found) => paths.extend(found),
+        Err(e) => out.warnings.push(format!(
+            "origin/main's history was not read ({e}): an id given before and since removed \
+             may be printed"
         )),
     }
     let mut taken: BTreeSet<u32> = ids(&paths).into_keys().collect();
@@ -747,6 +811,12 @@ fn reserve_inner(
     if let Some(path) = ids(&main).get(&id) {
         return Err(format!("{label} is on origin/main ({path}); {take_new}"));
     }
+    if let Some(path) = ids(&origin.history()?).get(&id) {
+        return Err(format!(
+            "{label} was given before ({path}, in origin/main's history), and an id is never \
+             reused; {take_new}"
+        ));
+    }
     match origin.open_prs() {
         Ok(prs) => {
             warnings.extend(unlisted(&prs));
@@ -762,7 +832,8 @@ fn reserve_inner(
             }
         }
         Err(e) => warnings.push(format!(
-            "the open PRs were not read ({e}); check them by hand (`{LIST_BY_HAND}`)"
+            "the open PRs were not read ({e}); check them by hand (`{}`)",
+            by_hand(origin)
         )),
     }
     let held = origin.reserved()?;
@@ -784,22 +855,21 @@ fn reserve_inner(
             )),
         })
     };
-    let said = if let Some(answer) = existing(&held) {
-        // Already this owner's: checked again, as a new ref would be, since a
-        // PR may have merged the id after the reads above.
-        let said = answer?;
-        match recheck(origin, id, owner) {
-            Recheck::Clear => said,
-            Recheck::Unchecked(why) => {
-                warnings.push(format!("{name} is kept, but {why}"));
-                said
-            }
-            Recheck::Held(holder) => {
-                return Err(format!(
-                    "{label} is {holder}, though {name} is reserved for {owner}; {take_new}"
-                ));
-            }
+    // Already this owner's: checked again, as a new ref would be, since a
+    // PR may have merged the id after the reads above. The ref isn't this
+    // run's, so it is never deleted here.
+    let confirm = |said: String, warnings: &mut Vec<String>| match recheck(origin, id, owner) {
+        Recheck::Clear => Ok(said),
+        Recheck::Unchecked(why) => {
+            warnings.push(format!("{name} is kept, but {why}"));
+            Ok(said)
         }
+        Recheck::Held(holder) => Err(format!(
+            "{label} is {holder}, though {name} is reserved for {owner}; {take_new}"
+        )),
+    };
+    let said = if let Some(answer) = existing(&held) {
+        confirm(answer?, warnings)?
     } else {
         match origin.create(&name, owner) {
             Ok(commit) => match recheck(origin, id, owner) {
@@ -814,8 +884,10 @@ fn reserve_inner(
                     return Err(format!("{label} is {holder}; {take_new}{left}"));
                 }
             },
+            // Another run won the race: for this owner too, it is checked
+            // again.
             Err(NotCreated::Lost) => match existing(&origin.reserved()?) {
-                Some(answer) => answer?,
+                Some(answer) => confirm(answer?, warnings)?,
                 None => return Err(format!("{name} changed while it was created; run it again")),
             },
             Err(NotCreated::Refused(why)) => return Err(format!("not reserved: {why}")),
@@ -834,6 +906,11 @@ pub struct FakeOrigin {
     pub main: RefCell<Vec<String>>,
     /// Files that reach `main` from the second fetch on.
     pub later_main: Vec<String>,
+    /// Ticket files once added on `main`, since removed.
+    pub history: Vec<String>,
+    /// Names another run creates first for this same owner, each the moment
+    /// it is pushed.
+    pub own_races: RefCell<BTreeSet<String>>,
     /// The base revisions' ticket files, by name; [`MAIN`] reads `main`.
     pub revs: BTreeMap<String, Vec<String>>,
     /// The checkout's ticket files.
@@ -909,6 +986,16 @@ impl Origin for FakeOrigin {
         self.prs.clone().unwrap_or_else(|| Ok(Vec::new()))
     }
 
+    fn repo(&self) -> Result<String, String> {
+        Err("no remote".to_owned())
+    }
+
+    fn history(&self) -> Result<Vec<String>, String> {
+        let mut found = self.main.borrow().clone();
+        found.extend(self.history.iter().cloned());
+        Ok(found)
+    }
+
     fn reserved(&self) -> Result<Vec<Held>, String> {
         if let Some(why) = &self.unreadable {
             return Err(why.clone());
@@ -941,6 +1028,12 @@ impl Origin for FakeOrigin {
             refs.insert(
                 name.to_owned(),
                 ("race".to_owned(), Some("other/repo:racer".to_owned())),
+            );
+        }
+        if self.own_races.borrow_mut().remove(name) {
+            refs.insert(
+                name.to_owned(),
+                ("own-race".to_owned(), Some(owner.to_owned())),
             );
         }
         if refs.contains_key(name) {

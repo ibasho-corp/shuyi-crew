@@ -172,7 +172,7 @@ fn without_gh_it_warns_and_says_to_check_by_hand() {
     assert!(
         out.warnings
             .iter()
-            .any(|w| w.contains("gh pr list --state open --limit 1000")),
+            .any(|w| w.contains("--state open --limit 1000")),
         "{out:?}"
     );
 }
@@ -309,4 +309,86 @@ fn a_reservations_message_names_its_owner() {
     assert!(message.contains("refs/shuyi-crew/ids/ticket/0032"));
     assert_eq!(ids::owner_in(&message).as_deref(), Some(OWNER));
     assert_eq!(ids::owner_in("Reserve x\n\nNonce: 1"), None);
+}
+
+#[test]
+fn the_lint_and_the_guard_read_one_file_name_rule() {
+    assert_eq!(ids::ticket_number("0042-x.md"), Some("0042"));
+    assert_eq!(ids::ticket_number("0042-.md"), None, "an empty slug");
+    assert_eq!(
+        ids::ticket_number("0042-x.MD"),
+        None,
+        "the lint reads `.md`"
+    );
+    assert_eq!(ids::ticket_number("042-x.md"), None);
+    assert_eq!(ids::file_id("tickets/open/0042-.md"), None);
+    assert_eq!(ids::file_id("tickets/open/0042-x.MD"), None);
+    // The lint rejects the empty slug outright, so it is never skipped.
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("empty-slug");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("open")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.join("open/0042-.md"),
+        "---\nid: \"0042\"\ntitle: t\ntype: bug\nmilestone: m\nmodel: m\neffort: low\n\
+         status: todo\nblocked_by: []\nnick_input: none\ncompleted:\n---\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let report = xtask::ticket_lint::lint(&dir, &xtask::ticket_lint::GhEngineTickets::default());
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("open/0042-.md") && e.contains("NNNN-slug.md")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_remotes_port_and_host_are_never_its_repository() {
+    for url in [
+        "ssh://git@ssh.github.com:443/ibasho-corp/shuyi-crew.git",
+        "ssh://git@github.com/ibasho-corp/shuyi-crew",
+        "https://github.com:443/ibasho-corp/shuyi-crew.git/",
+        "git@github.com:ibasho-corp/shuyi-crew.git",
+        r"D:\git\ibasho-corp\shuyi-crew.git",
+    ] {
+        assert_eq!(ids::repo_of(url), "ibasho-corp/shuyi-crew", "{url}");
+    }
+}
+
+#[test]
+fn an_id_given_before_and_since_removed_from_main_is_never_given_again() {
+    let mut fake = origin();
+    // 0042 merged, its ref was pruned, and a revert removed its file.
+    fake.history = paths(&["tickets/open/0042-reverted.md"]);
+    let out = next(&fake, 1, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0043"], "{out:?}");
+    let out = reserve(&fake, 42, OWNER);
+    assert!(
+        out.errors
+            .iter()
+            .any(|e| e.contains("given before") && e.contains("0042-reverted.md")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_reserve_that_loses_to_its_own_owner_checks_main_again() {
+    let mut fake = origin();
+    fake.own_races.borrow_mut().insert(ref_name(11));
+    // 0011 merges after the first read: the race's winner left its ref.
+    fake.later_main = paths(&["tickets/open/0011-merged.md"]);
+    let out = reserve(&fake, 11, OWNER);
+    assert!(
+        out.errors.iter().any(|e| e.contains("on origin/main")),
+        "{out:?}"
+    );
+    // The ref is the other run's: never deleted here.
+    assert!(fake.owners().contains_key(&ref_name(11)));
+    // Without the merge, the same race is a success.
+    let fake = origin();
+    fake.own_races.borrow_mut().insert(ref_name(11));
+    let out = reserve(&fake, 11, OWNER);
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(out.lines[0].contains("already reserved"), "{out:?}");
 }

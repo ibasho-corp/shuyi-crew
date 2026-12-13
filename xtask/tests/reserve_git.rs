@@ -99,7 +99,7 @@ fn a_reservation_is_created_read_back_judged_and_pruned() {
     assert!(
         out.warnings
             .iter()
-            .any(|w| w.contains("gh pr list --state open --limit 1000")),
+            .any(|w| w.contains("--state open --limit 1000")),
         "{out:?}"
     );
     let held = repo.reserved().unwrap_or_else(|e| panic!("{e}"));
@@ -198,4 +198,29 @@ fn a_push_refused_prints_not_reserved_and_exits_clean() {
         out.warnings.iter().any(|w| w.starts_with("not reserved: ")),
         "{out:?}"
     );
+}
+
+#[test]
+fn ticket_lint_takes_a_relative_tickets_folder_with_base() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or_else(|| panic!("no workspace root"))
+        .to_path_buf();
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args([
+            "ticket-lint",
+            "tickets",
+            "--base",
+            "HEAD",
+            "--pr-branch",
+            "x",
+            "--pr-head-repo",
+            "o/r",
+        ])
+        .current_dir(&root)
+        .output()
+        .unwrap_or_else(|e| panic!("xtask didn't run: {e}"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("the base can't be read"), "{stderr}");
+    assert!(!stderr.contains("reserved ids"), "{stderr}");
 }

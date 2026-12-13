@@ -251,6 +251,14 @@ Deviations:
   fetches only when reserving), so the id a maintainer picks for a
   fork is read from `main` as it is.
 
+From the review: `next-id` and `reserve` also count every ticket file
+ever added on `origin/main` (`git log --diff-filter=A`), so an id stays
+given after a revert removes its file and its ref was pruned; `gh pr
+list` names `origin`'s repository with `--repo`; the lint and the guard
+share one file-name rule (`ids::ticket_number`: an empty slug or `.MD`
+is no ticket to either, and the lint fails it); `repo_of` reads a
+remote's path, never its host or port.
+
 PRs open when this lands: none was open on 2026-12-13
 (`gh pr list --state open` empty), so no id needed reserving.
 

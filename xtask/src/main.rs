@@ -174,7 +174,11 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
     // The guard reads the repository the tickets folder is in; a folder
     // named without `--base` (a fixture) is linted alone.
     if lint.dir.is_none() || lint.base.is_some() {
-        let root = tickets.parent().unwrap_or(&tickets);
+        // `tickets` alone has the parent `""`, where no program starts.
+        let root = tickets
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let origin = GitOrigin::new(root);
         let repo = lint
             .head_repo

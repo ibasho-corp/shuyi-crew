@@ -438,8 +438,7 @@ fn unquote(value: &str) -> &str {
 
 /// The number a ticket file name starts with: `0001` of `0001-….md`.
 fn file_number(file: &str) -> Option<&str> {
-    let (number, rest) = file.split_once('-')?;
-    (is_number(number) && !rest.is_empty()).then_some(number)
+    ids::ticket_number(file)
 }
 
 /// A ticket number: four digits or more.
