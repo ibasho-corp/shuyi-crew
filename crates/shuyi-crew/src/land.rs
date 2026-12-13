@@ -201,13 +201,7 @@ fn land(
         remote_branch: None,
         held: None,
         adopted: None,
-        logs: store.dir().join("land").join(item).join(format!(
-            "{}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
-            std::process::id()
-        )),
+        logs: attempt_folder(&store.dir().join("land").join(item))?,
         mutated: false,
         published: false,
     };
@@ -376,7 +370,15 @@ impl Lander<'_> {
 
     /// Takes the lock, waiting while another landing holds it.
     fn take(&mut self, lock: Lock, every: Duration, wait: Option<Duration>) -> Result<(), Failure> {
-        let deadline = wait.and_then(|w| Instant::now().checked_add(w));
+        let deadline = match wait {
+            None => None,
+            Some(w) => Some(Instant::now().checked_add(w).ok_or_else(|| {
+                Failure::new(format!(
+                    "`--wait` of {}s is past what the clock can count",
+                    w.as_secs()
+                ))
+            })?),
+        };
         let mut waited = false;
         let mut first = true;
         let mut holder = "another landing".to_owned();
@@ -694,7 +696,6 @@ impl Lander<'_> {
                 })
                 .collect(),
         };
-        fs::create_dir_all(&self.logs).map_err(|e| format!("{}: {e}", self.logs.display()))?;
         let log = self.logs.join(format!("{name}.log"));
         fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
         let mut code = None;
@@ -940,6 +941,37 @@ impl Lander<'_> {
         }
         out
     }
+}
+
+/// A new folder under `under` for this attempt's logs, made exclusively
+/// (`<secs>-<pid>`, then `-2`, `-3`... while one exists), so no attempt
+/// ever writes into another's.
+fn attempt_folder(under: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(under).map_err(|e| format!("{}: {e}", under.display()))?;
+    let stem = format!(
+        "{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        std::process::id()
+    );
+    for n in 1..=1000 {
+        let name = if n == 1 {
+            stem.clone()
+        } else {
+            format!("{stem}-{n}")
+        };
+        let path = under.join(name);
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "{}: no free folder for this attempt's logs",
+        under.display()
+    ))
 }
 
 /// What one look at the land ref found.
@@ -1555,6 +1587,18 @@ mod tests {
             Record::parse(&pushed.message().replace("Tree: t\n", "")),
             None
         );
+    }
+
+    #[test]
+    fn each_attempt_gets_a_folder_of_its_own() {
+        let under =
+            std::env::temp_dir().join(format!("shuyi-crew-attempts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&under);
+        let a = attempt_folder(&under).unwrap_or_else(|e| panic!("{e}"));
+        let b = attempt_folder(&under).unwrap_or_else(|e| panic!("{e}"));
+        assert_ne!(a, b);
+        assert!(a.is_dir() && b.is_dir());
+        let _ = fs::remove_dir_all(&under);
     }
 
     #[test]
