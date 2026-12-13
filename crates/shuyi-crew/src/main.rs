@@ -1,10 +1,14 @@
 //! `shuyi-crew`, the program: runs many agent sessions on one repository's
-//! tickets at once. Today it reads a project's `shuyi-crew.ron` and runs
-//! the commands it names (ticket 0002); planning comes with the planner.
+//! tickets at once. It measures the machine for a run's cap (ticket 0003),
+//! and reads a project's `shuyi-crew.ron` and runs the commands it names
+//! (ticket 0002); planning comes with the planner.
 
 mod config;
 mod run;
 
+use shuyi_crew::cap::{SessionNeed, building_sessions, run_cap};
+use shuyi_crew::cap_report;
+use shuyi_crew::machine::{Machine, ThisMachine};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -19,6 +23,8 @@ It reaches a project only through the commands its shuyi-crew.ron names
 Without a shuyi-crew.ron there, it says so and exits 0, doing nothing.
 
 usage:
+  shuyi-crew cap [--agents <n>]   the run's cap: the lower of <n> and the
+                                  building sessions this machine fits
   shuyi-crew items                print the items ready to start, one a line,
                                   its id first
   shuyi-crew footprint <id>       print an item's footprint (JSON)
@@ -49,6 +55,15 @@ fn main() -> ExitCode {
         ["--version" | "-V"] => {
             println!("shuyi-crew {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
+        }
+        ["cap"] => return cap(None),
+        ["cap", "--agents", n] => {
+            return match n.parse::<u32>() {
+                Ok(n) if n > 0 => cap(Some(n)),
+                _ => usage(&format!(
+                    "`--agents` takes a whole number from 1, not `{n}`"
+                )),
+            };
         }
         ["items"] => Subcommand::Items,
         ["footprint", id] => Subcommand::Footprint((*id).to_owned()),
@@ -155,4 +170,24 @@ fn usage(why: &str) -> ExitCode {
 fn error(why: &str) -> ExitCode {
     eprintln!("shuyi-crew: {why}");
     ExitCode::FAILURE
+}
+
+/// Prints the run's cap. The worktrees are measured where the program
+/// runs; the per-session need is the default until `shuyi-crew.ron` is
+/// read (ticket 0007).
+fn cap(agents: Option<u32>) -> ExitCode {
+    let measures = match ThisMachine.measure(Path::new(".")) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("shuyi-crew: can't measure the machine: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cap = run_cap(agents, building_sessions(measures, SessionNeed::DEFAULT));
+    print!("{}", cap_report(&cap));
+    if cap.cap == 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }

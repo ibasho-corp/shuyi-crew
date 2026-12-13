@@ -29,14 +29,24 @@ on standard error and exits 0, doing nothing.
         // block the id is taken from.
         new_id: Option<String>,
         // The checks a branch passes before it lands; exit 0 is a pass.
+        // `{jobs}`, if present, is the cores this session's build may use.
         checks: [String],
     ),
+    // What one building session needs; the default when absent.
+    session: Option<(
+        cores: u32,       // logical cores, default 2
+        memory_mib: u64,  // memory, default 4096
+        disk_mib: u64,    // disk for a worktree and its build, default 10240
+    )>,
 )
 ```
 
 What the program checks when it reads the file:
 
 - `version` is `1`; no other field than these, at either level.
+  `session` and `{jobs}` aren't read yet (ticket 0007): until then a
+  file with `session` is refused by name, and a check's `{jobs}` is run
+  as written.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`, and `new_id`, when
   given, has `{block}`.
@@ -74,6 +84,18 @@ Output that isn't JSON where JSON is read is an error naming the
 command. Shuyi Crew doesn't interpret the JSON yet: the planner (3701
 onward) does. `doubts` and `new_id` are read and checked, and no
 subcommand runs them yet.
+
+## A run's cap and `session`
+
+A run starts at most as many building sessions at once as the machine
+fits: its logical cores, its free memory and the free disk on the
+worktrees' volume, each divided by what `session` says one session needs
+(each at least 1), and the lowest of the three. The user's agent count
+caps it again (`shuyi-crew cap --agents <n>` prints both and why). With
+more than one session building, each gets the machine's cores divided
+among them, as `{jobs}` in its `checks` commands: a Rust project writes
+`cargo build --jobs {jobs}` so ten builds don't each claim every core.
+A command without `{jobs}` runs as written.
 
 ## Example: Shuyi Engine's profile
 
