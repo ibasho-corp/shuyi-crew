@@ -1,0 +1,144 @@
+---
+id: "0006"
+title: "A Shuyi Crew release reaches the projects that pin it: it is tested against Shuyi Engine's main, wakes the engine's and the game's watchers, and lists which releases each of them is green on"
+type: infra
+milestone: First release
+model: sonnet-5 / gpt-6.1-terra
+effort: medium
+status: todo
+blocked_by: []
+nick_input: setup
+completed:
+---
+
+# 0006 — A release reaches the projects that pin Shuyi Crew
+
+## Context
+
+Nick decided on 2026-12-12 (Shuyi Engine's `docs/decisions.md`, *Shuyi
+Crew is required to develop the engine and the game, and optional to use
+the engine*): "as far as developing the engine - it is required, as far
+as using the engine - optional", and the engine pins Shuyi Crew. So
+Shuyi Engine and Visions of Shuyi pin a Shuyi Crew revision, as the game
+pins the engine (`engine#3772` for the engine; a game ticket for the
+game). This ticket is Shuyi Crew's side of that, as the engine's
+`notify-dependents.yml` and its release's wait for the game's green
+(`engine#3551`) are the engine's side of the game's pin.
+
+(This ticket first said Shuyi Crew pins the engine. It doesn't: the
+projects that use Shuyi Crew pin it. Its nightly run against the
+engine's `main`, 0002's, stays the early warning.)
+
+A workflow's own `GITHUB_TOKEN` reaches only this repository, so waking
+another repository's watcher needs a token of its own, as the engine's
+`DEPENDENTS_DISPATCH_TOKEN` does for the game.
+
+**Either order with `engine#3770`:** if `engine#3770` is done, 0002's
+nightly run checks each command's answer against the schema version it
+names; if not, nothing to do (`engine#3770` adds the versions, and
+0002 reads them once they exist).
+
+## Nick input
+
+**Setup** (Nick's own clicks; an agent never makes a token or changes a
+setting). The session writes these steps in its PR body, checked against
+GitHub's pages on the day, and checks the result read-only after:
+
+1. At `https://github.com/settings/personal-access-tokens/new`, make a
+   fine-grained token: resource owner `ibasho-corp`; *Only select
+   repositories*: `ibasho-corp/shuyi-engine` and
+   `ibasho-corp/visions-of-shuyi`; repository permission *Actions*:
+   *Read and write*, and nothing else; an expiry of a year.
+2. At `https://github.com/ibasho-corp/shuyi-crew/settings/environments`,
+   *New environment* `dependents`; under *Deployment branches and tags*,
+   *Selected branches and tags* with `main` and the tags `v*`; add the
+   environment secret `DEPENDENTS_DISPATCH_TOKEN` with the token.
+3. At `https://github.com/ibasho-corp/shuyi-crew/settings/variables/actions`,
+   add the repository variable `DEPENDENT_WORKFLOWS`:
+   `ibasho-corp/shuyi-engine crew-watch.yml` and, once the game has its
+   watcher, `ibasho-corp/visions-of-shuyi crew-watch.yml`, one a line.
+4. Before the token expires, make a new one the same way and replace the
+   secret.
+
+Until the secret exists, the workflow prints a notice and passes.
+
+## Scope
+
+**In:**
+- **`.github/workflows/notify-dependents.yml`**, copied from Shuyi
+  Engine's (with a line saying where from): on a push to `main` (before
+  the first release) and on a published release, it starts each
+  `DEPENDENT_WORKFLOWS` line's watcher with `gh workflow run <file>
+  --repo <repo> --ref main -f crew_sha=<sha>`, in the `dependents`
+  environment, `permissions: {}`. A dependent's problem is a warning,
+  never a red `main` here.
+- **The projects that pin it lag on purpose** (Nick, 2026-12-12: "game
+  on crew v1 engine on crew v50 crew on v100 at head"), so a release
+  never waits for one of them to pin it. What gates a release is this
+  repository's own CI, and 0002's run of the engine's commands at the
+  engine's `main`, green on the commit it tags.
+- **Which releases each project is green on**: Shuyi Engine's CI sets a
+  commit status `shuyi-engine` on the Shuyi Crew commit it pins, once
+  its own `main` is green there (`engine#3772`), and the game a
+  `visions-of-shuyi` status once it pins Shuyi Crew. `shuyi-crew
+  pinned-by` reads them (`gh api
+  repos/ibasho-corp/shuyi-crew/commits/<sha>/statuses` for each release
+  tag) and prints, per project, the newest release it is green on and
+  how many releases behind the head that is. It reports; it fails
+  nothing.
+- `docs/releasing.md`: the order of a release (CI and the engine run
+  green on `main`, tag, 0005's publish, the watchers woken), and that a
+  pinned project moves its pin when it chooses.
+
+**Out (do not do):**
+- The pins themselves, their watchers and ledgers: `engine#3772`, and a
+  game ticket.
+- Opening pin PRs in another repository: a pin PR opened by a workflow's
+  token starts no CI there, so each project's watcher files an issue and
+  a session moves its pin.
+- A pin of Shuyi Engine here: Shuyi Crew tests against the engine's
+  `main` (0002) and is pinned, not pinning.
+
+**Estimated size:** about 500 lines (code 150, tests 100, workflows
+100, docs 150).
+
+## Implementation steps
+
+1. `notify-dependents.yml`, its actions pinned by hash as the rest of
+   CI's.
+2. `shuyi-crew pinned-by`, its `gh` call behind a trait so tests feed
+   it statuses.
+3. `docs/releasing.md`.
+4. Nick's setup steps in the PR body; after the merge, one push to
+   `main` that starts the engine's watcher (its run linked in the
+   completion notes).
+
+## Acceptance criteria
+
+- [ ] A push to `main` with the secret set starts the engine's
+      `crew-watch.yml` with `crew_sha` (its run linked); without the
+      secret, the workflow passes with a notice.
+- [ ] `pinned-by` prints, per project, the newest release with its
+      `success` status and how far behind the head it is, and exits 0
+      whatever it finds (tests with fed statuses).
+- [ ] `docs/releasing.md` gives the order of a release, and no step of
+      it waits for a project to move its pin.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      `cargo test --workspace` and `cargo deny check` pass.
+
+## Tests required
+
+- Unit: `pinned-by` on fed statuses (none, `pending`, `failure`,
+  `success` on an old release and none since, the game's missing before
+  it pins).
+- The workflow: one run after the merge, by hand, in the completion
+  notes.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket: what was done,
+deviations, notes for Nick, and always a `Follow-ups:` line naming the
+tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
+line: what now fails if the problem comes back, or `Guard: none, <why>`.
+A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
+moved to NNNN)` or `(not done: dropped, <why>)`.)*
