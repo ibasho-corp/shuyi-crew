@@ -188,7 +188,9 @@ None.
   still be in use elsewhere and asks the user, and continues only on
   their yes. Continuing means working from origin's tip: under (b),
   (c) or the user's yes, a local branch that lacks origin's commits is
-  first fast-forwarded to it (`git merge --ff-only origin/<branch>`);
+  first fast-forwarded to it (`git switch t<NNNN>-<slug>`, then
+  `git merge --ff-only origin/<branch>`, so the merge never moves
+  whatever branch the session was on, such as `main`);
   one that has diverged (commits of its own too) is kept as it is, and
   the session names it and origin's branch and stops for the user, as
   on the refused-push path (no automatic rebase). A session in another clone that resumed the branch and

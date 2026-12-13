@@ -114,9 +114,11 @@ judges each such issue under its rule when it lands.
 **A pending issue** (`unscored` or `none-completed`) is judged only by
 a later round's verdict on an arm with its part off (the part's
 `off_switch`), run on the issue's harness at its version or a later
-one: the monthly round's, or the round of a later `harness-change`
-issue on the same part and harness, whose verdict closes both. A
-verdict on another harness says nothing of this one, and an older
+one and on the issue's model: the monthly round's, or the round of a
+later `harness-change` issue on the same part, harness and model,
+whose verdict closes both. Each issue records the model its round ran
+on (a model release note's own model, else the round's). A verdict on
+another harness or model says nothing of this one, and an older
 version is no longer what users run. A whole-Crew-against-plain
 verdict doesn't isolate the part, so it judges no pending issue, and
 a part with no `off_switch` (every coordination part) waits for the
@@ -390,7 +392,8 @@ weekly digest and the backfill (steps 6–7) into a new Crew ticket.
       gave a whole-Crew verdict, with no rerun and never with *keep*,
       *thin* or *retire*; a fixture `unscored` Claude Code issue on a
       part with an `off_switch` is not closed by a Codex round's
-      verdict on that part.
+      verdict on that part, nor by a Claude Code round on another
+      model.
 - [ ] With 0012 not done, a fixture issue with a round's result stays
       open with `awaits-rule` and is never closed with *keep*, *thin*
       or *retire*.
