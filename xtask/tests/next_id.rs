@@ -481,3 +481,15 @@ impl Origin for Flaky {
         self.inner.delete(name, commit)
     }
 }
+
+#[test]
+fn a_pr_list_as_long_as_its_limit_is_not_a_whole_read() {
+    let one = r#"{"number":1,"changedFiles":0,"files":[],"headRefName":"b",
+        "headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"}}"#;
+    let limit: usize = ids::PR_LIMIT.parse().unwrap_or_else(|e| panic!("{e}"));
+    let full = format!("[{}]", vec![one; limit].join(","));
+    let err = ids::open_prs(&full).err().unwrap_or_default();
+    assert!(err.contains("may be unseen"), "{err}");
+    let fewer = format!("[{}]", vec![one; limit - 1].join(","));
+    assert!(ids::open_prs(&fewer).is_ok());
+}

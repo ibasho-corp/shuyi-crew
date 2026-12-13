@@ -61,6 +61,10 @@ fn by_hand(origin: &dyn Origin) -> String {
 const UNVERIFIED: &str = "NOT VERIFIED: the re-check couldn't read everything (the warning says what); check \
      the id is free before using it";
 
+/// The most open PRs `gh pr list` is asked for; an answer this long may
+/// not be all of them.
+pub const PR_LIMIT: &str = "1000";
+
 /// How an error says to take another id.
 const TAKE_NEW: &str = "take a new one with `cargo xtask next-id ticket`";
 
@@ -385,7 +389,7 @@ impl Origin for GitOrigin {
                 "--state",
                 "open",
                 "--limit",
-                "1000",
+                PR_LIMIT,
                 "--json",
                 "number,files,changedFiles,headRefName,headRepository,headRepositoryOwner",
             ])
@@ -529,6 +533,17 @@ pub fn open_prs(json: &str) -> Result<Vec<OpenPr>, String> {
     let Some(prs) = prs.as_array() else {
         return Err("`gh pr list` answered no list".to_owned());
     };
+    // As many as asked for: more may be open, unseen, so the read is not
+    // whole and is never taken for a clean one.
+    if PR_LIMIT
+        .parse()
+        .is_ok_and(|limit: usize| prs.len() >= limit)
+    {
+        return Err(format!(
+            "`gh pr list` gave {} open PRs, its limit of {PR_LIMIT}: some may be unseen",
+            prs.len()
+        ));
+    }
     let text = |pr: &serde_json::Value, path: &[&str]| -> String {
         path.iter()
             .try_fold(pr, |value, key| value.get(key))
