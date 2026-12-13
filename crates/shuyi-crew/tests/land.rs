@@ -856,19 +856,25 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     adopted_elsewhere(&one);
     let out = crew(&one, &["land", "0001", "--every", "1", "--wait", "1"]);
     assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
-    let out = ok(&two, &["land", "--break"]);
-    assert!(out.contains("its push still holds it"), "{out}");
-    assert!(!land_message(&two).contains("Adopter-Host"));
+    // Its pull request closes (its branch gone) while that landing may
+    // still run: the lock holds all the same.
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
     let out = crew(&two, &["land", "0003", "--every", "1", "--wait", "1"]);
     assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    assert!(land_message(&two).contains("Adopter-Host"));
     // A pull request's project never pushes main itself.
     let out = crew(&two, &["push-main"]);
     assert!(stderr(&out).contains("lands by pull request"), "{out:?}");
 
-    // Closed: its branch is gone from origin.
-    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    // Cleared by a person, the push's own rule applies: closed, freed.
+    let out = ok(&two, &["land", "--break"]);
+    assert!(out.contains("its push still holds it"), "{out}");
+    assert!(!land_message(&two).contains("Adopter-Host"));
     ok(&two, &["land", "0003"]);
     let journal = events(&two);
+    find(&journal, |e| {
+        is(e, "land-lock", "0001", "why", "adopter broken")
+    });
     find(&journal, |e| is(e, "land-lock", "0001", "why", "closed"));
 
     // A landing that fails before its push lets go at once.
