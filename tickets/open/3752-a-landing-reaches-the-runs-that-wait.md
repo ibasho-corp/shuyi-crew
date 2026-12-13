@@ -340,7 +340,11 @@ skills 150).
       it.
 - [ ] With 3704 done, a `land-released` line addressed to a run with an
       open `land-queued` is a pending wake as a `landed` line is:
-      listed, sent, and closed by `woke` or the run's read.
+      listed, sent, and closed by `woke` or the run's read. This holds
+      when the line comes from a `land` run in a terminal that released
+      the lock without a merge (a failed step, or the PR closed
+      unmerged), with no session behind it: the next session's hook
+      points at it and that session sends it.
 - [ ] With 3705 not done, `shuyi work wakes` lists pending and
       `unreachable` waiters.
 - [ ] Two fixture items whose merge is clean but whose combined checks
