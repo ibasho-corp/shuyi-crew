@@ -1059,13 +1059,11 @@ fn move_checked_out(
     let still = git::text(worktree, &["symbolic-ref", "--quiet", "HEAD"]).ok();
     let moved = git::text(root, &["update-ref", name, new, old]);
     if still.as_deref() != Some(name) || moved.is_err() {
-        let back = with_index(worktree, &lock, &["read-tree", "-m", "-u", new, old]);
-        let back = match back {
-            Ok(()) => String::new(),
-            Err(e) => format!(
-                "; and its files could NOT be put back ({e}): some may be at the item, check `git status` there"
-            ),
-        };
+        let back = restored(with_index(
+            worktree,
+            &lock,
+            &["read-tree", "-m", "-u", new, old],
+        ));
         return match moved {
             Err(why) => Err(format!("{why}{back}")),
             Ok(_) if back.is_empty() => Ok(()),
@@ -1097,6 +1095,17 @@ fn move_checked_out(
         );
     }
     Ok(())
+}
+
+/// What an error adds about putting a worktree's files back: nothing when
+/// they went back, else that they didn't and where to look.
+fn restored(back: Result<(), String>) -> String {
+    match back {
+        Ok(()) => String::new(),
+        Err(e) => format!(
+            "; and its files could NOT be put back ({e}): some may be at the item, check `git status` there"
+        ),
+    }
 }
 
 /// Git's `index.lock` this program made, removed when dropped unless it
@@ -1786,6 +1795,15 @@ mod tests {
             Record::parse(&pushed.message().replace("Tree: t\n", "")),
             None
         );
+    }
+
+    #[test]
+    fn a_restore_that_fails_is_said() {
+        assert_eq!(restored(Ok(())), "");
+        let said = restored(Err("`git read-tree` failed: locked".to_owned()));
+        assert!(said.contains("could NOT be put back"), "{said}");
+        assert!(said.contains("`git read-tree` failed: locked"), "{said}");
+        assert!(said.contains("git status"), "{said}");
     }
 
     #[test]
