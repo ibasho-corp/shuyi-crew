@@ -1,10 +1,17 @@
 //! `shuyi-crew`, the program: runs many agent sessions on one repository's
 //! tickets at once. It measures the machine for a run's cap (ticket 0003),
-//! and reads a project's `shuyi-crew.ron` and runs the commands it names
-//! (ticket 0002); planning comes with the planner.
+//! reads a project's `shuyi-crew.ron` and runs the commands it names
+//! (ticket 0002), and keeps the live state every worktree of a clone
+//! shares: the journal, the claims and the watcher (ticket 3703).
 
+mod claim;
 mod config;
+mod git;
+mod live;
+mod refs;
 mod run;
+mod store;
+mod watch;
 
 use shuyi_crew::cap::{SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs};
 use shuyi_crew::cap_report;
@@ -15,7 +22,7 @@ use std::process::ExitCode;
 use config::{Commands, FILE};
 use run::{ProjectCommand, check_id};
 
-const HELP: &str = "\
+const HELP_TEMPLATE: &str = "\
 shuyi-crew: run many agent sessions on one repository's tickets at once
 
 It reaches a project only through the commands its shuyi-crew.ron names
@@ -32,11 +39,16 @@ usage:
   shuyi-crew conflicts <id>...    print which items may run together (JSON)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-  shuyi-crew --help               print this help
+{LIVE}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage.
 ";
+
+/// The help, its live-state lines in.
+fn help() -> String {
+    HELP_TEMPLATE.replace("{LIVE}", live::HELP)
+}
 
 /// A subcommand, its arguments checked.
 enum Subcommand {
@@ -44,6 +56,7 @@ enum Subcommand {
     Footprint(String),
     Conflicts(Vec<String>),
     Checks,
+    Live(live::Live),
 }
 
 fn main() -> ExitCode {
@@ -51,7 +64,7 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let subcommand = match words.as_slice() {
         [] | ["--help" | "-h" | "help"] => {
-            print!("{HELP}");
+            print!("{}", help());
             return ExitCode::SUCCESS;
         }
         ["--version" | "-V"] => {
@@ -73,12 +86,16 @@ fn main() -> ExitCode {
             Subcommand::Conflicts(ids.iter().map(|id| (*id).to_owned()).collect())
         }
         ["checks"] => Subcommand::Checks,
+        _ if let Some(parsed) = live::parse(&words) => match parsed {
+            Ok(live) => Subcommand::Live(live),
+            Err(e) => return usage(&e),
+        },
         _ => return usage(&format!("unknown arguments `{}`", args.join(" "))),
     };
     let ids: &[String] = match &subcommand {
         Subcommand::Footprint(id) => std::slice::from_ref(id),
         Subcommand::Conflicts(ids) => ids,
-        Subcommand::Items | Subcommand::Checks => &[],
+        Subcommand::Items | Subcommand::Checks | Subcommand::Live(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -95,7 +112,11 @@ fn main() -> ExitCode {
         }
         Err(e) => return error(&e),
     };
-    match run(root, &config.commands, &subcommand) {
+    let result = match subcommand {
+        Subcommand::Live(live) => live::run(root, &config.commands, live),
+        subcommand => run(root, &config.commands, &subcommand),
+    };
+    match result {
         Ok(code) => code,
         Err(e) => error(&e),
     }
@@ -129,6 +150,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
             print_json(&command.json(root)?)?;
         }
         Subcommand::Checks => return checks(root, &commands.checks),
+        Subcommand::Live(_) => unreachable!("run by live::run"),
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -180,7 +202,7 @@ fn print_json(value: &serde_json::Value) -> Result<(), String> {
 }
 
 fn usage(why: &str) -> ExitCode {
-    eprintln!("shuyi-crew: {why}\n\n{HELP}");
+    eprintln!("shuyi-crew: {why}\n\n{}", help());
     ExitCode::from(2)
 }
 

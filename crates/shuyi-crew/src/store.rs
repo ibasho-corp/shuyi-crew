@@ -1,0 +1,567 @@
+//! Shuyi Crew's live state: `<git common dir>/shuyi-crew/`, which every
+//! worktree of a clone shares, which no branch tracks, and which outlives
+//! a crashed chat (`docs/live-state.md`).
+//!
+//! - `lock`: held while the journal or the claims are written, so two
+//!   writers, in two worktrees or two threads, take turns.
+//! - `journal.jsonl`: append-only, one [`Event`] a line, its id `E<n>`
+//!   one more than the last line's. Schema:
+//!   `schemas/journal-event.v1.json`.
+//! - `claims.ron`: the resources each live run holds ([`Claims`]).
+//!
+//! A line is written whole, with its newline, and synced before the lock
+//! is let go: a reader takes only lines that end in a newline, so it never
+//! reads a half-written one, and the next writer cuts off what a crash
+//! left half-written (it was never acknowledged).
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::git;
+
+/// The folder's name in the git common directory.
+pub const DIR: &str = "shuyi-crew";
+/// The journal's schema version, each event's `v`.
+pub const VERSION: u32 = 1;
+/// The claims file's schema version.
+pub const CLAIMS_VERSION: u32 = 1;
+
+const LOCK: &str = "lock";
+const JOURNAL: &str = "journal.jsonl";
+const CLAIMS: &str = "claims.ron";
+
+/// One line of the journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// The schema version, [`VERSION`].
+    pub v: u32,
+    /// `E<n>`: unique, and rising down the file.
+    pub id: String,
+    /// When it was written, in seconds since the Unix epoch.
+    pub at: u64,
+    /// The branch it was written on, if any.
+    pub branch: Option<String>,
+    /// The commit `HEAD` was at when it was written, if any.
+    pub head: Option<String>,
+    /// What happened.
+    #[serde(flatten)]
+    pub kind: Kind,
+}
+
+/// What an event says happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Kind {
+    /// A worker started `item` on the event's branch, in `worktree`.
+    Start {
+        /// The item.
+        item: String,
+        /// The worktree's root.
+        worktree: String,
+    },
+    /// A worker ended `item`; `outcome` is its word (`landed`, `abandoned`).
+    Finish {
+        /// The item.
+        item: String,
+        /// How it ended.
+        outcome: String,
+    },
+    /// The worker of `start` went away (its branch or worktree is gone)
+    /// before it said how `item` ended.
+    OutcomeUnknown {
+        /// The item.
+        item: String,
+        /// The `start` event it closes.
+        start: String,
+        /// Why the worker is taken as gone.
+        why: String,
+    },
+    /// The event's branch claimed `resources`.
+    Claim {
+        /// The resources, newly claimed.
+        resources: Vec<String>,
+    },
+    /// The claims of `holder` on `resources` were let go.
+    Release {
+        /// The branch that held them.
+        holder: String,
+        /// The resources.
+        resources: Vec<String>,
+        /// Why: `released`, or why the holder is taken as gone.
+        why: String,
+    },
+    /// `item` is redone because of `caused_by`, another item or a
+    /// decision, not a defect of its own.
+    Rework {
+        /// The item redone.
+        item: String,
+        /// The item or decision that made the redo necessary.
+        caused_by: String,
+    },
+    /// `a` and `b` (a branch, or the base) no longer merge cleanly.
+    Conflict {
+        /// One side.
+        a: String,
+        /// The other side.
+        b: String,
+        /// The paths that conflict.
+        paths: Vec<String>,
+    },
+    /// `a` and `b`, which conflicted, merge cleanly again.
+    Cleared {
+        /// One side.
+        a: String,
+        /// The other side.
+        b: String,
+    },
+}
+
+/// Who writes an event: the branch and the commit it is at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Writer {
+    /// The branch, if any.
+    pub branch: Option<String>,
+    /// `HEAD`'s commit, if any.
+    pub head: Option<String>,
+}
+
+impl Writer {
+    /// The writer in `dir`'s worktree.
+    pub fn here(dir: &Path) -> Self {
+        Self {
+            branch: git::branch(dir).ok(),
+            head: git::head(dir),
+        }
+    }
+}
+
+/// `claims.ron`: every claim of every live run of this clone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claims {
+    /// The schema version, [`CLAIMS_VERSION`].
+    pub version: u32,
+    /// The claims, oldest first.
+    pub claims: Vec<Claim>,
+}
+
+impl Default for Claims {
+    fn default() -> Self {
+        Self {
+            version: CLAIMS_VERSION,
+            claims: Vec::new(),
+        }
+    }
+}
+
+/// One resource held by one run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    /// The resource's id, as the project's `resources` command names it,
+    /// or `path:<path>`.
+    pub resource: String,
+    /// Whether no other run may write it while this one holds it.
+    pub exclusive: bool,
+    /// The holder: its branch.
+    pub branch: String,
+    /// The holder's worktree.
+    pub worktree: String,
+    /// The `claim` event that took it.
+    pub event: String,
+    /// For an exclusive resource, its shared ref on `origin`.
+    pub shared: Option<SharedRef>,
+}
+
+/// An exclusive claim's ref, `refs/shuyi-crew/claims/res/<h>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedRef {
+    /// The ref's full name.
+    pub name: String,
+    /// The commit made for it, which a release leases on.
+    pub commit: String,
+    /// Whether `origin` has it; `false` when it was out of reach, and the
+    /// next claim pushes it again.
+    pub pushed: bool,
+}
+
+/// The live state of one clone.
+#[derive(Debug, Clone)]
+pub struct Store {
+    dir: PathBuf,
+}
+
+/// The store, its lock held until this is dropped.
+pub struct Locked<'a> {
+    store: &'a Store,
+    _lock: File,
+}
+
+impl Store {
+    /// The store of the clone `dir` is in, made if it is missing.
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        Self::at(git::common_dir(dir)?.join(DIR))
+    }
+
+    /// The store in the folder `dir`, made if it is missing.
+    pub fn at(dir: PathBuf) -> Result<Self, String> {
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(Self { dir })
+    }
+
+    /// Takes the lock, waiting for another writer to let it go.
+    pub fn lock(&self) -> Result<Locked<'_>, String> {
+        let path = self.dir.join(LOCK);
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        file.lock()
+            .map_err(|e| format!("{}: can't lock: {e}", path.display()))?;
+        Ok(Locked {
+            store: self,
+            _lock: file,
+        })
+    }
+
+    /// Every whole event in the journal, in order; a last line without its
+    /// newline is a write in progress or a crash's, and isn't read.
+    pub fn events(&self) -> Result<Vec<Event>, String> {
+        let path = self.dir.join(JOURNAL);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        whole_lines(&bytes)
+            .enumerate()
+            .map(|(i, line)| {
+                serde_json::from_slice(line).map_err(|e| format!("{JOURNAL}: line {}: {e}", i + 1))
+            })
+            .collect()
+    }
+}
+
+/// The lines of `bytes` that end in a newline, without it.
+fn whole_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    bytes[..whole]
+        .split(|&b| b == b'\n')
+        .filter(|l| !l.is_empty())
+}
+
+impl Locked<'_> {
+    /// [`Store::events`], under the lock: no event is added meanwhile.
+    pub fn events(&self) -> Result<Vec<Event>, String> {
+        self.store.events()
+    }
+
+    /// Appends an event of `kind` by `writer`, synced to disk, and returns
+    /// it.
+    pub fn append(&self, kind: Kind, writer: &Writer) -> Result<Event, String> {
+        let path = self.store.dir.join(JOURNAL);
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(err)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(err)?;
+        let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        if whole < bytes.len() {
+            // A crash's half line: never acknowledged, so cut off.
+            file.set_len(whole as u64).map_err(err)?;
+        }
+        let last = whole_lines(&bytes).last().map(last_id).transpose()?;
+        let event = Event {
+            v: VERSION,
+            id: format!("E{}", last.unwrap_or(0) + 1),
+            at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            branch: writer.branch.clone(),
+            head: writer.head.clone(),
+            kind,
+        };
+        let mut line = serde_json::to_vec(&event).map_err(|e| e.to_string())?;
+        line.push(b'\n');
+        file.seek(SeekFrom::Start(whole as u64)).map_err(err)?;
+        file.write_all(&line).map_err(err)?;
+        file.sync_data().map_err(err)?;
+        Ok(event)
+    }
+
+    /// The claims, none when the file is missing.
+    pub fn claims(&self) -> Result<Claims, String> {
+        let path = self.store.dir.join(CLAIMS);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Claims::default()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let claims: Claims = ron::from_str(&text).map_err(|e| format!("{CLAIMS}: {e}"))?;
+        if claims.version != CLAIMS_VERSION {
+            return Err(format!(
+                "{CLAIMS}: version {} is not one this program reads (only {CLAIMS_VERSION})",
+                claims.version
+            ));
+        }
+        Ok(claims)
+    }
+
+    /// Replaces the claims: written beside, synced, then renamed over, so
+    /// a crash leaves the old file or the new one, never half of one.
+    pub fn write_claims(&self, claims: &Claims) -> Result<(), String> {
+        let path = self.store.dir.join(CLAIMS);
+        let new = self.store.dir.join(format!("{CLAIMS}.new"));
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let text = ron::ser::to_string_pretty(claims, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())?;
+        let mut file = File::create(&new).map_err(err)?;
+        file.write_all(text.as_bytes()).map_err(err)?;
+        file.write_all(b"\n").map_err(err)?;
+        file.sync_data().map_err(err)?;
+        drop(file);
+        fs::rename(&new, &path).map_err(err)
+    }
+}
+
+/// The number of a whole line's id, `E<n>`.
+fn last_id(line: &[u8]) -> Result<u64, String> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    serde_json::from_slice::<Id>(line)
+        .ok()
+        .and_then(|e| e.id.strip_prefix('E')?.parse().ok())
+        .ok_or_else(|| format!("{JOURNAL}: its last line has no id `E<n>`"))
+}
+
+/// The `start` events with no `finish` or `outcome-unknown` after them for
+/// the same branch and item.
+pub fn open_starts(events: &[Event]) -> Vec<&Event> {
+    let mut open: Vec<&Event> = Vec::new();
+    for event in events {
+        match &event.kind {
+            Kind::Start { .. } => open.push(event),
+            Kind::Finish { item, .. } => {
+                open.retain(|s| !(s.branch == event.branch && start_item(s) == Some(item)));
+            }
+            Kind::OutcomeUnknown { start, .. } => open.retain(|s| &s.id != start),
+            _ => {}
+        }
+    }
+    open
+}
+
+/// The item of a `start` event.
+pub fn start_item(event: &Event) -> Option<&String> {
+    match &event.kind {
+        Kind::Start { item, .. } => Some(item),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> Store {
+        let dir =
+            std::env::temp_dir().join(format!("shuyi-crew-store-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Store::at(dir).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn start(item: &str) -> Kind {
+        Kind::Start {
+            item: item.to_owned(),
+            worktree: "w".to_owned(),
+        }
+    }
+
+    #[test]
+    fn two_writers_append_every_event_with_unique_rising_ids() {
+        let store = temp("threads");
+        std::thread::scope(|s| {
+            for t in 0..2 {
+                let store = &store;
+                s.spawn(move || {
+                    for i in 0..50 {
+                        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+                        lock.append(start(&format!("{t}-{i}")), &Writer::default())
+                            .unwrap_or_else(|e| panic!("{e}"));
+                    }
+                });
+            }
+        });
+        let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+        let ids: Vec<String> = events.iter().map(|e| e.id.clone()).collect();
+        let expected: Vec<String> = (1..=100).map(|n| format!("E{n}")).collect();
+        assert_eq!(ids, expected);
+        for t in 0..2 {
+            for i in 0..50 {
+                let item = format!("{t}-{i}");
+                assert!(
+                    events.iter().any(|e| start_item(e) == Some(&item)),
+                    "{item}"
+                );
+            }
+        }
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_half_written_line_is_never_read_and_the_next_write_cuts_it_off() {
+        let store = temp("torn");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.append(start("a"), &Writer::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let path = store.dir.join(JOURNAL);
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap_or_else(|e| panic!("{e}"));
+        file.write_all(br#"{"v":1,"id":"E2","at":0,"kind":"sta"#)
+            .unwrap_or_else(|e| panic!("{e}"));
+        drop(file);
+        assert_eq!(store.events().map(|e| e.len()), Ok(1));
+        let e = lock
+            .append(start("b"), &Writer::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(e.id, "E2");
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(text.ends_with('\n'));
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn claims_round_trip_and_start_out_empty() {
+        let store = temp("claims");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(lock.claims(), Ok(Claims::default()));
+        let claims = Claims {
+            version: CLAIMS_VERSION,
+            claims: vec![Claim {
+                resource: "rules".to_owned(),
+                exclusive: true,
+                branch: "t1".to_owned(),
+                worktree: "D:/w".to_owned(),
+                event: "E1".to_owned(),
+                shared: Some(SharedRef {
+                    name: "refs/shuyi-crew/claims/res/0123456789abcdef".to_owned(),
+                    commit: "abc".to_owned(),
+                    pushed: false,
+                }),
+            }],
+        };
+        lock.write_claims(&claims).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(lock.claims(), Ok(claims));
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_start_is_open_until_its_finish_or_outcome_unknown() {
+        let event = |id: &str, branch: &str, kind: Kind| Event {
+            v: VERSION,
+            id: id.to_owned(),
+            at: 0,
+            branch: Some(branch.to_owned()),
+            head: None,
+            kind,
+        };
+        let events = [
+            event("E1", "a", start("1")),
+            event("E2", "b", start("2")),
+            event("E3", "c", start("3")),
+            event(
+                "E4",
+                "a",
+                Kind::Finish {
+                    item: "1".to_owned(),
+                    outcome: "landed".to_owned(),
+                },
+            ),
+            event(
+                "E5",
+                "x",
+                Kind::OutcomeUnknown {
+                    item: "2".to_owned(),
+                    start: "E2".to_owned(),
+                    why: "gone".to_owned(),
+                },
+            ),
+        ];
+        let open: Vec<&str> = open_starts(&events).iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(open, ["E3"]);
+    }
+
+    /// The schema file names every kind, and each kind's fields, as the
+    /// code writes them.
+    #[test]
+    fn the_schema_file_matches_the_events() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../schemas/journal-event.v1.json"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        let kinds = schema["$defs"]
+            .as_object()
+            .unwrap_or_else(|| panic!("no $defs"));
+        let w = || "w".to_owned();
+        let samples = [
+            start("1"),
+            Kind::Finish {
+                item: w(),
+                outcome: w(),
+            },
+            Kind::OutcomeUnknown {
+                item: w(),
+                start: w(),
+                why: w(),
+            },
+            Kind::Claim { resources: vec![] },
+            Kind::Release {
+                holder: w(),
+                resources: vec![],
+                why: w(),
+            },
+            Kind::Rework {
+                item: w(),
+                caused_by: w(),
+            },
+            Kind::Conflict {
+                a: w(),
+                b: w(),
+                paths: vec![],
+            },
+            Kind::Cleared { a: w(), b: w() },
+        ];
+        assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
+        for kind in samples {
+            let value = serde_json::to_value(&kind).unwrap_or_else(|e| panic!("{e}"));
+            let name = value["kind"].as_str().unwrap_or_else(|| panic!("no kind"));
+            let def = &kinds
+                .get(name)
+                .unwrap_or_else(|| panic!("the schema has no `{name}`"));
+            let mut fields: Vec<&str> = value
+                .as_object()
+                .map_or_else(Vec::new, |o| o.keys().map(String::as_str).collect());
+            fields.sort_unstable();
+            let mut required: Vec<&str> = def["required"]
+                .as_array()
+                .map_or_else(Vec::new, |a| a.iter().filter_map(|v| v.as_str()).collect());
+            required.sort_unstable();
+            assert_eq!(fields, required, "`{name}`'s fields");
+        }
+    }
+}

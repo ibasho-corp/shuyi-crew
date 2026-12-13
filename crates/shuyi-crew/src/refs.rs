@@ -1,0 +1,232 @@
+//! An exclusive claim's shared ref on `origin`,
+//! `refs/shuyi-crew/claims/res/<h>`, created by compare-and-swap so that
+//! two clones never hold one resource at once (ADR-0187 §1).
+//!
+//! Copied from Shuyi Engine's `crates/cli/src/refs.rs` (its `main` of
+//! 2026-12-12) and cut to what a claim needs, its namespace Shuyi Crew's.
+//!
+//! A ref is created with an empty lease (`git push
+//! --force-with-lease=<ref>: origin <commit>:<ref>`), which fails when the
+//! ref exists. The commit is made for that one ref: the empty tree with no
+//! parent, its message naming the ref, the resource, the branch and a
+//! random nonce. It never carries `HEAD`'s tree, so a claim publishes no
+//! file. A push git reports as up to date counts as lost. A ref is deleted
+//! with a lease on its own commit, so a run never deletes another's. The
+//! pushes skip the pre-push hook (`--no-verify`): they carry no code.
+
+use std::collections::hash_map::RandomState;
+use std::fmt::Write as _;
+use std::hash::{BuildHasher as _, Hasher as _};
+use std::path::Path;
+use std::process::Command;
+
+use sha2::{Digest as _, Sha256};
+
+use crate::git;
+
+/// The remote the refs live on.
+pub const REMOTE: &str = "origin";
+/// Where the claim refs live.
+pub const PREFIX: &str = "refs/shuyi-crew/claims/res/";
+
+const BRANCH: &str = "Branch: ";
+const IDENTITY: &str = "shuyi-crew refs";
+const IDENTITY_EMAIL: &str = "refs@shuyi-crew.invalid";
+
+/// The ref of `resource`: [`PREFIX`] and the first 16 hex digits of the
+/// id's SHA-256, since a ref can't hold every character an id may.
+pub fn name(resource: &str) -> String {
+    let digest = Sha256::digest(resource.as_bytes());
+    digest[..8].iter().fold(PREFIX.to_owned(), |mut name, b| {
+        let _ = write!(name, "{b:02x}");
+        name
+    })
+}
+
+/// Why [`create`] made no ref.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotCreated {
+    /// The ref exists at `commit`: another run holds the resource.
+    Lost {
+        /// The commit it points at.
+        commit: String,
+    },
+    /// The push failed for another reason (offline, no rights): the reason.
+    Refused(String),
+}
+
+/// Pushes `commit`, made by [`commit_for`], as `name` with an empty lease.
+pub fn create(root: &Path, name: &str, commit: &str) -> Result<(), NotCreated> {
+    match push(
+        root,
+        &format!("--force-with-lease={name}:"),
+        &format!("{commit}:{name}"),
+        name,
+    ) {
+        Ok(()) => Ok(()),
+        Err(Pushed::Lost) => match listed(root, name) {
+            Ok(Some(found)) if found != commit => Err(NotCreated::Lost { commit: found }),
+            Ok(_) => Err(NotCreated::Refused(format!("{name} was not created"))),
+            Err(why) => Err(NotCreated::Refused(why)),
+        },
+        Err(Pushed::Refused(why)) => Err(NotCreated::Refused(why)),
+    }
+}
+
+/// Deletes `name` from [`REMOTE`] when it still points at `own`.
+pub fn delete(root: &Path, name: &str, own: &str) -> Result<(), String> {
+    push(
+        root,
+        &format!("--force-with-lease={name}:{own}"),
+        &format!(":{name}"),
+        name,
+    )
+    .map_err(|p| match p {
+        Pushed::Lost => format!("{name} was not deleted: it no longer points at {own}"),
+        Pushed::Refused(why) => format!("{name} was not deleted: {why}"),
+    })
+}
+
+/// The commit `name` points at on [`REMOTE`], if it exists there.
+pub fn listed(root: &Path, name: &str) -> Result<Option<String>, String> {
+    Ok(list(root, name)?
+        .into_iter()
+        .next()
+        .map(|(_, commit)| commit))
+}
+
+/// The refs on [`REMOTE`] matching `pattern`, with their commits.
+pub fn list(root: &Path, pattern: &str) -> Result<Vec<(String, String)>, String> {
+    let out = git::text(root, &["ls-remote", REMOTE, pattern])?;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let (commit, name) = l.split_once('\t')?;
+            Some((name.trim().to_owned(), commit.trim().to_owned()))
+        })
+        .collect())
+}
+
+/// The branch the commit `commit` of [`REMOTE`]'s `name` names, fetched
+/// without writing a ref or `FETCH_HEAD`.
+pub fn holder(root: &Path, name: &str, commit: &str) -> Option<String> {
+    git::run(
+        root,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--refmap=",
+            REMOTE,
+            name,
+        ],
+    )
+    .ok()?;
+    let text = git::text(root, &["cat-file", "commit", commit]).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix(BRANCH))
+        .map(|b| b.trim().to_owned())
+}
+
+/// How a push of one ref went wrong.
+enum Pushed {
+    /// The lease failed, or git found nothing to do.
+    Lost,
+    /// Anything else: the reason.
+    Refused(String),
+}
+
+/// Pushes `refspec` to [`REMOTE`] with `lease`, and reads what
+/// `--porcelain` says of `name`.
+fn push(root: &Path, lease: &str, refspec: &str, name: &str) -> Result<(), Pushed> {
+    let out = git::run(
+        root,
+        &["push", "--porcelain", "--no-verify", lease, REMOTE, refspec],
+    )
+    .map_err(Pushed::Refused)?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().find_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        let flag = fields.next()?;
+        let to = fields.next()?.rsplit_once(':')?.1;
+        (to == name).then(|| {
+            (
+                flag.to_owned(),
+                fields.next().unwrap_or("").trim().to_owned(),
+            )
+        })
+    });
+    match line {
+        Some((flag, _)) if matches!(flag.as_str(), "*" | "-" | " " | "+") => Ok(()),
+        Some((flag, _)) if flag == "=" => Err(Pushed::Lost),
+        // Two pushes that both saw the ref absent: the remote rejects the
+        // second one's update, and the caller looks at what is there.
+        Some((_, summary))
+            if summary.contains("stale info")
+                || summary.contains("already exists")
+                || summary.contains("fetch first") =>
+        {
+            Err(Pushed::Lost)
+        }
+        Some((_, summary)) => Err(Pushed::Refused(summary)),
+        None => Err(Pushed::Refused(git::reason(&out))),
+    }
+}
+
+/// A commit of the empty tree with no parent, made for `name`: its
+/// message names the ref, `resource`, `branch` and a nonce.
+pub fn commit_for(root: &Path, name: &str, resource: &str, branch: &str) -> Result<String, String> {
+    // Standard input is empty: the empty tree.
+    let tree = git::text(root, &["hash-object", "-t", "tree", "-w", "--stdin"])?;
+    let message = format!(
+        "Claim {name}\n\nResource: {resource}\n{BRANCH}{branch}\nNonce: {:016x}\n",
+        nonce()
+    );
+    let out = Command::new("git")
+        .args(["commit-tree", &tree, "-m", &message])
+        .env("GIT_AUTHOR_NAME", IDENTITY)
+        .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
+        .env("GIT_COMMITTER_NAME", IDENTITY)
+        .env("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("`git` didn't run: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("`git commit-tree` failed: {}", git::reason(&out)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// A random number: `RandomState`'s keys come from the system's randomness.
+fn nonce() -> u64 {
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |t| t.as_nanos()),
+    );
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resources_ref_is_16_hex_digits_of_its_sha256() {
+        let n = name("rules");
+        let h = n.strip_prefix(PREFIX).unwrap_or_else(|| panic!("{n}"));
+        assert_eq!(h.len(), 16);
+        assert!(
+            h.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        assert_eq!(n, name("rules"));
+        assert_ne!(n, name("rules2"));
+        assert_eq!(
+            name(""),
+            format!("{PREFIX}e3b0c44298fc1c14"),
+            "SHA-256 of nothing"
+        );
+    }
+}
