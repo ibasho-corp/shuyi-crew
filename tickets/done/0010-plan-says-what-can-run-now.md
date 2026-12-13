@@ -205,7 +205,9 @@ Deviations:
   `claim` when the project's `resources` command lists one
   (`claim.rs`, 3703's: the same rule where claims enter the store); an
   exclusive `path:` claim an older version stored stops `plan`, naming
-  its branch and how to free it. The
+  its branch and how to free it, and refuses every claim of another
+  branch until it is let go (the project may name that resource
+  otherwise by then, so no id would tie the two). The
   integration tests plan two sessions at most, and say so when a
   machine fits fewer.
 
