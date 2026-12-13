@@ -1,6 +1,6 @@
 ---
 id: "0006"
-title: "A Shuyi Crew release reaches the projects that pin it: it is tested against Shuyi Engine's main, wakes the engine's and the game's watchers, and is released only once the engine is green at it"
+title: "A Shuyi Crew release reaches the projects that pin it: it is tested against Shuyi Engine's main, wakes the engine's and the game's watchers, and lists which releases each of them is green on"
 type: infra
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
@@ -72,20 +72,23 @@ Until the secret exists, the workflow prints a notice and passes.
   --repo <repo> --ref main -f crew_sha=<sha>`, in the `dependents`
   environment, `permissions: {}`. A dependent's problem is a warning,
   never a red `main` here.
-- **Released only once the engine is green at it**: Shuyi Engine's CI
-  sets a commit status `shuyi-engine` on the Shuyi Crew commit it pins,
-  once its own `main` is green there (`engine#3772`). `shuyi-crew
-  release-check <sha>` reads it (`gh api
-  repos/ibasho-corp/shuyi-crew/commits/<sha>/statuses`) and fails
-  without a `success`, naming the engine's pin and whether it reached
-  `<sha>`. The release (0005) runs it on the commit it tags; a release
-  waits for the engine to pin that commit and be green there.
-- **The game's status**, once the game pins Shuyi Crew: `release-check`
-  also wants a `visions-of-shuyi` status. Until a game ticket gives the
-  game its pin, it says the game was not checked, and passes.
-- `docs/releasing.md`: the order of a release: tag candidate on `main`,
-  the engine's pin PR moves to it, the engine's `main` is green and sets
-  the status, `release-check`, then 0005's publish.
+- **The projects that pin it lag on purpose** (Nick, 2026-12-12: "game
+  on crew v1 engine on crew v50 crew on v100 at head"), so a release
+  never waits for one of them to pin it. What gates a release is this
+  repository's own CI, and 0002's run of the engine's commands at the
+  engine's `main`, green on the commit it tags.
+- **Which releases each project is green on**: Shuyi Engine's CI sets a
+  commit status `shuyi-engine` on the Shuyi Crew commit it pins, once
+  its own `main` is green there (`engine#3772`), and the game a
+  `visions-of-shuyi` status once it pins Shuyi Crew. `shuyi-crew
+  pinned-by` reads them (`gh api
+  repos/ibasho-corp/shuyi-crew/commits/<sha>/statuses` for each release
+  tag) and prints, per project, the newest release it is green on and
+  how many releases behind the head that is. It reports; it fails
+  nothing.
+- `docs/releasing.md`: the order of a release (CI and the engine run
+  green on `main`, tag, 0005's publish, the watchers woken), and that a
+  pinned project moves its pin when it chooses.
 
 **Out (do not do):**
 - The pins themselves, their watchers and ledgers: `engine#3772`, and a
@@ -103,9 +106,9 @@ Until the secret exists, the workflow prints a notice and passes.
 
 1. `notify-dependents.yml`, its actions pinned by hash as the rest of
    CI's.
-2. `shuyi-crew release-check`, its `gh` call behind a trait so tests
-   feed it statuses.
-3. `docs/releasing.md`; 0005's steps run `release-check`.
+2. `shuyi-crew pinned-by`, its `gh` call behind a trait so tests feed
+   it statuses.
+3. `docs/releasing.md`.
 4. Nick's setup steps in the PR body; after the merge, one push to
    `main` that starts the engine's watcher (its run linked in the
    completion notes).
@@ -115,17 +118,19 @@ Until the secret exists, the workflow prints a notice and passes.
 - [ ] A push to `main` with the secret set starts the engine's
       `crew-watch.yml` with `crew_sha` (its run linked); without the
       secret, the workflow passes with a notice.
-- [ ] `release-check` fails without a `shuyi-engine` success status,
-      and passes with one (tests with fed statuses).
-- [ ] `docs/releasing.md` gives the order of a release, and 0005's steps
-      run `release-check`.
+- [ ] `pinned-by` prints, per project, the newest release with its
+      `success` status and how far behind the head it is, and exits 0
+      whatever it finds (tests with fed statuses).
+- [ ] `docs/releasing.md` gives the order of a release, and no step of
+      it waits for a project to move its pin.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
-- Unit: `release-check` on fed statuses (none, `pending`, `failure`,
-  `success`, the game's missing before it pins).
+- Unit: `pinned-by` on fed statuses (none, `pending`, `failure`,
+  `success` on an old release and none since, the game's missing before
+  it pins).
 - The workflow: one run after the merge, by hand, in the completion
   notes.
 
