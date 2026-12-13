@@ -170,7 +170,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
     command. So does one still running at `--wait`'s end, or after 60
     seconds (it is stopped), and one whose output something it started
     still holds 5 seconds after it ended: a part of an answer is none.
-    An answer read after that limit is never used.
+    An answer read after that limit is never used, and nor is one longer
+    than 4096 bytes; a lookup's standard error is shown, never kept.
     A lander past `--wait` never takes its own lock over.
 
   A branch on `origin` that isn't a plain name (letters, digits, `.`,
@@ -178,7 +179,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   another pull request's number) is never given to the shell: that
   lock, pushed before the project named `land.pr_state`, is read by
   `origin` alone, as without it. With `land.pr_state` named, `land` refuses such a
-  branch before it takes the lock, so none of its own is ever pushed.
+  branch a new lock, so none is pushed anew; one pushed before still
+  lands again (a fix), taking its own lock over.
   Without `land.pr_state`, `origin` is all it reads: a pull request
   closed with its branch kept holds the lock until the branch is
   deleted.

@@ -117,6 +117,13 @@ stopped lookup started (its process tree), which `land`'s other steps
 don't do either. Third review: a pushed lock whose branch can't be
 given (one pushed before the project named `pr_state`) is read by
 `origin` alone rather than held for good, and an answer read after the
-lookup's limit is never used.
+lookup's limit is never used. Later reviews: the grace is capped at the
+limit (a test times it), a Ctrl-C makes the answer unread, a lookup's
+standard error is shown outside the capture lock and never kept, its
+standard output kept up to 4096 bytes (more is unread), and a branch
+`pr_state` can't be given is refused only a new lock, so its own pushed
+lock is still taken over. Not done: a binary older than this one
+refuses a `shuyi-crew.ron` naming `pr_state`, as it refuses any field it
+doesn't know (`deny_unknown_fields`).
 
 Follow-ups: none.

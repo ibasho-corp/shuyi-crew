@@ -1160,6 +1160,15 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     assert!(took < Duration::from_millis(4500), "{took:?}: {said}");
     assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
 
+    // `closed`, then more than a lookup's answer may be: unread, and not
+    // kept (a waiter's memory is never the command's).
+    fs::write(&script, "printf 'closed%5000s\\n' ''\n").unwrap_or_else(|e| panic!("{e}"));
+    let out = kept(&two, "0003", "2");
+    assert!(
+        stderr(&out).contains("printed more than 4096 bytes"),
+        "{out:?}"
+    );
+
     // `closed`, whole: freed.
     fs::write(&script, "echo closed\n").unwrap_or_else(|e| panic!("{e}"));
     ok(&two, &["land", "0003"]);

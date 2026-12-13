@@ -179,13 +179,6 @@ fn land(
             land.main
         ));
     }
-    // A branch `land.pr_state` can't be given would hold the lock once
-    // pushed, every answer of it unread: refused before anything.
-    if land.to == Target::PullRequest && land.pr_state.is_some() && !branch_name(&branch) {
-        return Err(format!(
-            "`{branch}` can't be given to `land.pr_state`: a branch that lands by pull request is letters, digits, `.`, `_`, `-` and `/`, not all digits, and doesn't start with `-`"
-        ));
-    }
     if !clean(root)? {
         return Err(
             "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
@@ -448,6 +441,15 @@ impl Lander<'_> {
     fn try_ref(&mut self, deadline: Option<Instant>) -> Result<Tried, String> {
         let me = me();
         let Some(commit) = refs::listed(self.root, LAND_REF)? else {
+            // A new push of a branch `land.pr_state` can't be given would
+            // be read by `origin` alone: refused before the lock. Its own
+            // lock pushed before, taken over below, isn't.
+            if self.config.land.pr_state.is_some() && !branch_name(&self.branch) {
+                return Err(format!(
+                    "`{}` can't be given to `land.pr_state`: a branch that lands by pull request is letters, digits, `.`, `_`, `-` and `/`, not all digits, and doesn't start with `-`",
+                    self.branch
+                ));
+            }
             let record = Record::taken(self.item, &self.branch, &self.config.land.main, &me);
             let commit = refs::commit_with(self.root, &record.message())?;
             return match refs::create(self.root, LAND_REF, &commit) {
@@ -628,7 +630,7 @@ impl Lander<'_> {
             // more output came would free a lock it never said to.
             if !ran.complete {
                 return Err(format!(
-                    "{} ended, but something it started still held its output",
+                    "{} printed more than {BOUNDED_OUTPUT} bytes, or ended while something it started still held its output",
                     command.name()
                 ));
             }
@@ -1404,17 +1406,23 @@ fn checked_out(root: &Path, name: &str) -> Result<Option<String>, String> {
 /// process it left may hold the pipes open, and the landing goes on.
 const OUTPUT_GRACE: Duration = Duration::from_secs(5);
 
+/// The most standard output a bounded look keeps: past it, its output
+/// isn't complete.
+const BOUNDED_OUTPUT: usize = 4096;
+
 /// How long a `land.pr_state` may run, `--wait` or not.
 const PR_STATE_TIME: Duration = Duration::from_secs(60);
 
 /// What [`capture`] read of a command.
 struct Ran {
     status: ExitStatus,
-    /// Whether its output was read to its end, not cut at [`OUTPUT_GRACE`].
+    /// Whether its output was read to its end, not cut at [`OUTPUT_GRACE`]
+    /// nor past [`BOUNDED_OUTPUT`].
     complete: bool,
     /// Its standard output.
     stdout: Vec<u8>,
-    /// Its standard output and error, as they came.
+    /// Its standard output and error, as they came (a step's, `log` given;
+    /// else empty).
     all: Vec<u8>,
 }
 
@@ -1467,9 +1475,16 @@ fn capture(
     // set under the same lock as a pump appends a chunk, so no chunk is
     // ever kept after the snapshot (one being shown may still finish), and
     // a pump still reading lets go of its pipe at its next read.
-    let kept = Arc::new(Mutex::new((Vec::new(), Vec::new(), false)));
+    // A bounded look (`land.pr_state`) keeps at most [`BOUNDED_OUTPUT`] of
+    // its standard output, more being no answer (`.3`), and both streams
+    // only for a step's log: a waiter's memory is never the command's.
+    let kept: Shared = Arc::new(Mutex::new((Vec::new(), Vec::new(), false, false)));
+    let how = Pump {
+        bounded: limit.is_some(),
+        keep_all: log.is_some(),
+        echo_stdout: log.is_some(),
+    };
     let (done, finished) = mpsc::channel();
-    let echo_stdout = log.is_some();
     let streams = [
         child
             .stdout
@@ -1481,32 +1496,12 @@ fn capture(
             .map(|r| (Box::new(r) as Box<dyn Read + Send>, false)),
     ];
     let mut pumps = 0;
-    for (mut from, is_stdout) in streams.into_iter().flatten() {
+    for (from, is_stdout) in streams.into_iter().flatten() {
         pumps += 1;
         let kept = Arc::clone(&kept);
         let done = done.clone();
         std::thread::spawn(move || {
-            let mut chunk = [0; 8192];
-            while let Ok(n) = from.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                {
-                    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                    if kept.2 {
-                        break;
-                    }
-                    if is_stdout {
-                        kept.0.extend_from_slice(&chunk[..n]);
-                    }
-                    kept.1.extend_from_slice(&chunk[..n]);
-                }
-                // Shown outside the lock: a blocked standard error never
-                // holds up the snapshot, nor a stop at `limit`.
-                if !is_stdout || echo_stdout {
-                    let _ = std::io::stderr().write_all(&chunk[..n]);
-                }
-            }
+            how.run(from, is_stdout, &kept);
             let _ = done.send(());
         });
     }
@@ -1537,6 +1532,7 @@ fn capture(
     let (stdout, all) = {
         let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.2 = true;
+        complete &= !kept.3;
         (std::mem::take(&mut kept.0), std::mem::take(&mut kept.1))
     };
     if let Some(log) = log {
@@ -1554,6 +1550,56 @@ fn capture(
         stdout,
         all,
     })
+}
+
+/// What [`capture`]'s pumps share: standard output, both streams, whether
+/// the snapshot was taken, and whether standard output went past
+/// [`BOUNDED_OUTPUT`].
+type Shared = Arc<Mutex<(Vec<u8>, Vec<u8>, bool, bool)>>;
+
+/// How a pump of [`capture`] reads.
+#[derive(Clone, Copy)]
+struct Pump {
+    /// A bounded look: at most [`BOUNDED_OUTPUT`] of standard output kept.
+    bounded: bool,
+    /// Both streams kept, for a step's log.
+    keep_all: bool,
+    /// Standard output shown too.
+    echo_stdout: bool,
+}
+
+impl Pump {
+    /// Reads `from` (standard output when `is_stdout`) into `kept` until
+    /// its end, or the snapshot.
+    fn run(self, mut from: Box<dyn Read + Send>, is_stdout: bool, kept: &Shared) {
+        let mut chunk = [0; 8192];
+        while let Ok(n) = from.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            {
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                if kept.2 {
+                    break;
+                }
+                if is_stdout {
+                    if self.bounded && kept.0.len() + n > BOUNDED_OUTPUT {
+                        kept.3 = true;
+                    } else {
+                        kept.0.extend_from_slice(&chunk[..n]);
+                    }
+                }
+                if self.keep_all {
+                    kept.1.extend_from_slice(&chunk[..n]);
+                }
+            }
+            // Shown outside the lock: a blocked standard error never holds
+            // up the snapshot, nor a stop at `limit`.
+            if !is_stdout || self.echo_stdout {
+                let _ = std::io::stderr().write_all(&chunk[..n]);
+            }
+        }
+    }
 }
 
 /// Waits for `child`, `command`'s process, to end: stopped, and an
