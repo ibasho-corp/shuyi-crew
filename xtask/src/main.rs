@@ -166,6 +166,18 @@ impl LintArgs {
 }
 
 fn ticket_lint(lint: &LintArgs) -> ExitCode {
+    // The guard reads `<parent>/tickets/{open,done}`: with `--base`, a
+    // folder of another name would be linted and its new ids never judged.
+    if lint.base.is_some()
+        && let Some(dir) = &lint.dir
+        && dir.file_name().is_none_or(|name| name != "tickets")
+    {
+        eprintln!(
+            "cargo xtask: `--base` judges a repository's `tickets/` folder; {} isn't one",
+            dir.display()
+        );
+        return ExitCode::from(2);
+    }
     let tickets = lint
         .dir
         .clone()

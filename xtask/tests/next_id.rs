@@ -416,3 +416,68 @@ fn a_confirming_reserve_takes_its_owners_ref_over() {
     // The run that made it can't delete it with its own commit any more.
     assert!(fake.delete(&ref_name(11), &before).is_err());
 }
+
+#[test]
+fn a_reservation_the_recheck_couldnt_verify_says_so() {
+    let fake = FakeOrigin {
+        prs: Some(Ok(Vec::new())),
+        ..origin()
+    };
+    // `gh` answers the first read and fails the re-check.
+    let flaky = Flaky {
+        inner: fake,
+        calls: std::cell::Cell::new(0),
+    };
+    let out = reserve(&flaky, 11, OWNER);
+    assert!(out.errors.is_empty(), "{out:?}");
+    assert!(out.lines[0].contains("NOT VERIFIED"), "{out:?}");
+}
+
+/// An origin whose `gh` fails from its second call on.
+struct Flaky {
+    inner: FakeOrigin,
+    calls: std::cell::Cell<u32>,
+}
+
+impl Origin for Flaky {
+    fn fetch_main(&self) -> Result<(), String> {
+        self.inner.fetch_main()
+    }
+    fn tree(&self, rev: &str) -> Result<Vec<String>, String> {
+        self.inner.tree(rev)
+    }
+    fn merge_base(&self) -> Result<String, String> {
+        self.inner.merge_base()
+    }
+    fn local(&self) -> Result<Vec<String>, String> {
+        self.inner.local()
+    }
+    fn open_prs(&self) -> Result<Vec<OpenPr>, String> {
+        self.calls.set(self.calls.get() + 1);
+        if self.calls.get() > 1 {
+            return Err("offline".to_owned());
+        }
+        self.inner.open_prs()
+    }
+    fn repo(&self) -> Result<String, String> {
+        self.inner.repo()
+    }
+    fn history(&self, rev: &str) -> Result<Vec<String>, String> {
+        self.inner.history(rev)
+    }
+    fn replace(&self, name: &str, old: &str, owner: &str) -> Result<String, String> {
+        self.inner.replace(name, old, owner)
+    }
+    fn reserved(&self) -> Result<Vec<ids::Held>, String> {
+        self.inner.reserved()
+    }
+    fn owner(&self, held: &ids::Held) -> Result<Option<String>, String> {
+        self.inner.owner(held)
+    }
+    fn create(&self, name: &str, owner: &str) -> Result<String, ids::NotCreated> {
+        self.inner.create(name, owner)
+    }
+    fn delete(&self, name: &str, commit: &str) -> Result<(), String> {
+        self.inner.delete(name, commit)
+    }
+}

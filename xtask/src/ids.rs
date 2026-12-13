@@ -56,6 +56,14 @@ fn by_hand(origin: &dyn Origin) -> String {
         Err(_) => "gh pr list --state open --limit 1000".to_owned(),
     }
 }
+/// What `reserve` adds when its re-check couldn't read everything: the
+/// ref is made, but no one has seen that the id is free.
+const UNVERIFIED: &str = "NOT VERIFIED: the re-check couldn't read everything (the warning says what); check \
+     the id is free before using it";
+
+/// How an error says to take another id.
+const TAKE_NEW: &str = "take a new one with `cargo xtask next-id ticket`";
+
 /// The line of a reservation's commit message that names its owner.
 const OWNER: &str = "Owner: ";
 
@@ -426,14 +434,18 @@ impl Origin for GitOrigin {
                 );
             }
         }
-        // `-m`: a file a merge adds counts too; `-z`: names as they are,
-        // never quoted.
+        // `--full-history`: every parent of a merge is walked, never only
+        // one whose tickets match (a merge that drops a ticket would hide
+        // its addition); `--diff-merges=separate`: a file a merge adds
+        // counts too, whatever `log.diffMerges` says; `-z`: names as they
+        // are, never quoted.
         let out = git::run(
             &self.root,
             &[
                 "log",
                 "-z",
-                "-m",
+                "--full-history",
+                "--diff-merges=separate",
                 "--format=",
                 "--name-only",
                 "--no-renames",
@@ -838,15 +850,17 @@ pub fn reserve(origin: &dyn Origin, id: u32, owner: &str) -> Outcome {
     out
 }
 
-fn reserve_inner(
+/// Why `id` can't be reserved for `owner` before any ref is read: outside
+/// the ids `next-id` gives, on `origin/main`, in its history, or in
+/// another open PR.
+fn held_elsewhere(
     origin: &dyn Origin,
     id: u32,
     owner: &str,
     warnings: &mut Vec<String>,
-) -> Result<String, String> {
+) -> Result<(), String> {
     let label = label(id);
-    let name = ref_name(id);
-    let take_new = "take a new one with `cargo xtask next-id ticket`";
+    let take_new = TAKE_NEW;
     if id == 0 || id >= MOVED_FROM {
         return Err(format!(
             "{label} isn't an id `next-id` gives: ids run from 0001 to {}; the 37xx tickets \
@@ -884,6 +898,19 @@ fn reserve_inner(
             by_hand(origin)
         )),
     }
+    Ok(())
+}
+
+fn reserve_inner(
+    origin: &dyn Origin,
+    id: u32,
+    owner: &str,
+    warnings: &mut Vec<String>,
+) -> Result<String, String> {
+    let label = label(id);
+    let name = ref_name(id);
+    let take_new = TAKE_NEW;
+    held_elsewhere(origin, id, owner, warnings)?;
     let held = origin.reserved()?;
     // An existing ref: this owner's already, or another's.
     let existing = |held: &[Held]| -> Option<Result<Held, String>> {
@@ -907,9 +934,13 @@ fn reserve_inner(
     // ref moves to this run's own commit, so the run that made it, if it
     // is still about to let it go, no longer can.
     let confirm = |found: Held, warnings: &mut Vec<String>| {
+        let mut verified = true;
         match recheck(origin, id, owner) {
             Recheck::Clear => {}
-            Recheck::Unchecked(why) => warnings.push(format!("{name} is kept, but {why}")),
+            Recheck::Unchecked(why) => {
+                warnings.push(format!("{name} is kept, but {why}"));
+                verified = false;
+            }
             Recheck::Held(holder) => {
                 return Err(format!(
                     "{label} is {holder}, though {name} is reserved for {owner}; {take_new}"
@@ -918,7 +949,13 @@ fn reserve_inner(
         }
         origin
             .replace(&name, &found.commit, owner)
-            .map(|_| format!("{name} is already reserved for {owner}; confirmed"))
+            .map(|_| {
+                if verified {
+                    format!("{name} is already reserved for {owner}; confirmed")
+                } else {
+                    format!("{name} is already reserved for {owner}; {UNVERIFIED}")
+                }
+            })
             .map_err(|e| format!("{name} changed while it was confirmed ({e}); run it again"))
     };
     let said = if let Some(answer) = existing(&held) {
@@ -929,7 +966,7 @@ fn reserve_inner(
                 Recheck::Clear => format!("reserved {name} for {owner}"),
                 Recheck::Unchecked(why) => {
                     warnings.push(format!("{name} is kept, but {why}"));
-                    format!("reserved {name} for {owner}")
+                    format!("reserved {name} for {owner}; {UNVERIFIED}")
                 }
                 Recheck::Held(holder) => {
                     let left = let_go(origin, &name, &commit)

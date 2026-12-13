@@ -338,3 +338,65 @@ fn a_clone_still_shallow_because_origin_is_shallow_is_an_error() {
         "{out:?}"
     );
 }
+
+#[test]
+fn history_walks_every_parent_and_takes_merges_whatever_log_diff_merges_says() {
+    let (seed, repo) = setup("full-history");
+    // `side` leaves before 0002 is added on main; a merge of `side` then
+    // drops 0002, so main's tickets match `side`'s and a simplified walk
+    // would follow `side` alone.
+    git(&seed, &["switch", "--quiet", "-c", "side"]);
+    ticket(&seed, "side.txt");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "side"]);
+    git(&seed, &["switch", "--quiet", "main"]);
+    ticket(&seed, "tickets/open/0002-dropped-by-a-merge.md");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "0002"]);
+    git(
+        &seed,
+        &["merge", "--quiet", "--no-ff", "--no-commit", "side"],
+    );
+    git(
+        &seed,
+        &["rm", "--quiet", "tickets/open/0002-dropped-by-a-merge.md"],
+    );
+    git(
+        &seed,
+        &["commit", "--quiet", "-m", "merge side, dropping 0002"],
+    );
+    // 0003 is added by a merge alone.
+    git(&seed, &["switch", "--quiet", "-c", "side2"]);
+    ticket(&seed, "side2.txt");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "side2"]);
+    git(&seed, &["switch", "--quiet", "main"]);
+    git(
+        &seed,
+        &["merge", "--quiet", "--no-ff", "--no-commit", "side2"],
+    );
+    ticket(&seed, "tickets/open/0003-in-a-merge.md");
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "merge side2"]);
+    git(&seed, &["rm", "--quiet", "tickets/open/0003-in-a-merge.md"]);
+    git(&seed, &["commit", "--quiet", "-m", "drop 0003"]);
+    git(&seed, &["push", "--quiet", "origin", "main"]);
+
+    git(&repo.root, &["config", "log.diffMerges", "off"]);
+    repo.fetch_main().unwrap_or_else(|e| panic!("{e}"));
+    let found = ids::ids(&repo.history(ids::MAIN).unwrap_or_else(|e| panic!("{e}")));
+    assert_eq!(found.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+    let out = ids::next(&repo, 1, true, Ok("o/r:b".to_owned()));
+    assert_eq!(out.lines, vec!["0004"], "{out:?}");
+}
+
+#[test]
+fn ticket_lint_refuses_base_with_a_folder_the_guard_cant_judge() {
+    let dir = folder("not-tickets");
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["ticket-lint", &dir.to_string_lossy(), "--base", "HEAD"])
+        .output()
+        .unwrap_or_else(|e| panic!("xtask didn't run: {e}"));
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("isn't one"));
+}
