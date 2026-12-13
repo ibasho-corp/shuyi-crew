@@ -78,9 +78,10 @@ output: its last 40 lines in the error, all of it in
 folder an attempt, so an earlier failure's log stays its own. The
 branch is put back where it was before the landing, and the untracked
 files a step left are removed (the worktree was clean when the landing
-began, and is looked at again once the lock is taken, so a change made
-while it waited stops the landing instead; ignored files are never
-touched). If the branch can't be put back, the error says so. Once the
+began, untracked files counted whatever `status.showUntrackedFiles`
+says, and is looked at again once the lock is taken, so a change or a
+commit made while it waited stops the landing instead; ignored files are
+never touched). If the branch can't be put back, the error says so. Once the
 item is out (pushed, or merged into `main`), nothing puts the branch
 back, a stop then included. Before a push, the lock is let
 go of at once, so the next item lands. Ctrl-C stops a landing the same

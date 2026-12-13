@@ -178,7 +178,7 @@ fn land(
             land.main
         ));
     }
-    if !git::text(root, &["status", "--porcelain"])?.is_empty() {
+    if !clean(root)? {
         return Err(
             "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
         );
@@ -543,10 +543,19 @@ impl Lander<'_> {
     fn rebase(&mut self, onto: &str, fetch: bool) -> Result<(), Failure> {
         // Looked at again now the lock is held: a change made while it
         // waited is the user's, and a failure's cleanup would take it.
-        if !git::text(self.root, &["status", "--porcelain"])?.is_empty() {
+        if !clean(self.root)? {
             return Err(Failure::new(
                 "the worktree changed while the landing waited for the lock: commit the change, or set it aside, then land again",
             ));
+        }
+        // A commit made while it waited would be lost by a failure's reset
+        // to where the branch was before: the landing starts again instead.
+        let branch = git::branch(self.root)?;
+        let head = git::head(self.root).unwrap_or_default();
+        if branch != self.branch || head != self.before {
+            return Err(Failure::new(format!(
+                "the branch moved while the landing waited for the lock (now `{branch}` at {head}): land again"
+            )));
         }
         self.mutated = true;
         let main = &self.config.land.main;
@@ -941,6 +950,13 @@ impl Lander<'_> {
         }
         out
     }
+}
+
+/// Whether the worktree has no change and no untracked file, whatever the
+/// user's `status.showUntrackedFiles` says: a failure's cleanup removes the
+/// untracked files, so none may be there when the landing starts.
+fn clean(root: &Path) -> Result<bool, String> {
+    git::text(root, &["status", "--porcelain", "--untracked-files=all"]).map(|s| s.is_empty())
 }
 
 /// A new folder under `under` for this attempt's logs, made exclusively

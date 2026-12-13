@@ -975,6 +975,11 @@ fn bad_landings_are_refused_before_the_lock() {
     fs::write(a.join("loose.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
     let out = crew(&a, &["land", "0001"]);
     assert!(stderr(&out).contains("the worktree has changes"), "{out:?}");
+    // Seen even when the user's git hides untracked files: a failure's
+    // cleanup would remove it.
+    git(&a, &["config", "status.showUntrackedFiles", "no"]);
+    let out = crew(&a, &["land", "0001"]);
+    assert!(stderr(&out).contains("the worktree has changes"), "{out:?}");
     assert_eq!(crew(&a, &["land", "a b"]).status.code(), Some(2));
     let out = crew(&a, &["land", "--break"]);
     assert!(stderr(&out).contains("nothing to break"), "{out:?}");
