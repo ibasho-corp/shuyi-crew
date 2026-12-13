@@ -178,19 +178,17 @@ None.
   no push. A claim being this clone's doesn't show that no other session
   works the branch now: git can't tell whether a session in another
   clone has ended. So a session continues on origin's branch, with or
-  without a local copy, only when (a) origin's branch has no commit the
-  local branch lacks (`git rev-list <local>..origin/<branch>` is empty;
-  with no local copy, this never holds) and this clone's journal shows
-  no session of that start still open, or (b) this clone's journal
-  shows that start's last session ended (a `finish`, or 3708's
-  `ended-unfinished`, each recording the branch's head when it was
-  written) and origin's branch is still at that head: a commit pushed
-  since means a session elsewhere took the branch up, and this clone's
-  journal can't say whether it has ended, or (c) it is the replacement 3708's conductor
+  without a local copy, only when (a) origin's branch is at a head this
+  clone's journal recorded for that start (its own claiming push, or the
+  head a `finish` or 3708's `ended-unfinished` names), no session of
+  that start is still open here (where the local branch points doesn't
+  matter, so fast-forwarding it first proves nothing): a commit on origin that no record here names means a
+  session elsewhere took the branch up, and this clone's journal can't
+  say whether it has ended; or (b) it is the replacement 3708's conductor
   launched for that start. Otherwise it says the ticket's branch may
   still be in use elsewhere and asks the user, and continues only on
-  their yes. Continuing means working from origin's tip: under (b),
-  (c) or the user's yes, a local branch that lacks origin's commits is
+  their yes. Continuing means working from origin's tip: under (a),
+  (b) or the user's yes, a local branch that lacks origin's commits is
   first fast-forwarded to it (`git switch t<NNNN>-<slug>`, then
   `git merge --ff-only origin/<branch>`, so the merge never moves
   whatever branch the session was on, such as `main`);
@@ -315,8 +313,9 @@ A suggested plan; the order doesn't matter.
       resumed either without that record: it says the branch may be in
       use elsewhere and asks. Nor is one whose journal records that its
       start's last session ended, when origin's branch has moved past
-      the head that record names: it asks too. Only 3708's replacement
-      worker resumes without asking in that case.
+      the head that record names: it asks too, even when it first
+      fast-forwards its local branch to origin's tip. Only 3708's
+      replacement worker resumes without asking in that case.
 - [ ] A session resuming under a `finish`/`ended-unfinished` record or
       as 3708's replacement, whose local branch lacks commits origin's
       branch has, fast-forwards to origin's tip before any work; one
