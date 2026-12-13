@@ -1053,16 +1053,48 @@ fn move_checked_out(
         return git::text(root, &["update-ref", name, new, old]).map(|_| ());
     }
     with_index(worktree, &lock, &["read-tree", "-m", "-u", old, new])?;
-    if let Err(why) = git::text(root, &["update-ref", name, new, old]) {
-        // `name` moved outside the queue: the files go back.
-        let _ = with_index(worktree, &lock, &["read-tree", "-m", "-u", new, old]);
-        return Err(why);
+    // `git switch` lets go of `index.lock` before it writes `HEAD`: a switch
+    // that took the lock first may still be writing it. Looked at again,
+    // `HEAD` elsewhere puts the files back and leaves the worktree alone.
+    let still = git::text(worktree, &["symbolic-ref", "--quiet", "HEAD"]).ok();
+    let moved = git::text(root, &["update-ref", name, new, old]);
+    if still.as_deref() != Some(name) || moved.is_err() {
+        let back = with_index(worktree, &lock, &["read-tree", "-m", "-u", new, old]);
+        let back = match back {
+            Ok(()) => String::new(),
+            Err(e) => format!(
+                "; and its files could NOT be put back ({e}): some may be at the item, check `git status` there"
+            ),
+        };
+        return match moved {
+            Err(why) => Err(format!("{why}{back}")),
+            Ok(_) if back.is_empty() => Ok(()),
+            Ok(_) => {
+                eprintln!(
+                    "shuyi-crew: warning: the worktree switched branch during the move{back}"
+                );
+                Ok(())
+            }
+        };
     }
     match fs::rename(&lock, &index) {
         Ok(()) => held.1 = true,
         Err(e) => eprintln!(
             "shuyi-crew: warning: {name} moved to the item, but its worktree's index wasn't written ({e}): run `git reset` there"
         ),
+    }
+    // A switch git began before this landing took the lock, and that writes
+    // `HEAD` only now, can't be kept out: no lock of git's covers `HEAD` and
+    // the index together. Said, if it happened.
+    if git::text(worktree, &["symbolic-ref", "--quiet", "HEAD"])
+        .ok()
+        .as_deref()
+        != Some(name)
+    {
+        eprintln!(
+            "shuyi-crew: warning: the worktree that had {name} checked out ({}) switched branch as the landing moved it: its index and files may hold the item's changes; check `git status` there",
+            worktree.display()
+        );
     }
     Ok(())
 }

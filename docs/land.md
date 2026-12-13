@@ -64,9 +64,16 @@ program runs them in order and journals each:
      --ff-only` overwrites it. All the while git's own lock on that
      worktree's index (`index.lock`) is held, so no checkout or merge can
      run there; while another git command holds it, the landing fails, and
-     lands once that command is done. Once `main` has moved, the item is
-     on it: a failure to write that worktree's index is a warning, never
-     undone. `push-main` never reads `main` mid-move.
+     lands once that command is done. A failure before `main` moves puts
+     that worktree's files back, and says so if it can't. Once `main` has
+     moved, the item is on it: a failure to write that worktree's index is
+     a warning, never undone. `push-main` never reads `main` mid-move.
+     One case git leaves open: `git switch` lets go of `index.lock` just
+     before it writes `HEAD`, and no lock of git's covers both, so a
+     switch made in that worktree at the very moment of a landing may
+     find the item's changes in its index. The landing looks at `HEAD`
+     before and after, puts the files back when it sees the switch in
+     time, and warns when it sees it only after.
 
 The rebase never moves another branch (`rebase.updateRefs` is off for
 it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
