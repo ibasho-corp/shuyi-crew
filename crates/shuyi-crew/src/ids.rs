@@ -563,8 +563,9 @@ impl GitOrigin {
         Ok(format!("{}:{branch}", self.repo()?))
     }
 
-    /// `git args`'s standard output split at NULs, each record as it is.
-    fn names(&self, args: &[&str]) -> Result<Vec<String>, String> {
+    /// `git args`'s standard output split at NULs, each record as it is,
+    /// read strictly or not ([`paths_of`]).
+    fn names(&self, args: &[&str], strict: bool) -> Result<Vec<String>, String> {
         let out = git::run(&self.root, args)?;
         if !out.status.success() {
             return Err(format!(
@@ -573,7 +574,7 @@ impl GitOrigin {
                 git::reason(&out)
             ));
         }
-        paths_of(&out.stdout)
+        paths_of(&out.stdout, strict)
     }
 
     fn shallow(&self) -> Result<bool, String> {
@@ -629,7 +630,10 @@ impl Origin for GitOrigin {
 
     fn tree(&self, rev: &str) -> Result<Vec<String>, String> {
         // `-z`: names as they are, not quoted when they hold non-ASCII bytes.
-        self.names(&["ls-tree", "-z", "-r", "--full-tree", "--name-only", rev])
+        self.names(
+            &["ls-tree", "-z", "-r", "--full-tree", "--name-only", rev],
+            false,
+        )
     }
 
     fn merge_base(&self) -> Result<String, String> {
@@ -640,16 +644,19 @@ impl Origin for GitOrigin {
         if let Some(listing) = self.listing {
             return listing(&self.root);
         }
-        let listed = self.names(&[
-            "ls-files",
-            "-z",
-            "--full-name",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])?;
+        let listed = self.names(
+            &[
+                "ls-files",
+                "-z",
+                "--full-name",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+            true,
+        )?;
         let deleted: BTreeSet<String> = self
-            .names(&["ls-files", "-z", "--full-name", "--deleted"])?
+            .names(&["ls-files", "-z", "--full-name", "--deleted"], true)?
             .into_iter()
             .collect();
         let mut paths: Vec<String> = listed
@@ -693,17 +700,20 @@ impl Origin for GitOrigin {
         // `--full-history`: every parent of a merge is walked;
         // `--diff-merges=separate`: a file a merge adds counts too, whatever
         // `log.diffMerges` says; `-z`: names as they are, never quoted.
-        self.names(&[
-            "log",
-            "-z",
-            "--full-history",
-            "--diff-merges=separate",
-            "--format=",
-            "--name-only",
-            "--no-renames",
-            "--diff-filter=A",
-            rev,
-        ])
+        self.names(
+            &[
+                "log",
+                "-z",
+                "--full-history",
+                "--diff-merges=separate",
+                "--format=",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=A",
+                rev,
+            ],
+            false,
+        )
     }
 
     fn open(&self) -> Option<Result<OpenList, String>> {
@@ -812,12 +822,19 @@ impl Origin for GitOrigin {
 }
 
 /// The NUL-separated paths of a git answer, each exactly as git wrote it.
-/// A path that isn't UTF-8 is an error: two such paths could read as one,
-/// and an id they share would be judged once.
-pub fn paths_of(out: &[u8]) -> Result<Vec<String>, String> {
+///
+/// `strict`, the checkout a change is judged in: a path that isn't UTF-8
+/// is an error, since two such paths could read as one and an id they
+/// share be judged once; its author can rename it. Not strict, a tree or
+/// a history, which no one can rename: such a path is read as best it
+/// can be, as it only ever marks an id taken.
+pub fn paths_of(out: &[u8], strict: bool) -> Result<Vec<String>, String> {
     out.split(|b| *b == 0)
         .filter(|path| !path.is_empty())
         .map(|path| {
+            if !strict {
+                return Ok(String::from_utf8_lossy(path).into_owned());
+            }
             String::from_utf8(path.to_vec()).map_err(|_| {
                 format!(
                     "git names a path that isn't UTF-8, {:?}: ids can't be told apart in it; \
@@ -2036,13 +2053,16 @@ mod tests {
     #[test]
     fn git_s_paths_are_kept_exactly_and_one_that_isnt_utf8_is_an_error() {
         assert_eq!(
-            paths_of(b"a/0001-x.md\0\0b c\n.md\0"),
+            paths_of(b"a/0001-x.md\0\0b c\n.md\0", true),
             Ok(vec!["a/0001-x.md".to_owned(), "b c\n.md".to_owned()])
         );
-        let e = paths_of(b"t/0033-\xFE.md\0t/0033-\xFF.md\0")
+        let odd = b"t/0033-\xFE.md\0t/0033-\xFF.md\0";
+        let e = paths_of(odd, true)
             .err()
             .unwrap_or_else(|| panic!("no error"));
         assert!(e.contains("isn't UTF-8"), "{e}");
+        // A tree's or a history's never blocks: no one can rename it there.
+        assert_eq!(paths_of(odd, false).map(|p| p.len()), Ok(2));
     }
 
     #[test]
