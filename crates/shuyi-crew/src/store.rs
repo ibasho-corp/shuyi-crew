@@ -507,11 +507,26 @@ impl Locked<'_> {
                     .find(|e| &e.id == id && start_item(e).map(String::as_str) == Some(item))
                     .map(|e| e.id.as_str()),
             };
+            // `item`'s open starts, each with the flag that finishes it.
+            let open_list = (!of_item.is_empty()).then(|| {
+                let each: Vec<String> = of_item
+                    .iter()
+                    .map(|s| {
+                        let b = s.branch.as_deref().unwrap_or("?");
+                        format!("{} on `{b}` (`--branch {b}` or `--start {}`)", s.id, s.id)
+                    })
+                    .collect();
+                format!(
+                    "`{item}`'s open starts: {}. Finish one with its flag.",
+                    each.join(", ")
+                )
+            });
             if let Some((first, by_finish)) = meant.and_then(|id| replay.outcome_of(id)) {
                 self.sync()?;
+                let next = open_list.unwrap_or_else(|| "`shuyi-crew journal` shows it.".to_owned());
                 return Err(format!(
                     "`{item}`'s run of {first} has its outcome already, journaled by \
-                     {by_finish}: nothing more to finish.\n`shuyi-crew journal` shows it."
+                     {by_finish}: nothing more to finish.\n{next}"
                 ));
             }
             let which = match by {
@@ -523,34 +538,17 @@ impl Locked<'_> {
                 FinishBy::Start(id) => format!("with the id {id}"),
             };
             let unknown = unknown();
-            let recovery = if let (true, Some(late)) = (of_item.is_empty(), unknown.last()) {
-                format!(
+            let recovery = match (open_list, unknown.last()) {
+                (Some(list), _) => list,
+                (None, Some(late)) => format!(
                     "`{item}` has no open start; {} was closed as outcome-unknown: record \
                      how it ended with `--start {}`.",
                     late.id, late.id
-                )
-            } else if of_item.is_empty() {
-                format!(
+                ),
+                (None, None) => format!(
                     "`{item}` has no open start: there is nothing to finish \
                      (`shuyi-crew journal` lists the starts)."
-                )
-            } else {
-                let each: Vec<String> = of_item
-                    .iter()
-                    .map(|s| {
-                        format!(
-                            "{} on `{}` (`--branch {}` or `--start {}`)",
-                            s.id,
-                            s.branch.as_deref().unwrap_or("?"),
-                            s.branch.as_deref().unwrap_or("?"),
-                            s.id
-                        )
-                    })
-                    .collect();
-                format!(
-                    "`{item}`'s open starts: {}. Finish one with its flag.",
-                    each.join(", ")
-                )
+                ),
             };
             return Err(format!(
                 "no open start of `{item}` {which}: nothing to finish.\n{recovery}"
@@ -1628,6 +1626,21 @@ mod tests {
             "{err}"
         );
         assert_eq!(lock.events().map(|e| e.len()), Ok(2));
+        // With another branch's run of the item open, it names that one.
+        lock.start("0001", "w".to_owned(), &here("b"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let err = lock
+            .finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(err.contains("journaled by E2"), "{err}");
+        assert!(
+            err.lines()
+                .last()
+                .is_some_and(|l| l.contains("E3 on `b` (`--branch b` or `--start E3`)")),
+            "{err}"
+        );
+        assert_eq!(lock.events().map(|e| e.len()), Ok(3));
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }
