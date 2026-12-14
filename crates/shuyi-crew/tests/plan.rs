@@ -203,7 +203,9 @@ fn a_live_runs_exclusive_claim_holds_an_item_and_its_own_item_isnt_run_again() {
             &run.to_string_lossy(),
         ],
     );
-    ok(&run, &["journal", "start", "0002"]);
+    assert_eq!(ok(&run, &["journal", "start", "0002"]).trim(), "E1");
+    // A resumed worker starts it again: no second event, so no second slot.
+    assert_eq!(ok(&run, &["journal", "start", "0002"]).trim(), "E1");
     assert!(ok(&run, &["claim", "rules.txt"]).contains("claimed  rules"));
 
     // The run takes one of the two slots; 0002, its item, isn't planned.

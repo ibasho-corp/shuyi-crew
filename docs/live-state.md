@@ -28,7 +28,8 @@ the record of the runs, not the source of an item or a decision.
 ```text
 shuyi-crew journal                                print every event, one a line
 shuyi-crew journal start <item>                   a worker starts <item> on this branch
-shuyi-crew journal finish <item> <outcome>        ... and ends it (landed, abandoned)
+shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
+                                                  ... and ends it (landed, abandoned)
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
 ```
 
@@ -46,6 +47,30 @@ Each line is a JSON object, its schema
   `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
   ([`land.md`](land.md)), each with its own fields (the schema).
+- A branch works one item at a time (ticket 0014). `start` on a branch
+  with an open start of the same item journals nothing and prints that
+  start's id, so a worker resumed mid-item takes no second slot of the
+  cap. Of the same item in another worktree, or of another item, it is
+  refused, naming the open start: a run is one branch in one worktree.
+- `finish` closes one open start of `<item>`: this branch's, or with
+  `--branch <b>` that branch's, or with `--start E<n>` that one, so a
+  conductor finishes a worker's run from its own worktree. `--branch`
+  closes whichever run is open on that branch when it runs; a conductor
+  that finishes a run it saw earlier (a delayed or retried finish)
+  passes that run's `--start E<n>`, so it never closes a later run of
+  the same item. Its event names the start it closed (`start`), and
+  closes every open start of that start's branch and item: a journal
+  written before ticket 0014 may hold one run as several starts.
+  `--start` may also name a start the sweep closed as `outcome-unknown`
+  whose run no finish has given an outcome since, to record how it
+  really ended (a landing the journal missed): once a run, whichever of
+  its starts it names. A finish naming no start, written before ticket
+  0014, that closed no run counts as the outcome of each run of its item
+  that had none then. A finish whose run has its outcome already is
+  refused, naming the finish that gave it. With no such start it is refused,
+  naming the item's open starts and the flag for each: a finish that
+  would close nothing never exits 0, so a landed item is never left open
+  for the sweep to call `outcome-unknown` when its branch is deleted.
 - `rework`'s `caused_by` names the item or decision that made the redo
   necessary, so a grader tells a redo another item caused from an item's
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,
