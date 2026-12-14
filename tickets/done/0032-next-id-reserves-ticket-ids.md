@@ -278,4 +278,8 @@ after #15 merged, unreadable refs), with `next-id`'s in
 `xtask/tests/next_id.rs` and `xtask/tests/reserve_git.rs` (a bare
 `origin`).
 
-Follow-ups: none.
+Follow-ups: 0033 (a waiting `land`'s `git status` took `index.lock`
+while the lander's `git add --all` wrote the index: a flake on CI's
+macOS leg of this PR, in code this PR doesn't touch). Its id was taken
+with this ticket's own `cargo xtask next-id ticket`, which reserved
+`refs/shuyi-crew/ids/ticket/0033` for this branch.
