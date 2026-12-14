@@ -1150,6 +1150,9 @@ fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Pat
                 looked = Some(SystemTime::now());
             }
             if let Some(status) = child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
+                // A line printed since the read above, just before the exit:
+                // its time is at most now, which only lengthens the gap.
+                looked.get_or_insert_with(SystemTime::now);
                 break status;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -1166,7 +1169,8 @@ fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Pat
         let ended = fs::metadata(&ended)
             .and_then(|m| m.modified())
             .unwrap_or_else(|e| panic!("the script ended, but: {e}: {said}"));
-        let looked = looked.unwrap_or_else(|| panic!("no waiting line: {said}"));
+        assert!(said.contains("waiting for the land lock"), "{said}");
+        let looked = looked.unwrap_or_else(|| panic!("no exit time: {said}"));
         let took = looked.duration_since(ended).unwrap_or_default();
         assert!(took < Duration::from_secs(5), "{took:?}: {said}");
         return;
