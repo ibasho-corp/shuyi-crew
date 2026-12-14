@@ -149,7 +149,8 @@ Guard: `a_start_or_finish_is_never_appended_unchecked`,
 `a_finish_closes_every_start_a_journal_from_before_0014_holds_for_its_run`
 and `a_start_of_its_item_from_another_worktree_is_refused` and
 `a_start_closed_as_outcome_unknown_takes_its_outcome_late_by_its_id` and
-`a_swept_run_takes_one_late_outcome_whatever_its_starts_and_a_later_run_its_own` in
+`a_swept_run_takes_one_late_outcome_whatever_its_starts_and_a_later_run_its_own`
+and `a_later_run_started_first_doesnt_let_an_earlier_run_take_two_late_outcomes` in
 `crates/shuyi-crew/src/store.rs`;
 `a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost`
 in `crates/shuyi-crew/tests/live.rs`; and the repeated start in

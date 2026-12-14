@@ -18,6 +18,7 @@
 //! reads a half-written one, and the next writer cuts off what a crash
 //! left half-written (it was never acknowledged).
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
@@ -670,12 +671,50 @@ pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     open
 }
 
+/// Each start's run, by replaying `events`: a start joins the run still
+/// open on its branch and item (a journal written before ticket 0014 may
+/// hold one run as several starts), or begins one. A run ends when no
+/// start of it is open, as [`open_starts`] closes them.
+fn runs(events: &[Event]) -> BTreeMap<&str, usize> {
+    let mut run_of: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut open: Vec<&Event> = Vec::new();
+    let same = |a: &Event, b: &Event| a.branch == b.branch && start_item(a) == start_item(b);
+    for event in events {
+        match &event.kind {
+            Kind::Start { .. } => {
+                let run = open
+                    .iter()
+                    .find(|s| same(s, event))
+                    .and_then(|s| run_of.get(s.id.as_str()).copied())
+                    .unwrap_or(run_of.len());
+                run_of.insert(&event.id, run);
+                open.push(event);
+            }
+            Kind::Finish {
+                start: Some(start), ..
+            } => {
+                if let Some(named) = open.iter().copied().find(|s| &s.id == start) {
+                    open.retain(|s| !same(s, named));
+                }
+            }
+            Kind::Finish {
+                item, start: None, ..
+            } => {
+                open.retain(|s| !(s.branch == event.branch && start_item(s) == Some(item)));
+            }
+            Kind::OutcomeUnknown { start, .. } => open.retain(|s| &s.id != start),
+            _ => {}
+        }
+    }
+    run_of
+}
+
 /// Whether the sweep closed `start` as `outcome-unknown` and no finish
-/// has given its run an outcome since: a finish of its item, after that,
-/// and before its branch starts the item again (a later run), that names a
-/// start of its branch (one run, which a journal written before ticket
-/// 0014 may hold as several starts) or names none (written before then,
-/// so it can't be told apart).
+/// has given its run an outcome since: a finish naming any start of its
+/// run (one run, which a journal written before ticket 0014 may hold as
+/// several starts), or a finish of its item naming none (written before
+/// then, so it can't be told apart) after the sweep and before its branch
+/// starts the item again.
 fn awaits_outcome(events: &[Event], start: &Event) -> bool {
     let Some(item) = start_item(start) else {
         return false;
@@ -686,7 +725,15 @@ fn awaits_outcome(events: &[Event], start: &Event) -> bool {
     let Some(swept) = swept else {
         return false;
     };
-    let branch_of = |id: &str| events.iter().find(|e| e.id == id).map(|e| e.branch.clone());
+    let run_of = runs(events);
+    let run = run_of.get(start.id.as_str());
+    let finished = events.iter().any(|e| match &e.kind {
+        Kind::Finish { start: Some(s), .. } => run.is_some() && run_of.get(s.as_str()) == run,
+        _ => false,
+    });
+    if finished {
+        return false;
+    }
     for e in &events[swept + 1..] {
         match &e.kind {
             Kind::Start { item: i, .. } if i == item && e.branch == start.branch => break,
@@ -695,11 +742,6 @@ fn awaits_outcome(events: &[Event], start: &Event) -> bool {
                 start: None,
                 ..
             } if i == item => return false,
-            Kind::Finish {
-                item: i,
-                start: Some(s),
-                ..
-            } if i == item && branch_of(s) == Some(start.branch.clone()) => return false,
             _ => {}
         }
     }
@@ -1288,6 +1330,53 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         sweep(&lock, &next.id);
         assert!(late(&lock, &next.id).is_ok());
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_later_run_started_first_doesnt_let_an_earlier_run_take_two_late_outcomes() {
+        let store = temp("late-later");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let sweep = |lock: &Locked<'_>, id: &str| {
+            lock.append(
+                Kind::OutcomeUnknown {
+                    item: "0001".to_owned(),
+                    start: id.to_owned(),
+                    why: "worktree gone".to_owned(),
+                },
+                &here("main"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let late = |lock: &Locked<'_>, id: &str| {
+            lock.finish(
+                "0001",
+                "landed",
+                &FinishBy::Start(id.to_owned()),
+                &here("main"),
+            )
+        };
+        // One run as two starts (before ticket 0014), both swept.
+        for _ in 0..2 {
+            lock.append_any(start("0001"), &here("a"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        sweep(&lock, "E1");
+        sweep(&lock, "E2");
+        // The branch starts the item again before either late finish.
+        let (next, _) = lock
+            .start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(next.id, "E5");
+        assert!(late(&lock, "E1").is_ok());
+        assert!(late(&lock, "E2").is_err());
+        // The later run is still open, and keeps its own outcome.
+        let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+        let open: Vec<&str> = open_starts(&events).iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(open, ["E5"]);
+        sweep(&lock, "E5");
+        assert!(late(&lock, "E5").is_ok());
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }
