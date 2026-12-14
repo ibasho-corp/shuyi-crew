@@ -38,11 +38,14 @@ the guard to the project.
 
 The design to ship is 0032's, as its review hardened it (PR #18), moved
 from `xtask` into the `shuyi-crew` crate:
-- **The next id.** It is one past the highest that `main`'s tree,
-  `main`'s history (every file ever added, merges included, a shallow
-  clone fetched in full or an error), the checkout, the open changes'
-  files and the reservations hold. It never fills a gap and never reuses
-  an id.
+- **The next id.** It is one past the highest id *within the kind's
+  range* (`from` up to `below`) that `main`'s tree, `main`'s history
+  (every file ever added, merges included, a shallow clone fetched in
+  full or an error), the checkout, the open changes' files and the
+  reservations hold, or `from` when none is. Ids outside the range (this
+  repository's 37xx) are read as taken and never raise the next one: with
+  0001 to 0010 and 3768 taken, the next ticket is 0011. It never fills a
+  gap and never reuses an id; when the range is full, it is an error.
 - **Reserving.** A reservation is created with an empty lease, at a
   commit made for it that names its owner. A lost race takes the next
   id. A won ref is re-checked against the open changes, `main` and its
