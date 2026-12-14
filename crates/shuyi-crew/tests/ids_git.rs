@@ -13,10 +13,14 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
 
 use shuyi_crew::ids::{ByPath, GitOrigin, Ids, Kind, NotCreated, Origin, Says};
 
 const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
+/// A file [`fixture_holds_output`] writes as it exits, when set: the time
+/// the grace for its output starts.
+const ENDED: &str = "SHUYI_CREW_FIXTURE_ENDED";
 const TICKETS: &str = "refs/shuyi-crew/ids/ticket/";
 
 /// The fixture's tickets: `tickets/{open,done}/NNNN-slug.md`.
@@ -70,6 +74,9 @@ fn fixture_holds_output() {
         .args(["--ignored", "--exact", "--test-threads=1", "fixture_sleeps"])
         .spawn()
         .unwrap_or_else(|e| panic!("{e}"));
+    if let Some(ended) = std::env::var_os(ENDED) {
+        fs::write(ended, "").unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// The child of [`fixture_holds_output`].
@@ -79,7 +86,7 @@ fn fixture_sleeps() {
     if std::env::var_os(FIXTURE).is_none() {
         return;
     }
-    std::thread::sleep(std::time::Duration::from_secs(12));
+    std::thread::sleep(Duration::from_secs(12));
 }
 
 /// A check that commits ticket 0009, reserved for no one, on the branch
@@ -654,20 +661,32 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
 /// Runs `shuyi-crew args` in `dir` until it exits, its output in files:
 /// its exit code and standard error.
 fn exits(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let (code, err, _) = exits_at(dir, args, None);
+    (code, err)
+}
+
+/// [`exits`], [`ENDED`] set to `ended` when given; also when it exited.
+fn exits_at(dir: &Path, args: &[&str], ended: Option<&Path>) -> (Option<i32>, String, SystemTime) {
     let err_path = dir.with_extension(format!("{}.stderr", args.join("-")));
     let err_file = fs::File::create(&err_path).unwrap_or_else(|e| panic!("{e}"));
-    let status = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
+    command
         .args(args)
         .current_dir(dir)
         .env(FIXTURE, "1")
         .stdout(std::process::Stdio::null())
-        .stderr(err_file)
+        .stderr(err_file);
+    if let Some(ended) = ended {
+        command.env(ENDED, ended);
+    }
+    let status = command
         .status()
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let exited = SystemTime::now();
     let err = fs::read_to_string(&err_path)
         .unwrap_or_else(|e| panic!("{e}"))
         .replace("\r\n", "\n");
-    (status.code(), err)
+    (status.code(), err, exited)
 }
 
 fn stdout(out: &Output) -> String {
@@ -857,10 +876,20 @@ fn an_ids_command_that_leaves_its_output_open_is_an_error_after_the_grace() {
 
     // `ids.of`: `id new` fails, well before the child lets go. Timed by
     // the program's own exit: its output goes to files, which the child
-    // (on Windows, every inheritable handle) may hold too.
-    let started = std::time::Instant::now();
-    let (code, err) = exits(&dir, &["id", "new", "ticket", "--dry-run"]);
-    assert!(started.elapsed().as_secs() < 11, "it waited for the child");
+    // (on Windows, every inheritable handle) may hold too. Timed from the
+    // fixture's exit, not the program's start, which a loaded machine may
+    // make late (ticket 0037): the 5-second grace and 5 seconds of margin
+    // to exit, where waiting for the child takes its 12 seconds.
+    let ended = root.join("fixture-ended");
+    let (code, err, exited) = exits_at(&dir, &["id", "new", "ticket", "--dry-run"], Some(&ended));
+    let ended = fs::metadata(&ended)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|e| panic!("the fixture ended, but: {e}: {err}"));
+    let took = exited.duration_since(ended).unwrap_or_default();
+    assert!(
+        took < Duration::from_secs(10),
+        "it waited for the child: {took:?}"
+    );
     assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("kept its output open"), "{err}");
 
