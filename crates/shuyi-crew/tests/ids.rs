@@ -399,6 +399,22 @@ fn a_reserve_that_loses_to_its_own_owner_checks_main_again() {
 }
 
 #[test]
+fn a_ref_written_in_other_digits_still_holds_its_number() {
+    // Made while the kind was written with two digits.
+    let fake = origin().with_ref("refs/shuyi-crew/ids/ticket/11", Some("o/r:old"));
+    let out = next(&fake, &ticket(), 1, true);
+    assert_eq!(out.lines, vec!["0012"], "{out:?}");
+    let out = reserve(&fake, &ticket(), 11, OWNER);
+    assert!(
+        out.errors
+            .iter()
+            .any(|e| e.contains("refs/shuyi-crew/ids/ticket/11") && e.contains("other digits")),
+        "{out:?}"
+    );
+    assert!(!fake.owners().contains_key(&ticket().ref_name(11)));
+}
+
+#[test]
 fn a_confirming_reserve_takes_its_owners_ref_over() {
     let fake = origin().with_ref(&ticket().ref_name(11), Some(OWNER));
     let name = ticket().ref_name(11);

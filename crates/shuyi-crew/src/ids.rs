@@ -128,9 +128,14 @@ impl Kind {
         format!("{}{}", self.prefix(), self.written(number))
     }
 
-    /// The number a ref of this kind reserves.
+    /// The number a ref of this kind reserves, in whatever digits it is
+    /// written: a ref made while the kind had other digits still holds its
+    /// number, never a second claim beside it.
     pub fn ref_number(&self, name: &str) -> Option<u32> {
-        self.parse(name.strip_prefix(&self.prefix())?)
+        let digits = name.strip_prefix(&self.prefix())?;
+        ((1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse().ok())
+            .flatten()
     }
 
     /// A number written with exactly its digits: `0032`, never `32` or
@@ -1459,6 +1464,18 @@ impl<'a> Ids<'a> {
         let take_new = self.take_new(kind);
         self.held_elsewhere(kind, number, owner, warnings)?;
         let held = self.reserved(kind)?;
+        // A ref of this number written in other digits: the kind's digits
+        // changed while it was out, and only one spelling may hold it.
+        if let Some(other) = held
+            .iter()
+            .find(|h| h.name != name && kind.ref_number(&h.name) == Some(number))
+        {
+            return Err(format!(
+                "{label} is reserved by {}, written in other digits than this kind's {}: a kind \
+                 keeps its digits (docs/ids.md); {take_new}",
+                other.name, kind.digits
+            ));
+        }
         // An existing ref: this owner's already, or another's.
         let existing = |held: &[Held]| -> Option<Result<Held, String>> {
             let found = held.iter().find(|h| h.name == name)?;
@@ -2018,7 +2035,12 @@ mod tests {
         let kind = ticket();
         assert_eq!(kind.ref_name(32), "refs/shuyi-crew/ids/ticket/0032");
         assert_eq!(kind.ref_number("refs/shuyi-crew/ids/ticket/0032"), Some(32));
-        assert_eq!(kind.ref_number("refs/shuyi-crew/ids/ticket/032"), None);
+        assert_eq!(
+            kind.ref_number("refs/shuyi-crew/ids/ticket/032"),
+            Some(32),
+            "a ref of other digits still holds its number"
+        );
+        assert_eq!(kind.ref_number("refs/shuyi-crew/ids/ticket/32x"), None);
         assert_eq!(kind.ref_number("refs/shuyi-crew/ids/adr/0032"), None);
         assert_eq!(kind.label(7), "ticket 0007");
         assert_eq!(kind.range(), "0001 to 3699");

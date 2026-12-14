@@ -42,8 +42,9 @@ ids: Some((
   range is read, as taken, and never given: this repository's 37xx
   tickets, moved from Shuyi Engine, keep their numbers and are never
   extended. A kind's `digits` is part of its refs' names (`0032`): changing
-  it while reservations are out gives one number two refs, so a kind keeps
-  its digits.
+  it while reservations are out could give one number two refs, so a kind
+  keeps its digits. A ref of another width still holds its number: `id
+  new` skips it and `id reserve` refuses it.
 - **`open`** prints the open changes (pull requests) as JSON, a list:
 
   ```json
