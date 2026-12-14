@@ -462,17 +462,18 @@ impl Locked<'_> {
         writer: &Writer,
     ) -> Result<Event, String> {
         let events = self.events()?;
-        let open = open_starts(&events);
-        let of_item: Vec<&&Event> = open
+        let replay = Replay::of(&events);
+        let of_item: Vec<&&Event> = replay
+            .open
             .iter()
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .collect();
         // `item`'s starts the sweep closed as `outcome-unknown` whose run no
-        // finish has given an outcome since: `--start` records it late.
+        // finish has given an outcome: `--start` records it late.
         let unknown: Vec<&Event> = events
             .iter()
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
-            .filter(|s| awaits_outcome(&events, s))
+            .filter(|s| replay.awaits_outcome(s))
             .collect();
         let found = match by {
             FinishBy::Here => match writer.branch.as_deref() {
@@ -493,6 +494,26 @@ impl Locked<'_> {
                 .or_else(|| unknown.iter().find(|s| &s.id == id)),
         };
         let Some(start) = found else {
+            // The run it means has its outcome already (a retry of a finish
+            // whose sync failed, say): say so, and make sure it is on disk.
+            let meant = match by {
+                FinishBy::Here => writer
+                    .branch
+                    .as_deref()
+                    .and_then(|b| replay.last_run(b, item)),
+                FinishBy::Branch(b) => replay.last_run(b, item),
+                FinishBy::Start(id) => events
+                    .iter()
+                    .find(|e| &e.id == id && start_item(e).map(String::as_str) == Some(item))
+                    .map(|e| e.id.as_str()),
+            };
+            if let Some((first, by_finish)) = meant.and_then(|id| replay.outcome_of(id)) {
+                self.sync()?;
+                return Err(format!(
+                    "`{item}`'s run of {first} has its outcome already, journaled by \
+                     {by_finish}: nothing more to finish.\n`shuyi-crew journal` shows it."
+                ));
+            }
             let which = match by {
                 FinishBy::Here => match writer.branch.as_deref() {
                     Some(b) => format!("on this branch, `{b}`"),
@@ -656,27 +677,29 @@ pub enum FinishBy {
 /// start until no start of it is open. A journal written before ticket
 /// 0014 may hold one run as several starts.
 struct Replay<'a> {
-    /// Each start's run.
+    /// The journal.
+    events: &'a [Event],
+    /// Each start's run, an index into `runs`.
     run_of: BTreeMap<&'a str, usize>,
+    /// Each run's first start.
+    runs: Vec<&'a Event>,
     /// The starts still open, in order.
     open: Vec<&'a Event>,
-    /// The runs a `finish` gave an outcome.
-    ended: BTreeSet<usize>,
+    /// The runs a `finish` gave an outcome, with that finish's id.
+    ended: BTreeMap<usize, &'a str>,
     /// The starts the sweep closed as `outcome-unknown`.
     swept: BTreeSet<&'a str>,
-    /// The finishes naming no start (written before ticket 0014) that
-    /// closed no open start: whose run they ended can't be told.
-    unplaced: BTreeSet<&'a str>,
 }
 
 impl<'a> Replay<'a> {
     fn of(events: &'a [Event]) -> Self {
         let mut r = Replay {
+            events,
             run_of: BTreeMap::new(),
+            runs: Vec::new(),
             open: Vec::new(),
-            ended: BTreeSet::new(),
+            ended: BTreeMap::new(),
             swept: BTreeSet::new(),
-            unplaced: BTreeSet::new(),
         };
         for event in events {
             match &event.kind {
@@ -686,7 +709,10 @@ impl<'a> Replay<'a> {
                         .iter()
                         .find(|s| s.branch == event.branch && start_item(s) == start_item(event))
                         .and_then(|s| r.run_of.get(s.id.as_str()).copied());
-                    let run = joined.unwrap_or(r.run_of.len());
+                    let run = joined.unwrap_or_else(|| {
+                        r.runs.push(event);
+                        r.runs.len() - 1
+                    });
                     r.run_of.insert(&event.id, run);
                     r.open.push(event);
                 }
@@ -695,12 +721,14 @@ impl<'a> Replay<'a> {
                 } => {
                     // The named start's run, open or swept: all of it ends.
                     if let Some(&run) = r.run_of.get(start.as_str()) {
-                        r.end(run);
+                        r.end(run, &event.id);
                     }
                 }
                 Kind::Finish {
                     item, start: None, ..
                 } => {
+                    // Written before ticket 0014: it ends the runs of its
+                    // branch and item it closes.
                     let runs: BTreeSet<usize> = r
                         .open
                         .iter()
@@ -708,17 +736,24 @@ impl<'a> Replay<'a> {
                         .filter_map(|s| r.run_of.get(s.id.as_str()).copied())
                         .collect();
                     if runs.is_empty() {
-                        r.unplaced.insert(&event.id);
+                        // It closed none (a conductor's, from its own
+                        // branch): whose outcome it gave can't be told, so
+                        // each run of its item with none yet takes it as
+                        // its own, and none takes another late. Their
+                        // starts stay open, as they did.
+                        for (run, first) in r.runs.iter().enumerate() {
+                            if start_item(first) == Some(item) {
+                                r.ended.entry(run).or_insert(&event.id);
+                            }
+                        }
                     }
                     for run in runs {
-                        r.end(run);
+                        r.end(run, &event.id);
                     }
                 }
                 Kind::OutcomeUnknown { start, .. } => {
                     r.open.retain(|s| &s.id != start);
-                    if let Some(s) = events.iter().find(|e| &e.id == start) {
-                        r.swept.insert(&s.id);
-                    }
+                    r.swept.insert(start);
                 }
                 _ => {}
             }
@@ -726,12 +761,44 @@ impl<'a> Replay<'a> {
         r
     }
 
-    /// `run` got its outcome: none of its starts is open any more.
-    fn end(&mut self, run: usize) {
-        self.ended.insert(run);
+    /// `run` got its outcome from the finish `by`: none of its starts is
+    /// open any more.
+    fn end(&mut self, run: usize, by: &'a str) {
+        self.ended.insert(run, by);
         let run_of = &self.run_of;
         self.open
             .retain(|s| run_of.get(s.id.as_str()).copied() != Some(run));
+    }
+
+    /// Whether the sweep closed `start` as `outcome-unknown` and no finish
+    /// has given its run an outcome: one naming any start of its run, or
+    /// one written before ticket 0014 that the run took as its own.
+    fn awaits_outcome(&self, start: &Event) -> bool {
+        self.swept.contains(start.id.as_str())
+            && self
+                .run_of
+                .get(start.id.as_str())
+                .is_some_and(|run| !self.ended.contains_key(run))
+    }
+
+    /// The last start of `item` on `branch`, if any.
+    fn last_run(&self, branch: &str, item: &str) -> Option<&'a str> {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| {
+                e.branch.as_deref() == Some(branch)
+                    && start_item(e).map(String::as_str) == Some(item)
+            })
+            .map(|e| e.id.as_str())
+    }
+
+    /// The first start of `start`'s run and the finish that gave the run
+    /// its outcome, if one has.
+    fn outcome_of(&self, start: &str) -> Option<(&'a str, &'a str)> {
+        let run = *self.run_of.get(start)?;
+        let by = *self.ended.get(&run)?;
+        Some((self.runs[run].id.as_str(), by))
     }
 }
 
@@ -742,37 +809,6 @@ impl<'a> Replay<'a> {
 /// and item.
 pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     Replay::of(events).open
-}
-
-/// Whether the sweep closed `start` as `outcome-unknown` and no finish
-/// has given its run an outcome since: neither one naming any start of
-/// its run, nor one naming no start and closing no run (written before
-/// ticket 0014, so whose it was can't be told) of its item after the sweep
-/// and before its branch starts the item again.
-fn awaits_outcome(events: &[Event], start: &Event) -> bool {
-    let replay = Replay::of(events);
-    let (Some(item), Some(run)) = (start_item(start), replay.run_of.get(start.id.as_str())) else {
-        return false;
-    };
-    if !replay.swept.contains(start.id.as_str()) || replay.ended.contains(run) {
-        return false;
-    }
-    let swept = events
-        .iter()
-        .position(|e| matches!(&e.kind, Kind::OutcomeUnknown { start: s, .. } if s == &start.id))
-        .unwrap_or(events.len());
-    for e in events.iter().skip(swept + 1) {
-        match &e.kind {
-            Kind::Start { item: i, .. } if i == item && e.branch == start.branch => break,
-            Kind::Finish { item: i, .. }
-                if i == item && replay.unplaced.contains(e.id.as_str()) =>
-            {
-                return false;
-            }
-            _ => {}
-        }
-    }
-    true
 }
 
 /// The item of a `start` event.
@@ -1511,6 +1547,86 @@ mod tests {
             )
             .is_err()
         );
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_conductors_old_finish_gives_its_runs_their_outcome_before_or_between_sweeps() {
+        let sweep = |lock: &Locked<'_>, id: &str| {
+            lock.append(
+                Kind::OutcomeUnknown {
+                    item: "0001".to_owned(),
+                    start: id.to_owned(),
+                    why: "branch `a` is gone".to_owned(),
+                },
+                &here("main"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let unlinked = || Kind::Finish {
+            item: "0001".to_owned(),
+            outcome: "landed".to_owned(),
+            start: None,
+        };
+        let late = |lock: &Locked<'_>, id: &str| {
+            lock.finish(
+                "0001",
+                "abandoned",
+                &FinishBy::Start(id.to_owned()),
+                &here("main"),
+            )
+        };
+        // Before the sweep: the conductor's finish from `main` (before
+        // ticket 0014) closed nothing, and the sweep came after.
+        let store = temp("old-before");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.append_any(start("0001"), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        lock.append_any(unlinked(), &here("main"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        sweep(&lock, "E1");
+        let err = late(&lock, "E1")
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(err.contains("journaled by E2"), "{err}");
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+
+        // Between two sweeps of one run: both its starts honor it.
+        let store = temp("old-between");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        for _ in 0..2 {
+            lock.append_any(start("0001"), &here("a"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        sweep(&lock, "E1");
+        lock.append_any(unlinked(), &here("main"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        sweep(&lock, "E2");
+        assert!(late(&lock, "E1").is_err());
+        assert!(late(&lock, "E2").is_err());
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_finish_again_says_its_run_has_its_outcome() {
+        let store = temp("finish-again");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        lock.finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let err = lock
+            .finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(
+            err.contains("run of E1 has its outcome already, journaled by E2"),
+            "{err}"
+        );
+        assert_eq!(lock.events().map(|e| e.len()), Ok(2));
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }

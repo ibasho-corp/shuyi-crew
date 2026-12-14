@@ -64,8 +64,10 @@ Each line is a JSON object, its schema
   `--start` may also name a start the sweep closed as `outcome-unknown`
   whose run no finish has given an outcome since, to record how it
   really ended (a landing the journal missed): once a run, whichever of
-  its starts it names; a finish naming no start, written before ticket
-  0014, counts as that outcome. With no such start it is refused,
+  its starts it names. A finish naming no start, written before ticket
+  0014, that closed no run counts as the outcome of each run of its item
+  that had none then. A finish whose run has its outcome already is
+  refused, naming the finish that gave it. With no such start it is refused,
   naming the item's open starts and the flag for each: a finish that
   would close nothing never exits 0, so a landed item is never left open
   for the sweep to call `outcome-unknown` when its branch is deleted.
