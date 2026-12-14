@@ -115,6 +115,11 @@ beside it, and `push` and `merge` start with `ids_publish`. It refuses a
 names another head. Both refusals go through the step's normal failure
 path, before anything is published, and add an `ids` journal step event.
 
+- The push and the merge publish the checked commit itself, which
+  `ids_publish` gives them, and the pushed record's tree is that commit's:
+  never `HEAD` read again, which another writer could move after the
+  re-check (CodeRabbit's review of this PR). The end of the landing prints
+  the commit published.
 - `HEAD` is compared exactly, not by re-running the guard. After the guard
   only the checks run, and they commit nothing, so any move is a check
   that rewrote the branch. A full re-run would also read the worktree,
@@ -142,4 +147,4 @@ in `crates/shuyi-crew/tests/ids_git.rs` fail when the re-check is skipped
 `crates/shuyi-crew/tests/ids.rs` if `still_held` passes a ref that is gone
 or another head's.
 
-Follow-ups: 0037 (`land`'s `pr_state` tests fail on a loaded machine).
+Follow-ups: 0037 (`land`'s `pr_state` tests fail on a loaded machine), 0038 (a failed adopted landing says whether the earlier push's record was put back; from CodeRabbit's review of this PR).

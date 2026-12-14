@@ -186,6 +186,10 @@ published:
   a conflicting open change. One gone, or another head's now, fails the
   landing, naming the ref and `shuyi-crew id reserve`.
 
+What is then pushed, or what `main` is moved to, is that checked commit
+itself, never `HEAD` read again: another writer moving the branch after
+the re-check can't get an unchecked commit published.
+
 Either failure is the push's or the merge's, through `land`'s failure
 path: the branch is put back and the lock let go of. The re-read and the
 publication are two updates, not one: a reservation deleted in the

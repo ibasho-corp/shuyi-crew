@@ -207,6 +207,7 @@ fn land(
         published: false,
         said: Vec::new(),
         guarded: None,
+        at: None,
     };
     for (i, step) in steps.iter().enumerate() {
         let done = if STOPPED.load(Ordering::SeqCst) {
@@ -219,7 +220,7 @@ fn land(
             return Err(lander.fail(step, &failure, releases));
         }
     }
-    let head = git::head(root).unwrap_or_default();
+    let head = lander.at.clone().unwrap_or_default();
     match land.to {
         Target::LocalMain => println!("landed {item} on {} at {head}", land.main),
         Target::PullRequest => println!(
@@ -301,6 +302,8 @@ struct Lander<'a> {
     /// The commit the guard of reserved ids checked, and what it passed
     /// on: re-checked right before the push or merge (ticket 0036).
     guarded: Option<(String, crate::id::Guarded)>,
+    /// The commit published, once pushed or merged.
+    at: Option<String>,
 }
 
 impl Lander<'_> {
@@ -835,10 +838,12 @@ impl Lander<'_> {
     /// it only the checks run, and they commit nothing, so any move is a
     /// check that rewrote the branch), and each reservation the guard
     /// passed on still names this branch. A project without `ids` lands as
-    /// before.
-    fn ids_publish(&self) -> Result<(), Failure> {
+    /// before. Gives the commit to publish: the one the guard checked,
+    /// never `HEAD` read again, which another writer could move meanwhile;
+    /// `HEAD` itself without `ids`.
+    fn ids_publish(&self) -> Result<String, Failure> {
         if self.config.ids.is_none() {
-            return Ok(());
+            return Ok(git::head(self.root).ok_or("no HEAD")?);
         }
         let refused = |why: String, output: Option<String>| {
             self.step_event("ids", false, None, None, None, Vec::new())?;
@@ -876,7 +881,7 @@ impl Lander<'_> {
             );
         }
         self.step_event("ids", true, None, None, None, Vec::new())?;
-        Ok(())
+        Ok(checked.clone())
     }
 
     /// Runs one of the project's commands, then commits what it rewrote.
@@ -951,9 +956,8 @@ impl Lander<'_> {
     /// saw: both reach `origin`, or neither does, so no lander ever sees a
     /// pushed lock without its branch, or a branch out of the queue.
     fn push(&mut self) -> Result<(), Failure> {
-        self.ids_publish()?;
-        let head = git::head(self.root).ok_or("no HEAD")?;
-        let tree = git::text(self.root, &["rev-parse", "HEAD^{tree}"])?;
+        let head = self.ids_publish()?;
+        let tree = git::text(self.root, &["rev-parse", &format!("{head}^{{tree}}")])?;
         let Some(Held::Ref(old)) = &self.held else {
             return Err(Failure::new("the land ref isn't held"));
         };
@@ -1035,6 +1039,7 @@ impl Lander<'_> {
             }
         }
         self.published = true;
+        self.at = Some(head.clone());
         self.held = Some(Held::Ref(new));
         self.adopted = None;
         self.recorded(self.step_event("push", true, None, None, Some(head), Vec::new()));
@@ -1044,7 +1049,7 @@ impl Lander<'_> {
     /// Fast-forwards the local `into` to the branch, in the worktree that
     /// has it checked out, if one does.
     fn merge(&mut self, into: &str) -> Result<(), Failure> {
-        self.ids_publish()?;
+        let head = self.ids_publish()?;
         let name = format!("refs/heads/{into}");
         let old = git::text(self.root, &["rev-parse", "--verify", &name])?;
         if old != self.onto {
@@ -1053,7 +1058,6 @@ impl Lander<'_> {
                 self.onto
             )));
         }
-        let head = git::head(self.root).ok_or("no HEAD")?;
         let worktree = checked_out(self.root, &name)?;
         {
             // The journal's lock, which `push-main` holds while it reads
@@ -1079,6 +1083,7 @@ impl Lander<'_> {
             }
         }
         self.published = true;
+        self.at = Some(head.clone());
         self.recorded(self.step_event("merge", true, None, None, Some(head), Vec::new()));
         Ok(())
     }

@@ -56,7 +56,8 @@ program runs them in order and journals each:
    either: `HEAD` must still be the commit the guard checked, and each
    new id's reservation, read again, must still name this branch (ticket
    0036, [`ids.md`](ids.md)). Either refusal fails this step before
-   anything is published. Then:
+   anything is published, and what is published is that checked commit,
+   never `HEAD` read again. Then:
    - by pull request (`land.to: PullRequest`, Shuyi Engine, whose
      profile counts a pull request's push as approved, ADR-0187 §6): the
      branch and the lock's pushed record go to `origin` in one atomic
