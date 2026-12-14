@@ -31,6 +31,57 @@ pub struct Config {
     /// How an item lands (`shuyi-crew land`); every field has a default.
     #[serde(default)]
     pub land: Land,
+    /// The kinds of id the project numbers, reserved before they are used
+    /// (`shuyi-crew id`, `docs/ids.md`); none when left out.
+    #[serde(default)]
+    pub ids: Option<Ids>,
+}
+
+/// `ids`: what the project numbers, and the commands that say which paths
+/// are ids and which changes are open.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Ids {
+    /// Which paths are ids: the paths on its standard input, one a line;
+    /// it prints `<kind> <number> <path>` for each that is one.
+    pub of: String,
+    /// Each kind of id.
+    pub kinds: Vec<IdKind>,
+    /// The open changes, as JSON (`docs/ids.md`); without it, a warning
+    /// that they aren't read.
+    #[serde(default)]
+    pub open: Option<String>,
+}
+
+impl Ids {
+    /// The kinds, as the library has them.
+    pub fn kinds(&self) -> Vec<shuyi_crew::ids::Kind> {
+        self.kinds
+            .iter()
+            .map(|k| shuyi_crew::ids::Kind::new(&k.name, k.digits, k.from, k.below))
+            .collect()
+    }
+}
+
+/// One kind of id: its name, its digits and the range new ones come from.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct IdKind {
+    /// Its name, its refs' folder: `ticket`.
+    pub name: String,
+    /// The digits it is written with: 1 to 9.
+    pub digits: u32,
+    /// The first id given; 1 when left out.
+    #[serde(default = "default_from")]
+    pub from: u32,
+    /// The first id past those given, if they stop before what `digits`
+    /// writes: ids from there on are read, never given.
+    #[serde(default)]
+    pub below: Option<u32>,
+}
+
+fn default_from() -> u32 {
+    1
 }
 
 impl Config {
@@ -229,6 +280,58 @@ pub fn parse(text: &str) -> Result<Config, String> {
     Ok(config)
 }
 
+/// `ids.kinds`: at least one, each name a ref's folder and given once,
+/// `digits` 1 to 9, and `from` below `below` and what `digits` writes.
+fn check_ids(ids: &Ids) -> Result<(), (String, String)> {
+    if ids.kinds.is_empty() {
+        return Err((
+            "ids.kinds".to_owned(),
+            "is empty: name a kind, or leave `ids` out".to_owned(),
+        ));
+    }
+    for (i, kind) in ids.kinds.iter().enumerate() {
+        let field = |name: &str| format!("ids.kinds[{i}].{name}");
+        if !shuyi_crew::ids::is_kind_name(&kind.name) {
+            return Err((
+                field("name"),
+                format!(
+                    "`{}` isn't a kind's name: letters, digits, `_` and `-`",
+                    kind.name
+                ),
+            ));
+        }
+        if ids.kinds[..i].iter().any(|k| k.name == kind.name) {
+            return Err((field("name"), format!("`{}` is named twice", kind.name)));
+        }
+        if !(1..=9).contains(&kind.digits) {
+            return Err((field("digits"), format!("is {}: 1 to 9", kind.digits)));
+        }
+        let written = 10_u64.pow(kind.digits);
+        if let Some(below) = kind.below
+            && (kind.from >= below || u64::from(below) > written)
+        {
+            return Err((
+                field("below"),
+                format!(
+                    "is {below}: past `from` ({}) and at most {written}, the first number {} \
+                     digits can't write",
+                    kind.from, kind.digits
+                ),
+            ));
+        }
+        if u64::from(kind.from) >= written {
+            return Err((
+                field("from"),
+                format!(
+                    "is {}: {} digits write below {written}",
+                    kind.from, kind.digits
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What serde can't say: the version, empty commands, the placeholders
 /// each command needs, a blank `items_none` and a 0 in `session`.
 fn check(config: &Config) -> Result<(), (String, String)> {
@@ -305,6 +408,13 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(line) = &land.pr_state {
         fields.push(("land.pr_state".to_owned(), line, Some("{branch}")));
     }
+    if let Some(ids) = &config.ids {
+        check_ids(ids)?;
+        fields.push(("ids.of".to_owned(), &ids.of, None));
+        if let Some(open) = &ids.open {
+            fields.push(("ids.open".to_owned(), open, None));
+        }
+    }
     for (field, command, placeholder) in fields {
         if command.trim().is_empty() {
             return Err((field, "is empty: a command is needed".to_owned()));
@@ -377,6 +487,7 @@ mod tests {
                 },
                 session: None,
                 land: Land::default(),
+                ids: None,
             }
         );
     }
@@ -507,6 +618,72 @@ mod tests {
         assert_names(&with_land("(to: Somewhere)"), "land.to");
         let e = error(&with_land("(bles: None)"));
         assert!(e.starts_with(&format!("{FILE}: land")), "{e}");
+    }
+
+    /// `GOOD` with `ids` set to `ids`.
+    fn with_ids(ids: &str) -> String {
+        GOOD.replacen("\n)", &format!("\n    ids: {ids},\n)"), 1)
+    }
+
+    #[test]
+    fn ids_is_read_and_left_out_is_none() {
+        assert_eq!(parse(GOOD).unwrap_or_else(|e| panic!("{e}")).ids, None);
+        let config = parse(&with_ids(
+            "Some((of: \"ids-of\", kinds: [(name: \"ticket\", digits: 4, from: 1, \
+             below: Some(3700)), (name: \"adr\", digits: 4)], open: Some(\"open\")))",
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let ids = config.ids.unwrap_or_else(|| panic!("no ids"));
+        assert_eq!(ids.of, "ids-of");
+        assert_eq!(ids.open.as_deref(), Some("open"));
+        assert_eq!(
+            ids.kinds(),
+            vec![
+                shuyi_crew::ids::Kind::new("ticket", 4, 1, Some(3700)),
+                shuyi_crew::ids::Kind::new("adr", 4, 1, None),
+            ]
+        );
+        let no_open = parse(&with_ids(
+            "Some((of: \"x\", kinds: [(name: \"t\", digits: 2)]))",
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(no_open.ids.and_then(|i| i.open), None);
+    }
+
+    #[test]
+    fn ids_errors_name_their_field() {
+        let kind = |k: &str| with_ids(&format!("Some((of: \"x\", kinds: [{k}]))"));
+        assert_names(
+            &with_ids("Some((of: \" \", kinds: [(name: \"t\", digits: 4)]))"),
+            "ids.of",
+        );
+        assert_names(
+            &with_ids("Some((of: \"x\", kinds: [(name: \"t\", digits: 4)], open: Some(\"\")))"),
+            "ids.open",
+        );
+        assert_names(&with_ids("Some((of: \"x\", kinds: []))"), "ids.kinds");
+        assert_names(&kind("(name: \"a.b\", digits: 4)"), "ids.kinds[0].name");
+        assert_names(&kind("(name: \"\", digits: 4)"), "ids.kinds[0].name");
+        assert_names(
+            &kind("(name: \"t\", digits: 4), (name: \"t\", digits: 2)"),
+            "ids.kinds[1].name",
+        );
+        assert_names(&kind("(name: \"t\", digits: 0)"), "ids.kinds[0].digits");
+        assert_names(&kind("(name: \"t\", digits: 10)"), "ids.kinds[0].digits");
+        assert_names(
+            &kind("(name: \"t\", digits: 4, from: 5, below: Some(5))"),
+            "ids.kinds[0].below",
+        );
+        assert_names(
+            &kind("(name: \"t\", digits: 2, below: Some(101))"),
+            "ids.kinds[0].below",
+        );
+        assert_names(
+            &kind("(name: \"t\", digits: 2, from: 100)"),
+            "ids.kinds[0].from",
+        );
+        let e = error(&kind("(name: \"t\", digits: 4, size: 3)"));
+        assert!(e.contains("size"), "{e}");
     }
 
     #[test]

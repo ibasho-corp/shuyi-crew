@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use xtask::ids::{self, GitOrigin, Outcome};
+use xtask::ids::{self, Outcome};
 use xtask::ticket_lint::{self, GhEngineTickets, Pr};
 
 const HELP: &str = "\
@@ -77,7 +77,7 @@ fn next_flags(rest: &[&str]) -> Option<(u32, bool)> {
             "--dry-run" => dry_run = true,
             "--count" => {
                 count = flags.next()?.parse().ok()?;
-                if !(1..=ids::MAX_COUNT).contains(&count) {
+                if !(1..=shuyi_crew::ids::MAX_COUNT).contains(&count) {
                     return None;
                 }
             }
@@ -88,13 +88,13 @@ fn next_flags(rest: &[&str]) -> Option<(u32, bool)> {
 }
 
 fn next_id(count: u32, dry_run: bool) -> ExitCode {
-    let origin = GitOrigin::new(&repository_root());
+    let origin = ids::origin(&repository_root());
     let owner = origin.checkout_owner();
     print(&ids::next(&origin, count, dry_run, owner))
 }
 
 fn reserve(id: u32, owner: Option<&str>) -> ExitCode {
-    let origin = GitOrigin::new(&repository_root());
+    let origin = ids::origin(&repository_root());
     let owner = match owner {
         Some(owner) => Ok(owner.to_owned()),
         None => origin.checkout_owner(),
@@ -191,11 +191,8 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let origin = GitOrigin::new(root);
-        let repo = lint
-            .head_repo
-            .clone()
-            .map_or_else(|| origin.origin_repo(), Ok);
+        let origin = ids::origin(root);
+        let repo = lint.head_repo.clone().map_or_else(|| origin.repo(), Ok);
         let branch = lint.branch.clone().map_or_else(|| origin.branch(), Ok);
         let pr = Pr {
             base: lint.base.clone(),

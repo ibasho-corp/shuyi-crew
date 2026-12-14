@@ -35,7 +35,10 @@ with a reason for each item it holds. `shuyi-crew land` is a local
 merge queue: one item at a time, rebased, renumbered, regenerated,
 re-blessed and checked through the project's own commands, then pushed
 for its pull request or merged into the local `main`
-([`docs/land.md`](docs/land.md)). The work is in
+([`docs/land.md`](docs/land.md)). `shuyi-crew id new` gives a project's
+next id (a ticket's, an ADR's) and reserves it, so parallel sessions
+never take the same one, and `land` refuses an id not reserved for its
+branch ([`docs/ids.md`](docs/ids.md)). The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License

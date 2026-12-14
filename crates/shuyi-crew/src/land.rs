@@ -794,8 +794,40 @@ impl Lander<'_> {
         ]
     }
 
+    /// The guard of reserved ids, before the checks (ticket 0034): each
+    /// id the branch adds over what it was rebased on is reserved for it.
+    /// A project without `ids` lands as before.
+    fn ids_guard(&self) -> Result<(), Failure> {
+        if self.config.ids.is_none() {
+            return Ok(());
+        }
+        eprintln!("shuyi-crew: ids: each new id reserved for {}", self.branch);
+        match crate::id::guard(self.root, self.config, &self.onto) {
+            Ok(warnings) => {
+                for warning in warnings {
+                    eprintln!("shuyi-crew: warning: {warning}");
+                }
+                self.step_event("ids", true, None, None, None, Vec::new())?;
+                Ok(())
+            }
+            Err(errors) => {
+                self.step_event("ids", false, None, None, None, Vec::new())?;
+                Err(Failure {
+                    why: "a new id isn't reserved for this branch (`shuyi-crew id reserve`, \
+                          docs/ids.md)"
+                        .to_owned(),
+                    output: Some(errors),
+                    uncertain: false,
+                })
+            }
+        }
+    }
+
     /// Runs one of the project's commands, then commits what it rewrote.
     fn command(&self, command: Command) -> Result<(), Failure> {
+        if matches!(command, Command::Checks | Command::ProjectChecks) {
+            self.ids_guard()?;
+        }
         let name = command.name();
         let jobs = jobs();
         let lines: Vec<ProjectCommand> = match self.config.land.line(command) {
@@ -1409,13 +1441,13 @@ const BOUNDED_OUTPUT: usize = 4096;
 const PR_STATE_TIME: Duration = Duration::from_secs(60);
 
 /// What [`capture`] read of a command.
-struct Ran {
-    status: ExitStatus,
+pub(crate) struct Ran {
+    pub(crate) status: ExitStatus,
     /// Whether its output was read to its end, not cut at [`OUTPUT_GRACE`]
     /// nor past [`BOUNDED_OUTPUT`].
-    complete: bool,
+    pub(crate) complete: bool,
     /// Its standard output.
-    stdout: Vec<u8>,
+    pub(crate) stdout: Vec<u8>,
     /// Its standard output and error, as they came (a step's, `log` given;
     /// else empty).
     all: Vec<u8>,
@@ -1441,7 +1473,7 @@ fn exited(status: ExitStatus) -> String {
 /// is read for at most [`OUTPUT_GRACE`] more, and never past `limit`
 /// (incomplete then). Still running at `limit`, it is stopped, and that is
 /// an error.
-fn capture(
+pub(crate) fn capture(
     root: &Path,
     command: &ProjectCommand,
     input: Option<&str>,
