@@ -3,39 +3,62 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use xtask::ticket_lint::{self, GhEngineTickets};
+use xtask::ids::{self, GitOrigin, Outcome};
+use xtask::ticket_lint::{self, GhEngineTickets, Pr};
 
 const HELP: &str = "\
 cargo xtask: Shuyi Crew's own repository checks
 
 usage:
-  cargo xtask ticket-lint [<tickets dir>]
+  cargo xtask next-id ticket [--count <n>] [--dry-run]
+      print the next ticket id that neither origin/main, this checkout, an
+      open PR (`gh pr list`) nor a reservation has taken, and reserve it
+      for this branch's PR as refs/shuyi-crew/ids/ticket/NNNN on origin;
+      --count takes 1 to 9 ids, --dry-run reserves nothing. Run it from
+      the branch that will open the PR.
+  cargo xtask next-id reserve ticket <NNNN> [--for <owner>/<repo>:<branch>]
+      reserve an id chosen by hand for this branch, or for the PR head
+      named (a fork's PR: a maintainer runs it from a clone whose origin
+      is this repository), or fail naming who holds it
+  cargo xtask ticket-lint [<tickets dir>] [--base <rev>]
+                          [--pr-branch <branch>] [--pr-head-repo <owner>/<repo>]
       lint tickets/open/ and tickets/done/ (default: this repository's
-      tickets/); engine# blockers are checked on GitHub with `gh`
+      tickets/); engine# blockers are checked on GitHub with `gh`. Each
+      ticket a PR adds whose id is new to the base needs that id reserved
+      for the PR's head: with --base (CI) an error, else a warning
 ";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["ticket-lint"] => ticket_lint(&repository_root().join("tickets")),
-        ["ticket-lint", dir] => ticket_lint(Path::new(dir)),
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["ticket-lint", rest @ ..] => match LintArgs::parse(rest) {
+            Some(lint) => ticket_lint(&lint),
+            None => usage(&args),
+        },
+        ["next-id", "reserve", "ticket", id, rest @ ..] => match (ids::parse_id(id), rest) {
+            (Some(id), []) => reserve(id, None),
+            (Some(id), ["--for", owner]) if ids::is_owner(owner) => reserve(id, Some(owner)),
+            _ => usage(&args),
+        },
+        ["next-id", "ticket", rest @ ..] => match next_flags(rest) {
+            Some((count, dry_run)) => next_id(count, dry_run),
+            None => usage(&args),
+        },
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
-        _ => {
-            eprintln!(
-                "cargo xtask: unknown arguments `{}`\n\n{HELP}",
-                args.join(" ")
-            );
-            ExitCode::from(2)
-        }
+        _ => usage(&args),
     }
+}
+
+fn usage(args: &[String]) -> ExitCode {
+    eprintln!(
+        "cargo xtask: unknown arguments `{}`\n\n{HELP}",
+        args.join(" ")
+    );
+    ExitCode::from(2)
 }
 
 /// The workspace root: the folder above this crate's.
@@ -44,8 +67,144 @@ fn repository_root() -> PathBuf {
     manifest.parent().unwrap_or(manifest).to_path_buf()
 }
 
-fn ticket_lint(tickets: &Path) -> ExitCode {
-    let report = ticket_lint::lint(tickets, &GhEngineTickets::default());
+/// `--count <n>` (1 to 9) and `--dry-run`, in any order.
+fn next_flags(rest: &[&str]) -> Option<(u32, bool)> {
+    let mut count = 1;
+    let mut dry_run = false;
+    let mut flags = rest.iter();
+    while let Some(flag) = flags.next() {
+        match *flag {
+            "--dry-run" => dry_run = true,
+            "--count" => {
+                count = flags.next()?.parse().ok()?;
+                if !(1..=ids::MAX_COUNT).contains(&count) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((count, dry_run))
+}
+
+fn next_id(count: u32, dry_run: bool) -> ExitCode {
+    let origin = GitOrigin::new(&repository_root());
+    let owner = origin.checkout_owner();
+    print(&ids::next(&origin, count, dry_run, owner))
+}
+
+fn reserve(id: u32, owner: Option<&str>) -> ExitCode {
+    let origin = GitOrigin::new(&repository_root());
+    let owner = match owner {
+        Some(owner) => Ok(owner.to_owned()),
+        None => origin.checkout_owner(),
+    };
+    match owner {
+        Ok(owner) => print(&ids::reserve(&origin, id, &owner)),
+        Err(e) => {
+            eprintln!("error: {e}; or name the PR's head with `--for <owner>/<repo>:<branch>`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Prints a run's lines on standard output, its warnings and errors on
+/// standard error; fails on an error.
+fn print(out: &Outcome) -> ExitCode {
+    for line in &out.lines {
+        println!("{line}");
+    }
+    for warning in &out.warnings {
+        eprintln!("warning: {warning}");
+    }
+    for error in &out.errors {
+        eprintln!("error: {error}");
+    }
+    if out.errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `ticket-lint`'s arguments.
+struct LintArgs {
+    /// The tickets folder, when one is named.
+    dir: Option<PathBuf>,
+    base: Option<String>,
+    branch: Option<String>,
+    head_repo: Option<String>,
+}
+
+impl LintArgs {
+    fn parse(rest: &[&str]) -> Option<Self> {
+        let mut lint = Self {
+            dir: None,
+            base: None,
+            branch: None,
+            head_repo: None,
+        };
+        let mut words = rest.iter();
+        while let Some(word) = words.next() {
+            let slot = match *word {
+                "--base" => &mut lint.base,
+                "--pr-branch" => &mut lint.branch,
+                "--pr-head-repo" => &mut lint.head_repo,
+                dir if !dir.starts_with("--") && lint.dir.is_none() => {
+                    lint.dir = Some(PathBuf::from(dir));
+                    continue;
+                }
+                _ => return None,
+            };
+            let value = words.next().filter(|v| !v.is_empty())?;
+            if slot.replace((*value).to_owned()).is_some() {
+                return None;
+            }
+        }
+        Some(lint)
+    }
+}
+
+fn ticket_lint(lint: &LintArgs) -> ExitCode {
+    // The guard reads `<parent>/tickets/{open,done}`: with `--base`, a
+    // folder of another name would be linted and its new ids never judged.
+    if lint.base.is_some()
+        && let Some(dir) = &lint.dir
+        && dir.file_name().is_none_or(|name| name != "tickets")
+    {
+        eprintln!(
+            "cargo xtask: `--base` judges a repository's `tickets/` folder; {} isn't one",
+            dir.display()
+        );
+        return ExitCode::from(2);
+    }
+    let tickets = lint
+        .dir
+        .clone()
+        .unwrap_or_else(|| repository_root().join("tickets"));
+    let mut report = ticket_lint::lint(&tickets, &GhEngineTickets::default());
+    // The guard reads the repository the tickets folder is in; a folder
+    // named without `--base` (a fixture) is linted alone.
+    if lint.dir.is_none() || lint.base.is_some() {
+        // `tickets` alone has the parent `""`, where no program starts.
+        let root = tickets
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let origin = GitOrigin::new(root);
+        let repo = lint
+            .head_repo
+            .clone()
+            .map_or_else(|| origin.origin_repo(), Ok);
+        let branch = lint.branch.clone().map_or_else(|| origin.branch(), Ok);
+        let pr = Pr {
+            base: lint.base.clone(),
+            owner: repo.and_then(|repo| Ok(format!("{repo}:{}", branch?))),
+        };
+        let guard = ticket_lint::reservations(&origin, &pr);
+        report.errors.extend(guard.errors);
+        report.warnings.extend(guard.warnings);
+    }
     for warning in &report.warnings {
         eprintln!("warning: {warning}");
     }

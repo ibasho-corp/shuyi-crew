@@ -7,9 +7,20 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
 
 1. **Search first.** `grep -ril "<words>" tickets/` — a ticket that
    already covers it is amended, not duplicated.
-2. **Number it**: one past the highest id in `tickets/open/` and
-   `tickets/done/` (`tickets/README.md`, *Numbering*). The file is
-   `tickets/open/NNNN-short-slug.md`.
+2. **Number it** with `cargo xtask next-id ticket` (`--count <n>` for
+   several), run from the branch that will open the PR: it prints the
+   next id no open PR, `main` or reservation has taken and reserves it
+   for this branch (`tickets/README.md`, *Numbering*). Never take "one
+   past the highest" by hand: this checkout can't see another's open PR.
+   If it says `not reserved: <reason>`, run `cargo xtask next-id reserve
+   ticket NNNN` once the reason is fixed; the ticket lint's guard fails
+   the PR until the id is reserved for it. A fork's author doesn't run
+   `next-id` (it would reserve on the fork) but asks a maintainer for
+   the id, giving the fork's head branch; the maintainer picks it with
+   `next-id ticket --dry-run` from a clone whose `origin` is this
+   repository and reserves it with `next-id reserve ticket NNNN --for
+   <fork-owner>/<repo>:<branch>` (if that fails naming a holder, picks
+   again). The file is `tickets/open/NNNN-short-slug.md`.
 3. **Copy `tickets/TEMPLATE.md`** and fill in every section:
    - **Context**: why, and the tickets it builds on (`engine#NNNN` for
      Shuyi Engine's, `game#NNNN` for the game's);

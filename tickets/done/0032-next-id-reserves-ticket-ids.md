@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 0032 — `next-id` reserves each ticket id, and the lint holds it
@@ -171,36 +171,36 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] With fixture inputs, `next-id ticket` skips an id an open PR adds,
+- [x] With fixture inputs, `next-id ticket` skips an id an open PR adds,
       an id `origin/main` has, and a reserved id; it never fills a gap
       and never gives a 37xx id; `--count 3` gives three in order.
-- [ ] A lost race (the ref already exists) takes the next id; a won ref
+- [x] A lost race (the ref already exists) takes the next id; a won ref
       whose id then shows on `main` is deleted and the try counts as
       lost.
-- [ ] `--dry-run` creates no ref. A refused push prints `not reserved:
+- [x] `--dry-run` creates no ref. A refused push prints `not reserved:
       <reason>` and exits 0.
-- [ ] `next-id reserve ticket NNNN` fails naming the holder when `main`,
+- [x] `next-id reserve ticket NNNN` fails naming the holder when `main`,
       another PR or another owner's ref has it.
-- [ ] `ticket-lint --base` fails a PR that adds an unreserved ticket,
+- [x] `ticket-lint --base` fails a PR that adds an unreserved ticket,
       naming `cargo xtask next-id reserve ticket NNNN`; fails one whose
       ref names another owner, naming it; passes a reserved one, a
       ticket moved from `open/` to `done/`, and a ticket only edited.
-- [ ] A fork's PR (`--pr-head-repo` another owner's) whose id was
+- [x] A fork's PR (`--pr-head-repo` another owner's) whose id was
       reserved only on the fork fails, naming `reserve` with `--for`;
       it passes once `next-id reserve ticket NNNN --for <its head>` is
       run against this repository.
-- [ ] Replayed on PR #16 before its renumber (0011 on its branch, 0011
+- [x] Replayed on PR #16 before its renumber (0011 on its branch, 0011
       on the base after #15), the guard fails it.
-- [ ] No code or test writes a ref outside `refs/shuyi-crew/`.
-- [ ] CI's `tickets` job runs the guard on pull requests.
-- [ ] The `write-ticket` skill's step 2 and `tickets/README.md`'s
+- [x] No code or test writes a ref outside `refs/shuyi-crew/`.
+- [x] CI's `tickets` job runs the guard on pull requests.
+- [x] The `write-ticket` skill's step 2 and `tickets/README.md`'s
       *Numbering* use `next-id`, and say that a fork's author asks a
       maintainer for the id, who picks it with `next-id ticket
       --dry-run` from a clone of this repository and reserves it with
       `--for`.
-- [ ] The completion notes have a `Guard:` line naming the lint check
+- [x] The completion notes have a `Guard:` line naming the lint check
       and its tests.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -212,3 +212,74 @@ A suggested plan.
   local bare repository as `origin`, as `shuyi-crew`'s claim tests do.
 
 ## Completion notes
+
+Step 1: a test ref, `refs/shuyi-crew/ids/test-0032`, was pushed to
+`origin` with an empty lease and deleted with a lease on its commit
+(`git push --porcelain`: `[new reference]`, then `[deleted]`); no
+ruleset refused either, and `git ls-remote origin 'refs/shuyi-crew/*'`
+was empty after.
+
+What changed:
+- `shuyi-crew`'s `git` and `refs` modules moved from the binary into the
+  library (`pub mod`), so `xtask` reuses them: no third copy. The binary
+  imports them back (`use shuyi_crew::{git, refs}`); no code changed.
+- `xtask/src/ids.rs`: `next-id ticket` (`next`), `next-id reserve`
+  (`reserve`), the re-check, pruning, and the `Origin` trait: `GitOrigin`
+  (git and `gh`) in a run, `FakeOrigin` (in memory) in the tests. A
+  reservation's commit is `refs::commit_with`'s (the empty tree, no
+  parent), its message `Reserve <ref>`, `Owner: <owner>/<repo>:<branch>`
+  and the nonce.
+- `xtask/src/ticket_lint.rs`: the guard, `reservations`, and `new_ids`,
+  beside the duplicate-id check; `xtask/src/main.rs` the commands and
+  `ticket-lint`'s `--base`, `--pr-branch` and `--pr-head-repo`. A
+  tickets folder named without `--base` (a fixture) is linted without
+  the guard.
+- CI's `tickets` job, on a `pull_request`: `fetch-depth: 2` and `--base
+  HEAD^1`, the head's names through `env`; on a push as before.
+- `tickets/README.md` *Numbering* and the `write-ticket` skill's step 2.
+
+Deviations:
+- Renames are found without `git diff --find-renames`: the guard matches
+  the checkout's ticket files to the base's by id, then by file name (a
+  move between `open/` and `done/` keeps it), and a base file of that id
+  left unmatched carries one renamed file. It reads the same in CI and
+  in a local run with untracked tickets, which a diff of commits would
+  miss. A file whose id the base has under another file (PR #16's case)
+  is a collision no reservation clears, and fails naming the base's
+  file.
+- `next-id ticket --dry-run` fetches `origin/main` too (engine#3564
+  fetches only when reserving), so the id a maintainer picks for a
+  fork is read from `main` as it is.
+
+From the review: `next-id` and `reserve` also count every ticket file
+ever added on `origin/main` (`git log --diff-filter=A`), so an id stays
+given after a revert removes its file and its ref was pruned; `gh pr
+list` names `origin`'s repository with `--repo`; the lint and the guard
+share one file-name rule (`ids::ticket_number`: an empty slug or `.MD`
+is no ticket to either, and the lint fails it); `repo_of` reads a
+remote's path, never its host or port. A second round: an id is
+exactly four digits everywhere (`00042` or a number too long is no
+ticket, which the lint fails); the history read takes merges (`-m`),
+raw names (`-z`) and fetches a shallow clone's past first, failing
+rather than reading less; the guard refuses an id the base's history
+gave before even when a ref survives (CI's `tickets` job checks out the
+whole history for it); and a `reserve` that confirms its owner's
+existing ref moves it to its own commit, so a run still about to let
+the old commit go no longer can.
+
+PRs open when this lands: none was open on 2026-12-13
+(`gh pr list --state open` empty), so no id needed reserving.
+
+Guard: `cargo xtask ticket-lint --base` (`ticket_lint::reservations`),
+run by CI's `tickets` job on every pull request; its tests are
+`xtask/tests/reservations.rs` (unreserved, another owner, reserved,
+moved, renamed, a fork's PR with `--for`, PR #16 replayed before and
+after #15 merged, unreadable refs), with `next-id`'s in
+`xtask/tests/next_id.rs` and `xtask/tests/reserve_git.rs` (a bare
+`origin`).
+
+Follow-ups: 0033 (a waiting `land`'s `git status` took `index.lock`
+while the lander's `git add --all` wrote the index: a flake on CI's
+macOS leg of this PR, in code this PR doesn't touch). Its id was taken
+with this ticket's own `cargo xtask next-id ticket`, which reserved
+`refs/shuyi-crew/ids/ticket/0033` for this branch.
