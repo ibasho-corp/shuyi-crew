@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-14
 ---
 
 # 0038 — A failed adopted landing says whether its restore held
@@ -76,14 +76,14 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A failed adopted landing whose restore succeeded says that the
+- [x] A failed adopted landing whose restore succeeded says that the
       earlier push's record holds the lock, and `LAND_REF` is at it.
-- [ ] One whose restore failed, with the ref still at its adopting
+- [x] One whose restore failed, with the ref still at its adopting
       commit, says so and gives the command that puts the earlier record
       back, leased on that adopting commit.
-- [ ] One whose restore failed, with the ref at another holder's record,
+- [x] One whose restore failed, with the ref at another holder's record,
       names that holder and offers no command that replaces it.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -91,4 +91,44 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`Lander::fail` now hands an adopted landing's lock to a new `restore`
+function in `crates/shuyi-crew/src/land.rs`. It puts the earlier
+push's record back by compare-and-swap. If the swap reports an error,
+it reads `LAND_REF` again and reports one of these cases:
+
+- **The earlier record:** it is back.
+- **This landing's takeover:** the lock still names a landing that is
+  gone as its adopter. The message gives a `git push --no-verify
+  --force-with-lease=refs/shuyi-crew/land:<adopting> origin
+  <earlier>:refs/shuyi-crew/land`.
+- **Another record:** the message names that record's holder (with its
+  adopter, through the new `Record::holder`) and gives no command.
+- **Gone:** no landing holds it.
+- **Unreadable:** the message says so, with the takeover's commit to
+  compare against.
+
+One small addition to the ticket: in the unreadable case the message
+also gives the same leased command. The lease on the takeover's commit
+means it changes nothing if the lock has moved since.
+
+The test makes the fixture's checks fail after doing something to
+`origin` (`SHUYI_CREW_FIXTURE_ORIGIN`):
+
+- `fail`: nothing, so the restore succeeds.
+- `push`: a push URL set to a missing path, so the swap fails while
+  `ls-remote` still reads the ref. The test runs the command the
+  message gives and checks that the earlier record is back.
+- `offline`: the URL set to a missing path, so the ref can't be read.
+  The command is again run and checked.
+- `moved:<commit>`: another landing's record pushed, so it is named and
+  no command is given.
+
+`docs/land.md` (*A failure*) lists these cases.
+
+Under heavy machine load, `a_pr_state_too_slow_or_cut_short_keeps_the_lock`
+sometimes fails on its timing. This change doesn't touch it, and ticket
+0037 covers it.
+
+Guard: `a_failed_adopted_landing_says_whether_the_earlier_record_is_back` in `crates/shuyi-crew/tests/land.rs`.
+
+Follow-ups: none.

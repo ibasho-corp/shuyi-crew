@@ -1181,19 +1181,71 @@ impl Lander<'_> {
                     }
                 }
             }
-            Some(Held::Ref(commit)) => {
+            Some(Held::Ref(commit)) => match &self.adopted {
                 // Taken over from an earlier push of this item: that push's
                 // record is put back, and holds the lock.
-                if let Some(adopted) = &self.adopted {
-                    let _ = refs::replace(self.root, LAND_REF, &commit, adopted);
+                Some(earlier) => out.push_str(&restore(self.root, &commit, earlier)),
+                None => {
+                    let _ = write!(
+                        out,
+                        "; the land lock is kept until its pull request merges or closes"
+                    );
                 }
-                let _ = write!(
-                    out,
-                    "; the land lock is kept until its pull request merges or closes"
-                );
-            }
+            },
         }
         out
+    }
+}
+
+/// After a failed landing that took over its own earlier push's lock:
+/// that push's record, `earlier`, put back in place of this landing's
+/// `adopting` one, by compare-and-swap. What the failure's message says of
+/// it.
+///
+/// A swap that reports an error may have reached `origin` all the same:
+/// the ref, read again, says where the lock is. Only a lock still at
+/// `adopting` gets a command, leased on `adopting`, so it never replaces a
+/// record another landing wrote meanwhile (after `land --break`, say).
+fn restore(root: &Path, adopting: &str, earlier: &str) -> String {
+    let back = "; the earlier push's record is back on the land lock, which it holds until its pull request merges or closes";
+    let why = match refs::replace(root, LAND_REF, adopting, earlier) {
+        Ok(()) => return back.to_owned(),
+        Err(why) => why,
+    };
+    let command = format!(
+        "git push --no-verify --force-with-lease={LAND_REF}:{adopting} {} {earlier}:{LAND_REF}",
+        refs::REMOTE
+    );
+    match refs::listed(root, LAND_REF) {
+        Ok(Some(now)) if now == earlier => back.to_owned(),
+        Ok(Some(now)) if now == adopting => format!(
+            "; the earlier push's record could NOT be put back on the land lock ({why}): \
+             the lock still names this landing, which is gone, as its adopter, at {adopting}. \
+             Put the earlier record back with `{command}`"
+        ),
+        Ok(Some(now)) => {
+            let holder = refs::message(root, LAND_REF, &now)
+                .as_deref()
+                .and_then(Record::parse)
+                .map_or_else(
+                    || "a record this program doesn't read".to_owned(),
+                    |r| r.holder(),
+                );
+            format!(
+                "; the earlier push's record wasn't put back ({why}): the land lock moved meanwhile, \
+                 and is held by {holder}, at {now}; that record isn't this landing's to replace"
+            )
+        }
+        Ok(None) => format!(
+            "; the earlier push's record wasn't put back ({why}): the land lock was let go of meanwhile, \
+             and no landing holds it"
+        ),
+        Err(read) => format!(
+            "; whether the earlier push's record is back on the land lock is unknown ({why}), \
+             and {LAND_REF} can't be read ({read}). If it is still at {adopting}, this landing's \
+             takeover, put the earlier record back with `{command}`; at any other commit, it isn't \
+             this landing's to replace"
+        ),
     }
 }
 
@@ -1864,6 +1916,20 @@ impl Record {
             Some(_) => format!(
                 "{} on `{}` (pushed: held until its pull request merges or closes)",
                 self.item, self.branch
+            ),
+        }
+    }
+
+    /// Who holds the lock: [`Self::describe`], and the landing taking it
+    /// over, if one is.
+    fn holder(&self) -> String {
+        match &self.adopter {
+            None => self.describe(),
+            Some(a) => format!(
+                "{}, taken over by process {} on {}",
+                self.describe(),
+                a.pid,
+                a.host
             ),
         }
     }

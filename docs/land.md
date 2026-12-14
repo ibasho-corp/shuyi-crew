@@ -135,6 +135,23 @@ the item never both do; if that landing fails, the pushed record it took
 over is put back. While it runs, the lock is held whatever becomes of
 the push before (merged or closed).
 
+Putting the earlier record back is a compare-and-swap on `origin` too,
+and its error says how it went (ticket 0038). A swap that reports a
+failure may have gone through all the same, so the lock is read again:
+
+- at the earlier push's record: it is back, and holds the lock;
+- still at this landing's own takeover: the lock names a landing that
+  is gone as its adopter. The error says so, and gives the `git push`
+  that puts the earlier record back, leased on that takeover, so it
+  changes nothing if the lock has moved since;
+- at another record (`land --break` cleared this landing, and another
+  took the lock or took it over): the error names its holder and gives
+  no command, since that record isn't this landing's to replace;
+- gone: no landing holds it, and the error says so;
+- unreadable (`origin` out of reach): the error says so, with the
+  takeover's commit to compare the lock against and the same leased
+  command.
+
 ## The land lock
 
 | Project | Lock | Held |

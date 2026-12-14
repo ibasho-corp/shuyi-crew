@@ -31,6 +31,11 @@ const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
 /// A file the fixture's checks wait for, when set: the test writes it once
 /// the other lander is seen waiting.
 const GO: &str = "SHUYI_CREW_FIXTURE_GO";
+/// When set, the fixture's checks fail, after doing to `origin` what it
+/// says (ticket 0038): `fail`, nothing; `push`, pushes to it fail (its push
+/// URL a missing path); `offline`, it can't be reached at all; `moved:<commit>`,
+/// its land ref is moved to `<commit>`, as another landing would.
+const ORIGIN: &str = "SHUYI_CREW_FIXTURE_ORIGIN";
 
 // ---- The fixture's steps ------------------------------------------------
 
@@ -167,6 +172,35 @@ fn fixture_checks() {
         return;
     }
     let here = Path::new(".");
+    if let Ok(how) = std::env::var(ORIGIN) {
+        let missing = std::env::current_dir()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .with_file_name("no-origin.git");
+        let missing = missing.to_string_lossy();
+        match how.split_once(':') {
+            None if how == "fail" => {}
+            None if how == "push" => {
+                git(here, &["config", "remote.origin.pushurl", &missing]);
+            }
+            None if how == "offline" => {
+                git(here, &["remote", "set-url", "origin", &missing]);
+            }
+            Some(("moved", commit)) => {
+                git(
+                    here,
+                    &[
+                        "push",
+                        "--quiet",
+                        "--force",
+                        "origin",
+                        &format!("{commit}:refs/shuyi-crew/land"),
+                    ],
+                );
+            }
+            _ => panic!("{ORIGIN}: {how}"),
+        }
+        panic!("the checks failed, as {ORIGIN} asks");
+    }
     if let Some(go) = std::env::var_os(GO) {
         let end = Instant::now() + Duration::from_secs(120);
         while !Path::new(&go).exists() {
@@ -961,6 +995,110 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("failed at bless"), "{out:?}");
     assert_eq!(land_ref(&one), "");
+}
+
+/// The commit `origin`'s land ref is at, if any.
+fn land_commit(clone: &Path) -> Option<String> {
+    land_ref(clone).split_whitespace().next().map(str::to_owned)
+}
+
+/// `land 0001` in `clone`, its checks failing after doing `how` to
+/// `origin` ([`ORIGIN`]): its standard error.
+fn failed_landing(clone: &Path, how: &str) -> String {
+    let out = crew_command(clone, &["land", "0001"])
+        .env(ORIGIN, how)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("failed at "), "{err}");
+    err
+}
+
+/// Runs the git command the message `err` gives, between backticks.
+fn given_command(clone: &Path, err: &str) {
+    let command = err
+        .split('`')
+        .find(|s| s.starts_with("git push "))
+        .unwrap_or_else(|| panic!("no command in {err}"));
+    let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+    git(clone, &args);
+}
+
+#[test]
+fn a_failed_adopted_landing_says_whether_the_earlier_record_is_back() {
+    let (origin, one, _two) = clones("adopted-restore");
+    branch(
+        &one,
+        "a",
+        &Change {
+            bump: true,
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    ok(&one, &["land", "0001"]);
+    let earlier = land_commit(&one).unwrap_or_else(|| panic!("no land ref"));
+    commit(
+        &one,
+        &Change {
+            note: Some("fix"),
+            ..Change::default()
+        },
+    );
+
+    // `origin` reachable: the earlier push's record is back.
+    let err = failed_landing(&one, "fail");
+    assert!(err.contains("the earlier push's record is back"), "{err}");
+    assert!(!err.contains("git push"), "{err}");
+    assert_eq!(land_commit(&one).as_deref(), Some(earlier.as_str()));
+
+    // Pushes refused, the ref still read: it names this landing as its
+    // adopter, and the command leased on that takeover puts it back.
+    let err = failed_landing(&one, "push");
+    let adopting = land_commit(&one).unwrap_or_else(|| panic!("no land ref"));
+    assert_ne!(adopting, earlier);
+    assert!(land_message(&one).contains("Adopter-Host"));
+    assert!(err.contains("could NOT be put back"), "{err}");
+    assert!(err.contains(&format!("at {adopting}")), "{err}");
+    let lease = format!("--force-with-lease=refs/shuyi-crew/land:{adopting} origin {earlier}:");
+    assert!(err.contains(&lease), "{err}");
+    git(&one, &["config", "--unset", "remote.origin.pushurl"]);
+    given_command(&one, &err);
+    assert_eq!(land_commit(&one).as_deref(), Some(earlier.as_str()));
+
+    // `origin` out of reach: the ref can't be read, and the message says
+    // what to compare it with.
+    let err = failed_landing(&one, "offline");
+    assert!(err.contains("can't be read"), "{err}");
+    git(
+        &one,
+        &["remote", "set-url", "origin", &origin.to_string_lossy()],
+    );
+    let adopting = land_commit(&one).unwrap_or_else(|| panic!("no land ref"));
+    assert_ne!(adopting, earlier);
+    assert!(err.contains(&format!("still at {adopting}")), "{err}");
+    given_command(&one, &err);
+    assert_eq!(land_commit(&one).as_deref(), Some(earlier.as_str()));
+
+    // Another landing took the lock meanwhile: it is named, and no command
+    // replaces its record.
+    let tree = git(&one, &["rev-parse", &format!("{earlier}^{{tree}}")]);
+    let other = git(
+        &one,
+        &[
+            "commit-tree",
+            &tree,
+            "-m",
+            "Land refs/shuyi-crew/land\n\nItem: 0009\nBranch: z\nMain: main\nHost: elsewhere\nPid: 7\nStarted: 7\nState: taken\n",
+        ],
+    );
+    let err = failed_landing(&one, &format!("moved:{other}"));
+    assert!(err.contains("held by 0009 on `z`"), "{err}");
+    assert!(err.contains(&format!("at {other}")), "{err}");
+    assert!(err.contains("isn't this landing's to replace"), "{err}");
+    assert!(!err.contains("git push"), "{err}");
+    assert_eq!(land_commit(&one).as_deref(), Some(other.as_str()));
 }
 
 /// The answers of the fixture's `land.pr_state` (ticket 0011): a git
