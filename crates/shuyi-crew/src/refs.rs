@@ -2,9 +2,8 @@
 //! `refs/shuyi-crew/claims/res/<h>`, created by compare-and-swap so that
 //! two clones never hold one resource at once (ADR-0187 §1); the land
 //! lock, `refs/shuyi-crew/land`, is taken the same way (ticket 3704), and
-//! so are the ticket ids `cargo xtask next-id` reserves,
-//! `refs/shuyi-crew/ids/ticket/NNNN` (ticket 0032), which is why this
-//! module is the library's.
+//! so are a project's reserved ids, `refs/shuyi-crew/ids/<kind>/<number>`
+//! (tickets 0032 and 0034, [`crate::ids`]).
 //!
 //! Copied from Shuyi Engine's `crates/cli/src/refs.rs` (its `main` of
 //! 2026-12-12) and cut to what a claim needs, its namespace Shuyi Crew's.

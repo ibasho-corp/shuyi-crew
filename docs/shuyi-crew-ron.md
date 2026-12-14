@@ -27,8 +27,9 @@ on standard error and exits 0, doing nothing.
         conflicts: String,
         // The doubts about the items' dependencies, warnings only.
         doubts: Option<String>,
-        // A new id, reserved for the branch it runs on. `{block}` is the
-        // block the id is taken from.
+        // The project's own allocator, run by `shuyi-crew id new <word>`
+        // in place of the built-in one (docs/ids.md). `{block}` is the
+        // word; `--count <n>` and `--dry-run`, when given, follow the line.
         new_id: Option<String>,
         // The resources some paths write, as JSON. The paths come on its
         // standard input, one a line.
@@ -70,6 +71,25 @@ on standard error and exits 0, doing nothing.
         // (docs/land.md, *The stale-lock rule*). Only by pull request.
         pr_state: Option<String>,
     ),
+    // The ids the project numbers, each reserved before it is used
+    // (docs/ids.md): `shuyi-crew id`, and `land`'s guard. Left out, the
+    // project numbers nothing, and nothing changes.
+    ids: Option<(
+        // Which paths are ids: the paths on its standard input, one a
+        // line; it prints `<kind> <number> <path>` for each that is one.
+        of: String,
+        // Each kind: its name, the digits it is written with, and the
+        // range new ones come from (ids outside it are read, never given).
+        kinds: [(
+            name: String,        // letters, digits, `_` and `-`: `ticket`
+            digits: u32,         // 1 to 9: `4` writes `0032`
+            from: u32,           // the first id given, default 1
+            below: Option<u32>,  // the first not given, default none
+        )],
+        // The open changes, as JSON (docs/ids.md). Left out, a warning
+        // says they aren't read.
+        open: Option<String>,
+    )>,
 )
 ```
 
@@ -80,9 +100,14 @@ What the program checks when it reads the file:
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
   given, has `{block}`, and `land.pr_state`, when given, `{branch}`.
 - `items_none`, when given, isn't blank.
+- `ids`, when given, has at least one kind; each kind's `name` is
+  letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
+  is below `below` and below what `digits` writes, and `below` at most
+  that.
 - `session`'s fields, when given, are at least 1.
-- `items_none`, `doubts`, `new_id`, `resources` and `session` are written
-  `Some(...)` or `None`, or left out: `session: Some((cores: 4,
+- `items_none`, `doubts`, `new_id`, `resources`, `session` and `ids`
+  (and its `open`, and a kind's `below`) are written `Some(...)` or
+  `None`, or left out: `session: Some((cores: 4,
   memory_mib: 8192))`. So are `land`'s commands; `land` itself is written
   `(...)`: `land: (to: PullRequest, bless: Some("cargo xtask bless"))`.
 - `land.main` is a branch name: letters, digits, `.`, `_`, `-` and `/`,
@@ -118,14 +143,19 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew claim --staged`, `claim <path>...` | `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew plan [--agents <n>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
 | `shuyi-crew land <item>` | `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
+| `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
+| `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
+| `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
 command. `footprint` and `conflicts` print the project's JSON as it is;
 `plan` reads it as the v1 contract below. `land`'s commands also get
 `{item}`, `{onto}`, `{fork}`, `{before}` and `{jobs}`
-([`land.md`](land.md), *The steps*). `doubts` and `new_id` are read
-and checked, and no subcommand runs them yet. Without a `resources`
+([`land.md`](land.md), *The steps*). `doubts` is read and checked, and
+no subcommand runs it yet; `new_id` runs in place of the built-in `id
+new` ([`ids.md`](ids.md)), and `land` runs the guard of reserved ids
+before its checks when `ids` is given. Without a `resources`
 command, each path is its own resource and none is exclusive, so a claim
 is never refused, but while another branch holds a `path:` resource
 exclusively, which only an older version could claim

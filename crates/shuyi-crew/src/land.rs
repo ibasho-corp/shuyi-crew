@@ -794,8 +794,40 @@ impl Lander<'_> {
         ]
     }
 
+    /// The guard of reserved ids, before the checks (ticket 0034): each
+    /// id the branch adds over what it was rebased on is reserved for it.
+    /// A project without `ids` lands as before.
+    fn ids_guard(&self) -> Result<(), Failure> {
+        if self.config.ids.is_none() {
+            return Ok(());
+        }
+        eprintln!("shuyi-crew: ids: each new id reserved for {}", self.branch);
+        match crate::id::guard(self.root, self.config, &self.onto) {
+            Ok(warnings) => {
+                for warning in warnings {
+                    eprintln!("shuyi-crew: warning: {warning}");
+                }
+                self.step_event("ids", true, None, None, None, Vec::new())?;
+                Ok(())
+            }
+            Err(errors) => {
+                self.step_event("ids", false, None, None, None, Vec::new())?;
+                Err(Failure {
+                    why: "a new id isn't reserved for this branch (`shuyi-crew id reserve`, \
+                          docs/ids.md)"
+                        .to_owned(),
+                    output: Some(errors),
+                    uncertain: false,
+                })
+            }
+        }
+    }
+
     /// Runs one of the project's commands, then commits what it rewrote.
     fn command(&self, command: Command) -> Result<(), Failure> {
+        if matches!(command, Command::Checks | Command::ProjectChecks) {
+            self.ids_guard()?;
+        }
         let name = command.name();
         let jobs = jobs();
         let lines: Vec<ProjectCommand> = match self.config.land.line(command) {

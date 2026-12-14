@@ -4,10 +4,12 @@
 //! (ticket 0002), and keeps the live state every worktree of a clone
 //! shares: the journal, the claims and the watcher (ticket 3703). `plan`
 //! hands the planner the project's items and the live runs (ticket 0010).
-//! `land` is the local merge queue (ticket 3704).
+//! `land` is the local merge queue (ticket 3704). `id` gives a project's
+//! new ids, each reserved, and `land` refuses one that isn't (ticket 0034).
 
 mod claim;
 mod config;
+mod id;
 mod land;
 mod live;
 mod plan;
@@ -17,8 +19,6 @@ mod watch;
 
 use shuyi_crew::cap::{SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs};
 use shuyi_crew::cap_report;
-// Shared with `xtask`, whose `next-id` reserves ticket ids with them
-// (ticket 0032).
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::{git, refs};
 use std::path::Path;
@@ -48,7 +48,7 @@ usage:
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{LIVE}{LAND}  shuyi-crew --help               print this help
+{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage.
@@ -59,6 +59,7 @@ fn help() -> String {
     HELP_TEMPLATE
         .replace("{LIVE}", live::HELP)
         .replace("{LAND}", land::HELP)
+        .replace("{ID}", id::HELP)
 }
 
 /// A subcommand, its arguments checked.
@@ -70,6 +71,7 @@ enum Subcommand {
     Plan(plan::Args),
     Live(live::Live),
     Land(land::Args),
+    Id(id::Args),
 }
 
 fn main() -> ExitCode {
@@ -107,6 +109,10 @@ fn main() -> ExitCode {
             Ok(args) => Subcommand::Land(args),
             Err(e) => return usage(&e),
         },
+        _ if let Some(parsed) = id::parse(&words) => match parsed {
+            Ok(args) => Subcommand::Id(args),
+            Err(e) => return usage(&e),
+        },
         _ if let Some(parsed) = live::parse(&words) => match parsed {
             Ok(live) => Subcommand::Live(live),
             Err(e) => return usage(&e),
@@ -120,7 +126,8 @@ fn main() -> ExitCode {
         | Subcommand::Checks
         | Subcommand::Plan(_)
         | Subcommand::Live(_)
-        | Subcommand::Land(_) => &[],
+        | Subcommand::Land(_)
+        | Subcommand::Id(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -141,6 +148,7 @@ fn main() -> ExitCode {
         Subcommand::Live(live) => live::run(root, &config.commands, live),
         Subcommand::Plan(args) => plan::run(root, &config, &args),
         Subcommand::Land(args) => land::run(root, &config, args),
+        Subcommand::Id(args) => id::run(root, &config, args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     match result {
@@ -177,7 +185,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
             print_json(&command.json(root)?)?;
         }
         Subcommand::Checks => return checks(root, &commands.checks),
-        Subcommand::Plan(_) | Subcommand::Live(_) | Subcommand::Land(_) => {
+        Subcommand::Plan(_) | Subcommand::Live(_) | Subcommand::Land(_) | Subcommand::Id(_) => {
             unreachable!("run by their modules")
         }
     }

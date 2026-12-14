@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 0034 — Shuyi Crew reserves a project's new ids, by default
@@ -140,26 +140,26 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] With fixture `of` and `open` commands, `id new ticket` skips what
+- [x] With fixture `of` and `open` commands, `id new ticket` skips what
       `main`, its history, an open change and a reservation hold; never
       fills a gap or gives an id outside its kind's range; `--count 3`
       gives three in order, each reserved.
-- [ ] Every case of 0032's tests holds for the built-in: a lost race, a
+- [x] Every case of 0032's tests holds for the built-in: a lost race, a
       re-check that finds the id on `main`, in its history or in an open
       change, a refused push (`not reserved`), a shallow clone, a cut
       open-change list, the take-over on confirm, the guard's cases (PR
       #16 replayed, a fork with `--for`, moves and renames).
-- [ ] `land` fails a branch that adds an unreserved new id, naming `id
+- [x] `land` fails a branch that adds an unreserved new id, naming `id
       reserve`, and lands one whose id is reserved for it, in a test
       project with an `ids` section; a project without one lands as
       before.
-- [ ] A project with `commands.new_id` gets its own command from `id new`.
-- [ ] This repository's `cargo xtask next-id` and ticket lint run on the
+- [x] A project with `commands.new_id` gets its own command from `id new`.
+- [x] This repository's `cargo xtask next-id` and ticket lint run on the
       crate's code; `xtask/src/ids.rs` holds no allocator of its own.
-- [ ] No code reads a project's file contents or names other than
+- [x] No code reads a project's file contents or names other than
       through `ids.of`, and no ref is written outside `refs/shuyi-crew/`.
-- [ ] `docs/shuyi-crew-ron.md` and `docs/ids.md` say all of the above.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `docs/shuyi-crew-ron.md` and `docs/ids.md` say all of the above.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -170,3 +170,48 @@ A suggested plan.
   `ids.open` are shell one-liners; a clone without a remote.
 
 ## Completion notes
+
+`crates/shuyi-crew/src/ids.rs` holds the allocator, the re-check, pruning
+and the guard, behind `Origin`, with kinds (`Kind`), the project's `of`
+(`Of`) and `open` (`Open`). `GitOrigin` works on `origin`, or on local
+refs and the local `main` in a clone with no remote. The binary's
+`src/id.rs` adds `id new`, `id reserve` and `id check`, reaching the
+project through `ids.of` and `ids.open`. `land` runs the guard before its
+checks. `config.rs` reads and checks the `ids` section. `xtask` keeps
+only this repository's part: its kind, its ticket-file rule as `of`,
+`gh pr list` as `open`, and messages that name `cargo xtask next-id`.
+`next-id` and the ticket lint's guard call the crate, and a test fails if
+`xtask/src/ids.rs` or `ticket_lint.rs` grows an allocator or a guard of
+its own. Docs: `docs/ids.md` is new; `docs/shuyi-crew-ron.md`,
+`docs/land.md` and `README.md` are updated.
+
+Where it goes past or departs from the steps:
+- The guard in `land` runs after `renumber`, `regenerate` and `bless`
+  and right before the checks, against `{onto}`, so a project's renumber
+  can take its new numbers (with `id new`) first.
+- The checkout is `git ls-files` (tracked, staged and untracked, not
+  ignored), not a project's folders, which Shuyi Crew doesn't know.
+- `ids.of` lines about a path it wasn't given are skipped (a tool's
+  banner, the test binary's), and a line naming a kind not in `kinds` is
+  an error. `ids.open` also takes `{"changes": [...], "complete": false}`
+  for a list cut at a limit, and an optional `name` per change.
+- `commands.new_id`: `{block}` is the word after `id new`, and
+  `--count`/`--dry-run` are added to its line, as the engine's `next-id`
+  takes them.
+- The guard also refuses a new id outside its kind's range, naming the
+  range, so it never suggests an `id reserve` that would be refused.
+- The integration tests' `ids.of` is the test binary itself
+  (`fixture_ids_of`), as `land`'s fixture steps are, not a shell
+  one-liner: the tests run on Windows' `cmd` too. `ids.open` is an
+  `echo`.
+- In a clone with no remote, owners name the repository `local/clone`.
+- The generic tests of 0032 moved to `crates/shuyi-crew/tests/ids.rs`
+  (in memory, by kind) and `tests/ids_git.rs` (git, the CLI, `land`);
+  `xtask`'s tests keep this repository's cases (its file-name rule,
+  `gh`'s JSON, PR #16 replayed, the fork, the lifecycle on a bare
+  origin).
+- `id.rs`'s help block lost its first line's indent to a `\` string
+  continuation; fixed with `\x20` and a test. `live.rs` and `land.rs`
+  have the same bug, which is ticket 0035.
+
+Follow-ups: 0035 (every help line is indented).

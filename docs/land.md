@@ -45,7 +45,11 @@ program runs them in order and journals each:
 
    Each one's exit code is read and its output kept, and what it
    rewrote is committed on the branch, `shuyi-crew land <item>: <step>`.
-4. **The checks**: `land.checks`, or each of `commands.checks` when it
+4. **The checks**: first, for a project whose `shuyi-crew.ron` has an
+   `ids` section, the guard of reserved ids ([`ids.md`](ids.md)): each
+   id the branch adds over `{onto}` must be reserved for it (its ref
+   names this branch), or the landing fails, naming `shuyi-crew id
+   reserve`. Then `land.checks`, or each of `commands.checks` when it
    isn't named.
 5. **Push or merge**:
    - by pull request (`land.to: PullRequest`, Shuyi Engine, whose
@@ -233,7 +237,8 @@ Every step is an event ([`live-state.md`](live-state.md)):
   lock taken over), waited for (who holds it), or let go of (`landed`,
   `failed at <step>`, `merged`, `closed`, `holder-gone`, `broken`);
 - `land-step`: `rebase` (`paths`, the conflicts taken from `main`),
-  `renumber`, `regenerate`, `bless`, `checks`, `push`, `merge`, each
+  `renumber`, `regenerate`, `bless`, `ids` (the guard), `checks`, `push`,
+  `merge`, each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
 - `floor`, and `push-main` (`started`, then `pushed` or `failed`).

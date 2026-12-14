@@ -1,7 +1,8 @@
 //! The ticket lint's guard of reserved ids (ticket 0032), over a temporary
 //! `tickets/` and an in-memory origin ([`FakeOrigin`]): a PR that adds a
 //! ticket whose id isn't reserved for it fails, naming the command that
-//! fixes it.
+//! fixes it. The guard is Shuyi Crew's (`shuyi_crew::ids`, ticket 0034);
+//! these are this repository's cases, PR #16 replayed among them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,7 @@ fn origin(local: Vec<String>, base: Vec<String>) -> FakeOrigin {
         local,
         revs: [(BASE.to_owned(), base.clone())].into(),
         main: base.into(),
+        of: Some(Box::new(ids::ticket_of())),
         ..FakeOrigin::default()
     }
 }
@@ -120,7 +122,7 @@ fn a_rename_is_judged_by_its_new_id() {
     assert_eq!(
         new_ids(&renumbered, &base()),
         vec![NewId {
-            id: 30,
+            number: 30,
             path: "tickets/open/0030-b.md".to_owned(),
             on_base: None,
             given_before: None,
