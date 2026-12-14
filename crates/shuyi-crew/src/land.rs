@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, ExitCode, ExitStatus, Output, Stdio};
+use std::process::{ExitCode, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
@@ -1253,11 +1253,9 @@ impl Drop for IndexLock<'_> {
 
 /// Runs `git args` in `worktree` on the index file `index`.
 fn with_index(worktree: &Path, index: &Path, args: &[&str]) -> Result<(), String> {
-    let out = Process::new("git")
+    let out = git::command(worktree)
         .args(args)
-        .current_dir(worktree)
         .env("GIT_INDEX_FILE", index)
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("`git` didn't run: {e}"))?;
     if out.status.success() {
@@ -1325,13 +1323,10 @@ fn sleep(pause: Duration) -> Result<(), Failure> {
 fn rebase(root: &Path, args: &[&str]) -> Result<Output, String> {
     // `rebase.updateRefs` would move other branches at the item's commits,
     // which a failure doesn't put back: off, whatever the user's config.
-    Process::new("git")
+    git::command(root)
         .args(["-c", "rebase.updateRefs=false"])
         .args(args)
-        .current_dir(root)
         .env("GIT_EDITOR", "true")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("`git` didn't run: {e}"))
 }

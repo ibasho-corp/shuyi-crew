@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 0033 — shuyi-crew's git reads take no optional lock
@@ -76,13 +76,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Every git shuyi-crew starts has `GIT_OPTIONAL_LOCKS=0`.
-- [ ] A test fails if a git the crate starts lacks
+- [x] Every git shuyi-crew starts has `GIT_OPTIONAL_LOCKS=0`.
+- [x] A test fails if a git the crate starts lacks
       `GIT_OPTIONAL_LOCKS=0`.
-- [ ] `a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree`
+- [x] `a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree`
       passes 50 runs in a row locally.
-- [ ] The completion notes have a `Guard:` line naming the test.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] The completion notes have a `Guard:` line naming the test.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -90,3 +90,28 @@ None.
   that starts `git`).
 
 ## Completion notes
+
+All four places the crate started git (`git::run`, `refs::commit_with`,
+`land`'s `with_index` and `rebase`) now build it with one constructor,
+`git::command`, which sets `GIT_OPTIONAL_LOCKS=0` (with the
+`GIT_TERMINAL_PROMPT=0` and null standard input `git::run` already had,
+so `commit_with` and `with_index` now get those too).
+
+Deviation: besides the alias test the ticket asks for, a second test
+scans `src/` and fails if any file but `git.rs` starts `git` itself
+(`::new("git")`), so a new call site can't skip the setting. That stands
+in for the "one test per other place" of *Tests required*, since there
+are no other places left.
+
+`a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree`
+passed `cargo nextest run --stress-count 50` (50/50) on Windows.
+
+Guard: `git::tests::every_git_takes_no_optional_lock` and
+`git::tests::no_git_is_started_but_through_command`
+(`crates/shuyi-crew/src/git.rs`).
+
+Follow-ups: none. (On the first full `cargo nextest run` here, two of
+`land`'s timing tests, `a_pr_state_too_slow_or_cut_short_keeps_the_lock`
+and `a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed`,
+failed once while clippy built alongside; they passed alone three times
+and in the next full run. Not ticketed on one sighting under load.)
