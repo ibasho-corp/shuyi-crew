@@ -463,24 +463,12 @@ impl Locked<'_> {
             .iter()
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .collect();
-        // `item`'s starts the sweep closed as `outcome-unknown` that no
+        // `item`'s starts the sweep closed as `outcome-unknown` whose run no
         // finish has given an outcome since: `--start` records it late.
         let unknown: Vec<&Event> = events
             .iter()
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
-            .filter(|s| {
-                let closes = |e: &Event| match &e.kind {
-                    Kind::OutcomeUnknown { start, .. } => start == &s.id,
-                    _ => false,
-                };
-                let finishes = |e: &Event| match &e.kind {
-                    Kind::Finish {
-                        start: Some(start), ..
-                    } => start == &s.id,
-                    _ => false,
-                };
-                events.iter().any(closes) && !events.iter().any(finishes)
-            })
+            .filter(|s| awaits_outcome(&events, s))
             .collect();
         let found = match by {
             FinishBy::Here => match writer.branch.as_deref() {
@@ -680,6 +668,42 @@ pub fn open_starts(events: &[Event]) -> Vec<&Event> {
         }
     }
     open
+}
+
+/// Whether the sweep closed `start` as `outcome-unknown` and no finish
+/// has given its run an outcome since: a finish of its item, after that,
+/// and before its branch starts the item again (a later run), that names a
+/// start of its branch (one run, which a journal written before ticket
+/// 0014 may hold as several starts) or names none (written before then,
+/// so it can't be told apart).
+fn awaits_outcome(events: &[Event], start: &Event) -> bool {
+    let Some(item) = start_item(start) else {
+        return false;
+    };
+    let swept = events
+        .iter()
+        .position(|e| matches!(&e.kind, Kind::OutcomeUnknown { start: s, .. } if s == &start.id));
+    let Some(swept) = swept else {
+        return false;
+    };
+    let branch_of = |id: &str| events.iter().find(|e| e.id == id).map(|e| e.branch.clone());
+    for e in &events[swept + 1..] {
+        match &e.kind {
+            Kind::Start { item: i, .. } if i == item && e.branch == start.branch => break,
+            Kind::Finish {
+                item: i,
+                start: None,
+                ..
+            } if i == item => return false,
+            Kind::Finish {
+                item: i,
+                start: Some(s),
+                ..
+            } if i == item && branch_of(s) == Some(start.branch.clone()) => return false,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// The item of a `start` event.
@@ -1204,6 +1228,66 @@ mod tests {
             )
             .is_err()
         );
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_swept_run_takes_one_late_outcome_whatever_its_starts_and_a_later_run_its_own() {
+        let store = temp("late-run");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let sweep = |lock: &Locked<'_>, id: &str| {
+            lock.append(
+                Kind::OutcomeUnknown {
+                    item: "0001".to_owned(),
+                    start: id.to_owned(),
+                    why: "branch `a` is gone".to_owned(),
+                },
+                &here("main"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let late = |lock: &Locked<'_>, id: &str| {
+            lock.finish(
+                "0001",
+                "landed",
+                &FinishBy::Start(id.to_owned()),
+                &here("main"),
+            )
+        };
+        // One run as two starts (before ticket 0014), both swept: one late
+        // outcome through either id, then none through the other.
+        for _ in 0..2 {
+            lock.append_any(start("0001"), &here("a"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        sweep(&lock, "E1");
+        sweep(&lock, "E2");
+        assert!(late(&lock, "E1").is_ok());
+        assert!(late(&lock, "E2").is_err());
+
+        // A late outcome written before ticket 0014 names no start: it is
+        // the run's, so none is taken after it.
+        lock.append_any(start("0001"), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        sweep(&lock, "E6");
+        lock.append_any(
+            Kind::Finish {
+                item: "0001".to_owned(),
+                outcome: "landed".to_owned(),
+                start: None,
+            },
+            &here("main"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(late(&lock, "E6").is_err());
+
+        // A later run of the same branch and item is its own.
+        let (next, _) = lock
+            .start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        sweep(&lock, &next.id);
+        assert!(late(&lock, &next.id).is_ok());
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }

@@ -124,7 +124,9 @@ From review, three more rules:
   earlier passes `--start`, since `--branch` closes whichever run is
   open on that branch now.
 - **A late outcome:** `--start E<n>` may name a start the sweep already
-  closed as `outcome-unknown`, once, to record how it really ended.
+  closed as `outcome-unknown`, to record how it really ended: once a
+  run, whichever of its starts it names, and not after an older finish
+  that names no start.
 
 `Locked::append` refuses a `start` or `finish`, so a later writer (the
 conductor of 3708) can't skip the checks. `docs/live-state.md` and the
@@ -146,7 +148,8 @@ Guard: `a_start_or_finish_is_never_appended_unchecked`,
 `a_finish_closes_the_start_it_names_or_is_refused`,
 `a_finish_closes_every_start_a_journal_from_before_0014_holds_for_its_run`
 and `a_start_of_its_item_from_another_worktree_is_refused` and
-`a_start_closed_as_outcome_unknown_takes_its_outcome_late_by_its_id` in
+`a_start_closed_as_outcome_unknown_takes_its_outcome_late_by_its_id` and
+`a_swept_run_takes_one_late_outcome_whatever_its_starts_and_a_later_run_its_own` in
 `crates/shuyi-crew/src/store.rs`;
 `a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost`
 in `crates/shuyi-crew/tests/live.rs`; and the repeated start in
