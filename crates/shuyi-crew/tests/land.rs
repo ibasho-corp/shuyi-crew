@@ -23,7 +23,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
@@ -1132,6 +1132,29 @@ fn said(out: &Output, what: &str) -> usize {
     stderr(out).matches(what).count()
 }
 
+/// A `--wait`, in seconds, room for several looks at a pushed lock (the
+/// land ref read, `main` fetched, then `land.pr_state`) on an idle machine.
+const READ_WAIT: &str = "5";
+
+/// [`READ_WAIT`] and `land`'s 5-second grace for a command's output: for a
+/// look whose command ends at once but leaves its output held, which is
+/// read until the grace ends.
+const GRACE_READ_WAIT: &str = "10";
+
+/// [`kept`], until a look read the answer and said `what`: a run whose
+/// every look was stopped by its time (a loaded machine's slow git) never
+/// read it, and is run again, five runs at most (ticket 0037).
+fn kept_saying(clone: &Path, item: &str, wait: &str, what: &str) -> Output {
+    for _ in 0..5 {
+        let out = kept(clone, item, wait);
+        let cut = said(&out, "took too long") + said(&out, "answered after its time was up");
+        if said(&out, what) > 0 || cut == 0 {
+            return out;
+        }
+    }
+    panic!("in five runs, no look said {what:?} before its time was up");
+}
+
 /// `land` of `item` in `clone`, looking every second for at most `wait`
 /// seconds, gives up: the lock is kept.
 fn kept(clone: &Path, item: &str, wait: &str) -> Output {
@@ -1168,19 +1191,20 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     // An answer it can't read keeps the lock, the error said once however
     // many times it looks.
     fs::write(&answers.0, "").unwrap_or_else(|e| panic!("{e}"));
-    let out = kept(&two, "0003", "3");
+    let out = kept_saying(&two, "0003", READ_WAIT, "exited with 1");
     // (A look begun just before `--wait` ends is stopped at it, and says
     // so: another error.)
     assert_eq!(said(&out, "exited with 1"), 1, "{out:?}");
     answers.set("a", "draft");
-    let out = kept(&two, "0003", "3");
+    let out = kept_saying(&two, "0003", READ_WAIT, "printed `draft`");
     assert_eq!(said(&out, "printed `draft`"), 1, "{out:?}");
 
     // Merged, but `main` hasn't its push: an earlier push merged. Kept,
     // and said why, once.
     answers.set("a", "MERGED");
-    let out = kept(&two, "0003", "3");
-    assert_eq!(said(&out, "doesn't have its recorded push"), 1, "{out:?}");
+    let what = "doesn't have its recorded push";
+    let out = kept_saying(&two, "0003", READ_WAIT, what);
+    assert_eq!(said(&out, what), 1, "{out:?}");
 
     // Closed, its branch still on origin: freed, and the next item lands.
     answers.set("a", "closed");
@@ -1221,6 +1245,63 @@ fn pr_script(script: &Path) -> String {
         "git -c \"alias.pr-state=!sh '{}'\" pr-state {{branch}}",
         script.to_string_lossy().replace('\\', "/")
     )
+}
+
+/// `land` in `clone`, its `--wait` (2 seconds) shorter than the 5-second
+/// grace, whose `land.pr_state` (`script`) ends at once while something it
+/// started holds its output: the look ends at `--wait`, not after the grace.
+///
+/// Timed from the script's end (the time of a file it writes last) to the
+/// program's exit, never by the whole run, whose start and git calls take
+/// what a loaded machine makes them take (ticket 0037). No look starts
+/// after `--wait`, so the exit follows the look that was cut, whichever
+/// look it was. A look that waited the grace out ends more than 5 seconds
+/// after the script; one cut at `--wait` ends at most 2 seconds after it
+/// began, which leaves 3 seconds for the program to exit. A run whose script
+/// didn't end before `--wait` never reached the grace: it is run again.
+fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Path) {
+    let ended = root.join("script-ended");
+    let log = root.join("short-wait.log");
+    fs::write(
+        script,
+        format!(
+            "(sleep 8; echo more) &\n: > '{}'\necho closed\n",
+            ended.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..5 {
+        let _ = fs::remove_file(&ended);
+        let mut child = crew_command(clone, &["land", "0003", "--every", "1", "--wait", "2"])
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&log).unwrap_or_else(|e| panic!("{e}")))
+            .spawn()
+            .unwrap_or_else(|e| panic!("{e}"));
+        // Read by the process's exit, not its pipes, which what the script
+        // left may hold.
+        let (status, exited) = loop {
+            if let Some(status) = child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
+                break (status, SystemTime::now());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let said = fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(status.code(), Some(1), "{said}");
+        assert!(said.contains("gave up waiting"), "{said}");
+        assert!(land_ref(clone).contains("refs/shuyi-crew/land"));
+        // Its answer was cut by the end of `--wait`, in the grace: anything
+        // else (stopped while running) never reached it.
+        if !said.contains("answered after its time was up") {
+            continue;
+        }
+        let ended = fs::metadata(&ended)
+            .and_then(|m| m.modified())
+            .unwrap_or_else(|e| panic!("the script ended, but: {e}: {said}"));
+        let took = exited.duration_since(ended).unwrap_or_default();
+        assert!(took < Duration::from_secs(5), "{took:?}: {said}");
+        return;
+    }
+    panic!("in five runs, no look's script ended before `--wait`");
 }
 
 #[test]
@@ -1278,34 +1359,20 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     fs::write(&script, "(sleep 8; echo more) &\necho closed\n").unwrap_or_else(|e| panic!("{e}"));
     // (Its `--wait` leaves room for the 5-second grace: an answer read
     // after the limit is unread for that alone.)
-    let out = kept(&two, "0003", "9");
-    assert!(stderr(&out).contains("still held its output"), "{out:?}");
+    let what = "still held its output";
+    let out = kept_saying(&two, "0003", GRACE_READ_WAIT, what);
+    assert!(stderr(&out).contains(what), "{out:?}");
 
     // The same, `--wait` shorter than the grace: the look ends at it, not
-    // after the whole grace. Timed by the process's exit, not its pipes,
-    // which what the script left may hold.
-    let log = root.join("short-wait.log");
-    let started = Instant::now();
-    let status = crew_command(&two, &["land", "0003", "--every", "1", "--wait", "2"])
-        .stdout(Stdio::null())
-        .stderr(fs::File::create(&log).unwrap_or_else(|e| panic!("{e}")))
-        .status()
-        .unwrap_or_else(|e| panic!("{e}"));
-    let took = started.elapsed();
-    let said = fs::read_to_string(&log).unwrap_or_default();
-    assert_eq!(status.code(), Some(1), "{said}");
-    assert!(said.contains("gave up waiting"), "{said}");
-    assert!(took < Duration::from_millis(4500), "{took:?}: {said}");
-    assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
+    // after the whole grace.
+    look_ends_at_wait_not_after_the_grace(&root, &script, &two);
 
     // `closed`, then more than a lookup's answer may be: unread, and not
     // kept (a waiter's memory is never the command's).
     fs::write(&script, "printf 'closed%5000s\\n' ''\n").unwrap_or_else(|e| panic!("{e}"));
-    let out = kept(&two, "0003", "2");
-    assert!(
-        stderr(&out).contains("printed more than 4096 bytes"),
-        "{out:?}"
-    );
+    let what = "printed more than 4096 bytes";
+    let out = kept_saying(&two, "0003", READ_WAIT, what);
+    assert!(stderr(&out).contains(what), "{out:?}");
 
     // `closed`, whole: freed.
     fs::write(&script, "echo closed\n").unwrap_or_else(|e| panic!("{e}"));
