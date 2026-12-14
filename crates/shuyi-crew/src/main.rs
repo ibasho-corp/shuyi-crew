@@ -287,6 +287,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_usage_line_of_the_help_is_indented() {
+        let help = help();
+        let Some((_, rest)) = help.split_once("usage:\n") else {
+            panic!("no usage line in the help");
+        };
+        let Some((usage, _)) = rest.split_once("\n\n") else {
+            panic!("no end to the help's usage block");
+        };
+        for line in usage.lines() {
+            assert!(line.starts_with("  "), "{line:?}");
+            if line.trim_start().starts_with("shuyi-crew ") {
+                assert!(line.starts_with("  shuyi-crew "), "{line:?}");
+            }
+        }
+        for block in [live::HELP, land::HELP, id::HELP] {
+            let first = block.lines().next().unwrap_or_default();
+            assert!(first.starts_with("  shuyi-crew "), "{first:?}");
+            assert!(usage.contains(block.trim_end()), "{first:?}");
+        }
+    }
+
+    #[test]
     fn a_check_gets_jobs_and_one_without_it_runs_as_written() {
         let c = check_command(1, "cargo build --jobs {jobs}", 3);
         assert_eq!(c.field, "commands.checks[1]");

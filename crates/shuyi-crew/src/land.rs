@@ -31,7 +31,7 @@ use crate::store::{Kind, LandLock, Store, Writer};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
-  shuyi-crew land <item> [--every <seconds>] [--wait <seconds>]
+\x20 shuyi-crew land <item> [--every <seconds>] [--wait <seconds>]
                                   land <item>, this branch: take the land
                                   lock (waiting, looking every <seconds>,
                                   10, for at most --wait), rebase, run the

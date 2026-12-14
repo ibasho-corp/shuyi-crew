@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 0035 — Every help line is indented
@@ -47,12 +47,26 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `shuyi-crew --help` prints `  shuyi-crew journal` and `  shuyi-crew land <item> ...` indented as the other lines.
-- [ ] A test fails when any help block's first line loses its indent.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `shuyi-crew --help` prints `  shuyi-crew journal` and `  shuyi-crew land <item> ...` indented as the other lines.
+- [x] A test fails when any help block's first line loses its indent.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
 - Unit: every line of `help()` naming a subcommand is indented.
 
 ## Completion notes
+`live.rs`'s and `land.rs`'s `HELP` now open with `\x20`, as `id.rs`'s
+does, so `shuyi-crew journal` and `shuyi-crew land <item> ...` print
+indented like every other subcommand. `main.rs`'s
+`every_usage_line_of_the_help_is_indented` reads the assembled `help()`:
+every line of its usage block starts with two spaces, every line naming a
+subcommand with `  shuyi-crew `, and each module's `HELP` opens with
+`  shuyi-crew ` and appears whole in the usage block. Without the
+`live.rs` fix the test fails on the `journal` line.
+
+Guard: `tests::every_usage_line_of_the_help_is_indented` in
+`crates/shuyi-crew/src/main.rs`, over the whole `help()` and every
+module's `HELP` block.
+
+Follow-ups: none.
