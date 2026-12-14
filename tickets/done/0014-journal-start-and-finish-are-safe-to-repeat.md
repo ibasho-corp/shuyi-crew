@@ -126,7 +126,10 @@ From review, three more rules:
 - **A late outcome:** `--start E<n>` may name a start the sweep already
   closed as `outcome-unknown`, to record how it really ended: once a
   run, whichever of its starts it names, and not after an older finish
-  that names no start.
+  that names no start and closed no run. The journal is replayed once
+  into runs (`Replay` in `store.rs`), which the open starts and the late
+  outcome both read, and a repeated start syncs the journal before it
+  prints the id.
 
 `Locked::append` refuses a `start` or `finish`, so a later writer (the
 conductor of 3708) can't skip the checks. `docs/live-state.md` and the
@@ -150,7 +153,9 @@ Guard: `a_start_or_finish_is_never_appended_unchecked`,
 and `a_start_of_its_item_from_another_worktree_is_refused` and
 `a_start_closed_as_outcome_unknown_takes_its_outcome_late_by_its_id` and
 `a_swept_run_takes_one_late_outcome_whatever_its_starts_and_a_later_run_its_own`
-and `a_later_run_started_first_doesnt_let_an_earlier_run_take_two_late_outcomes` in
+`a_later_run_started_first_doesnt_let_an_earlier_run_take_two_late_outcomes`,
+`a_finish_through_a_partly_swept_runs_start_ends_all_of_it` and
+`another_branchs_finish_naming_no_start_leaves_a_swept_run_its_late_outcome` in
 `crates/shuyi-crew/src/store.rs`;
 `a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost`
 in `crates/shuyi-crew/tests/live.rs`; and the repeated start in
