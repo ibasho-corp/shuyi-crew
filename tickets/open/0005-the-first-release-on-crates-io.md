@@ -6,7 +6,7 @@ milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0001", "0002", "0003", "0010", "3701", "3703", "3704", "3705", "3706", "3708", "engine#3513", "engine#3516", "engine#3758", "engine#3917"]
+blocked_by: ["0001", "0002", "0003", "0010", "0014", "3701", "3703", "3704", "3705", "3706", "3708", "engine#3513", "engine#3516", "engine#3758", "engine#3917"]
 nick_input: setup
 completed:
 ---
@@ -33,8 +33,9 @@ useful", not the skeleton `main` is today: one chat runs several
 tickets at once, each on its own branch, none on another's files, and
 lands each that passes the project's checks. It waits for 0010 (`plan`),
 3703 (done the same day), 3704 and 3708, none of them cut down, and everything they wait
-on: 3705 and 3706 (3708's blockers), and the engine's `engine#3513` and
-`engine#3917` (theirs). `blocked_by` names them all, the done ones too.
+on: 3705, 3706 and 0014 (3708's blockers), and the engine's
+`engine#3513` and `engine#3917` (theirs). `blocked_by` names them all,
+the done ones too (0014 added 2026-12-14, when 3708 came to wait on it).
 
 0006 is no longer a blocker (the agent's call, 2026-12-12): its
 acceptance needs the engine's `crew-watch.yml` (`engine#3772`), which
