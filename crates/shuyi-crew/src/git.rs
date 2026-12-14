@@ -4,14 +4,27 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-/// Runs `git args` in `dir`, never prompting for a password: a push that
-/// needs one fails instead of waiting.
-pub fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git")
-        .args(args)
-        .current_dir(dir)
+/// A `git` to run in `dir`, the one way this crate starts git:
+///
+/// - `GIT_OPTIONAL_LOCKS=0`: a read (`status`, `diff`) never takes
+///   `index.lock` to refresh the index, so it can't make another
+///   process's `git add` in the same worktree fail on the lock (ticket
+///   0033). A git that writes still takes the locks it needs.
+/// - `GIT_TERMINAL_PROMPT=0` and no standard input: it never prompts for
+///   a password, so a push that needs one fails instead of waiting.
+pub fn command(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.current_dir(dir)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    git
+}
+
+/// Runs `git args` in `dir` ([`command`]).
+pub fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
+    command(dir)
+        .args(args)
         .output()
         .map_err(|e| format!("`git` didn't run: {e}"))
 }
@@ -96,4 +109,70 @@ pub fn staged(dir: &Path) -> Result<Vec<String>, String> {
         .filter(|p| !p.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `GIT_OPTIONAL_LOCKS` a git started by `git` sees: an alias
+    /// that prints it.
+    fn optional_locks(git: &mut Command) -> String {
+        let out = git
+            .args([
+                "-c",
+                "alias.optional=!echo \"[$GIT_OPTIONAL_LOCKS]\"",
+                "optional",
+            ])
+            .output()
+            .unwrap_or_else(|e| panic!("git runs: {e}"));
+        assert!(out.status.success(), "{}", reason(&out));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn here() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+    }
+
+    // Guard of ticket 0033: a read that takes `index.lock` makes another
+    // process's `git add` in the same worktree fail.
+    #[test]
+    fn every_git_takes_no_optional_lock() {
+        assert_eq!(optional_locks(&mut command(here())), "[0]");
+        let out = run(
+            here(),
+            &[
+                "-c",
+                "alias.optional=!echo \"[$GIT_OPTIONAL_LOCKS]\"",
+                "optional",
+            ],
+        )
+        .unwrap_or_else(|e| panic!("git runs: {e}"));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[0]");
+    }
+
+    // Guard of ticket 0033: `command` is the one place the crate starts
+    // git, so no git it starts lacks `GIT_OPTIONAL_LOCKS=0`.
+    #[test]
+    fn no_git_is_started_but_through_command() {
+        let src = here().join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("git.rs") {
+                continue;
+            }
+            let text =
+                std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("source reads: {e}"));
+            for (n, line) in text.lines().enumerate() {
+                if line.contains("::new(\"git\")") {
+                    found.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "git started outside `git::command`, without `GIT_OPTIONAL_LOCKS=0`: {found:?}"
+        );
+    }
 }

@@ -22,7 +22,6 @@ use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::path::Path;
-use std::process::Command;
 
 use sha2::{Digest as _, Sha256};
 
@@ -224,13 +223,12 @@ pub fn commit_with(root: &Path, message: &str) -> Result<String, String> {
     // Standard input is empty: the empty tree.
     let tree = git::text(root, &["hash-object", "-t", "tree", "-w", "--stdin"])?;
     let message = format!("{message}\nNonce: {:016x}\n", nonce());
-    let out = Command::new("git")
+    let out = git::command(root)
         .args(["commit-tree", &tree, "-m", &message])
         .env("GIT_AUTHOR_NAME", IDENTITY)
         .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
         .env("GIT_COMMITTER_NAME", IDENTITY)
         .env("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL)
-        .current_dir(root)
         .output()
         .map_err(|e| format!("`git` didn't run: {e}"))?;
     if !out.status.success() {
