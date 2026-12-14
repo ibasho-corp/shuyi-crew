@@ -53,6 +53,35 @@ fn fixture_ids_of() {
     }
 }
 
+/// A command that exits at once while a child it started holds its
+/// output open (for longer than `land`'s grace of five seconds): its
+/// answer is never whole.
+#[test]
+#[ignore = "a fixture command, run by `shuyi-crew`"]
+fn fixture_holds_output() {
+    if std::env::var_os(FIXTURE).is_none() {
+        return;
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    // Its standard output is inherited: the child holds the pipe. It is
+    // never waited for: this fixture's point is to exit before it.
+    #[allow(clippy::zombie_processes)]
+    let _child = Command::new(exe)
+        .args(["--ignored", "--exact", "--test-threads=1", "fixture_sleeps"])
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The child of [`fixture_holds_output`].
+#[test]
+#[ignore = "a fixture command, run by `fixture_holds_output`"]
+fn fixture_sleeps() {
+    if std::env::var_os(FIXTURE).is_none() {
+        return;
+    }
+    std::thread::sleep(std::time::Duration::from_secs(12));
+}
+
 fn kinds() -> [Kind; 1] {
     [Kind::new("ticket", 4, 1, Some(3700))]
 }
@@ -447,9 +476,14 @@ fn echo(text: &str) -> String {
 
 /// The command running this binary's `fixture_ids_of`.
 fn ids_of() -> String {
+    fixture("ids_of")
+}
+
+/// The command running this binary's `fixture_<name>`.
+fn fixture(name: &str) -> String {
     let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
     format!(
-        "\"{}\" --ignored --exact --nocapture --test-threads=1 fixture_ids_of",
+        "\"{}\" --ignored --exact --nocapture --test-threads=1 fixture_{name}",
         exe.display()
     )
 }
@@ -486,6 +520,25 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
         .env(FIXTURE, "1")
         .output()
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+/// Runs `shuyi-crew args` in `dir` until it exits, its output in files:
+/// its exit code and standard error.
+fn exits(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let err_path = dir.with_extension(format!("{}.stderr", args.join("-")));
+    let err_file = fs::File::create(&err_path).unwrap_or_else(|e| panic!("{e}"));
+    let status = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(args)
+        .current_dir(dir)
+        .env(FIXTURE, "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(err_file)
+        .status()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let err = fs::read_to_string(&err_path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .replace("\r\n", "\n");
+    (status.code(), err)
 }
 
 fn stdout(out: &Output) -> String {
@@ -658,4 +711,59 @@ fn a_project_without_ids_checks_nothing_and_has_no_allocator() {
     assert!(stderr(&out).contains("names no `ids`"), "{out:?}");
     let out = crew(&dir, &["id", "new", "a;b"]);
     assert_eq!(out.status.code(), Some(2), "bad usage: {out:?}");
+}
+
+// Guard of PR 21's review: `ids.of` and `ids.open` run as `land`'s steps
+// do, so one that exits while what it started holds its output open is an
+// error after the grace, never a wait that holds the land lock.
+#[test]
+fn an_ids_command_that_leaves_its_output_open_is_an_error_after_the_grace() {
+    let root = folder("cli-held-output");
+    let dir = root.join("repo");
+    let holder = fixture("holds_output");
+    let base = ron("LocalMain", None, true, None);
+    let held_of = base.replacen(&format!("{:?}", ids_of()), &format!("{holder:?}"), 1);
+    assert_ne!(held_of, base);
+    seed(&dir, Some(&held_of));
+
+    // `ids.of`: `id new` fails, well before the child lets go. Timed by
+    // the program's own exit: its output goes to files, which the child
+    // (on Windows, every inheritable handle) may hold too.
+    let started = std::time::Instant::now();
+    let (code, err) = exits(&dir, &["id", "new", "ticket", "--dry-run"]);
+    assert!(started.elapsed().as_secs() < 11, "it waited for the child");
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("kept its output open"), "{err}");
+
+    // `land`'s guard fails the same way, and lets go of the lock: the next
+    // landing fails at the guard again, not waiting for the lock.
+    git(&dir, &["switch", "--quiet", "-c", "a"]);
+    ticket(&dir, "tickets/open/0002-a.md");
+    commit(&dir, "0002");
+    for _ in 0..2 {
+        let (code, err) = exits(&dir, &["land", "a", "--wait", "1"]);
+        assert_eq!(code, Some(1), "{err}");
+        assert!(err.contains("kept its output open"), "{err}");
+        assert!(!err.contains("gave up waiting"), "the lock was kept: {err}");
+    }
+    assert!(
+        git(&dir, &["status", "--porcelain"]).is_empty(),
+        "the landing cleaned up"
+    );
+
+    // `ids.open`: a warning that the open changes weren't read.
+    let open_dir = root.join("open");
+    let held_open = base.replacen(
+        "    )),\n",
+        &format!("        open: Some({holder:?}),\n    )),\n"),
+        1,
+    );
+    assert_ne!(held_open, base);
+    seed(&open_dir, Some(&held_open));
+    let (code, err) = exits(&open_dir, &["id", "new", "ticket", "--dry-run"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        err.contains("the open changes were not read") && err.contains("kept its output open"),
+        "{err}"
+    );
 }
