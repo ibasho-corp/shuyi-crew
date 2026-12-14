@@ -14,7 +14,7 @@ use crate::watch;
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
-  shuyi-crew journal              print the journal, one event a line (JSON)
+\x20 shuyi-crew journal              print the journal, one event a line (JSON)
   shuyi-crew journal start <item>       a worker starts <item> on this branch
   shuyi-crew journal finish <item> <outcome>   ... and ends it (landed, ...)
   shuyi-crew journal rework <item> --caused-by <id>
