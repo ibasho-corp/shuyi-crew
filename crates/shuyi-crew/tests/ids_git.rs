@@ -380,6 +380,11 @@ fn a_clone_without_a_remote_reserves_with_local_refs_every_worktree_shares() {
     assert_eq!(repo.main_rev(), "refs/heads/main");
     let owner = repo.checkout_owner().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(owner, "local/clone:t-x");
+    let by_hand = repo.delete_by_hand("refs/shuyi-crew/ids/ticket/0009", "abc");
+    assert!(
+        by_hand.contains("git update-ref -d refs/shuyi-crew/ids/ticket/0009 abc"),
+        "a local ref is deleted locally: {by_hand}"
+    );
     let kinds = kinds();
     let ids = Ids::new(&repo, &kinds, Says::default());
     let out = ids.next(&kinds[0], 2, false, Ok(owner.clone()));

@@ -484,7 +484,24 @@ pub trait Origin {
     fn replace(&self, name: &str, old: &str, owner: &str) -> Result<String, String>;
     /// Deletes `name` while it still points at `commit`.
     fn delete(&self, name: &str, commit: &str) -> Result<(), String>;
+    /// How a person deletes `name`, left at `commit` by a delete that
+    /// failed, in the ref store it is in.
+    fn delete_by_hand(&self, name: &str, commit: &str) -> String {
+        remote_delete_by_hand(name, commit)
+    }
 }
+
+/// [`Origin::delete_by_hand`] for a ref on `origin`.
+fn remote_delete_by_hand(name: &str, commit: &str) -> String {
+    format!(
+        "read it again (`git ls-remote origin {name}`); if it still points at {commit}, it is \
+         this branch's, and `git push --force-with-lease={name}:{commit} origin :{name}` \
+         deletes it"
+    )
+}
+
+/// Lists a checkout's paths, given its root.
+pub type Listing = fn(&Path) -> Result<Vec<String>, String>;
 
 /// The checkout at `root`: its `origin` holds `main` and the refs, or,
 /// with no remote, the clone itself does. The project's `ids.of` and
@@ -500,6 +517,10 @@ pub struct GitOrigin {
     pub of: Box<dyn Of>,
     /// The open changes, if the project lists them.
     pub open: Option<Box<dyn Open>>,
+    /// Lists the checkout's paths in place of git (tracked, staged and
+    /// untracked, not ignored): a project that links the library and knows
+    /// its own folders (this repository's `xtask`).
+    pub listing: Option<Listing>,
 }
 
 impl GitOrigin {
@@ -511,6 +532,7 @@ impl GitOrigin {
             remote: git::has_remote(root, refs::REMOTE),
             of,
             open,
+            listing: None,
         }
     }
 
@@ -541,7 +563,7 @@ impl GitOrigin {
         Ok(format!("{}:{branch}", self.repo()?))
     }
 
-    /// `git args`'s standard output split at NULs.
+    /// `git args`'s standard output split at NULs, each record as it is.
     fn names(&self, args: &[&str]) -> Result<Vec<String>, String> {
         let out = git::run(&self.root, args)?;
         if !out.status.success() {
@@ -553,7 +575,6 @@ impl GitOrigin {
         }
         Ok(String::from_utf8_lossy(&out.stdout)
             .split('\0')
-            .map(|path| path.trim_matches('\n'))
             .filter(|path| !path.is_empty())
             .map(str::to_owned)
             .collect())
@@ -620,6 +641,9 @@ impl Origin for GitOrigin {
     }
 
     fn local(&self) -> Result<Vec<String>, String> {
+        if let Some(listing) = self.listing {
+            return listing(&self.root);
+        }
         let listed = self.names(&[
             "ls-files",
             "-z",
@@ -776,6 +800,17 @@ impl Origin for GitOrigin {
         } else {
             self.update_ref(&["update-ref", "-d", name, commit])
                 .map_err(|e| format!("{name} was not deleted: {e}"))
+        }
+    }
+
+    fn delete_by_hand(&self, name: &str, commit: &str) -> String {
+        if self.remote {
+            remote_delete_by_hand(name, commit)
+        } else {
+            format!(
+                "it is a local ref: if it still points at {commit}, it is this branch's, and \
+                 `git update-ref -d {name} {commit}` deletes it"
+            )
         }
     }
 }
@@ -1173,7 +1208,7 @@ impl<'a> Ids<'a> {
                 Ok(commit) => match self.recheck(kind, number, owner) {
                     Recheck::Clear => return Ok(number),
                     Recheck::Unchecked(why) => {
-                        warnings.push(format!("{name} is kept, but {why}"));
+                        warnings.push(format!("{name} is kept, NOT VERIFIED: {why}"));
                         return Ok(number);
                     }
                     Recheck::Held(holder) => {
@@ -1279,13 +1314,10 @@ impl<'a> Ids<'a> {
     /// to: a ref left behind is never pruned when its id never reaches
     /// `main`.
     fn let_go(&self, name: &str, commit: &str) -> Option<String> {
-        self.origin.delete(name, commit).err().map(|e| {
-            format!(
-                "{e}: read it again (`git ls-remote origin {name}`); if it still points at \
-                 {commit}, it is this branch's, and `git push --force-with-lease={name}:{commit} \
-                 origin :{name}` deletes it"
-            )
-        })
+        self.origin
+            .delete(name, commit)
+            .err()
+            .map(|e| format!("{e}: {}", self.origin.delete_by_hand(name, commit)))
     }
 
     /// Deletes the refs of `held` whose id is on `main`, each leased on the
@@ -1573,7 +1605,7 @@ impl<'a> Ids<'a> {
         problems: &mut Vec<String>,
     ) {
         let next_id = format!("{} and renumber", self.take_new(kind));
-        let mut need = Vec::new();
+        let mut need: Vec<&NewId> = Vec::new();
         for n in added {
             let label = kind.label(n.number);
             match (&n.on_base, &n.given_before) {
@@ -1593,7 +1625,20 @@ impl<'a> Ids<'a> {
                     kind.name,
                     kind.range()
                 )),
-                (None, None) => need.push(n),
+                (None, None) => {
+                    // One id, one path: a second new path with an id this
+                    // change adds already collides with the first, whatever
+                    // the reservation says.
+                    if let Some(first) = need.iter().find(|m| m.number == n.number) {
+                        problems.push(format!(
+                            "{}: {label} is new in {} too, in this change: one id names one \
+                             path; {next_id}",
+                            n.path, first.path
+                        ));
+                    } else {
+                        need.push(n);
+                    }
+                }
             }
         }
         if need.is_empty() {

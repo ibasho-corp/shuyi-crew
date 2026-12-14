@@ -29,14 +29,21 @@ ids: Some((
   tickets/open/0032-slug.md`. A path it says nothing of is no id. A line
   about a path it wasn't given is skipped, as is any other line it prints
   (a tool's banner); a line about a given path whose number isn't one is
-  an error, and so is a kind `kinds` doesn't name.
+  an error, and so is a kind `kinds` doesn't name. A path holding a line
+  break can't be given one a line, and is an error, never skipped. Like
+  `land`'s steps, `of` and `open` may leave nothing holding their output
+  once they exit: after a few seconds, the answer is an error.
+  One id names one path: for an id spread over several files (a
+  migration's up and down), `of` names one of them.
 - **`kinds`**: each kind's `name` (letters, digits, `_` and `-`; its
   refs' folder), the `digits` it is written with (1 to 9: `4` writes
   `0032`), and the range new ones come from: `from` (1 when left out) up
   to `below` (left out, up to what `digits` writes). An id outside the
   range is read, as taken, and never given: this repository's 37xx
   tickets, moved from Shuyi Engine, keep their numbers and are never
-  extended.
+  extended. A kind's `digits` is part of its refs' names (`0032`): changing
+  it while reservations are out gives one number two refs, so a kind keeps
+  its digits.
 - **`open`** prints the open changes (pull requests) as JSON, a list:
 
   ```json
@@ -142,6 +149,7 @@ the checkout whose id is new to the base fails when the id
 - was given before in the base's history, since removed (an id is never
   reused);
 - is outside its kind's range;
+- is new in another path of the same change too (one id, one path);
 - isn't reserved, or is reserved for another head, or the reservations
   can't be read.
 
@@ -191,6 +199,12 @@ checked out whole (it refuses an id the base's history gave before):
 
 `HEAD^1` is the base of the merge commit a pull request's checkout is.
 The head comes through `env`, never into the script.
+
+The check reads `shuyi-crew.ron` and runs `ids.of` from the checkout it
+judges, as any CI job runs the code it tests: a pull request can change
+them. Where that matters, a project runs the step with the base's
+`shuyi-crew.ron` (`git show HEAD^1:shuyi-crew.ron`) and with no more
+rights than reading the refs needs.
 
 ## This repository
 

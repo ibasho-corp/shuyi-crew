@@ -1441,13 +1441,13 @@ const BOUNDED_OUTPUT: usize = 4096;
 const PR_STATE_TIME: Duration = Duration::from_secs(60);
 
 /// What [`capture`] read of a command.
-struct Ran {
-    status: ExitStatus,
+pub(crate) struct Ran {
+    pub(crate) status: ExitStatus,
     /// Whether its output was read to its end, not cut at [`OUTPUT_GRACE`]
     /// nor past [`BOUNDED_OUTPUT`].
-    complete: bool,
+    pub(crate) complete: bool,
     /// Its standard output.
-    stdout: Vec<u8>,
+    pub(crate) stdout: Vec<u8>,
     /// Its standard output and error, as they came (a step's, `log` given;
     /// else empty).
     all: Vec<u8>,
@@ -1473,7 +1473,7 @@ fn exited(status: ExitStatus) -> String {
 /// is read for at most [`OUTPUT_GRACE`] more, and never past `limit`
 /// (incomplete then). Still running at `limit`, it is stopped, and that is
 /// an error.
-fn capture(
+pub(crate) fn capture(
     root: &Path,
     command: &ProjectCommand,
     input: Option<&str>,

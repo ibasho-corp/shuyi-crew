@@ -213,5 +213,11 @@ Where it goes past or departs from the steps:
 - `id.rs`'s help block lost its first line's indent to a `\` string
   continuation; fixed with `\x20` and a test. `live.rs` and `land.rs`
   have the same bug, which is ticket 0035.
+- From the PR's review: the guard refuses two new paths with one id in
+  one change; `ids.of` and `ids.open` run with `land`'s bounded output
+  capture; a path holding a line break is an error, never skipped; an
+  unverified `id new` warns `NOT VERIFIED`; a local ref's cleanup hint is
+  `git update-ref -d`; `xtask` lists its ticket folders on disk, as
+  before.
 
 Follow-ups: 0035 (every help line is indented).

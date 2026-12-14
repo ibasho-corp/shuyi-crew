@@ -450,6 +450,27 @@ fn a_reservation_the_recheck_couldnt_verify_says_so() {
 }
 
 #[test]
+fn an_id_new_the_recheck_couldnt_verify_says_so() {
+    let fake = FakeOrigin {
+        open: Some(Ok(Vec::new())),
+        ..origin()
+    };
+    let flaky = Later {
+        inner: fake,
+        calls: Cell::new(0),
+        then: Err("offline".to_owned()),
+    };
+    let out = next(&flaky, &ticket(), 1, false);
+    assert_eq!(out.lines, vec!["0011"], "one id a line: {out:?}");
+    assert!(
+        out.warnings
+            .iter()
+            .any(|w| w.contains("NOT VERIFIED") && w.contains("offline")),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn a_cut_open_list_still_refuses_a_conflict_it_shows_and_leaves_the_rest_unverified() {
     let mut fake = origin();
     fake.open = Some(Ok(vec![change(
@@ -539,6 +560,26 @@ fn a_reserved_id_passes_and_each_kind_is_judged() {
     let report = check(&fake, OWNER);
     assert!(report.passes(), "{report:?}");
     assert!(report.warnings.is_empty(), "{report:?}");
+}
+
+#[test]
+fn two_new_paths_with_one_id_collide_even_reserved() {
+    let fake = guarded(
+        &["tickets/open/0033-first.md", "tickets/open/0033-second.md"],
+        &[],
+    )
+    .with_ref(&ticket().ref_name(33), Some(OWNER));
+    let report = check(&fake, OWNER);
+    assert_eq!(report.errors.len(), 1, "{report:?}");
+    let error = &report.errors[0];
+    assert!(
+        error.starts_with("tickets/open/0033-second.md: "),
+        "{error}"
+    );
+    assert!(
+        error.contains("new in tickets/open/0033-first.md too"),
+        "{error}"
+    );
 }
 
 #[test]

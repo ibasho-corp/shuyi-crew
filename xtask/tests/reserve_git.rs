@@ -116,6 +116,18 @@ fn a_reservation_is_created_read_back_judged_and_pruned() {
         );
     }
 
+    // A ticket on disk is one, even one git ignores.
+    ticket(&repo.root, "tickets/open/0009-hidden.md");
+    fs::write(repo.root.join(".git/info/exclude"), "0009-hidden.md\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let local = repo.local().unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        local.contains(&"tickets/open/0009-hidden.md".to_owned()),
+        "{local:?}"
+    );
+    fs::remove_file(repo.root.join("tickets/open/0009-hidden.md"))
+        .unwrap_or_else(|e| panic!("{e}"));
+
     // A second run takes the next id: 0002 is reserved.
     let dry = ids::next(&repo, 1, true, Ok(owner.clone()));
     assert_eq!(dry.lines, vec!["0003"], "{dry:?}");

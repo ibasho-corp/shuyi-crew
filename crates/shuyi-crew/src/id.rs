@@ -149,10 +149,43 @@ struct CommandOf {
 impl Of for CommandOf {
     fn of(&self, paths: &[String]) -> Result<Vec<Found>, String> {
         let command = ProjectCommand::new("ids.of", &self.line, &[]);
+        // One path a line: a path holding a line break can't be given, and
+        // is an error, never an id skipped.
+        if let Some(path) = paths.iter().find(|p| p.contains(['\n', '\r'])) {
+            return Err(format!(
+                "{} gets one path a line, and {path:?} holds a line break: rename it",
+                command.name()
+            ));
+        }
         let input = paths.join("\n") + "\n";
-        let out = command.output_with(&self.root, Some(&input))?;
+        let out = bounded(&self.root, &command, Some(&input))?;
         ids::parse_of(&out, paths).map_err(|e| format!("{} printed {e}", command.name()))
     }
+}
+
+/// `command`'s standard output, run as `land` runs its steps: once it
+/// exits, what it started that still holds its output is waited for a few
+/// seconds at most, and then the answer is an error, so a guard never
+/// holds the land lock past it.
+fn bounded(root: &Path, command: &ProjectCommand, input: Option<&str>) -> Result<String, String> {
+    let ran = crate::land::capture(root, command, input, None, None)?;
+    if !ran.status.success() {
+        return Err(format!(
+            "{} exited with {}",
+            command.name(),
+            ran.status
+                .code()
+                .map_or_else(|| "a signal".to_owned(), |c| c.to_string())
+        ));
+    }
+    if !ran.complete {
+        return Err(format!(
+            "{} ended, but something it started kept its output open: its answer isn't whole",
+            command.name()
+        ));
+    }
+    String::from_utf8(ran.stdout)
+        .map_err(|e| format!("{} printed output that isn't UTF-8: {e}", command.name()))
 }
 
 /// The project's `ids.open`.
@@ -164,7 +197,7 @@ struct CommandOpen {
 impl Open for CommandOpen {
     fn open(&self) -> Result<OpenList, String> {
         let command = ProjectCommand::new("ids.open", &self.line, &[]);
-        let out = command.output(&self.root)?;
+        let out = bounded(&self.root, &command, None)?;
         ids::parse_open(&out).map_err(|e| format!("{} {e}", command.name()))
     }
 
@@ -377,6 +410,17 @@ mod tests {
         assert!(parsed(&["id", "check", "--head", "nope"]).is_err());
         assert!(parsed(&["id", "check", "--base"]).is_err());
         assert!(parsed(&["id"]).is_err());
+    }
+
+    #[test]
+    fn a_path_with_a_line_break_is_an_error_never_skipped() {
+        let of = CommandOf {
+            root: std::path::PathBuf::from("."),
+            line: "exit 0".to_owned(),
+        };
+        let paths = vec!["t/0001-a.md".to_owned(), "t/0002-b\n.md".to_owned()];
+        let e = of.of(&paths).err().unwrap_or_else(|| panic!("no error"));
+        assert!(e.contains("line break"), "{e}");
     }
 
     #[test]
