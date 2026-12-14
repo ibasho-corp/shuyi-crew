@@ -21,7 +21,9 @@ pub const HELP: &str = "\
   shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
                                   ... and ends it (landed, ...): it closes
                                   <item>'s open start on this branch, on <b>,
-                                  or E<n>, and is refused when there is none
+                                  or E<n>, and is refused when there is none;
+                                  --start names one run, --branch whichever
+                                  is open there now
   shuyi-crew journal rework <item> --caused-by <id>
                                   <item> is redone because of <id>
   shuyi-crew claim --staged       claim the resources the staged paths write,

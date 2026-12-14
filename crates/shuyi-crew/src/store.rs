@@ -390,9 +390,10 @@ impl Locked<'_> {
     }
 
     /// Journals that `writer`'s branch starts `item` in `worktree`, unless
-    /// it has an open start already: of `item`, that start is returned,
-    /// `false` (nothing is appended, so a resumed worker takes no second
-    /// slot); of another item, it is refused (one item, one branch). A new
+    /// it has an open start already: of `item` in `worktree`, that start is
+    /// returned, `false` (nothing is appended, so a resumed worker takes no
+    /// second slot); of `item` in another worktree, or of another item, it
+    /// is refused (one run: one item, one branch, one worktree). A new
     /// start is returned with `true`.
     pub fn start(
         &self,
@@ -409,8 +410,21 @@ impl Locked<'_> {
             .find(|s| s.branch.as_deref() == Some(branch))
         {
             let other = start_item(open).map_or("", String::as_str);
-            if other == item {
+            let at = match &open.kind {
+                Kind::Start { worktree, .. } => worktree.as_str(),
+                _ => "",
+            };
+            if other == item && at == worktree {
                 return Ok((open.clone(), false));
+            }
+            if other == item {
+                return Err(format!(
+                    "branch `{branch}`'s open start of `{item}` ({}) is in worktree {at}, \
+                     not this one: a run is one branch in one worktree.\nIf that run is \
+                     over, finish it (`shuyi-crew journal finish {item} <outcome>`), then \
+                     start here again.",
+                    open.id
+                ));
             }
             return Err(format!(
                 "branch `{branch}` has an open start of `{other}` ({}): a branch works one \
@@ -604,9 +618,11 @@ pub enum FinishBy {
     Start(String),
 }
 
-/// The `start` events that no `finish` or `outcome-unknown` closed: a
-/// `finish` closes the start it names, or one written before it named it,
-/// the start of its own branch and item.
+/// The `start` events that no `finish` or `outcome-unknown` closed. A
+/// `finish` closes the start it names and every other open start of that
+/// start's branch and item: one run, which a journal written before
+/// ticket 0014 may hold as several starts. One written before it named a
+/// start closes the starts of its own branch and item.
 pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     let mut open: Vec<&Event> = Vec::new();
     for event in events {
@@ -614,7 +630,15 @@ pub fn open_starts(events: &[Event]) -> Vec<&Event> {
             Kind::Start { .. } => open.push(event),
             Kind::Finish {
                 start: Some(start), ..
-            } => open.retain(|s| &s.id != start),
+            } => {
+                let run = open
+                    .iter()
+                    .find(|s| &s.id == start)
+                    .map(|s| (s.branch.clone(), start_item(s).cloned()));
+                if let Some((branch, item)) = run {
+                    open.retain(|s| !(s.branch == branch && start_item(s).cloned() == item));
+                }
+            }
             Kind::Finish {
                 item, start: None, ..
             } => {
@@ -1037,6 +1061,57 @@ mod tests {
             lock.finish("0002", "landed", &FinishBy::Here, &here("b"))
                 .is_err()
         );
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_finish_closes_every_start_a_journal_from_before_0014_holds_for_its_run() {
+        let store = temp("legacy");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        // What `journal start` wrote twice before ticket 0014.
+        for _ in 0..2 {
+            lock.append_any(start("0001"), &here("a"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        lock.append_any(start("0001"), &here("b"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let open = |lock: &Locked<'_>| -> Vec<String> {
+            let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+            open_starts(&events).iter().map(|e| e.id.clone()).collect()
+        };
+        // A resumed start returns the first; nothing is added.
+        let (again, new) = lock
+            .start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((again.id.as_str(), new), ("E1", false));
+        // One finish ends a's run, both its starts: no slot is left for the
+        // planner, nor a start for the sweep to call `outcome-unknown`.
+        lock.finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(open(&lock), ["E3"]);
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_start_of_its_item_from_another_worktree_is_refused() {
+        let store = temp("start-moved");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0001", "D:/w/old".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let err = lock
+            .start("0001", "D:/w/new".to_owned(), &here("a"))
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(err.contains("(E1) is in worktree D:/w/old"), "{err}");
+        assert!(
+            err.lines()
+                .last()
+                .is_some_and(|l| l.contains("journal finish 0001")),
+            "{err}"
+        );
+        assert_eq!(lock.events().map(|e| e.len()), Ok(1));
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }

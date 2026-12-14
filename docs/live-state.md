@@ -50,11 +50,17 @@ Each line is a JSON object, its schema
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the
-  cap; of another item, it is refused, naming the open start.
+  cap. Of the same item in another worktree, or of another item, it is
+  refused, naming the open start: a run is one branch in one worktree.
 - `finish` closes one open start of `<item>`: this branch's, or with
   `--branch <b>` that branch's, or with `--start E<n>` that one, so a
-  conductor finishes a worker's run from its own worktree. Its event
-  names the start it closed (`start`). With no such start it is refused,
+  conductor finishes a worker's run from its own worktree. `--branch`
+  closes whichever run is open on that branch when it runs; a conductor
+  that finishes a run it saw earlier (a delayed or retried finish)
+  passes that run's `--start E<n>`, so it never closes a later run of
+  the same item. Its event names the start it closed (`start`), and
+  closes every open start of that start's branch and item: a journal
+  written before ticket 0014 may hold one run as several starts. With no such start it is refused,
   naming the item's open starts and the flag for each: a finish that
   would close nothing never exits 0, so a landed item is never left open
   for the sweep to call `outcome-unknown` when its branch is deleted.
