@@ -119,7 +119,10 @@ path, before anything is published, and add an `ids` journal step event.
   `ids_publish` gives them, and the pushed record's tree is that commit's:
   never `HEAD` read again, which another writer could move after the
   re-check (CodeRabbit's review of this PR). The end of the landing prints
-  the commit published.
+  the commit published. Its tests move `HEAD` at that very moment: the
+  clone's `remote.origin.uploadpack` is a script that, armed by a check,
+  commits on the branch when `land` re-reads the reservations from
+  `origin`.
 - `HEAD` is compared exactly, not by re-running the guard. After the guard
   only the checks run, and they commit nothing, so any move is a check
   that rewrote the branch. A full re-run would also read the worktree,
@@ -142,7 +145,11 @@ path, before anything is published, and add an `ids` journal step event.
 Guard: `land_refuses_a_head_a_check_moved_after_the_guard` and
 `land_refuses_a_reservation_gone_before_the_push_and_lands_once_it_is_back`
 in `crates/shuyi-crew/tests/ids_git.rs` fail when the re-check is skipped
-(checked by disabling it), and so does
+(checked by disabling it).
+`a_head_moved_during_the_recheck_never_reaches_the_push` and
+`a_head_moved_during_the_recheck_never_reaches_main` there fail when the
+push or merge reads `HEAD` again after the re-check (checked by putting
+that read back). So does
 `a_reservation_gone_or_taken_since_the_guard_is_no_longer_held` in
 `crates/shuyi-crew/tests/ids.rs` if `still_held` passes a ref that is gone
 or another head's.

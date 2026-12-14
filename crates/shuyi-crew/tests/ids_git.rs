@@ -131,6 +131,66 @@ fn fixture_drops_reservations() {
 /// The marker of [`fixture_drops_reservations`].
 const DROP_ONCE: &str = "shuyi-crew-test-drop-reservations";
 
+/// A check that arms [`head_mover`]: the next read of `origin` after it,
+/// which is `land`'s re-read of the reservations, after its `HEAD` check,
+/// moves `HEAD`.
+#[test]
+#[ignore = "a fixture check, run by `shuyi-crew land`"]
+fn fixture_arms_head_move() {
+    if std::env::var_os(FIXTURE).is_none() {
+        return;
+    }
+    let here = std::env::current_dir().unwrap_or_else(|e| panic!("{e}"));
+    fs::write(common_dir(&here).join(MOVE_ONCE), "").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The marker of [`fixture_arms_head_move`].
+const MOVE_ONCE: &str = "shuyi-crew-test-move-head";
+
+/// The git common dir of the checkout at `dir`, absolute.
+fn common_dir(dir: &Path) -> PathBuf {
+    let common = PathBuf::from(git(dir, &["rev-parse", "--git-common-dir"]));
+    if common.is_absolute() {
+        common
+    } else {
+        dir.join(common)
+    }
+}
+
+/// Makes `one`'s reads of `origin` (`ls-remote`, `fetch`: `upload-pack`)
+/// go through a script that, once [`MOVE_ONCE`] is there, first removes it
+/// and commits ticket 0009, reserved for no one, on `one`'s branch: a
+/// writer moving `HEAD` while `land` re-reads the reservations, after it
+/// compared `HEAD` with the commit its guard checked. `upload-pack`'s
+/// standard output is the protocol: the commit says nothing on it.
+fn head_mover(root: &Path, one: &Path) {
+    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let marker = slashed(&common_dir(one).join(MOVE_ONCE));
+    let ticket_path = slashed(&one.join("tickets/open/0009-late.md"));
+    let one_dir = slashed(one);
+    let script = root.join("upload-pack.sh");
+    write(
+        root,
+        "upload-pack.sh",
+        &format!(
+            "if [ -f '{marker}' ]; then\n  rm -f '{marker}'\n  \
+             unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n  \
+             printf -- '---\\n---\\n' > '{ticket_path}'\n  \
+             git -C '{one_dir}' add --all >/dev/null 2>&1\n  \
+             git -C '{one_dir}' commit --quiet -m late >/dev/null 2>&1\n\
+             fi\nexec git upload-pack \"$@\"\n"
+        ),
+    );
+    git(
+        one,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            &format!("sh '{}'", slashed(&script)),
+        ],
+    );
+}
+
 fn kinds() -> [Kind; 1] {
     [Kind::new("ticket", 4, 1, Some(3700))]
 }
@@ -957,5 +1017,62 @@ fn land_refuses_a_reservation_gone_before_the_push_and_lands_once_it_is_back() {
             .split('\t')
             .next(),
         Some(before.as_str())
+    );
+}
+
+/// Lands `one`'s ticket 0002, reserved, by `to`, while [`head_mover`]
+/// commits B on the branch during the re-read of the reservations: gives
+/// the commit the guard checked (A), B, and what `land` printed.
+fn land_while_head_moves(name: &str, to: &str) -> (Scratch, PathBuf, String, String, String) {
+    let root = folder(name);
+    let (_seed, one) = with_origin(
+        &root,
+        Some(&with_check(&ron(to, None, true, None), "arms_head_move")),
+    );
+    head_mover(&root, &one);
+    assert_eq!(ok(&one, &["id", "new", "ticket"]), "0002\n");
+    ticket(&one, "tickets/open/0002-x.md");
+    commit(&one, "0002");
+    let checked = git(&one, &["rev-parse", "HEAD"]);
+    let out = ok(&one, &["land", "t-x"]);
+    let moved = git(&one, &["rev-parse", "HEAD"]);
+    assert!(
+        !common_dir(&one).join(MOVE_ONCE).exists(),
+        "the check armed the move, and the re-read made it"
+    );
+    assert_ne!(moved, checked, "HEAD moved during the re-read");
+    (root, one, checked, moved, out)
+}
+
+// Guard of PR 23's review (ticket 0036): `HEAD` moved after `land` compared
+// it with the guard's commit, while it re-read the reservations. The push
+// sends the checked commit, and its lock record names that commit's tree,
+// never `HEAD` read again.
+#[test]
+fn a_head_moved_during_the_recheck_never_reaches_the_push() {
+    let (root, one, checked, moved, out) = land_while_head_moves("cli-moving-push", "PullRequest");
+    assert!(out.contains(&format!("at {checked}")), "{out}");
+    let pushed = git(&one, &["ls-remote", "origin", "refs/heads/t-x"]);
+    assert_eq!(pushed.split('\t').next(), Some(checked.as_str()), "{moved}");
+    let origin = root.join("origin.git");
+    let record = git(
+        &origin,
+        &["log", "-1", "--format=%B", "refs/shuyi-crew/land"],
+    );
+    let tree = git(&one, &["rev-parse", &format!("{checked}^{{tree}}")]);
+    assert!(record.contains(&format!("Head: {checked}")), "{record}");
+    assert!(record.contains(&format!("Tree: {tree}")), "{record}");
+}
+
+// The same guard for the merge: `main` moves to the checked commit.
+#[test]
+fn a_head_moved_during_the_recheck_never_reaches_main() {
+    let (_root, one, checked, moved, out) = land_while_head_moves("cli-moving-merge", "LocalMain");
+    assert!(out.starts_with("landed t-x on main"), "{out}");
+    assert!(out.contains(&format!("at {checked}")), "{out}");
+    assert_eq!(
+        git(&one, &["rev-parse", "refs/heads/main"]),
+        checked,
+        "main is the checked commit, not {moved}"
     );
 }

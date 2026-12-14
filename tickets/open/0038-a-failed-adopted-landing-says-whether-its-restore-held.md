@@ -49,10 +49,15 @@ None.
 - `Lander::fail` reads the outcome of putting the earlier record back. On
   success it says the earlier push's record holds the lock, as now. If it
   can't confirm it, it re-reads `LAND_REF` (as `push` does after a
-  failure that may have gone through): at the earlier record, it says the
-  restore held; otherwise it says the lock may still name this landing
-  as adopter and gives the command that puts it back (the ref, the
-  commit it is at, the earlier record's commit).
+  failure that may have gone through). At the earlier record, it says the
+  restore held. At this landing's own adopting commit, it says the lock
+  still names this landing as adopter, and gives the command that puts
+  the earlier record back, leased on that adopting commit (never on
+  whatever the ref is at when the command is run). At any other commit
+  (`land --break` freed this adopter meanwhile, and another landing took
+  the lock or adopted it), it names the new holder and offers no command:
+  that record is not this landing's to replace. When the ref can't be
+  read, it says so, with the adopting commit to compare against.
 - A test with a bare `origin`: an adopted landing fails before its push
   while the restore can't reach `origin` (for example, its URL switched
   to a missing path by a check command), and the message names the
@@ -73,13 +78,16 @@ None.
 
 - [ ] A failed adopted landing whose restore succeeded says that the
       earlier push's record holds the lock, and `LAND_REF` is at it.
-- [ ] One whose restore failed, and the ref isn't back, says so and gives
-      the command that puts it back.
+- [ ] One whose restore failed, with the ref still at its adopting
+      commit, says so and gives the command that puts the earlier record
+      back, leased on that adopting commit.
+- [ ] One whose restore failed, with the ref at another holder's record,
+      names that holder and offers no command that replaces it.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
-- `crates/shuyi-crew/tests/land.rs`: the two cases above.
+- `crates/shuyi-crew/tests/land.rs`: the three cases above.
 
 ## Completion notes
 
