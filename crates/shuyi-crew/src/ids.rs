@@ -573,11 +573,7 @@ impl GitOrigin {
                 git::reason(&out)
             ));
         }
-        Ok(String::from_utf8_lossy(&out.stdout)
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect())
+        paths_of(&out.stdout)
     }
 
     fn shallow(&self) -> Result<bool, String> {
@@ -815,6 +811,24 @@ impl Origin for GitOrigin {
     }
 }
 
+/// The NUL-separated paths of a git answer, each exactly as git wrote it.
+/// A path that isn't UTF-8 is an error: two such paths could read as one,
+/// and an id they share would be judged once.
+pub fn paths_of(out: &[u8]) -> Result<Vec<String>, String> {
+    out.split(|b| *b == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            String::from_utf8(path.to_vec()).map_err(|_| {
+                format!(
+                    "git names a path that isn't UTF-8, {:?}: ids can't be told apart in it; \
+                     rename it",
+                    String::from_utf8_lossy(path)
+                )
+            })
+        })
+        .collect()
+}
+
 /// How messages name the commands that fix what they find: Shuyi Crew's
 /// own by default, a project's wrapper (`cargo xtask next-id`) otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1004,17 +1018,22 @@ impl<'a> Ids<'a> {
         };
         if !unknown.is_empty() {
             let found = self.origin.of(&unknown)?;
+            // The whole answer is checked before any of it is kept: one
+            // that fails leaves nothing known, so it is asked again.
+            if let Some(f) = found
+                .iter()
+                .find(|f| !self.kinds.iter().any(|k| k.name == f.kind))
+            {
+                return Err(format!(
+                    "`ids.of` says {} is a `{}`, which isn't one of the project's kinds",
+                    f.path, f.kind
+                ));
+            }
             let mut known = self.known.borrow_mut();
             for path in unknown {
                 known.insert(path, None);
             }
             for f in found {
-                if !self.kinds.iter().any(|k| k.name == f.kind) {
-                    return Err(format!(
-                        "`ids.of` says {} is a `{}`, which isn't one of the project's kinds",
-                        f.path, f.kind
-                    ));
-                }
                 known.insert(f.path, Some((f.kind, f.number)));
             }
         }
@@ -2012,6 +2031,47 @@ mod tests {
             ])
         );
         assert!(parse_of("ticket x t/0001-a.md\n", &given).is_err());
+    }
+
+    #[test]
+    fn git_s_paths_are_kept_exactly_and_one_that_isnt_utf8_is_an_error() {
+        assert_eq!(
+            paths_of(b"a/0001-x.md\0\0b c\n.md\0"),
+            Ok(vec!["a/0001-x.md".to_owned(), "b c\n.md".to_owned()])
+        );
+        let e = paths_of(b"t/0033-\xFE.md\0t/0033-\xFF.md\0")
+            .err()
+            .unwrap_or_else(|| panic!("no error"));
+        assert!(e.contains("isn't UTF-8"), "{e}");
+    }
+
+    #[test]
+    fn a_failed_answer_of_of_is_asked_again() {
+        struct Counting(std::rc::Rc<Cell<u32>>);
+        impl Of for Counting {
+            fn of(&self, paths: &[String]) -> Result<Vec<Found>, String> {
+                self.0.set(self.0.get() + 1);
+                Ok(paths
+                    .iter()
+                    .map(|p| Found {
+                        kind: "alien".to_owned(),
+                        number: 33,
+                        path: p.clone(),
+                    })
+                    .collect())
+            }
+        }
+        let calls = std::rc::Rc::new(Cell::new(0));
+        let fake = FakeOrigin {
+            of: Some(Box::new(Counting(std::rc::Rc::clone(&calls)))),
+            ..FakeOrigin::default()
+        };
+        let kinds = [ticket()];
+        let ids = Ids::new(&fake, &kinds, Says::default());
+        let paths = vec!["tickets/open/0033-new.md".to_owned()];
+        assert!(ids.of(&paths, &kinds[0]).is_err());
+        assert!(ids.of(&paths, &kinds[0]).is_err(), "never taken for no id");
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]

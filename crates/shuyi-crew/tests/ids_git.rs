@@ -100,13 +100,33 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-fn folder(name: &str) -> PathBuf {
+/// A test's scratch folder: its own to this test process (another run
+/// sharing the target folder never removes it) and to its name within
+/// the run, removed when the test ends.
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // A child a fixture left running may hold a file there a while
+        // (on Windows): what can't be removed now is left.
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn folder(name: &str) -> Scratch {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("ids-git")
+        .join(format!("ids-git-{}", std::process::id()))
         .join(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-    dir
+    Scratch(dir)
 }
 
 fn identity(dir: &Path) {

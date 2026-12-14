@@ -202,9 +202,12 @@ The head comes through `env`, never into the script.
 
 The check reads `shuyi-crew.ron` and runs `ids.of` from the checkout it
 judges, as any CI job runs the code it tests: a pull request can change
-them. Where that matters, a project runs the step with the base's
-`shuyi-crew.ron` (`git show HEAD^1:shuyi-crew.ron`) and with no more
-rights than reading the refs needs.
+them: one that drops its `ids` section passes. Where that matters, a
+project runs the step with both from the base, which the pull request
+can't change: the base's `shuyi-crew.ron` (`git show
+HEAD^1:shuyi-crew.ron`) and an `ids.of` built or installed from the base,
+not from the checkout; and with no more rights than reading the refs
+needs.
 
 ## This repository
 
