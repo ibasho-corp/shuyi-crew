@@ -576,6 +576,55 @@ fn a_reserved_id_passes_and_each_kind_is_judged() {
     let report = check(&fake, OWNER);
     assert!(report.passes(), "{report:?}");
     assert!(report.warnings.is_empty(), "{report:?}");
+    assert_eq!(
+        report.held,
+        vec![ticket().ref_name(33), kinds()[1].ref_name(101)],
+        "the reservations it passed on"
+    );
+}
+
+// Guard of ticket 0036: what the guard passed on is read again, and a
+// reservation gone or another's since fails.
+#[test]
+fn a_reservation_gone_or_taken_since_the_guard_is_no_longer_held() {
+    let all = kinds();
+    let ticket_ref = ticket().ref_name(33);
+    let adr_ref = all[1].ref_name(101);
+    let held = vec![ticket_ref.clone(), adr_ref.clone()];
+    let fake = guarded(&["tickets/open/0033-new.md", "docs/adr/0101-new.md"], &[])
+        .with_ref(&ticket_ref, Some(OWNER))
+        .with_ref(&adr_ref, Some(OWNER));
+    let ids = Ids::new(&fake, &all, Says::default());
+    assert_eq!(ids.still_held(&held, OWNER), Ok(()));
+    // The same head under another case of the repository is the same.
+    assert_eq!(
+        ids.still_held(&held, &OWNER.replace("ibasho-corp", "Ibasho-Corp")),
+        Ok(())
+    );
+    assert_eq!(ids.still_held(&[], OWNER), Ok(()));
+
+    // The ticket's reservation goes; the ADR's is another head's now.
+    fake.refs.borrow_mut().remove(&ticket_ref);
+    fake.refs.borrow_mut().insert(
+        adr_ref.clone(),
+        ("c9".to_owned(), Some("someone/project:theirs".to_owned())),
+    );
+    let errors = ids
+        .still_held(&held, OWNER)
+        .err()
+        .unwrap_or_else(|| panic!("passed"));
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].contains(&ticket_ref), "{errors:?}");
+    assert!(errors[0].contains("is gone now"), "{errors:?}");
+    assert!(
+        errors[0].contains("`shuyi-crew id reserve ticket 0033`"),
+        "{errors:?}"
+    );
+    assert!(errors[1].contains(&adr_ref), "{errors:?}");
+    assert!(
+        errors[1].contains("reserved for someone/project:theirs now"),
+        "{errors:?}"
+    );
 }
 
 #[test]

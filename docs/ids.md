@@ -171,6 +171,31 @@ anything is pushed or merged ([`land.md`](land.md)). A project's
 `land.renumber`, which renumbers what `main` took, takes its new numbers
 with `id new`, so they are reserved too.
 
+`land` then publishes only what its guard passed (ticket 0036). It keeps
+the commit the guard checked and the reservations the branch's new ids
+passed on, and right before the push or the merge, before anything is
+published:
+
+- `HEAD` must still be that commit. After the guard only the checks
+  run, and they commit nothing, so a move is a check that rewrote the
+  branch: the landing fails, saying `HEAD` moved after the guard, rather
+  than publish a commit, and maybe an id, the guard never saw.
+- Each of those reservations is read again and must still name the
+  branch. A reservation can go meanwhile: another `id reserve` for the
+  same head takes the ref over, then deletes it when its re-check finds
+  a conflicting open change. One gone, or another head's now, fails the
+  landing, naming the ref and `shuyi-crew id reserve`.
+
+What is then pushed, or what `main` is moved to, is that checked commit
+itself, never `HEAD` read again: another writer moving the branch after
+the re-check can't get an unchecked commit published.
+
+Either failure is the push's or the merge's, through `land`'s failure
+path: the branch is put back and the lock let go of. The re-read and the
+publication are two updates, not one: a reservation deleted in the
+instant between them is not seen, and the next allocator's re-check, or
+CI's guard, is what catches it then.
+
 ### A fork's change
 
 A fork's branch has its own `origin`: a reservation it makes there isn't
