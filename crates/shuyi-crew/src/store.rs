@@ -469,29 +469,29 @@ impl Locked<'_> {
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .collect();
         // `item`'s starts the sweep closed as `outcome-unknown` whose run no
-        // finish has given an outcome: `--start` records it late.
-        let unknown: Vec<&Event> = events
-            .iter()
-            .filter(|s| start_item(s).map(String::as_str) == Some(item))
-            .filter(|s| replay.awaits_outcome(s))
-            .collect();
-        let found = match by {
-            FinishBy::Here => match writer.branch.as_deref() {
-                Some(b) => of_item
-                    .iter()
-                    .find(|s| s.branch.as_deref() == Some(b))
-                    .copied(),
-                None => None,
-            },
-            FinishBy::Branch(b) => of_item
+        // finish has given an outcome: `--start` records it late. Read only
+        // when no open start is the one meant.
+        let unknown = || -> Vec<&Event> {
+            events
                 .iter()
-                .find(|s| s.branch.as_deref() == Some(b.as_str()))
-                .copied(),
+                .filter(|s| start_item(s).map(String::as_str) == Some(item))
+                .filter(|s| replay.awaits_outcome(s))
+                .collect()
+        };
+        let open_on = |b: &str| -> Option<&Event> {
+            of_item
+                .iter()
+                .find(|s| s.branch.as_deref() == Some(b))
+                .map(|s| **s)
+        };
+        let found: Option<&Event> = match by {
+            FinishBy::Here => writer.branch.as_deref().and_then(open_on),
+            FinishBy::Branch(b) => open_on(b),
             FinishBy::Start(id) => of_item
                 .iter()
                 .find(|s| &s.id == id)
-                .copied()
-                .or_else(|| unknown.iter().find(|s| &s.id == id)),
+                .map(|s| **s)
+                .or_else(|| unknown().into_iter().find(|s| &s.id == id)),
         };
         let Some(start) = found else {
             // The run it means has its outcome already (a retry of a finish
@@ -522,6 +522,7 @@ impl Locked<'_> {
                 FinishBy::Branch(b) => format!("on `{b}`"),
                 FinishBy::Start(id) => format!("with the id {id}"),
             };
+            let unknown = unknown();
             let recovery = if let (true, Some(late)) = (of_item.is_empty(), unknown.last()) {
                 format!(
                     "`{item}` has no open start; {} was closed as outcome-unknown: record \
