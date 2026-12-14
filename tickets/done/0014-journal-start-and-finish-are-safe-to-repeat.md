@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-14
 ---
 
 # 0014 — `journal start` and `finish` are safe to repeat
@@ -74,16 +74,17 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] `journal start` twice on one branch and item gives one event and
+- [x] `journal start` twice on one branch and item gives one event and
       the same id, and `plan`'s cap is unchanged.
-- [ ] `journal start` for a second item on a branch with an open start
+- [x] `journal start` for a second item on a branch with an open start
       is refused, naming the start.
-- [ ] A `finish` from another branch without `--branch` is refused; with
+- [x] A `finish` from another branch without `--branch` is refused; with
       it, it closes the start, and a later sweep of the deleted branch
       writes no `outcome-unknown`.
-- [ ] With 0029 done, the refused `start` and `finish` exit with its
-      refusal code.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [ ] ~~With 0029 done, the refused `start` and `finish` exit with its
+      refusal code.~~ (not done: moved to 0029, which isn't done; the
+      refusals exit 1 until it gives them its code)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -91,3 +92,48 @@ A suggested plan.
   `--branch`; the cap from a fixture journal.
 
 ## Completion notes
+
+The journal's start and finish now go through two checked writers in
+`crates/shuyi-crew/src/store.rs`, both under the journal's lock:
+
+- **`Locked::start`:** a branch with an open start of the same item
+  appends nothing and returns that start. `journal start` prints its id
+  and says "already started" on stderr. An open start of another item
+  is refused, naming that start; the last line says to finish it or
+  use a branch of its own.
+- **`Locked::finish`:** it closes the open start of the item on this
+  branch, on `--branch <b>`, or `--start E<n>`, and refuses when there
+  is none. The error names the item's open starts, each with the flag
+  that closes it, or says the item has none.
+
+A `finish` event now records the start it closes, in a new optional
+field `start` (in the schema, `journal-event.v1.json`). `open_starts`
+closes a start by that id, so a finish written from another worktree
+closes the right run. A finish without `start`, as older journals hold,
+still closes its own branch's start of the item.
+
+`Locked::append` refuses a `start` or `finish`, so a later writer (the
+conductor of 3708) can't skip the checks. `docs/live-state.md` and the
+help describe the new rules and flags.
+
+Deviation: 0029 isn't done, so the refusals exit 1, the error code, as
+the ticket's *Either order* clause allows. The criterion is moved to
+0029, which already says so.
+
+Note: this machine ran short of memory during the checks (other
+sessions held 72 of 73 GB committed). rustc crashed, git calls failed
+and an incremental cache broke, so the checks ran one compile job at a
+time with `RUST_MIN_STACK` and `CARGO_INCREMENTAL=0`. Every failure
+before that was "out of memory" or "paging file too small"; all pass
+on rerun.
+
+Guard: `a_start_or_finish_is_never_appended_unchecked`,
+`a_start_twice_on_one_branch_and_item_is_one_event` and
+`a_finish_closes_the_start_it_names_or_is_refused` in
+`crates/shuyi-crew/src/store.rs`;
+`a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost`
+in `crates/shuyi-crew/tests/live.rs`; and the repeated start in
+`a_live_runs_exclusive_claim_holds_an_item_and_its_own_item_isnt_run_again`
+(`crates/shuyi-crew/tests/plan.rs`), whose plan keeps its cap.
+
+Follow-ups: none.

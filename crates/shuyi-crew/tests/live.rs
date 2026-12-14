@@ -349,10 +349,73 @@ fn rework_and_finish_are_journaled_and_bad_ones_refused() {
     for bad in [
         &["journal", "rework", "0001"][..],
         &["journal", "start", "a b"],
+        &["journal", "finish", "0001", "landed", "--branch"],
+        &["journal", "finish", "0001", "landed", "--start", "7"],
+        &["journal", "finish", "0001", "landed", "--start", "E07"],
+        &["journal", "finish", "0001", "landed", "--wat", "a"],
         &["claim"],
         &["watch", "--every", "0"],
         &["release", "a"],
     ] {
         assert_eq!(crew(&a, bad).status.code(), Some(2), "{bad:?}");
     }
+}
+
+#[test]
+fn a_start_again_journals_nothing_and_another_items_is_refused() {
+    let main = folder("start-again/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    assert_eq!(ok(&a, &["journal", "start", "0001"]).trim(), "E1");
+    let again = crew(&a, &["journal", "start", "0001"]);
+    assert!(again.status.success(), "{again:?}");
+    assert_eq!(String::from_utf8_lossy(&again.stdout).trim(), "E1");
+    assert!(stderr(&again).contains("already started"), "{again:?}");
+    let other = crew(&a, &["journal", "start", "0002"]);
+    assert_eq!(other.status.code(), Some(1), "{other:?}");
+    assert!(
+        stderr(&other).contains("open start of `0001` (E1)"),
+        "{other:?}"
+    );
+    assert_eq!(events(&main).len(), 1);
+}
+
+#[test]
+fn a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost() {
+    let main = folder("finish-elsewhere/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    ok(&a, &["journal", "start", "0001"]);
+
+    // From `main`, the conductor's worktree after a landing: refused.
+    let out = crew(&main, &["journal", "finish", "0001", "landed"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("--branch a"), "{out:?}");
+    let out = crew(&a, &["journal", "finish", "0002", "landed"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(of_kind(&events(&main), "finish").len(), 0);
+
+    // With the flag, it closes a's start.
+    assert_eq!(
+        ok(
+            &main,
+            &["journal", "finish", "0001", "landed", "--branch", "a"]
+        )
+        .trim(),
+        "E2"
+    );
+    let journal = events(&main);
+    let finish = of_kind(&journal, "finish");
+    assert_eq!(finish[0]["start"], "E1");
+    assert_eq!(finish[0]["branch"], "main");
+
+    // The landed branch goes: the sweep finds no open start of it.
+    git(
+        &main,
+        &["worktree", "remove", "--force", &a.to_string_lossy()],
+    );
+    git(&main, &["branch", "-D", "a"]);
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    let journal = events(&main);
+    assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
 }

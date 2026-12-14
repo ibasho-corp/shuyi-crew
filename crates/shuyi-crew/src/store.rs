@@ -75,6 +75,11 @@ pub enum Kind {
         item: String,
         /// How it ended.
         outcome: String,
+        /// The `start` event it closes. A finish written before it was
+        /// recorded has none, and closes the start of its own branch and
+        /// item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<String>,
     },
     /// The worker of `start` went away (its branch or worktree is gone)
     /// before it said how `item` ended.
@@ -371,8 +376,140 @@ impl Locked<'_> {
     }
 
     /// Appends an event of `kind` by `writer`, synced to disk, and returns
-    /// it.
+    /// it. A `start` or a `finish` is refused: they go through
+    /// [`Locked::start`] and [`Locked::finish`], which check the open
+    /// starts first (ticket 0014).
     pub fn append(&self, kind: Kind, writer: &Writer) -> Result<Event, String> {
+        if matches!(kind, Kind::Start { .. } | Kind::Finish { .. }) {
+            return Err(
+                "a `start` or `finish` is journaled through Locked::start or Locked::finish"
+                    .to_owned(),
+            );
+        }
+        self.append_any(kind, writer)
+    }
+
+    /// Journals that `writer`'s branch starts `item` in `worktree`, unless
+    /// it has an open start already: of `item`, that start is returned,
+    /// `false` (nothing is appended, so a resumed worker takes no second
+    /// slot); of another item, it is refused (one item, one branch). A new
+    /// start is returned with `true`.
+    pub fn start(
+        &self,
+        item: &str,
+        worktree: String,
+        writer: &Writer,
+    ) -> Result<(Event, bool), String> {
+        let Some(branch) = writer.branch.as_deref() else {
+            return Err("HEAD is detached here: a run works on a branch".to_owned());
+        };
+        let events = self.events()?;
+        if let Some(open) = open_starts(&events)
+            .into_iter()
+            .find(|s| s.branch.as_deref() == Some(branch))
+        {
+            let other = start_item(open).map_or("", String::as_str);
+            if other == item {
+                return Ok((open.clone(), false));
+            }
+            return Err(format!(
+                "branch `{branch}` has an open start of `{other}` ({}): a branch works one \
+                 item at a time.\nFinish it first (`shuyi-crew journal finish {other} \
+                 <outcome>`), or start `{item}` on a branch of its own.",
+                open.id
+            ));
+        }
+        let event = self.append_any(
+            Kind::Start {
+                item: item.to_owned(),
+                worktree,
+            },
+            writer,
+        )?;
+        Ok((event, true))
+    }
+
+    /// Journals that `item` ended with `outcome`, closing the open start
+    /// `by` names: `writer`'s branch's by default. Refused when there is no
+    /// such start, naming `item`'s open starts and the flag that closes
+    /// each, so a finish that would close nothing never looks like one
+    /// that did.
+    pub fn finish(
+        &self,
+        item: &str,
+        outcome: &str,
+        by: &FinishBy,
+        writer: &Writer,
+    ) -> Result<Event, String> {
+        let events = self.events()?;
+        let open = open_starts(&events);
+        let of_item: Vec<&&Event> = open
+            .iter()
+            .filter(|s| start_item(s).map(String::as_str) == Some(item))
+            .collect();
+        let found = match by {
+            FinishBy::Here => match writer.branch.as_deref() {
+                Some(b) => of_item
+                    .iter()
+                    .find(|s| s.branch.as_deref() == Some(b))
+                    .copied(),
+                None => None,
+            },
+            FinishBy::Branch(b) => of_item
+                .iter()
+                .find(|s| s.branch.as_deref() == Some(b.as_str()))
+                .copied(),
+            FinishBy::Start(id) => of_item.iter().find(|s| &s.id == id).copied(),
+        };
+        let Some(start) = found else {
+            let which = match by {
+                FinishBy::Here => match writer.branch.as_deref() {
+                    Some(b) => format!("on this branch, `{b}`"),
+                    None => "here: HEAD is detached".to_owned(),
+                },
+                FinishBy::Branch(b) => format!("on `{b}`"),
+                FinishBy::Start(id) => format!("with the id {id}"),
+            };
+            let recovery = if of_item.is_empty() {
+                format!(
+                    "`{item}` has no open start: there is nothing to finish \
+                     (`shuyi-crew journal` lists the starts)."
+                )
+            } else {
+                let each: Vec<String> = of_item
+                    .iter()
+                    .map(|s| {
+                        format!(
+                            "{} on `{}` (`--branch {}` or `--start {}`)",
+                            s.id,
+                            s.branch.as_deref().unwrap_or("?"),
+                            s.branch.as_deref().unwrap_or("?"),
+                            s.id
+                        )
+                    })
+                    .collect();
+                format!(
+                    "`{item}`'s open starts: {}. Finish one with its flag.",
+                    each.join(", ")
+                )
+            };
+            return Err(format!(
+                "no open start of `{item}` {which}: nothing to finish.\n{recovery}"
+            ));
+        };
+        let start = start.id.clone();
+        self.append_any(
+            Kind::Finish {
+                item: item.to_owned(),
+                outcome: outcome.to_owned(),
+                start: Some(start),
+            },
+            writer,
+        )
+    }
+
+    /// [`Locked::append`] of any kind, unchecked.
+    fn append_any(&self, kind: Kind, writer: &Writer) -> Result<Event, String> {
         let path = self.store.dir.join(JOURNAL);
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
         let mut file = OpenOptions::new()
@@ -455,14 +592,32 @@ fn last_id(line: &[u8]) -> Result<u64, String> {
         .ok_or_else(|| format!("{JOURNAL}: its last line has no id `E<n>`"))
 }
 
-/// The `start` events with no `finish` or `outcome-unknown` after them for
-/// the same branch and item.
+/// Which open start a `finish` closes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FinishBy {
+    /// The writer's branch's start of the item.
+    Here,
+    /// That branch's start of the item: a conductor finishing a worker's
+    /// run from its own worktree.
+    Branch(String),
+    /// The start with this id.
+    Start(String),
+}
+
+/// The `start` events that no `finish` or `outcome-unknown` closed: a
+/// `finish` closes the start it names, or one written before it named it,
+/// the start of its own branch and item.
 pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     let mut open: Vec<&Event> = Vec::new();
     for event in events {
         match &event.kind {
             Kind::Start { .. } => open.push(event),
-            Kind::Finish { item, .. } => {
+            Kind::Finish {
+                start: Some(start), ..
+            } => open.retain(|s| &s.id != start),
+            Kind::Finish {
+                item, start: None, ..
+            } => {
                 open.retain(|s| !(s.branch == event.branch && start_item(s) == Some(item)));
             }
             Kind::OutcomeUnknown { start, .. } => open.retain(|s| &s.id != start),
@@ -507,7 +662,7 @@ mod tests {
                 s.spawn(move || {
                     for i in 0..50 {
                         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
-                        lock.append(start(&format!("{t}-{i}")), &Writer::default())
+                        lock.append_any(start(&format!("{t}-{i}")), &Writer::default())
                             .unwrap_or_else(|e| panic!("{e}"));
                     }
                 });
@@ -533,7 +688,7 @@ mod tests {
     fn a_half_written_line_is_never_read_and_the_next_write_cuts_it_off() {
         let store = temp("torn");
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
-        lock.append(start("a"), &Writer::default())
+        lock.append_any(start("a"), &Writer::default())
             .unwrap_or_else(|e| panic!("{e}"));
         let path = store.dir.join(JOURNAL);
         let mut file = OpenOptions::new()
@@ -545,7 +700,7 @@ mod tests {
         drop(file);
         assert_eq!(store.events().map(|e| e.len()), Ok(1));
         let e = lock
-            .append(start("b"), &Writer::default())
+            .append_any(start("b"), &Writer::default())
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(e.id, "E2");
         let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
@@ -626,6 +781,7 @@ mod tests {
                 Kind::Finish {
                     item: "1".to_owned(),
                     outcome: "landed".to_owned(),
+                    start: None,
                 },
             ),
             event(
@@ -640,6 +796,24 @@ mod tests {
         ];
         let open: Vec<&str> = open_starts(&events).iter().map(|e| e.id.as_str()).collect();
         assert_eq!(open, ["E3"]);
+        // A finish naming its start closes it from any branch; one that
+        // names none closes only its own branch's.
+        let finish = |id: &str, branch: &str, start: Option<&str>| {
+            event(
+                id,
+                branch,
+                Kind::Finish {
+                    item: "3".to_owned(),
+                    outcome: "landed".to_owned(),
+                    start: start.map(str::to_owned),
+                },
+            )
+        };
+        let mut more = events.to_vec();
+        more.push(finish("E6", "main", None));
+        assert_eq!(open_starts(&more).len(), 1);
+        more.push(finish("E7", "main", Some("E3")));
+        assert_eq!(open_starts(&more).len(), 0);
     }
 
     /// The schema file names every kind, and each kind's fields, as the
@@ -658,6 +832,7 @@ mod tests {
             Kind::Finish {
                 item: w(),
                 outcome: w(),
+                start: None,
             },
             Kind::OutcomeUnknown {
                 item: w(),
@@ -724,5 +899,161 @@ mod tests {
             required.sort_unstable();
             assert_eq!(fields, required, "`{name}`'s fields");
         }
+        // A finish's `start`, which the code leaves out when it is none.
+        let finish = serde_json::to_value(Kind::Finish {
+            item: w(),
+            outcome: w(),
+            start: Some("E1".to_owned()),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(finish["start"], "E1");
+        assert!(kinds["finish"]["properties"].get("start").is_some());
+    }
+
+    fn here(branch: &str) -> Writer {
+        Writer {
+            branch: Some(branch.to_owned()),
+            head: None,
+        }
+    }
+
+    #[test]
+    fn a_start_twice_on_one_branch_and_item_is_one_event() {
+        let store = temp("start-twice");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let (first, new) = lock
+            .start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(new);
+        let (again, new) = lock
+            .start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!new);
+        assert_eq!(again.id, first.id);
+        assert_eq!(lock.events().map(|e| e.len()), Ok(1));
+        // Another branch may start it too: the cap counts that run.
+        assert!(
+            lock.start("0001", "w".to_owned(), &here("b"))
+                .is_ok_and(|(_, new)| new)
+        );
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_start_of_another_item_on_a_started_branch_is_refused() {
+        let store = temp("start-other");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let err = lock
+            .start("0002", "w".to_owned(), &here("a"))
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(err.contains("open start of `0001` (E1)"), "{err}");
+        assert!(
+            err.lines()
+                .last()
+                .is_some_and(|l| l.contains("journal finish 0001")),
+            "{err}"
+        );
+        assert!(
+            lock.start("0001", "w".to_owned(), &Writer::default())
+                .is_err()
+        );
+        // Once it is finished, the branch may start another.
+        lock.finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(lock.start("0002", "w".to_owned(), &here("a")).is_ok());
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_finish_closes_the_start_it_names_or_is_refused() {
+        let store = temp("finish");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0002", "w".to_owned(), &here("b"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let open = |lock: &Locked<'_>| -> Vec<String> {
+            let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+            open_starts(&events).iter().map(|e| e.id.clone()).collect()
+        };
+        let before = lock.events().map(|e| e.len());
+
+        // From `main`, without a flag, or a mistyped item: refused, and
+        // nothing is journaled.
+        let err = lock
+            .finish("0001", "landed", &FinishBy::Here, &here("main"))
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(err.contains("on this branch, `main`"), "{err}");
+        assert!(
+            err.contains("E1 on `a` (`--branch a` or `--start E1`)"),
+            "{err}"
+        );
+        let err = lock
+            .finish("0009", "landed", &FinishBy::Here, &here("a"))
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(err.contains("`0009` has no open start"), "{err}");
+        for by in [
+            FinishBy::Branch("b".to_owned()),
+            FinishBy::Start("E2".to_owned()),
+            FinishBy::Start("E9".to_owned()),
+        ] {
+            assert!(
+                lock.finish("0001", "landed", &by, &here("main")).is_err(),
+                "{by:?}"
+            );
+        }
+        assert_eq!(lock.events().map(|e| e.len()), before);
+        assert_eq!(open(&lock), ["E1", "E2"]);
+
+        // With the flag, from `main`: it closes the start it names.
+        let e = lock
+            .finish(
+                "0001",
+                "landed",
+                &FinishBy::Branch("a".to_owned()),
+                &here("main"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(e.branch.as_deref(), Some("main"));
+        assert!(matches!(&e.kind, Kind::Finish { start: Some(s), .. } if s == "E1"));
+        assert_eq!(open(&lock), ["E2"]);
+        lock.finish(
+            "0002",
+            "abandoned",
+            &FinishBy::Start("E2".to_owned()),
+            &here("x"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(open(&lock), Vec::<String>::new());
+        // A second finish closes nothing, so it is refused.
+        assert!(
+            lock.finish("0002", "landed", &FinishBy::Here, &here("b"))
+                .is_err()
+        );
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_start_or_finish_is_never_appended_unchecked() {
+        let store = temp("unchecked");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        assert!(lock.append(start("1"), &here("a")).is_err());
+        let finish = Kind::Finish {
+            item: "1".to_owned(),
+            outcome: "landed".to_owned(),
+            start: None,
+        };
+        assert!(lock.append(finish, &here("a")).is_err());
+        assert_eq!(lock.events().map(|e| e.len()), Ok(0));
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
     }
 }

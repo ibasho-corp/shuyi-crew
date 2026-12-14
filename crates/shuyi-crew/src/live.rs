@@ -9,14 +9,19 @@ use crate::claim;
 use crate::config::Commands;
 use crate::git;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{Kind, Store, Writer};
+use crate::store::{FinishBy, Kind, Store, Writer};
 use crate::watch;
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew journal              print the journal, one event a line (JSON)
-  shuyi-crew journal start <item>       a worker starts <item> on this branch
-  shuyi-crew journal finish <item> <outcome>   ... and ends it (landed, ...)
+  shuyi-crew journal start <item>       a worker starts <item> on this branch;
+                                  again, it prints the open start's id and
+                                  journals nothing
+  shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
+                                  ... and ends it (landed, ...): it closes
+                                  <item>'s open start on this branch, on <b>,
+                                  or E<n>, and is refused when there is none
   shuyi-crew journal rework <item> --caused-by <id>
                                   <item> is redone because of <id>
   shuyi-crew claim --staged       claim the resources the staged paths write,
@@ -56,7 +61,7 @@ pub enum Live {
 /// An event a worker journals.
 pub enum Note {
     Start(String),
-    Finish(String, String),
+    Finish(String, String, FinishBy),
     Rework(String, String),
 }
 
@@ -67,8 +72,24 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
     Some(match words {
         ["journal"] => Ok(Live::Journal),
         ["journal", "start", item] => id(item).map(|i| Live::Note(Note::Start(i))),
-        ["journal", "finish", item, outcome] => {
-            id(item).and_then(|i| Ok(Live::Note(Note::Finish(i, id(outcome)?))))
+        ["journal", "finish", item, outcome, by @ ..] => {
+            let by = match by {
+                [] => Ok(FinishBy::Here),
+                ["--branch", b] => Ok(FinishBy::Branch((*b).to_owned())),
+                ["--start", e]
+                    if e.strip_prefix('E').is_some_and(|n| {
+                        !n.starts_with('0')
+                            && !n.is_empty()
+                            && n.bytes().all(|b| b.is_ascii_digit())
+                    }) =>
+                {
+                    Ok(FinishBy::Start((*e).to_owned()))
+                }
+                _ => Err("`journal finish <item> <outcome>` takes nothing more, or \
+                     `--branch <b>` or `--start E<n>`"
+                    .to_owned()),
+            };
+            id(item).and_then(|i| Ok(Live::Note(Note::Finish(i, id(outcome)?, by?))))
         }
         ["journal", "rework", item, "--caused-by", by] => {
             id(item).and_then(|i| Ok(Live::Note(Note::Rework(i, id(by)?))))
@@ -126,18 +147,27 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             }
         }
         Live::Note(note) => {
-            let kind = match note {
-                Note::Start(item) => Kind::Start {
-                    item,
-                    worktree: git::toplevel(root)?,
-                },
-                Note::Finish(item, outcome) => Kind::Finish { item, outcome },
-                Note::Rework(item, caused_by) => Kind::Rework { item, caused_by },
-            };
             if writer.branch.is_none() {
                 return Err("HEAD is detached here: a run works on a branch".to_owned());
             }
-            let event = store.lock()?.append(kind, &writer)?;
+            let lock = store.lock()?;
+            let event = match note {
+                Note::Start(item) => {
+                    let (event, new) = lock.start(&item, git::toplevel(root)?, &writer)?;
+                    if !new {
+                        eprintln!(
+                            "shuyi-crew: `{item}` is already started on this branch ({}): \
+                             nothing journaled",
+                            event.id
+                        );
+                    }
+                    event
+                }
+                Note::Finish(item, outcome, by) => lock.finish(&item, &outcome, &by, &writer)?,
+                Note::Rework(item, caused_by) => {
+                    lock.append(Kind::Rework { item, caused_by }, &writer)?
+                }
+            };
             println!("{}", event.id);
         }
         Live::Claim(paths) => return claim(root, commands, &store, &writer, paths),

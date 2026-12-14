@@ -28,7 +28,8 @@ the record of the runs, not the source of an item or a decision.
 ```text
 shuyi-crew journal                                print every event, one a line
 shuyi-crew journal start <item>                   a worker starts <item> on this branch
-shuyi-crew journal finish <item> <outcome>        ... and ends it (landed, abandoned)
+shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
+                                                  ... and ends it (landed, abandoned)
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
 ```
 
@@ -46,6 +47,17 @@ Each line is a JSON object, its schema
   `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
   ([`land.md`](land.md)), each with its own fields (the schema).
+- A branch works one item at a time (ticket 0014). `start` on a branch
+  with an open start of the same item journals nothing and prints that
+  start's id, so a worker resumed mid-item takes no second slot of the
+  cap; of another item, it is refused, naming the open start.
+- `finish` closes one open start of `<item>`: this branch's, or with
+  `--branch <b>` that branch's, or with `--start E<n>` that one, so a
+  conductor finishes a worker's run from its own worktree. Its event
+  names the start it closed (`start`). With no such start it is refused,
+  naming the item's open starts and the flag for each: a finish that
+  would close nothing never exits 0, so a landed item is never left open
+  for the sweep to call `outcome-unknown` when its branch is deleted.
 - `rework`'s `caused_by` names the item or decision that made the redo
   necessary, so a grader tells a redo another item caused from an item's
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,

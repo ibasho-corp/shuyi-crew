@@ -38,12 +38,13 @@
       }
     },
     "finish": {
-      "description": "A worker ended `item`; `outcome` is its word (landed, abandoned).",
+      "description": "A worker ended `item`; `outcome` is its word (landed, abandoned). `start` is the start event it closes; a finish written before it was recorded has none, and closes the start of its own branch and item.",
       "required": ["kind", "item", "outcome"],
       "properties": {
         "kind": { "const": "finish" },
         "item": { "type": "string" },
-        "outcome": { "type": "string" }
+        "outcome": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }
     },
     "outcome-unknown": {
