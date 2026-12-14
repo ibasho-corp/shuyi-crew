@@ -98,10 +98,12 @@ the part it is about.
 - The bound on the look cut at `--wait` (`took < 4500ms` on the whole
   `land` run) became `look_ends_at_wait_not_after_the_grace`. It times
   from the script's end (the mtime of a file the script writes last) to
-  the look's end (the waiting line `land` prints right after it), with
-  `--wait 2`. A look that waited out the 5-second grace ends more than
-  5 s after the script ended, so the bound is `< 5s`: 3 s of margin over
-  the 2 s a cut look can take. The whole-run bound had failed under load
+  `land`'s exit, with `--wait 2`. No look starts after `--wait`, so the
+  exit follows the look that was cut, whichever look it was (CodeRabbit's
+  review of this PR; the first version timed to the waiting line, printed
+  after the first look only). A look that waited out the 5-second grace
+  ends more than 5 s after the script ended, so the bound is `< 5s`: 3 s
+  of margin over the 2 s a cut look can take, for `land` to exit. The whole-run bound had failed under load
   at 5.2 s and at 26 s, the git calls before the look alone taking up to
   25 s. A run whose script didn't end before `--wait` never reached the
   grace, and is run again (five runs at most).

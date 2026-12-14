@@ -1114,11 +1114,12 @@ fn pr_script(script: &Path) -> String {
 /// started holds its output: the look ends at `--wait`, not after the grace.
 ///
 /// Timed from the script's end (the time of a file it writes last) to the
-/// look's (the waiting line it prints then), never by the whole run, whose
-/// start and git calls take what a loaded machine makes them take (ticket
-/// 0037). A look that waited the grace out ends more than 5 seconds after
-/// the script; one cut at `--wait` ends at most 2 seconds after it began,
-/// which leaves 3 seconds for being slow to notice. A run whose script
+/// program's exit, never by the whole run, whose start and git calls take
+/// what a loaded machine makes them take (ticket 0037). No look starts
+/// after `--wait`, so the exit follows the look that was cut, whichever
+/// look it was. A look that waited the grace out ends more than 5 seconds
+/// after the script; one cut at `--wait` ends at most 2 seconds after it
+/// began, which leaves 3 seconds for the program to exit. A run whose script
 /// didn't end before `--wait` never reached the grace: it is run again.
 fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Path) {
     let ended = root.join("script-ended");
@@ -1140,20 +1141,9 @@ fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Pat
             .unwrap_or_else(|e| panic!("{e}"));
         // Read by the process's exit, not its pipes, which what the script
         // left may hold.
-        let mut looked = None;
-        let status = loop {
-            if looked.is_none()
-                && fs::read_to_string(&log)
-                    .unwrap_or_default()
-                    .contains("waiting for the land lock")
-            {
-                looked = Some(SystemTime::now());
-            }
+        let (status, exited) = loop {
             if let Some(status) = child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
-                // A line printed since the read above, just before the exit:
-                // its time is at most now, which only lengthens the gap.
-                looked.get_or_insert_with(SystemTime::now);
-                break status;
+                break (status, SystemTime::now());
             }
             std::thread::sleep(Duration::from_millis(10));
         };
@@ -1169,9 +1159,7 @@ fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Pat
         let ended = fs::metadata(&ended)
             .and_then(|m| m.modified())
             .unwrap_or_else(|e| panic!("the script ended, but: {e}: {said}"));
-        assert!(said.contains("waiting for the land lock"), "{said}");
-        let looked = looked.unwrap_or_else(|| panic!("no exit time: {said}"));
-        let took = looked.duration_since(ended).unwrap_or_default();
+        let took = exited.duration_since(ended).unwrap_or_default();
         assert!(took < Duration::from_secs(5), "{took:?}: {said}");
         return;
     }
