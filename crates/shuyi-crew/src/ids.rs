@@ -900,6 +900,10 @@ pub struct Report {
     pub errors: Vec<String>,
     /// What couldn't be checked, and why.
     pub warnings: Vec<String>,
+    /// The reservations (their refs' names) the change's new ids passed
+    /// on: what `land` reads again right before it publishes
+    /// ([`Ids::still_held`]).
+    pub held: Vec<String>,
 }
 
 impl Report {
@@ -1568,6 +1572,7 @@ impl<'a> Ids<'a> {
     /// it (a local run), each is a warning.
     pub fn check(&self, change: &Change) -> Report {
         let mut problems = Vec::new();
+        let mut held = Vec::new();
         let origin = self.origin;
         let rev = change.base.clone().map_or_else(|| origin.merge_base(), Ok);
         let base = rev
@@ -1587,6 +1592,7 @@ impl<'a> Ids<'a> {
                         &mut history,
                         &change.owner,
                         &mut problems,
+                        &mut held,
                     ) {
                         problems.push(format!("reserved ids: {e}"));
                     }
@@ -1597,13 +1603,74 @@ impl<'a> Ids<'a> {
                 problems.push(format!("reserved ids: the checkout can't be listed ({e})"));
             }
         }
-        let mut report = Report::default();
+        let mut report = Report {
+            held,
+            ..Report::default()
+        };
         if change.base.is_some() {
             report.errors = problems;
         } else {
             report.warnings = problems;
         }
         report
+    }
+
+    /// Reads again the reservations `names` (a passing [`Report::held`]):
+    /// each must still exist and name `owner`. `land` runs it right before
+    /// it publishes (ticket 0036), since a reservation the guard passed on
+    /// can go meanwhile: another `id reserve` for the same head takes the
+    /// ref over, then deletes it when its re-check finds a conflict. An
+    /// error for each that is gone or another's, or one when they can't
+    /// be read.
+    pub fn still_held(&self, names: &[String], owner: &str) -> Result<(), Vec<String>> {
+        let mut problems = Vec::new();
+        for kind in self.kinds {
+            let mine: Vec<&String> = names
+                .iter()
+                .filter(|n| kind.ref_number(n).is_some())
+                .collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let now = match self.reserved(kind) {
+                Ok(now) => now,
+                Err(e) => {
+                    problems.push(format!(
+                        "the reservations of {} can't be read again ({e}); a re-run retries",
+                        kind.name
+                    ));
+                    continue;
+                }
+            };
+            for name in mine {
+                let found = now.iter().find(|h| h.name == *name);
+                match found.map(|held| self.origin.owner(held)) {
+                    None => problems.push(format!(
+                        "{name} was reserved for this change ({owner}) when the guard ran, and \
+                         is gone now: reserve the id again (`{} {} {}`), or take a new one",
+                        self.says.reserve,
+                        kind.name,
+                        kind.ref_number(name)
+                            .map_or_else(String::new, |n| kind.written(n))
+                    )),
+                    Some(Ok(Some(other))) if same_owner(&other, owner) => {}
+                    Some(Ok(other)) => problems.push(format!(
+                        "{name} was reserved for this change ({owner}) when the guard ran, and \
+                         is reserved for {} now: it is another change's id; {} and renumber",
+                        other.as_deref().unwrap_or("no named owner"),
+                        self.take_new(kind)
+                    )),
+                    Some(Err(e)) => problems.push(format!(
+                        "{name} can't be read again ({e}); a re-run retries"
+                    )),
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1616,6 +1683,7 @@ impl<'a> Ids<'a> {
         history: &mut Option<Result<Vec<String>, String>>,
         owner: &Result<String, String>,
         problems: &mut Vec<String>,
+        held: &mut Vec<String>,
     ) -> Result<(), String> {
         let mut added = new_ids(&self.of(local, kind)?, &self.of(base, kind)?);
         if added.is_empty() {
@@ -1644,18 +1712,20 @@ impl<'a> Ids<'a> {
                 added.retain(|n| n.on_base.is_some());
             }
         }
-        self.judge(kind, owner, &added, problems);
+        self.judge(kind, owner, &added, problems, held);
         Ok(())
     }
 
     /// The guard over `added`, given the change's head (`owner`): reads
-    /// the refs of the ids that need one.
+    /// the refs of the ids that need one. Each ref that clears an id goes
+    /// in `held`.
     fn judge(
         &self,
         kind: &Kind,
         owner: &Result<String, String>,
         added: &[NewId],
         problems: &mut Vec<String>,
+        held: &mut Vec<String>,
     ) {
         let next_id = format!("{} and renumber", self.take_new(kind));
         let mut need: Vec<&NewId> = Vec::new();
@@ -1728,7 +1798,7 @@ impl<'a> Ids<'a> {
             let path = &n.path;
             let written = kind.written(n.number);
             match owners.get(&name) {
-                Some(Some(other)) if same_owner(other, &owner) => {}
+                Some(Some(other)) if same_owner(other, &owner) => held.push(name),
                 Some(other) => problems.push(format!(
                     "{path}: {label} is reserved for {} ({name}): it is another change's id; \
                      {next_id}",

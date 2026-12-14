@@ -333,25 +333,62 @@ fn project_new_id(
     })
 }
 
+/// What `land`'s guard passed on: what it re-reads right before it
+/// publishes (ticket 0036).
+pub struct Guarded {
+    /// What couldn't be checked, and why.
+    pub warnings: Vec<String>,
+    /// The reservations (their refs' names) the branch's new ids passed on.
+    pub held: Vec<String>,
+    /// The branch's head, `<owner>/<repo>:<branch>`, when one is named.
+    pub owner: Option<String>,
+}
+
 /// `land`'s guard: each id the branch adds over `base` (what it was
 /// rebased on) is reserved for it. A project without `ids` passes. Gives
-/// the warnings, or every error.
-pub fn guard(root: &Path, config: &Config, base: &str) -> Result<Vec<String>, String> {
+/// what passed, or every error.
+pub fn guard(root: &Path, config: &Config, base: &str) -> Result<Guarded, String> {
     let Some(section) = &config.ids else {
-        return Ok(Vec::new());
+        return Ok(Guarded {
+            warnings: Vec::new(),
+            held: Vec::new(),
+            owner: None,
+        });
     };
     let kinds = section.kinds();
     let origin = origin(root, config, section);
     let ids = Ids::new(&origin, &kinds, Says::default());
+    let owner = origin.checkout_owner();
     let report = ids.check(&Change {
         base: Some(base.to_owned()),
-        owner: origin.checkout_owner(),
+        owner: owner.clone(),
     });
     if report.passes() {
-        Ok(report.warnings)
+        Ok(Guarded {
+            warnings: report.warnings,
+            held: report.held,
+            owner: owner.ok(),
+        })
     } else {
         Err(report.errors.join("\n"))
     }
+}
+
+/// `land`'s re-read, right before it publishes: each reservation the
+/// guard passed on (`guarded`) still names the branch's head. Every
+/// error, when one doesn't.
+pub fn still_reserved(root: &Path, config: &Config, guarded: &Guarded) -> Result<(), String> {
+    let (Some(section), Some(owner)) = (&config.ids, &guarded.owner) else {
+        return Ok(());
+    };
+    if guarded.held.is_empty() {
+        return Ok(());
+    }
+    let kinds = section.kinds();
+    let origin = origin(root, config, section);
+    Ids::new(&origin, &kinds, Says::default())
+        .still_held(&guarded.held, owner)
+        .map_err(|errors| errors.join("\n"))
 }
 
 /// Prints a run's lines on standard output, its warnings and errors on

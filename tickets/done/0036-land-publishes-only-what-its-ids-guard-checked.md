@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-13
 ---
 
 # 0036 — `land` publishes only what its ids guard checked
@@ -80,18 +80,18 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A check command that commits a new unreserved id after the guard:
+- [x] A check command that commits a new unreserved id after the guard:
       `land` fails at its merge (or push), saying `HEAD` moved after the
       guard; `main` and `origin` are untouched, the branch is back where
       it was and the lock is let go of.
-- [ ] A reservation deleted between the guard and the publication (a
+- [x] A reservation deleted between the guard and the publication (a
       check command that deletes the ref): `land` fails, naming the
       reservation that is no longer this branch's; nothing is pushed and
       the lock is let go of.
-- [ ] The normal path still lands, by pull request and on a local `main`.
-- [ ] A project without `ids` lands as before (no re-check runs).
-- [ ] `docs/ids.md` and `docs/land.md` say what `land` re-checks, and when.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] The normal path still lands, by pull request and on a local `main`.
+- [x] A project without `ids` lands as before (no re-check runs).
+- [x] `docs/ids.md` and `docs/land.md` say what `land` re-checks, and when.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -105,4 +105,41 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Done as the steps say. The guard's report (`shuyi_crew::ids::Report`)
+now names the reservations the change's new ids passed on (`held`), and
+`Ids::still_held` reads them again. `crate::id::guard` gives a `Guarded`
+(warnings, those reservations, the head), and `crate::id::still_reserved`
+re-reads them for `land`. `Lander` keeps the commit the guard checked
+beside it, and `push` and `merge` start with `ids_publish`. It refuses a
+`HEAD` that moved after the guard, and then a reservation that is gone or
+names another head. Both refusals go through the step's normal failure
+path, before anything is published, and add an `ids` journal step event.
+
+- `HEAD` is compared exactly, not by re-running the guard. After the guard
+  only the checks run, and they commit nothing, so any move is a check
+  that rewrote the branch. A full re-run would also read the worktree,
+  where a check may leave untracked files that are never published.
+- The re-read and the publication are two updates. A reservation deleted
+  between them is not seen; `docs/ids.md` says so, and CI's guard or the
+  next allocator's re-check catches it.
+- Deviation: the branch is `claude/land-reservation-recheck-b86ef4`, the
+  worktree's, not `t0036-<slug>`. The ids 0036 and 0037 are reserved for
+  this branch's head, and a renamed branch would lose both reservations.
+- `cargo nextest run --workspace`: two `land` tests that name no `ids`
+  (`a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed` and
+  `a_pr_state_too_slow_or_cut_short_keeps_the_lock`) failed in three of five
+  full runs here, with other sessions building on the machine. Each
+  failure was a `land.pr_state` look overrunning its `--wait` window. Run
+  alone, all of `--test land` passed, and the fifth full run passed all
+  287. This change never reaches them, so
+  that is ticket 0037.
+
+Guard: `land_refuses_a_head_a_check_moved_after_the_guard` and
+`land_refuses_a_reservation_gone_before_the_push_and_lands_once_it_is_back`
+in `crates/shuyi-crew/tests/ids_git.rs` fail when the re-check is skipped
+(checked by disabling it), and so does
+`a_reservation_gone_or_taken_since_the_guard_is_no_longer_held` in
+`crates/shuyi-crew/tests/ids.rs` if `still_held` passes a ref that is gone
+or another head's.
+
+Follow-ups: 0037 (`land`'s `pr_state` tests fail on a loaded machine).

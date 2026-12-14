@@ -206,6 +206,7 @@ fn land(
         mutated: false,
         published: false,
         said: Vec::new(),
+        guarded: None,
     };
     for (i, step) in steps.iter().enumerate() {
         let done = if STOPPED.load(Ordering::SeqCst) {
@@ -297,6 +298,9 @@ struct Lander<'a> {
     published: bool,
     /// What it said already while it waited for the lock, each said once.
     said: Vec<String>,
+    /// The commit the guard of reserved ids checked, and what it passed
+    /// on: re-checked right before the push or merge (ticket 0036).
+    guarded: Option<(String, crate::id::Guarded)>,
 }
 
 impl Lander<'_> {
@@ -796,18 +800,21 @@ impl Lander<'_> {
 
     /// The guard of reserved ids, before the checks (ticket 0034): each
     /// id the branch adds over what it was rebased on is reserved for it.
-    /// A project without `ids` lands as before.
-    fn ids_guard(&self) -> Result<(), Failure> {
+    /// A project without `ids` lands as before. The commit it checked,
+    /// and the reservations it passed on, are kept for [`Self::ids_publish`].
+    fn ids_guard(&mut self) -> Result<(), Failure> {
         if self.config.ids.is_none() {
             return Ok(());
         }
         eprintln!("shuyi-crew: ids: each new id reserved for {}", self.branch);
+        let head = git::head(self.root).ok_or("no HEAD")?;
         match crate::id::guard(self.root, self.config, &self.onto) {
-            Ok(warnings) => {
-                for warning in warnings {
+            Ok(guarded) => {
+                for warning in &guarded.warnings {
                     eprintln!("shuyi-crew: warning: {warning}");
                 }
                 self.step_event("ids", true, None, None, None, Vec::new())?;
+                self.guarded = Some((head, guarded));
                 Ok(())
             }
             Err(errors) => {
@@ -823,8 +830,57 @@ impl Lander<'_> {
         }
     }
 
+    /// Right before the push or merge, before anything is published
+    /// (ticket 0036): `HEAD` is still the commit the guard checked (after
+    /// it only the checks run, and they commit nothing, so any move is a
+    /// check that rewrote the branch), and each reservation the guard
+    /// passed on still names this branch. A project without `ids` lands as
+    /// before.
+    fn ids_publish(&self) -> Result<(), Failure> {
+        if self.config.ids.is_none() {
+            return Ok(());
+        }
+        let refused = |why: String, output: Option<String>| {
+            self.step_event("ids", false, None, None, None, Vec::new())?;
+            Err(Failure {
+                why,
+                output,
+                uncertain: false,
+            })
+        };
+        let Some((checked, guarded)) = &self.guarded else {
+            return refused(
+                "the guard of reserved ids didn't run before the publication".to_owned(),
+                None,
+            );
+        };
+        let head = git::head(self.root).ok_or("no HEAD")?;
+        if head != *checked {
+            return refused(
+                format!(
+                    "HEAD moved after the guard of reserved ids, from {checked} to {head}: a \
+                     check rewrote the branch, and land publishes only the commit the guard \
+                     checked"
+                ),
+                None,
+            );
+        }
+        eprintln!(
+            "shuyi-crew: ids: each new id still reserved for {}",
+            self.branch
+        );
+        if let Err(errors) = crate::id::still_reserved(self.root, self.config, guarded) {
+            return refused(
+                "a new id's reservation is no longer this branch's (docs/ids.md)".to_owned(),
+                Some(errors),
+            );
+        }
+        self.step_event("ids", true, None, None, None, Vec::new())?;
+        Ok(())
+    }
+
     /// Runs one of the project's commands, then commits what it rewrote.
-    fn command(&self, command: Command) -> Result<(), Failure> {
+    fn command(&mut self, command: Command) -> Result<(), Failure> {
         if matches!(command, Command::Checks | Command::ProjectChecks) {
             self.ids_guard()?;
         }
@@ -895,6 +951,7 @@ impl Lander<'_> {
     /// saw: both reach `origin`, or neither does, so no lander ever sees a
     /// pushed lock without its branch, or a branch out of the queue.
     fn push(&mut self) -> Result<(), Failure> {
+        self.ids_publish()?;
         let head = git::head(self.root).ok_or("no HEAD")?;
         let tree = git::text(self.root, &["rev-parse", "HEAD^{tree}"])?;
         let Some(Held::Ref(old)) = &self.held else {
@@ -987,6 +1044,7 @@ impl Lander<'_> {
     /// Fast-forwards the local `into` to the branch, in the worktree that
     /// has it checked out, if one does.
     fn merge(&mut self, into: &str) -> Result<(), Failure> {
+        self.ids_publish()?;
         let name = format!("refs/heads/{into}");
         let old = git::text(self.root, &["rev-parse", "--verify", &name])?;
         if old != self.onto {

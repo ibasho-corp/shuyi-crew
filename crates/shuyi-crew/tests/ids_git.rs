@@ -82,6 +82,55 @@ fn fixture_sleeps() {
     std::thread::sleep(std::time::Duration::from_secs(12));
 }
 
+/// A check that commits ticket 0009, reserved for no one, on the branch
+/// it runs on: after `land`'s guard, before its publication.
+#[test]
+#[ignore = "a fixture check, run by `shuyi-crew land`"]
+fn fixture_commits_a_ticket() {
+    if std::env::var_os(FIXTURE).is_none() {
+        return;
+    }
+    let here = std::env::current_dir().unwrap_or_else(|e| panic!("{e}"));
+    ticket(&here, "tickets/open/0009-late.md");
+    commit(&here, "a check's ticket");
+}
+
+/// A check that deletes every reservation, once: while its marker,
+/// [`DROP_ONCE`] in the git common dir, is there. As another `id reserve`
+/// for the same head would, after taking a ref over, when its re-check
+/// finds a conflict.
+#[test]
+#[ignore = "a fixture check, run by `shuyi-crew land`"]
+fn fixture_drops_reservations() {
+    if std::env::var_os(FIXTURE).is_none() {
+        return;
+    }
+    let here = std::env::current_dir().unwrap_or_else(|e| panic!("{e}"));
+    let marker = Path::new(&git(&here, &["rev-parse", "--git-common-dir"])).join(DROP_ONCE);
+    let marker = if marker.is_absolute() {
+        marker
+    } else {
+        here.join(marker)
+    };
+    if fs::remove_file(&marker).is_err() {
+        return;
+    }
+    if git(&here, &["remote"]).lines().any(|r| r == "origin") {
+        let listed = git(&here, &["ls-remote", "origin", &format!("{TICKETS}*")]);
+        for name in listed.lines().filter_map(|l| l.split('\t').nth(1)) {
+            git(&here, &["push", "--quiet", "origin", &format!(":{name}")]);
+        }
+    } else {
+        let listed = git(&here, &["for-each-ref", "--format=%(refname)", TICKETS]);
+        for name in listed.lines() {
+            git(&here, &["update-ref", "-d", name]);
+        }
+    }
+}
+
+/// The marker of [`fixture_drops_reservations`].
+const DROP_ONCE: &str = "shuyi-crew-test-drop-reservations";
+
 fn kinds() -> [Kind; 1] {
     [Kind::new("ticket", 4, 1, Some(3700))]
 }
@@ -785,5 +834,128 @@ fn an_ids_command_that_leaves_its_output_open_is_an_error_after_the_grace() {
     assert!(
         err.contains("the open changes were not read") && err.contains("kept its output open"),
         "{err}"
+    );
+}
+
+/// `ron` with its one check `check`, the fixture command of that name.
+fn with_check(ron: &str, check: &str) -> String {
+    let with = ron.replacen(
+        "checks: [\"exit 0\"]",
+        &format!("checks: [{:?}]", fixture(check)),
+        1,
+    );
+    assert_ne!(with, ron);
+    with
+}
+
+// Guard of ticket 0036: a check that commits on the branch after the guard
+// makes `land` refuse, never move `main` to a commit the guard didn't
+// check.
+#[test]
+fn land_refuses_a_head_a_check_moved_after_the_guard() {
+    let root = folder("cli-moved-head");
+    let main_dir = root.join("repo");
+    seed(
+        &main_dir,
+        Some(&with_check(
+            &ron("LocalMain", None, true, None),
+            "commits_a_ticket",
+        )),
+    );
+    let a = root.join("repo-a");
+    git(
+        &main_dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "a",
+            &a.to_string_lossy(),
+        ],
+    );
+    assert_eq!(ok(&a, &["id", "new", "ticket"]), "0002\n");
+    ticket(&a, "tickets/open/0002-a.md");
+    commit(&a, "0002");
+    let main_before = git(&main_dir, &["rev-parse", "refs/heads/main"]);
+    let before = git(&a, &["rev-parse", "HEAD"]);
+
+    let (code, err) = exits(&a, &["land", "a", "--wait", "1"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("failed at merge"), "{err}");
+    assert!(err.contains("HEAD moved after the guard"), "{err}");
+    assert!(err.contains("the branch is back at"), "{err}");
+    assert!(err.contains("the land lock is let go of"), "{err}");
+    assert_eq!(
+        git(&main_dir, &["rev-parse", "refs/heads/main"]),
+        main_before,
+        "main didn't move"
+    );
+    assert_eq!(
+        git(&a, &["rev-parse", "HEAD"]),
+        before,
+        "the branch is back"
+    );
+    assert_eq!(
+        git(&a, &["status", "--porcelain"]),
+        "",
+        "the worktree is clean"
+    );
+}
+
+// Guard of ticket 0036: a reservation the guard passed on, deleted before
+// the publication, makes `land` refuse; reserved again, it lands.
+#[test]
+fn land_refuses_a_reservation_gone_before_the_push_and_lands_once_it_is_back() {
+    let root = folder("cli-gone-reservation");
+    let (_seed, one) = with_origin(
+        &root,
+        Some(&with_check(
+            &ron("PullRequest", None, true, None),
+            "drops_reservations",
+        )),
+    );
+    assert_eq!(ok(&one, &["id", "new", "ticket"]), "0002\n");
+    ticket(&one, "tickets/open/0002-x.md");
+    commit(&one, "0002");
+    let before = git(&one, &["rev-parse", "HEAD"]);
+    let common = PathBuf::from(git(&one, &["rev-parse", "--git-common-dir"]));
+    let common = if common.is_absolute() {
+        common
+    } else {
+        one.join(common)
+    };
+    fs::write(common.join(DROP_ONCE), "").unwrap_or_else(|e| panic!("{e}"));
+
+    let (code, err) = exits(&one, &["land", "t-x", "--wait", "1"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("failed at push"), "{err}");
+    assert!(err.contains("no longer this branch's"), "{err}");
+    assert!(err.contains("refs/shuyi-crew/ids/ticket/0002"), "{err}");
+    assert!(err.contains("is gone now"), "{err}");
+    assert!(err.contains("the land lock is let go of"), "{err}");
+    assert!(
+        git(&one, &["ls-remote", "origin", "refs/heads/t-x"]).is_empty(),
+        "nothing was pushed"
+    );
+    assert!(
+        git(&one, &["ls-remote", "origin", "refs/shuyi-crew/land"]).is_empty(),
+        "the lock is free"
+    );
+    assert!(
+        !common.join(DROP_ONCE).exists(),
+        "the check ran, and dropped the reservations"
+    );
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), before);
+
+    // Reserved again, the normal path lands: pushed for its pull request.
+    ok(&one, &["id", "reserve", "ticket", "0002"]);
+    let out = ok(&one, &["land", "t-x"]);
+    assert!(out.starts_with("pushed t-x"), "{out}");
+    assert_eq!(
+        git(&one, &["ls-remote", "origin", "refs/heads/t-x"])
+            .split('\t')
+            .next(),
+        Some(before.as_str())
     );
 }

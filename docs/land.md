@@ -50,8 +50,13 @@ program runs them in order and journals each:
    id the branch adds over `{onto}` must be reserved for it (its ref
    names this branch), or the landing fails, naming `shuyi-crew id
    reserve`. Then `land.checks`, or each of `commands.checks` when it
-   isn't named.
-5. **Push or merge**:
+   isn't named. The guard's commit, and the reservations it passed on,
+   are kept for step 5.
+5. **Push or merge**. First, for a project with `ids`, right before
+   either: `HEAD` must still be the commit the guard checked, and each
+   new id's reservation, read again, must still name this branch (ticket
+   0036, [`ids.md`](ids.md)). Either refusal fails this step before
+   anything is published. Then:
    - by pull request (`land.to: PullRequest`, Shuyi Engine, whose
      profile counts a pull request's push as approved, ADR-0187 §6): the
      branch and the lock's pushed record go to `origin` in one atomic
@@ -237,8 +242,9 @@ Every step is an event ([`live-state.md`](live-state.md)):
   lock taken over), waited for (who holds it), or let go of (`landed`,
   `failed at <step>`, `merged`, `closed`, `holder-gone`, `broken`);
 - `land-step`: `rebase` (`paths`, the conflicts taken from `main`),
-  `renumber`, `regenerate`, `bless`, `ids` (the guard), `checks`, `push`,
-  `merge`, each
+  `renumber`, `regenerate`, `bless`, `ids` (the guard, and again its
+  re-check right before the push or merge), `checks`, `push`, `merge`,
+  each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
 - `floor`, and `push-main` (`started`, then `pushed` or `failed`).
