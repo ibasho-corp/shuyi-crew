@@ -976,35 +976,35 @@ fn reserve_inner(
             )),
         })
     };
-    // Already this owner's: checked again, as a new ref would be, since a
-    // PR may have merged the id after the reads above; a holder found then
-    // is reported, and the ref, another run's, left alone. Confirmed, the
-    // ref moves to this run's own commit, so the run that made it, if it
-    // is still about to let it go, no longer can.
+    // Already this owner's: the ref moves to this run's own commit, so the
+    // run that made it can no longer let it go on an older reading, and is
+    // then checked again, as a new ref would be, since a PR may have merged
+    // or opened with the id after the reads above.
     let confirm = |found: Held, warnings: &mut Vec<String>| {
-        let mut verified = true;
+        // Taken over first, then checked: a holder that shows up after the
+        // take-over is seen, and one the earlier run saw first finds its
+        // lease refused only after this run checks again.
+        let commit = origin
+            .replace(&name, &found.commit, owner)
+            .map_err(|e| format!("{name} changed while it was confirmed ({e}); run it again"))?;
         match recheck(origin, id, owner) {
-            Recheck::Clear => {}
+            Recheck::Clear => Ok(format!("{name} is already reserved for {owner}; confirmed")),
             Recheck::Unchecked(why) => {
                 warnings.push(format!("{name} is kept, but {why}"));
-                verified = false;
+                Ok(format!(
+                    "{name} is already reserved for {owner}; {UNVERIFIED}"
+                ))
             }
             Recheck::Held(holder) => {
-                return Err(format!(
-                    "{label} is {holder}, though {name} is reserved for {owner}; {take_new}"
-                ));
+                // The ref is this run's commit now: let go, as a new one is.
+                let left = let_go(origin, &name, &commit)
+                    .map_or_else(String::new, |left| format!("; {left}"));
+                Err(format!(
+                    "{label} is {holder}, though {name} was reserved for {owner}; \
+                     {take_new}{left}"
+                ))
             }
         }
-        origin
-            .replace(&name, &found.commit, owner)
-            .map(|_| {
-                if verified {
-                    format!("{name} is already reserved for {owner}; confirmed")
-                } else {
-                    format!("{name} is already reserved for {owner}; {UNVERIFIED}")
-                }
-            })
-            .map_err(|e| format!("{name} changed while it was confirmed ({e}); run it again"))
     };
     let said = if let Some(answer) = existing(&held) {
         confirm(answer?, warnings)?

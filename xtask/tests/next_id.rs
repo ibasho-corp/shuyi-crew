@@ -384,8 +384,8 @@ fn a_reserve_that_loses_to_its_own_owner_checks_main_again() {
         out.errors.iter().any(|e| e.contains("on origin/main")),
         "{out:?}"
     );
-    // The ref is the other run's: never deleted here.
-    assert!(fake.owners().contains_key(&ref_name(11)));
+    // Taken over before the re-check, the ref was this run's to let go.
+    assert!(!fake.owners().contains_key(&ref_name(11)));
     // Without the merge, the same race is a success.
     let fake = origin();
     fake.own_races.borrow_mut().insert(ref_name(11));
@@ -529,4 +529,21 @@ fn the_recheck_reads_mains_history_too() {
     let out = next(&fake, 1, false, Ok(OWNER.to_owned()));
     assert_eq!(out.lines, vec!["0012"], "{out:?}");
     assert!(!fake.owners().contains_key(&ref_name(11)));
+}
+
+#[test]
+fn a_confirming_reserve_checks_after_it_takes_the_ref_over() {
+    // A PR opens with 0011 after the first read: the re-check, run after the
+    // take-over, sees it, and the ref (now this run's) is let go.
+    let mut fake = origin().with_ref(&ref_name(11), Some(OWNER));
+    let before = fake.refs.borrow()[&ref_name(11)].0.clone();
+    fake.later_main = paths(&["tickets/open/0011-merged-meanwhile.md"]);
+    let out = reserve(&fake, 11, OWNER);
+    assert!(
+        out.errors.iter().any(|e| e.contains("on origin/main")),
+        "{out:?}"
+    );
+    assert!(!fake.owners().contains_key(&ref_name(11)), "let go");
+    // The earlier run's commit holds nothing any more.
+    assert!(fake.delete(&ref_name(11), &before).is_err());
 }
