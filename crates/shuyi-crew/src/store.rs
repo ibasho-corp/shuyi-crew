@@ -444,10 +444,12 @@ impl Locked<'_> {
     }
 
     /// Journals that `item` ended with `outcome`, closing the open start
-    /// `by` names: `writer`'s branch's by default. Refused when there is no
-    /// such start, naming `item`'s open starts and the flag that closes
-    /// each, so a finish that would close nothing never looks like one
-    /// that did.
+    /// `by` names: `writer`'s branch's by default. `FinishBy::Start` may
+    /// also name a start the sweep closed as `outcome-unknown`, to record
+    /// how it really ended (a landing the journal missed). Refused when
+    /// there is no such start, naming `item`'s open starts and the flag
+    /// that closes each, so a finish that would close nothing never looks
+    /// like one that did.
     pub fn finish(
         &self,
         item: &str,
@@ -461,6 +463,25 @@ impl Locked<'_> {
             .iter()
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .collect();
+        // `item`'s starts the sweep closed as `outcome-unknown` that no
+        // finish has given an outcome since: `--start` records it late.
+        let unknown: Vec<&Event> = events
+            .iter()
+            .filter(|s| start_item(s).map(String::as_str) == Some(item))
+            .filter(|s| {
+                let closes = |e: &Event| match &e.kind {
+                    Kind::OutcomeUnknown { start, .. } => start == &s.id,
+                    _ => false,
+                };
+                let finishes = |e: &Event| match &e.kind {
+                    Kind::Finish {
+                        start: Some(start), ..
+                    } => start == &s.id,
+                    _ => false,
+                };
+                events.iter().any(closes) && !events.iter().any(finishes)
+            })
+            .collect();
         let found = match by {
             FinishBy::Here => match writer.branch.as_deref() {
                 Some(b) => of_item
@@ -473,7 +494,11 @@ impl Locked<'_> {
                 .iter()
                 .find(|s| s.branch.as_deref() == Some(b.as_str()))
                 .copied(),
-            FinishBy::Start(id) => of_item.iter().find(|s| &s.id == id).copied(),
+            FinishBy::Start(id) => of_item
+                .iter()
+                .find(|s| &s.id == id)
+                .copied()
+                .or_else(|| unknown.iter().find(|s| &s.id == id)),
         };
         let Some(start) = found else {
             let which = match by {
@@ -484,7 +509,13 @@ impl Locked<'_> {
                 FinishBy::Branch(b) => format!("on `{b}`"),
                 FinishBy::Start(id) => format!("with the id {id}"),
             };
-            let recovery = if of_item.is_empty() {
+            let recovery = if let (true, Some(late)) = (of_item.is_empty(), unknown.last()) {
+                format!(
+                    "`{item}` has no open start; {} was closed as outcome-unknown: record \
+                     how it ended with `--start {}`.",
+                    late.id, late.id
+                )
+            } else if of_item.is_empty() {
                 format!(
                     "`{item}` has no open start: there is nothing to finish \
                      (`shuyi-crew journal` lists the starts)."
@@ -1112,6 +1143,67 @@ mod tests {
             "{err}"
         );
         assert_eq!(lock.events().map(|e| e.len()), Ok(1));
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_start_closed_as_outcome_unknown_takes_its_outcome_late_by_its_id() {
+        let store = temp("late");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        lock.append(
+            Kind::OutcomeUnknown {
+                item: "0001".to_owned(),
+                start: "E1".to_owned(),
+                why: "branch `a` is gone".to_owned(),
+            },
+            &here("main"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let err = lock
+            .finish(
+                "0001",
+                "landed",
+                &FinishBy::Branch("a".to_owned()),
+                &here("main"),
+            )
+            .err()
+            .unwrap_or_else(|| panic!("not refused"));
+        assert!(
+            err.contains("record how it ended with `--start E1`"),
+            "{err}"
+        );
+        let e = lock
+            .finish(
+                "0001",
+                "landed",
+                &FinishBy::Start("E1".to_owned()),
+                &here("main"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(&e.kind, Kind::Finish { start: Some(s), .. } if s == "E1"));
+        // Once it has its outcome, it takes no other.
+        assert!(
+            lock.finish(
+                "0001",
+                "abandoned",
+                &FinishBy::Start("E1".to_owned()),
+                &here("main")
+            )
+            .is_err()
+        );
+        // Nor does a start of another item, or one no sweep closed.
+        assert!(
+            lock.finish(
+                "0002",
+                "landed",
+                &FinishBy::Start("E1".to_owned()),
+                &here("main")
+            )
+            .is_err()
+        );
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }

@@ -123,6 +123,8 @@ From review, three more rules:
 - **Delayed finishes:** the docs say a conductor finishing a run it saw
   earlier passes `--start`, since `--branch` closes whichever run is
   open on that branch now.
+- **A late outcome:** `--start E<n>` may name a start the sweep already
+  closed as `outcome-unknown`, once, to record how it really ended.
 
 `Locked::append` refuses a `start` or `finish`, so a later writer (the
 conductor of 3708) can't skip the checks. `docs/live-state.md` and the
@@ -143,7 +145,8 @@ Guard: `a_start_or_finish_is_never_appended_unchecked`,
 `a_start_twice_on_one_branch_and_item_is_one_event` and
 `a_finish_closes_the_start_it_names_or_is_refused`,
 `a_finish_closes_every_start_a_journal_from_before_0014_holds_for_its_run`
-and `a_start_of_its_item_from_another_worktree_is_refused` in
+and `a_start_of_its_item_from_another_worktree_is_refused` and
+`a_start_closed_as_outcome_unknown_takes_its_outcome_late_by_its_id` in
 `crates/shuyi-crew/src/store.rs`;
 `a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost`
 in `crates/shuyi-crew/tests/live.rs`; and the repeated start in
