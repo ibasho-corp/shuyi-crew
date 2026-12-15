@@ -69,18 +69,33 @@ pub enum Kind {
         item: String,
         /// The worktree's root.
         worktree: String,
+        /// The worker's session handle (the harness's task or session id),
+        /// when the conductor gave one (ticket 3708).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        /// For a sub-agent's branch, its parent's branch: parent and child
+        /// are one holder and one run (ticket 3708).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
     },
-    /// A worker ended `item`; `outcome` is its word (`landed`, `abandoned`).
+    /// A session of `item` ended with `outcome`, one of [`Outcome`]'s
+    /// words. Only `landed` and `abandoned` (and a word from an older
+    /// journal) close the run's start; `capped`, `errored` and
+    /// `ended-unfinished` end the session, and the run's successor resumes
+    /// in its worktree and branch (ticket 3708).
     Finish {
         /// The item.
         item: String,
-        /// How it ended.
+        /// How it ended: [`Outcome`]'s word.
         outcome: String,
-        /// The `start` event it closes. A finish written before it was
-        /// recorded has none, and closes the start of its own branch and
-        /// item.
+        /// The `start` event it closes, or whose session it ends. A finish
+        /// written before it was recorded has none, and closes the start of
+        /// its own branch and item.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start: Option<String>,
+        /// Why, in a line, if given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
     /// The worker of `start` went away (its branch or worktree is gone)
     /// before it said how `item` ended.
@@ -205,12 +220,96 @@ pub enum Kind {
         /// Why it failed, if it did.
         why: Option<String>,
     },
+    /// One session an item spawned (a worker, a successor, a sub-agent, a
+    /// validator), as its harness reported it (ticket 3708): what 3719's
+    /// spend cap, 3742's retro, 3717 and 3768 read. A field the harness
+    /// doesn't report is absent, never 0.
+    Usage {
+        /// The item.
+        item: String,
+        /// The `start` event of the item's run it is keyed to.
+        start: String,
+        /// The session's role: worker, successor, sub-agent or validator.
+        role: String,
+        /// The harness, as harnesses.ron names it.
+        harness: String,
+        /// The effort the session ran at.
+        effort: String,
+        /// Shuyi Crew's version.
+        crew: String,
+        /// The digest of the project's `shuyi-crew.ron`.
+        config: String,
+        /// The digest of harnesses.ron.
+        harnesses: String,
+        /// What the harness reported.
+        #[serde(flatten)]
+        reported: Reported,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
     /// written: `journal` prints its line as it was.
     #[serde(other)]
     Unknown,
+}
+
+/// What a harness reported of one session; each field it doesn't report
+/// is absent (harnesses.ron's `usage` row says which it does).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reported {
+    /// The harness's version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_version: Option<String>,
+    /// The served model or models, as the harness's result names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<String>>,
+    /// Token counts by billing class (`input`, `output`, `cache_read`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<BTreeMap<String, u64>>,
+    /// The cost, as the harness wrote it (`0.42 USD`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<String>,
+    /// The turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<u64>,
+    /// The tool calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<u64>,
+    /// The wall-clock milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_ms: Option<u64>,
+    /// Why the session ended, as the harness said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
+    /// The transcript's path or the session's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<String>,
+    /// The commit of Shuyi Studio's mod, when one ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mod_commit: Option<String>,
+}
+
+impl Reported {
+    /// The names of the fields given, in order.
+    pub fn given(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut add = |name, has: bool| {
+            if has {
+                out.push(name);
+            }
+        };
+        add("harness_version", self.harness_version.is_some());
+        add("models", self.models.is_some());
+        add("tokens", self.tokens.is_some());
+        add("cost", self.cost.is_some());
+        add("turns", self.turns.is_some());
+        add("tool_calls", self.tool_calls.is_some());
+        add("wall_ms", self.wall_ms.is_some());
+        add("end_reason", self.end_reason.is_some());
+        add("transcript", self.transcript.is_some());
+        out
+    }
 }
 
 /// Who writes an event: the branch and the commit it is at.
@@ -230,6 +329,145 @@ impl Writer {
             head: git::head(dir),
         }
     }
+}
+
+/// How a session or a run ended (ticket 3708): a closed set, so plumbing
+/// is never read as a failed ticket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// It landed: the run is over.
+    Landed,
+    /// It was given up: the run is over.
+    Abandoned,
+    /// A limit ended the session (a backstop, the context, a time limit),
+    /// not a failure: the run goes on.
+    Capped(Cap),
+    /// The session ended on an error of its environment: the run goes on.
+    Errored(ErrorClass),
+    /// The session returned with neither a work report nor a finish (it
+    /// ended on a question, a plan or a promise): the run goes on.
+    EndedUnfinished,
+    /// A word an older journal wrote that this set doesn't have: read, and
+    /// never as a failure. It closes the run, as it did when written.
+    Other(String),
+}
+
+/// The limit a `capped` session met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cap {
+    /// The harness row's tool-call backstop.
+    ToolCalls,
+    /// The harness row's byte backstop.
+    Bytes,
+    /// The harness's hard context limit.
+    Context,
+    /// A tool call's time limit.
+    Time,
+}
+
+/// The class of an `errored` session's error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorClass {
+    /// The model's API.
+    Api,
+    /// The subscription's usage limit.
+    UsageLimit,
+    /// The harness crashed.
+    HarnessCrash,
+    /// The served model wasn't the one asked for.
+    ModelMismatch,
+    /// A tool failed.
+    Tool,
+}
+
+const CAPS: [(&str, Cap); 4] = [
+    ("tool-calls", Cap::ToolCalls),
+    ("bytes", Cap::Bytes),
+    ("context", Cap::Context),
+    ("time", Cap::Time),
+];
+
+const CLASSES: [(&str, ErrorClass); 5] = [
+    ("api", ErrorClass::Api),
+    ("usage-limit", ErrorClass::UsageLimit),
+    ("harness-crash", ErrorClass::HarnessCrash),
+    ("model-mismatch", ErrorClass::ModelMismatch),
+    ("tool", ErrorClass::Tool),
+];
+
+/// The most bytes of a finish's `why`.
+pub const WHY_BYTES: usize = 2048;
+
+impl Outcome {
+    /// The words `journal finish` takes, for its refusal.
+    pub const WORDS: &str = "landed, abandoned, capped:<cap> (tool-calls, bytes, context, time), \
+         errored:<class> (api, usage-limit, harness-crash, model-mismatch, tool), \
+         ended-unfinished";
+
+    /// The outcome `word` names, or a refusal naming the allowed words.
+    pub fn parse(word: &str) -> Result<Self, String> {
+        match Self::read(word) {
+            Self::Other(_) => Err(format!(
+                "`{word}` isn't an outcome: the allowed ones are {}",
+                Self::WORDS
+            )),
+            outcome => Ok(outcome),
+        }
+    }
+
+    /// The outcome `word` names, as a reader takes it: a word this set
+    /// doesn't have (an older journal's) is [`Outcome::Other`].
+    pub fn read(word: &str) -> Self {
+        match word.split_once(':') {
+            None => match word {
+                "landed" => Self::Landed,
+                "abandoned" => Self::Abandoned,
+                "ended-unfinished" => Self::EndedUnfinished,
+                _ => Self::Other(word.to_owned()),
+            },
+            Some(("capped", c)) => {
+                of(&CAPS, c).map_or_else(|| Self::Other(word.to_owned()), Self::Capped)
+            }
+            Some(("errored", c)) => {
+                of(&CLASSES, c).map_or_else(|| Self::Other(word.to_owned()), Self::Errored)
+            }
+            Some(_) => Self::Other(word.to_owned()),
+        }
+    }
+
+    /// Its word, as the journal writes it.
+    pub fn word(&self) -> String {
+        match self {
+            Self::Landed => "landed".to_owned(),
+            Self::Abandoned => "abandoned".to_owned(),
+            Self::Capped(c) => format!("capped:{}", name(&CAPS, *c)),
+            Self::Errored(e) => format!("errored:{}", name(&CLASSES, *e)),
+            Self::EndedUnfinished => "ended-unfinished".to_owned(),
+            Self::Other(w) => w.clone(),
+        }
+    }
+
+    /// Whether it closes the run's start (0014's open-start check): only
+    /// `landed`, `abandoned` and an older journal's word.
+    pub fn closes(&self) -> bool {
+        matches!(self, Self::Landed | Self::Abandoned | Self::Other(_))
+    }
+}
+
+/// The value of `word` in `table`.
+fn of<T: Copy>(table: &[(&str, T)], word: &str) -> Option<T> {
+    table.iter().find(|(n, _)| *n == word).map(|t| t.1)
+}
+
+/// The word of `value` in `table`.
+fn name<T: Copy + PartialEq>(table: &[(&'static str, T)], value: T) -> &'static str {
+    table.iter().find(|(_, x)| *x == value).map_or("", |t| t.0)
+}
+
+/// Whether a `finish` event closes its run's start: one written before
+/// ticket 0014 named no start and always did.
+pub fn finish_closes(outcome: &str, start: Option<&String>) -> bool {
+    start.is_none() || Outcome::read(outcome).closes()
 }
 
 /// `claims.ron`: every claim of every live run of this clone.
@@ -453,16 +691,49 @@ impl Locked<'_> {
     /// second slot); of `item` in another worktree, or of another item, it
     /// is refused (one run: one item, one branch, one worktree). A new
     /// start is returned with `true`.
+    #[cfg(test)]
     pub fn start(
         &self,
         item: &str,
         worktree: String,
         writer: &Writer,
     ) -> Result<(Event, bool), String> {
+        self.start_with(item, worktree, &StartWith::default(), writer)
+    }
+
+    /// [`Locked::start`], with the worker's session handle and, for a
+    /// sub-agent's branch, its parent's branch: refused unless the parent
+    /// has an open start of `item`, and the child's own start of it is
+    /// the child's. A start again with a session handle the open start
+    /// lacks journals nothing either: the handle of the open start stands.
+    pub fn start_with(
+        &self,
+        item: &str,
+        worktree: String,
+        with: &StartWith,
+        writer: &Writer,
+    ) -> Result<(Event, bool), String> {
         let Some(branch) = writer.branch.as_deref() else {
             return Err("HEAD is detached here: a run works on a branch".to_owned());
         };
         let events = self.events()?;
+        if let Some(parent) = &with.parent {
+            if parent == branch {
+                return Err(format!(
+                    "`--parent {parent}` names this branch: a sub-agent's branch is its own"
+                ));
+            }
+            let has = open_starts(&events).into_iter().any(|s| {
+                s.branch.as_deref() == Some(parent.as_str())
+                    && start_item(s).map(String::as_str) == Some(item)
+            });
+            if !has {
+                return Err(format!(
+                    "branch `{parent}` has no open start of `{item}`: a sub-agent's branch \
+                     starts under its parent's run (`shuyi-crew journal start {item}` there first)"
+                ));
+            }
+        }
         if let Some(open) = open_starts(&events)
             .into_iter()
             .find(|s| s.branch.as_deref() == Some(branch))
@@ -498,6 +769,8 @@ impl Locked<'_> {
             Kind::Start {
                 item: item.to_owned(),
                 worktree,
+                session: with.session.clone(),
+                parent: with.parent.clone(),
             },
             writer,
         )?;
@@ -511,13 +784,26 @@ impl Locked<'_> {
     /// there is no such start, naming `item`'s open starts and the flag
     /// that closes each, so a finish that would close nothing never looks
     /// like one that did.
+    ///
+    /// An outcome that doesn't close ([`Outcome::closes`]) ends a session
+    /// of an open run, so it names an open start; the start stays open.
     pub fn finish(
         &self,
         item: &str,
-        outcome: &str,
+        outcome: &Outcome,
+        why: Option<&str>,
         by: &FinishBy,
         writer: &Writer,
     ) -> Result<Event, String> {
+        if let Some(why) = why
+            && why.len() > WHY_BYTES
+        {
+            return Err(format!(
+                "a finish's why is at most {WHY_BYTES} bytes; this one is {}: say it \
+                 shorter, nothing is cut",
+                why.len()
+            ));
+        }
         let events = self.events()?;
         let replay = Replay::of(&events);
         let of_item: Vec<&&Event> = replay
@@ -611,12 +897,21 @@ impl Locked<'_> {
                 "no open start of `{item}` {which}: nothing to finish.\n{recovery}"
             ));
         };
+        if !outcome.closes() && !of_item.iter().any(|s| s.id == start.id) {
+            return Err(format!(
+                "`{}` ends a session of an open run, and {} isn't open: record how its run \
+                 ended with a closing outcome (landed, abandoned)",
+                outcome.word(),
+                start.id
+            ));
+        }
         let start = start.id.clone();
         self.append_any(
             Kind::Finish {
                 item: item.to_owned(),
-                outcome: outcome.to_owned(),
+                outcome: outcome.word(),
                 start: Some(start),
+                why: why.map(str::to_owned),
             },
             writer,
         )
@@ -717,6 +1012,15 @@ fn last_id(line: &[u8]) -> Result<u64, String> {
         .ok_or_else(|| format!("{JOURNAL}: its last line has no id `E<n>`"))
 }
 
+/// What a start carries beside its item and worktree (ticket 3708).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartWith {
+    /// The worker's session handle.
+    pub session: Option<String>,
+    /// A sub-agent branch's parent branch.
+    pub parent: Option<String>,
+}
+
 /// Which open start a `finish` closes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FinishBy {
@@ -773,10 +1077,15 @@ impl<'a> Replay<'a> {
                     r.open.push(event);
                 }
                 Kind::Finish {
-                    start: Some(start), ..
+                    start: Some(start),
+                    outcome,
+                    ..
                 } => {
-                    // The named start's run, open or swept: all of it ends.
-                    if let Some(&run) = r.run_of.get(start.as_str()) {
+                    // The named start's run, open or swept: all of it ends,
+                    // unless the outcome ends only a session (ticket 3708).
+                    if let Some(&run) = r.run_of.get(start.as_str())
+                        && Outcome::read(outcome).closes()
+                    {
                         r.end(run, &event.id);
                     }
                 }
@@ -867,6 +1176,33 @@ pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     Replay::of(events).open
 }
 
+/// The holder `branch` claims as: for a sub-agent's branch (an open start
+/// with a parent, ticket 3708), its parent's branch and the parent run's
+/// worktree, so parent and child are one holder and neither's commit is
+/// refused on the other's claim; `None` for any other branch.
+pub fn parent_holder(events: &[Event], branch: &str) -> Option<(String, String)> {
+    let open = open_starts(events);
+    let (item, parent) = open.iter().find_map(|s| match &s.kind {
+        Kind::Start {
+            item,
+            parent: Some(p),
+            ..
+        } if s.branch.as_deref() == Some(branch) => Some((item, p)),
+        _ => None,
+    })?;
+    open.iter().find_map(|s| match &s.kind {
+        Kind::Start {
+            item: i,
+            worktree,
+            parent: None,
+            ..
+        } if i == item && s.branch.as_deref() == Some(parent.as_str()) => {
+            Some((parent.clone(), worktree.clone()))
+        }
+        _ => None,
+    })
+}
+
 /// The item of a `start` event.
 pub fn start_item(event: &Event) -> Option<&String> {
     match &event.kind {
@@ -890,6 +1226,8 @@ mod tests {
         Kind::Start {
             item: item.to_owned(),
             worktree: "w".to_owned(),
+            session: None,
+            parent: None,
         }
     }
 
@@ -1022,6 +1360,7 @@ mod tests {
                     item: "1".to_owned(),
                     outcome: "landed".to_owned(),
                     start: None,
+                    why: None,
                 },
             ),
             event(
@@ -1046,6 +1385,7 @@ mod tests {
                     item: "3".to_owned(),
                     outcome: "landed".to_owned(),
                     start: start.map(str::to_owned),
+                    why: None,
                 },
             )
         };
@@ -1073,6 +1413,7 @@ mod tests {
                 item: w(),
                 outcome: w(),
                 start: None,
+                why: None,
             },
             Kind::OutcomeUnknown {
                 item: w(),
@@ -1131,6 +1472,17 @@ mod tests {
                 call: w(),
             },
             Kind::Compacted { worker: w() },
+            Kind::Usage {
+                item: w(),
+                start: w(),
+                role: w(),
+                harness: w(),
+                effort: w(),
+                crew: w(),
+                config: w(),
+                harnesses: w(),
+                reported: Reported::default(),
+            },
         ];
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
         for kind in samples {
@@ -1154,6 +1506,7 @@ mod tests {
             item: w(),
             outcome: w(),
             start: Some("E1".to_owned()),
+            why: None,
         })
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(finish["start"], "E1");
@@ -1212,8 +1565,14 @@ mod tests {
                 .is_err()
         );
         // Once it is finished, the branch may start another.
-        lock.finish("0001", "landed", &FinishBy::Here, &here("a"))
-            .unwrap_or_else(|e| panic!("{e}"));
+        lock.finish(
+            "0001",
+            &Outcome::read("landed"),
+            None,
+            &FinishBy::Here,
+            &here("a"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(lock.start("0002", "w".to_owned(), &here("a")).is_ok());
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
@@ -1236,7 +1595,13 @@ mod tests {
         // From `main`, without a flag, or a mistyped item: refused, and
         // nothing is journaled.
         let err = lock
-            .finish("0001", "landed", &FinishBy::Here, &here("main"))
+            .finish(
+                "0001",
+                &Outcome::read("landed"),
+                None,
+                &FinishBy::Here,
+                &here("main"),
+            )
             .err()
             .unwrap_or_else(|| panic!("not refused"));
         assert!(err.contains("on this branch, `main`"), "{err}");
@@ -1245,7 +1610,13 @@ mod tests {
             "{err}"
         );
         let err = lock
-            .finish("0009", "landed", &FinishBy::Here, &here("a"))
+            .finish(
+                "0009",
+                &Outcome::read("landed"),
+                None,
+                &FinishBy::Here,
+                &here("a"),
+            )
             .err()
             .unwrap_or_else(|| panic!("not refused"));
         assert!(err.contains("`0009` has no open start"), "{err}");
@@ -1255,7 +1626,8 @@ mod tests {
             FinishBy::Start("E9".to_owned()),
         ] {
             assert!(
-                lock.finish("0001", "landed", &by, &here("main")).is_err(),
+                lock.finish("0001", &Outcome::read("landed"), None, &by, &here("main"))
+                    .is_err(),
                 "{by:?}"
             );
         }
@@ -1266,7 +1638,8 @@ mod tests {
         let e = lock
             .finish(
                 "0001",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Branch("a".to_owned()),
                 &here("main"),
             )
@@ -1276,7 +1649,8 @@ mod tests {
         assert_eq!(open(&lock), ["E2"]);
         lock.finish(
             "0002",
-            "abandoned",
+            &Outcome::read("abandoned"),
+            None,
             &FinishBy::Start("E2".to_owned()),
             &here("x"),
         )
@@ -1284,8 +1658,14 @@ mod tests {
         assert_eq!(open(&lock), Vec::<String>::new());
         // A second finish closes nothing, so it is refused.
         assert!(
-            lock.finish("0002", "landed", &FinishBy::Here, &here("b"))
-                .is_err()
+            lock.finish(
+                "0002",
+                &Outcome::read("landed"),
+                None,
+                &FinishBy::Here,
+                &here("b")
+            )
+            .is_err()
         );
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
@@ -1313,8 +1693,14 @@ mod tests {
         assert_eq!((again.id.as_str(), new), ("E1", false));
         // One finish ends a's run, both its starts: no slot is left for the
         // planner, nor a start for the sweep to call `outcome-unknown`.
-        lock.finish("0001", "landed", &FinishBy::Here, &here("a"))
-            .unwrap_or_else(|e| panic!("{e}"));
+        lock.finish(
+            "0001",
+            &Outcome::read("landed"),
+            None,
+            &FinishBy::Here,
+            &here("a"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(open(&lock), ["E3"]);
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
@@ -1360,7 +1746,8 @@ mod tests {
         let err = lock
             .finish(
                 "0001",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Branch("a".to_owned()),
                 &here("main"),
             )
@@ -1373,7 +1760,8 @@ mod tests {
         let e = lock
             .finish(
                 "0001",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Start("E1".to_owned()),
                 &here("main"),
             )
@@ -1383,7 +1771,8 @@ mod tests {
         assert!(
             lock.finish(
                 "0001",
-                "abandoned",
+                &Outcome::read("abandoned"),
+                None,
                 &FinishBy::Start("E1".to_owned()),
                 &here("main")
             )
@@ -1393,7 +1782,8 @@ mod tests {
         assert!(
             lock.finish(
                 "0002",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Start("E1".to_owned()),
                 &here("main")
             )
@@ -1421,7 +1811,8 @@ mod tests {
         let late = |lock: &Locked<'_>, id: &str| {
             lock.finish(
                 "0001",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Start(id.to_owned()),
                 &here("main"),
             )
@@ -1447,6 +1838,7 @@ mod tests {
                 item: "0001".to_owned(),
                 outcome: "landed".to_owned(),
                 start: None,
+                why: None,
             },
             &here("main"),
         )
@@ -1481,7 +1873,8 @@ mod tests {
         let late = |lock: &Locked<'_>, id: &str| {
             lock.finish(
                 "0001",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Start(id.to_owned()),
                 &here("main"),
             )
@@ -1531,7 +1924,8 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         lock.finish(
             "0001",
-            "landed",
+            &Outcome::read("landed"),
+            None,
             &FinishBy::Start("E1".to_owned()),
             &here("main"),
         )
@@ -1541,7 +1935,8 @@ mod tests {
         assert!(
             lock.finish(
                 "0001",
-                "abandoned",
+                &Outcome::read("abandoned"),
+                None,
                 &FinishBy::Start("E2".to_owned()),
                 &here("main")
             )
@@ -1573,13 +1968,15 @@ mod tests {
             item: "0001".to_owned(),
             outcome: "landed".to_owned(),
             start: None,
+            why: None,
         };
         lock.append_any(unlinked.clone(), &here("b"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(
             lock.finish(
                 "0001",
-                "abandoned",
+                &Outcome::read("abandoned"),
+                None,
                 &FinishBy::Start("E1".to_owned()),
                 &here("main")
             )
@@ -1601,13 +1998,15 @@ mod tests {
             item: "0002".to_owned(),
             outcome: "landed".to_owned(),
             start: None,
+            why: None,
         };
         lock.append_any(unplaced, &here("main"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(
             lock.finish(
                 "0002",
-                "landed",
+                &Outcome::read("landed"),
+                None,
                 &FinishBy::Start("E6".to_owned()),
                 &here("main")
             )
@@ -1634,11 +2033,13 @@ mod tests {
             item: "0001".to_owned(),
             outcome: "landed".to_owned(),
             start: None,
+            why: None,
         };
         let late = |lock: &Locked<'_>, id: &str| {
             lock.finish(
                 "0001",
-                "abandoned",
+                &Outcome::read("abandoned"),
+                None,
                 &FinishBy::Start(id.to_owned()),
                 &here("main"),
             )
@@ -1682,10 +2083,22 @@ mod tests {
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         lock.start("0001", "w".to_owned(), &here("a"))
             .unwrap_or_else(|e| panic!("{e}"));
-        lock.finish("0001", "landed", &FinishBy::Here, &here("a"))
-            .unwrap_or_else(|e| panic!("{e}"));
+        lock.finish(
+            "0001",
+            &Outcome::read("landed"),
+            None,
+            &FinishBy::Here,
+            &here("a"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         let err = lock
-            .finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .finish(
+                "0001",
+                &Outcome::read("landed"),
+                None,
+                &FinishBy::Here,
+                &here("a"),
+            )
             .err()
             .unwrap_or_else(|| panic!("not refused"));
         assert!(
@@ -1697,7 +2110,13 @@ mod tests {
         lock.start("0001", "w".to_owned(), &here("b"))
             .unwrap_or_else(|e| panic!("{e}"));
         let err = lock
-            .finish("0001", "landed", &FinishBy::Here, &here("a"))
+            .finish(
+                "0001",
+                &Outcome::read("landed"),
+                None,
+                &FinishBy::Here,
+                &here("a"),
+            )
             .err()
             .unwrap_or_else(|| panic!("not refused"));
         assert!(err.contains("journaled by E2"), "{err}");
@@ -1721,6 +2140,7 @@ mod tests {
             item: "1".to_owned(),
             outcome: "landed".to_owned(),
             start: None,
+            why: None,
         };
         assert!(lock.append(finish, &here("a")).is_err());
         assert_eq!(lock.events().map(|e| e.len()), Ok(0));
@@ -1758,7 +2178,13 @@ mod tests {
         assert_eq!(claim.id, "E3");
         assert_eq!(open_starts(&lock.events().unwrap_or_default()).len(), 1);
         let finish = lock
-            .finish("1", "landed", &FinishBy::Here, &here("a"))
+            .finish(
+                "1",
+                &Outcome::read("landed"),
+                None,
+                &FinishBy::Here,
+                &here("a"),
+            )
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(finish.id, "E4");
         assert_eq!(open_starts(&lock.events().unwrap_or_default()).len(), 0);
@@ -1784,6 +2210,137 @@ mod tests {
             e.contains("line 1 is version 2, which this program doesn't read (only 1)"),
             "{e}"
         );
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn the_outcome_set_is_closed_and_an_older_word_reads_as_other() {
+        for word in [
+            "landed",
+            "abandoned",
+            "capped:tool-calls",
+            "capped:bytes",
+            "capped:context",
+            "capped:time",
+            "errored:api",
+            "errored:usage-limit",
+            "errored:harness-crash",
+            "errored:model-mismatch",
+            "errored:tool",
+            "ended-unfinished",
+        ] {
+            let outcome = Outcome::parse(word).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(outcome.word(), word);
+            assert_eq!(
+                outcome.closes(),
+                matches!(word, "landed" | "abandoned"),
+                "{word}"
+            );
+        }
+        for bad in ["failed", "capped", "capped:moon", "errored:", "done"] {
+            let err = Outcome::parse(bad).err().unwrap_or_default();
+            assert!(err.contains("landed, abandoned, capped:<cap>"), "{err}");
+            // A reader takes it as `other`, never as a failure, and it
+            // closes the run as it did when written.
+            assert_eq!(Outcome::read(bad), Outcome::Other(bad.to_owned()));
+            assert!(Outcome::read(bad).closes());
+        }
+    }
+
+    #[test]
+    fn a_session_end_keeps_the_start_open_and_the_successor_resumes_in_it() {
+        let store = temp("session-end");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let (first, _) = lock
+            .start("0001", "D:/w/a".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let open = |lock: &Locked<'_>| -> Vec<String> {
+            let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+            open_starts(&events).iter().map(|e| e.id.clone()).collect()
+        };
+        for word in ["errored:api", "capped:context", "ended-unfinished"] {
+            let e = lock
+                .finish(
+                    "0001",
+                    &Outcome::parse(word).unwrap_or_else(|e| panic!("{e}")),
+                    Some("the session ended"),
+                    &FinishBy::Branch("a".to_owned()),
+                    &here("main"),
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                matches!(&e.kind, Kind::Finish { outcome, why: Some(_), .. } if outcome == word)
+            );
+            assert_eq!(open(&lock), [first.id.clone()], "{word}");
+        }
+        // The successor resumes in the same start: nothing new is taken.
+        let (again, new) = lock
+            .start("0001", "D:/w/a".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((again.id.as_str(), new), (first.id.as_str(), false));
+        lock.finish("0001", &Outcome::Landed, None, &FinishBy::Here, &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(open(&lock), Vec::<String>::new());
+        // A session end of a run that is over is refused.
+        assert!(
+            lock.finish(
+                "0001",
+                &Outcome::EndedUnfinished,
+                None,
+                &FinishBy::Start(first.id.clone()),
+                &here("main"),
+            )
+            .is_err()
+        );
+        // A why over the limit is refused, naming it and its size.
+        lock.start("0002", "w".to_owned(), &here("b"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let long = "x".repeat(WHY_BYTES + 1);
+        let err = lock
+            .finish(
+                "0002",
+                &Outcome::Abandoned,
+                Some(&long),
+                &FinishBy::Here,
+                &here("b"),
+            )
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("2048") && err.contains("2049"), "{err}");
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_sub_agents_branch_starts_only_under_its_parents_open_run() {
+        let store = temp("parent");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let child = StartWith {
+            session: None,
+            parent: Some("a".to_owned()),
+        };
+        assert!(
+            lock.start_with("0001", "w2".to_owned(), &child, &here("a-sub"))
+                .is_err()
+        );
+        lock.start_with(
+            "0001",
+            "w".to_owned(),
+            &StartWith {
+                session: Some("task-7".to_owned()),
+                parent: None,
+            },
+            &here("a"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let (e, new) = lock
+            .start_with("0001", "w2".to_owned(), &child, &here("a-sub"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(new);
+        assert!(matches!(&e.kind, Kind::Start { parent: Some(p), .. } if p == "a"));
+        let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(&events[0].kind, Kind::Start { session: Some(s), .. } if s == "task-7"));
+        drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }
 }

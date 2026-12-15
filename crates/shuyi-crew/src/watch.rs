@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::claim::{runs, sweep};
 use crate::git;
-use crate::store::{Event, Kind, Locked, Writer};
+use crate::store::{Event, Kind, Locked, Writer, parent_holder};
 
 /// One pass: lets go of runs that are gone, then merges each pair of the
 /// live branches, and each with `base` when it exists. Returns the events
@@ -23,9 +23,18 @@ pub fn pass(
 ) -> Result<(Vec<Event>, Vec<String>), String> {
     let mut notes = sweep(lock, root, writer)?;
     let branches: Vec<String> = runs(lock)?.into_keys().collect();
+    // A sub-agent's branch and its parent are one run (ticket 3708): their
+    // pair isn't watched.
+    let events = lock.events()?;
+    let holder = |b: &str| parent_holder(&events, b).map_or_else(|| b.to_owned(), |(p, _)| p);
     let mut pairs = Vec::new();
     for (i, a) in branches.iter().enumerate() {
-        pairs.extend(branches[i + 1..].iter().map(|b| (a.clone(), b.clone())));
+        pairs.extend(
+            branches[i + 1..]
+                .iter()
+                .filter(|b| holder(a) != holder(b))
+                .map(|b| (a.clone(), b.clone())),
+        );
     }
     if git::run(
         root,

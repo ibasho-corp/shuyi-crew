@@ -42,12 +42,10 @@ pub enum Args {
 pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
     Some(match words {
         ["harness"] => Ok(Args::Show(None)),
-        ["harness", "launch", harness, item, flags @ ..] => {
-            launch_flags(harness, item, flags)
+        ["harness", "launch", harness, item, flags @ ..] => launch_flags(harness, item, flags),
+        ["harness", "launch", ..] => {
+            Err("`harness launch` takes <harness> <item> --model <pair> --effort <word>".to_owned())
         }
-        ["harness", "launch", ..] => Err(
-            "`harness launch` takes <harness> <item> --model <pair> --effort <word>".to_owned(),
-        ),
         ["harness", name] => Ok(Args::Show(Some((*name).to_owned()))),
         ["harness", ..] => Err("`harness` takes nothing, a harness's name, or `launch`".to_owned()),
         _ => return None,
@@ -69,9 +67,10 @@ fn launch_flags(harness: &str, item: &str, mut flags: &[&str]) -> Result<Args, S
                 rest
             }
             ["--agents", n, rest @ ..] => {
-                agents = Some(n.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
-                    format!("`--agents` takes a whole number from 1, not `{n}`")
-                })?);
+                agents =
+                    Some(n.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        format!("`--agents` takes a whole number from 1, not `{n}`")
+                    })?);
                 rest
             }
             ["--role", r, rest @ ..] => {
@@ -82,9 +81,11 @@ fn launch_flags(harness: &str, item: &str, mut flags: &[&str]) -> Result<Args, S
         };
     }
     let (Some(model), Some(effort)) = (model, effort) else {
-        return Err("`harness launch` needs --model <pair> and --effort <word>, as the \
+        return Err(
+            "`harness launch` needs --model <pair> and --effort <word>, as the \
                     item's ticket writes them"
-            .to_owned());
+                .to_owned(),
+        );
     };
     Ok(Args::Launch {
         harness: harness.to_owned(),

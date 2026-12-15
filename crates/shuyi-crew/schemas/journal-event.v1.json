@@ -28,7 +28,8 @@
     { "$ref": "#/$defs/push-main" },
     { "$ref": "#/$defs/charter-read" },
     { "$ref": "#/$defs/ack" },
-    { "$ref": "#/$defs/compacted" }
+    { "$ref": "#/$defs/compacted" },
+    { "$ref": "#/$defs/usage" }
   ],
   "$defs": {
     "start": {
@@ -37,17 +38,20 @@
       "properties": {
         "kind": { "const": "start" },
         "item": { "type": "string" },
-        "worktree": { "type": "string" }
+        "worktree": { "type": "string" },
+        "session": { "type": "string", "description": "The worker's session handle (the harness's task or session id), when given." },
+        "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." }
       }
     },
     "finish": {
-      "description": "A worker ended `item`; `outcome` is its word (landed, abandoned). `start` is the start event it closes; a finish written before it was recorded has none, and closes the start of its own branch and item.",
+      "description": "A session of `item` ended. `outcome` is one of landed, abandoned, capped:<cap> (tool-calls, bytes, context, time), errored:<class> (api, usage-limit, harness-crash, model-mismatch, tool) or ended-unfinished; a reader takes any other word, an older journal's, as `other`, never a failure. Only landed, abandoned and `other` close the start; the rest end the session and keep it open. `start` is the start event it names; a finish written before it was recorded has none, and closes the start of its own branch and item.",
       "required": ["kind", "item", "outcome"],
       "properties": {
         "kind": { "const": "finish" },
         "item": { "type": "string" },
         "outcome": { "type": "string" },
-        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string", "maxLength": 2048 }
       }
     },
     "outcome-unknown": {
@@ -177,6 +181,31 @@
       "properties": {
         "kind": { "const": "compacted" },
         "worker": { "type": "string" }
+      }
+    },
+    "usage": {
+      "description": "One session an item spawned (worker, successor, sub-agent, validator), keyed to the item's start, as its harness reported it (ticket 3708). A field the harness doesn't report is absent, never 0.",
+      "required": ["kind", "item", "start", "role", "harness", "effort", "crew", "config", "harnesses"],
+      "properties": {
+        "kind": { "const": "usage" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "role": { "enum": ["worker", "successor", "sub-agent", "validator"] },
+        "harness": { "type": "string" },
+        "effort": { "type": "string" },
+        "crew": { "type": "string", "description": "Shuyi Crew's version." },
+        "config": { "type": "string", "description": "sha256 of the project's shuyi-crew.ron." },
+        "harnesses": { "type": "string", "description": "sha256 of harnesses.ron." },
+        "harness_version": { "type": "string" },
+        "models": { "type": "array", "items": { "type": "string" }, "description": "The served models, from the harness's result, never the ticket." },
+        "tokens": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Token counts by billing class." },
+        "cost": { "type": "string" },
+        "turns": { "type": "integer", "minimum": 0 },
+        "tool_calls": { "type": "integer", "minimum": 0 },
+        "wall_ms": { "type": "integer", "minimum": 0 },
+        "end_reason": { "type": "string" },
+        "transcript": { "type": "string" },
+        "mod_commit": { "type": "string" }
       }
     }
   }

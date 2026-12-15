@@ -660,6 +660,8 @@ mod tests {
                 Kind::Start {
                     item: "0001".to_owned(),
                     worktree: "w".to_owned(),
+                    session: None,
+                    parent: None,
                 },
             ),
             event(
@@ -697,6 +699,8 @@ mod tests {
                 Kind::Start {
                     item: "0002".to_owned(),
                     worktree: "w".to_owned(),
+                    session: None,
+                    parent: None,
                 },
             ),
             // Two other items' branches conflict on its path, then clear;

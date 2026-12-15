@@ -263,7 +263,12 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
                 });
                 last.insert(item, failed);
             }
-            Kind::Finish { item, start, .. } => {
+            Kind::Finish {
+                item,
+                start,
+                outcome,
+                ..
+            } if crate::store::finish_closes(outcome, start.as_ref()) => {
                 let run = match start {
                     Some(id) => start_number(id).and_then(|n| runs.of.get(&n).copied()),
                     // A finish from before 0014 closes its own branch's run.
@@ -652,6 +657,8 @@ mod tests {
             let kind = Kind::Start {
                 item: "a".to_owned(),
                 worktree: "w".to_owned(),
+                session: None,
+                parent: None,
             };
             on(event(id, kind), b)
         };
@@ -660,6 +667,7 @@ mod tests {
                 item: "a".to_owned(),
                 outcome: "landed".to_owned(),
                 start: Some(start.to_owned()),
+                why: None,
             };
             on(event(id, kind), "main")
         };
@@ -689,6 +697,8 @@ mod tests {
         let kind = Kind::Start {
             item: "a".to_owned(),
             worktree: "w".to_owned(),
+            session: None,
+            parent: None,
         };
         on(event(id, kind), b)
     }
@@ -698,6 +708,7 @@ mod tests {
             item: "a".to_owned(),
             outcome: "landed".to_owned(),
             start: start.map(str::to_owned),
+            why: None,
         };
         on(event(id, kind), b)
     }
@@ -790,6 +801,7 @@ mod tests {
                 item: "b".to_owned(),
                 outcome: "abandoned".to_owned(),
                 start: None,
+                why: None,
             },
             ..step(4, "b", true)
         };

@@ -13,7 +13,9 @@ use serde::Deserialize;
 
 use crate::git;
 use crate::refs::{self, NotCreated};
-use crate::store::{Claim, Kind, Locked, SharedRef, Writer, open_starts, start_item};
+use crate::store::{
+    Claim, Kind, Locked, SharedRef, Writer, open_starts, parent_holder, start_item,
+};
 
 /// A resource a write needs, and the paths that need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +109,12 @@ pub fn claim(
         notes: sweep(lock, root, writer)?,
         ..Claimed::default()
     };
+    // A sub-agent's branch claims as its parent (ticket 3708): one holder.
+    let (branch, worktree) = match parent_holder(&lock.events()?, &branch) {
+        Some((parent, at)) => (parent, at),
+        None => (branch, worktree.to_owned()),
+    };
+    let worktree = worktree.as_str();
     let mut claims = lock.claims()?;
 
     let mut refusals = held_elsewhere(&claims.claims, wanted, &branch);

@@ -150,7 +150,9 @@ impl Row {
             Row::RefuseSubagentSpawn => "can refuse a sub-agent spawn",
             Row::ReportsUsageOrRateLimit => "reports usage or rate-limit state",
             Row::LongestForegroundCall => "longest foreground tool call",
-            Row::NotifiesOnBackgroundExit => "runs a command in the background and notifies on exit",
+            Row::NotifiesOnBackgroundExit => {
+                "runs a command in the background and notifies on exit"
+            }
             Row::UnansweredPermissionPrompt => {
                 "what an unanswered permission prompt does in an unattended session"
             }
@@ -250,13 +252,16 @@ pub fn load() -> Result<Harnesses, String> {
 impl Harnesses {
     /// The harness `name`, or an error naming the known ones.
     pub fn harness(&self, name: &str) -> Result<&Harness, String> {
-        self.harnesses.iter().find(|h| h.name == name).ok_or_else(|| {
-            let names: Vec<&str> = self.harnesses.iter().map(|h| h.name.as_str()).collect();
-            format!(
-                "no harness `{name}` in harnesses.ron: the known ones are {}",
-                names.join(", ")
-            )
-        })
+        self.harnesses
+            .iter()
+            .find(|h| h.name == name)
+            .ok_or_else(|| {
+                let names: Vec<&str> = self.harnesses.iter().map(|h| h.name.as_str()).collect();
+                format!(
+                    "no harness `{name}` in harnesses.ron: the known ones are {}",
+                    names.join(", ")
+                )
+            })
     }
 
     /// The known model words, in order.
@@ -489,7 +494,11 @@ mod tests {
             let rows: Vec<Row> = harness.rows.iter().map(|r| r.row).collect();
             assert_eq!(rows, Row::ALL, "{}'s rows, in order", harness.name);
             if let Some(b) = &harness.budget {
-                assert!(!b.round.is_empty(), "{}'s budget has no round", harness.name);
+                assert!(
+                    !b.round.is_empty(),
+                    "{}'s budget has no round",
+                    harness.name
+                );
             }
         }
         for model in &h.models {
@@ -497,10 +506,7 @@ mod tests {
             for arg in &model.args {
                 assert!(names.contains(arg.harness.as_str()), "{arg:?}");
                 assert!(seen.insert(&arg.harness), "{} twice", model.word);
-                assert!(
-                    arg.checked.len() == 10 && !arg.source.is_empty(),
-                    "{arg:?}"
-                );
+                assert!(arg.checked.len() == 10 && !arg.source.is_empty(), "{arg:?}");
             }
         }
     }
@@ -617,7 +623,10 @@ mod tests {
         )
         .err()
         .unwrap_or_default();
-        assert!(err.contains("ticket 0042") && err.contains("xhigh"), "{err}");
+        assert!(
+            err.contains("ticket 0042") && err.contains("xhigh"),
+            "{err}"
+        );
         assert!(h.harness("vim").is_err());
     }
 
@@ -628,6 +637,9 @@ mod tests {
         assert!(cc.has(Row::NotifiesOnBackgroundExit));
         assert!(!cc.has(Row::RefuseSubagentSpawn));
         let text = text(&h);
-        assert!(text.contains("can refuse a sub-agent spawn: to verify"), "{text}");
+        assert!(
+            text.contains("can refuse a sub-agent spawn: to verify"),
+            "{text}"
+        );
     }
 }

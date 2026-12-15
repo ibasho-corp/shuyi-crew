@@ -215,7 +215,15 @@ pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
     let mut live: Vec<LiveRun> = open_starts(&events)
         .into_iter()
         .filter_map(|start| {
-            let (Kind::Start { item, .. }, Some(branch)) = (&start.kind, &start.branch) else {
+            // A sub-agent's branch is its parent's run (ticket 3708): its
+            // slot is one the item reserved, not a run of its own.
+            let (
+                Kind::Start {
+                    item, parent: None, ..
+                },
+                Some(branch),
+            ) = (&start.kind, &start.branch)
+            else {
                 return None;
             };
             Some(LiveRun {
@@ -226,7 +234,18 @@ pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
             })
         })
         .collect();
-    let started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
+    let mut started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
+    started.extend(open_starts(&events).into_iter().filter_map(|s| {
+        matches!(
+            &s.kind,
+            Kind::Start {
+                parent: Some(_),
+                ..
+            }
+        )
+        .then(|| s.branch.clone())
+        .flatten()
+    }));
     let holders: BTreeSet<&str> = claims
         .iter()
         .filter(|c| !started.contains(&c.branch))
