@@ -343,7 +343,7 @@ impl Lander<'_> {
 
     fn step_event(
         &self,
-        step: &str,
+        step: Journaled,
         ok: bool,
         code: Option<i32>,
         log: Option<&Path>,
@@ -355,7 +355,7 @@ impl Lander<'_> {
             .unwrap_or(u64::MAX);
         self.note(Kind::LandStep {
             item: self.item.to_owned(),
-            step: step.to_owned(),
+            step: step.name().to_owned(),
             ok,
             code,
             log: log.map(|l| l.display().to_string()),
@@ -733,7 +733,7 @@ impl Lander<'_> {
                         .map(|p| p.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    let _ = self.step_event("rebase", false, None, None, None, Vec::new());
+                    let _ = self.step_event(Journaled::Rebase, false, None, None, None, Vec::new());
                     return Err(Failure::new(match self.config.land.mechanical {
                         Some(_) => format!(
                             "the rebase on {onto} conflicts in {list}, which `land.mechanical` doesn't take from {main}"
@@ -764,7 +764,7 @@ impl Lander<'_> {
         taken.sort();
         taken.dedup();
         let head = git::head(self.root);
-        self.step_event("rebase", true, None, None, head, taken)?;
+        self.step_event(Journaled::Rebase, true, None, None, head, taken)?;
         Ok(())
     }
 
@@ -826,12 +826,12 @@ impl Lander<'_> {
                 for warning in &guarded.warnings {
                     eprintln!("shuyi-crew: warning: {warning}");
                 }
-                self.step_event("ids", true, None, None, None, Vec::new())?;
+                self.step_event(Journaled::Ids, true, None, None, None, Vec::new())?;
                 self.guarded = Some((head, guarded));
                 Ok(())
             }
             Err(errors) => {
-                self.step_event("ids", false, None, None, None, Vec::new())?;
+                self.step_event(Journaled::Ids, false, None, None, None, Vec::new())?;
                 Err(Failure {
                     why: "a new id isn't reserved for this branch (`shuyi-crew id reserve`, \
                           docs/ids.md)"
@@ -856,7 +856,7 @@ impl Lander<'_> {
             return Ok(git::head(self.root).ok_or("no HEAD")?);
         }
         let refused = |why: String, output: Option<String>| {
-            self.step_event("ids", false, None, None, None, Vec::new())?;
+            self.step_event(Journaled::Ids, false, None, None, None, Vec::new())?;
             Err(Failure {
                 why,
                 output,
@@ -890,7 +890,7 @@ impl Lander<'_> {
                 Some(errors),
             );
         }
-        self.step_event("ids", true, None, None, None, Vec::new())?;
+        self.step_event(Journaled::Ids, true, None, None, None, Vec::new())?;
         Ok(checked.clone())
     }
 
@@ -900,6 +900,7 @@ impl Lander<'_> {
             self.ids_guard()?;
         }
         let name = command.name();
+        let step = Journaled::from(command);
         let jobs = jobs();
         let lines: Vec<ProjectCommand> = match self.config.land.line(command) {
             Some(line) => vec![ProjectCommand::new(
@@ -930,7 +931,7 @@ impl Lander<'_> {
             let ran = capture(self.root, command, None, Some(&log), None)?;
             code = ran.status.code();
             if !ran.status.success() {
-                self.step_event(name, false, code, Some(&log), None, Vec::new())?;
+                self.step_event(step, false, code, Some(&log), None, Vec::new())?;
                 return Err(Failure {
                     why: format!("{} {}", command.name(), exited(ran.status)),
                     output: Some(String::from_utf8_lossy(&ran.all).into_owned()),
@@ -943,7 +944,7 @@ impl Lander<'_> {
         } else {
             None
         };
-        self.step_event(name, true, code, Some(&log), commit, Vec::new())?;
+        self.step_event(step, true, code, Some(&log), commit, Vec::new())?;
         Ok(())
     }
 
@@ -1007,7 +1008,14 @@ impl Lander<'_> {
         // deletes a lock the push did write.
         if !out.status.success() {
             let failed = |this: &Self| {
-                let _ = this.step_event("push", false, out.status.code(), None, None, Vec::new());
+                let _ = this.step_event(
+                    Journaled::Push,
+                    false,
+                    out.status.code(),
+                    None,
+                    None,
+                    Vec::new(),
+                );
             };
             let reached = match refs::listed(self.root, LAND_REF) {
                 Ok(Some(now)) if now == new => Some(true),
@@ -1052,7 +1060,7 @@ impl Lander<'_> {
         self.at = Some(head.clone());
         self.held = Some(Held::Ref(new));
         self.adopted = None;
-        self.recorded(self.step_event("push", true, None, None, Some(head), Vec::new()));
+        self.recorded(self.step_event(Journaled::Push, true, None, None, Some(head), Vec::new()));
         Ok(())
     }
 
@@ -1094,7 +1102,7 @@ impl Lander<'_> {
         }
         self.published = true;
         self.at = Some(head.clone());
-        self.recorded(self.step_event("merge", true, None, None, Some(head), Vec::new()));
+        self.recorded(self.step_event(Journaled::Merge, true, None, None, Some(head), Vec::new()));
         Ok(())
     }
 
@@ -2109,9 +2117,115 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
     }
 }
 
+/// A step whose `land-step` event a landing journals. Every name is in
+/// the journal schema's `land-step` `step` enum, which a test checks
+/// against [`Journaled::ALL`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Journaled {
+    Rebase,
+    /// The guard of the branch's reserved ids, before the checks.
+    Ids,
+    Renumber,
+    Regenerate,
+    Bless,
+    Checks,
+    Push,
+    Merge,
+}
+
+impl Journaled {
+    /// Its `step` in the journal.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Rebase => "rebase",
+            Self::Ids => "ids",
+            Self::Renumber => "renumber",
+            Self::Regenerate => "regenerate",
+            Self::Bless => "bless",
+            Self::Checks => "checks",
+            Self::Push => "push",
+            Self::Merge => "merge",
+        }
+    }
+}
+
+#[cfg(test)]
+impl Journaled {
+    /// Every step, in the order a landing runs them.
+    const ALL: [Self; 8] = [
+        Self::Rebase,
+        Self::Renumber,
+        Self::Regenerate,
+        Self::Bless,
+        Self::Ids,
+        Self::Checks,
+        Self::Push,
+        Self::Merge,
+    ];
+
+    /// Its place in [`Self::ALL`]: a new step without one doesn't build,
+    /// and the test of the schema refuses one whose place is wrong.
+    const fn place(self) -> usize {
+        match self {
+            Self::Rebase => 0,
+            Self::Renumber => 1,
+            Self::Regenerate => 2,
+            Self::Bless => 3,
+            Self::Ids => 4,
+            Self::Checks => 5,
+            Self::Push => 6,
+            Self::Merge => 7,
+        }
+    }
+}
+
+impl From<Command> for Journaled {
+    fn from(command: Command) -> Self {
+        match command {
+            Command::Renumber => Self::Renumber,
+            Command::Regenerate => Self::Regenerate,
+            Command::Bless => Self::Bless,
+            Command::Checks | Command::ProjectChecks => Self::Checks,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every step a landing journals is in the journal schema's
+    /// `land-step` `step` enum, and the enum names no other.
+    #[test]
+    fn the_schema_names_every_step_land_journals() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../schemas/journal-event.v1.json"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        let mut named: Vec<&str> = schema["$defs"]["land-step"]["properties"]["step"]["enum"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no land-step step enum"))
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        named.sort_unstable();
+        for (i, step) in Journaled::ALL.into_iter().enumerate() {
+            assert_eq!(step.place(), i, "{step:?}'s place in Journaled::ALL");
+        }
+        let mut journaled: Vec<&str> = Journaled::ALL.iter().map(|s| s.name()).collect();
+        journaled.sort_unstable();
+        journaled.dedup();
+        assert_eq!(journaled.len(), Journaled::ALL.len(), "one name per step");
+        assert_eq!(named, journaled);
+        for command in [
+            Command::Renumber,
+            Command::Regenerate,
+            Command::Bless,
+            Command::Checks,
+            Command::ProjectChecks,
+        ] {
+            assert_eq!(Journaled::from(command).name(), command.name());
+        }
+    }
 
     fn parsed(words: &[&str]) -> Result<Args, String> {
         parse(words).unwrap_or_else(|| panic!("not ours: {words:?}"))
