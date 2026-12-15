@@ -10,12 +10,15 @@
 //!
 //! How deep a session's sub-agents nest is the harness's own limit, never
 //! set here (the report's row 41).
+//!
+//! The table keeps only the sessions a conductor really starts (ticket
+//! 3708): the worker, and the validator and the retro where 3714 and 3742
+//! start them. A row is added back only when 3716's or 3717's eval shows
+//! it helps.
 
 /// A role in a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Plans the run's waves.
-    Planner,
     /// Works an item in its own worktree.
     Worker,
     /// Checks a worker's result against the item's acceptance.
@@ -53,9 +56,15 @@ pub enum Effort {
     Medium,
     /// `high`.
     High,
+    /// `xhigh`, between `high` and `max` (Opus 5.5 supports all five).
+    Xhigh,
     /// `max`.
     Max,
 }
+
+/// Every effort word, in order: the words a ticket's `effort:` line may
+/// write. The ticket lint reads this list, so every word it accepts parses.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 impl Effort {
     /// The effort a ticket's `effort:` line names, if it names one.
@@ -64,9 +73,22 @@ impl Effort {
             "low" => Some(Self::Low),
             "medium" => Some(Self::Medium),
             "high" => Some(Self::High),
+            "xhigh" => Some(Self::Xhigh),
             "max" => Some(Self::Max),
             _ => None,
         }
+    }
+
+    /// The effort `ticket`'s `effort:` line names, or an error naming the
+    /// ticket and the allowed words: never a silent default.
+    pub fn of_ticket(ticket: &str, text: &str) -> Result<Self, String> {
+        Self::parse(text).ok_or_else(|| {
+            format!(
+                "ticket {ticket}'s effort `{}` isn't one: the allowed words are {}",
+                text.trim(),
+                EFFORTS.join(", ")
+            )
+        })
     }
 
     /// The effort's name.
@@ -75,6 +97,7 @@ impl Effort {
             Self::Low => "low",
             Self::Medium => "medium",
             Self::High => "high",
+            Self::Xhigh => "xhigh",
             Self::Max => "max",
         }
     }
@@ -98,31 +121,37 @@ pub struct RoleRow {
     pub member: Member,
     /// Its effort.
     pub effort: EffortRule,
+    /// Where a fixed effort comes from, and whether a round measured it
+    /// (ticket 3768's provenance rule); `None` for the item's own effort.
+    pub provenance: Option<&'static str>,
 }
 
+/// The provenance of the validator's and the retro's fixed efforts: both
+/// are in 0012's effort sweep, and re-set only on its result.
+pub const FIXED_EFFORT_PROVENANCE: &str =
+    "set by ticket 0003; not measured on Opus 5.5 (0012's effort sweep measures it)";
+
 /// The roles' table: the worker works at the item's effort on the pair's
-/// first member; the planner and the retro take the same member; the
-/// validator takes the other, at high effort.
-pub const ROLES: [RoleRow; 4] = [
-    RoleRow {
-        role: Role::Planner,
-        member: Member::First,
-        effort: EffortRule::Fixed(Effort::High),
-    },
+/// first member; the retro takes the same member; the validator takes the
+/// other, at high effort.
+pub const ROLES: [RoleRow; 3] = [
     RoleRow {
         role: Role::Worker,
         member: Member::First,
         effort: EffortRule::Item,
+        provenance: None,
     },
     RoleRow {
         role: Role::Validator,
         member: Member::Second,
         effort: EffortRule::Fixed(Effort::High),
+        provenance: Some(FIXED_EFFORT_PROVENANCE),
     },
     RoleRow {
         role: Role::Retro,
         member: Member::First,
         effort: EffortRule::Fixed(Effort::Medium),
+        provenance: Some(FIXED_EFFORT_PROVENANCE),
     },
 ];
 
@@ -236,13 +265,40 @@ mod tests {
 
     #[test]
     fn every_role_has_one_row() {
-        for role in [Role::Planner, Role::Worker, Role::Validator, Role::Retro] {
+        for role in [Role::Worker, Role::Validator, Role::Retro] {
             assert_eq!(
                 ROLES.iter().filter(|r| r.role == role).count(),
                 1,
                 "{role:?}"
             );
         }
+        assert_eq!(ROLES.len(), 3, "only the sessions a conductor starts");
+    }
+
+    #[test]
+    fn each_fixed_effort_has_its_provenance_and_the_items_none() {
+        for row in ROLES {
+            match row.effort {
+                EffortRule::Fixed(_) => assert!(
+                    row.provenance.is_some_and(|p| p.contains("not measured")),
+                    "{row:?}"
+                ),
+                EffortRule::Item => assert_eq!(row.provenance, None, "{row:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn every_effort_word_parses_and_an_unknown_one_names_the_ticket() {
+        for word in EFFORTS {
+            let effort = Effort::parse(word).unwrap_or_else(|| panic!("{word}"));
+            assert_eq!(effort.name(), word);
+            assert_eq!(Effort::of_ticket("0001", word), Ok(effort));
+        }
+        assert!(Effort::High < Effort::Xhigh && Effort::Xhigh < Effort::Max);
+        let err = Effort::of_ticket("3708", "huge").err().unwrap_or_default();
+        assert!(err.contains("ticket 3708"), "{err}");
+        assert!(err.contains("low, medium, high, xhigh, max"), "{err}");
     }
 
     #[test]
@@ -259,7 +315,7 @@ mod tests {
             first: false,
             second: true,
         };
-        for role in [Role::Planner, Role::Worker, Role::Validator, Role::Retro] {
+        for role in [Role::Worker, Role::Validator, Role::Retro] {
             assert_eq!(
                 model(role, only_second, None).as_deref(),
                 Some("gpt-6.1-sol")
@@ -310,7 +366,6 @@ mod tests {
         let effort = |role| assign(role, &pair(), Effort::Low, BOTH, None).map(|a| a.effort);
         assert_eq!(effort(Role::Worker), Some(Effort::Low));
         assert_eq!(effort(Role::Validator), Some(Effort::High));
-        assert_eq!(effort(Role::Planner), Some(Effort::High));
         assert_eq!(effort(Role::Retro), Some(Effort::Medium));
     }
 

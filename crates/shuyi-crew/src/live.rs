@@ -10,21 +10,34 @@ use crate::claim;
 use crate::config::Commands;
 use crate::git;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{FinishBy, Kind, Store, Writer};
+use crate::store::{FinishBy, Kind, Outcome, StartWith, Store, Writer};
 use crate::watch;
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew journal              print the journal, one event a line (JSON)
-  shuyi-crew journal start <item>       a worker starts <item> on this branch;
-                                  again, it prints the open start's id and
-                                  journals nothing
+  shuyi-crew journal start <item> [--session <handle>] [--parent <branch>]
+                                  a worker starts <item> on this branch, its
+                                  harness session <handle>; again, it prints
+                                  the open start's id and journals nothing;
+                                  --parent: a sub-agent's branch, one holder
+                                  and one run with <branch>
   shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
-                                  ... and ends it (landed, ...): it closes
+            [--why <text>]
+                                  ... and ends it: landed or abandoned close
                                   <item>'s open start on this branch, on <b>,
-                                  or E<n>, and is refused when there is none;
-                                  --start names one run, --branch whichever
-                                  is open there now
+                                  or E<n>; capped:<cap>, errored:<class> and
+                                  ended-unfinished end the session only, the
+                                  start kept open; refused when there is none
+                                  or the word isn't one; --start names one
+                                  run, --branch whichever is open there now
+  shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e>
+            --file <json> [--branch <b> | --start E<n>]
+                                  journal one session's usage, keyed to
+                                  <item>'s start: <r> is worker, successor,
+                                  sub-agent or validator; <json> holds what
+                                  the harness reported, and a field its
+                                  harnesses.ron row doesn't report is refused
   shuyi-crew journal rework <item> --caused-by <id>
                                   <item> is redone because of <id>
   shuyi-crew claim --staged       claim the resources the staged paths write,
@@ -35,9 +48,14 @@ pub const HELP: &str = "\
                                   let go of this branch's claims, or
                                   <branch>'s, on origin too
   shuyi-crew watch [--every <seconds>] [--once] [--base <ref>]
+            [--until-event --after E<n>]
                                   merge every pair of live branches, and each
                                   with <ref> (origin/main), every <seconds>
-                                  (60); journal each new conflict
+                                  (60); journal each new conflict;
+                                  --until-event: exit 0, printing them, at the
+                                  first pass after which the journal holds an
+                                  event the conduct skill acts on with an id
+                                  after E<n>, whoever wrote it
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -60,14 +78,216 @@ pub enum Live {
         once: bool,
         /// What each branch is merged with too.
         base: String,
+        /// Until an event the conductor acts on comes after `E<n>`.
+        until: Option<u64>,
     },
 }
 
 /// An event a worker journals.
 pub enum Note {
-    Start(String),
-    Finish(String, String, FinishBy),
+    Usage(Box<UsageArgs>),
+    Start(String, StartWith),
+    Finish(String, Outcome, FinishBy, Option<String>),
     Rework(String, String),
+}
+
+/// `journal usage`'s arguments.
+pub struct UsageArgs {
+    item: String,
+    harness: String,
+    role: String,
+    effort: String,
+    file: String,
+    by: FinishBy,
+}
+
+/// The roles a `usage` event may name.
+const USAGE_ROLES: [&str; 4] = ["worker", "successor", "sub-agent", "validator"];
+
+/// `journal usage <item>`'s flags.
+fn usage_flags(item: String, mut flags: &[&str]) -> Result<Live, String> {
+    let (mut harness, mut role, mut effort, mut file, mut by) = (None, None, None, None, None);
+    loop {
+        flags = match flags {
+            [] => break,
+            ["--harness", h, rest @ ..] => {
+                harness = Some((*h).to_owned());
+                rest
+            }
+            ["--role", r, rest @ ..] if USAGE_ROLES.contains(r) => {
+                role = Some((*r).to_owned());
+                rest
+            }
+            ["--role", r, ..] => {
+                return Err(format!(
+                    "`--role` takes {}, not `{r}`",
+                    USAGE_ROLES.join(", ")
+                ));
+            }
+            ["--effort", e, rest @ ..] => {
+                shuyi_crew::roles::Effort::of_ticket(&item, e)?;
+                effort = Some((*e).to_owned());
+                rest
+            }
+            ["--file", f, rest @ ..] => {
+                file = Some((*f).to_owned());
+                rest
+            }
+            ["--branch", b, rest @ ..] if by.is_none() => {
+                by = Some(FinishBy::Branch((*b).to_owned()));
+                rest
+            }
+            ["--start", e, rest @ ..] if by.is_none() && is_event_id(e) => {
+                by = Some(FinishBy::Start((*e).to_owned()));
+                rest
+            }
+            [other, ..] => return Err(format!("`journal usage` doesn't take `{other}`")),
+        };
+    }
+    let (Some(harness), Some(role), Some(effort), Some(file)) = (harness, role, effort, file)
+    else {
+        return Err(
+            "`journal usage <item>` needs --harness, --role, --effort and --file".to_owned(),
+        );
+    };
+    Ok(Live::Note(Note::Usage(Box::new(UsageArgs {
+        item,
+        harness,
+        role,
+        effort,
+        file,
+        by: by.unwrap_or(FinishBy::Here),
+    }))))
+}
+
+/// The `usage` event `args` describe, in the project `root`, keyed to the
+/// start `args.by` names among `events`.
+fn usage_event(
+    root: &Path,
+    args: &UsageArgs,
+    events: &[crate::store::Event],
+    writer: &Writer,
+) -> Result<Kind, String> {
+    let matrix = shuyi_crew::harness::load()?;
+    let harness = matrix.harness(&args.harness)?;
+    let text = std::fs::read_to_string(&args.file).map_err(|e| format!("{}: {e}", args.file))?;
+    let reported: crate::store::Reported =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", args.file))?;
+    let reports: Vec<&str> = harness.usage.iter().map(|u| u.name()).collect();
+    for field in reported.given() {
+        if !reports.contains(&field) {
+            return Err(format!(
+                "{} gives `{field}`, which harnesses.ron says `{}` doesn't report (it reports \
+                 {}): a field the harness doesn't report is left out, never made up",
+                args.file,
+                args.harness,
+                if reports.is_empty() {
+                    "none".to_owned()
+                } else {
+                    reports.join(", ")
+                }
+            ));
+        }
+    }
+    let of_item = |s: &&crate::store::Event| {
+        crate::store::start_item(s).map(String::as_str) == Some(args.item.as_str())
+    };
+    let open = crate::store::open_starts(events);
+    let start = match &args.by {
+        FinishBy::Start(id) => events.iter().filter(of_item).find(|s| &s.id == id),
+        FinishBy::Branch(b) => open
+            .into_iter()
+            .filter(of_item)
+            .find(|s| s.branch.as_deref() == Some(b.as_str())),
+        FinishBy::Here => open
+            .into_iter()
+            .filter(of_item)
+            .find(|s| s.branch.is_some() && s.branch == writer.branch),
+    }
+    .ok_or_else(|| {
+        format!(
+            "no start of `{}` to key the usage to: name it with `--start E<n>` or `--branch <b>`",
+            args.item
+        )
+    })?;
+    let config = std::fs::read_to_string(root.join(crate::config::FILE)).unwrap_or_default();
+    Ok(Kind::Usage {
+        item: args.item.clone(),
+        start: start.id.clone(),
+        role: args.role.clone(),
+        harness: args.harness.clone(),
+        effort: args.effort.clone(),
+        crew: env!("CARGO_PKG_VERSION").to_owned(),
+        config: charter::digest(&config),
+        harnesses: charter::digest(shuyi_crew::harness::TEXT),
+        reported: Box::new(reported),
+    })
+}
+
+/// Whether `e` is an event id, `E<n>`.
+fn is_event_id(e: &str) -> bool {
+    e.strip_prefix('E').is_some_and(|n| {
+        !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// `journal start <item>`'s flags.
+fn start_flags(item: String, mut flags: &[&str]) -> Result<Live, String> {
+    let mut with = StartWith::default();
+    loop {
+        flags = match flags {
+            [] => return Ok(Live::Note(Note::Start(item, with))),
+            ["--session", h, rest @ ..] if with.session.is_none() => {
+                check_id(h).map_err(|e| format!("`--session`: {e}"))?;
+                with.session = Some((*h).to_owned());
+                rest
+            }
+            ["--parent", b, rest @ ..] if with.parent.is_none() => {
+                with.parent = Some((*b).to_owned());
+                rest
+            }
+            _ => {
+                return Err("`journal start <item>` takes nothing more, or \
+                     `--session <handle>` and `--parent <branch>`"
+                    .to_owned());
+            }
+        };
+    }
+}
+
+/// `journal finish <item> <outcome>`'s flags.
+fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live, String> {
+    let outcome = Outcome::parse(outcome)?;
+    let (mut by, mut why) = (None, None);
+    loop {
+        flags = match flags {
+            [] => {
+                return Ok(Live::Note(Note::Finish(
+                    item,
+                    outcome,
+                    by.unwrap_or(FinishBy::Here),
+                    why,
+                )));
+            }
+            ["--branch", b, rest @ ..] if by.is_none() => {
+                by = Some(FinishBy::Branch((*b).to_owned()));
+                rest
+            }
+            ["--start", e, rest @ ..] if by.is_none() && is_event_id(e) => {
+                by = Some(FinishBy::Start((*e).to_owned()));
+                rest
+            }
+            ["--why", w, rest @ ..] if why.is_none() => {
+                why = Some((*w).to_owned());
+                rest
+            }
+            _ => {
+                return Err("`journal finish <item> <outcome>` takes nothing more, or \
+                     `--branch <b>` or `--start E<n>`, and `--why <text>`"
+                    .to_owned());
+            }
+        };
+    }
 }
 
 /// `words` as a live-state subcommand: `None` when they are another one,
@@ -76,25 +296,10 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
     let id = |id: &str| check_id(id).map(|()| id.to_owned());
     Some(match words {
         ["journal"] => Ok(Live::Journal),
-        ["journal", "start", item] => id(item).map(|i| Live::Note(Note::Start(i))),
-        ["journal", "finish", item, outcome, by @ ..] => {
-            let by = match by {
-                [] => Ok(FinishBy::Here),
-                ["--branch", b] => Ok(FinishBy::Branch((*b).to_owned())),
-                ["--start", e]
-                    if e.strip_prefix('E').is_some_and(|n| {
-                        !n.starts_with('0')
-                            && !n.is_empty()
-                            && n.bytes().all(|b| b.is_ascii_digit())
-                    }) =>
-                {
-                    Ok(FinishBy::Start((*e).to_owned()))
-                }
-                _ => Err("`journal finish <item> <outcome>` takes nothing more, or \
-                     `--branch <b>` or `--start E<n>`"
-                    .to_owned()),
-            };
-            id(item).and_then(|i| Ok(Live::Note(Note::Finish(i, id(outcome)?, by?))))
+        ["journal", "start", item, flags @ ..] => id(item).and_then(|i| start_flags(i, flags)),
+        ["journal", "usage", item, flags @ ..] => id(item).and_then(|i| usage_flags(i, flags)),
+        ["journal", "finish", item, outcome, flags @ ..] => {
+            id(item).and_then(|i| finish_flags(i, outcome, flags))
         }
         ["journal", "rework", item, "--caused-by", by] => {
             id(item).and_then(|i| Ok(Live::Note(Note::Rework(i, id(by)?))))
@@ -103,9 +308,9 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
         }
-        ["journal", ..] => {
-            Err("`journal` takes nothing, or start, finish, rework or --compacted".to_owned())
-        }
+        ["journal", ..] => Err(
+            "`journal` takes nothing, or start, finish, usage, rework or --compacted".to_owned(),
+        ),
         ["claim", "--staged"] => Ok(Live::Claim(None)),
         ["claim", "--staged", ..] => Err(
             "`claim --staged` takes nothing more: it is git's guard, run for any commit, \
@@ -151,9 +356,38 @@ fn repo_path(path: &str) -> Result<String, String> {
 
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
     let (mut every, mut once, mut base) = (60, false, "origin/main".to_owned());
+    let (mut until, mut after) = (false, None);
     loop {
         flags = match flags {
-            [] => return Ok(Live::Watch { every, once, base }),
+            [] => {
+                let until = match (until, after) {
+                    (true, Some(n)) if !once => Some(n),
+                    (false, None) => None,
+                    _ => {
+                        return Err("`--until-event` and `--after E<n>` go together, without \
+                             `--once`"
+                            .to_owned());
+                    }
+                };
+                return Ok(Live::Watch {
+                    every,
+                    once,
+                    base,
+                    until,
+                });
+            }
+            ["--until-event", rest @ ..] => {
+                until = true;
+                rest
+            }
+            ["--after", e, rest @ ..] => {
+                after = Some(
+                    e.strip_prefix('E')
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .ok_or_else(|| format!("`--after` takes an event id E<n>, not `{e}`"))?,
+                );
+                rest
+            }
             ["--once", rest @ ..] => {
                 once = true;
                 rest
@@ -193,9 +427,22 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             }
             let lock = store.lock()?;
             let event = match note {
-                Note::Start(item) => {
-                    let (event, new) = lock.start(&item, git::toplevel(root)?, &writer)?;
-                    if !new {
+                Note::Usage(args) => {
+                    let kind = usage_event(root, &args, &lock.events()?, &writer)?;
+                    lock.append(kind, &writer)?
+                }
+                Note::Start(item, with) => {
+                    let before = lock.events()?.len();
+                    let (event, new) =
+                        lock.start_with(&item, git::toplevel(root)?, &with, &writer)?;
+                    let resumed = !new && lock.events()?.len() > before;
+                    if resumed {
+                        eprintln!(
+                            "shuyi-crew: `{item}` resumes its open start ({}) with session {}",
+                            event.id,
+                            with.session.as_deref().unwrap_or_default()
+                        );
+                    } else if !new {
                         eprintln!(
                             "shuyi-crew: `{item}` is already started on this branch ({}): \
                              nothing journaled",
@@ -204,7 +451,9 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
                     }
                     event
                 }
-                Note::Finish(item, outcome, by) => lock.finish(&item, &outcome, &by, &writer)?,
+                Note::Finish(item, outcome, by, why) => {
+                    lock.finish(&item, &outcome, why.as_deref(), &by, &writer)?
+                }
                 Note::Rework(item, caused_by) => {
                     lock.append(Kind::Rework { item, caused_by }, &writer)?
                 }
@@ -225,7 +474,12 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             }
             println!("released the claims of `{holder}`");
         }
-        Live::Watch { every, once, base } => loop {
+        Live::Watch {
+            every,
+            once,
+            base,
+            until,
+        } => loop {
             let (events, notes) = {
                 let lock = store.lock()?;
                 watch::pass(&lock, root, &writer, &base)?
@@ -233,14 +487,26 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
-            for event in events {
+            // With `--until-event`, what this pass wrote is printed with
+            // the rest of what it waited for, once.
+            for event in events.iter().filter(|_| until.is_none()) {
                 println!(
                     "{}",
-                    serde_json::to_string(&event).map_err(|e| e.to_string())?
+                    serde_json::to_string(event).map_err(|e| e.to_string())?
                 );
             }
             if once {
                 break;
+            }
+            if let Some(n) = until {
+                let events = store.events()?;
+                let new = watch::after(&events, n);
+                if !new.is_empty() {
+                    for e in new {
+                        println!("{}", serde_json::to_string(e).map_err(|e| e.to_string())?);
+                    }
+                    break;
+                }
             }
             std::thread::sleep(Duration::from_secs(every));
         },

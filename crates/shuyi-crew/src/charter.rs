@@ -33,8 +33,8 @@ pub const HELP: &str = "\
 /// How a state-changing call names its read id, on `land <item>` and
 /// `claim <path>...`.
 pub const GATE_HELP: &str = "\
-A call that changes state (`land <item>`, `claim <path>...`) quotes a
-fresh read id: `--ack R<n> [--as <worker>] [--json]` (docs/charter.md).
+A call that changes state (`land <item>`, `claim <path>...`, a blocking
+`problem` and its `--resolve`) quotes a fresh read id: `--ack R<n> [--as <worker>] [--json]` (docs/charter.md).
 ";
 
 /// A setting whose number encodes a model assumption, with where it
@@ -124,9 +124,13 @@ pub fn canonical(text: &str) -> String {
 
 /// `sha256:<hex>` of `text`.
 pub fn digest(text: &str) -> String {
-    let hash = Sha256::digest(text.as_bytes());
-    let mut out = String::from("sha256:");
-    for byte in hash {
+    format!("sha256:{}", digest_hex(&Sha256::digest(text.as_bytes())))
+}
+
+/// `bytes` in lowercase hex.
+pub fn digest_hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
     out

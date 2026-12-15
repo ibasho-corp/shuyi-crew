@@ -27,9 +27,12 @@ the record of the runs, not the source of an item or a decision.
 
 ```text
 shuyi-crew journal                                print every event, one a line
-shuyi-crew journal start <item>                   a worker starts <item> on this branch
-shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
-                                                  ... and ends it (landed, abandoned)
+shuyi-crew journal start <item> [--session <handle>] [--parent <branch>]
+                                                  a worker starts <item> on this branch
+shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>] [--why <text>]
+                                                  ... and a session of it ends
+shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <json>
+                                                  one session's usage, keyed to the start
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
@@ -48,8 +51,9 @@ Each line is a JSON object, its schema
   `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
-  the charter's read ids' ([`charter.md`](charter.md)), each with its
-  own fields (the schema).
+  the charter's read ids' ([`charter.md`](charter.md)), and `session`,
+  `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
+  3708, below), each with its own fields (the schema).
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the
@@ -74,6 +78,40 @@ Each line is a JSON object, its schema
   naming the item's open starts and the flag for each: a finish that
   would close nothing never exits 0, so a landed item is never left open
   for the sweep to call `outcome-unknown` when its branch is deleted.
+- **Outcomes are a closed set** (ticket 3708): `landed`, `abandoned`,
+  `capped:<cap>` (`tool-calls`, `bytes`, `context`, `time`),
+  `errored:<class>` (`api`, `usage-limit`, `harness-crash`,
+  `model-mismatch`, `tool`) and `ended-unfinished`; `finish` refuses any
+  other word, naming the allowed ones. Only `landed` and `abandoned`
+  close the start. `capped`, `errored` and `ended-unfinished` end a
+  session of an open run (refused when its start isn't open): the start
+  stays open, the run is **idle**, takes no slot, and `plan` offers its
+  item again, to resume in the same worktree and branch. A reader takes
+  an outcome word it doesn't know, an older journal's, as `other`,
+  never as a failure, and it closes the run as it did when written.
+  `--why` says why in at most 2,048 bytes; longer is refused, never cut.
+- `start --session <handle>` records the worker's session (the
+  harness's task or session id). On an open start, a handle new to it
+  journals a `session` event: a successor took the run over, which is
+  live again. The same handle again journals nothing.
+- `start --parent <branch>` starts a sub-agent's branch under its
+  parent's open run of the same item: parent and child are one holder
+  (the child claims as its parent, so neither's commit is refused on the
+  other's claim) and one run (the child takes no slot, and the watcher
+  never merges the pair).
+- `usage` records one session an item spawned (`worker`, `successor`,
+  `sub-agent`, `validator`), keyed to the item's start (this branch's,
+  `--branch <b>`'s or `--start E<n>`): what the harness reported, from
+  a JSON file whose fields are the schema's `usage` ones; a field the
+  harness's `harnesses.ron` row doesn't report is refused, so a field is
+  absent, never 0. Beside it, Shuyi Crew's version, the effort, and the
+  digests of `shuyi-crew.ron` and `harnesses.ron`. It is written apart
+  from the `finish`, so a usage write that fails never fails one.
+- `report` (`shuyi-crew report`, [`conduct`](../.claude/skills/conduct/SKILL.md))
+  and `problem` and `resolved` (`shuyi-crew problem`) are a conductor's
+  run's: see their help.
+- `land-step` carries `ms`, the step's wall-clock milliseconds, from
+  ticket 3708 on.
 - `rework`'s `caused_by` names the item or decision that made the redo
   necessary, so a grader tells a redo another item caused from an item's
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,
@@ -193,7 +231,7 @@ its worktree removed): its claims are released (a `release` event whose
 ## The watcher
 
 ```text
-shuyi-crew watch [--every <seconds>] [--once] [--base <ref>]
+shuyi-crew watch [--every <seconds>] [--once] [--base <ref>] [--until-event --after E<n>]
 ```
 
 Every `--every` seconds (60), it merges every pair of live branches,
@@ -209,3 +247,16 @@ with a note.
 
 The watcher only reports. Pausing a run on a conflict is the
 conductor's (3708), which reads the event.
+
+`--until-event --after E<n>` is how the watcher reaches a conductor
+(ticket 3708): `E<n>` is the conductor's last handled event, and the
+watcher exits 0 at the first pass after which the journal holds an
+event with a later id of a kind the conduct skill acts on (`conflict`,
+`cleared`, `finish`, `outcome-unknown`, `problem`, `resolved`,
+`report`, `rework`, `land-step`), whoever wrote it: its own pass, a
+`watch --once` the user or another session ran, a second watcher, a
+run. It prints those events, a line each. An event already there when
+it starts ends it at its first pass; a pass that writes none doesn't.
+A harness that notifies on a background command's exit runs it so, and
+the conductor starts it again with its new cursor once it has handled
+them.

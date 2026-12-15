@@ -1,0 +1,133 @@
+// The harnesses' capability matrix (Shuyi Engine's ADR-0187 §6, ticket
+// 3708): what each harness offers a conductor, and each model word's
+// argument there. `shuyi-crew harness` prints it, and the conduct skill
+// reads it through that command, so a project that installs the skill
+// needs no copy of this file.
+//
+// A cell is `Known` (checked on its date, with what was checked),
+// `ToVerify` (checked on the day its adapter is built: until then the
+// conductor treats it as absent) or `No`. A missing capability degrades
+// to the CLI's own check, never to no check.
+//
+// A model word maps to an argument that was checked, with the date and
+// the source; a word with no mapping for a harness is an error, never a
+// guess or the harness's default.
+(
+    version: 1,
+    models: [
+        (
+            word: "opus-5.5",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-opus-5-5",
+                    checked: "2026-12-15",
+                    source: "the claude-api skill's model table (cached 2026-11-03)",
+                ),
+            ],
+        ),
+        (
+            word: "sonnet-5",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-sonnet-5",
+                    checked: "2026-12-15",
+                    source: "the claude-api skill's model table (cached 2026-11-03)",
+                ),
+            ],
+        ),
+        // No Codex identifier was checked for these words: launching one
+        // on Codex is an error until a row names its argument.
+        (word: "gpt-6.1-sol", family: "openai", args: []),
+        (word: "gpt-6.1-terra", family: "openai", args: []),
+    ],
+    harnesses: [
+        (
+            name: "claude-code",
+            title: "Claude Code",
+            rows: [
+                (row: ParallelWorkers, cell: Known("subagents, background, worktree isolation (ADR-0187 §6, 2026-12-01)")),
+                (row: WavesAsAScript, cell: Known("workflow scripts in the chat (ADR-0187 §6, 2026-12-01)")),
+                (row: RehydrateAfterCompaction, cell: Known("`SessionStart` on `compact`, `additionalContext` (ADR-0187 §6, 2026-12-01)")),
+                (row: ClaimOnWrite, cell: Known("`PreToolUse` on `Edit`/`Write`, subagents too (ADR-0187 §6, 2026-12-01)")),
+                (row: VetoOfDone, cell: Known("`Stop`, `SubagentStop`, `TaskCompleted` (ADR-0187 §6, 2026-12-01)")),
+                (row: StructuredQuestions, cell: Known("`AskUserQuestion`; MCP elicitation (ADR-0187 §6, 2026-12-01)")),
+                (row: RefuseSubagentSpawn, cell: ToVerify("a `PreToolUse` hook on the sub-agent tool may deny it; checked when the mod's hook is built")),
+                (row: ReportsUsageOrRateLimit, cell: ToVerify("a sub-agent's result gives its tokens, tool uses and time; the usage limit's window to verify")),
+                (row: LongestForegroundCall, cell: Known("Bash: 2 minutes by default, 10 at most (its tool's description, 2026-12-15)")),
+                (row: NotifiesOnBackgroundExit, cell: Known("Bash `run_in_background` wakes the session when the command exits (its tool's description, 2026-12-15)")),
+                (row: UnansweredPermissionPrompt, cell: ToVerify("whether an unattended sub-agent's prompt denies or pauses")),
+                (row: ReportsWaitingForInput, cell: ToVerify("whether a waiting sub-agent is reported")),
+                (row: ListAndStopSessions, cell: ToVerify("background agents have ids and a stop tool; listing them to verify")),
+            ],
+            usage: [Tokens, ToolCalls, WallMs],
+            budget: None,
+        ),
+        (
+            name: "codex",
+            title: "Codex",
+            rows: [
+                (row: ParallelWorkers, cell: Known("subagents in parallel; no worktree each (ADR-0187 §6, 2026-12-01)")),
+                (row: WavesAsAScript, cell: No("none in the chat; only `codex exec` or the SDK from outside (ADR-0187 §6, §8)")),
+                (row: RehydrateAfterCompaction, cell: Known("`SessionStart` on `compact`, `additionalContext` (ADR-0187 §6, 2026-12-01)")),
+                (row: ClaimOnWrite, cell: Known("`PreToolUse` on `apply_patch` (ADR-0187 §6, 2026-12-01)")),
+                (row: VetoOfDone, cell: Known("`Stop`, `SubagentStop`, continue with a reason (ADR-0187 §6, 2026-12-01)")),
+                (row: StructuredQuestions, cell: ToVerify("MCP elicitation only with a granular approval policy")),
+                (row: RefuseSubagentSpawn, cell: ToVerify("")),
+                (row: ReportsUsageOrRateLimit, cell: ToVerify("")),
+                (row: LongestForegroundCall, cell: ToVerify("")),
+                (row: NotifiesOnBackgroundExit, cell: ToVerify("")),
+                (row: UnansweredPermissionPrompt, cell: ToVerify("")),
+                (row: ReportsWaitingForInput, cell: ToVerify("")),
+                (row: ListAndStopSessions, cell: ToVerify("")),
+            ],
+            usage: [],
+            budget: None,
+        ),
+        (
+            name: "cursor",
+            title: "Cursor",
+            rows: [
+                (row: ParallelWorkers, cell: Known("subagents, worktrees, cloud agents (ADR-0187 §6, 2026-12-01)")),
+                (row: WavesAsAScript, cell: ToVerify("known in its terminal UI (`.grok/workflows/`); in the editor to verify")),
+                (row: RehydrateAfterCompaction, cell: ToVerify("`preCompact` only observes")),
+                (row: ClaimOnWrite, cell: ToVerify("`preToolUse` with a `Write` matcher")),
+                (row: VetoOfDone, cell: Known("in the editor: `stop` with `followup_message` (ADR-0187 §6, 2026-12-01)")),
+                (row: StructuredQuestions, cell: ToVerify("MCP elicitation known; multiple choice to verify")),
+                (row: RefuseSubagentSpawn, cell: ToVerify("")),
+                (row: ReportsUsageOrRateLimit, cell: ToVerify("")),
+                (row: LongestForegroundCall, cell: ToVerify("")),
+                (row: NotifiesOnBackgroundExit, cell: ToVerify("")),
+                (row: UnansweredPermissionPrompt, cell: ToVerify("")),
+                (row: ReportsWaitingForInput, cell: ToVerify("")),
+                (row: ListAndStopSessions, cell: ToVerify("")),
+            ],
+            usage: [],
+            budget: None,
+        ),
+        (
+            name: "bare-mcp",
+            title: "A bare MCP client",
+            rows: [
+                (row: ParallelWorkers, cell: No("none (ADR-0187 §6)")),
+                (row: WavesAsAScript, cell: ToVerify("the tasks extension runs a server's own long work, not workers")),
+                (row: RehydrateAfterCompaction, cell: No("none; the `status` tool and the charter refusal (ADR-0187 §6)")),
+                (row: ClaimOnWrite, cell: No("none; git's pre-commit hook (ADR-0187 §6)")),
+                (row: VetoOfDone, cell: No("none (ADR-0187 §6)")),
+                (row: StructuredQuestions, cell: Known("elicitation, optional for clients (ADR-0187 §6, 2026-12-01)")),
+                (row: RefuseSubagentSpawn, cell: No("it starts no sub-agents")),
+                (row: ReportsUsageOrRateLimit, cell: No("")),
+                (row: LongestForegroundCall, cell: ToVerify("")),
+                (row: NotifiesOnBackgroundExit, cell: No("")),
+                (row: UnansweredPermissionPrompt, cell: ToVerify("")),
+                (row: ReportsWaitingForInput, cell: No("")),
+                (row: ListAndStopSessions, cell: No("")),
+            ],
+            usage: [],
+            budget: None,
+        ),
+    ],
+)

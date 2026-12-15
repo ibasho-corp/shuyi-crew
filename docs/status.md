@@ -23,6 +23,7 @@ In this order:
 | `blocked` | the held items whose why is a blocker not done |
 | `checks` | each item's last `checks` landing step, when it failed and its run (the one open on its branch then; several starts from before ticket 0014 are one run, open until its last start is closed) hasn't ended since: a late finish of an earlier run keeps a successor's failure, and a check written with no open run ends with a run that began after it |
 | `playtest`, `questions` | none yet: no store holds them (3710, 3712) |
+| `problems` | each open problem a run reported (`shuyi-crew problem`, ticket 3708): its event as a ref, its item, its kind, and whether it holds the item |
 | `next_action` | the one next step |
 | `limits` | the budget, and what was cut |
 
@@ -34,8 +35,9 @@ answer: a stall shows as a number that grows.
 The **next action** is the first of: fix an item's failing check (then
 read the charter and land it again with `--ack R<n>`); start
 a worker on the first item to run; start the first speculative item;
-wait for a running item; nothing can start (every ready item waits);
-nothing is ready.
+settle a blocking problem (fix what it reports or ask the user, then
+resolve it); wait for a running item; nothing can start (every ready
+item waits); nothing is ready.
 
 ## The budget
 
@@ -47,9 +49,10 @@ their end, one row at a time, in this order:
 1. the charter's rule ids (`shuyi-crew charter` prints them all);
 2. the blocked rows (`shuyi-crew plan` lists them);
 3. the held rows;
-4. the failing checks (`shuyi-crew journal` has each landing step);
-5. the running rows' claims;
-6. the brief, to its first line, then to 160 bytes.
+4. the open problems (`shuyi-crew journal` has each);
+5. the failing checks (`shuyi-crew journal` has each landing step);
+6. the running rows' claims;
+7. the brief, to its first line, then to 160 bytes.
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
@@ -98,7 +101,7 @@ reports it, a `usage` line; neither is invented here.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[]}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[]}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any

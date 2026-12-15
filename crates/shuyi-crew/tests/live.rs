@@ -419,3 +419,208 @@ fn a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost()
     let journal = events(&main);
     assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
 }
+
+#[test]
+fn a_sub_agents_branch_commits_what_its_parent_holds_exclusively() {
+    let main = folder("parent/repo");
+    repo(&main);
+    let a = worktree(&main, "t1-a");
+    let other = worktree(&main, "t2-b");
+    ok(&a, &["journal", "start", "0001", "--session", "task-1"]);
+    stage_rules(&a, "two, by the parent");
+    assert!(ok(&a, &["claim", "--staged"]).contains("claimed  rules"));
+    git(&a, &["commit", "--quiet", "-m", "parent"]);
+
+    // The child's branch starts under the parent's run, from its commit.
+    let child = worktree(&a, "t1-a-sub");
+    let out = crew(&child, &["journal", "start", "0001", "--parent", "t2-b"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("no open start of `0001`"), "{out:?}");
+    ok(&child, &["journal", "start", "0001", "--parent", "t1-a"]);
+    stage_rules(&child, "two, by the child");
+    let said = ok(&child, &["claim", "--staged"]);
+    assert!(said.contains("holds them already"), "{said}");
+
+    // Another run is still refused, whichever of the two holds it.
+    stage_rules(&other, "two, by another");
+    let out = crew(&other, &["claim", "--staged"]);
+    assert!(!out.status.success(), "{out:?}");
+
+    // The child is no run of its own: one start takes a slot, and no claim
+    // of its branch's name was written.
+    let journal = events(&main);
+    let starts = of_kind(&journal, "start");
+    assert_eq!(starts[0]["session"], "task-1");
+    assert_eq!(starts[1]["parent"], "t1-a");
+    let claims = of_kind(&journal, "claim");
+    assert!(
+        claims
+            .iter()
+            .all(|c| c["branch"] != "t1-a-sub"
+                || c["resources"].as_array().is_some_and(Vec::is_empty)),
+        "{claims:?}"
+    );
+}
+
+#[test]
+fn a_finish_outside_the_set_is_refused_naming_it_and_a_session_end_keeps_the_start() {
+    let main = folder("outcomes/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    ok(&a, &["journal", "start", "0001"]);
+    let out = crew(&a, &["journal", "finish", "0001", "failed"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(stderr(&out).contains("ended-unfinished"), "{out:?}");
+    ok(
+        &a,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "errored:api",
+            "--why",
+            "the API was down",
+        ],
+    );
+    // The run's start is still open: a start again journals nothing.
+    let out = crew(&a, &["journal", "start", "0001"]);
+    assert!(stderr(&out).contains("already started"), "{out:?}");
+    ok(&a, &["journal", "finish", "0001", "landed"]);
+    let journal = events(&main);
+    let finishes = of_kind(&journal, "finish");
+    assert_eq!(finishes[0]["outcome"], "errored:api");
+    assert_eq!(finishes[0]["why"], "the API was down");
+    assert_eq!(finishes[1]["outcome"], "landed");
+}
+
+#[test]
+fn each_session_has_one_usage_event_its_unreported_fields_absent() {
+    let main = folder("usage/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    ok(&a, &["journal", "start", "0001"]);
+    let file = main.join("usage.json");
+    let path = file.to_string_lossy().into_owned();
+    // What the fixture harness (claude-code's row: tokens, tool calls, time)
+    // reported of the worker, then of its sub-agent.
+    fs::write(
+        &file,
+        r#"{"tokens":{"input":1200,"output":300},"tool_calls":14,"wall_ms":90000}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let usage = |role: &'static str, extra: &[&'static str]| -> Output {
+        let mut args = vec![
+            "journal",
+            "usage",
+            "0001",
+            "--harness",
+            "claude-code",
+            "--role",
+            role,
+            "--effort",
+            "high",
+            "--file",
+            &path,
+        ];
+        args.extend_from_slice(extra);
+        crew(&a, &args)
+    };
+    assert!(usage("worker", &[]).status.success());
+    assert!(usage("sub-agent", &[]).status.success());
+    // The finish is written whatever the usage does next.
+    ok(&a, &["journal", "finish", "0001", "landed"]);
+    fs::write(&file, r#"{"cost":"0.40 USD"}"#).unwrap_or_else(|e| panic!("{e}"));
+    let out = usage("validator", &["--start", "E1"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("doesn't report"), "{out:?}");
+
+    let journal = events(&main);
+    let usages = of_kind(&journal, "usage");
+    assert_eq!(usages.len(), 2);
+    for u in &usages {
+        assert_eq!(u["start"], "E1");
+        assert_eq!(u["tool_calls"], 14);
+        assert_eq!(u["tokens"]["output"], 300);
+        assert!(u.get("cost").is_none() && u.get("turns").is_none(), "{u}");
+        assert!(
+            u["config"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("sha256:"))
+        );
+    }
+    assert_eq!(usages[1]["role"], "sub-agent");
+    assert_eq!(of_kind(&journal, "finish")[0]["outcome"], "landed");
+}
+
+/// `watch --until-event --after <cursor> --every 1` in `dir`, running.
+fn watcher(dir: &Path, cursor: &str) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args([
+            "watch",
+            "--until-event",
+            "--after",
+            cursor,
+            "--every",
+            "1",
+            "--base",
+            "main",
+        ])
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+/// What `child` printed once it exited 0 within `secs`, or a panic.
+fn ended(mut child: std::process::Child, secs: u64) -> String {
+    for _ in 0..secs * 10 {
+        if let Some(status) = child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
+            assert!(status.success(), "{status:?}");
+            let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+            return String::from_utf8_lossy(&out.stdout).into_owned();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    panic!("the watcher didn't end within {secs}s");
+}
+
+#[test]
+fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
+    let main = folder("until/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    ok(&a, &["journal", "start", "0001"]);
+    ok(&b, &["journal", "start", "0002"]);
+
+    // Passes that write nothing don't end it.
+    let mut child = watcher(&main, "E2");
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    assert!(
+        child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
+        "it ended with nothing after E2"
+    );
+    // A conflict, written by a separate `watch --once` or by its own next
+    // pass, whichever comes first, ends it.
+    for (dir, item) in [(&a, "0001"), (&b, "0002")] {
+        stage_rules(dir, &format!("two, by {item}"));
+        git(dir, &["commit", "--quiet", "-m", item]);
+    }
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    let printed = ended(child, 15);
+    assert!(printed.contains("\"kind\":\"conflict\""), "{printed}");
+    assert_eq!(printed.lines().count(), 1, "printed once: {printed}");
+
+    // An event already after the cursor ends it at its first pass.
+    let printed = ended(watcher(&main, "E2"), 15);
+    assert!(printed.contains("\"conflict\""), "{printed}");
+
+    // Its own pass writing one ends it too: `b` goes back to main, and the
+    // pass journals `cleared`.
+    let child = watcher(&main, "E3");
+    git(&b, &["reset", "--quiet", "--hard", "main"]);
+    let printed = ended(child, 15);
+    assert!(printed.contains("\"kind\":\"cleared\""), "{printed}");
+}

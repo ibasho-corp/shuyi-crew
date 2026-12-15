@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::Bound;
-use shuyi_crew_plan::{BUDGET, CapLine, CheckIn, RunningIn, Status, StatusInput};
+use shuyi_crew_plan::{BUDGET, CapLine, CheckIn, ProblemIn, RunningIn, Status, StatusInput};
 
 use crate::charter;
 use crate::config::Config;
@@ -143,6 +143,23 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         last: by_item,
         checks: failing_checks(&events),
         events: events.last().map_or(0, number),
+        problems: crate::problem::open_problems(&events)
+            .into_iter()
+            .filter_map(|e| match &e.kind {
+                Kind::Problem {
+                    item,
+                    class,
+                    blocking,
+                    ..
+                } => Some(ProblemIn {
+                    event: number(e),
+                    item: item.clone(),
+                    kind: class.clone(),
+                    blocking: *blocking,
+                }),
+                _ => None,
+            })
+            .collect(),
     };
 
     let at: BTreeMap<u64, u64> = events.iter().map(|e| (number(e), e.at)).collect();
@@ -263,7 +280,12 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
                 });
                 last.insert(item, failed);
             }
-            Kind::Finish { item, start, .. } => {
+            Kind::Finish {
+                item,
+                start,
+                outcome,
+                ..
+            } if crate::store::finish_closes(outcome, start.as_ref()) => {
                 let run = match start {
                     Some(id) => start_number(id).and_then(|n| runs.of.get(&n).copied()),
                     // A finish from before 0014 closes its own branch's run.
@@ -630,6 +652,7 @@ mod tests {
                 log: None,
                 commit: None,
                 paths: vec![],
+                ms: None,
             },
         }
     }
@@ -652,6 +675,8 @@ mod tests {
             let kind = Kind::Start {
                 item: "a".to_owned(),
                 worktree: "w".to_owned(),
+                session: None,
+                parent: None,
             };
             on(event(id, kind), b)
         };
@@ -660,6 +685,7 @@ mod tests {
                 item: "a".to_owned(),
                 outcome: "landed".to_owned(),
                 start: Some(start.to_owned()),
+                why: None,
             };
             on(event(id, kind), "main")
         };
@@ -689,6 +715,8 @@ mod tests {
         let kind = Kind::Start {
             item: "a".to_owned(),
             worktree: "w".to_owned(),
+            session: None,
+            parent: None,
         };
         on(event(id, kind), b)
     }
@@ -698,6 +726,7 @@ mod tests {
             item: "a".to_owned(),
             outcome: "landed".to_owned(),
             start: start.map(str::to_owned),
+            why: None,
         };
         on(event(id, kind), b)
     }
@@ -790,6 +819,7 @@ mod tests {
                 item: "b".to_owned(),
                 outcome: "abandoned".to_owned(),
                 start: None,
+                why: None,
             },
             ..step(4, "b", true)
         };

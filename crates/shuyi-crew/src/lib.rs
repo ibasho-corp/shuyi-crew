@@ -5,6 +5,7 @@
 pub mod answers;
 pub mod cap;
 pub mod git;
+pub mod harness;
 pub mod ids;
 pub mod machine;
 pub mod refs;

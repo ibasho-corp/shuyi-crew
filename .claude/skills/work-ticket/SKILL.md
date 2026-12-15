@@ -29,7 +29,11 @@ this page are the review.
    doing becomes a ticket (`write-ticket`), never code in this PR. Keep
    `AGENTS.md`'s rules: no engine crate, no parsing of a project's files,
    state only under `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`,
-   the mod fails open, the planner pure.
+   the mod fails open, the planner pure. When the environment or the
+   ticket, not the code, is what's wrong, report it (`shuyi-crew problem
+   <item> --kind env|tool|ticket|other --what <text>`) and carry on with
+   what doesn't depend on it, unless it is blocking, which stops you at
+   your next checkpoint.
 4. **Verify** before each push:
 
    ```sh

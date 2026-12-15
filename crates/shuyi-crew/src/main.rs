@@ -15,10 +15,13 @@ mod charter;
 mod claim;
 mod config;
 mod context;
+mod harness_cmd;
 mod id;
 mod land;
 mod live;
 mod plan;
+mod problem;
+mod report;
 mod run;
 mod status;
 mod store;
@@ -55,7 +58,7 @@ usage:
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{HARNESS}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
@@ -73,6 +76,9 @@ fn help() -> String {
         .replace("{LIVE}", live::HELP)
         .replace("{LAND}", land::HELP)
         .replace("{ID}", id::HELP)
+        .replace("{HARNESS}", harness_cmd::HELP)
+        .replace("{PROBLEM}", problem::HELP)
+        .replace("{REPORT}", report::HELP)
 }
 
 /// A subcommand, its arguments checked.
@@ -88,6 +94,8 @@ enum Subcommand {
     Live(live::Live),
     Land(land::Args),
     Id(id::Args),
+    Problem(problem::Args),
+    Report(report::Args),
 }
 
 fn main() -> ExitCode {
@@ -95,7 +103,11 @@ fn main() -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A state-changing call quotes a read id (ticket 3705): its flags are
     // taken out here, and checked once the project is read.
-    let (words, gate) = if charter::gated(&words) {
+    // A blocking problem and a resolve change the plan (ticket 3708).
+    let gated = charter::gated(&words)
+        || (words.first() == Some(&"problem")
+            && (words.contains(&"--blocking") || words.contains(&"--resolve")));
+    let (words, gate) = if gated {
         match charter::take(&words) {
             Ok((rest, gate)) => (rest, Some(gate)),
             Err(e) => return usage(&e),
@@ -120,6 +132,7 @@ fn main() -> ExitCode {
     if let Some(gate) = &gate {
         let call = match &subcommand {
             Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
+            Subcommand::Problem(args) => format!("problem {}", args.item()),
             _ => "claim".to_owned(),
         };
         if let Err(code) = charter::check(root, &config, gate, &call) {
@@ -134,6 +147,8 @@ fn main() -> ExitCode {
         Subcommand::Charter(worker) => charter::charter(root, &config, worker.as_deref()),
         Subcommand::Land(args) => land::run(root, &config, args),
         Subcommand::Id(args) => id::run(root, &config, args),
+        Subcommand::Problem(args) => problem::run(root, args),
+        Subcommand::Report(args) => report::run(root, &config, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     match result {
@@ -164,6 +179,15 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
                 )),
             });
         }
+        _ if let Some(parsed) = harness_cmd::parse(words) => {
+            return Err(match parsed {
+                Ok(args) => match harness_cmd::run(args) {
+                    Ok(code) => code,
+                    Err(e) => error(&e),
+                },
+                Err(e) => usage(&e),
+            });
+        }
         ["items"] => Subcommand::Items,
         ["footprint", id] => Subcommand::Footprint((*id).to_owned()),
         ["conflicts", ids @ ..] if !ids.is_empty() => {
@@ -189,6 +213,14 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             Ok(args) => Subcommand::Land(args),
             Err(e) => return Err(usage(&e)),
         },
+        _ if let Some(parsed) = report::parse(words) => match parsed {
+            Ok(args) => Subcommand::Report(args),
+            Err(e) => return Err(usage(&e)),
+        },
+        _ if let Some(parsed) = problem::parse(words) => match parsed {
+            Ok(args) => Subcommand::Problem(args),
+            Err(e) => return Err(usage(&e)),
+        },
         _ if let Some(parsed) = id::parse(words) => match parsed {
             Ok(args) => Subcommand::Id(args),
             Err(e) => return Err(usage(&e)),
@@ -210,7 +242,9 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Charter(_)
         | Subcommand::Live(_)
         | Subcommand::Land(_)
-        | Subcommand::Id(_) => &[],
+        | Subcommand::Id(_)
+        | Subcommand::Problem(_)
+        | Subcommand::Report(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -254,7 +288,9 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Charter(_)
         | Subcommand::Live(_)
         | Subcommand::Land(_)
-        | Subcommand::Id(_) => {
+        | Subcommand::Id(_)
+        | Subcommand::Problem(_)
+        | Subcommand::Report(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -377,6 +413,9 @@ mod tests {
             live::HELP,
             land::HELP,
             id::HELP,
+            problem::HELP,
+            report::HELP,
+            harness_cmd::HELP,
         ] {
             let first = block.lines().next().unwrap_or_default();
             assert!(first.starts_with("  shuyi-crew "), "{first:?}");

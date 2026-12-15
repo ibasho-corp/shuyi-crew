@@ -25,7 +25,7 @@
       "required": ["item", "code", "why", "last", "age"],
       "properties": {
         "item": { "type": "string" },
-        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle"] },
+        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem"] },
         "why": { "type": "string", "maxLength": 160 },
         "last": { "$ref": "#/$defs/last" },
         "age": { "$ref": "#/$defs/age" }
@@ -94,7 +94,7 @@
     "answer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "digest", "brief", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "next_action", "limits", "clock"],
+      "required": ["schema", "digest", "brief", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
       "properties": {
         "schema": { "const": "shuyi-crew/status/v1" },
         "digest": { "$ref": "#/$defs/digest" },
@@ -174,6 +174,21 @@
         },
         "playtest": { "type": "null", "description": "No store holds a playtest yet." },
         "questions": { "type": "array", "maxItems": 0, "description": "No store holds a question yet." },
+        "problems": {
+          "type": "array",
+          "description": "The open problems runs reported (ticket 3708), oldest first.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ref", "item", "kind", "blocking"],
+            "properties": {
+              "ref": { "$ref": "#/$defs/ref" },
+              "item": { "type": "string" },
+              "kind": { "enum": ["env", "tool", "ticket", "other"] },
+              "blocking": { "type": "boolean" }
+            }
+          }
+        },
         "next_action": { "type": "string" },
         "limits": {
           "type": "object",

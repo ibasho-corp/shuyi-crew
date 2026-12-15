@@ -188,6 +188,20 @@ impl<'x> Live<'x> {
         for q in questions {
             reasons.push((Code::Question, format!("waits for {q} (blocking question)")));
         }
+        let mut problems: Vec<_> = params
+            .open_problems
+            .iter()
+            .filter(|(_, held)| *held == item.id)
+            .map(|(p, _)| p)
+            .collect();
+        problems.sort();
+        problems.dedup();
+        for p in problems {
+            reasons.push((
+                Code::Problem,
+                format!("held by problem {p} (blocking; `shuyi-crew problem --resolve {p}`)"),
+            ));
+        }
         reasons
     }
 

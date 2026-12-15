@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/work-report.v1.json",
+  "title": "A worker's report on one item (ticket 3708), at most 4,096 bytes",
+  "description": "It opens with what failed or was skipped, what is unverified, and what changed outside the ticket's Scope. `shuyi-crew report` checks it and computes the actual footprint from the branch's diff; a `footprint` the worker gives is kept apart, and a mismatch is recorded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "item", "failed", "skipped", "unverified", "outside_scope", "changed", "acceptance", "questions", "proposed", "subagents", "problems"],
+  "properties": {
+    "schema": { "const": "shuyi-crew/work-report/v1" },
+    "item": { "type": "string" },
+    "failed": { "type": "array", "items": { "type": "string" }, "description": "What failed." },
+    "skipped": { "type": "array", "items": { "type": "string" }, "description": "What was skipped." },
+    "unverified": { "type": "array", "items": { "type": "string" }, "description": "What is unverified." },
+    "outside_scope": { "type": "array", "items": { "type": "string" }, "description": "What changed outside the ticket's Scope." },
+    "changed": { "type": "array", "items": { "type": "string" }, "description": "The resources changed." },
+    "acceptance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["line", "result"],
+        "properties": {
+          "line": { "type": "string" },
+          "result": { "enum": ["pass", "fail", "unchecked"] },
+          "ref": { "type": "string", "description": "The evidence: a test by name, a CI job, a line of the diff." }
+        }
+      }
+    },
+    "questions": { "type": "array", "items": { "type": "string" } },
+    "proposed": { "type": "array", "items": { "type": "string" }, "description": "Items proposed, never started." },
+    "footprint": { "type": "array", "items": { "type": "string" }, "description": "The paths the worker says it changed: kept apart from the computed list." },
+    "subagents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "most_at_once"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "most_at_once": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "problems": { "type": "array", "items": { "type": "string", "pattern": "^E[1-9][0-9]*$" }, "description": "The problem events it wrote." }
+  }
+}
