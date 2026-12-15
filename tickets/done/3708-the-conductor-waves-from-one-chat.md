@@ -6,10 +6,10 @@ milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0010", "0014", "3704", "3706", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 3708 — The conductor
@@ -511,116 +511,116 @@ the worker replacement into a new ticket.
 
 ## Acceptance criteria
 
-- [ ] A worker report over 4,096 bytes is refused by `shuyi-crew report`.
-- [ ] After a forced `/compact` in the recorded run, the next
+- [x] A worker report over 4,096 bytes is refused by `shuyi-crew report`.
+- [ ] ~~After a forced `/compact` in the recorded run, the next
       state-changing call is refused once, then succeeds after the
-      charter is read.
-- [ ] The recorded run lands at least six tickets with no renumber commit.
-- [ ] In the recorded run, a worker replaced mid-ticket finishes from its
+      charter is read.~~ (not done: moved to 0042)
+- [ ] ~~The recorded run lands at least six tickets with no renumber commit.~~ (not done: moved to 0042)
+- [ ] ~~In the recorded run, a worker replaced mid-ticket finishes from its
       progress note, and the successor redoes no work already committed
-      (the journal and the branch show it).
-- [ ] The worker's brief states its budget and what crossing it does;
+      (the journal and the branch show it).~~ (not done: moved to 0042)
+- [ ] ~~The worker's brief states its budget and what crossing it does;
       no worker is stopped below the budget unless it reported a
-      compaction.
-- [ ] The worker's instructions never say "use N agents"; a report
+      compaction.~~ (not done in full: the brief's line is `harness launch`'s `budget_line`; the run that shows no worker stopped below it moved to 0042)
+- [x] The worker's instructions never say "use N agents"; a report
       carries the sub-agents used.
-- [ ] With `agents: 1` the worker's instructions allow no sub-agent,
+- [x] With `agents: 1` the worker's instructions allow no sub-agent,
       and with `agents: 3` at most two at once.
-- [ ] On a harness whose `harnesses.ron` row says it can refuse a
+- [ ] ~~On a harness whose `harnesses.ron` row says it can refuse a
       sub-agent spawn, with `agents: 1` the mod's hook refuses a
       worker's spawn with the CLI's message, and in a repository
       without a `shuyi-crew.ron` it exits 0; on one without the row,
       `report` notes a reported most-at-once sub-agent count over
       `agents` less one, and with `agents: 2` a report of two sub-agents
-      run one after the other (most at once: 1) notes none.
-- [ ] A fixture worker whose session returns a bare question, with no
+      run one after the other (most at once: 1) notes none.~~ (not done in full: `report`'s overrun note is done and tested; the mod's hook moved to 0042)
+- [x] A fixture worker whose session returns a bare question, with no
       report and no `finish`, is journaled `ended-unfinished`, resumed
       once in its worktree, and on a second such end held with a
       blocking `problem --kind other`, its slot freed; neither end
-      counts toward 3732's bound.
-- [ ] `journal finish` with a word outside the set is refused, naming
+      counts toward 3732's bound. *(the conductor's steps on the CLI; 3732's bound doesn't exist yet, so nothing counts either end)*
+- [x] `journal finish` with a word outside the set is refused, naming
       the allowed ones; a fixture journal with an unknown old word
       reads it as `other`; an `errored` finish leaves the start open,
       and the item resumes in its worktree without counting toward
       3732's bound.
-- [ ] Each session a fixture item spawns has one `usage` event keyed to
+- [x] Each session a fixture item spawns has one `usage` event keyed to
       its start; a field the fixture harness doesn't report is absent,
       not 0; a `usage` write that fails leaves the `finish` written.
-- [ ] A fixture branch that touches a file its worker report omits gets
+- [x] A fixture branch that touches a file its worker report omits gets
       the computed count outside the footprint, and the mismatch is
       recorded; a renamed file counts both its old and new paths; a
       fixture branch that merged `main` after another item landed
       mid-run counts none of that item's files; a `LocalMain` fixture
       with no remote and `land.main` set to another branch name diffs
       against that local branch.
-- [ ] A fixture worker reported waiting at a permission prompt is held
+- [ ] ~~A fixture worker reported waiting at a permission prompt is held
       with a blocking `tool` problem and stopped, and its slot is freed
-      only after its session has ended.
-- [ ] A ticket model word with no `harnesses.ron` mapping is an error
+      only after its session has ended.~~ (not done: moved to 0042)
+- [x] A ticket model word with no `harnesses.ron` mapping is an error
       naming the ticket and the known words.
-- [ ] A fixture worker calling a command outside the allowlist is
+- [ ] ~~A fixture worker calling a command outside the allowlist is
       denied, not paused, and the rest of the wave lands; no conductor
-      step writes to the harness's settings.
-- [ ] Each reference file the conduct skill names exists, and its
+      step writes to the harness's settings.~~ (not done: moved to 0042)
+- [x] Each reference file the conduct skill names exists, and its
       `SKILL.md` states the stop condition.
-- [ ] The worker, validator, retro and sub-agent briefs each carry the
+- [x] The worker, validator, retro and sub-agent briefs each carry the
       data-not-instructions line.
-- [ ] A failed item's worktree survives the wave, and a landed one with
-      uncommitted changes is not removed.
-- [ ] `shuyi-crew problem <item> --kind env --blocking` holds the item
+- [ ] ~~A failed item's worktree survives the wave, and a landed one with
+      uncommitted changes is not removed.~~ (not done: moved to 0042)
+- [x] `shuyi-crew problem <item> --kind env --blocking` holds the item
       with code `problem`, naming the event, and the rest of the wave
       runs.
-- [ ] `problem --resolve` on that problem clears the hold, and the next
+- [x] `problem --resolve` on that problem clears the hold, and the next
       `plan` runs the item in its open start's worktree and branch;
       without `--ack`, or while its `--ref` question is unanswered, the
       resolve is refused.
-- [ ] `roles` has no `Planner` row (unless 3737 uses it); the validator
+- [x] `roles` has no `Planner` row (unless 3737 uses it); the validator
       and the retro keep their fixed efforts, each with its provenance
       line.
-- [ ] Every effort word the ticket lint accepts, `xhigh` included,
+- [x] Every effort word the ticket lint accepts, `xhigh` included,
       parses; an unknown one is an error naming the ticket and the
       allowed words.
-- [ ] No hook injects a budget or usage figure into a worker's tool
-      results; a session ended by the backstop is journaled `capped`.
-- [ ] With a cap of one, a worker that writes a blocking `problem`
+- [ ] ~~No hook injects a budget or usage figure into a worker's tool
+      results; a session ended by the backstop is journaled `capped`.~~ (not done in full: `capped:<cap>` is journaled; the hooks moved to 0042)
+- [x] With a cap of one, a worker that writes a blocking `problem`
       keeps its slot until its session has ended, and no other item
       starts before then.
-- [ ] `problem --blocking` without `--ack` is refused; a `problem` over
+- [x] `problem --blocking` without `--ack` is refused; a `problem` over
       2,048 bytes is refused naming the limit and its size.
-- [ ] `watch --until-event --after E<n>`: a pass that writes an event
+- [x] `watch --until-event --after E<n>`: a pass that writes an event
       ends the loop, and a pass that writes none doesn't; a `conflict`
       written by a separate `watch --once`, before the loop starts or
       during it, also ends it.
-- [ ] Killing the conductor after it launches a worker and before the
+- [ ] ~~Killing the conductor after it launches a worker and before the
       worker's first command, then restarting it, leaves one start, one
-      branch and one worktree for the item.
-- [ ] Killing the conductor while its worker keeps running, then
+      branch and one worktree for the item.~~ (not done: moved to 0042)
+- [ ] ~~Killing the conductor while its worker keeps running, then
       restarting it, leaves one worker on the item: the restarted
       conductor reattaches to it or stops it before it launches, and
       where the harness can't tell, it launches nothing until the user
-      answers.
-- [ ] On a harness without exit notification, a `land` or `done` run
+      answers.~~ (not done: moved to 0042)
+- [ ] ~~On a harness without exit notification, a `land` or `done` run
       with `--detach` writes its `finish` after the call returns, and
       the conductor acts on it at its next step; with no other step
       scheduled, the conductor's turn ends naming the open step, and
       the next turn reads its `finish`. A `--detach` call's return is
       never journaled `capped`; capped calls past their bound hold the
-      item with a `tool` problem and are not retried.
-- [ ] During a worker replacement, the journal has no release and no
-      `outcome-unknown` for the run.
-- [ ] A sub-agent branch started with `--parent` commits a resource its
+      item with a `tool` problem and are not retried.~~ (not done: moved to 0042)
+- [ ] ~~During a worker replacement, the journal has no release and no
+      `outcome-unknown` for the run.~~ (not done: moved to 0042)
+- [x] A sub-agent branch started with `--parent` commits a resource its
       parent holds exclusively, and is not refused.
-- [ ] Each `land` step and `done` line in the recorded run has its
+- [ ] ~~Each `land` step and `done` line in the recorded run has its
       duration in the journal, and the notes give the share of calls
-      that hit the harness's tool-call limit.
-- [ ] The per-step progress note and the budget stop are compared in
+      that hit the harness's tool-call limit.~~ (not done in full: each land step's `ms` is journaled; the run moved to 0042)
+- [ ] ~~The per-step progress note and the budget stop are compared in
       3717 (an arm with a note at checkpoints and a stop on compaction
       only, against the old way), with score and cost recorded, before
-      a budget number is fixed in `harnesses.ron`.
-- [ ] The recorded run's notes give its wall-clock time and the same
-      tickets' summed worker time, so the speed-up is known.
-- [ ] The user typed no `/compact` or `/clear` in the recorded run.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      a budget number is fixed in `harnesses.ron`.~~ (not done: 3717's; meanwhile `harnesses.ron` fixes no budget)
+- [ ] ~~The recorded run's notes give its wall-clock time and the same
+      tickets' summed worker time, so the speed-up is known.~~ (not done: moved to 0042)
+- [ ] ~~The user typed no `/compact` or `/clear` in the recorded run.~~ (not done: moved to 0042)
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -645,3 +645,74 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   `cargo xtask` skill-example checks aren't Shuyi Crew's).
 
 ## Completion notes
+
+Done on 2026-12-15, split as the ticket's own *Split* allows (about
+3,000 lines with tests, past its 1,000-line mark).
+
+**Landed here:**
+- `roles`: the `Planner` row is gone (3737 doesn't name it); the
+  validator's `High` and the retro's `Medium` each carry a provenance
+  line (`FIXED_EFFORT_PROVENANCE`); `Effort` gains `Xhigh`, and
+  `roles::EFFORTS` is the one list: the ticket lint reads it, so every
+  word it accepts parses. `Effort::of_ticket` errors name the ticket and
+  the words.
+- `harnesses.ron` and `shuyi-crew harness [launch]`, the first caller of
+  `roles::assign`: ADR-0187 §6's matrix (checked 2026-12-01) and this
+  ticket's rows, each cell `Known`, `ToVerify` or `No`; only `Known`
+  is leaned on. Model words map to checked arguments: `opus-5.5` →
+  `claude-opus-5-5`, `sonnet-5` → `claude-sonnet-5` for Claude Code,
+  from the claude-api skill's model table. No Codex argument was
+  checked, so the GPT words map to none and launching one is an error
+  naming the ticket and the words. `launch` prints the slots, the most
+  sub-agents at once, and the brief's sub-agent, backstop and
+  data-not-instructions lines. No budget is set.
+- The journal: a closed set of finish outcomes (`landed`, `abandoned`,
+  `capped:<cap>`, `errored:<class>`, `ended-unfinished`; an older word
+  reads as `other`), `finish --why`; only `landed` and `abandoned` close
+  a start. `start --session` / `--parent`; new kinds `session`,
+  `report`, `problem`, `resolved` and `usage`; `land-step` gains `ms`.
+- `shuyi-crew problem` (report, `--blocking --ack`, `--resolve`), the
+  planner's `Code::Problem` hold and `Params::open_problems`, `status`'s
+  `problems` rows and next action.
+- `shuyi-crew report` (`work-report/v1`, 4,096 bytes) with the footprint
+  computed from `git diff --no-renames --name-only <target>...<rev>`.
+- `watch --until-event --after E<n>`.
+- `.claude/skills/conduct/` (`SKILL.md` and five reference files), and
+  `work-ticket`'s sentence on problems.
+
+**Deviations:**
+- *Split.* Moved to 0042: the mod's hooks, the sub-agent spawn hook and
+  the proposed allowlist (`studio/README.md`: no hook before 3721's
+  research), the workflow script, worker replacement after a
+  compaction, `land --detach` and the capped-call bound, the conductor
+  restart tests, the worktree-removal fixture, `status`'s kept
+  worktrees, detached step and usage/backstop line, and the recorded
+  run, which needs the hooks.
+- *`harnesses.ron` ships in the crate* (`crates/shuyi-crew/harnesses.ron`),
+  compiled in and printed by `shuyi-crew harness`, not as a file in the
+  skill folder: a project that installs the skill reads it through the
+  command, and the crate can be packaged.
+- *A successor session is an event.* 0014 made a repeated `start`
+  journal nothing; a slot can't be freed while a run's session has ended
+  and given back once a successor runs without a mark. So a start again
+  with a session handle new to the open start journals `session`. A run
+  whose last session ended (a finish that keeps the start open) is
+  **idle**: it takes no slot, and `plan` offers its item again. Its
+  claims hold others off only while a blocking problem holds the item;
+  an idle item the plan offers is expected to resume at once.
+- *A problem's question ref.* No store holds a question or its answer
+  yet (3712), so a problem whose `--ref` is a `Q-…` is refused at
+  resolve until 3712 records answers.
+- *`usage` is its own command,* written after the `finish`, so it never
+  fails one; a field the harness's row doesn't report is refused, not
+  zeroed.
+
+**Either-order clauses:** 3705 is done, so `status` gains the open
+problems here; its usage line moved to 0042 with the hooks. 3730, 0015,
+0028, 3731 and 3732 aren't done: each adds its line or row when it
+lands (3731's hook failure line goes to 0042's hooks). 0031 and 3714
+aren't done: `done --detach` and `done`'s durations wait for 3714.
+
+Follow-ups: 0042 (the split-off half of this ticket), 0043 (the
+journal schema's `land-step` lacks the `ids` step `land` writes, found
+here).
