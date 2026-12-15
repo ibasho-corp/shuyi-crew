@@ -4,7 +4,10 @@ description = "Shuyi Crew's planner: pure, with no I/O, no clock and no floats"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
+readme = "README.md"
+keywords = ["agents", "tickets", "scheduler", "planner", "no-std"]
+categories = ["algorithms", "development-tools", "no-std"]
 license.workspace = true
 repository.workspace = true
 
