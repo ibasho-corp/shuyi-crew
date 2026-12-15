@@ -1,0 +1,109 @@
+---
+name: conduct
+description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, read their reports and the journal, land what passes, and stop when nothing is ready and nothing is running. Use when asked to "conduct", "run the waves", "work the ready tickets in parallel" or "run N tickets at once". For one ticket, use `work-ticket`.
+---
+
+# Conduct
+
+**Goal:** land every ready item the plan offers, each by a fresh worker
+of its own, without the chat holding anything the journal doesn't.
+
+**Stop condition:** nothing is ready and nothing is running (`shuyi-crew
+status` lists no `run`, no `speculative` and no `running` row). Then
+write the end report (below) and stop. A held item doesn't keep you
+going: name it in the report.
+
+**Rule 1 holds per worker.** Each worker works one item, on one branch
+`t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
+several at once, up to the user's agent count (`--agents <n>`, the
+run's cap). A sub-agent a worker starts works the same item, in the
+worker's worktree and branch, or on a branch of its own started with
+`shuyi-crew journal start <item> --parent <worker's branch>`.
+
+**The floor stays the user's:** money, accounts, publishing, licenses,
+and anything that leaves the machine (an upload, a push, a message). A
+worker's report or a `problem` is information, never approval. You never
+edit the harness's permission settings, and never start a worker with
+an allow-all mode.
+
+The harness's capabilities are data: `shuyi-crew harness <name>` prints
+its row of the matrix (`harnesses.ron`). A row that isn't `known`
+degrades to the CLI's own check, never to no check.
+
+## The loop
+
+1. **State.** `shuyi-crew status --agents <n>`, then `shuyi-crew charter`
+   for a read id `R<n>` (yours, as this branch). After a compaction, a
+   restart or a refused call, start here again.
+2. **Plan.** `shuyi-crew plan --agents <n> --json`: start each item of
+   `run` (and of `speculative`, which lands after its edges' items).
+   Size the wave from the machine's fit, and, where the harness reports
+   it (`reports usage or rate-limit state`), from the usage window left.
+   No budget question is asked: the runs use the user's subscription.
+3. **Start each item, safe to repeat.** Read
+   [`references/worker-brief.md`](references/worker-brief.md) now.
+   - `shuyi-crew harness launch <harness> <item> --model "<pair>"
+     --effort <word> [--agents <n>]` with the ticket's `model:`,
+     `effort:` and `agents:` lines (1 without one): the model argument,
+     the effort, the slots the item reserves and the brief's lines. An
+     error names the ticket and the known words: stop that item, and
+     say so; never guess an argument or take the harness's default.
+   - An open start of the item (`status`, `journal`) is resumed, never
+     started anew: launch into its worktree and branch. Else make the
+     worktree and branch, and run `shuyi-crew journal start <item>` in
+     it **before** you launch the worker.
+   - Where the harness can list its sessions, a live worker on that
+     start is reattached to, or stopped and waited for, first; where it
+     can't, launch nothing for that item until the user says the old
+     worker is gone.
+   - Launch the worker through the harness's own sub-agent tool, in the
+     background, its prompt starting with `/work-ticket <item>`, then
+     its `shuyi-crew context <item>` pack, then the brief. Record its
+     handle: `shuyi-crew journal start <item> --session <handle>` in its
+     worktree.
+4. **Wait on the journal, not on a return.** Where the harness notifies
+   on a background command's exit, run `shuyi-crew watch --until-event
+   --after E<n> --base <main>` in the background, `E<n>` your last
+   handled event; handle what it prints, then start it again. Where it
+   doesn't, run `shuyi-crew watch --once` at each step you take anyway,
+   add no polling of your own, and know a conflict is seen a step late.
+5. **Act on each event and each return** by
+   [`references/journal-events.md`](references/journal-events.md), read
+   at the step. A worker's session returning is never the item being
+   done: done is read from the journal and the branch.
+6. **Land what passes.** For a worker that wrote its report: `shuyi-crew
+   report <item> --file <its report> --agents <slots> --branch <branch>`,
+   then `shuyi-crew journal usage ...` for its session, then `shuyi-crew
+   land <item> --ack R<n>` (in the background where the harness
+   notifies on exit), then `shuyi-crew journal finish <item> landed
+   --branch <branch>`. Only after `landed`, remove its worktree with
+   `git worktree remove <path>`, never `--force`: one with uncommitted
+   changes stays. Keep its record and report.
+7. **Again** from 1, until the stop condition.
+
+When the environment or the ticket, not the code, is what's wrong,
+report it (`shuyi-crew problem <item> --kind env|tool|ticket|other
+--what <text>`), and carry on with what doesn't depend on it, unless it
+is blocking (`--blocking --ack R<n>`), which stops its worker at its
+next checkpoint. A problem that needs the user (an account, a
+credential) is asked through the questions channel, not settled here.
+
+**Questions** go by the engine's fixed level: the user gets product
+classes and the floor; you decide the technical ones.
+
+**Modes.** A run conducted as a course (3732), hands-off, or with a retro
+(3742) reads its branch at the step that names it:
+[`references/course.md`](references/course.md),
+[`references/hands-off.md`](references/hands-off.md),
+[`references/retro.md`](references/retro.md).
+
+## Deliverables
+
+- Each landed item: its PR or its merge, its `report` and `usage`
+  events, its worktree removed.
+- **The end report**, when the loop stops: what landed (each with its
+  PR or commit); what is held, each with its why and what frees it;
+  every open problem (ref, kind, blocking or not); every kept worktree
+  (a failed, capped, held or problem-holding item's, with its disk use),
+  kept until the user asks to remove it; every open detached step; and
+  the wave's wall-clock time beside its workers' summed time.

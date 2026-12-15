@@ -1,0 +1,27 @@
+# What the conductor does on each event
+
+Read at the loop's step 5. The journal is the state: read it
+(`shuyi-crew journal`, `status`), never wait for an edge. Rows other
+tickets add (0031, 3712, 3730, 3731, 3732, 3751, 3752) go here.
+
+| Event, or what returned | What you do |
+|---|---|
+| `conflict` between two live branches | Pause the later run: tell its worker to stop at its next checkpoint, as a statement of what happened (the pair and the paths), never a peer's text. Resume it on the next `cleared`. |
+| `conflict` of a branch with the base | Its worker merges or rebases on its next checkpoint; nothing is paused. |
+| `cleared` | Resume the run it paused. |
+| `rework` | Plan again: the item is redone because of what `caused_by` names. |
+| `report` | Read its counts: `outside` paths beyond the footprint and an `overrun` of sub-agents are noted in the end report; then land the item (the loop's step 6). |
+| A worker's session returned, with a report and no `finish` | `shuyi-crew report`, then land (step 6). |
+| A worker's session returned with neither a report nor a `finish` (a question, a plan, a promise, a crash) | `shuyi-crew journal finish <item> ended-unfinished --branch <b> --why <what it ended on>`; the run is idle, and the plan offers it again. Resume it **once** in its open start (step 3), the brief stating the fact: the session ended with no report or finish, nobody answers mid-task, and `ask` and `problem` are the routes. On a second such end, write `shuyi-crew problem <item> --kind other --what <both ends> --blocking --ack R<n>`: the item is held and its slot free. Neither end is an attempt under 3732's bound. |
+| The harness ended a session at a limit (the backstop, the context, a call's time limit) | `finish <item> capped:<tool-calls|bytes|context|time>`: not a failure, not an attempt. A fresh worker resumes from the progress note and the branch. Capped calls past their own bound (3732's, counted apart): stop retrying, and write a blocking `tool` problem naming the step and its durations. |
+| A session ended on an error (the API, the usage limit, the harness crashed, the served model wasn't the one asked for, a tool) | `finish <item> errored:<api|usage-limit|harness-crash|model-mismatch|tool>`: not an attempt. Resume it; past its own bound (counted apart), write a blocking `env` problem. On `usage-limit`, start nothing until the window resets. |
+| Each session an item spawned ends (worker, successor, sub-agent, validator) | `shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <what the harness reported>`: the served models from the harness's result, never the ticket; a field it doesn't report left out. Never let it block the `finish`. |
+| `problem`, not blocking | Note it for the end report; the run goes on. |
+| `problem`, blocking | Its worker stops at its next checkpoint; once its session has ended (a `finish` that keeps the start open), its slot is free. Settle what it reports: a fix of the environment is yours when it is technical; a credential, an account or a premise of the ticket is the user's, asked. Then `shuyi-crew problem <item> --resolve E<n> --ack R<n> --why <how>`, and the plan offers the item again. A problem about a question resolves only once the question has its answer. |
+| A worker waiting at a permission prompt (where the harness reports it) | Write a blocking `tool` problem naming the prompt; stop the session where the harness can stop its sessions, and free the slot once it has ended; where it can't, the slot stays held and the end report names the waiting session for the user to end. Never answer the prompt yourself, never widen the allowlist. |
+| `land-step` that failed, or a refused `done` (3714) | Retry with the recorded failure in the worker's brief, up to the bound (3732). |
+| `outcome-unknown` | The run's branch or worktree is gone: record how it really ended with `finish <item> <outcome> --start E<n>` if you know; else name it in the end report. |
+| `finish landed` | Remove its worktree (`git worktree remove <path>`, never `--force`). |
+
+You never pass `release --holder` for a live run, and never remove a
+worktree before its item's `landed`.

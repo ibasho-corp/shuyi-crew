@@ -1,0 +1,106 @@
+//! The conduct skill (`.claude/skills/conduct/`, ticket 3708): each
+//! reference file it names exists, it states its stop condition, every
+//! brief carries the data-not-instructions line, and nothing in it tells
+//! a worker to use a number of agents.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use shuyi_crew::harness::DATA_LINE;
+
+fn skill() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/conduct")
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// `text` with a quote's `> ` and every run of whitespace as one space.
+fn flat(text: &str) -> String {
+    text.lines()
+        .map(|l| l.trim_start().trim_start_matches('>').trim())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn each_reference_file_the_skill_names_exists_and_it_states_its_stop_condition() {
+    let main = read(&skill().join("SKILL.md"));
+    assert!(
+        main.contains("**Stop condition:** nothing is ready and nothing is running"),
+        "SKILL.md states no stop condition"
+    );
+    assert!(
+        main.contains("use `work-ticket`"),
+        "it names work-ticket for one ticket"
+    );
+    let named: Vec<&str> = main
+        .match_indices("](references/")
+        .filter_map(|(at, _)| {
+            let rest = &main[at + 2..];
+            rest.find(')').map(|end| &rest[..end])
+        })
+        .collect();
+    for want in [
+        "references/journal-events.md",
+        "references/worker-brief.md",
+        "references/course.md",
+        "references/hands-off.md",
+        "references/retro.md",
+    ] {
+        assert!(named.contains(&want), "SKILL.md doesn't name {want}");
+    }
+    for file in &named {
+        assert!(skill().join(file).is_file(), "{file} doesn't exist");
+    }
+}
+
+#[test]
+fn every_brief_carries_the_data_line() {
+    let briefs = read(&skill().join("references/worker-brief.md"));
+    assert!(
+        flat(&briefs).contains(DATA_LINE),
+        "worker-brief.md lacks the data line"
+    );
+    for heading in [
+        "## The worker's brief",
+        "## The validator's brief",
+        "## The retro's brief",
+        "## A sub-agent's brief",
+    ] {
+        let at = briefs
+            .find(heading)
+            .unwrap_or_else(|| panic!("no section `{heading}`"));
+        let rest = &briefs[at + heading.len()..];
+        let section = rest.find("\n## ").map_or(rest, |end| &rest[..end]);
+        assert!(
+            section.contains("data line"),
+            "`{heading}` lacks the data line"
+        );
+    }
+}
+
+#[test]
+fn nothing_in_the_skill_tells_a_worker_to_use_a_number_of_agents() {
+    let dir = skill();
+    let mut files = vec![dir.join("SKILL.md")];
+    for entry in fs::read_dir(dir.join("references"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+    {
+        files.push(entry.path());
+    }
+    for file in files {
+        let text = flat(&read(&file)).to_lowercase();
+        for n in ["n", "1", "2", "3", "4", "5", "6", "7", "8"] {
+            for noun in ["agents", "sub-agents", "subagents"] {
+                let order = format!("use {n} {noun}");
+                assert!(!text.contains(&order), "{}: `{order}`", file.display());
+            }
+        }
+    }
+}
