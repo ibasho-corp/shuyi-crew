@@ -5,10 +5,10 @@ type: infra
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0001", "0002", "0003", "0010", "0014", "3701", "3703", "3704", "3705", "3706", "3708", "engine#3513", "engine#3516", "engine#3758", "engine#3917"]
 nick_input: setup
-completed:
+completed: 2026-12-15
 ---
 
 # 0005 — The first release on crates.io
@@ -65,13 +65,14 @@ engine. It wires the releases after the first to the engine's watcher.
    the merged commit on `main`, which the tag names.)*
 3. Hand Nick the publish commands; tag and release after. A second PR
    fills in the completion notes and moves the ticket to `done/`.
+   *(Done 2026-12-15.)*
 
 ## Acceptance criteria
 
-- [ ] Both crates are on crates.io at `0.1.0`, and `cargo install
+- [x] Both crates are on crates.io at `0.1.0`, and `cargo install
       shuyi-crew` runs `shuyi-crew --version`.
-- [ ] The tag and the GitHub release exist.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
+- [x] The tag and the GitHub release exist.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -79,9 +80,31 @@ engine. It wires the releases after the first to the engine's watcher.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done in two PRs, `[0005] Prepare …` (#33) and this one.
+
+- **#33** set `publish = true` on `shuyi-crew` and `shuyi-crew-plan`
+  (`xtask` stays `publish = false` through the workspace), and gave each
+  crate a `README.md`, `keywords`, `categories` and copies of
+  `LICENSE-MIT` and `LICENSE-APACHE`, so the license texts ship in the
+  packages. It also added `CHANGELOG.md`. The version was already
+  `0.1.0`.
+- **Dry runs** (`cargo publish -p shuyi-crew-plan -p shuyi-crew
+  --dry-run`, planner first): `shuyi-crew-plan` packaged 21 files,
+  246.7 KiB (60.7 KiB compressed); `shuyi-crew` packaged 49 files,
+  919.7 KiB (218.7 KiB compressed). Both verified, and both uploads
+  stopped at "aborting upload due to dry run".
+- **Publish:** Nick published both crates from `main` at `e27ffc8`
+  (#33's merge), with his own token. The `.cargo_vcs_info.json` in
+  `shuyi-crew-0.1.0.crate` names that commit. `cargo install shuyi-crew
+  --version 0.1.0 --locked` installed it, and `shuyi-crew --version`
+  printed `shuyi-crew 0.1.0`.
+- **Tag and release:** the annotated tag `v0.1.0` is on `e27ffc8`, and
+  the GitHub release `v0.1.0` carries the changelog's 0.1.0 section.
+- **Gates:** on #33, fmt, clippy, `cargo nextest run --workspace` (399
+  passed), `cargo test --workspace --doc`, `cargo deny check` and
+  `cargo xtask ticket-lint` passed.
+- **Deviation:** the ticket stayed open while #33 merged. The tag had to
+  name the published commit on `main`, which only exists once the
+  preparing PR has merged.
+
+Follow-ups: none
