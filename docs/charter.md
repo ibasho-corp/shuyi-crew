@@ -92,6 +92,8 @@ and `land --break` are exempt only as written: a `--staged` after a
 path, or a `--break` after an item, is still a gated call. `--ack`,
 `--as` and `--json` are taken wherever they are; a path that starts
 with `--` is refused (bad usage), never dropped: write it `./--x`.
+A leading `./` is dropped from every path, so `./--x` and `./a.rs` are
+the files git calls `--x` and `a.rs`, one resource each.
 
 The **error code** is `ack-refused`, Shuyi Crew's own. With `--json`,
 the refusal is one JSON line on standard output instead:

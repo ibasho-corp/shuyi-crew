@@ -224,22 +224,26 @@ fn number(event: &Event) -> u64 {
 }
 
 /// Each item's last `checks` landing step when it failed and its run
-/// hasn't ended since, in the journal's order. A check belongs to the run
-/// of the last start of its item on its branch before it; a `finish` or
-/// `outcome-unknown` clears it only when it closes that run, so a late
-/// finish of an earlier run never hides a successor's failure.
+/// hasn't ended since, in the journal's order.
+///
+/// A run is one item on one branch from its first start until a finish or
+/// `outcome-unknown` closes it; a journal from before ticket 0014 may hold
+/// it as several starts, all one run, its id its first start's number. A
+/// check belongs to the run open on its branch when it was written. A
+/// close clears it only when it ends that run, so a late finish of an
+/// earlier run never hides a successor's failure. A check written with no
+/// open run (a landing after its run was closed, or on a branch never
+/// started) is cleared by the end of a run that began after it, never by
+/// a late finish of one that began before. A later `checks` step of the
+/// item replaces it either way.
 fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
-    // Each item's last start on each branch: its number.
-    let mut starts: BTreeMap<(&str, &str), u64> = BTreeMap::new();
-    // Each item's last check, if it failed, with its run's start.
+    let mut runs = Runs::default();
     let mut last: BTreeMap<&str, Failed> = BTreeMap::new();
     let start_number = |id: &str| id.trim_start_matches('E').parse::<u64>().ok();
     for e in events {
         let branch = e.branch.as_deref().unwrap_or_default();
         match &e.kind {
-            Kind::Start { item, .. } => {
-                starts.insert((item, branch), number(e));
-            }
+            Kind::Start { item, .. } => runs.start(item, branch, number(e)),
             Kind::LandStep {
                 item,
                 step,
@@ -247,7 +251,7 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
                 code,
                 ..
             } if step == "checks" => {
-                let run = starts.get(&(item.as_str(), branch)).copied();
+                let run = runs.open.get(&(item.as_str(), branch)).copied();
                 let failed = (!ok).then(|| {
                     let check = CheckIn {
                         item: item.clone(),
@@ -260,15 +264,16 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
                 last.insert(item, failed);
             }
             Kind::Finish { item, start, .. } => {
-                let closes = match start {
-                    Some(id) => start_number(id),
+                let run = match start {
+                    Some(id) => start_number(id).and_then(|n| runs.of.get(&n).copied()),
                     // A finish from before 0014 closes its own branch's run.
-                    None => starts.get(&(item.as_str(), branch)).copied(),
+                    None => runs.open.get(&(item.as_str(), branch)).copied(),
                 };
-                clear(&mut last, item, closes);
+                end(&mut runs, &mut last, item, run);
             }
             Kind::OutcomeUnknown { item, start, .. } => {
-                clear(&mut last, item, start_number(start));
+                let run = start_number(start).and_then(|n| runs.of.get(&n).copied());
+                end(&mut runs, &mut last, item, run);
             }
             _ => {}
         }
@@ -278,15 +283,69 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
     checks
 }
 
-/// An item's last check when it failed, and its run's start, if known.
+/// The journal's runs, replayed: one item on one branch, from its first
+/// start until it is closed.
+#[derive(Default)]
+struct Runs<'a> {
+    /// The open run of each item on each branch, by its id.
+    open: BTreeMap<(&'a str, &'a str), u64>,
+    /// Each start's run.
+    of: BTreeMap<u64, u64>,
+    /// Each run's item and branch.
+    key: BTreeMap<u64, (&'a str, &'a str)>,
+}
+
+impl<'a> Runs<'a> {
+    /// The start `n` of `item` on `branch`: a new run, or one more start of
+    /// the run open there (a journal from before 0014).
+    fn start(&mut self, item: &'a str, branch: &'a str, n: u64) {
+        let run = *self.open.entry((item, branch)).or_insert(n);
+        self.of.insert(n, run);
+        self.key.insert(run, (item, branch));
+    }
+
+    /// The run `run` is closed.
+    fn close(&mut self, run: u64) {
+        if let Some(key) = self.key.get(&run)
+            && self.open.get(key) == Some(&run)
+        {
+            self.open.remove(key);
+        }
+    }
+}
+
+/// `item`'s run `run` ends: it is closed, and the failed check it ends is
+/// cleared. An end whose run no start in the journal names (the item was
+/// never started) clears a check written with no open run.
+fn end<'a>(
+    runs: &mut Runs<'a>,
+    last: &mut BTreeMap<&'a str, Failed>,
+    item: &str,
+    run: Option<u64>,
+) {
+    match run {
+        Some(run) => {
+            runs.close(run);
+            clear(last, item, run);
+        }
+        None => clear(last, item, u64::MAX),
+    }
+}
+
+/// An item's last check when it failed, and the run open on its branch
+/// then, if any.
 type Failed = Option<(CheckIn, Option<u64>)>;
 
-/// Clears `item`'s failed check when the run `closes` ends it: its own
-/// run, or any run when the check's run isn't known.
-fn clear(last: &mut BTreeMap<&str, Failed>, item: &str, closes: Option<u64>) {
+/// Clears `item`'s failed check when the run `closed` ends it: its own
+/// run; or, for a check written with no open run, a run that began after
+/// it.
+fn clear(last: &mut BTreeMap<&str, Failed>, item: &str, closed: u64) {
     if let Some(slot) = last.get_mut(item)
-        && let Some((_, run)) = slot
-        && (run.is_none() || *run == closes)
+        && let Some((check, run)) = slot
+        && match run {
+            Some(run) => *run == closed,
+            None => closed > check.event,
+        }
     {
         *slot = None;
     }
@@ -596,6 +655,75 @@ mod tests {
         let mut ended = events.to_vec();
         ended.push(finish(6, "E3"));
         assert_eq!(failing_checks(&ended), Vec::<CheckIn>::new());
+    }
+
+    fn start_on(id: u64, b: &str) -> Event {
+        let kind = Kind::Start {
+            item: "a".to_owned(),
+            worktree: "w".to_owned(),
+        };
+        on(event(id, kind), b)
+    }
+
+    fn finish_of(id: u64, start: Option<&str>, b: &str) -> Event {
+        let kind = Kind::Finish {
+            item: "a".to_owned(),
+            outcome: "landed".to_owned(),
+            start: start.map(str::to_owned),
+        };
+        on(event(id, kind), b)
+    }
+
+    fn failing(events: &[Event]) -> Vec<u64> {
+        failing_checks(events).iter().map(|c| c.event).collect()
+    }
+
+    #[test]
+    fn a_legacy_runs_finish_by_any_of_its_starts_clears_its_check() {
+        // Two starts of one run, from before 0014: a finish naming the
+        // first ends the run, and the check after the second with it.
+        let events = [
+            start_on(1, "b"),
+            start_on(2, "b"),
+            on(step(3, "a", false), "b"),
+            finish_of(4, Some("E1"), "main"),
+        ];
+        assert_eq!(failing(&events), Vec::<u64>::new());
+        // So does a finish naming no start, from its own branch.
+        let events = [
+            start_on(1, "b"),
+            start_on(2, "b"),
+            on(step(3, "a", false), "b"),
+            finish_of(4, None, "b"),
+        ];
+        assert_eq!(failing(&events), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn a_check_with_no_open_run_ends_with_a_later_run_not_an_earlier_one() {
+        // A landing after its run closed: the next run's end clears it.
+        let events = [
+            start_on(1, "b"),
+            finish_of(2, Some("E1"), "b"),
+            on(step(3, "a", false), "b"),
+            start_on(4, "c"),
+            finish_of(5, Some("E4"), "c"),
+        ];
+        assert_eq!(failing(&events), Vec::<u64>::new());
+        // A landing on a branch never started, after a run was swept: the
+        // swept run's late finish keeps it.
+        let swept = Kind::OutcomeUnknown {
+            item: "a".to_owned(),
+            start: "E1".to_owned(),
+            why: "gone".to_owned(),
+        };
+        let events = [
+            start_on(1, "b"),
+            event(2, swept),
+            on(step(3, "a", false), "c"),
+            finish_of(4, Some("E1"), "main"),
+        ];
+        assert_eq!(failing(&events), [3]);
     }
 
     #[test]

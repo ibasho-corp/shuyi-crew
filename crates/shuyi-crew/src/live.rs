@@ -118,9 +118,11 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
                  `--` is written `./{flag}`"
             ))
         }
-        ["claim", paths @ ..] if !paths.is_empty() => Ok(Live::Claim(Some(
-            paths.iter().map(|p| (*p).to_owned()).collect(),
-        ))),
+        ["claim", paths @ ..] if !paths.is_empty() => paths
+            .iter()
+            .map(|p| repo_path(p))
+            .collect::<Result<Vec<String>, String>>()
+            .map(|paths| Live::Claim(Some(paths))),
         ["claim", ..] => Err("`claim` takes `--staged` or paths".to_owned()),
         ["release"] => Ok(Live::Release(None)),
         ["release", "--holder", holder] => Ok(Live::Release(Some((*holder).to_owned()))),
@@ -128,6 +130,23 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["watch", flags @ ..] => watch_flags(flags),
         _ => return None,
     })
+}
+
+/// A claim's path as git writes it, relative to the repository: each
+/// leading `./` (or `.\`) dropped, so `./a.rs` and `a.rs`, or `./--x`
+/// and the file git calls `--x`, are one resource. A path that names the
+/// root itself is refused.
+fn repo_path(path: &str) -> Result<String, String> {
+    let mut rest = path;
+    while let Some(r) = rest.strip_prefix("./").or_else(|| rest.strip_prefix(".\\")) {
+        rest = r.trim_start_matches(['/', '\\']);
+    }
+    if rest.is_empty() || rest == "." {
+        return Err(format!(
+            "`claim` takes paths of files or folders, not `{path}`, the repository's root"
+        ));
+    }
+    Ok(rest.to_owned())
 }
 
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
@@ -271,4 +290,25 @@ fn claim(
         println!("claimed  {resource}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claims_paths_are_written_as_git_writes_them() {
+        assert_eq!(repo_path("./--x.rs"), Ok("--x.rs".to_owned()));
+        assert_eq!(repo_path("././a/b.rs"), Ok("a/b.rs".to_owned()));
+        assert_eq!(repo_path(".\\a.rs"), Ok("a.rs".to_owned()));
+        assert_eq!(repo_path("a.rs"), Ok("a.rs".to_owned()));
+        assert_eq!(repo_path(".github/ci.yml"), Ok(".github/ci.yml".to_owned()));
+        for root in ["./", ".", "./.", ".//"] {
+            assert!(repo_path(root).is_err(), "{root}");
+        }
+        let Some(Ok(Live::Claim(Some(paths)))) = parse(&["claim", "./--json", "a.rs"]) else {
+            panic!("not a claim of paths");
+        };
+        assert_eq!(paths, ["--json", "a.rs"]);
+    }
 }

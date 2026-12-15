@@ -21,7 +21,7 @@ In this order:
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
 | `blocked` | the held items whose why is a blocker not done |
-| `checks` | each item's last `checks` landing step, when it failed and its run (the item's last start on that branch) hasn't ended since: a late finish of an earlier run keeps a successor's failure |
+| `checks` | each item's last `checks` landing step, when it failed and its run (the one open on its branch then; several starts from before ticket 0014 are one run) hasn't ended since: a late finish of an earlier run keeps a successor's failure, and a check written with no open run ends with a run that began after it |
 | `playtest`, `questions` | none yet: no store holds them (3710, 3712) |
 | `next_action` | the one next step |
 | `limits` | the budget, and what was cut |
