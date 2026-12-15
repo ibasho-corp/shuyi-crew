@@ -25,7 +25,10 @@
     { "$ref": "#/$defs/land-lock" },
     { "$ref": "#/$defs/land-step" },
     { "$ref": "#/$defs/floor" },
-    { "$ref": "#/$defs/push-main" }
+    { "$ref": "#/$defs/push-main" },
+    { "$ref": "#/$defs/charter-read" },
+    { "$ref": "#/$defs/ack" },
+    { "$ref": "#/$defs/compacted" }
   ],
   "$defs": {
     "start": {
@@ -147,6 +150,33 @@
         "target": { "type": "string", "description": "The branch pushed: a push of it uses only the floor answers for it." },
         "state": { "enum": ["started", "pushed", "failed"] },
         "why": { "type": ["string", "null"] }
+      }
+    },
+    "charter-read": {
+      "description": "`worker` read the charter, whose digest was `digest`. The event's id `E<n>` gives the read id `R<n>` a state-changing call quotes as `--ack R<n>` (ticket 3705, docs/charter.md).",
+      "required": ["kind", "worker", "digest"],
+      "properties": {
+        "kind": { "const": "charter-read" },
+        "worker": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "ack": {
+      "description": "A state-changing call of `worker` (`call`: `land <item>` or `claim`) used the read id `read`: one of its uses.",
+      "required": ["kind", "worker", "read", "call"],
+      "properties": {
+        "kind": { "const": "ack" },
+        "worker": { "type": "string" },
+        "read": { "type": "string", "pattern": "^R[1-9][0-9]*$" },
+        "call": { "type": "string" }
+      }
+    },
+    "compacted": {
+      "description": "`worker`'s chat was compacted (written by the harness's compaction hook): every read id issued to `worker` before it expires.",
+      "required": ["kind", "worker"],
+      "properties": {
+        "kind": { "const": "compacted" },
+        "worker": { "type": "string" }
       }
     }
   }

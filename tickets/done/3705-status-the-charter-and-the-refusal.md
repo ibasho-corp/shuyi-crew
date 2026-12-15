@@ -6,10 +6,10 @@ milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["3703", "engine#3516", "engine#3917", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-14
 ---
 
 # 3705 — Status, the charter and the refusal
@@ -187,32 +187,34 @@ refusal into a new ticket.
 
 ## Acceptance criteria
 
-- [ ] `status` on a store with 40 items fits 6,144 bytes and says what
+- [x] `status` on a store with 40 items fits 6,144 bytes and says what
       it cut.
-- [ ] Two calls on unchanged state are byte-identical.
-- [ ] `claim` without `--ack`, or with a read id older than the last
+- [x] Two calls on unchanged state are byte-identical.
+- [x] `claim` without `--ack`, or with a read id older than the last
       `compacted` event or the last charter change, or after 25 calls,
       is refused with the code; with a fresh read id it runs.
-- [ ] Each refusal cause (no id, used up, charter changed, compacted,
+- [x] Each refusal cause (no id, used up, charter changed, compacted,
       another worker's id) gives its own message naming the evidence,
       and `--json` names the cause.
-- [ ] A `shuyi-crew.ron` that sets the read-id expiry is refused or
+- [x] A `shuyi-crew.ron` that sets the read-id expiry is refused or
       ignored with a note; only an eval arm's config changes it.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
 pack and guides were dropped, as Shuyi Crew has none of them, and its
 `run-gates` line became Shuyi Crew's checks.)*
-- [ ] A held item's row shows its age in journal events, and the
+- [x] A held item's row shows its age in journal events, and the
       age grows as other events are written.
-- [ ] `status` shows the run's elapsed time and each row's wall-clock
+- [x] `status` shows the run's elapsed time and each row's wall-clock
       age in its `clock` block, and two calls on unchanged state a
       minute apart still have the same digest.
-- [ ] An accepted `--ack` call prints the read id's remaining uses.
-- [ ] With a fixture harness row that reports usage, `status` shows the
-      usage line; without one, it shows none.
-- [ ] Whether the 25-call expiry earns its cost is left to a
+- [x] An accepted `--ack` call prints the read id's remaining uses.
+- [ ] ~~With a fixture harness row that reports usage, `status` shows the
+      usage line; without one, it shows none.~~ (not done: moved to 3708,
+      whose `harnesses.ron` row it reads; 3708's either-order clause adds
+      the line)
+- [x] Whether the 25-call expiry earns its cost is left to a
       before/after round of 3717 or 3768; the completion notes say so.
 
 ## Tests required
@@ -221,3 +223,53 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Snapshot: a status answer for a fixed store.
 
 ## Completion notes
+
+Done. `shuyi-crew status [--json] [--budget] [--since] [--agents]`,
+`shuyi-crew charter [--as]`, `shuyi-crew journal --compacted [--as]` and
+the `--ack R<n>` gate on `land <item>` and `claim <path>...`
+(`docs/status.md`, `docs/charter.md`).
+
+- **The pure parts are the planner's.** `shuyi-crew-plan` gains
+  `status` (the builder), `fit` (the budget's cut order: rule ids, then
+  blocked rows, held rows, failing checks, running claims, the brief)
+  and `status_text`, and `ack` (the read-id verdict over journal facts,
+  each cause a `Refusal`). No clock, no float; it still builds without
+  `std`.
+- **The program's parts.** `charter` runs a new optional
+  `commands.charter` (the standing rules as text) and journals a
+  `charter-read`; a rule is a list line led by a code span, so the
+  engine's standing-rules page reads as is. `status` runs a new optional
+  `commands.brief`, the plan as `plan` makes it (`plan::wave`, split out
+  of `plan::run`), and the journal. New journal kinds: `charter-read`,
+  `ack`, `compacted` (schema v1, extended). The status schema is
+  `crates/shuyi-crew/schemas/status.v1.json`, hand-written like the
+  journal's and checked against real answers by `tests/status.rs`.
+- **The 25** is `charter::READ_ID_USES` with its provenance printed by
+  `charter`; only `SHUYI_CREW_ARM` (an eval arm's RON config,
+  `(read_id_uses: Some(n))`) changes it, 0 is refused, and a
+  `read_id_uses` in `shuyi-crew.ron` is refused naming `docs/charter.md`,
+  which records the departure from ADR-0187 §4. Whether the 25-call
+  expiry earns its cost is left to a before/after round of 3717 or 3768.
+- **Deviations.** The worker defaults to the branch's name (the
+  conductor, on `main`, is `main`), so `--as` is needed only off a
+  branch. `R<n>` is the `charter-read` event `E<n>`'s number. A
+  `--ack` that names no read is refused with a sixth cause, `unknown`.
+  A project with no `commands.charter` has an empty charter and still
+  needs read ids, so the check is never off. `land --break`, `floor`
+  and `push-main` take no `--ack`, as ADR-0187 §4 lists only `land`
+  and `claim` among the built calls. `--json` on a gated call shapes
+  only its refusal. The budget counts the clock block, reserved at its
+  widest so the cut never depends on the time. `playtest` and
+  `questions` are in the answer but always empty: no store holds them
+  yet (0039).
+- **Either order:** 3730, 3708 (usage line, open problems) and 3739 are
+  not done, so nothing was added for them; 0003 is done, so the cap and
+  what bound it (`bound`, `sessions_bound`) are in the answer.
+- The land tests now quote a fresh read id through their helpers.
+
+Follow-ups: 0039 (`status` shows the open questions and the last
+playtest, once 3710 and 3714 store them). The engine's profile names no
+`commands.charter` yet: its standing-rules page is about 94 KB, too long
+to reprint every 25 calls, so a shorter standing-rules command is to be
+asked of Shuyi Engine as a request (an engine ticket, its `AGENTS.md`,
+*Sibling repositories*), not written from here.

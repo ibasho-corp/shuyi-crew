@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::charter;
 use crate::claim;
 use crate::config::Commands;
 use crate::git;
@@ -49,6 +50,8 @@ pub enum Live {
     Claim(Option<Vec<String>>),
     /// Let go of a holder's claims; `None` is this branch.
     Release(Option<String>),
+    /// A worker's chat was compacted; `None` is this branch's worker.
+    Compacted(Option<String>),
     /// Watch for conflicts.
     Watch {
         /// Seconds between passes.
@@ -96,8 +99,19 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "rework", item, "--caused-by", by] => {
             id(item).and_then(|i| Ok(Live::Note(Note::Rework(i, id(by)?))))
         }
-        ["journal", ..] => Err("`journal` takes nothing, or start, finish or rework".to_owned()),
+        ["journal", "--compacted"] => Ok(Live::Compacted(None)),
+        ["journal", "--compacted", "--as", worker] => {
+            Ok(Live::Compacted(Some((*worker).to_owned())))
+        }
+        ["journal", ..] => {
+            Err("`journal` takes nothing, or start, finish, rework or --compacted".to_owned())
+        }
         ["claim", "--staged"] => Ok(Live::Claim(None)),
+        ["claim", "--staged", ..] => Err(
+            "`claim --staged` takes nothing more: it is git's guard, run for any commit, \
+             and takes no --ack"
+                .to_owned(),
+        ),
         ["claim", paths @ ..] if !paths.is_empty() && !paths[0].starts_with("--") => Ok(
             Live::Claim(Some(paths.iter().map(|p| (*p).to_owned()).collect())),
         ),
@@ -172,6 +186,7 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             };
             println!("{}", event.id);
         }
+        Live::Compacted(worker) => return charter::compacted(root, worker.as_deref()),
         Live::Claim(paths) => return claim(root, commands, &store, &writer, paths),
         Live::Release(holder) => {
             let remote_too = holder.is_some();

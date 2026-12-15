@@ -37,6 +37,13 @@ on standard error and exits 0, doing nothing.
         // The checks a branch passes before it lands; exit 0 is a pass.
         // `{jobs}`, if present, is the cores this session's build may use.
         checks: [String],
+        // The standing rules, as text: `shuyi-crew charter` prints them
+        // verbatim with a read id (docs/charter.md). Left out, the
+        // charter is empty and read ids still guard each call.
+        charter: Option<String>,
+        // The brief (a game's) or north star line (the engine's), as
+        // text: the first thing `shuyi-crew status` shows (docs/status.md).
+        brief: Option<String>,
     ),
     // What one building session needs; the default when absent. A
     // field left out is its default.
@@ -105,7 +112,10 @@ What the program checks when it reads the file:
   is below `below` and below what `digits` writes, and `below` at most
   that.
 - `session`'s fields, when given, are at least 1.
-- `items_none`, `doubts`, `new_id`, `resources`, `session` and `ids`
+- No `read_id_uses`, at any level: a read id's uses are an eval arm's
+  setting, never a project's ([`charter.md`](charter.md)).
+- `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
+  `session` and `ids`
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
   memory_mib: 8192))`. So are `land`'s commands; `land` itself is written
@@ -140,12 +150,14 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description; an output whose only non-blank line is `items_none` (trimmed) is no item | each item, its id first, then two spaces and the rest; nothing, exit 0, when there is none |
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
-| `shuyi-crew claim --staged`, `claim <path>...` | `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
+| `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"]}]}`; `exclusive` and `paths` may be left out (`false`, none) | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew plan [--agents <n>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
-| `shuyi-crew land <item>` | `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
+| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), then `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
 | `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
+| `shuyi-crew charter [--as <worker>]` | `charter` | text, verbatim | the rules in their canonical text, `---`, their digest and a read id; [`charter.md`](charter.md) |
+| `shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>]` | `brief`, `charter`, then what `plan` runs | text; `charter`'s rules are its list lines led by a code span | the state in one budgeted answer; [`status.md`](status.md) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the

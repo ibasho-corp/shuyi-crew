@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use shuyi_crew::answers::{self, Conflicts, Footprint};
-use shuyi_crew::cap::{SessionNeed, building_sessions, run_cap};
+use shuyi_crew::cap::{Cap, SessionNeed, building_sessions, run_cap};
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::wave::{self, LiveRun, PlanV1};
 
@@ -49,8 +49,39 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
     }
 }
 
+/// What can run now, and the cap it was planned under.
+pub struct Planned {
+    /// The plan; empty when no item is ready.
+    pub plan: shuyi_crew_plan::Plan,
+    /// The run's cap; `None` when no item is ready, so nothing was
+    /// measured.
+    pub cap: Option<Cap>,
+}
+
 /// Runs `plan` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    let planned = wave(root, config, args.agents)?;
+    if planned.cap.is_none() {
+        if args.json {
+            print_json(&planned.plan)?;
+        } else {
+            println!("nothing is ready");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.json {
+        print_json(&planned.plan)?;
+    } else {
+        print!("{}", wave::text(&planned.plan));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Plans what can run now in the project's root `root`, under the cap of
+/// `agents` and the machine: the project's `items`, each one's
+/// `footprint`, `conflicts` once for all, and the live runs from the
+/// store, under its lock.
+pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned, String> {
     let commands = &config.commands;
     let listing = ProjectCommand::new("commands.items", &commands.items, &[]);
     let mut ids: Vec<String> = Vec::new();
@@ -66,12 +97,10 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         }
     }
     if ids.is_empty() {
-        if args.json {
-            print_json(&shuyi_crew_plan::Plan::new())?;
-        } else {
-            println!("nothing is ready");
-        }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(Planned {
+            plan: shuyi_crew_plan::Plan::new(),
+            cap: None,
+        });
     }
 
     let mut items: Vec<(String, Footprint)> = Vec::new();
@@ -114,7 +143,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let measures = ThisMachine
         .measure(root)
         .map_err(|e| format!("can't measure the machine: {e}"))?;
-    let cap = run_cap(args.agents, building_sessions(measures, need));
+    let cap = run_cap(agents, building_sessions(measures, need));
     if cap.cap == 0 {
         eprintln!(
             "shuyi-crew: warning: the machine can't build one session ({} is short): \
@@ -139,13 +168,10 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         wave::verdicts(&conflicts, &planned),
     );
     let plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
-
-    if args.json {
-        print_json(&plan)?;
-    } else {
-        print!("{}", wave::text(&plan));
-    }
-    Ok(ExitCode::SUCCESS)
+    Ok(Planned {
+        plan,
+        cap: Some(cap),
+    })
 }
 
 /// Prints `plan` as plan/v1's JSON.
@@ -162,7 +188,7 @@ fn print_json(plan: &shuyi_crew_plan::Plan) -> Result<(), String> {
 /// kept its claims after it finished) is a run too, its item
 /// `branch:<branch>`, taking no slot, so no item that a claim would refuse
 /// is planned beside it.
-fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
+pub fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
     let events = lock.events()?;

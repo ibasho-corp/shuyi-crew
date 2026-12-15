@@ -171,6 +171,28 @@ pub enum Kind {
         /// What it is about: for `push-main`, the branch pushed.
         target: String,
     },
+    /// `worker` read the charter, whose digest was `digest`: the event's
+    /// id `E<n>` gives the read id `R<n>` (ticket 3705).
+    CharterRead {
+        /// The worker the read id is issued to.
+        worker: String,
+        /// The charter's digest, `sha256:<hex>`.
+        digest: String,
+    },
+    /// A state-changing call of `worker` used the read id `read`.
+    Ack {
+        /// The worker.
+        worker: String,
+        /// The read id, `R<n>`.
+        read: String,
+        /// The call: `land <item>` or `claim`.
+        call: String,
+    },
+    /// `worker`'s chat was compacted: its read ids before this expire.
+    Compacted {
+        /// The worker.
+        worker: String,
+    },
     /// The local `main`'s commit `commit` pushed to `origin`: `started`
     /// (the floor answer used, before git runs), then `pushed` or `failed`.
     PushMain {
@@ -1064,6 +1086,16 @@ mod tests {
                 state: w(),
                 why: None,
             },
+            Kind::CharterRead {
+                worker: w(),
+                digest: w(),
+            },
+            Kind::Ack {
+                worker: w(),
+                read: w(),
+                call: w(),
+            },
+            Kind::Compacted { worker: w() },
         ];
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
         for kind in samples {

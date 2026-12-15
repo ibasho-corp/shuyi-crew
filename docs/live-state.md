@@ -31,6 +31,7 @@ shuyi-crew journal start <item>                   a worker starts <item> on this
 shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
                                                   ... and ends it (landed, abandoned)
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
+shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
 Each line is a JSON object, its schema
@@ -46,7 +47,9 @@ Each line is a JSON object, its schema
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
   `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
-  ([`land.md`](land.md)), each with its own fields (the schema).
+  ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
+  the charter's read ids' ([`charter.md`](charter.md)), each with its
+  own fields (the schema).
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the
@@ -91,7 +94,7 @@ it first writes it:
 
 ```text
 shuyi-crew claim --staged       claim what the staged paths write
-shuyi-crew claim <path>...      the same, for these paths
+shuyi-crew claim <path>... --ack R<n>   the same, for these paths
 shuyi-crew release              let go of this branch's claims
 shuyi-crew release --holder <branch>   let go of <branch>'s, on origin too
 ```
@@ -119,6 +122,8 @@ shuyi-crew: refused: this write needs what another live run holds:
 Wait for that run to land, or, once it is over, free its claims with `shuyi-crew release --holder <branch>`.
 ```
 
+`claim <path>...` changes state at an agent's choice, so it quotes a
+fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
 `claim --staged` takes no `--ack`: it is the guard before every commit,
 not an agent's choice (ADR-0187 §4). What runs it before a commit is a
 hook of Shuyi Studio's mod, never a tracked hook of the project.

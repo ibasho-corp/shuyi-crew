@@ -40,6 +40,15 @@
 //!   merge; [`releases_on_failure`] says whether a failed step lets go of
 //!   the lock, and [`verdict`] is the stale-lock rule.
 //!
+//! # Status and the charter (ticket 3705)
+//!
+//! - [`status()`] builds `shuyi-crew status`'s answer from what the program
+//!   read, [`fit`] keeps it to a byte budget in a fixed cut order, and
+//!   [`status_text`] renders it; no clock, so two calls on the same state
+//!   are the same bytes.
+//! - [`ack()`] says whether a state-changing call's `--ack R<n>` is
+//!   accepted, or the [`Refusal`] and its cause.
+//!
 //! A resource id that starts `path:` names a file (`path:a/b.rs`), a folder
 //! (`path:a/b/`) or a glob (`path:a/*/c.rs`) the item writes, scored as
 //! 3568 scores paths; any other id names a declared [`Resource`].
@@ -49,13 +58,16 @@
 
 extern crate alloc;
 
+mod ack;
 mod check;
 mod glob;
 mod land;
 mod model;
 mod plan;
 mod score;
+mod status;
 
+pub use ack::{ACK_REFUSED, Accepted, Fact, Refusal, ack, read_number};
 pub use check::{Problem, check};
 pub use land::{
     Command, Freed, Land, Lock, LockHeld, LockVerdict, PrState, Step, Target, land_steps,
@@ -69,4 +81,8 @@ pub use model::{
 pub use plan::{WHY_BYTES, plan};
 pub use score::{
     CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
+};
+pub use status::{
+    BUDGET, CapLine, Charter, CheckIn, CheckRow, HeldRow, Limits, RunningIn, RunningRow, Status,
+    StatusInput, Wave, WaveRow, code_word, fit, status, text as status_text,
 };

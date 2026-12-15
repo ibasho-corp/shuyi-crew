@@ -38,7 +38,11 @@ for its pull request or merged into the local `main`
 ([`docs/land.md`](docs/land.md)). `shuyi-crew id new` gives a project's
 next id (a ticket's, an ADR's) and reserves it, so parallel sessions
 never take the same one, and `land` refuses an id not reserved for its
-branch ([`docs/ids.md`](docs/ids.md)). The work is in
+branch ([`docs/ids.md`](docs/ids.md)). `shuyi-crew status` rebuilds a
+chat's working memory in one budgeted answer
+([`docs/status.md`](docs/status.md)), and each call that changes state
+quotes a fresh read of the project's standing rules, `shuyi-crew
+charter`, or is refused ([`docs/charter.md`](docs/charter.md)). The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License

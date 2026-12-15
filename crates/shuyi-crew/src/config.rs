@@ -243,6 +243,15 @@ pub struct Commands {
     pub resources: Option<String>,
     /// The checks a branch passes before it lands; exit 0 is a pass.
     pub checks: Vec<String>,
+    /// The standing rules, as text: `shuyi-crew charter` prints them
+    /// verbatim with a read id (`docs/charter.md`). Without it, the charter
+    /// is empty, and a read id still guards each state-changing call.
+    #[serde(default)]
+    pub charter: Option<String>,
+    /// The project's brief (a game's) or north star line (the engine's),
+    /// as text, the first thing `shuyi-crew status` shows.
+    #[serde(default)]
+    pub brief: Option<String>,
 }
 
 /// Reads `root`'s `shuyi-crew.ron`: `Ok(None)` when it has none.
@@ -266,7 +275,17 @@ pub fn parse(text: &str) -> Result<Config, String> {
             // struct it is in is the field to name.
             let path = e.path().to_string();
             let path = path.strip_suffix(".?").unwrap_or(&path).to_owned();
-            let spanned = de.span_error(e.into_inner());
+            let inner = e.into_inner();
+            // The read id's expiry is part of the charter gate: an eval
+            // arm's setting, never a project's (ticket 3705).
+            if path.rsplit('.').next() == Some("read_id_uses") {
+                return Err(format!(
+                    "{FILE}: {path}: `read_id_uses` is an eval arm's setting, never a \
+                     project's: a read id's uses are set only by an arm's config \
+                     (docs/charter.md); leave it out"
+                ));
+            }
+            let spanned = de.span_error(inner);
             return Err(if path == "." {
                 format!("{FILE}: {spanned}")
             } else {
@@ -389,6 +408,12 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(resources) = &c.resources {
         fields.push(("commands.resources".to_owned(), resources, None));
     }
+    if let Some(charter) = &c.charter {
+        fields.push(("commands.charter".to_owned(), charter, None));
+    }
+    if let Some(brief) = &c.brief {
+        fields.push(("commands.brief".to_owned(), brief, None));
+    }
     for (i, check) in c.checks.iter().enumerate() {
         let mut field = "commands.checks".to_owned();
         let _ = write!(field, "[{i}]");
@@ -469,6 +494,41 @@ mod tests {
     }
 
     #[test]
+    fn a_project_cant_set_the_read_ids_uses() {
+        for text in [
+            with("    version: 1,", "    version: 1,\n    read_id_uses: 100,"),
+            with(
+                "        checks:",
+                "        read_id_uses: 100,\n        checks:",
+            ),
+        ] {
+            let e = error(&text);
+            assert!(
+                e.contains("`read_id_uses` is an eval arm's setting, never a project's"),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_charter_and_brief_commands_are_optional_and_not_blank() {
+        let config = parse(&with(
+            "        checks:",
+            "        charter: Some(\"rules\"),\n        brief: Some(\"brief\"),\n        checks:",
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.commands.charter.as_deref(), Some("rules"));
+        assert_eq!(config.commands.brief.as_deref(), Some("brief"));
+        assert_names(
+            &with(
+                "        checks:",
+                "        charter: Some(\" \"),\n        checks:",
+            ),
+            "commands.charter",
+        );
+    }
+
+    #[test]
     fn a_good_file_reads_every_field() {
         let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
@@ -484,6 +544,8 @@ mod tests {
                     new_id: Some("next {block}".to_owned()),
                     resources: Some("resources".to_owned()),
                     checks: vec!["check a".to_owned(), "check b".to_owned()],
+                    charter: None,
+                    brief: None,
                 },
                 session: None,
                 land: Land::default(),

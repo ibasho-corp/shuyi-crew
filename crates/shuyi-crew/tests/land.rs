@@ -232,9 +232,34 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// `args`, and when they are a state-changing call (`land <item>`), a
+/// fresh read id of `dir`'s worker: `charter` run first (ticket 3705).
+fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    if args.first() == Some(&"land") && args.len() > 1 && !args.contains(&"--break") {
+        let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .arg("charter")
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+        assert!(out.status.success(), "shuyi-crew charter: {out:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let read = text
+            .lines()
+            .find_map(|l| l.strip_prefix("read     "))
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no read id: {text}"));
+        all.extend(["--ack".to_owned(), read.to_owned()]);
+    }
+    all
+}
+
 fn crew_command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
-    command.args(args).current_dir(dir).env(FIXTURE, "1");
+    command
+        .args(acked(dir, args))
+        .current_dir(dir)
+        .env(FIXTURE, "1");
     command
 }
 
@@ -1616,5 +1641,10 @@ fn bad_landings_are_refused_before_the_lock() {
     assert_eq!(crew(&a, &["land", "a b"]).status.code(), Some(2));
     let out = crew(&a, &["land", "--break"]);
     assert!(stderr(&out).contains("nothing to break"), "{out:?}");
-    assert_eq!(events(&main), Vec::<Value>::new());
+    // Only the read ids each `land` quoted (ticket 3705): no landing event.
+    let landing: Vec<Value> = events(&main)
+        .into_iter()
+        .filter(|e| e["kind"] != "charter-read" && e["kind"] != "ack")
+        .collect();
+    assert_eq!(landing, Vec::<Value>::new());
 }
