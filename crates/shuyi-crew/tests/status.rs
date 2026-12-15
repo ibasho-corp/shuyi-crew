@@ -527,3 +527,299 @@ fn every_command_keeps_working_past_a_kind_this_build_doesnt_know() {
     let lines = ok(&dir, &["journal"]);
     assert!(lines.lines().any(|l| l == future), "{lines}");
 }
+
+/// A worktree of `dir` beside it on a new branch `branch`.
+fn worktree(dir: &Path, branch: &str) -> PathBuf {
+    let path = dir.with_file_name(format!(
+        "{}-{branch}",
+        dir.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    ));
+    let _ = fs::remove_dir_all(&path);
+    git(
+        dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &path.to_string_lossy(),
+        ],
+    );
+    path
+}
+
+/// Each item writes a file of its own, so nothing but a problem or the
+/// cap holds one.
+fn apart(dir: &Path, items: usize) {
+    for i in 1..=items {
+        let fp = json!({
+            "paths": [{"path": format!("src/own{i}.rs"), "planned": false, "reasons": []}],
+            "resources": [],
+        });
+        write(dir, &format!("fp/{i:04}.json"), &fp.to_string());
+    }
+}
+
+fn plan_json(dir: &Path, agents: &str) -> Value {
+    let out = ok(dir, &["plan", "--agents", agents, "--json"]);
+    serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+fn ran(plan: &Value) -> Vec<String> {
+    plan["run"].as_array().map_or_else(Vec::new, |a| {
+        a.iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    })
+}
+
+#[test]
+fn a_blocking_problem_holds_its_item_once_its_session_ends_and_a_resolve_clears_it() {
+    let dir = folder("problem");
+    project(&dir, 3);
+    apart(&dir, 3);
+    let t1 = worktree(&dir, "t0001-a");
+    let t2 = worktree(&dir, "t0002-b");
+    ok(&t1, &["journal", "start", "0001"]);
+    ok(&t2, &["journal", "start", "0002"]);
+
+    let r = read_id(&ok(&t1, &["charter"]));
+    let problem = ok(
+        &t1,
+        &[
+            "problem",
+            "0001",
+            "--kind",
+            "env",
+            "--what",
+            "the token expired",
+            "--blocking",
+            "--ack",
+            &r,
+        ],
+    )
+    .trim()
+    .to_owned();
+
+    // Its worker is still running: the slot stays held, the item runs.
+    let p = plan_json(&dir, "3");
+    assert_eq!(ran(&p), ["0003"], "{p}");
+    // The worker stops at its checkpoint; once its session has ended, the
+    // item is held by the problem, named, and the rest of the wave runs.
+    ok(
+        &dir,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "ended-unfinished",
+            "--branch",
+            "t0001-a",
+        ],
+    );
+    let p = plan_json(&dir, "3");
+    assert_eq!(ran(&p), ["0003"], "{p}");
+    let held = &p["held"][0];
+    assert_eq!(held["item"], "0001", "{p}");
+    assert_eq!(held["why"]["code"], "problem", "{p}");
+    assert!(
+        held["why"]["line"]
+            .as_str()
+            .is_some_and(|l| l.contains(&problem)),
+        "{p}"
+    );
+    let (s, _) = status_json(&dir, &[]);
+    assert_eq!(s["problems"][0]["ref"], format!("journal:{problem}"));
+    assert_eq!(s["problems"][0]["blocking"], true);
+
+    // A problem about a question is resolved only once it is answered.
+    let rm = read_id(&ok(&dir, &["charter"]));
+    let q = ok(
+        &dir,
+        &[
+            "problem",
+            "0003",
+            "--kind",
+            "ticket",
+            "--what",
+            "is the premise right?",
+            "--ref",
+            "Q-7",
+            "--blocking",
+            "--ack",
+            &rm,
+        ],
+    )
+    .trim()
+    .to_owned();
+    let out = crew(&dir, &["problem", "0003", "--resolve", &q, "--ack", &rm]);
+    assert!(text(&out.stderr).contains("question Q-7"), "{out:?}");
+    // Without a read id, a resolve is refused.
+    let out = crew(&dir, &["problem", "0001", "--resolve", &problem]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    ok(
+        &dir,
+        &[
+            "problem",
+            "0001",
+            "--resolve",
+            &problem,
+            "--ack",
+            &rm,
+            "--why",
+            "renewed",
+        ],
+    );
+
+    // The hold clears; the plan runs the item, which resumes in its open
+    // start: a successor's session takes its slot again.
+    let p = plan_json(&dir, "3");
+    assert!(ran(&p).contains(&"0001".to_owned()), "{p}");
+    let out = crew(&t1, &["journal", "start", "0001", "--session", "s2"]);
+    assert!(
+        text(&out.stderr).contains("resumes its open start (E1)"),
+        "{out:?}"
+    );
+    let p = plan_json(&dir, "3");
+    assert!(!ran(&p).contains(&"0001".to_owned()), "{p}");
+    let out = crew(&t1, &["journal", "start", "0001", "--session", "s2"]);
+    assert!(text(&out.stderr).contains("already started"), "{out:?}");
+}
+
+#[test]
+fn with_a_cap_of_one_a_blocking_problem_keeps_its_slot_until_its_session_ends() {
+    let dir = folder("problem-cap");
+    project(&dir, 2);
+    apart(&dir, 2);
+    let t1 = worktree(&dir, "t0001-a");
+    ok(&t1, &["journal", "start", "0001"]);
+    let r = read_id(&ok(&t1, &["charter"]));
+    ok(
+        &t1,
+        &[
+            "problem",
+            "0001",
+            "--kind",
+            "env",
+            "--what",
+            "no network",
+            "--blocking",
+            "--ack",
+            &r,
+        ],
+    );
+    let p = plan_json(&dir, "1");
+    assert_eq!(ran(&p), Vec::<String>::new(), "{p}");
+    assert_eq!(p["held"][0]["why"]["code"], "cap", "{p}");
+    ok(
+        &dir,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "ended-unfinished",
+            "--branch",
+            "t0001-a",
+        ],
+    );
+    let p = plan_json(&dir, "1");
+    assert_eq!(ran(&p), ["0002"], "{p}");
+}
+
+/// The conductor's steps on a worker whose session returns a bare
+/// question, twice: each end is journaled `ended-unfinished`, the first
+/// resumed in its worktree, the second held with a blocking problem.
+#[test]
+fn a_worker_ending_unfinished_twice_is_resumed_once_then_held_and_its_slot_freed() {
+    let dir = folder("unfinished");
+    project(&dir, 2);
+    apart(&dir, 2);
+    let t1 = worktree(&dir, "t0001-a");
+    ok(&t1, &["journal", "start", "0001", "--session", "s1"]);
+    let end = [
+        "journal",
+        "finish",
+        "0001",
+        "ended-unfinished",
+        "--branch",
+        "t0001-a",
+        "--why",
+    ];
+    let mut first = end.to_vec();
+    first.push("returned a question, no report and no finish");
+    ok(&dir, &first);
+    // Idle: no slot taken, and the plan offers it to resume.
+    let p = plan_json(&dir, "1");
+    assert_eq!(ran(&p), ["0001"], "{p}");
+    ok(&t1, &["journal", "start", "0001", "--session", "s2"]);
+    let mut second = end.to_vec();
+    second.push("returned a plan, no report and no finish");
+    ok(&dir, &second);
+    let r = read_id(&ok(&dir, &["charter"]));
+    ok(
+        &dir,
+        &[
+            "problem",
+            "0001",
+            "--kind",
+            "other",
+            "--what",
+            "ended unfinished twice: a question and a plan",
+            "--blocking",
+            "--ack",
+            &r,
+        ],
+    );
+    let p = plan_json(&dir, "1");
+    assert_eq!(ran(&p), ["0002"], "{p}");
+    assert_eq!(p["held"][0]["why"]["code"], "problem", "{p}");
+    // One start, one worktree for the run, throughout.
+    let journal = ok(&dir, &["journal"]);
+    assert_eq!(
+        journal.matches("\"kind\":\"start\"").count(),
+        1,
+        "{journal}"
+    );
+    assert_eq!(
+        journal.matches("\"outcome\":\"ended-unfinished\"").count(),
+        2
+    );
+}
+
+#[test]
+fn a_problem_without_its_read_id_over_the_limit_or_from_another_run_is_refused() {
+    let dir = folder("problem-refused");
+    project(&dir, 2);
+    apart(&dir, 2);
+    let t1 = worktree(&dir, "t0001-a");
+    let t2 = worktree(&dir, "t0002-b");
+    ok(&t1, &["journal", "start", "0001"]);
+    ok(&t2, &["journal", "start", "0002"]);
+    // Without a read id, refused; over the limit, refused naming both.
+    let what = [
+        "problem",
+        "0001",
+        "--kind",
+        "env",
+        "--what",
+        "the token expired",
+        "--blocking",
+    ];
+    let out = crew(&t1, &what);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(text(&out.stderr).contains("--ack"), "{out:?}");
+    let long = "x".repeat(2049);
+    let out = crew(&t1, &["problem", "0001", "--kind", "env", "--what", &long]);
+    assert!(
+        text(&out.stderr).contains("at most 2048 bytes; this one is 2049"),
+        "{out:?}"
+    );
+    // Another item's run may not write it.
+    let out = crew(&t2, &["problem", "0001", "--kind", "env", "--what", "x"]);
+    assert!(text(&out.stderr).contains("runs `0002`"), "{out:?}");
+
+    let journal = ok(&dir, &["journal"]);
+    assert!(!journal.contains("\"kind\":\"problem\""), "{journal}");
+}

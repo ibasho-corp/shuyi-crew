@@ -294,6 +294,27 @@
         )),
     ),
     (
+        name: "a blocking problem",
+        graph: (items: [(id: "1"), (id: "2")]),
+        params: (cap: 3, open_problems: [("E12", "1")]),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: problem,
+                        line: "1 waits: held by problem E12 (blocking; `shuyi-crew problem --resolve E12`)",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
         name: "rank order",
         graph: (items: [(id: "1", rank: 2), (id: "2", rank: 1), (id: "3", rank: 3)]),
         params: (cap: 1),

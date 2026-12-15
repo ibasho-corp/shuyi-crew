@@ -13,8 +13,9 @@ use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::wave::{self, LiveRun, PlanV1};
 
 use crate::config::Config;
+use crate::problem;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, open_starts};
+use crate::store::{Event, Kind, Store, idle, open_starts, start_item};
 
 /// `plan`'s arguments.
 pub struct Args {
@@ -175,6 +176,7 @@ pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned
     let params = wave::params(
         wave::cap(cap.cap, &live),
         wave::verdicts(&conflicts, &planned),
+        problem::holds(&events),
     );
     let plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
     Ok(Planned {
@@ -215,6 +217,12 @@ pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
     let mut live: Vec<LiveRun> = open_starts(&events)
         .into_iter()
         .filter_map(|start| {
+            // An idle run (its session ended, no successor yet) takes no
+            // slot: its start stays open, and the plan offers its item to
+            // resume in it (ticket 3708).
+            if idle(&events, start) {
+                return None;
+            }
             // A sub-agent's branch is its parent's run (ticket 3708): its
             // slot is one the item reserved, not a run of its own.
             let (
@@ -235,6 +243,19 @@ pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
         })
         .collect();
     let mut started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
+    // An idle run's claims are its own item's when it resumes, so they
+    // hold no other run here; while a blocking problem holds its item,
+    // they stay a holder's, so nothing else is planned onto them.
+    let held: BTreeSet<String> = problem::holds(&events)
+        .into_iter()
+        .map(|(_, item)| item)
+        .collect();
+    started.extend(open_starts(&events).into_iter().filter_map(|s| {
+        let item = start_item(s)?;
+        (idle(&events, s) && !held.contains(item))
+            .then(|| s.branch.clone())
+            .flatten()
+    }));
     started.extend(open_starts(&events).into_iter().filter_map(|s| {
         matches!(
             &s.kind,

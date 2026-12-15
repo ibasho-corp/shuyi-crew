@@ -86,8 +86,8 @@ pub use land::{
 };
 pub use model::{
     Code, DecisionId, Discovered, Edge, EdgeKind, Given, Graph, Held, Item, ItemId, Lift, LiftWord,
-    Mode, OutOfRange, PATH, Params, PathWeight, Permille, Plan, QuestionId, Resource, ResourceId,
-    ResourceWeight, Running, Weights, Why, Word,
+    Mode, OutOfRange, PATH, Params, PathWeight, Permille, Plan, ProblemId, QuestionId, Resource,
+    ResourceId, ResourceWeight, Running, Weights, Why, Word,
 };
 pub use pack::{
     Cut, JOURNAL_EVENTS, PACK_BUDGET, Pack, PackInput, Part, ReadId, SHORT, Section, Shown,
@@ -98,6 +98,6 @@ pub use score::{
     CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
 };
 pub use status::{
-    BUDGET, CapLine, Charter, CheckIn, CheckRow, HeldRow, Limits, RunningIn, RunningRow, Status,
-    StatusInput, Wave, WaveRow, code_word, fit, status, text as status_text,
+    BUDGET, CapLine, Charter, CheckIn, CheckRow, HeldRow, Limits, ProblemIn, ProblemRow, RunningIn,
+    RunningRow, Status, StatusInput, Wave, WaveRow, code_word, fit, status, text as status_text,
 };

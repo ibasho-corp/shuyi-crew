@@ -29,6 +29,9 @@
     { "$ref": "#/$defs/charter-read" },
     { "$ref": "#/$defs/ack" },
     { "$ref": "#/$defs/compacted" },
+    { "$ref": "#/$defs/session" },
+    { "$ref": "#/$defs/problem" },
+    { "$ref": "#/$defs/resolved" },
     { "$ref": "#/$defs/usage" }
   ],
   "$defs": {
@@ -181,6 +184,37 @@
       "properties": {
         "kind": { "const": "compacted" },
         "worker": { "type": "string" }
+      }
+    },
+    "session": {
+      "description": "A successor session took over the open start `start` with the handle `session`: the run is live again. A finish that keeps a start open (capped, errored, ended-unfinished) leaves its run idle until one.",
+      "required": ["kind", "start", "session"],
+      "properties": {
+        "kind": { "const": "session" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "session": { "type": "string" }
+      }
+    },
+    "problem": {
+      "description": "A run or the conductor reported a problem with `item`'s task or its environment: information, never approval. A blocking one holds the item (plan reason `problem`) until a `resolved` event names it.",
+      "required": ["kind", "item", "class", "what", "blocking"],
+      "properties": {
+        "kind": { "const": "problem" },
+        "item": { "type": "string" },
+        "class": { "enum": ["env", "tool", "ticket", "other"] },
+        "what": { "type": "string", "maxLength": 2048 },
+        "ref": { "type": "string" },
+        "blocking": { "type": "boolean" }
+      }
+    },
+    "resolved": {
+      "description": "The `problem` event of `item` was resolved: its hold clears, and the item resumes in its open start's worktree and branch.",
+      "required": ["kind", "item", "problem"],
+      "properties": {
+        "kind": { "const": "resolved" },
+        "item": { "type": "string" },
+        "problem": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "why": { "type": "string", "maxLength": 2048 }
       }
     },
     "usage": {

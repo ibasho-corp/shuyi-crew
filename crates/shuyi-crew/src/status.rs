@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::Bound;
-use shuyi_crew_plan::{BUDGET, CapLine, CheckIn, RunningIn, Status, StatusInput};
+use shuyi_crew_plan::{BUDGET, CapLine, CheckIn, ProblemIn, RunningIn, Status, StatusInput};
 
 use crate::charter;
 use crate::config::Config;
@@ -143,6 +143,23 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         last: by_item,
         checks: failing_checks(&events),
         events: events.last().map_or(0, number),
+        problems: crate::problem::open_problems(&events)
+            .into_iter()
+            .filter_map(|e| match &e.kind {
+                Kind::Problem {
+                    item,
+                    class,
+                    blocking,
+                    ..
+                } => Some(ProblemIn {
+                    event: number(e),
+                    item: item.clone(),
+                    kind: class.clone(),
+                    blocking: *blocking,
+                }),
+                _ => None,
+            })
+            .collect(),
     };
 
     let at: BTreeMap<u64, u64> = events.iter().map(|e| (number(e), e.at)).collect();

@@ -213,7 +213,7 @@ fn usage_event(
         crew: env!("CARGO_PKG_VERSION").to_owned(),
         config: charter::digest(&config),
         harnesses: charter::digest(shuyi_crew::harness::TEXT),
-        reported,
+        reported: Box::new(reported),
     })
 }
 
@@ -396,9 +396,17 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
                     lock.append(kind, &writer)?
                 }
                 Note::Start(item, with) => {
+                    let before = lock.events()?.len();
                     let (event, new) =
                         lock.start_with(&item, git::toplevel(root)?, &with, &writer)?;
-                    if !new {
+                    let resumed = !new && lock.events()?.len() > before;
+                    if resumed {
+                        eprintln!(
+                            "shuyi-crew: `{item}` resumes its open start ({}) with session {}",
+                            event.id,
+                            with.session.as_deref().unwrap_or_default()
+                        );
+                    } else if !new {
                         eprintln!(
                             "shuyi-crew: `{item}` is already started on this branch ({}): \
                              nothing journaled",

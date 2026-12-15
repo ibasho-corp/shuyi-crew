@@ -88,6 +88,11 @@
           "description": "A cycle of blockers.",
           "type": "string",
           "const": "cycle"
+        },
+        {
+          "description": "An open blocking problem a run reported.",
+          "type": "string",
+          "const": "problem"
         }
       ]
     },

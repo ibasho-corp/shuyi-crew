@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use shuyi_crew_plan::{
     Edge, EdgeKind, Given, Graph, Item, ItemId, Mode, PATH, Params, Permille, Plan, Problem,
-    Resource, ResourceId, Running, Verdict,
+    ProblemId, Resource, ResourceId, Running, Verdict,
 };
 
 use crate::answers::{Conflicts, Footprint, Kind};
@@ -172,8 +172,13 @@ pub fn verdicts(conflicts: &Conflicts, ids: &BTreeSet<&str>) -> Vec<Given> {
 
 /// The params of a plan: up to `cap` agents (as [`cap`] gives it),
 /// `verdicts` given, every weight and threshold the planner's default.
-pub fn params(cap: u32, verdicts: Vec<Given>) -> Params {
-    Params::new(cap).with_verdicts(verdicts)
+pub fn params(cap: u32, verdicts: Vec<Given>, problems: Vec<(String, String)>) -> Params {
+    Params::new(cap).with_verdicts(verdicts).with_open_problems(
+        problems
+            .into_iter()
+            .map(|(p, item)| (ProblemId::new(p), ItemId::new(item)))
+            .collect(),
+    )
 }
 
 /// `graph` without the items a problem names, and a warning for each
@@ -295,6 +300,8 @@ pub enum CodeV1 {
     Discovered,
     /// A cycle of blockers.
     Cycle,
+    /// An open blocking problem a run reported.
+    Problem,
 }
 
 /// An edge: `to` waits for `from`, or lands after it.
@@ -496,7 +503,11 @@ mod tests {
             "1".to_owned(),
             footprint(&[], &[("held", Kind::Ordinary(10))]),
         )];
-        let p = plan(&graph(&items, &live), &r, &params(cap(4, &live), vec![]));
+        let p = plan(
+            &graph(&items, &live),
+            &r,
+            &params(cap(4, &live), vec![], vec![]),
+        );
         assert!(p.run.is_empty(), "{p:?}");
         assert_eq!(p.held[0].why.line, "1 waits: apart from 9: both write held");
     }
@@ -522,7 +533,11 @@ mod tests {
             ("3".to_owned(), footprint(&["y.rs"], &[])),
         ];
         // Three agents: the two runs take two, so one item runs.
-        let p = plan(&graph(&items, &live), &r, &params(cap(3, &live), vec![]));
+        let p = plan(
+            &graph(&items, &live),
+            &r,
+            &params(cap(3, &live), vec![], vec![]),
+        );
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         let whys: Vec<&str> = p.held.iter().map(|h| h.why.line.as_str()).collect();
         assert_eq!(
@@ -577,7 +592,7 @@ mod tests {
         let p = plan(
             &graph(&items, &live),
             &running(&live),
-            &params(cap(1, &live), vec![]),
+            &params(cap(1, &live), vec![], vec![]),
         );
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         assert_eq!(
@@ -677,6 +692,7 @@ mod tests {
             Code::Question,
             Code::Discovered,
             Code::Cycle,
+            Code::Problem,
         ] {
             let v: CodeV1 = same(&code).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(

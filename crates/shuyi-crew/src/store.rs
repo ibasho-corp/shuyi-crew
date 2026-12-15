@@ -220,6 +220,41 @@ pub enum Kind {
         /// Why it failed, if it did.
         why: Option<String>,
     },
+    /// A successor session took over the open start `start`, with the
+    /// handle `session` (ticket 3708): the run is live again.
+    Session {
+        /// The `start` event of the run.
+        start: String,
+        /// The successor's session handle.
+        session: String,
+    },
+    /// A run or the conductor reported a problem with `item`'s task or its
+    /// environment (ticket 3708): information, never approval. A blocking
+    /// one holds the item (plan reason `problem`) until it is resolved.
+    Problem {
+        /// The item.
+        item: String,
+        /// `env`, `tool`, `ticket` or `other`.
+        class: String,
+        /// What is wrong, at most [`WHY_BYTES`] bytes.
+        what: String,
+        /// What it is about (a question `Q-…`, a file, an event), if given.
+        #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        /// Whether it holds the item.
+        blocking: bool,
+    },
+    /// The problem `problem` (its event) of `item` was resolved: its hold
+    /// clears.
+    Resolved {
+        /// The item.
+        item: String,
+        /// The `problem` event.
+        problem: String,
+        /// How, if said.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// One session an item spawned (a worker, a successor, a sub-agent, a
     /// validator), as its harness reported it (ticket 3708): what 3719's
     /// spend cap, 3742's retro, 3717 and 3768 read. A field the harness
@@ -243,7 +278,7 @@ pub enum Kind {
         harnesses: String,
         /// What the harness reported.
         #[serde(flatten)]
-        reported: Reported,
+        reported: Box<Reported>,
     },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
@@ -744,6 +779,22 @@ impl Locked<'_> {
                 _ => "",
             };
             if other == item && at == worktree {
+                // A successor's session handle, new to the run, is
+                // journaled: the run is live again (ticket 3708). The same
+                // handle again journals nothing.
+                if let Some(handle) = &with.session
+                    && session_of(&events, open).as_deref() != Some(handle.as_str())
+                {
+                    let id = open.id.clone();
+                    self.append_any(
+                        Kind::Session {
+                            start: id,
+                            session: handle.clone(),
+                        },
+                        writer,
+                    )?;
+                    return Ok((open.clone(), false));
+                }
                 // A start whose append failed after its line was written
                 // (its sync) is acknowledged only once it is on disk.
                 self.sync()?;
@@ -795,15 +846,7 @@ impl Locked<'_> {
         by: &FinishBy,
         writer: &Writer,
     ) -> Result<Event, String> {
-        if let Some(why) = why
-            && why.len() > WHY_BYTES
-        {
-            return Err(format!(
-                "a finish's why is at most {WHY_BYTES} bytes; this one is {}: say it \
-                 shorter, nothing is cut",
-                why.len()
-            ));
-        }
+        within_why(why)?;
         let events = self.events()?;
         let replay = Replay::of(&events);
         let of_item: Vec<&&Event> = replay
@@ -897,14 +940,7 @@ impl Locked<'_> {
                 "no open start of `{item}` {which}: nothing to finish.\n{recovery}"
             ));
         };
-        if !outcome.closes() && !of_item.iter().any(|s| s.id == start.id) {
-            return Err(format!(
-                "`{}` ends a session of an open run, and {} isn't open: record how its run \
-                 ended with a closing outcome (landed, abandoned)",
-                outcome.word(),
-                start.id
-            ));
-        }
+        ends_an_open_session(outcome, start, of_item.iter().any(|s| s.id == start.id))?;
         let start = start.id.clone();
         self.append_any(
             Kind::Finish {
@@ -998,6 +1034,32 @@ impl Locked<'_> {
         drop(file);
         fs::rename(&new, &path).map_err(err)
     }
+}
+
+/// A finish's `why`, if any, within [`WHY_BYTES`]: never cut.
+fn within_why(why: Option<&str>) -> Result<(), String> {
+    match why {
+        Some(why) if why.len() > WHY_BYTES => Err(format!(
+            "a finish's why is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
+             nothing is cut",
+            why.len()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// An outcome that doesn't close ends a session of an open run: refused
+/// when `start` isn't `open`.
+fn ends_an_open_session(outcome: &Outcome, start: &Event, open: bool) -> Result<(), String> {
+    if outcome.closes() || open {
+        return Ok(());
+    }
+    Err(format!(
+        "`{}` ends a session of an open run, and {} isn't open: record how its run ended \
+         with a closing outcome (landed, abandoned)",
+        outcome.word(),
+        start.id
+    ))
 }
 
 /// The number of a whole line's id, `E<n>`.
@@ -1174,6 +1236,44 @@ impl<'a> Replay<'a> {
 /// and item.
 pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     Replay::of(events).open
+}
+
+/// The session handle `start`'s run has now: the last `session` event's,
+/// or the start's own.
+pub fn session_of(events: &[Event], start: &Event) -> Option<String> {
+    events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.kind {
+            Kind::Session { start: s, session } if *s == start.id => Some(session.clone()),
+            _ => None,
+        })
+        .or_else(|| match &start.kind {
+            Kind::Start { session, .. } => session.clone(),
+            _ => None,
+        })
+}
+
+/// Whether `start`'s run is idle: a session of it ended (a finish that
+/// keeps the start open) after its start and after its last `session`
+/// event, so no session works it now and its successor is due.
+pub fn idle(events: &[Event], start: &Event) -> bool {
+    let Some(from) = events.iter().position(|e| e.id == start.id) else {
+        return false;
+    };
+    let mut idle = false;
+    for e in &events[from..] {
+        match &e.kind {
+            Kind::Session { start: s, .. } if *s == start.id => idle = false,
+            Kind::Finish {
+                start: Some(s),
+                outcome,
+                ..
+            } if *s == start.id && !Outcome::read(outcome).closes() => idle = true,
+            _ => {}
+        }
+    }
+    idle
 }
 
 /// The holder `branch` claims as: for a sub-agent's branch (an open start
@@ -1396,18 +1496,10 @@ mod tests {
         assert_eq!(open_starts(&more).len(), 0);
     }
 
-    /// The schema file names every kind, and each kind's fields, as the
-    /// code writes them.
-    #[test]
-    fn the_schema_file_matches_the_events() {
-        let schema: serde_json::Value =
-            serde_json::from_str(include_str!("../schemas/journal-event.v1.json"))
-                .unwrap_or_else(|e| panic!("{e}"));
-        let kinds = schema["$defs"]
-            .as_object()
-            .unwrap_or_else(|| panic!("no $defs"));
+    /// One event of each kind, its optional fields left out.
+    fn samples() -> Vec<Kind> {
         let w = || "w".to_owned();
-        let samples = [
+        vec![
             start("1"),
             Kind::Finish {
                 item: w(),
@@ -1472,6 +1564,22 @@ mod tests {
                 call: w(),
             },
             Kind::Compacted { worker: w() },
+            Kind::Session {
+                start: w(),
+                session: w(),
+            },
+            Kind::Problem {
+                item: w(),
+                class: w(),
+                what: w(),
+                reference: None,
+                blocking: true,
+            },
+            Kind::Resolved {
+                item: w(),
+                problem: w(),
+                why: None,
+            },
             Kind::Usage {
                 item: w(),
                 start: w(),
@@ -1481,9 +1589,23 @@ mod tests {
                 crew: w(),
                 config: w(),
                 harnesses: w(),
-                reported: Reported::default(),
+                reported: Box::default(),
             },
-        ];
+        ]
+    }
+
+    /// The schema file names every kind, and each kind's fields, as the
+    /// code writes them.
+    #[test]
+    fn the_schema_file_matches_the_events() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../schemas/journal-event.v1.json"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        let kinds = schema["$defs"]
+            .as_object()
+            .unwrap_or_else(|| panic!("no $defs"));
+        let w = || "w".to_owned();
+        let samples = samples();
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
         for kind in samples {
             let value = serde_json::to_value(&kind).unwrap_or_else(|e| panic!("{e}"));
@@ -2271,7 +2393,7 @@ mod tests {
             assert!(
                 matches!(&e.kind, Kind::Finish { outcome, why: Some(_), .. } if outcome == word)
             );
-            assert_eq!(open(&lock), [first.id.clone()], "{word}");
+            assert_eq!(open(&lock), std::slice::from_ref(&first.id), "{word}");
         }
         // The successor resumes in the same start: nothing new is taken.
         let (again, new) = lock

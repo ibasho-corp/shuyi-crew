@@ -45,6 +45,35 @@ pub struct StatusInput {
     pub checks: Vec<CheckIn>,
     /// The journal's last event number, 0 when it is empty.
     pub events: u64,
+    /// The open problems runs reported (ticket 3708).
+    pub problems: Vec<ProblemIn>,
+}
+
+/// An open problem, as the journal has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProblemIn {
+    /// Its `problem` event, its number.
+    pub event: u64,
+    /// The item.
+    pub item: String,
+    /// `env`, `tool`, `ticket` or `other`.
+    pub kind: String,
+    /// Whether it holds the item.
+    pub blocking: bool,
+}
+
+/// An open problem.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProblemRow {
+    /// Its event, `journal:E<n>`, whose `what` says it whole.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// The item.
+    pub item: String,
+    /// `env`, `tool`, `ticket` or `other`.
+    pub kind: String,
+    /// Whether it holds the item.
+    pub blocking: bool,
 }
 
 /// A run in flight, as the store has it.
@@ -110,6 +139,8 @@ pub struct Status {
     pub playtest: Option<String>,
     /// The open questions: no store holds one yet.
     pub questions: Vec<String>,
+    /// The open problems, oldest first.
+    pub problems: Vec<ProblemRow>,
     /// What to do next.
     pub next_action: String,
     /// The budget, and what was cut to keep to it.
@@ -217,6 +248,7 @@ pub const fn code_word(code: Code) -> &'static str {
         Code::Question => "question",
         Code::Discovered => "discovered",
         Code::Cycle => "cycle",
+        Code::Problem => "problem",
     }
 }
 
@@ -300,7 +332,8 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
             .collect(),
         held,
     };
-    let next_action = next_action(&running, &next_wave, &blocked, &checks);
+    let problems = problem_rows(&input.problems);
+    let next_action = next_action(&running, &next_wave, &blocked, &checks, &problems);
     Status {
         brief: input.brief.clone(),
         charter: Charter {
@@ -315,6 +348,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         checks,
         playtest: None,
         questions: Vec::new(),
+        problems,
         next_action,
         limits: Limits {
             budget_bytes: budget as u64,
@@ -323,12 +357,26 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
     }
 }
 
+/// The open problems' rows.
+fn problem_rows(problems: &[ProblemIn]) -> Vec<ProblemRow> {
+    problems
+        .iter()
+        .map(|p| ProblemRow {
+            reference: format!("journal:E{}", p.event),
+            item: p.item.clone(),
+            kind: p.kind.clone(),
+            blocking: p.blocking,
+        })
+        .collect()
+}
+
 /// The one next action.
 fn next_action(
     running: &[RunningRow],
     wave: &Wave,
     blocked: &[HeldRow],
     checks: &[CheckRow],
+    problems: &[ProblemRow],
 ) -> String {
     if let Some(c) = checks.first() {
         return format!(
@@ -356,6 +404,14 @@ fn next_action(
             first.after.join(", ")
         );
     }
+    if let Some(p) = problems.iter().find(|p| p.blocking) {
+        let id = p.reference.trim_start_matches("journal:");
+        return format!(
+            "Settle {}'s blocking problem {} ({}): fix what it reports, or ask the user when \
+             it is theirs, then `shuyi-crew problem {} --resolve {id} --ack R<n>`.",
+            p.item, p.reference, p.kind, p.item
+        );
+    }
     if !running.is_empty() {
         let items: Vec<&str> = running.iter().map(|r| r.item.as_str()).collect();
         return format!(
@@ -375,15 +431,17 @@ enum Part {
     Rules,
     Blocked,
     Held,
+    Problems,
     Checks,
     Claims,
     Brief,
 }
 
-const ORDER: [Part; 6] = [
+const ORDER: [Part; 7] = [
     Part::Rules,
     Part::Blocked,
     Part::Held,
+    Part::Problems,
     Part::Checks,
     Part::Claims,
     Part::Brief,
@@ -406,10 +464,11 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.blocked.len(),
         status.next_wave.held.len(),
         status.checks.len(),
+        status.problems.len(),
     );
-    let mut notes: [Option<String>; 6] = Default::default();
+    let mut notes: [Option<String>; 7] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 6]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 7]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -428,6 +487,10 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                 Part::Held => status.next_wave.held.pop().map(|_| {
                     let (k, n) = (totals.2 - status.next_wave.held.len(), totals.2);
                     format!("next_wave.held: {k} of {n} rows cut; `shuyi-crew plan` lists them all")
+                }),
+                Part::Problems => status.problems.pop().map(|_| {
+                    let (k, n) = (totals.4 - status.problems.len(), totals.4);
+                    format!("problems: {k} of {n} rows cut; `shuyi-crew journal` has each problem")
                 }),
                 Part::Checks => status.checks.pop().map(|_| {
                     let (k, n) = (totals.3 - status.checks.len(), totals.3);
@@ -561,6 +624,14 @@ pub fn text(status: &Status, digest: &str) -> String {
     for r in &status.blocked {
         let _ = writeln!(out, "blocked      {} ({})", r.why, age(&r.last, r.age));
     }
+    for p in &status.problems {
+        let hold = if p.blocking { ", blocking" } else { "" };
+        let _ = writeln!(
+            out,
+            "problem      {} of {}: {}{hold}",
+            p.reference, p.item, p.kind
+        );
+    }
     for c in &status.checks {
         let code = c.code.map_or_else(String::new, |n| format!(", exit {n}"));
         let _ = writeln!(
@@ -637,7 +708,42 @@ mod tests {
             last: BTreeMap::from([("0100".to_owned(), 2)]),
             checks: vec![],
             events: 9,
+            problems: vec![],
         }
+    }
+
+    #[test]
+    fn an_open_problem_is_listed_and_a_blocking_one_is_the_next_action_when_nothing_starts() {
+        let mut i = input(0);
+        i.plan = plan(&[], &[]);
+        i.running.clear();
+        i.problems = vec![
+            ProblemIn {
+                event: 7,
+                item: "0003".to_owned(),
+                kind: "ticket".to_owned(),
+                blocking: false,
+            },
+            ProblemIn {
+                event: 8,
+                item: "0002".to_owned(),
+                kind: "env".to_owned(),
+                blocking: true,
+            },
+        ];
+        let s = status(&i, BUDGET);
+        assert_eq!(s.problems.len(), 2);
+        assert_eq!(s.problems[1].reference, "journal:E8");
+        assert!(s.next_action.contains("--resolve E8"), "{}", s.next_action);
+        let t = text(&s, "sha256:0");
+        assert!(
+            t.contains("problem      journal:E8 of 0002: env, blocking"),
+            "{t}"
+        );
+        assert!(
+            t.contains("problem      journal:E7 of 0003: ticket\n"),
+            "{t}"
+        );
     }
 
     fn bytes(s: &Status) -> usize {

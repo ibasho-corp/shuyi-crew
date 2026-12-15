@@ -33,8 +33,8 @@ pub const HELP: &str = "\
 /// How a state-changing call names its read id, on `land <item>` and
 /// `claim <path>...`.
 pub const GATE_HELP: &str = "\
-A call that changes state (`land <item>`, `claim <path>...`) quotes a
-fresh read id: `--ack R<n> [--as <worker>] [--json]` (docs/charter.md).
+A call that changes state (`land <item>`, `claim <path>...`, a blocking
+`problem` and its `--resolve`) quotes a fresh read id: `--ack R<n> [--as <worker>] [--json]` (docs/charter.md).
 ";
 
 /// A setting whose number encodes a model assumption, with where it

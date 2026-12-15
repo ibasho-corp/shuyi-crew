@@ -77,6 +77,10 @@ id!(
     /// A question (`Q-0007`).
     QuestionId
 );
+id!(
+    /// A problem a run reported, its journal event (`E12`, ticket 3708).
+    ProblemId
+);
 
 /// The prefix of a resource id that names a path, folder or glob rather
 /// than a declared [`Resource`].
@@ -727,6 +731,9 @@ pub struct Params {
     /// holds.
     #[serde(default)]
     pub open_blocking: Vec<(QuestionId, ItemId)>,
+    /// The open blocking problems (ticket 3708) and the item each holds.
+    #[serde(default)]
+    pub open_problems: Vec<(ProblemId, ItemId)>,
     /// The verdicts of the project's own `conflicts` command, when its
     /// `shuyi-crew.ron` names one: each used in place of [`crate::pair`].
     #[serde(default)]
@@ -761,6 +768,7 @@ impl Params {
             speculate_from: speculate_from(),
             weights: Weights::default(),
             open_blocking: Vec::new(),
+            open_problems: Vec::new(),
             verdicts: Vec::new(),
         }
     }
@@ -807,6 +815,13 @@ impl Params {
         self
     }
 
+    /// With these blocking problems open.
+    #[must_use]
+    pub fn with_open_problems(mut self, open_problems: Vec<(ProblemId, ItemId)>) -> Self {
+        self.open_problems = open_problems;
+        self
+    }
+
     /// With these verdicts given.
     #[must_use]
     pub fn with_verdicts(mut self, verdicts: Vec<Given>) -> Self {
@@ -836,6 +851,8 @@ pub enum Code {
     Discovered,
     /// A cycle of hard edges.
     Cycle,
+    /// An open blocking problem a run reported (ticket 3708).
+    Problem,
 }
 
 /// Why an item waits, or why an edge is there: one line of at most
