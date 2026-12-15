@@ -1,0 +1,136 @@
+# Context pack: 0001
+
+## The item and its acceptance (sha256:4204a9d0fd79; whole: `shuyi-crew context 0001 --section item`)
+
+0001: Packs say what they cut
+Goal: A worker gets what its item needs, and knows what was left out.
+
+Build `context`.
+
+Keep the planner pure.
+
+Acceptance:
+- A pack fits its budget.
+- A pack over its budget warns.
+
+## Standing rules (sha256:8c348a1c49b3; whole: `shuyi-crew charter`)
+
+# Standing rules
+
+- [`D-2026-10-14.1`](decisions.md#x): rule number 1 of the project.
+- [`D-2026-10-14.2`](decisions.md#x): rule number 2 of the project.
+- [`D-2026-10-14.3`](decisions.md#x): rule number 3 of the project.
+- [`D-2026-10-14.4`](decisions.md#x): rule number 4 of the project.
+- [`D-2026-10-14.5`](decisions.md#x): rule number 5 of the project.
+
+## Decisions governing its paths (sha256:8648b6f730cc; whole: `shuyi-crew context 0001 --section decisions`)
+
+src/a.rs:
+  ADR-0187: the planner is pure (docs/adr/0187.md)
+
+## Its footprint's files, outlined (sha256:ac4367710646; whole: `shuyi-crew context 0001 --section outlines`)
+
+outline 001: a line of the section, as printed
+outline 002: a line of the section, as printed
+outline 003: a line of the section, as printed
+outline 004: a line of the section, as printed
+outline 005: a line of the section, as printed
+outline 006: a line of the section, as printed
+outline 007: a line of the section, as printed
+outline 008: a line of the section, as printed
+outline 009: a line of the section, as printed
+outline 010: a line of the section, as printed
+outline 011: a line of the section, as printed
+outline 012: a line of the section, as printed
+outline 013: a line of the section, as printed
+outline 014: a line of the section, as printed
+outline 015: a line of the section, as printed
+outline 016: a line of the section, as printed
+outline 017: a line of the section, as printed
+outline 018: a line of the section, as printed
+outline 019: a line of the section, as printed
+outline 020: a line of the section, as printed
+outline 021: a line of the section, as printed
+outline 022: a line of the section, as printed
+outline 023: a line of the section, as printed
+outline 024: a line of the section, as printed
+outline 025: a line of the section, as printed
+outline 026: a line of the section, as printed
+outline 027: a line of the section, as printed
+outline 028: a line of the section, as printed
+outline 029: a line of the section, as printed
+outline 030: a line of the section, as printed
+outline 031: a line of the section, as printed
+outline 032: a line of the section, as printed
+outline 033: a line of the section, as printed
+outline 034: a line of the section, as printed
+outline 035: a line of the section, as printed
+outline 036: a line of the section, as printed
+outline 037: a line of the section, as printed
+outline 038: a line of the section, as printed
+outline 039: a line of the section, as printed
+outline 040: a line of the section, as printed
+outline 041: a line of the section, as printed
+outline 042: a line of the section, as printed
+outline 043: a line of the section, as printed
+outline 044: a line of the section, as printed
+outline 045: a line of the section, as printed
+outline 046: a line of the section, as printed
+outline 047: a line of the section, as printed
+outline 048: a line of the section, as printed
+outline 049: a line of the section, as printed
+outline 050: a line of the section, as printed
+outline 051: a line of the section, as printed
+outline 052: a line of the section, as printed
+outline 053: a line of the section, as printed
+outline 054: a line of the section, as printed
+outline 055: a line of the section, as printed
+outline 056: a line of the section, as printed
+outline 057: a line of the section, as printed
+outline 058: a line of the section, as printed
+outline 059: a line of the section, as printed
+outline 060: a line of the section, as printed
+outline 061: a line of the section, as printed
+outline 062: a line of the section, as printed
+outline 063: a line of the section, as printed
+outline 064: a line of the section, as printed
+outline 065: a line of the section, as printed
+outline 066: a line of the section, as printed
+outline 067: a line of the section, as printed
+outline 068: a line of the section, as printed
+outline 069: a line of the section, as printed
+outline 070: a line of the section, as printed
+outline 071: a line of the section, as printed
+outline 072: a line of the section, as printed
+outline 073: a line of the section, as printed
+outline 074: a line of the section, as printed
+outline 075: a line of the section, as printed
+[cut here: 45 more of 120 lines; whole: `shuyi-crew context 0001 --section outlines`]
+
+## Docs (sha256:e082bd1495a4; whole: `shuyi-crew context 0001 --section docs`)
+
+doc 001: a line of the section, as printed
+doc 002: a line of the section, as printed
+doc 003: a line of the section, as printed
+doc 004: a line of the section, as printed
+doc 005: a line of the section, as printed
+doc 006: a line of the section, as printed
+doc 007: a line of the section, as printed
+doc 008: a line of the section, as printed
+doc 009: a line of the section, as printed
+doc 010: a line of the section, as printed
+
+## Last journal events on its resources (sha256:15ac99741616; whole: `shuyi-crew context 0001 --section journal`)
+
+no journal event on it or its resources yet.
+
+## Before you start
+
+Goal: A worker gets what its item needs, and knows what was left out.
+Acceptance:
+- A pack fits its budget.
+- A pack over its budget warns.
+Standing rules (charter sha256:8c348a1c49b3), each printed whole above: `D-2026-10-14.1`, `D-2026-10-14.2`, `D-2026-10-14.3`, `D-2026-10-14.4`, `D-2026-10-14.5`.
+Read id: R1 for worker main: quote `--ack R1` on each state-changing call; a compaction or a change of the charter expires it.
+cut: outlines (75 of 120 lines kept; `shuyi-crew context 0001 --section outlines`); read further as you need
+Digest pack:4204a9d0fd79.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616: `shuyi-crew context 0001 --since pack:4204a9d0fd79.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616` prints only what changed.

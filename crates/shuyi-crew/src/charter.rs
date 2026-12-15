@@ -207,15 +207,7 @@ pub fn charter(root: &Path, config: &Config, given: Option<&str>) -> Result<Exit
     let worker = worker(root, given)?;
     let now = read(root, &config.commands)?;
     let uses = uses()?;
-    let store = Store::open(root)?;
-    let event = store.lock()?.append(
-        Kind::CharterRead {
-            worker: worker.clone(),
-            digest: now.digest.clone(),
-        },
-        &Writer::here(root),
-    )?;
-    let read = read_id(&event);
+    let read = issue(root, &worker, &now.digest)?;
     if now.named {
         print!("{}", now.text);
     } else {
@@ -237,6 +229,20 @@ pub fn charter(root: &Path, config: &Config, given: Option<&str>) -> Result<Exit
         uses.provenance()
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// Journals a read of the charter whose digest is `digest` by `worker`,
+/// and returns its read id, `R<n>`.
+pub fn issue(root: &Path, worker: &str, digest: &str) -> Result<String, String> {
+    let store = Store::open(root)?;
+    let event = store.lock()?.append(
+        Kind::CharterRead {
+            worker: worker.to_owned(),
+            digest: digest.to_owned(),
+        },
+        &Writer::here(root),
+    )?;
+    Ok(read_id(&event))
 }
 
 /// `journal --compacted`: `worker`'s read ids expire.

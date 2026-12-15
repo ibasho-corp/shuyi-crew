@@ -6,10 +6,10 @@ milestone: First release
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["3705", "engine#3513", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-14
 ---
 
 # 3706 — Context packs
@@ -131,21 +131,24 @@ list footprint paths only.
 
 ## Acceptance criteria
 
-- [ ] A pack for an open engine ticket, through the engine's profile,
+- [ ] ~~A pack for an open engine ticket, through the engine's profile,
       fits 24,576 bytes and holds its standing rules and governing
-      decisions.
-- [ ] A pack whose fixed sections exceed the budget prints, exits 0, and
+      decisions.~~ (not done in full: moved to 0041. It fits and holds
+      its governing decisions, from the engine's `adrs-for`, and the
+      nightly job checks both; the engine has no standing-rules command
+      short enough to print, so its profile names no charter)
+- [x] A pack whose fixed sections exceed the budget prints, exits 0, and
       warns naming each section's size.
-- [ ] A pack that cut sections names each one with its ref in the
+- [x] A pack that cut sections names each one with its ref in the
       closing block; the pack's byte count against the budget is in
       `--json` and on stderr, and not in the pack's text.
-- [ ] The closing block restates the goal, the acceptance and the
+- [x] The closing block restates the goal, the acceptance and the
       standing rules once. Removing it is an arm of 3717 (score and
       cost), changed only on that round's result; the completion notes
       say whether one ran.
-- [ ] `--since` returns only changed sections, and issues no read id
+- [x] `--since` returns only changed sections, and issues no read id
       when it leaves the standing rules out.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -160,3 +163,58 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 - Snapshot: a pack for a fixed item.
 
 ## Completion notes
+
+Done. `shuyi-crew context <item> [--budget] [--since] [--as] [--json]`
+and `context <item> --section <name>` (`docs/context.md`).
+
+- **The pure part is the planner's.** `shuyi-crew-plan` gains `pack`:
+  the fixed section order (item, rules, decisions, outlines, docs,
+  journal, then the closing block), the cut order (outlines, docs,
+  journal, decisions, each from its end a line at a time; a section cut
+  to no line is left out), the over-budget warning naming each section's
+  size, and the closing block. `pack_digest` and `read_since` make the
+  pack's digest (`pack:` and each section's short digest), so `--since`
+  needs no stored state. No clock, no float; it still builds without
+  `std`.
+- **The program's part.** `shuyi-crew.ron` gains an optional `context`
+  block: `item` (JSON, `docs/schemas/item.v1.json`, `{id}` required),
+  `decisions`, `outlines` and `docs` (text, taken as given; the paths on
+  standard input and double-quoted in `{paths}`). A section without its
+  command gets the paths only. The journal section is the store's: the
+  last 20 events on the item, its branches and its resources, newest
+  first. The pack issues a read id through `charter::issue` (split out
+  of `charter`), never when `--since` leaves the rules out. The byte
+  count goes on standard error and in `--json`
+  (`crates/shuyi-crew/schemas/context.v1.json`), never in the text.
+- **The engine.** Its profile names `context.decisions` as `cargo
+  xtask adrs-for {paths}`. On engine ticket 3967 (its `main` of
+  2026-12-14, in a local clone) the pack was 12,396 of 24,576 bytes,
+  with ten ADRs and their changes; with the 94 KB standing-rules page as
+  its charter, 102,247 bytes and the warning, which `docs/context.md`
+  quotes. The nightly job now packs the first ready engine ticket and
+  fails when it is over the budget or has no decisions from `adrs-for`.
+  The item, a short standing-rules command, the outlines and the docs
+  are the engine's half, left to 0041 (filing the request, then naming
+  them in the profile).
+- **Deviations.** The closing block restates the standing rules by
+  their ids, not their lines: the rules are printed whole above and
+  never cut, and a second copy of the engine's 557 rules cost 60 KB.
+  The goal and the acceptance are restated whole. No 3717 round ran:
+  whether the closing block earns its bytes is still that arm's.
+  `--section <name>` was added so each section's ref prints its whole.
+  `--since` takes the pack's digest, its six section digests in one
+  token, rather than a digest the store would have to keep. The *Split*
+  line (past 1,000 lines, split off the outlines) wasn't applied: the
+  outlines cost one field and one match arm here, since the engine
+  builds them; the size is the tests, the JSON schema and the snapshot.
+- **Tests.** Unit (the planner): the cut order, the over-budget warning,
+  the closing block's restatement and cut list, the byte count never in
+  the text, a `--since` pack without the rules, the digest. Fixture
+  projects (`tests/context.rs`): the pack fits and its read id is
+  accepted by `claim`, a fixed part over the budget exits 0 and warns,
+  cuts are named with refs and the count is only in `--json` and on
+  standard error, `--since`, paths only, `{paths}` and standard input,
+  and the snapshot `tests/golden/context-0001.txt`.
+
+Follow-ups: 0041 (the engine's packs get its ticket, its standing
+rules, outlines and docs, through commands the engine is asked for).

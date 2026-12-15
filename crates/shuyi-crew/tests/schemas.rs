@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use schemars::{JsonSchema, schema_for};
-use shuyi_crew::answers::{Conflicts, Footprint};
+use shuyi_crew::answers::{Conflicts, Footprint, ItemV1};
 use shuyi_crew::wave::PlanV1;
 
 fn schemas() -> PathBuf {
@@ -77,4 +77,9 @@ fn the_conflicts_schema_is_its_types() {
 #[test]
 fn the_plan_schema_is_its_types() {
     same_as_file::<PlanV1>("plan.v1.json");
+}
+
+#[test]
+fn the_item_schema_is_its_types() {
+    same_as_file::<ItemV1>("item.v1.json");
 }

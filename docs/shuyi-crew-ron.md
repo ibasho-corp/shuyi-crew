@@ -97,6 +97,18 @@ on standard error and exits 0, doing nothing.
         // says they aren't read.
         open: Option<String>,
     )>,
+    // The commands behind `shuyi-crew context`'s sections (docs/context.md),
+    // each optional. Left out, `decisions`, `outlines` or `docs` is the
+    // item's paths only, and `item` is the item's id and a line to read it
+    // yourself (the rules come from `commands.charter`). Each but `item`
+    // gets the item's paths on its standard input, one a line, and in
+    // `{paths}`, each double-quoted; `{id}` is the item.
+    context: Option<(
+        item: Option<String>,       // the item and its acceptance, as JSON; has `{id}`
+        decisions: Option<String>,  // the decisions governing its paths, as text
+        outlines: Option<String>,   // its files' outlines (items, line ranges), as text
+        docs: Option<String>,       // the docs hits at the pinned revision, as text
+    )>,
 )
 ```
 
@@ -105,7 +117,8 @@ What the program checks when it reads the file:
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
-  given, has `{block}`, and `land.pr_state`, when given, `{branch}`.
+  given, has `{block}`, `land.pr_state`, when given, `{branch}`, and
+  `context.item`, when given, `{id}`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
@@ -115,7 +128,7 @@ What the program checks when it reads the file:
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
-  `session` and `ids`
+  `session`, `ids` and `context` (and each of its commands)
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
   memory_mib: 8192))`. So are `land`'s commands; `land` itself is written
@@ -158,6 +171,7 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
 | `shuyi-crew charter [--as <worker>]` | `charter` | text, verbatim | the rules in their canonical text, `---`, their digest and a read id; [`charter.md`](charter.md) |
 | `shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>]` | `brief`, `charter`, then what `plan` runs | text; `charter`'s rules are its list lines led by a code span | the state in one budgeted answer; [`status.md`](status.md) |
+| `shuyi-crew context <item> [--budget <bytes>] [--since <digest>] [--as <worker>] [--json]` | `footprint`, `context.item`, `charter`, then `context.decisions`, `context.outlines` and `context.docs`, the item's paths on their standard input, one a line, and in `{paths}` | `footprint`: JSON; `context.item`: JSON ([`schemas/item.v1.json`](schemas/item.v1.json)); the rest: text, taken as given | what the item needs in one pack within the budget, and a read id; [`context.md`](context.md) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
@@ -315,12 +329,21 @@ test keeps the block below and that file the same.
     land: (
         to: PullRequest,
     ),
+    context: Some((
+        decisions: Some("cargo xtask adrs-for {paths}"),
+    )),
 )
 ```
 
 It lands by pull request, with its checks alone: its `renumber`,
 `regenerate` and `bless` are the engine's to write
-([`land.md`](land.md), *Shuyi Engine's half*).
+([`land.md`](land.md), *Shuyi Engine's half*). Its context packs take the
+decisions governing a ticket's paths from `cargo xtask adrs-for`; the
+item, the standing rules, the outlines and the docs wait on commands the
+engine doesn't have yet ([`context.md`](context.md), *Shuyi Engine's
+half*). Until then the outlines and the docs are the paths only, the
+item is its id and a line to read it yourself, and the rules section
+says the profile names no charter.
 
 The engine's `tickets ready` prints `No ticket is ready.` when none is:
 its `items_none` (ticket 0008), so that day lists no item, and the

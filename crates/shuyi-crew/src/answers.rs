@@ -1,8 +1,10 @@
-//! What a project's `footprint` and `conflicts` commands answer, in
-//! Shuyi Crew's own contract, version 1 (`docs/shuyi-crew-ron.md`, *The
-//! footprint and conflicts JSON*). Its shape is the one Shuyi Engine's
-//! ticket commands answer in, so the engine's profile works unchanged;
-//! any project whose command prints the same shape works the same.
+//! What a project's `footprint`, `conflicts` and `context.item` commands
+//! answer, in Shuyi Crew's own contract, version 1
+//! (`docs/shuyi-crew-ron.md`, *The footprint and conflicts JSON*, and
+//! `docs/context.md`). The footprint's and the conflicts' shape is the one
+//! Shuyi Engine's ticket commands answer in, so the engine's profile works
+//! unchanged; any project whose command prints the same shape works the
+//! same.
 //!
 //! A field these types don't name is ignored (a project may say more). A
 //! field missing or of the wrong type is an error that names its path
@@ -95,6 +97,23 @@ pub struct Row {
     /// An `apart` whose reason is precise enough to hold the pair apart.
     /// An `apart` that isn't trusted runs only as speculative.
     pub trusted: bool,
+}
+
+/// A work item and its acceptance, as a project's `context.item` command
+/// answers (`shuyi-crew context`, ticket 3706).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(title = "shuyi-crew/item/v1")]
+pub struct ItemV1 {
+    /// Its title, one line.
+    pub title: String,
+    /// Its goal, one line: the title when left out.
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// What the worker reads of it, as text: its context, scope and steps.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Its acceptance criteria, one each.
+    pub acceptance: Vec<String>,
 }
 
 /// A number of permille, refused over 1000.

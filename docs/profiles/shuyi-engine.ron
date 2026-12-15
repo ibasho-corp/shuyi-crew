@@ -12,4 +12,7 @@
     land: (
         to: PullRequest,
     ),
+    context: Some((
+        decisions: Some("cargo xtask adrs-for {paths}"),
+    )),
 )
