@@ -133,7 +133,7 @@ The pack's **digest** is `pack:` and each section's digest's first 12
 hex digits, in the pack's order, joined by `.`:
 
 ```text
-pack:
+pack:4204a9d0fd79.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616
 ```
 
 `--since <digest>` reads each section's digest back from it, so no state
@@ -142,7 +142,7 @@ the closing block (which names the sections left out). When none
 changed, it prints one line and issues nothing:
 
 ```text
-unchanged    pack:…: nothing changed since that pack
+unchanged    pack:4204a9d0fd79…: nothing changed since that pack
 ```
 
 A section's digest is of its whole as gathered, before any cut, so a
