@@ -124,9 +124,13 @@ pub fn canonical(text: &str) -> String {
 
 /// `sha256:<hex>` of `text`.
 pub fn digest(text: &str) -> String {
-    let hash = Sha256::digest(text.as_bytes());
-    let mut out = String::from("sha256:");
-    for byte in hash {
+    format!("sha256:{}", digest_hex(&Sha256::digest(text.as_bytes())))
+}
+
+/// `bytes` in lowercase hex.
+pub fn digest_hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
     out

@@ -30,6 +30,7 @@
     { "$ref": "#/$defs/ack" },
     { "$ref": "#/$defs/compacted" },
     { "$ref": "#/$defs/session" },
+    { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
     { "$ref": "#/$defs/usage" }
@@ -42,7 +43,25 @@
         "kind": { "const": "start" },
         "item": { "type": "string" },
         "worktree": { "type": "string" },
-        "session": { "type": "string", "description": "The worker's session handle (the harness's task or session id), when given." },
+        "report": {
+      "description": "A worker's report on `item` was checked: the report and every path the branch changed are kept in the store (`out/<sha256>`); the counts come from the branch's diff against the main it lands on, never from the worker's account.",
+      "required": ["kind", "item", "start", "report", "paths", "changed", "outside", "first", "most_at_once"],
+      "properties": {
+        "kind": { "const": "report" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "report": { "type": "string", "pattern": "^out/[0-9a-f]{64}$" },
+        "paths": { "type": "string", "pattern": "^out/[0-9a-f]{64}$" },
+        "changed": { "type": "integer", "minimum": 0 },
+        "outside": { "type": "integer", "minimum": 0 },
+        "first": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "unlisted": { "type": "integer", "minimum": 0 },
+        "unchanged": { "type": "integer", "minimum": 0 },
+        "most_at_once": { "type": "integer", "minimum": 0 },
+        "overrun": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "session": { "type": "string", "description": "The worker's session handle (the harness's task or session id), when given." },
         "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." }
       }
     },

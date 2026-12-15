@@ -255,6 +255,38 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
+    /// A worker's report on `item` was checked (ticket 3708): the report
+    /// and the branch's actual paths are kept in the store (`out/<sha256>`),
+    /// and the counts computed from the branch's diff, never from the
+    /// worker's account.
+    Report {
+        /// The item.
+        item: String,
+        /// The `start` event of its run.
+        start: String,
+        /// The report as checked, a store ref (`out/<sha256>`).
+        report: String,
+        /// Every path the branch changed, a store ref.
+        paths: String,
+        /// How many paths it changed.
+        changed: u32,
+        /// How many fall outside the predicted footprint.
+        outside: u32,
+        /// The first few of those.
+        first: Vec<String>,
+        /// The paths changed that the worker's own list leaves out, when it
+        /// gave one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unlisted: Option<u32>,
+        /// The paths the worker's list names that the branch didn't change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unchanged: Option<u32>,
+        /// The most sub-agents it ran at once.
+        most_at_once: u32,
+        /// That number over the item's `agents` less one, when known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overrun: Option<u32>,
+    },
     /// One session an item spawned (a worker, a successor, a sub-agent, a
     /// validator), as its harness reported it (ticket 3708): what 3719's
     /// spend cap, 3742's retro, 3717 and 3768 read. A field the harness
@@ -638,6 +670,22 @@ impl Store {
                 Err(format!("{}: can't lock: {e}", path.display()))
             }
         }
+    }
+
+    /// Keeps `bytes` in `out/<sha256>`, written once: its store ref.
+    pub fn put(&self, bytes: &[u8]) -> Result<String, String> {
+        use sha2::{Digest as _, Sha256};
+        let hash = Sha256::digest(bytes);
+        let name = crate::charter::digest_hex(&hash);
+        let dir = self.dir.join("out");
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = dir.join(&name);
+        if !path.exists() {
+            let new = dir.join(format!("{name}.new"));
+            fs::write(&new, bytes).map_err(|e| format!("{}: {e}", new.display()))?;
+            fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(format!("out/{name}"))
     }
 
     /// Who holds the land lock, as its holder wrote it; empty when none.
@@ -1564,9 +1612,32 @@ mod tests {
                 call: w(),
             },
             Kind::Compacted { worker: w() },
+        ]
+        .into_iter()
+        .chain(samples_3708())
+        .collect()
+    }
+
+    /// The kinds ticket 3708 added.
+    fn samples_3708() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
             Kind::Session {
                 start: w(),
                 session: w(),
+            },
+            Kind::Report {
+                item: w(),
+                start: w(),
+                report: w(),
+                paths: w(),
+                changed: 0,
+                outside: 0,
+                first: vec![],
+                unlisted: None,
+                unchanged: None,
+                most_at_once: 0,
+                overrun: None,
             },
             Kind::Problem {
                 item: w(),

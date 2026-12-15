@@ -80,6 +80,7 @@ mod status;
 
 pub use ack::{ACK_REFUSED, Accepted, Fact, Refusal, ack, read_number};
 pub use check::{Problem, check};
+pub use glob::matches as glob_matches;
 pub use land::{
     Command, Freed, Land, Lock, LockHeld, LockVerdict, PrState, Step, Target, land_steps,
     releases_on_failure, verdict,

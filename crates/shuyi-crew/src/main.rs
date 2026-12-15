@@ -21,6 +21,7 @@ mod land;
 mod live;
 mod plan;
 mod problem;
+mod report;
 mod run;
 mod status;
 mod store;
@@ -57,7 +58,7 @@ usage:
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{HARNESS}  shuyi-crew --help               print this help
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{HARNESS}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
@@ -77,6 +78,7 @@ fn help() -> String {
         .replace("{ID}", id::HELP)
         .replace("{HARNESS}", harness_cmd::HELP)
         .replace("{PROBLEM}", problem::HELP)
+        .replace("{REPORT}", report::HELP)
 }
 
 /// A subcommand, its arguments checked.
@@ -93,6 +95,7 @@ enum Subcommand {
     Land(land::Args),
     Id(id::Args),
     Problem(problem::Args),
+    Report(report::Args),
 }
 
 fn main() -> ExitCode {
@@ -145,6 +148,7 @@ fn main() -> ExitCode {
         Subcommand::Land(args) => land::run(root, &config, args),
         Subcommand::Id(args) => id::run(root, &config, args),
         Subcommand::Problem(args) => problem::run(root, args),
+        Subcommand::Report(args) => report::run(root, &config, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     match result {
@@ -209,6 +213,10 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             Ok(args) => Subcommand::Land(args),
             Err(e) => return Err(usage(&e)),
         },
+        _ if let Some(parsed) = report::parse(words) => match parsed {
+            Ok(args) => Subcommand::Report(args),
+            Err(e) => return Err(usage(&e)),
+        },
         _ if let Some(parsed) = problem::parse(words) => match parsed {
             Ok(args) => Subcommand::Problem(args),
             Err(e) => return Err(usage(&e)),
@@ -235,7 +243,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Live(_)
         | Subcommand::Land(_)
         | Subcommand::Id(_)
-        | Subcommand::Problem(_) => &[],
+        | Subcommand::Problem(_)
+        | Subcommand::Report(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -280,7 +289,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Live(_)
         | Subcommand::Land(_)
         | Subcommand::Id(_)
-        | Subcommand::Problem(_) => {
+        | Subcommand::Problem(_)
+        | Subcommand::Report(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -404,6 +414,7 @@ mod tests {
             land::HELP,
             id::HELP,
             problem::HELP,
+            report::HELP,
             harness_cmd::HELP,
         ] {
             let first = block.lines().next().unwrap_or_default();
