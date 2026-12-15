@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0043 — The land-step schema names the `ids` step
@@ -47,12 +47,26 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A `land-step` with `step: "ids"` validates against the schema.
-- [ ] A new step name in `land` without its schema entry fails a test.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] A `land-step` with `step: "ids"` validates against the schema.
+- [x] A new step name in `land` without its schema entry fails a test.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
 - Unit: every step name `land` journals is in the schema's enum.
 
 ## Completion notes
+
+`land.rs` journals its steps through one type, `Journaled` (rebase,
+renumber, regenerate, bless, ids, checks, push, merge): `step_event`
+takes it, not a string, so a step can't be journaled under a name the
+type doesn't have. The schema's `land-step` `step` enum and its
+description now name `ids`.
+`the_schema_names_every_step_land_journals` (`land.rs`) checks that the
+schema's enum is exactly `Journaled::ALL`'s names and that each project
+`Command` maps to the step of its own name. A test-only `place` (an
+exhaustive match) makes a new variant name its place in `ALL`. Checked
+by hand: with `ids` taken out of the schema, the test fails.
+
+Guard: `land::tests::the_schema_names_every_step_land_journals`.
+Follow-ups: none.
