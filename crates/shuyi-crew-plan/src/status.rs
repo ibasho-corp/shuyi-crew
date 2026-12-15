@@ -326,7 +326,8 @@ fn next_action(
 ) -> String {
     if let Some(c) = checks.first() {
         return format!(
-            "Fix {}'s failing {} ({}), then `shuyi-crew land {}` again.",
+            "Fix {}'s failing {} ({}), then read `shuyi-crew charter` and \
+             `shuyi-crew land {} --ack R<n>` again.",
             c.item, c.check, c.reference, c.item
         );
     }
@@ -754,7 +755,8 @@ mod tests {
         }];
         assert_eq!(
             status(&i, BUDGET).next_action,
-            "Fix 0001's failing checks (journal:E7), then `shuyi-crew land 0001` again."
+            "Fix 0001's failing checks (journal:E7), then read `shuyi-crew charter` and \
+             `shuyi-crew land 0001 --ack R<n>` again."
         );
         i.checks.clear();
         i.plan = plan(&[], &[("0003", Code::Cap)]);

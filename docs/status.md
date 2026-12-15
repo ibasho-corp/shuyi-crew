@@ -31,7 +31,8 @@ and `age`, the number of journal events written since that one (since
 the journal began, when the row has none). There is no clock in the
 answer: a stall shows as a number that grows.
 
-The **next action** is the first of: fix an item's failing check; start
+The **next action** is the first of: fix an item's failing check (then
+read the charter and land it again with `--ack R<n>`); start
 a worker on the first item to run; start the first speculative item;
 wait for a running item; nothing can start (every ready item waits);
 nothing is ready.
