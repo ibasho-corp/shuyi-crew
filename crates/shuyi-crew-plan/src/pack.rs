@@ -248,9 +248,9 @@ pub fn read_since(digest: &str) -> Option<Vec<(Section, String)>> {
 }
 
 /// The item's section: its id and title, its goal when it isn't the
-/// title, its text, then its acceptance. A goal is shown only beside a
-/// title: an item with none is its id alone. So a change to the goal
-/// alone changes the section's digest.
+/// title, its text, then its acceptance. Every field it is given is
+/// shown, so a change to any one alone changes the section's digest; an
+/// item the project doesn't print passes no goal.
 pub fn item_text(item: &str, title: &str, goal: &str, text: &str, acceptance: &[String]) -> String {
     let (title, goal) = (title.trim(), goal.trim());
     let mut out = if title.is_empty() {
@@ -258,7 +258,7 @@ pub fn item_text(item: &str, title: &str, goal: &str, text: &str, acceptance: &[
     } else {
         format!("{item}: {title}\n")
     };
-    if !title.is_empty() && !goal.is_empty() && goal != title {
+    if !goal.is_empty() && goal != title {
         let _ = writeln!(out, "Goal: {goal}");
     }
     let text = text.trim_matches('\n');
@@ -703,8 +703,13 @@ mod tests {
             item_text("0001", "T", "T", "", &a),
             "0001: T\n\nAcceptance:\n- Done.\n"
         );
+        // An empty title hides no goal.
         assert_eq!(
-            item_text("0001", "", "item 0001", "", &a),
+            item_text("0001", "", "Make T.", "", &a),
+            "0001\nGoal: Make T.\n\nAcceptance:\n- Done.\n"
+        );
+        assert_eq!(
+            item_text("0001", "", "", "", &a),
             "0001\n\nAcceptance:\n- Done.\n"
         );
     }

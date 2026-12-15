@@ -145,10 +145,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let footprint = footprint(root, config, item)?;
     if let Some(section) = args.section {
         let text = match section {
-            Section::Item => {
-                let read = read_item(root, config, item)?;
-                item_text(item, &read.title, &read.goal, &read.text, &read.acceptance)
-            }
+            Section::Item => read_item(root, config, item)?.section(item),
             Section::Journal => journal(root, item, &footprint, None)?,
             _ => gathered(root, config, item, &footprint, section)?,
         };
@@ -161,7 +158,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let mut parts = Vec::new();
     for section in Section::ORDER {
         let text = match section {
-            Section::Item => item_text(item, &read.title, &read.goal, &read.text, &read.acceptance),
+            Section::Item => read.section(item),
             Section::Rules => rules_text(&now),
             Section::Journal => journal(root, item, &footprint, Some(JOURNAL_EVENTS))?,
             _ => gathered(root, config, item, &footprint, section)?,
@@ -299,9 +296,21 @@ fn footprint(root: &Path, config: &Config, item: &str) -> Result<Footprint, Stri
 /// The item as the pack needs it.
 struct Read {
     title: String,
+    /// The goal the closing block restates.
     goal: String,
+    /// Whether `context.item` printed it: only then is the goal shown in
+    /// the item section.
+    printed: bool,
     text: String,
     acceptance: Vec<String>,
+}
+
+impl Read {
+    /// The item's section.
+    fn section(&self, item: &str) -> String {
+        let goal = if self.printed { self.goal.as_str() } else { "" };
+        item_text(item, &self.title, goal, &self.text, &self.acceptance)
+    }
 }
 
 /// `item`, from `context.item`; without it, its id alone.
@@ -310,6 +319,7 @@ fn read_item(root: &Path, config: &Config, item: &str) -> Result<Read, String> {
         return Ok(Read {
             title: String::new(),
             goal: format!("item {item} (read it yourself: no command prints it)"),
+            printed: false,
             text: "shuyi-crew.ron names no `context.item`: read the item yourself.".to_owned(),
             acceptance: Vec::new(),
         });
@@ -328,6 +338,7 @@ fn read_item(root: &Path, config: &Config, item: &str) -> Result<Read, String> {
     Ok(Read {
         title: read.title,
         goal,
+        printed: true,
         text: charter::canonical(&read.text.unwrap_or_default()),
         acceptance: read.acceptance,
     })

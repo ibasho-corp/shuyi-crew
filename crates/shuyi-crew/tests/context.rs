@@ -406,6 +406,19 @@ fn since_prints_only_the_changed_sections_and_no_read_id_without_the_rules() {
         "{whole}"
     );
 
+    // So with an empty title: its goal is no less shown.
+    let untitled = |goal: &str| {
+        json!({"title": "", "goal": goal, "acceptance": ["A pack fits its budget."]}).to_string()
+    };
+    write(&dir, "item/0001.json", &untitled("First goal."));
+    let before = context_json(&dir, &["--since", &digest]);
+    let untitled_digest = before["digest"].as_str().unwrap_or_default().to_owned();
+    write(&dir, "item/0001.json", &untitled("Second goal."));
+    let (pack, _) = ok(&dir, &["context", "0001", "--since", &untitled_digest]);
+    assert!(pack.contains("0001\nGoal: Second goal.\n"), "{pack}");
+    let (whole, _) = ok(&dir, &["context", "0001", "--section", "item"]);
+    assert!(whole.starts_with("0001\nGoal: Second goal.\n"), "{whole}");
+
     // The charter changed: the rules print, and a read id with them.
     write(&dir, "charter.md", &rules(6));
     let (pack, _) = ok(&dir, &["context", "0001", "--since", &digest]);
