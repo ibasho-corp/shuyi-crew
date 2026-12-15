@@ -1,0 +1,687 @@
+//! `shuyi-crew context <item>`: what one item needs in one pack within a
+//! byte budget (ticket 3706, `docs/context.md`).
+//!
+//! Each section comes from a command the project's `shuyi-crew.ron` names
+//! (`context.item`, `context.decisions`, `context.outlines`,
+//! `context.docs`), its output taken as given; the standing rules from
+//! `commands.charter`; the journal from the store. A section whose command
+//! is left out gets the item's paths only. The planner's
+//! [`pack`](shuyi_crew_plan::pack) lays the pack out and cuts it to the
+//! budget; this module gathers, digests, issues the read id and prints.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::ExitCode;
+
+use serde_json::Value;
+use shuyi_crew::answers::{self, Footprint, ItemV1};
+use shuyi_crew_plan::{
+    JOURNAL_EVENTS, PACK_BUDGET, PackInput, Part, ReadId, Section, item_text, pack_digest,
+    read_since, short,
+};
+
+use crate::charter;
+use crate::config::Config;
+use crate::run::{ProjectCommand, check_id};
+use crate::store::{Event, Kind, Store};
+
+/// The help lines of this subcommand.
+pub const HELP: &str = "\
+\x20 shuyi-crew context <item> [--budget <bytes>] [--since <digest>] [--as <worker>] [--json]
+                                  what <item> needs, in one pack of at
+                                  most <bytes> (24576): the item and its
+                                  acceptance, the standing rules and a
+                                  read id, the decisions, outlines, docs
+                                  and journal on its paths, and what was
+                                  cut; --since: only the sections changed
+  shuyi-crew context <item> --section <name>
+                                  one section, whole: item, decisions,
+                                  outlines, docs or journal
+";
+
+/// The tag of `context --json`'s answer.
+pub const SCHEMA: &str = "shuyi-crew/context/v1";
+
+/// `context`'s arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Args {
+    /// The item.
+    pub item: String,
+    /// The budget, in bytes.
+    pub budget: usize,
+    /// The digest of an earlier pack.
+    pub since: Option<String>,
+    /// The worker the read id is issued to.
+    pub worker: Option<String>,
+    /// Print the pack as JSON.
+    pub json: bool,
+    /// Print this section alone, whole.
+    pub section: Option<Section>,
+}
+
+/// `words`, after `context`, as its arguments.
+pub fn parse(words: &[&str]) -> Result<Args, String> {
+    let [item, rest @ ..] = words else {
+        return Err("`context` takes an item: `context <item>`".to_owned());
+    };
+    if item.starts_with('-') {
+        return Err(format!(
+            "`context` takes an item first, not `{item}`: `context <item>`"
+        ));
+    }
+    check_id(item)?;
+    let mut args = Args {
+        item: (*item).to_owned(),
+        budget: PACK_BUDGET,
+        since: None,
+        worker: None,
+        json: false,
+        section: None,
+    };
+    let mut flags = 0;
+    let mut words = rest;
+    loop {
+        words = match words {
+            [] => break,
+            ["--json", rest @ ..] => {
+                args.json = true;
+                flags += 1;
+                rest
+            }
+            ["--budget", n, rest @ ..] => {
+                args.budget = n.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                    format!("`--budget` takes a whole number of bytes from 1, not `{n}`")
+                })?;
+                flags += 1;
+                rest
+            }
+            ["--since", d, rest @ ..] => {
+                if read_since(d).is_none() {
+                    return Err(format!(
+                        "`--since` takes a pack's digest, `pack:` and six short digests, \
+                         not `{d}`"
+                    ));
+                }
+                args.since = Some((*d).to_owned());
+                flags += 1;
+                rest
+            }
+            ["--as", worker, rest @ ..] => {
+                args.worker = Some((*worker).to_owned());
+                flags += 1;
+                rest
+            }
+            ["--section", name, rest @ ..] => {
+                args.section = Some(match Section::named(name) {
+                    Some(Section::Rules) => {
+                        return Err(
+                            "the rules are read with `shuyi-crew charter`, which gives a read id"
+                                .to_owned(),
+                        );
+                    }
+                    Some(section) => section,
+                    None => {
+                        return Err(format!(
+                            "`--section` takes item, decisions, outlines, docs or journal, \
+                             not `{name}`"
+                        ));
+                    }
+                });
+                rest
+            }
+            [other, ..] => return Err(format!("`context` doesn't take `{other}`")),
+        };
+    }
+    if args.section.is_some() && flags > 0 {
+        return Err("`--section` prints one section whole: it takes no other flag".to_owned());
+    }
+    Ok(args)
+}
+
+/// Runs `context` in the project's root `root`.
+pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    let item = args.item.as_str();
+    let footprint = footprint(root, config, item)?;
+    if let Some(section) = args.section {
+        let text = match section {
+            Section::Item => {
+                let read = read_item(root, config, item)?;
+                item_text(item, &read.title, &read.text, &read.acceptance)
+            }
+            Section::Journal => journal(root, item, &footprint, None)?,
+            _ => gathered(root, config, item, &footprint, section)?,
+        };
+        print!("{text}");
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let read = read_item(root, config, item)?;
+    let now = charter::read(root, &config.commands)?;
+    let mut parts = Vec::new();
+    for section in Section::ORDER {
+        let text = match section {
+            Section::Item => item_text(item, &read.title, &read.text, &read.acceptance),
+            Section::Rules => rules_text(&now),
+            Section::Journal => journal(root, item, &footprint, Some(JOURNAL_EVENTS))?,
+            _ => gathered(root, config, item, &footprint, section)?,
+        };
+        parts.push(Part {
+            section,
+            digest: charter::digest(&text),
+            text,
+            reference: reference(item, section),
+        });
+    }
+    let digest = pack_digest(
+        &parts
+            .iter()
+            .map(|p| (p.section, p.digest.as_str()))
+            .collect::<Vec<_>>(),
+    );
+    let left_out = match args.since.as_deref().and_then(read_since) {
+        Some(old) => unchanged(&mut parts, &old),
+        None => Vec::new(),
+    };
+    if parts.is_empty() {
+        if args.json {
+            let value = serde_json::json!({
+                "schema": SCHEMA,
+                "item": item,
+                "digest": digest,
+                "unchanged": true,
+            });
+            println!("{value}");
+        } else {
+            println!("unchanged    {digest}: nothing changed since that pack");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    // The pack prints the rules verbatim, so it issues a read id: never
+    // when `--since` left them out.
+    let read_id = if parts.iter().any(|p| p.section == Section::Rules) {
+        let worker = charter::worker(root, args.worker.as_deref())?;
+        let id = charter::issue(root, &worker, &now.digest)?;
+        Some(ReadId { read: id, worker })
+    } else {
+        None
+    };
+    let input = PackInput {
+        item: item.to_owned(),
+        goal: read.goal,
+        acceptance: read.acceptance,
+        parts,
+        left_out,
+        rules: charter::rule_ids(&now.text),
+        charter: now.digest,
+        read: read_id,
+        digest,
+    };
+    print_pack(&input, args)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Leaves out of `parts` each section whose digest is the one `old` has,
+/// and returns those.
+fn unchanged(parts: &mut Vec<Part>, old: &[(Section, String)]) -> Vec<Section> {
+    let mut left_out = Vec::new();
+    parts.retain(|p| {
+        let same = old
+            .iter()
+            .any(|(s, d)| *s == p.section && d == short(&p.digest));
+        if same {
+            left_out.push(p.section);
+        }
+        !same
+    });
+    left_out
+}
+
+/// Packs `input` to the budget and prints it: its byte count and warnings
+/// on standard error, the pack (or its JSON) on standard output.
+fn print_pack(input: &PackInput, args: &Args) -> Result<(), String> {
+    let pack = shuyi_crew_plan::pack(input, args.budget);
+    // The byte count is the conductor's and the evals', never the
+    // worker's: standard error and `--json`, not the pack's text.
+    eprintln!(
+        "shuyi-crew: the pack of {} is {} of {} bytes",
+        input.item, pack.bytes, pack.budget
+    );
+    for warning in &pack.warnings {
+        eprintln!("shuyi-crew: warning: {warning}");
+    }
+    if !args.json {
+        print!("{}", pack.text);
+        return Ok(());
+    }
+    let mut value = serde_json::to_value(&pack).map_err(|e| e.to_string())?;
+    if let Value::Object(map) = &mut value {
+        map.insert("schema".to_owned(), Value::from(SCHEMA));
+        map.insert("item".to_owned(), Value::from(input.item.as_str()));
+        map.insert("digest".to_owned(), Value::from(input.digest.as_str()));
+        map.insert(
+            "read".to_owned(),
+            serde_json::to_value(&input.read).map_err(|e| e.to_string())?,
+        );
+        map.insert(
+            "left_out".to_owned(),
+            serde_json::to_value(&input.left_out).map_err(|e| e.to_string())?,
+        );
+    }
+    println!("{value}");
+    Ok(())
+}
+
+/// Where a section's whole is.
+fn reference(item: &str, section: Section) -> String {
+    match section {
+        Section::Rules => "shuyi-crew charter".to_owned(),
+        _ => format!("shuyi-crew context {item} --section {}", section.name()),
+    }
+}
+
+/// `item`'s footprint, from `commands.footprint`.
+fn footprint(root: &Path, config: &Config, item: &str) -> Result<Footprint, String> {
+    let command = ProjectCommand::new(
+        "commands.footprint",
+        &config.commands.footprint,
+        &[("{id}", item)],
+    );
+    answers::read(&command.json(root)?).map_err(|e| {
+        format!(
+            "{} printed a footprint of {item} that isn't footprint v1 \
+             (docs/shuyi-crew-ron.md): {e}",
+            command.name()
+        )
+    })
+}
+
+/// The item as the pack needs it.
+struct Read {
+    title: String,
+    goal: String,
+    text: String,
+    acceptance: Vec<String>,
+}
+
+/// `item`, from `context.item`; without it, its id alone.
+fn read_item(root: &Path, config: &Config, item: &str) -> Result<Read, String> {
+    let Some(line) = config.context.as_ref().and_then(|c| c.item.as_ref()) else {
+        return Ok(Read {
+            title: String::new(),
+            goal: format!("item {item} (read it yourself: no command prints it)"),
+            text: "shuyi-crew.ron names no `context.item`: read the item yourself.".to_owned(),
+            acceptance: Vec::new(),
+        });
+    };
+    let command = ProjectCommand::new("context.item", line, &[("{id}", item)]);
+    let read: ItemV1 = answers::read(&command.json(root)?).map_err(|e| {
+        format!(
+            "{} printed an item that isn't item v1 (docs/context.md): {e}",
+            command.name()
+        )
+    })?;
+    let goal = read
+        .goal
+        .filter(|g| !g.trim().is_empty())
+        .unwrap_or_else(|| read.title.clone());
+    Ok(Read {
+        title: read.title,
+        goal,
+        text: charter::canonical(&read.text.unwrap_or_default()),
+        acceptance: read.acceptance,
+    })
+}
+
+/// The rules' section: the charter verbatim, or why there is none.
+fn rules_text(now: &charter::Now) -> String {
+    if !now.named {
+        return "shuyi-crew.ron names no `commands.charter`: no standing rules, and a read \
+                id still guards each state-changing call.\n"
+            .to_owned();
+    }
+    if now.text.is_empty() {
+        return "`commands.charter` printed no rule.\n".to_owned();
+    }
+    now.text.clone()
+}
+
+/// The paths of `footprint`, as it lists them.
+fn paths(footprint: &Footprint) -> Vec<&str> {
+    footprint.paths.iter().map(|p| p.path.as_str()).collect()
+}
+
+/// A path `{paths}` may hold, double-quoted: no character a shell reads
+/// inside double quotes, and not read as a flag.
+fn quotable(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('-')
+        && !path
+            .chars()
+            .any(|c| matches!(c, '"' | '%' | '$' | '`' | '!' | '^' | '\\') || c.is_control())
+}
+
+/// The section `section` (decisions, outlines or docs) from its command,
+/// the paths on its standard input, one a line, and in `{paths}`; its
+/// paths only when the project names none.
+fn gathered(
+    root: &Path,
+    config: &Config,
+    item: &str,
+    footprint: &Footprint,
+    section: Section,
+) -> Result<String, String> {
+    let context = config.context.clone().unwrap_or_default();
+    let line = match section {
+        Section::Decisions => context.decisions,
+        Section::Outlines => context.outlines,
+        Section::Docs => context.docs,
+        Section::Item | Section::Rules | Section::Journal => None,
+    };
+    let field = format!("context.{}", section.name());
+    let paths = paths(footprint);
+    let Some(line) = line else {
+        let mut out = format!("shuyi-crew.ron names no `{field}`: the paths only.\n");
+        if paths.is_empty() {
+            out.push_str("(its footprint has no path)\n");
+        }
+        for path in &paths {
+            out.push_str(path);
+            out.push('\n');
+        }
+        return Ok(out);
+    };
+    // The docs may answer from the item alone; the others need a path.
+    if paths.is_empty() && section != Section::Docs {
+        return Ok(format!(
+            "its footprint has no path, so `{field}` wasn't run.\n"
+        ));
+    }
+    let mut quoted = Vec::new();
+    for path in &paths {
+        if quotable(path) {
+            quoted.push(format!("\"{path}\""));
+        } else if line.contains("{paths}") {
+            eprintln!(
+                "shuyi-crew: warning: `{field}`'s `{{paths}}` leaves out `{path}`, which a \
+                 shell would read: it is on the command's standard input only"
+            );
+        }
+    }
+    let joined = quoted.join(" ");
+    let command = ProjectCommand::new(&field, &line, &[("{id}", item), ("{paths}", &joined)]);
+    let mut input = paths.join("\n");
+    input.push('\n');
+    let out = charter::canonical(&command.output_with(root, Some(&input))?);
+    if out.is_empty() {
+        return Ok(format!("`{field}` printed nothing for its paths.\n"));
+    }
+    Ok(out)
+}
+
+/// The journal events on `item` and its resources, newest first: the last
+/// `limit` of them, or all.
+fn journal(
+    root: &Path,
+    item: &str,
+    footprint: &Footprint,
+    limit: Option<usize>,
+) -> Result<String, String> {
+    let events = Store::open(root)?.events()?;
+    let on = On::new(item, footprint, &events);
+    let mut lines: Vec<String> = events.iter().rev().filter_map(|e| on.line(e)).collect();
+    let all = lines.len();
+    if let Some(limit) = limit {
+        lines.truncate(limit);
+    }
+    if lines.is_empty() {
+        return Ok("no journal event on it or its resources yet.\n".to_owned());
+    }
+    let mut out = String::new();
+    for line in &lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    if lines.len() < all {
+        let _ = writeln!(out, "({} older events)", all - lines.len());
+    }
+    Ok(out)
+}
+
+/// What an event must be on to be in an item's journal section.
+struct On<'a> {
+    /// The item.
+    item: &'a str,
+    /// The branches it was started on.
+    branches: BTreeSet<&'a str>,
+    /// Its declared resources.
+    resources: BTreeSet<&'a str>,
+    /// Its paths.
+    paths: Vec<&'a str>,
+}
+
+impl<'a> On<'a> {
+    fn new(item: &'a str, footprint: &'a Footprint, events: &'a [Event]) -> Self {
+        let branches = events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                Kind::Start { item: i, .. } if i == item => e.branch.as_deref(),
+                _ => None,
+            })
+            .collect();
+        Self {
+            item,
+            branches,
+            resources: footprint.resources.iter().map(|r| r.id.as_str()).collect(),
+            paths: paths(footprint),
+        }
+    }
+
+    /// Whether the path `p` is one of the item's: the same, or one in a
+    /// folder of the other. A glob matches only as written.
+    fn path(&self, p: &str) -> bool {
+        self.paths.iter().any(|f| {
+            *f == p
+                || (f.ends_with('/') && p.starts_with(f))
+                || (p.ends_with('/') && f.starts_with(p))
+        })
+    }
+
+    /// Whether the resource `r` is one of the item's.
+    fn resource(&self, r: &str) -> bool {
+        match r.strip_prefix("path:") {
+            Some(p) => self.path(p),
+            None => self.resources.contains(r),
+        }
+    }
+
+    /// `event`'s line, if it is on the item or its resources.
+    fn line(&self, event: &Event) -> Option<String> {
+        let id = &event.id;
+        let branch = event.branch.as_deref().unwrap_or("no branch");
+        let mine = |i: &str| i == self.item;
+        let side = |b: &str| self.branches.contains(b);
+        match &event.kind {
+            Kind::Start { item, .. } if mine(item) => Some(format!("{id}  start on {branch}")),
+            Kind::Finish { item, outcome, .. } if mine(item) => {
+                Some(format!("{id}  finish on {branch}: {outcome}"))
+            }
+            Kind::OutcomeUnknown { item, start, why } if mine(item) => {
+                Some(format!("{id}  outcome unknown of {start}: {why}"))
+            }
+            Kind::Rework { item, caused_by } if mine(item) || mine(caused_by) => {
+                Some(format!("{id}  rework of {item}, caused by {caused_by}"))
+            }
+            Kind::LandLock {
+                item, action, why, ..
+            } if mine(item) => Some(format!("{id}  land lock: {action} ({why})")),
+            Kind::LandStep {
+                item,
+                step,
+                ok,
+                code,
+                ..
+            } if mine(item) => {
+                let how = match (ok, code) {
+                    (true, _) => "passed".to_owned(),
+                    (false, Some(code)) => format!("failed (exit {code})"),
+                    (false, None) => "failed".to_owned(),
+                };
+                Some(format!("{id}  land step {step} {how}"))
+            }
+            Kind::Claim { resources } if resources.iter().any(|r| self.resource(r)) => {
+                Some(format!("{id}  claim by {branch}: {}", resources.join(", ")))
+            }
+            Kind::Release {
+                holder,
+                resources,
+                why,
+            } if resources.iter().any(|r| self.resource(r)) => Some(format!(
+                "{id}  release by {holder}: {} ({why})",
+                resources.join(", ")
+            )),
+            Kind::Conflict { a, b, paths }
+                if side(a) || side(b) || paths.iter().any(|p| self.path(p)) =>
+            {
+                Some(format!("{id}  conflict {a} / {b}: {}", paths.join(", ")))
+            }
+            Kind::Cleared { a, b } if side(a) || side(b) => {
+                Some(format!("{id}  cleared {a} / {b}"))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arguments_are_checked() {
+        let a = parse(&["0001", "--json", "--budget", "100", "--as", "w1"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            a,
+            Args {
+                item: "0001".to_owned(),
+                budget: 100,
+                since: None,
+                worker: Some("w1".to_owned()),
+                json: true,
+                section: None,
+            }
+        );
+        let s = parse(&["0001", "--section", "outlines"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(s.section, Some(Section::Outlines));
+        for bad in [
+            &["--json"][..],
+            &[],
+            &["0001", "--budget", "0"],
+            &["0001", "--since", "sha256:x"],
+            &["0001", "--section", "rules"],
+            &["0001", "--section", "closing"],
+            &["0001", "--section", "docs", "--json"],
+            &["a;b"],
+            &["0001", "--frob"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_a_shell_would_read_is_not_quoted() {
+        for good in [
+            "src/a.rs",
+            "a b/c.rs",
+            "crates/*/src/",
+            "docs/adr/0001-x.md",
+        ] {
+            assert!(quotable(good), "{good}");
+        }
+        for bad in [
+            "", "-x", "a\"b", "a$b", "%PATH%", "a`b", "a!b", "a\\b", "a\nb",
+        ] {
+            assert!(!quotable(bad), "{bad:?}");
+        }
+    }
+
+    fn event(n: u64, branch: &str, kind: Kind) -> Event {
+        Event {
+            v: 1,
+            id: format!("E{n}"),
+            at: n,
+            branch: Some(branch.to_owned()),
+            head: None,
+            kind,
+        }
+    }
+
+    #[test]
+    fn the_journal_is_the_events_on_the_item_its_branches_and_its_resources() {
+        let footprint: Footprint = answers::read(&serde_json::json!({
+            "paths": [{"path": "src/", "planned": false, "reasons": []},
+                      {"path": "a.rs", "planned": false, "reasons": []}],
+            "resources": [{"id": "registry", "kind": "Exclusive", "reasons": []}],
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let events = [
+            event(
+                1,
+                "t1",
+                Kind::Start {
+                    item: "0001".to_owned(),
+                    worktree: "w".to_owned(),
+                },
+            ),
+            event(
+                2,
+                "t2",
+                Kind::Claim {
+                    resources: vec!["path:src/b.rs".to_owned()],
+                },
+            ),
+            event(
+                3,
+                "t2",
+                Kind::Claim {
+                    resources: vec!["path:other.rs".to_owned()],
+                },
+            ),
+            event(
+                4,
+                "t3",
+                Kind::Claim {
+                    resources: vec!["registry".to_owned()],
+                },
+            ),
+            event(
+                5,
+                "main",
+                Kind::Cleared {
+                    a: "t1".to_owned(),
+                    b: "main".to_owned(),
+                },
+            ),
+            event(
+                6,
+                "main",
+                Kind::Start {
+                    item: "0002".to_owned(),
+                    worktree: "w".to_owned(),
+                },
+            ),
+        ];
+        let on = On::new("0001", &footprint, &events);
+        let lines: Vec<String> = events.iter().filter_map(|e| on.line(e)).collect();
+        assert_eq!(
+            lines,
+            [
+                "E1  start on t1",
+                "E2  claim by t2: path:src/b.rs",
+                "E4  claim by t3: registry",
+                "E5  cleared t1 / main",
+            ]
+        );
+    }
+}

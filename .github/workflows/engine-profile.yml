@@ -2,7 +2,8 @@ name: Engine profile
 
 # Every night, Shuyi Crew reads Shuyi Engine's profile and runs its
 # commands on the engine's `main` (ticket 0002), then `plan` (ticket
-# 0010), which reads their JSON, so a change to the
+# 0010), which reads their JSON, and `context` on the first ready item
+# (ticket 3706), so a change to the
 # engine's commands or their output shows here first, as a red job in
 # Shuyi Crew's CI and nowhere in the engine's: the engine never waits on
 # Shuyi Crew (its decision of 2026-12-03). The engine keeps no
@@ -21,6 +22,7 @@ on:
       # What reads the engine's JSON (ticket 0010).
       - crates/shuyi-crew/src/answers.rs
       - crates/shuyi-crew/src/plan.rs
+      - crates/shuyi-crew/src/context.rs
 
 permissions:
   contents: read
@@ -104,3 +106,31 @@ jobs:
           echo "::group::plan --json"
           "$crew" plan --agents 4 --json
           echo "::endgroup::"
+      # A context pack of the first ready item, through the profile
+      # (ticket 3706): it fits `engine#3513`'s budget, 24,576 bytes, and its
+      # decisions come from the engine's `adrs-for`. No ready item: no pack.
+      - name: Context pack of the first ready item
+        working-directory: engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          crew="$GITHUB_WORKSPACE/target/debug/shuyi-crew"
+          id=$(awk 'NR == 1 { print $1 }' "$RUNNER_TEMP/items.txt")
+          if [ -z "$id" ]; then
+            echo "::notice::no item is ready on Shuyi Engine's main: no pack"
+            exit 0
+          fi
+          "$crew" context "$id" --as nightly > "$RUNNER_TEMP/pack.txt" 2> "$RUNNER_TEMP/pack.err"
+          cat "$RUNNER_TEMP/pack.err"
+          echo "::group::context $id"
+          cat "$RUNNER_TEMP/pack.txt"
+          echo "::endgroup::"
+          if grep -q "warning: the pack of" "$RUNNER_TEMP/pack.err"; then
+            echo "::error::the pack of $id is over its budget"
+            exit 1
+          fi
+          if ! grep -q "^## Decisions governing its paths" "$RUNNER_TEMP/pack.txt" \
+            || grep -q "names no \`context.decisions\`" "$RUNNER_TEMP/pack.txt"; then
+            echo "::error::the pack of $id has no decisions from the engine's adrs-for"
+            exit 1
+          fi

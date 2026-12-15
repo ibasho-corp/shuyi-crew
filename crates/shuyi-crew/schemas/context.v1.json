@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/context.v1.json",
+  "title": "shuyi-crew/context/v1: the answer of `shuyi-crew context <item> --json`",
+  "description": "A context pack of one item (ticket 3706, docs/context.md). `text` is the pack the worker reads; `bytes` and `budget` are for the conductor and the evals, never in `text`. With `--since <digest>` and nothing changed, the answer is only `schema`, `item`, `digest` and `unchanged`. A test checks real answers against this file.",
+  "oneOf": [
+    { "$ref": "#/$defs/pack" },
+    { "$ref": "#/$defs/unchanged" }
+  ],
+  "$defs": {
+    "section": { "enum": ["item", "rules", "decisions", "outlines", "docs", "journal"] },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "pack_digest": {
+      "description": "`pack:` and each section's digest's first 12 hex digits, in the pack's order, joined by `.`: `--since` reads the sections' digests back from it.",
+      "type": "string",
+      "pattern": "^pack:[0-9a-f]{12}(\\.[0-9a-f]{12}){5}$"
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "shown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["section", "digest", "ref", "bytes", "whole_bytes", "lines", "kept"],
+      "properties": {
+        "section": { "$ref": "#/$defs/section" },
+        "digest": { "$ref": "#/$defs/digest", "description": "The digest of the section's whole text." },
+        "ref": { "type": "string", "description": "The call that prints its whole." },
+        "bytes": { "$ref": "#/$defs/count", "description": "Its bytes in the pack, heading included; 0 when cut whole." },
+        "whole_bytes": { "$ref": "#/$defs/count", "description": "Its bytes uncut, heading included." },
+        "lines": { "$ref": "#/$defs/count", "description": "Its whole's lines." },
+        "kept": { "$ref": "#/$defs/count", "description": "The lines the pack kept." }
+      }
+    },
+    "cut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["section", "kept", "lines", "ref"],
+      "properties": {
+        "section": { "enum": ["decisions", "outlines", "docs", "journal"] },
+        "kept": { "$ref": "#/$defs/count", "description": "The lines kept: 0 when cut whole." },
+        "lines": { "$ref": "#/$defs/count" },
+        "ref": { "type": "string" }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "item", "digest", "text", "bytes", "budget", "sections", "closing_bytes", "cut", "warnings", "read", "left_out"],
+      "properties": {
+        "schema": { "const": "shuyi-crew/context/v1" },
+        "item": { "type": "string" },
+        "digest": { "$ref": "#/$defs/pack_digest" },
+        "text": { "type": "string", "description": "The pack, as the worker reads it." },
+        "bytes": { "$ref": "#/$defs/count", "description": "The bytes of `text`." },
+        "budget": { "type": "integer", "minimum": 1 },
+        "sections": { "type": "array", "items": { "$ref": "#/$defs/shown" }, "description": "The sections printed, in order." },
+        "closing_bytes": { "$ref": "#/$defs/count" },
+        "cut": { "type": "array", "items": { "$ref": "#/$defs/cut" }, "description": "What was cut, in the cut order." },
+        "warnings": { "type": "array", "items": { "type": "string" }, "description": "A fixed part over the budget, naming each section's size." },
+        "read": {
+          "description": "The read id issued, since the pack prints the rules; null when `--since` left them out.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["read", "worker"],
+              "properties": {
+                "read": { "type": "string", "pattern": "^R[1-9][0-9]*$" },
+                "worker": { "type": "string" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "left_out": { "type": "array", "items": { "$ref": "#/$defs/section" }, "description": "The sections `--since` left out, unchanged." }
+      }
+    },
+    "unchanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "item", "digest", "unchanged"],
+      "properties": {
+        "schema": { "const": "shuyi-crew/context/v1" },
+        "item": { "type": "string" },
+        "digest": { "$ref": "#/$defs/pack_digest" },
+        "unchanged": { "const": true }
+      }
+    }
+  }
+}

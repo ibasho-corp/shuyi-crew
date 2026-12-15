@@ -8,11 +8,13 @@
 //! new ids, each reserved, and `land` refuses one that isn't (ticket 0034).
 //! `status` rebuilds a chat's working memory in one answer, `charter`
 //! prints the standing rules with a read id, and each state-changing call
-//! quotes a fresh one or is refused (ticket 3705).
+//! quotes a fresh one or is refused (ticket 3705). `context` packs what
+//! one item needs within a byte budget (ticket 3706).
 
 mod charter;
 mod claim;
 mod config;
+mod context;
 mod id;
 mod land;
 mod live;
@@ -53,7 +55,7 @@ usage:
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{STATUS}{CHARTER}{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
@@ -65,6 +67,7 @@ Exit: 0 done, 1 an error (the file, a command or its output) or a refused
 fn help() -> String {
     HELP_TEMPLATE
         .replace("{STATUS}", status::HELP)
+        .replace("{CONTEXT}", context::HELP)
         .replace("{CHARTER}", charter::HELP)
         .replace("{GATE}", charter::GATE_HELP)
         .replace("{LIVE}", live::HELP)
@@ -80,6 +83,7 @@ enum Subcommand {
     Checks,
     Plan(plan::Args),
     Status(status::Args),
+    Context(context::Args),
     Charter(Option<String>),
     Live(live::Live),
     Land(land::Args),
@@ -126,6 +130,7 @@ fn main() -> ExitCode {
         Subcommand::Live(live) => live::run(root, &config.commands, live),
         Subcommand::Plan(args) => plan::run(root, &config, &args),
         Subcommand::Status(args) => status::run(root, &config, &args),
+        Subcommand::Context(args) => context::run(root, &config, &args),
         Subcommand::Charter(worker) => charter::charter(root, &config, worker.as_deref()),
         Subcommand::Land(args) => land::run(root, &config, args),
         Subcommand::Id(args) => id::run(root, &config, args),
@@ -173,6 +178,10 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             Ok(args) => Subcommand::Status(args),
             Err(e) => return Err(usage(&e)),
         },
+        ["context", rest @ ..] => match context::parse(rest) {
+            Ok(args) => Subcommand::Context(args),
+            Err(e) => return Err(usage(&e)),
+        },
         ["charter"] => Subcommand::Charter(None),
         ["charter", "--as", worker] => Subcommand::Charter(Some((*worker).to_owned())),
         ["charter", ..] => return Err(usage("`charter` takes nothing, or `--as <worker>`")),
@@ -197,6 +206,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Checks
         | Subcommand::Plan(_)
         | Subcommand::Status(_)
+        | Subcommand::Context(_)
         | Subcommand::Charter(_)
         | Subcommand::Live(_)
         | Subcommand::Land(_)
@@ -240,6 +250,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         Subcommand::Checks => return checks(root, &commands.checks),
         Subcommand::Plan(_)
         | Subcommand::Status(_)
+        | Subcommand::Context(_)
         | Subcommand::Charter(_)
         | Subcommand::Live(_)
         | Subcommand::Land(_)
@@ -361,6 +372,7 @@ mod tests {
         }
         for block in [
             status::HELP,
+            context::HELP,
             charter::HELP,
             live::HELP,
             land::HELP,

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/item/v1",
+  "description": "A work item and its acceptance, as a project's `context.item` command\nanswers (`shuyi-crew context`, ticket 3706).",
+  "type": "object",
+  "properties": {
+    "acceptance": {
+      "description": "Its acceptance criteria, one each.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "goal": {
+      "description": "Its goal, one line: the title when left out.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "text": {
+      "description": "What the worker reads of it, as text: its context, scope and steps.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "title": {
+      "description": "Its title, one line.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "acceptance"
+  ]
+}

@@ -35,6 +35,32 @@ pub struct Config {
     /// (`shuyi-crew id`, `docs/ids.md`); none when left out.
     #[serde(default)]
     pub ids: Option<Ids>,
+    /// The commands behind `shuyi-crew context`'s sections (ticket 3706,
+    /// `docs/context.md`); a section whose command is left out gets its
+    /// paths only.
+    #[serde(default)]
+    pub context: Option<Context>,
+}
+
+/// `context`: the project's commands for a context pack's sections. Each
+/// is optional; what each prints is taken as given, never parsed but the
+/// item's JSON.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    /// The item and its acceptance, as JSON (`docs/schemas/item.v1.json`);
+    /// `{id}` is the item.
+    #[serde(default)]
+    pub item: Option<String>,
+    /// The decisions governing the item's paths, as text.
+    #[serde(default)]
+    pub decisions: Option<String>,
+    /// The outlines of the item's files (items and line ranges), as text.
+    #[serde(default)]
+    pub outlines: Option<String>,
+    /// The docs hits for the item at the pinned revision, as text.
+    #[serde(default)]
+    pub docs: Option<String>,
 }
 
 /// `ids`: what the project numbers, and the commands that say which paths
@@ -254,6 +280,24 @@ pub struct Commands {
     pub brief: Option<String>,
 }
 
+impl Context {
+    /// Each command it names: its field, its line, the placeholder it
+    /// needs.
+    fn fields(&self) -> Vec<(String, &str, Option<&'static str>)> {
+        [
+            ("item", &self.item, Some("{id}")),
+            ("decisions", &self.decisions, None),
+            ("outlines", &self.outlines, None),
+            ("docs", &self.docs, None),
+        ]
+        .into_iter()
+        .filter_map(|(name, line, placeholder)| {
+            Some((format!("context.{name}"), line.as_deref()?, placeholder))
+        })
+        .collect()
+    }
+}
+
 /// Reads `root`'s `shuyi-crew.ron`: `Ok(None)` when it has none.
 pub fn load(root: &Path) -> Result<Option<Config>, String> {
     let path = root.join(FILE);
@@ -440,6 +484,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
             fields.push(("ids.open".to_owned(), open, None));
         }
     }
+    if let Some(context) = &config.context {
+        fields.extend(context.fields());
+    }
     for (field, command, placeholder) in fields {
         if command.trim().is_empty() {
             return Err((field, "is empty: a command is needed".to_owned()));
@@ -511,6 +558,46 @@ mod tests {
     }
 
     #[test]
+    fn context_is_read_each_command_optional() {
+        let config = parse(&with(
+            "    ),\n)",
+            "    ),\n    context: Some((\n        item: Some(\"item {id}\"),\n        \
+             decisions: Some(\"adrs {paths}\"),\n    )),\n)",
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let context = config.context.unwrap_or_else(|| panic!("no context"));
+        assert_eq!(context.item.as_deref(), Some("item {id}"));
+        assert_eq!(context.decisions.as_deref(), Some("adrs {paths}"));
+        assert_eq!(context.outlines, None);
+        assert_eq!(parse(GOOD).map(|c| c.context), Ok(None));
+    }
+
+    #[test]
+    fn context_errors_name_their_field() {
+        assert_names(
+            &with(
+                "    ),\n)",
+                "    ),\n    context: Some((item: Some(\"item\"))),\n)",
+            ),
+            "context.item",
+        );
+        assert_names(
+            &with(
+                "    ),\n)",
+                "    ),\n    context: Some((docs: Some(\"  \"))),\n)",
+            ),
+            "context.docs",
+        );
+        assert_names(
+            &with(
+                "    ),\n)",
+                "    ),\n    context: Some((outline: Some(\"x\"))),\n)",
+            ),
+            "context.outline",
+        );
+    }
+
+    #[test]
     fn the_charter_and_brief_commands_are_optional_and_not_blank() {
         let config = parse(&with(
             "        checks:",
@@ -549,6 +636,7 @@ mod tests {
                 },
                 session: None,
                 land: Land::default(),
+                context: None,
                 ids: None,
             }
         );

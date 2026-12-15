@@ -54,7 +54,8 @@ so its state-changing calls are guarded all the same.
 the digest it read; its read id is `R<n>`. The worker is `--as
 <worker>`, or this branch's name: one worker works one branch (rule 1),
 and the conductor, on `main`, is `main`. `shuyi-crew context` (3706)
-will issue one too, since its pack prints the rules.
+issues one too, since its pack prints the rules
+([`context.md`](context.md), *The read id*).
 
 A **state-changing call** takes `--ack R<n>`: `land <item>` and `claim
 <path>...`. `claim --staged` takes none: it is git's guard, run for any

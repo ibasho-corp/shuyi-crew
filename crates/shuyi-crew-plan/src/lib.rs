@@ -49,6 +49,16 @@
 //! - [`ack()`] says whether a state-changing call's `--ack R<n>` is
 //!   accepted, or the [`Refusal`] and its cause.
 //!
+//! # Context packs (ticket 3706)
+//!
+//! - [`pack()`] lays out `shuyi-crew context`'s pack of one item from the
+//!   sections the program gathered, in a fixed section order, cuts it to
+//!   a byte budget in a fixed cut order (the outlines, the docs, the
+//!   journal, then the decisions), and closes it with the goal, the
+//!   acceptance and the standing rules restated, the cuts and their refs,
+//!   and the read id; a fixed part over the budget is a warning, never a
+//!   refusal. [`pack_digest`] and [`read_since`] are its `--since`.
+//!
 //! A resource id that starts `path:` names a file (`path:a/b.rs`), a folder
 //! (`path:a/b/`) or a glob (`path:a/*/c.rs`) the item writes, scored as
 //! 3568 scores paths; any other id names a declared [`Resource`].
@@ -63,6 +73,7 @@ mod check;
 mod glob;
 mod land;
 mod model;
+mod pack;
 mod plan;
 mod score;
 mod status;
@@ -77,6 +88,10 @@ pub use model::{
     Code, DecisionId, Discovered, Edge, EdgeKind, Given, Graph, Held, Item, ItemId, Lift, LiftWord,
     Mode, OutOfRange, PATH, Params, PathWeight, Permille, Plan, QuestionId, Resource, ResourceId,
     ResourceWeight, Running, Weights, Why, Word,
+};
+pub use pack::{
+    Cut, JOURNAL_EVENTS, PACK_BUDGET, Pack, PackInput, Part, ReadId, SHORT, Section, Shown,
+    item_text, pack, pack_digest, read_since, short,
 };
 pub use plan::{WHY_BYTES, plan};
 pub use score::{

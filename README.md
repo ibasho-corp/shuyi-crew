@@ -42,7 +42,10 @@ branch ([`docs/ids.md`](docs/ids.md)). `shuyi-crew status` rebuilds a
 chat's working memory in one budgeted answer
 ([`docs/status.md`](docs/status.md)), and each call that changes state
 quotes a fresh read of the project's standing rules, `shuyi-crew
-charter`, or is refused ([`docs/charter.md`](docs/charter.md)). The work is in
+charter`, or is refused ([`docs/charter.md`](docs/charter.md)).
+`shuyi-crew context <item>` gives a worker what its item needs in one
+budgeted pack, says what it cut, and issues its read id
+([`docs/context.md`](docs/context.md)). The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License
