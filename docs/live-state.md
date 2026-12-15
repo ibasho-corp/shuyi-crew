@@ -79,6 +79,19 @@ Each line is a JSON object, its schema
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,
   this event takes the shape its grader's fixture defines.
 
+**Versions.** Two builds of `shuyi-crew` may share one journal (a
+pinned one and a newer one), so it changes only in a way an older build
+reads (ticket 0040):
+
+- a new kind keeps `v: 1`. A build reads a line of a kind it doesn't
+  know, counts its id, and passes over it: every command keeps working,
+  and `journal` prints the line as it was written;
+- a change to an existing kind's fields raises `v`. A build refuses a
+  line whose `v` isn't one it reads, naming the line and its version.
+
+A build from before ticket 0040 can't read a kind newer than it; from
+0040 on, none is stopped by one.
+
 Writes are safe against two writers and a crash. An event is appended
 under the lock as one whole line with its newline, synced to disk before
 the lock is let go. A reader takes only lines that end in a newline, so

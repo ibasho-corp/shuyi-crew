@@ -489,3 +489,41 @@ fn a_project_without_a_charter_command_still_guards_its_calls() {
             .success()
     );
 }
+
+/// Guard of ticket 0040: a journal holding a line of a kind a newer build
+/// wrote still serves every command, and `journal` prints the line as it
+/// was written.
+#[test]
+fn every_command_keeps_working_past_a_kind_this_build_doesnt_know() {
+    let dir = folder("unknown-kind");
+    project(&dir, 2);
+    ok(&dir, &["journal", "start", "0001"]);
+    let future =
+        r#"{"v":1,"id":"E2","at":5,"branch":"main","head":null,"kind":"a-future-kind","x":1}"#;
+    let journal = dir.join(".git/shuyi-crew/journal.jsonl");
+    let mut text = fs::read_to_string(&journal).unwrap_or_else(|e| panic!("{e}"));
+    text.push_str(future);
+    text.push('\n');
+    fs::write(&journal, text).unwrap_or_else(|e| panic!("{e}"));
+
+    // The run around it, the plan and the ages read past it.
+    let answer = ok(&dir, &["status", "--agents", "1"]);
+    assert!(answer.contains("running      0001 on main"), "{answer}");
+    // A read id and its use count past it.
+    let read = read_id(&ok(&dir, &["charter"]));
+    assert_eq!(read, "R3");
+    assert!(
+        crew(&dir, &["claim", "rules.txt", "--ack", &read])
+            .status
+            .success()
+    );
+    // The pre-commit guard and the watcher.
+    write(&dir, "rules.txt", "two\n");
+    git(&dir, &["add", "rules.txt"]);
+    assert!(ok(&dir, &["claim", "--staged"]).contains("holds them already"));
+    ok(&dir, &["watch", "--once", "--base", "main"]);
+    // The run closes, and `journal` prints the line unchanged.
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    let lines = ok(&dir, &["journal"]);
+    assert!(lines.lines().any(|l| l == future), "{lines}");
+}

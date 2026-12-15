@@ -180,11 +180,11 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
     let writer = Writer::here(root);
     match live {
         Live::Journal => {
-            for event in store.events()? {
-                println!(
-                    "{}",
-                    serde_json::to_string(&event).map_err(|e| e.to_string())?
-                );
+            // Read first, so a journal this build can't read is an error;
+            // then each line as it was written, a newer kind's unchanged.
+            store.events()?;
+            for line in store.lines()? {
+                println!("{line}");
             }
         }
         Live::Note(note) => {

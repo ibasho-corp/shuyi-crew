@@ -268,9 +268,9 @@ the `--ack R<n>` gate on `land <item>` and `claim <path>...`
 - The land tests now quote a fresh read id through their helpers.
 
 Follow-ups: 0039 (`status` shows the open questions and the last
-playtest, once 3710 and 3714 store them); 0040 (the journal reader
-keeps going past a kind it doesn't know: an older build can't read a
-journal with 3705's new kinds, found in review). The engine's profile names no
+playtest, once 3710 and 3714 store them); 0040 was found in review and
+folded into this PR at Nick's request (the journal reader keeps going
+past a kind it doesn't know). The engine's profile names no
 `commands.charter` yet: its standing-rules page is about 94 KB, too long
 to reprint every 25 calls, so a shorter standing-rules command is to be
 asked of Shuyi Engine as a request (an engine ticket, its `AGENTS.md`,
