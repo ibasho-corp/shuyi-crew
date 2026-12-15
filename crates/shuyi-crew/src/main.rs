@@ -6,7 +6,11 @@
 //! hands the planner the project's items and the live runs (ticket 0010).
 //! `land` is the local merge queue (ticket 3704). `id` gives a project's
 //! new ids, each reserved, and `land` refuses one that isn't (ticket 0034).
+//! `status` rebuilds a chat's working memory in one answer, `charter`
+//! prints the standing rules with a read id, and each state-changing call
+//! quotes a fresh one or is refused (ticket 3705).
 
+mod charter;
 mod claim;
 mod config;
 mod id;
@@ -14,6 +18,7 @@ mod land;
 mod live;
 mod plan;
 mod run;
+mod status;
 mod store;
 mod watch;
 
@@ -48,15 +53,20 @@ usage:
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
+{STATUS}{CHARTER}{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
-Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage.
+{GATE}
+Exit: 0 done, 1 an error (the file, a command or its output) or a refused
+--ack, 2 bad usage.
 ";
 
 /// The help, its live-state lines in.
 fn help() -> String {
     HELP_TEMPLATE
+        .replace("{STATUS}", status::HELP)
+        .replace("{CHARTER}", charter::HELP)
+        .replace("{GATE}", charter::GATE_HELP)
         .replace("{LIVE}", live::HELP)
         .replace("{LAND}", land::HELP)
         .replace("{ID}", id::HELP)
@@ -69,6 +79,8 @@ enum Subcommand {
     Conflicts(Vec<String>),
     Checks,
     Plan(plan::Args),
+    Status(status::Args),
+    Charter(Option<String>),
     Live(live::Live),
     Land(land::Args),
     Id(id::Args),
@@ -77,63 +89,20 @@ enum Subcommand {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let subcommand = match words.as_slice() {
-        [] | ["--help" | "-h" | "help"] => {
-            print!("{}", help());
-            return ExitCode::SUCCESS;
-        }
-        ["--version" | "-V"] => {
-            println!("shuyi-crew {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        ["cap"] => return cap(None),
-        ["cap", "--agents", n] => {
-            return match n.parse::<u32>() {
-                Ok(n) if n > 0 => cap(Some(n)),
-                _ => usage(&format!(
-                    "`--agents` takes a whole number from 1, not `{n}`"
-                )),
-            };
-        }
-        ["items"] => Subcommand::Items,
-        ["footprint", id] => Subcommand::Footprint((*id).to_owned()),
-        ["conflicts", ids @ ..] if !ids.is_empty() => {
-            Subcommand::Conflicts(ids.iter().map(|id| (*id).to_owned()).collect())
-        }
-        ["checks"] => Subcommand::Checks,
-        ["plan", flags @ ..] => match plan::parse(flags) {
-            Ok(args) => Subcommand::Plan(args),
+    // A state-changing call quotes a read id (ticket 3705): its flags are
+    // taken out here, and checked once the project is read.
+    let (words, gate) = if charter::gated(&words) {
+        match charter::take(&words) {
+            Ok((rest, gate)) => (rest, Some(gate)),
             Err(e) => return usage(&e),
-        },
-        _ if let Some(parsed) = land::parse(&words) => match parsed {
-            Ok(args) => Subcommand::Land(args),
-            Err(e) => return usage(&e),
-        },
-        _ if let Some(parsed) = id::parse(&words) => match parsed {
-            Ok(args) => Subcommand::Id(args),
-            Err(e) => return usage(&e),
-        },
-        _ if let Some(parsed) = live::parse(&words) => match parsed {
-            Ok(live) => Subcommand::Live(live),
-            Err(e) => return usage(&e),
-        },
-        _ => return usage(&format!("unknown arguments `{}`", args.join(" "))),
+        }
+    } else {
+        (words, None)
     };
-    let ids: &[String] = match &subcommand {
-        Subcommand::Footprint(id) => std::slice::from_ref(id),
-        Subcommand::Conflicts(ids) => ids,
-        Subcommand::Items
-        | Subcommand::Checks
-        | Subcommand::Plan(_)
-        | Subcommand::Live(_)
-        | Subcommand::Land(_)
-        | Subcommand::Id(_) => &[],
+    let subcommand = match subcommand(&words, &args) {
+        Ok(subcommand) => subcommand,
+        Err(code) => return code,
     };
-    for id in ids {
-        if let Err(e) = check_id(id) {
-            return usage(&e);
-        }
-    }
 
     let root = Path::new(".");
     let config = match config::load(root) {
@@ -144,9 +113,20 @@ fn main() -> ExitCode {
         }
         Err(e) => return error(&e),
     };
+    if let Some(gate) = &gate {
+        let call = match &subcommand {
+            Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
+            _ => "claim".to_owned(),
+        };
+        if let Err(code) = charter::check(root, &config, gate, &call) {
+            return code;
+        }
+    }
     let result = match subcommand {
         Subcommand::Live(live) => live::run(root, &config.commands, live),
         Subcommand::Plan(args) => plan::run(root, &config, &args),
+        Subcommand::Status(args) => status::run(root, &config, &args),
+        Subcommand::Charter(worker) => charter::charter(root, &config, worker.as_deref()),
         Subcommand::Land(args) => land::run(root, &config, args),
         Subcommand::Id(args) => id::run(root, &config, args),
         subcommand => run(root, &config.commands, &subcommand),
@@ -155,6 +135,79 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) => error(&e),
     }
+}
+
+/// `words` (`args`, its flags of a state-changing call taken out) as a
+/// subcommand, or the exit code of one answered at once: the help, the
+/// version, `cap`, or bad usage.
+fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
+    let subcommand = match words {
+        [] | ["--help" | "-h" | "help"] => {
+            print!("{}", help());
+            return Err(ExitCode::SUCCESS);
+        }
+        ["--version" | "-V"] => {
+            println!("shuyi-crew {}", env!("CARGO_PKG_VERSION"));
+            return Err(ExitCode::SUCCESS);
+        }
+        ["cap"] => return Err(cap(None)),
+        ["cap", "--agents", n] => {
+            return Err(match n.parse::<u32>() {
+                Ok(n) if n > 0 => cap(Some(n)),
+                _ => usage(&format!(
+                    "`--agents` takes a whole number from 1, not `{n}`"
+                )),
+            });
+        }
+        ["items"] => Subcommand::Items,
+        ["footprint", id] => Subcommand::Footprint((*id).to_owned()),
+        ["conflicts", ids @ ..] if !ids.is_empty() => {
+            Subcommand::Conflicts(ids.iter().map(|id| (*id).to_owned()).collect())
+        }
+        ["checks"] => Subcommand::Checks,
+        ["plan", flags @ ..] => match plan::parse(flags) {
+            Ok(args) => Subcommand::Plan(args),
+            Err(e) => return Err(usage(&e)),
+        },
+        ["status", flags @ ..] => match status::parse(flags) {
+            Ok(args) => Subcommand::Status(args),
+            Err(e) => return Err(usage(&e)),
+        },
+        ["charter"] => Subcommand::Charter(None),
+        ["charter", "--as", worker] => Subcommand::Charter(Some((*worker).to_owned())),
+        ["charter", ..] => return Err(usage("`charter` takes nothing, or `--as <worker>`")),
+        _ if let Some(parsed) = land::parse(words) => match parsed {
+            Ok(args) => Subcommand::Land(args),
+            Err(e) => return Err(usage(&e)),
+        },
+        _ if let Some(parsed) = id::parse(words) => match parsed {
+            Ok(args) => Subcommand::Id(args),
+            Err(e) => return Err(usage(&e)),
+        },
+        _ if let Some(parsed) = live::parse(words) => match parsed {
+            Ok(live) => Subcommand::Live(live),
+            Err(e) => return Err(usage(&e)),
+        },
+        _ => return Err(usage(&format!("unknown arguments `{}`", args.join(" ")))),
+    };
+    let ids: &[String] = match &subcommand {
+        Subcommand::Footprint(id) => std::slice::from_ref(id),
+        Subcommand::Conflicts(ids) => ids,
+        Subcommand::Items
+        | Subcommand::Checks
+        | Subcommand::Plan(_)
+        | Subcommand::Status(_)
+        | Subcommand::Charter(_)
+        | Subcommand::Live(_)
+        | Subcommand::Land(_)
+        | Subcommand::Id(_) => &[],
+    };
+    for id in ids {
+        if let Err(e) = check_id(id) {
+            return Err(usage(&e));
+        }
+    }
+    Ok(subcommand)
 }
 
 /// Runs `subcommand` with `commands` in `root`.
@@ -185,7 +238,12 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
             print_json(&command.json(root)?)?;
         }
         Subcommand::Checks => return checks(root, &commands.checks),
-        Subcommand::Plan(_) | Subcommand::Live(_) | Subcommand::Land(_) | Subcommand::Id(_) => {
+        Subcommand::Plan(_)
+        | Subcommand::Status(_)
+        | Subcommand::Charter(_)
+        | Subcommand::Live(_)
+        | Subcommand::Land(_)
+        | Subcommand::Id(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -301,7 +359,13 @@ mod tests {
                 assert!(line.starts_with("  shuyi-crew "), "{line:?}");
             }
         }
-        for block in [live::HELP, land::HELP, id::HELP] {
+        for block in [
+            status::HELP,
+            charter::HELP,
+            live::HELP,
+            land::HELP,
+            id::HELP,
+        ] {
             let first = block.lines().next().unwrap_or_default();
             assert!(first.starts_with("  shuyi-crew "), "{first:?}");
             assert!(usage.contains(block.trim_end()), "{first:?}");

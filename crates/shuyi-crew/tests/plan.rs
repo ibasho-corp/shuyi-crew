@@ -206,7 +206,15 @@ fn a_live_runs_exclusive_claim_holds_an_item_and_its_own_item_isnt_run_again() {
     assert_eq!(ok(&run, &["journal", "start", "0002"]).trim(), "E1");
     // A resumed worker starts it again: no second event, so no second slot.
     assert_eq!(ok(&run, &["journal", "start", "0002"]).trim(), "E1");
-    assert!(ok(&run, &["claim", "rules.txt"]).contains("claimed  rules"));
+    // A claim of paths quotes a fresh read id of the charter (ticket 3705).
+    let charter = ok(&run, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {charter}"))
+        .to_owned();
+    assert!(ok(&run, &["claim", "rules.txt", "--ack", &read]).contains("claimed  rules"));
 
     // The run takes one of the two slots; 0002, its item, isn't planned.
     assert_eq!(

@@ -649,9 +649,31 @@ fn ron(to: &str, open: Option<&str>, ids: bool, new_id: Option<&str>) -> String 
     )
 }
 
+/// `args`, and when they are a state-changing call (`land <item>`), a
+/// fresh read id of `dir`'s worker: `charter` run first (ticket 3705).
+fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    if args.first() == Some(&"land") && args.len() > 1 && !args.contains(&"--break") {
+        let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .arg("charter")
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+        assert!(out.status.success(), "shuyi-crew charter: {out:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let read = text
+            .lines()
+            .find_map(|l| l.strip_prefix("read     "))
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no read id: {text}"));
+        all.extend(["--ack".to_owned(), read.to_owned()]);
+    }
+    all
+}
+
 fn crew(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
-        .args(args)
+        .args(acked(dir, args))
         .current_dir(dir)
         .env(FIXTURE, "1")
         .output()
@@ -671,7 +693,7 @@ fn exits_at(dir: &Path, args: &[&str], ended: Option<&Path>) -> (Option<i32>, St
     let err_file = fs::File::create(&err_path).unwrap_or_else(|e| panic!("{e}"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
     command
-        .args(args)
+        .args(acked(dir, args))
         .current_dir(dir)
         .env(FIXTURE, "1")
         .stdout(std::process::Stdio::null())

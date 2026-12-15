@@ -1,0 +1,820 @@
+//! `shuyi-crew status` (ticket 3705, Shuyi Engine's ADR-0187 §4): a
+//! chat's working memory rebuilt in one answer within a byte budget.
+//!
+//! The program reads the store, the project's commands and the plan; this
+//! module builds the answer from them ([`status`]), cuts it to a budget
+//! in a fixed order ([`fit`]), says the next action, and renders it as
+//! text ([`text`]). No clock: an item's age is the number of journal
+//! events since its own last one, so a stall shows as a number; the
+//! program puts the wall clock beside the answer, outside its digest.
+
+use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write as _;
+
+use serde::Serialize;
+
+use crate::model::{Code, EdgeKind, Plan};
+
+/// The default budget, in bytes (ADR-0187 §4). Set by the ADR; no round
+/// of 3717 or 3768 has measured it.
+pub const BUDGET: usize = 6_144;
+
+/// What the program read, for [`status`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusInput {
+    /// The project's brief (a game's) or north star line (the engine's),
+    /// as its `brief` command prints it.
+    pub brief: Option<String>,
+    /// The charter's digest.
+    pub charter: String,
+    /// The standing rules' ids.
+    pub rules: Vec<String>,
+    /// The run's cap, if measured.
+    pub cap: Option<CapLine>,
+    /// The runs in flight.
+    pub running: Vec<RunningIn>,
+    /// The plan of what can run now.
+    pub plan: Plan,
+    /// Each item's last journal event, its number.
+    pub last: BTreeMap<String, u64>,
+    /// Each item's last `checks` step, if it failed.
+    pub checks: Vec<CheckIn>,
+    /// The journal's last event number, 0 when it is empty.
+    pub events: u64,
+}
+
+/// A run in flight, as the store has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningIn {
+    /// Its item.
+    pub item: String,
+    /// Its branch.
+    pub branch: String,
+    /// The resources its branch holds.
+    pub claimed: Vec<String>,
+    /// Its branch's last event, its number.
+    pub last: Option<u64>,
+}
+
+/// A failed `checks` step of a landing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckIn {
+    /// The item.
+    pub item: String,
+    /// The step, `checks`.
+    pub step: String,
+    /// The `land-step` event, its number.
+    pub event: u64,
+    /// The command's exit code, if it exited.
+    pub code: Option<i32>,
+}
+
+/// The run's cap, and what bound it (ticket 0003).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CapLine {
+    /// The cap: the lower of the two.
+    pub cap: u32,
+    /// The user's agent count, if given.
+    pub agents: Option<u32>,
+    /// The building sessions the machine fits.
+    pub sessions: u32,
+    /// What bound the cap: `agents` (the user's count is the lower) or
+    /// `machine`.
+    pub bound: String,
+    /// What bound the machine's count: `cores`, `memory` or `disk`.
+    pub sessions_bound: String,
+}
+
+/// The answer, before its digest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Status {
+    /// The brief or north star line, if the project names one.
+    pub brief: Option<String>,
+    /// The charter's digest and its rules' ids.
+    pub charter: Charter,
+    /// The run's cap.
+    pub cap: Option<CapLine>,
+    /// The runs in flight.
+    pub running: Vec<RunningRow>,
+    /// The next wave.
+    pub next_wave: Wave,
+    /// The held items whose why is a blocker not done.
+    pub blocked: Vec<HeldRow>,
+    /// The last failing checks of items not ended since.
+    pub checks: Vec<CheckRow>,
+    /// The last playtest: no store holds one yet.
+    pub playtest: Option<String>,
+    /// The open questions: no store holds one yet.
+    pub questions: Vec<String>,
+    /// What to do next.
+    pub next_action: String,
+    /// The budget, and what was cut to keep to it.
+    pub limits: Limits,
+}
+
+/// The charter, as `status` shows it: never a read id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Charter {
+    /// The digest of its canonical text.
+    pub digest: String,
+    /// Its rules' ids, as many as the budget keeps.
+    pub rules: Vec<String>,
+    /// How many rules it has.
+    pub rule_count: u32,
+}
+
+/// A run in flight.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunningRow {
+    /// Its item.
+    pub item: String,
+    /// Its branch.
+    pub branch: String,
+    /// The resources its branch holds; cut first among a row's details.
+    pub claimed: Vec<String>,
+    /// Its branch's last event, `journal:E<n>`.
+    pub last: Option<String>,
+    /// The journal events since that one: since the journal began when
+    /// none.
+    pub age: u64,
+}
+
+/// The next wave: what to start, and every other ready item with why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Wave {
+    /// The items to start.
+    pub run: Vec<WaveRow>,
+    /// The items to start as speculative.
+    pub speculative: Vec<WaveRow>,
+    /// The held items, but the blocked ones, each with its why.
+    pub held: Vec<HeldRow>,
+}
+
+/// An item to start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WaveRow {
+    /// The item.
+    pub item: String,
+    /// The items it lands after (a speculative one's).
+    pub after: Vec<String>,
+    /// Its last event, `journal:E<n>`.
+    pub last: Option<String>,
+    /// The journal events since that one.
+    pub age: u64,
+}
+
+/// An item that waits, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HeldRow {
+    /// The item.
+    pub item: String,
+    /// The kind of the first reason: `blocked`, `exclusive`, `lift`,
+    /// `score`, `cap`, `question`, `discovered` or `cycle`.
+    pub code: String,
+    /// The planner's line, `<item> waits: <reason>`.
+    pub why: String,
+    /// Its last event, `journal:E<n>`.
+    pub last: Option<String>,
+    /// The journal events since that one.
+    pub age: u64,
+}
+
+/// A failing check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CheckRow {
+    /// The item.
+    pub item: String,
+    /// The step that failed.
+    pub check: String,
+    /// Its exit code, if it exited.
+    pub code: Option<i32>,
+    /// Its event, `journal:E<n>`, whose `log` keeps its output.
+    #[serde(rename = "ref")]
+    pub reference: String,
+}
+
+/// The budget and the cuts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Limits {
+    /// The budget, in bytes.
+    pub budget_bytes: u64,
+    /// What was cut, a line each, saying where the whole is.
+    pub cut: Vec<String>,
+}
+
+/// A code's word, as `plan --json` writes it.
+pub const fn code_word(code: Code) -> &'static str {
+    match code {
+        Code::Blocked => "blocked",
+        Code::Exclusive => "exclusive",
+        Code::Lift => "lift",
+        Code::Score => "score",
+        Code::Cap => "cap",
+        Code::Question => "question",
+        Code::Discovered => "discovered",
+        Code::Cycle => "cycle",
+    }
+}
+
+/// The answer to `input`, uncut: [`fit`] keeps it to a budget.
+pub fn status(input: &StatusInput, budget: usize) -> Status {
+    let age = |last: Option<u64>| input.events.saturating_sub(last.unwrap_or(0));
+    let reference = |last: Option<u64>| last.map(|n| format!("journal:E{n}"));
+    let of_item = |item: &str| input.last.get(item).copied();
+    let wave_row = |item: &str, after: Vec<String>| {
+        let last = of_item(item);
+        WaveRow {
+            item: item.to_owned(),
+            after,
+            last: reference(last),
+            age: age(last),
+        }
+    };
+    let plan = &input.plan;
+    // A running item is never in the next wave: whatever store reads the
+    // plan and the runs came from, the answer never tells a conductor to
+    // start what it lists as running.
+    let running_item = |item: &str| input.running.iter().any(|r| r.item == item);
+    let mut held = Vec::new();
+    let mut blocked = Vec::new();
+    for h in plan.held.iter().filter(|h| !running_item(h.item.as_str())) {
+        let last = of_item(h.item.as_str());
+        let row = HeldRow {
+            item: h.item.as_str().to_owned(),
+            code: code_word(h.why.code).to_owned(),
+            why: h.why.line.clone(),
+            last: reference(last),
+            age: age(last),
+        };
+        if h.why.code == Code::Blocked {
+            blocked.push(row);
+        } else {
+            held.push(row);
+        }
+    }
+    let running: Vec<RunningRow> = input
+        .running
+        .iter()
+        .map(|r| RunningRow {
+            item: r.item.clone(),
+            branch: r.branch.clone(),
+            claimed: r.claimed.clone(),
+            last: reference(r.last),
+            age: age(r.last),
+        })
+        .collect();
+    let checks: Vec<CheckRow> = input
+        .checks
+        .iter()
+        .map(|c| CheckRow {
+            item: c.item.clone(),
+            check: c.step.clone(),
+            code: c.code,
+            reference: format!("journal:E{}", c.event),
+        })
+        .collect();
+    let next_wave = Wave {
+        run: plan
+            .run
+            .iter()
+            .filter(|i| !running_item(i.as_str()))
+            .map(|i| wave_row(i.as_str(), Vec::new()))
+            .collect(),
+        speculative: plan
+            .speculative
+            .iter()
+            .filter(|i| !running_item(i.as_str()))
+            .map(|i| {
+                let after = plan
+                    .edges
+                    .iter()
+                    .filter(|e| e.kind == EdgeKind::Soft && e.to == *i)
+                    .map(|e| e.from.as_str().to_owned())
+                    .collect();
+                wave_row(i.as_str(), after)
+            })
+            .collect(),
+        held,
+    };
+    let next_action = next_action(&running, &next_wave, &blocked, &checks);
+    Status {
+        brief: input.brief.clone(),
+        charter: Charter {
+            digest: input.charter.clone(),
+            rules: input.rules.clone(),
+            rule_count: u32::try_from(input.rules.len()).unwrap_or(u32::MAX),
+        },
+        cap: input.cap.clone(),
+        running,
+        next_wave,
+        blocked,
+        checks,
+        playtest: None,
+        questions: Vec::new(),
+        next_action,
+        limits: Limits {
+            budget_bytes: budget as u64,
+            cut: Vec::new(),
+        },
+    }
+}
+
+/// The one next action.
+fn next_action(
+    running: &[RunningRow],
+    wave: &Wave,
+    blocked: &[HeldRow],
+    checks: &[CheckRow],
+) -> String {
+    if let Some(c) = checks.first() {
+        return format!(
+            "Fix {}'s failing {} ({}), then read `shuyi-crew charter` and \
+             `shuyi-crew land {} --ack R<n>` again.",
+            c.item, c.check, c.reference, c.item
+        );
+    }
+    if let Some(first) = wave.run.first() {
+        let more = wave.run.len() - 1;
+        let also = if more == 0 {
+            String::new()
+        } else {
+            format!(" {more} more can start beside it (next_wave.run).")
+        };
+        return format!(
+            "Start a worker on {} on a branch of its own: `shuyi-crew journal start {}`.{also}",
+            first.item, first.item
+        );
+    }
+    if let Some(first) = wave.speculative.first() {
+        return format!(
+            "Start {} as speculative: it lands after {}.",
+            first.item,
+            first.after.join(", ")
+        );
+    }
+    if !running.is_empty() {
+        let items: Vec<&str> = running.iter().map(|r| r.item.as_str()).collect();
+        return format!(
+            "Wait for a running item to report or land: {}.",
+            items.join(", ")
+        );
+    }
+    if !wave.held.is_empty() || !blocked.is_empty() {
+        return "Nothing can start: every ready item waits (next_wave.held, blocked).".to_owned();
+    }
+    "Nothing is ready: write a ticket or unblock one.".to_owned()
+}
+
+/// The parts [`fit`] cuts, in order: the first is cut first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Rules,
+    Blocked,
+    Held,
+    Checks,
+    Claims,
+    Brief,
+}
+
+const ORDER: [Part; 6] = [
+    Part::Rules,
+    Part::Blocked,
+    Part::Held,
+    Part::Checks,
+    Part::Claims,
+    Part::Brief,
+];
+
+/// How long the brief is cut to, in bytes, once it is cut.
+const BRIEF_CUT: usize = 160;
+
+/// `status` kept to `budget` bytes as `measure` counts them: the charter's
+/// rule ids are cut first, then the blocked rows, the held rows, the
+/// failing checks, the running rows' claims, and last the brief, each
+/// from its end, one at a time, until the answer fits. `limits.cut` says
+/// what was cut and where the whole is. When nothing more can be cut, the
+/// answer says by how much it is over.
+pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize) -> Status {
+    status.limits.budget_bytes = budget as u64;
+    let rows = status.running.len();
+    let totals = (
+        status.charter.rules.len(),
+        status.blocked.len(),
+        status.next_wave.held.len(),
+        status.checks.len(),
+    );
+    let mut notes: [Option<String>; 6] = Default::default();
+    let mut claims_cut = 0_usize;
+    let note_all = |status: &mut Status, notes: &[Option<String>; 6]| {
+        status.limits.cut = notes.iter().flatten().cloned().collect();
+    };
+    for (slot, part) in ORDER.iter().enumerate() {
+        while measure(&status) > budget {
+            let cut = match part {
+                Part::Rules => status.charter.rules.pop().map(|_| {
+                    let (k, n) = (totals.0 - status.charter.rules.len(), totals.0);
+                    format!(
+                        "charter.rules: {k} of {n} ids cut; `shuyi-crew charter` prints them all"
+                    )
+                }),
+                Part::Blocked => status.blocked.pop().map(|_| {
+                    let (k, n) = (totals.1 - status.blocked.len(), totals.1);
+                    format!("blocked: {k} of {n} rows cut; `shuyi-crew plan` lists them all")
+                }),
+                Part::Held => status.next_wave.held.pop().map(|_| {
+                    let (k, n) = (totals.2 - status.next_wave.held.len(), totals.2);
+                    format!("next_wave.held: {k} of {n} rows cut; `shuyi-crew plan` lists them all")
+                }),
+                Part::Checks => status.checks.pop().map(|_| {
+                    let (k, n) = (totals.3 - status.checks.len(), totals.3);
+                    format!("checks: {k} of {n} rows cut; `shuyi-crew journal` has each land-step")
+                }),
+                Part::Claims => status
+                    .running
+                    .iter_mut()
+                    .rev()
+                    .find(|r| !r.claimed.is_empty())
+                    .map(|r| {
+                        r.claimed.clear();
+                        claims_cut += 1;
+                        format!(
+                            "running[].claimed: cut from {claims_cut} of {rows} rows; \
+                             `shuyi-crew journal` has each claim"
+                        )
+                    }),
+                Part::Brief => cut_brief(&mut status.brief),
+            };
+            let Some(cut) = cut else { break };
+            notes[slot] = Some(cut);
+            note_all(&mut status, &notes);
+        }
+    }
+    let size = measure(&status);
+    if size > budget {
+        let mut over = size - budget;
+        // The note itself is bytes too: say the over it leaves.
+        for _ in 0..3 {
+            let mut cut: Vec<String> = notes.iter().flatten().cloned().collect();
+            cut.push(format!(
+                "over the budget by {over} bytes as measured: nothing more is cut"
+            ));
+            status.limits.cut = cut;
+            over = measure(&status).saturating_sub(budget);
+        }
+    }
+    status
+}
+
+/// Cuts the brief to its first line, then to [`BRIEF_CUT`] bytes; `None`
+/// when it is that short already.
+fn cut_brief(brief: &mut Option<String>) -> Option<String> {
+    let text = brief.as_mut()?;
+    let whole = text.len();
+    let first = text
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned();
+    let mut end = first.len().min(BRIEF_CUT);
+    while !first.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = &first[..end];
+    if cut.len() == text.len() {
+        return None;
+    }
+    cut.clone_into(text);
+    Some(format!(
+        "brief: cut to {} of {whole} bytes; the project's `brief` command prints it whole",
+        cut.len()
+    ))
+}
+
+/// `status` as text, its digest `digest` first. Deterministic: the same
+/// status and digest give the same bytes.
+pub fn text(status: &Status, digest: &str) -> String {
+    let mut out = String::new();
+    let age = |last: &Option<String>, age: u64| match last {
+        Some(r) => format!("{r}, {age} events ago"),
+        None => format!("no event, {age} events in the journal"),
+    };
+    let _ = writeln!(out, "status       {digest}");
+    if let Some(brief) = &status.brief {
+        for (i, line) in brief.lines().enumerate() {
+            let head = if i == 0 { "brief" } else { "" };
+            let _ = writeln!(out, "{head:<12} {line}");
+        }
+    }
+    let c = &status.charter;
+    let _ = writeln!(
+        out,
+        "charter      {} ({} rules): `shuyi-crew charter` prints them and a read id",
+        c.digest, c.rule_count
+    );
+    if !c.rules.is_empty() {
+        let _ = writeln!(out, "rules        {}", c.rules.join(" "));
+    }
+    if let Some(cap) = &status.cap {
+        let agents = cap.agents.map_or_else(
+            || "no agent count".to_owned(),
+            |n| format!("{n} agent{}", if n == 1 { "" } else { "s" }),
+        );
+        let _ = writeln!(
+            out,
+            "cap          {} ({agents}; the machine fits {}, {} binds; the {} count is the cap)",
+            cap.cap, cap.sessions, cap.sessions_bound, cap.bound
+        );
+    }
+    for r in &status.running {
+        let _ = write!(
+            out,
+            "running      {} on {} ({})",
+            r.item,
+            r.branch,
+            age(&r.last, r.age)
+        );
+        if !r.claimed.is_empty() {
+            let _ = write!(out, "; holds {}", r.claimed.join(" "));
+        }
+        out.push('\n');
+    }
+    for r in &status.next_wave.run {
+        let _ = writeln!(out, "run          {} ({})", r.item, age(&r.last, r.age));
+    }
+    for r in &status.next_wave.speculative {
+        let _ = writeln!(
+            out,
+            "speculative  {}, lands after {} ({})",
+            r.item,
+            r.after.join(", "),
+            age(&r.last, r.age)
+        );
+    }
+    for r in &status.next_wave.held {
+        let _ = writeln!(out, "held         {} ({})", r.why, age(&r.last, r.age));
+    }
+    for r in &status.blocked {
+        let _ = writeln!(out, "blocked      {} ({})", r.why, age(&r.last, r.age));
+    }
+    for c in &status.checks {
+        let code = c.code.map_or_else(String::new, |n| format!(", exit {n}"));
+        let _ = writeln!(
+            out,
+            "failing      {}'s {} ({}{code})",
+            c.item, c.check, c.reference
+        );
+    }
+    if let Some(p) = &status.playtest {
+        let _ = writeln!(out, "playtest     {p}");
+    }
+    for q in &status.questions {
+        let _ = writeln!(out, "question     {q}");
+    }
+    let _ = writeln!(out, "next         {}", status.next_action);
+    let _ = write!(out, "limits       {} bytes", status.limits.budget_bytes);
+    if status.limits.cut.is_empty() {
+        out.push_str("; nothing cut\n");
+    } else {
+        out.push('\n');
+        for cut in &status.limits.cut {
+            let _ = writeln!(out, "cut          {cut}");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Edge, Held, ItemId, Why};
+    use alloc::vec;
+
+    fn plan(run: &[&str], held: &[(&str, Code)]) -> Plan {
+        let mut p = Plan::new();
+        p.run = run.iter().map(|i| ItemId::from(*i)).collect();
+        p.held = held
+            .iter()
+            .map(|(i, code)| Held::new(*i, Why::new(*code, format!("{i} waits: for a reason"))))
+            .collect();
+        p
+    }
+
+    fn input(n: usize) -> StatusInput {
+        let held: Vec<(String, Code)> = (0..n)
+            .map(|i| {
+                let code = if i % 2 == 0 {
+                    Code::Blocked
+                } else {
+                    Code::Score
+                };
+                (format!("{:04}", 100 + i), code)
+            })
+            .collect();
+        let held: Vec<(&str, Code)> = held.iter().map(|(i, c)| (i.as_str(), *c)).collect();
+        StatusInput {
+            brief: Some("One pane for a whole game.\nThe second line.".to_owned()),
+            charter: "sha256:abc".to_owned(),
+            rules: (0..30).map(|i| format!("D-2026-10-14.{i}")).collect(),
+            cap: Some(CapLine {
+                cap: 2,
+                agents: Some(4),
+                sessions: 2,
+                bound: "machine".to_owned(),
+                sessions_bound: "disk".to_owned(),
+            }),
+            running: vec![RunningIn {
+                item: "0001".to_owned(),
+                branch: "t0001".to_owned(),
+                claimed: vec!["path:a.rs".to_owned(), "rules".to_owned()],
+                last: Some(3),
+            }],
+            plan: plan(&["0002"], &held),
+            last: BTreeMap::from([("0100".to_owned(), 2)]),
+            checks: vec![],
+            events: 9,
+        }
+    }
+
+    fn bytes(s: &Status) -> usize {
+        text(s, "sha256:0").len()
+    }
+
+    #[test]
+    fn rows_carry_their_age_in_events() {
+        let s = status(&input(4), BUDGET);
+        assert_eq!(s.running[0].age, 6);
+        assert_eq!(s.running[0].last.as_deref(), Some("journal:E3"));
+        // 0100 is blocked (even), its last event E2; 0101 has none.
+        assert_eq!(s.blocked[0].item, "0100");
+        assert_eq!(s.blocked[0].age, 7);
+        assert_eq!(s.next_wave.held[0].item, "0101");
+        assert_eq!(s.next_wave.held[0].last, None);
+        assert_eq!(s.next_wave.held[0].age, 9);
+        let mut later = input(4);
+        later.events = 12;
+        assert_eq!(status(&later, BUDGET).blocked[0].age, 10);
+    }
+
+    #[test]
+    fn the_cut_order_is_rules_then_blocked_then_held_then_claims_then_brief() {
+        let whole = status(&input(40), BUDGET);
+        let full = bytes(&whole);
+        // Just under the whole: only rule ids go.
+        let s = fit(whole.clone(), full - 1, bytes);
+        assert!(s.charter.rules.len() < 30 && !s.charter.rules.is_empty());
+        assert_eq!(s.blocked.len(), 20);
+        assert!(
+            s.limits.cut[0].starts_with("charter.rules: "),
+            "{:?}",
+            s.limits
+        );
+        // At every budget, a part is cut only once the parts before it are
+        // gone, and what is kept fits.
+        for budget in (300..full).step_by(23) {
+            let s = fit(whole.clone(), budget, bytes);
+            let gone = [
+                s.charter.rules.is_empty(),
+                s.blocked.is_empty(),
+                s.next_wave.held.is_empty(),
+                s.running[0].claimed.is_empty(),
+                s.brief.as_deref() == Some("One pane for a whole game."),
+            ];
+            let touched = [
+                s.charter.rules.len() < 30,
+                s.blocked.len() < 20,
+                s.next_wave.held.len() < 20,
+                s.running[0].claimed.is_empty(),
+                s.brief.as_deref() != whole.brief.as_deref(),
+            ];
+            for later in 1..gone.len() {
+                if touched[later] {
+                    assert!(gone[..later].iter().all(|g| *g), "{budget}: {:?}", s.limits);
+                }
+            }
+            let over = s
+                .limits
+                .cut
+                .iter()
+                .any(|c| c.starts_with("over the budget"));
+            assert_eq!(bytes(&s) > budget, over, "{budget}: {:?}", s.limits);
+        }
+        // Tight: everything that can go goes, in order.
+        let s = fit(whole.clone(), 300, bytes);
+        assert_eq!(s.brief.as_deref(), Some("One pane for a whole game."));
+        let cuts: Vec<&str> = s
+            .limits
+            .cut
+            .iter()
+            .map(|c| c.split(':').next().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            cuts[..5],
+            [
+                "charter.rules",
+                "blocked",
+                "next_wave.held",
+                "running[].claimed",
+                "brief"
+            ]
+        );
+        assert!(cuts[5].starts_with("over the budget by "), "{cuts:?}");
+        // The run list is never cut: a budget too small says it is over.
+        let s = fit(whole, 50, bytes);
+        assert_eq!(s.next_wave.run.len(), 1);
+        let last = s.limits.cut.last().cloned().unwrap_or_default();
+        assert!(last.starts_with("over the budget by "), "{last}");
+    }
+
+    #[test]
+    fn a_budget_it_fits_cuts_nothing() {
+        let whole = status(&input(2), BUDGET);
+        let s = fit(whole.clone(), BUDGET, bytes);
+        assert_eq!(s, whole);
+        assert!(text(&s, "d").contains("nothing cut"));
+    }
+
+    #[test]
+    fn the_answer_is_the_same_bytes_from_the_same_input() {
+        let a = text(&fit(status(&input(40), BUDGET), 2_000, bytes), "d");
+        let b = text(&fit(status(&input(40), BUDGET), 2_000, bytes), "d");
+        assert_eq!(a, b);
+    }
+
+    /// Guard of the single-snapshot fix: a plan read before `0002`
+    /// started, with runs read after, still never lists `0002` both as
+    /// running and in the next wave, nor tells a conductor to start it.
+    #[test]
+    fn a_running_item_is_never_in_the_next_wave() {
+        let mut i = input(0);
+        i.running[0].item = "0002".to_owned();
+        i.plan = plan(&["0002", "0003"], &[("0002", Code::Cap)]);
+        i.plan.speculative = vec![ItemId::from("0002")];
+        let s = status(&i, BUDGET);
+        let ids = |rows: &[WaveRow]| rows.iter().map(|r| r.item.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&s.next_wave.run), ["0003"]);
+        assert_eq!(s.next_wave.speculative, Vec::<WaveRow>::new());
+        assert!(s.next_wave.held.is_empty() && s.blocked.is_empty());
+        assert!(
+            s.next_action.starts_with("Start a worker on 0003"),
+            "{}",
+            s.next_action
+        );
+    }
+
+    #[test]
+    fn the_next_action_follows_the_state() {
+        let mut i = input(0);
+        assert!(
+            status(&i, BUDGET)
+                .next_action
+                .starts_with("Start a worker on 0002")
+        );
+        i.checks = vec![CheckIn {
+            item: "0001".to_owned(),
+            step: "checks".to_owned(),
+            event: 7,
+            code: Some(1),
+        }];
+        assert_eq!(
+            status(&i, BUDGET).next_action,
+            "Fix 0001's failing checks (journal:E7), then read `shuyi-crew charter` and \
+             `shuyi-crew land 0001 --ack R<n>` again."
+        );
+        i.checks.clear();
+        i.plan = plan(&[], &[("0003", Code::Cap)]);
+        assert!(
+            status(&i, BUDGET)
+                .next_action
+                .starts_with("Wait for a running item")
+        );
+        i.running.clear();
+        assert!(
+            status(&i, BUDGET)
+                .next_action
+                .starts_with("Nothing can start")
+        );
+        i.plan = Plan::new();
+        assert!(
+            status(&i, BUDGET)
+                .next_action
+                .starts_with("Nothing is ready")
+        );
+        i.plan = plan(&[], &[]);
+        i.plan.speculative = vec![ItemId::from("0004")];
+        i.plan.edges = vec![Edge::new(
+            "0002",
+            "0004",
+            EdgeKind::Soft,
+            Why::new(Code::Score, "0004 waits: score"),
+        )];
+        assert_eq!(
+            status(&i, BUDGET).next_action,
+            "Start 0004 as speculative: it lands after 0002."
+        );
+    }
+}

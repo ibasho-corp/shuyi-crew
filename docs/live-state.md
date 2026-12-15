@@ -31,6 +31,7 @@ shuyi-crew journal start <item>                   a worker starts <item> on this
 shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
                                                   ... and ends it (landed, abandoned)
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
+shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
 Each line is a JSON object, its schema
@@ -46,7 +47,9 @@ Each line is a JSON object, its schema
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
   `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
-  ([`land.md`](land.md)), each with its own fields (the schema).
+  ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
+  the charter's read ids' ([`charter.md`](charter.md)), each with its
+  own fields (the schema).
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the
@@ -76,6 +79,19 @@ Each line is a JSON object, its schema
   own defect. Shuyi Engine's `engine#3716` isn't done yet: when it is,
   this event takes the shape its grader's fixture defines.
 
+**Versions.** Two builds of `shuyi-crew` may share one journal (a
+pinned one and a newer one), so it changes only in a way an older build
+reads (ticket 0040):
+
+- a new kind keeps `v: 1`. A build reads a line of a kind it doesn't
+  know, counts its id, and passes over it: every command keeps working,
+  and `journal` prints the line as it was written;
+- a change to an existing kind's fields raises `v`. A build refuses a
+  line whose `v` isn't one it reads, naming the line and its version.
+
+A build from before ticket 0040 can't read a kind newer than it; from
+0040 on, none is stopped by one.
+
 Writes are safe against two writers and a crash. An event is appended
 under the lock as one whole line with its newline, synced to disk before
 the lock is let go. A reader takes only lines that end in a newline, so
@@ -91,7 +107,7 @@ it first writes it:
 
 ```text
 shuyi-crew claim --staged       claim what the staged paths write
-shuyi-crew claim <path>...      the same, for these paths
+shuyi-crew claim <path>... --ack R<n>   the same, for these paths
 shuyi-crew release              let go of this branch's claims
 shuyi-crew release --holder <branch>   let go of <branch>'s, on origin too
 ```
@@ -119,6 +135,8 @@ shuyi-crew: refused: this write needs what another live run holds:
 Wait for that run to land, or, once it is over, free its claims with `shuyi-crew release --holder <branch>`.
 ```
 
+`claim <path>...` changes state at an agent's choice, so it quotes a
+fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
 `claim --staged` takes no `--ack`: it is the guard before every commit,
 not an agent's choice (ADR-0187 §4). What runs it before a commit is a
 hook of Shuyi Studio's mod, never a tracked hook of the project.

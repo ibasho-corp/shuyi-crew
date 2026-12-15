@@ -5,6 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use crate::charter;
 use crate::claim;
 use crate::config::Commands;
 use crate::git;
@@ -49,6 +50,8 @@ pub enum Live {
     Claim(Option<Vec<String>>),
     /// Let go of a holder's claims; `None` is this branch.
     Release(Option<String>),
+    /// A worker's chat was compacted; `None` is this branch's worker.
+    Compacted(Option<String>),
     /// Watch for conflicts.
     Watch {
         /// Seconds between passes.
@@ -96,11 +99,30 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "rework", item, "--caused-by", by] => {
             id(item).and_then(|i| Ok(Live::Note(Note::Rework(i, id(by)?))))
         }
-        ["journal", ..] => Err("`journal` takes nothing, or start, finish or rework".to_owned()),
+        ["journal", "--compacted"] => Ok(Live::Compacted(None)),
+        ["journal", "--compacted", "--as", worker] => {
+            Ok(Live::Compacted(Some((*worker).to_owned())))
+        }
+        ["journal", ..] => {
+            Err("`journal` takes nothing, or start, finish, rework or --compacted".to_owned())
+        }
         ["claim", "--staged"] => Ok(Live::Claim(None)),
-        ["claim", paths @ ..] if !paths.is_empty() && !paths[0].starts_with("--") => Ok(
-            Live::Claim(Some(paths.iter().map(|p| (*p).to_owned()).collect())),
+        ["claim", "--staged", ..] => Err(
+            "`claim --staged` takes nothing more: it is git's guard, run for any commit, \
+             and takes no --ack"
+                .to_owned(),
         ),
+        ["claim", paths @ ..] if let Some(flag) = paths.iter().find(|p| p.starts_with("--")) => {
+            Err(format!(
+                "`claim` takes `--staged` or paths, not `{flag}`: a path that starts with \
+                 `--` is written `./{flag}`"
+            ))
+        }
+        ["claim", paths @ ..] if !paths.is_empty() => paths
+            .iter()
+            .map(|p| repo_path(p))
+            .collect::<Result<Vec<String>, String>>()
+            .map(|paths| Live::Claim(Some(paths))),
         ["claim", ..] => Err("`claim` takes `--staged` or paths".to_owned()),
         ["release"] => Ok(Live::Release(None)),
         ["release", "--holder", holder] => Ok(Live::Release(Some((*holder).to_owned()))),
@@ -108,6 +130,23 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["watch", flags @ ..] => watch_flags(flags),
         _ => return None,
     })
+}
+
+/// A claim's path as git writes it, relative to the repository: each
+/// leading `./` (or `.\`) dropped, so `./a.rs` and `a.rs`, or `./--x`
+/// and the file git calls `--x`, are one resource. A path that names the
+/// root itself is refused.
+fn repo_path(path: &str) -> Result<String, String> {
+    let mut rest = path;
+    while let Some(r) = rest.strip_prefix("./").or_else(|| rest.strip_prefix(".\\")) {
+        rest = r.trim_start_matches(['/', '\\']);
+    }
+    if rest.is_empty() || rest == "." {
+        return Err(format!(
+            "`claim` takes paths of files or folders, not `{path}`, the repository's root"
+        ));
+    }
+    Ok(rest.to_owned())
 }
 
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
@@ -141,11 +180,11 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
     let writer = Writer::here(root);
     match live {
         Live::Journal => {
-            for event in store.events()? {
-                println!(
-                    "{}",
-                    serde_json::to_string(&event).map_err(|e| e.to_string())?
-                );
+            // Read first, so a journal this build can't read is an error;
+            // then each line as it was written, a newer kind's unchanged.
+            store.events()?;
+            for line in store.lines()? {
+                println!("{line}");
             }
         }
         Live::Note(note) => {
@@ -172,6 +211,7 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             };
             println!("{}", event.id);
         }
+        Live::Compacted(worker) => return charter::compacted(root, worker.as_deref()),
         Live::Claim(paths) => return claim(root, commands, &store, &writer, paths),
         Live::Release(holder) => {
             let remote_too = holder.is_some();
@@ -250,4 +290,25 @@ fn claim(
         println!("claimed  {resource}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claims_paths_are_written_as_git_writes_them() {
+        assert_eq!(repo_path("./--x.rs"), Ok("--x.rs".to_owned()));
+        assert_eq!(repo_path("././a/b.rs"), Ok("a/b.rs".to_owned()));
+        assert_eq!(repo_path(".\\a.rs"), Ok("a.rs".to_owned()));
+        assert_eq!(repo_path("a.rs"), Ok("a.rs".to_owned()));
+        assert_eq!(repo_path(".github/ci.yml"), Ok(".github/ci.yml".to_owned()));
+        for root in ["./", ".", "./.", ".//"] {
+            assert!(repo_path(root).is_err(), "{root}");
+        }
+        let Some(Ok(Live::Claim(Some(paths)))) = parse(&["claim", "./--json", "a.rs"]) else {
+            panic!("not a claim of paths");
+        };
+        assert_eq!(paths, ["--json", "a.rs"]);
+    }
 }

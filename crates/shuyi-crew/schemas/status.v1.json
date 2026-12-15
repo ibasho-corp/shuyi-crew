@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/status.v1.json",
+  "title": "shuyi-crew/status/v1: the answer of `shuyi-crew status --json`",
+  "description": "A chat's working memory in one answer (ticket 3705, docs/status.md). `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and `clock`: two calls on the same state give the same digest. With `--since <digest>` and nothing changed, the answer is only `schema`, `digest`, `unchanged` and `clock`. A test checks real answers against this file.",
+  "oneOf": [
+    { "$ref": "#/$defs/answer" },
+    { "$ref": "#/$defs/unchanged" }
+  ],
+  "$defs": {
+    "ref": { "type": "string", "pattern": "^journal:E[1-9][0-9]*$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "last": {
+      "description": "The row's last journal event, or null when it has none.",
+      "oneOf": [{ "$ref": "#/$defs/ref" }, { "type": "null" }]
+    },
+    "age": {
+      "description": "The journal events since the row's last one (since the journal began when it has none): a stall shows as a number.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "held": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "code", "why", "last", "age"],
+      "properties": {
+        "item": { "type": "string" },
+        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle"] },
+        "why": { "type": "string", "maxLength": 160 },
+        "last": { "$ref": "#/$defs/last" },
+        "age": { "$ref": "#/$defs/age" }
+      }
+    },
+    "wave_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "after", "last", "age"],
+      "properties": {
+        "item": { "type": "string" },
+        "after": { "type": "array", "items": { "type": "string" }, "description": "The items a speculative one lands after." },
+        "last": { "$ref": "#/$defs/last" },
+        "age": { "$ref": "#/$defs/age" }
+      }
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since", "seconds", "span"],
+      "properties": {
+        "since": { "type": "string", "pattern": "^journal:E[1-9][0-9]*$" },
+        "seconds": { "type": "integer", "minimum": 0 },
+        "span": { "type": "string", "description": "The same, for a reader: 45s, 5m03s, 2h05m, 3d04h." }
+      }
+    },
+    "clock": {
+      "description": "The wall clock beside the answer: not hashed, so left out of `digest` and of `--since`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["now", "run", "rows"],
+      "properties": {
+        "now": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+        "run": {
+          "description": "Since the run's oldest open start; null when no run is open.",
+          "oneOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }]
+        },
+        "rows": {
+          "description": "Each row with a last event: its wall-clock age, beside its age in events.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "since", "seconds", "span"],
+            "properties": {
+              "item": { "type": "string" },
+              "since": { "type": "string", "pattern": "^journal:E[1-9][0-9]*$" },
+              "seconds": { "type": "integer", "minimum": 0 },
+              "span": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "unchanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "digest", "unchanged", "clock"],
+      "properties": {
+        "schema": { "const": "shuyi-crew/status/v1" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "unchanged": { "const": true },
+        "clock": { "$ref": "#/$defs/clock" }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "digest", "brief", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "next_action", "limits", "clock"],
+      "properties": {
+        "schema": { "const": "shuyi-crew/status/v1" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "brief": {
+          "description": "The project's brief (a game's) or north star line (the engine's), as its `commands.brief` prints it; null when it names none.",
+          "type": ["string", "null"]
+        },
+        "charter": {
+          "description": "The charter's digest and its rules' ids; never a read id: `shuyi-crew charter` prints the rules and issues one.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["digest", "rules", "rule_count"],
+          "properties": {
+            "digest": { "$ref": "#/$defs/digest" },
+            "rules": { "type": "array", "items": { "type": "string" } },
+            "rule_count": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "cap": {
+          "description": "The run's cap (ticket 0003) and what bound it; null when no item is ready, so nothing was measured.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cap", "agents", "sessions", "bound", "sessions_bound"],
+              "properties": {
+                "cap": { "type": "integer", "minimum": 0 },
+                "agents": { "type": ["integer", "null"], "minimum": 1 },
+                "sessions": { "type": "integer", "minimum": 0 },
+                "bound": { "enum": ["agents", "machine"] },
+                "sessions_bound": { "enum": ["cores", "memory", "disk"] }
+              }
+            }
+          ]
+        },
+        "running": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "branch", "claimed", "last", "age"],
+            "properties": {
+              "item": { "type": "string", "description": "`branch:<branch>` for a branch that holds claims with no open start." },
+              "branch": { "type": "string" },
+              "claimed": { "type": "array", "items": { "type": "string" } },
+              "last": { "$ref": "#/$defs/last" },
+              "age": { "$ref": "#/$defs/age" }
+            }
+          }
+        },
+        "next_wave": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["run", "speculative", "held"],
+          "properties": {
+            "run": { "type": "array", "items": { "$ref": "#/$defs/wave_row" } },
+            "speculative": { "type": "array", "items": { "$ref": "#/$defs/wave_row" } },
+            "held": { "type": "array", "items": { "$ref": "#/$defs/held" } }
+          }
+        },
+        "blocked": { "type": "array", "items": { "$ref": "#/$defs/held" } },
+        "checks": {
+          "description": "Each item's last `checks` landing step when it failed and the item hasn't ended since.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "check", "code", "ref"],
+            "properties": {
+              "item": { "type": "string" },
+              "check": { "type": "string" },
+              "code": { "type": ["integer", "null"] },
+              "ref": { "$ref": "#/$defs/ref" }
+            }
+          }
+        },
+        "playtest": { "type": "null", "description": "No store holds a playtest yet." },
+        "questions": { "type": "array", "maxItems": 0, "description": "No store holds a question yet." },
+        "next_action": { "type": "string" },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["budget_bytes", "cut"],
+          "properties": {
+            "budget_bytes": { "type": "integer", "minimum": 1 },
+            "cut": { "type": "array", "items": { "type": "string" }, "description": "What was cut, a line each, saying where the whole is." }
+          }
+        },
+        "clock": { "$ref": "#/$defs/clock" }
+      }
+    }
+  }
+}

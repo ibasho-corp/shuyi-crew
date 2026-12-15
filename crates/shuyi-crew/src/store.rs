@@ -171,6 +171,28 @@ pub enum Kind {
         /// What it is about: for `push-main`, the branch pushed.
         target: String,
     },
+    /// `worker` read the charter, whose digest was `digest`: the event's
+    /// id `E<n>` gives the read id `R<n>` (ticket 3705).
+    CharterRead {
+        /// The worker the read id is issued to.
+        worker: String,
+        /// The charter's digest, `sha256:<hex>`.
+        digest: String,
+    },
+    /// A state-changing call of `worker` used the read id `read`.
+    Ack {
+        /// The worker.
+        worker: String,
+        /// The read id, `R<n>`.
+        read: String,
+        /// The call: `land <item>` or `claim`.
+        call: String,
+    },
+    /// `worker`'s chat was compacted: its read ids before this expire.
+    Compacted {
+        /// The worker.
+        worker: String,
+    },
     /// The local `main`'s commit `commit` pushed to `origin`: `started`
     /// (the floor answer used, before git runs), then `pushed` or `failed`.
     PushMain {
@@ -183,6 +205,12 @@ pub enum Kind {
         /// Why it failed, if it did.
         why: Option<String>,
     },
+    /// A kind this build doesn't know, written by a newer one (ticket
+    /// 0040): read, its id counted, and passed over by every reader, so
+    /// a newer build's events never make the journal unreadable. Never
+    /// written: `journal` prints its line as it was.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Who writes an event: the branch and the commit it is at.
@@ -356,8 +384,34 @@ impl Store {
         whole_lines(&bytes)
             .enumerate()
             .map(|(i, line)| {
-                serde_json::from_slice(line).map_err(|e| format!("{JOURNAL}: line {}: {e}", i + 1))
+                let event: Event = serde_json::from_slice(line)
+                    .map_err(|e| format!("{JOURNAL}: line {}: {e}", i + 1))?;
+                // A new kind keeps v1 and is passed over; a change to a
+                // kind's fields raises `v`, which this build refuses.
+                if event.v != VERSION {
+                    return Err(format!(
+                        "{JOURNAL}: line {} is version {}, which this program doesn't read \
+                         (only {VERSION}): a newer shuyi-crew wrote it",
+                        i + 1,
+                        event.v
+                    ));
+                }
+                Ok(event)
             })
+            .collect()
+    }
+
+    /// Every whole line of the journal as it was written, for `journal`:
+    /// one of a kind this build doesn't know is printed unchanged.
+    pub fn lines(&self) -> Result<Vec<String>, String> {
+        let path = self.dir.join(JOURNAL);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        whole_lines(&bytes)
+            .map(|line| String::from_utf8(line.to_vec()).map_err(|e| format!("{JOURNAL}: {e}")))
             .collect()
     }
 }
@@ -381,6 +435,9 @@ impl Locked<'_> {
     /// [`Locked::start`] and [`Locked::finish`], which check the open
     /// starts first (ticket 0014).
     pub fn append(&self, kind: Kind, writer: &Writer) -> Result<Event, String> {
+        if matches!(kind, Kind::Unknown) {
+            return Err("an event of a kind this build doesn't know is never written".to_owned());
+        }
         if matches!(kind, Kind::Start { .. } | Kind::Finish { .. }) {
             return Err(
                 "a `start` or `finish` is journaled through Locked::start or Locked::finish"
@@ -1064,6 +1121,16 @@ mod tests {
                 state: w(),
                 why: None,
             },
+            Kind::CharterRead {
+                worker: w(),
+                digest: w(),
+            },
+            Kind::Ack {
+                worker: w(),
+                read: w(),
+                call: w(),
+            },
+            Kind::Compacted { worker: w() },
         ];
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
         for kind in samples {
@@ -1658,6 +1725,65 @@ mod tests {
         assert!(lock.append(finish, &here("a")).is_err());
         assert_eq!(lock.events().map(|e| e.len()), Ok(0));
         drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    /// Guard of ticket 0040: a line of a kind a newer build wrote is read,
+    /// counted and passed over, never an error that stops every command.
+    #[test]
+    fn a_kind_this_build_doesnt_know_is_read_and_passed_over() {
+        let store = temp("unknown-kind");
+        let future =
+            r#"{"v":1,"id":"E2","at":5,"branch":"a","head":null,"kind":"a-future-kind","x":[1,2]}"#;
+        {
+            let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+            lock.start("1", "w".to_owned(), &here("a"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let path = store.dir.join(JOURNAL);
+        let mut text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        text.push_str(future);
+        text.push('\n');
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].kind, Kind::Unknown);
+        assert_eq!(events[1].id, "E2");
+        // The next id counts past it, and the run it sits in still closes.
+        let claim = lock
+            .append(Kind::Claim { resources: vec![] }, &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(claim.id, "E3");
+        assert_eq!(open_starts(&lock.events().unwrap_or_default()).len(), 1);
+        let finish = lock
+            .finish("1", "landed", &FinishBy::Here, &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(finish.id, "E4");
+        assert_eq!(open_starts(&lock.events().unwrap_or_default()).len(), 0);
+        // `journal` prints its line as it was written.
+        assert_eq!(store.lines().map(|l| l[1].clone()), Ok(future.to_owned()));
+        // Never written by this build.
+        assert!(lock.append(Kind::Unknown, &here("a")).is_err());
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_line_of_another_version_is_refused_by_name() {
+        let store = temp("other-version");
+        let line =
+            r#"{"v":2,"id":"E1","at":5,"branch":null,"head":null,"kind":"claim","resources":[]}"#;
+        fs::write(store.dir.join(JOURNAL), format!("{line}\n")).unwrap_or_else(|e| panic!("{e}"));
+        let e = match store.events() {
+            Ok(events) => panic!("read: {events:?}"),
+            Err(e) => e,
+        };
+        assert!(
+            e.contains("line 1 is version 2, which this program doesn't read (only 1)"),
+            "{e}"
+        );
         let _ = fs::remove_dir_all(&store.dir);
     }
 }
