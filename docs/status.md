@@ -54,7 +54,8 @@ their end, one row at a time, in this order:
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
 doesn't fit says by how much it is over as measured, the clock block
-counted at its widest (a run line only when a run is open), so the
+counted at its widest (a run line only when a start is open, not for
+a branch that only holds claims), so the
 note never depends on the time.
 
 ## Deterministic, and its digest

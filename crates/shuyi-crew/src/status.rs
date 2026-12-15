@@ -149,7 +149,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let run_began = open_starts(&events).into_iter().map(number).min();
     let whole = shuyi_crew_plan::status(&input, args.budget);
     let measure = |s: &Status| {
-        let widest = Clock::widest(s);
+        let widest = Clock::widest(s, run_began.is_some());
         render(s, &digest_of(s), &widest, args.json).len()
     };
     let status = shuyi_crew_plan::fit(whole, args.budget, measure);
@@ -318,8 +318,10 @@ impl Clock {
     }
 
     /// A clock at least as long as any real one of `status`: every row's
-    /// age and the run's at their widest, for the budget's reserve.
-    fn widest(status: &Status) -> Self {
+    /// age at its widest, and the run's when one is open (`run_open`, an
+    /// open start: a branch holding claims alone makes a running row but
+    /// no run), for the budget's reserve.
+    fn widest(status: &Status, run_open: bool) -> Self {
         let wide = |n: u64| Age {
             since: format!("journal:E{n}"),
             seconds: WIDEST,
@@ -327,8 +329,7 @@ impl Clock {
         };
         Self {
             now: utc(WIDEST),
-            // A run is an open start, so it has a running row.
-            run: (!status.running.is_empty()).then(|| wide(u64::MAX)),
+            run: run_open.then(|| wide(u64::MAX)),
             rows: rows(status)
                 .into_iter()
                 .filter_map(|(item, last)| {
@@ -427,6 +428,40 @@ fn utc(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A status with one running row: a branch's, open start or not.
+    fn one_running_row() -> Status {
+        let input = StatusInput {
+            running: vec![RunningIn {
+                item: "branch:b".to_owned(),
+                branch: "b".to_owned(),
+                claimed: vec!["path:a.rs".to_owned()],
+                last: Some(2),
+            }],
+            events: 2,
+            ..StatusInput::default()
+        };
+        shuyi_crew_plan::status(&input, BUDGET)
+    }
+
+    #[test]
+    fn the_clocks_reserve_holds_a_run_line_only_for_an_open_run() {
+        let s = one_running_row();
+        // A branch holding claims alone: a running row, but no run.
+        let claims_only = Clock::widest(&s, false);
+        assert!(claims_only.run.is_none());
+        assert!(!claims_only.text().contains("the run began"));
+        assert_eq!(claims_only.rows.len(), 1);
+        // An open start: the run line is reserved, and it is no shorter
+        // than a real one.
+        let open = Clock::widest(&s, true);
+        assert!(open.text().contains("the run began"));
+        let at = BTreeMap::from([(1, 0), (2, 10)]);
+        let real = Clock::of(&s, &at, Some(1), 1_765_707_723);
+        assert!(real.text().len() <= open.text().len());
+        let real = Clock::of(&s, &at, None, 1_765_707_723);
+        assert!(real.text().len() <= claims_only.text().len());
+    }
 
     #[test]
     fn times_read_as_a_person_writes_them() {
