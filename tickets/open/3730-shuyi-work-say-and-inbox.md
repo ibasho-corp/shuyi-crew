@@ -131,9 +131,14 @@ a Crew binary.
 **From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §6
 item 8): a user's reply from Shuyi Studio's pane would have no actor,
 since "a run speaks only for itself" (Scope) and the user is no run.
-So the pane's messages section (0046) never replies for the user: a
-press opens that run's session, where the user writes to it. Nothing
-else here changes. **Either order with 0045:** if 0045 is done, fill its
+So the pane never replies for the user: 0046 draws a button per open
+thread under its map, which opens the other run's session, where the
+user writes to it, or, where the harness lets no mod open one, puts
+`open the session of <run's group>` in the chat. Nothing else here
+changes. **Either order with 0046:** this ticket asks 0046's pane for
+nothing. If 0046 is done, its buttons appear once `threads` is
+non-empty; if not, 0046 draws them from `threads` (its clause with
+this ticket). **Either order with 0045:** if 0045 is done, fill its
 pane snapshot's `threads` (each pair of runs and its unread count) from
 the read marks; if not, nothing to do (0045 reads them).
 

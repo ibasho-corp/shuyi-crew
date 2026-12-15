@@ -67,9 +67,11 @@ Codex's hook input carries a window, add `PostModelRequest` to
 `hooks/codex.json` as `shuyi-crew hook codex PostModelRequest`, which
 records the reading in process; if not, 0050 adds it in that form.
 
-**Either order with 3751:** if 3751 is done, the MCP server offers its
-waiting questions (`questions --json`) as forms; if not, build the
-server with its status line only, and 3751 adds the forms here.
+**Either order with 3751:** the forms offer only the items `questions
+--json` marks `posted: true`, never one held by the limit of three or
+by hands-off. If 3751 is done, the MCP server offers its posted waiting
+questions as forms; if not, build the server with its status line
+only, and 3751 adds the forms here, posted ones only.
 
 ## Nick input
 
@@ -96,7 +98,9 @@ None.
     "1 needs you". It never runs the project's commands, and it updates
     when the snapshot's digest changes.
   - the **waiting questions as elicitation forms**, one at a time,
-    through a tool the chat calls. The tool returns the person's answer
+    through a tool the chat calls. It offers only the items `questions
+    --json` marks `posted: true`; a held one (the limit of three,
+    hands-off) is never offered. The tool returns the person's answer
     as its result; the chat, which holds the read id, runs `answer`
     (`via: conductor-chat`). The server changes no state. A floor answer
     waits on 3712's decision.
@@ -146,9 +150,9 @@ None.
 - [ ] The terminal status line shows the snapshot's line and changes
       within one poll of a run's state changing, with no project command
       run.
-- [ ] With 3751 done, a waiting question arrives as a form under
-      `on-request`, and its answer is recorded `via: conductor-chat` by
-      the chat's `answer`, not by the server.
+- [ ] With 3751 done, a posted waiting question arrives as a form under
+      `on-request`, a held one never does, and its answer is recorded
+      `via: conductor-chat` by the chat's `answer`, not by the server.
 - [ ] No string the status line, a form or the panel draws holds an id,
       a branch, a path or a hold code.
 - [ ] The desktop panel is built, or the notes say why not.
@@ -167,7 +171,8 @@ None.
   the one-line form.
 - `shuyi-crew mcp` over a fixture store: `initialize`, the status line
   resource, its update after a journal event, and an elicitation round
-  trip with an accepted, a declined and a cancelled answer.
+  trip with an accepted, a declined and a cancelled answer; a fixture
+  item with `posted: false` is never offered.
 - 0044's user-text check (ids, branches, paths, hold codes), run over the
   status line and the forms.
 - `shuyi-crew harness --json` shows Codex's cells as written.

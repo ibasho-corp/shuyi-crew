@@ -19,8 +19,17 @@ Engine's ADR-0187 §6).
    project's root from the hook's `cwd`.
    - In a repository without a `shuyi-crew.ron` it prints nothing and
      exits 0 (`AGENTS.md`, rule 6).
-   - Where `shuyi-crew` can't run, it exits 0 and adds one line per
-     session naming the checks that are off (3731).
+   - Where `shuyi-crew` starts but can't do its work (an unreadable
+     store, a failing `resources` command, git missing), it exits 0
+     and adds one line per session naming the checks that are off
+     (3731).
+   - Where `shuyi-crew` can't start (not on `PATH`), the hook can't
+     print that line. In Claude Code the mod's `session.start` runs
+     `shuyi-crew --version` through `$.process`, and where a
+     `shuyi-crew.ron` exists and the CLI can't start, the band says
+     once which checks are off (0046). In Codex and Grok Build the
+     harness reports a hook that fails to start (Codex in its TUI, Grok
+     Build in its Hooks output channel), and that is the warning there.
    - A hook only refuses (`deny`) or adds context. It never allows,
      never asks and never changes the permission mode. The refusal's
      words are the CLI's.
@@ -49,8 +58,15 @@ Engine's ADR-0187 §6).
 after each edit (engine#3486). The plugin doesn't run them a second
 time.
 
-**Writes inside `Bash`** escape every edit hook. The commit's claim
-and `land` are the backstop.
+**Writes inside `Bash`** escape every edit hook, and the commit's claim
+holds only where its hook runs. `land` doesn't look at claims today, so
+with hooks off, a Codex hook awaiting re-trust, or a `Bash` write
+committed by a command the hook doesn't read as `git commit` (a script
+that commits), nothing stops a run committing and landing a path whose
+exclusive resource another run holds. The guard that holds with
+every hook off comes with 0044: `land` runs the same claim check on
+the branch's changed paths before it lands, and refuses a path whose
+exclusive resource another live run holds.
 
 ## The pane (Claude Code)
 

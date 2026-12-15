@@ -62,15 +62,17 @@ None.
 - A percentage is a whole number, rounded up, read from the JSON
   number's text without a float: its digits before the point, plus one
   if a nonzero digit follows. Clamped to 0..=100.
-- A reading counts while it is under 30 minutes old and before its
-  window's `resets_at`. Otherwise there is none.
+- A reading counts only before its window's `resets_at`. A reading at
+  or over 100% stays in force until then, whatever its age. Any other
+  reading counts while it is also under 30 minutes old. Otherwise there
+  is none.
 - The cap is the lowest of three: the machine's fit, the window's share,
   and `--agents <n>` when the user volunteered one. The window's share,
   for each window read, with `fit` the machine's fit and `u` the used
   percentage:
   - `u` under 50: no bound;
   - `u` from 50 to 99: `max(1, fit * (100 - u) / 50)`, rounded down;
-  - `u` at 100: 0, until `resets_at`.
+  - `u` at 100: 0, until `resets_at`, however old the reading.
   The lower of the two windows binds, the weekly one on a tie. On a tie
   with the machine, the machine binds. Integers only (`u32`, `u64`); the
   planner (`shuyi-crew-plan`) is unchanged and still gets a `u32`.
@@ -140,8 +142,10 @@ it from here.
       exactly what they print today (tested).
 - [ ] At a fit of 10, used 49, 50, 60, 80, 90, 99 and 100 give 10, 10,
       8, 4, 2, 1 and 0, with the plain line for each (tested).
-- [ ] A reading over 30 minutes old, or past its `resets_at`, gives no
-      bound (tested).
+- [ ] A reading under 100% that is over 30 minutes old, or any reading
+      past its `resets_at`, gives no bound. A 100% reading 31 minutes
+      old with `resets_at` four hours away keeps the window's share at 0
+      (tested).
 - [ ] `usage record` reads Claude Code's status line input, records
       nothing for input without `rate_limits`, and refuses input over
       64 KiB (tested).
@@ -154,11 +158,16 @@ it from here.
 
 - Unit, `cap.rs`: golden cap tables over fit × five-hour × seven-day
   used percentages × `--agents`, each row's cap and bound; the ties.
+- Unit, `cap.rs`: a reading's age against `resets_at`. A 60% reading 31
+  minutes old gives no bound; a 100% reading 31 minutes old with
+  `resets_at` four hours away keeps the window's share at 0; any
+  reading past its `resets_at` gives no bound.
 - Unit: the percentage reader over `0`, `49.0`, `79.2`, `100`, `100.5`
   and bad text.
 - Integration (`tests/project.rs`): `usage record` from a fixture of
   Claude Code's input, then `cap` and `status --json` show the bound and
-  its line; a stale fixture and no fixture keep today's output.
+  its line; a stale fixture under 100% and no fixture keep today's
+  output.
 - The skill check: `SKILL.md`'s description holds no "N tickets" and
   its text no "agent count".
 

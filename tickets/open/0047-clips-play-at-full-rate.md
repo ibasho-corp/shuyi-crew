@@ -37,9 +37,14 @@ pause, half speed and "Full size". This ticket gives it what to play.
 its `questions --json`; if not, 3751 adds them, read from the record
 this ticket keeps.
 
-**Either order with 0046:** if 0046 is done, wire its question card to
-the clips (the vector forms in its `Svg`) and its "Full size" button to
-`clip serve`; if not, 0046 does.
+**Clips in the needs-you card (0046, 0047, 3751):** the card is in
+0046's pane, showing 3751's questions; the clips are this ticket's.
+Whichever of 0047 and 3751 lands second wires the clips (both options
+in one animated `Svg`, in step, and "Full size" opening `clip serve`'s
+player in the desktop app's built-in browser) into the card: if 0047
+lands after the card exists, 0047 wires them; if 3751 adds the card
+after 0047 landed, 3751 wires them in. If 0046 lands after both, it
+draws the card with them.
 
 ## Nick input
 
@@ -87,7 +92,8 @@ None. Nick signed off the pane, clips included, on 2026-12-15.
   phone" step is a later ticket, with the person's yes each time.
 - Making, decoding or transcoding a clip; checking what an SVG or a
   video holds. The project's command makes them.
-- The pane's drawing and its "Full size" button: 0046.
+- The pane's drawing: 0046. Wiring the clips into its card only under
+  the rule above.
 - Sound, and the terminal, which has no `Svg` (it shows the question
   as text).
 
@@ -99,11 +105,16 @@ None. Nick signed off the pane, clips included, on 2026-12-15.
 3. The option `clip` field and its `check` in 3710's format.
 4. `clip serve`: `std::net::TcpListener` on `127.0.0.1:0`, GET and HEAD,
    one `Range`, a `Host` check against the bound address, and a
-   `Content-Security-Policy` of `default-src 'self'`. Written on `std`,
+   `Content-Security-Policy` of `default-src 'self'; script-src
+   'sha256-<hash>'`, the hash of exactly the page's inlined player
+   script. Written on `std`,
    since a server crate is more than this needs. The token comes from
    the OS's random source (`getrandom`, MIT OR Apache-2.0).
-5. The player page: one HTML file built into the binary, no script or
-   font from another host.
+5. The player page: one HTML file built into the binary, its player
+   script inlined in it, no script or font from another host. The build
+   computes that script's SHA-256 (`sha2`, already in the lock) for the
+   CSP, so the server serves the page and the clip files the record
+   names, and no script file.
 6. The docs, then the engine request.
 
 ## Acceptance criteria
@@ -120,7 +131,9 @@ None. Nick signed off the pane, clips included, on 2026-12-15.
 - [ ] A wrong token, a file the record doesn't name, a path with `..`
       and a foreign `Host` are each refused, and nothing is read for them.
 - [ ] A `Range` request gets `206` and the right bytes.
-- [ ] The page names no other host, and its CSP is `default-src 'self'`.
+- [ ] The page names no other host, and its CSP is `default-src 'self';
+      script-src 'sha256-<hash>'`, the hash of the page's inlined
+      script, so the player runs and no other script does.
 - [ ] The server exits when its standard input closes, and after
       `--idle`.
 - [ ] Nothing sends anything off the machine.
@@ -136,6 +149,8 @@ None. Nick signed off the pane, clips included, on 2026-12-15.
 - Integration: `clip serve` on that fixture, asked over a real socket:
   the bound address, the token, the named files only, `..`, `Host`,
   `Range`, the CSP, stdin closing, `--idle 0`.
+- Unit: the served CSP's `script-src` hash equals the SHA-256 of the
+  script inlined in the served page.
 
 ## Completion notes
 

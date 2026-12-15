@@ -35,12 +35,23 @@ both: it holds no logic and no state of its own (ADR-0187 §6).
 - **Either order with 3751:** if 3751 is done, the needs-you card shows
   `questions --json`: the question, its options and what the answer
   frees; if not, 3751 adds the card to this pane.
-- **Either order with 0047:** if 0047 is done, the card plays both
-  clips in one animated `Svg`, in step, and "Full size" opens 0047's
-  local player in the desktop app's built-in browser; if not, 0047 adds
-  both to the card.
+- **Clips in the needs-you card (0046, 0047, 3751):** the card is this
+  pane's, showing 3751's questions; the clips are 0047's. Whichever of
+  0047 and 3751 lands second wires 0047's clips (both options in one
+  animated `Svg`, in step, and "Full size" opening 0047's local player
+  in the desktop app's built-in browser) into the card: if 0047 lands
+  after the card exists, 0047 wires them; if 3751 adds the card after
+  0047 landed, 3751 wires them in. If this ticket lands after both, it
+  draws the card with them.
 - **The talking thread** is the snapshot's `threads` (0045), which 3730
   fills (0045's clause); while it is empty, the map draws no thread.
+- **Either order with 3730:** under the map, the pane draws one small
+  button per open thread (an `Svg` takes no press). It opens the other
+  run's session where the harness lets a mod do so, and otherwise puts
+  `open the session of <run's group>` in the chat (checked on the day;
+  the completion notes record which). If 3730 is done, the buttons come
+  from the snapshot's `threads`; if not, 3730 asks this pane for
+  nothing: the buttons appear when `threads` is non-empty.
 - **Either order with 3731:** if 3731 is done, its message hooks are in
   `hooks/claude-code.json` already, each through `shuyi-crew hook`:
   keep them, and name the file in the manifest; if not, 3731 adds them
@@ -72,8 +83,9 @@ differs; refinement beyond v4 is a new ticket.
   (measured); whether raster frames (`<image>`, `data:`) draw in a pane
   `Svg`; whether a mod's `$.tool.call` reaches the built-in browser
   (`preview_start`, `show_pane`); whether a `127.0.0.1` page needs an
-  approval; which codecs play. The results go in the completion notes
-  and in the report's §4a, each cell made known or no, with its date.
+  approval; which codecs play; whether a mod can open another session.
+  The results go in the completion notes and in the report's §4a, each
+  cell made known or no, with its date.
 - **The package in `studio/`:** `.claude-plugin/plugin.json` (name
   `shuyi-studio`, license `MIT OR Apache-2.0`, `engines.claude-code`
   pinned at the lowest version the spike passes on, `network: { hosts:
@@ -91,14 +103,17 @@ differs; refinement beyond v4 is a new ticket.
 - **The mod,** as the design page's "The pane" says and `pane-v4.html`
   shows. `register` hooks only `session.start`, which checks for
   `shuyi-crew.ron` and only then opens the rest. Where the ron exists
-  and `shuyi-crew` can't run, the band says once which checks are off.
+  and `shuyi-crew` can't run (`shuyi-crew --version` through
+  `$.process` fails, as when it isn't on `PATH`), the band says once
+  which checks are off: a hook that can't start can't say it (0044).
   - The pane, opened by `/studio` or on its own when the window is wide
     enough: today's goal and the cap; the studio map (the goal at the
     hub ringed by one segment per piece, a room per group on a spoke,
     original pixel workers drawn once as `<symbol>`s, each state in its
     pose and colour, the talking thread, the legend of every emote, a
     pixel icon per room from a fixed set, taken in the rooms' order,
-    never chosen from a group's name); the up-next bar and chips from
+    never chosen from a group's name); under it, a button per open
+    thread (the clause with 3730); the up-next bar and chips from
     the snapshot's `groups`, each its counts and the conductor's line;
     the level
     slider, four labelled, colour-coded stops and the line that says
@@ -114,10 +129,16 @@ differs; refinement beyond v4 is a new ticket.
     command.
   - The terminal: the band's dots, a line per group and the question as
     text. Mobile draws nothing.
-- **Buttons never change state.** Each puts the person's words in the
-  chat (`$.prompt.submit` with `asUser`). The mod calls no `$.http`,
-  `$.telemetry` or `$.model`, answers only `deny`, and never answers
-  `allow` or sets a mode: it sends nothing anywhere.
+- **Decisions and levels go through the chat.** A button that answers
+  a question or changes the level, either of which would change the
+  studio's state, puts the person's words in the chat
+  (`$.prompt.submit` with `asUser`) and does nothing else. The viewing
+  controls (pause, half speed, "Full size" opening the local player)
+  change only what the person sees, and the thread buttons (above) only
+  open a session or say so in the chat: none of them changes anything
+  in the store. The mod calls no `$.http`, `$.telemetry` or `$.model`,
+  answers only `deny`, and never answers `allow` or sets a mode: it
+  sends nothing anywhere.
 - `harnesses.ron`: the Claude Code `ToVerify` cells become `Known` with
   the dates and sources in the report's §3, but for the cells 0042
   writes (`RefuseSubagentSpawn`, `UnansweredPermissionPrompt`,
@@ -157,7 +178,11 @@ differs; refinement beyond v4 is a new ticket.
       that passes records its claim.
 - [ ] In a repository without `shuyi-crew.ron`, the plugin draws nothing,
       denies nothing and prints nothing.
-- [ ] Every button puts words in the chat and changes nothing else.
+- [ ] Every button that answers a question or changes the level puts
+      words in the chat and changes nothing else; pause, half speed,
+      "Full size" and the thread buttons change nothing in the store.
+- [ ] A thread button opens the other run's session, or puts `open the
+      session of <run's group>` in the chat, as the spike found.
 - [ ] No string the pane draws holds a ticket id, a branch, a path or a
       hold code.
 - [ ] Nick signs off the pane against `pane-v4.html`.

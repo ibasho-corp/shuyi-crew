@@ -101,7 +101,13 @@ resource the edit writes (0044). That replaces `say --auto`'s line for
 a held claim, and its acceptance line reads as that denial; the line
 for another run's intent only stays a warning, as no claim refuses
 yet. Where the text below says the mod, or 3721's hook that claims at a
-commit, read 0046's plugin and 0044's claim rail. A Grok Build form of
+commit, read 0046's plugin and 0044's claim rail. The failure line
+below then covers a `shuyi-crew` that starts but can't work (too old,
+an unreadable store). A hook that is `shuyi-crew hook` can't start
+when `shuyi-crew` isn't on PATH, so it can't print the line: 0046's
+band says it in Claude Code, and the harness reports the failed hook
+in Codex (0044's clause). Read the acceptance line and the test with
+`shuyi-crew` off PATH that way. A Grok Build form of
 these hooks stays out, after this ticket (the report's §5): this
 ticket's `Follow-ups:` line names the ticket that adds it.
 **Either order with 0046 and 0048:** if 0046 is done, add the Claude

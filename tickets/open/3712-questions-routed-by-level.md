@@ -106,10 +106,15 @@ items 5 to 7):
   Studio's inbox, once its build shows an agent can't press it") holds
   only with a secret the agent's tools can't read: the user's sandbox
   keeping `Bash` out of the mod's store, or the mod's half running as
-  another OS user. No mod API gives one today. A floor answer from the
-  pane is a chat answer, so it counts only if Nick picks option 3, or
-  option 1 once such a secret exists; until he decides, it counts
-  nowhere, like every channel.
+  another OS user. No mod API gives one today. So option 1 counts only
+  through a recorded origin the agent can't write, such as one backed by
+  that secret, and that origin is named and built before any gate
+  accepts a pane answer. The pane's chat route is not that origin: an
+  agent can drive the conductor's chat, so a pane answer taken through
+  it records `via: conductor-chat` and is never option 1; it counts
+  only if Nick picks option 3. Until such an origin exists, today's
+  refusal stands for option 1: no floor answer from the pane counts
+  through it, and until Nick decides, none counts through any channel.
 - **Where `level` commits.** `level` writes the tracked
   `shuyi-crew.ron`. It commits the `direction:` change alone, as a
   commit of its own, on the project's `land.main` branch checked out

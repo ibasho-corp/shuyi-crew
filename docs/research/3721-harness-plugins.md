@@ -200,8 +200,15 @@ a git hook. Running the CLI found that this holds for two rails only:
 | Messages | 3731's hooks | 3731's Codex form | Grok Build form, after 3731 |
 | Sub-agent ceiling | `PreToolUse` on `Agent` (0042) | `PreToolUse` on `spawn_agent` | `subagentStart` |
 
-Writes made inside `Bash` escape every harness's edit hook. The
-pre-commit claim and `land` stay the backstop.
+Writes made inside `Bash` escape every harness's edit hook, and the
+pre-commit claim holds only where its hook runs. `land` does not look
+at claims today (`land.rs` names them only in a test). So with hooks
+off, a Codex hook awaiting re-trust, or a `Bash` write committed by a
+command the hook doesn't read as `git commit` (a script that commits),
+nothing stops a run committing and landing a resource another run
+holds exclusively. The independent guard comes with 0044: `land` runs
+the same claim check on the branch's changed paths before it lands,
+and refuses a path whose exclusive resource another live run holds.
 
 ## 6. What the CLI lacks for the plugin
 
@@ -226,7 +233,8 @@ pieces a hook or pane needs that no ticket plans yet:
    read id even when the holder refused it (observed), and the holder
    refusal is text only (`claim --staged --json` is bad usage). A hook
    needs `claim --check <paths> --json`: no claim, no ack used, nothing
-   pushed. Part of the hook ticket (1).
+   pushed. It fetches the claim refs first and answers `unknown` when
+   it can't, so stale refs never grant. Part of the hook ticket (1).
 4. **The whole graph.** `items` lists ready items only, so later waves
    and blocked items are invisible. This belongs with 3732's course.
 5. **A clip in a question.** No `shuyi-crew.ron` command names
@@ -327,12 +335,19 @@ pieces a hook or pane needs that no ticket plans yet:
   field is reported, and the action proceeds. A changed hook is
   **skipped until re-trusted**, so after each update the rails are off
   until the user reviews them, and the CLI's own checks are what holds.
-- **Grok Build.** A crash or timeout fails open. Malformed JSON on a
+- **Grok Build.** A crash or timeout fails open, and a hook that fails
+  to start shows in its Hooks output channel. Malformed JSON on a
   permission hook **blocks**, so the no-`shuyi-crew.ron` path prints
   nothing at all.
 - **Everywhere.** Each harness has a switch that turns hooks off.
-  Then the CLI's refusals and `land` are what holds (ADR-0187 §6). A
-  missing hook makes a rule slower to bite, never weaker.
+  Then the CLI's own refusals are what holds (ADR-0187 §6): the
+  charter refusal and `push-main`'s floor (§5). Claims don't hold
+  today: `land` does not look at them, so a run can commit and land a
+  resource another run holds exclusively. 0044 adds the guard that
+  holds with every hook off: `land` runs the same claim check on the
+  branch's changed paths before it lands, and refuses a path whose
+  exclusive resource another live run holds. Once it does, a missing
+  hook makes a claim slower to bite, never weaker.
 
 The plan that follows from these numbers: pin
 `engines.claude-code` (honoured from 2.1.323), test the mod on every
