@@ -15,6 +15,7 @@ mod charter;
 mod claim;
 mod config;
 mod context;
+mod harness_cmd;
 mod id;
 mod land;
 mod live;
@@ -55,7 +56,7 @@ usage:
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}  shuyi-crew --help               print this help
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{HARNESS}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
@@ -73,6 +74,7 @@ fn help() -> String {
         .replace("{LIVE}", live::HELP)
         .replace("{LAND}", land::HELP)
         .replace("{ID}", id::HELP)
+        .replace("{HARNESS}", harness_cmd::HELP)
 }
 
 /// A subcommand, its arguments checked.
@@ -162,6 +164,15 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
                 _ => usage(&format!(
                     "`--agents` takes a whole number from 1, not `{n}`"
                 )),
+            });
+        }
+        _ if let Some(parsed) = harness_cmd::parse(words) => {
+            return Err(match parsed {
+                Ok(args) => match harness_cmd::run(args) {
+                    Ok(code) => code,
+                    Err(e) => error(&e),
+                },
+                Err(e) => usage(&e),
             });
         }
         ["items"] => Subcommand::Items,
@@ -377,6 +388,7 @@ mod tests {
             live::HELP,
             land::HELP,
             id::HELP,
+            harness_cmd::HELP,
         ] {
             let first = block.lines().next().unwrap_or_default();
             assert!(first.starts_with("  shuyi-crew "), "{first:?}");

@@ -37,7 +37,8 @@ pub const FIELDS: [&str; 10] = [
 /// The fields whose value is one of a list, and that list.
 const LISTS: [(&str, &[&str]); 4] = [
     ("type", &["feature", "infra", "decision", "bug", "research"]),
-    ("effort", &["low", "medium", "high", "xhigh", "max"]),
+    // `shuyi-crew`'s own list, so every effort the lint accepts parses.
+    ("effort", &shuyi_crew::roles::EFFORTS),
     ("status", &["todo", "in-progress", "blocked", "done"]),
     ("nick_input", &["none", "decision", "setup", "sign-off"]),
 ];
