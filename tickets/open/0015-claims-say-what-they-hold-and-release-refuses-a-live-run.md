@@ -96,6 +96,22 @@ None.
   also tries the leased delete for `pushed: false` refs (the lease on
   our own commit makes it safe). An exclusive claim with `shared: None`
   gets a commit and a push at the next claim once `origin` exists.
+- **From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §10
+  item 6, §6 item 13): the claim refusal carries two texts, both
+  written by the CLI. The agent's is the refusal above: what happened,
+  its next steps, and that it is not the user's question. The user's
+  is one calm sentence in plain words ("Shadows is waiting for lighting
+  to finish the shared shader. Nothing for you to do."), with no id,
+  branch, path or hold code in it. It names the two pieces of work by
+  the groups the conductor put them in (0045's `groups`), or by their
+  items' titles where they have none.
+  A resource may have a plain label,
+  an optional `label` in the `resources` command's JSON, which the
+  user's text uses. 0044's `claim --check --json` carries both texts,
+  as `agent` and `user`, and Shuyi Studio's pane draws the user's
+  (0046). **Either order with 0044:** if 0044 is done, rewrite its
+  `agent` and `user` texts to this wording, keeping its user guard test
+  passing; if not, 0044 carries this ticket's texts.
 
 **Out (do not do):**
 - Recording a refusal in the journal: 0016.
@@ -120,6 +136,9 @@ A suggested plan.
 - [ ] The refusal on a live holder names it as live and gives the three
       next steps; it names `release --holder` only for an abandoned run.
 - [ ] Each wording case of the refusal line has its own test.
+- [ ] Each wording case also has a user text, which uses a resource's
+      `label` when the `resources` command gives one; a test over every
+      case finds no id, branch, path or hold code in it.
 - [ ] The claim refusal the pre-commit hook shows contains no `--force`;
       `release --holder --force` without `--why` is refused; a forced
       release's `release` event carries the reason. Once 0028 is done,

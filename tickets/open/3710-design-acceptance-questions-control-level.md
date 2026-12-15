@@ -54,6 +54,12 @@ level is one setting named by role: Replit's numbered Low-to-Max dial
 left users unsure what it changed, and Replit has since removed it (the
 study's control report, from Replit's changelog and forum).
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §10
+item 5): Shuyi Studio's pane shows the level in force. **Either order
+with 0045:** if 0045 is done, fill its pane snapshot's `level` from
+`direction:`'s `control` (`director` when it has none); if not, nothing
+to do (0045 reads it).
+
 ## Nick input
 
 None. Nick chose four levels on 2026-11-28 (`docs/decisions.md`, *the

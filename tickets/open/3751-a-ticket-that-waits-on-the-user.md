@@ -68,6 +68,19 @@ its Claude Code build ticket, or, if that ticket is done too, show them
 in the inbox it built; if not, nothing to do (3721 plans the inbox on
 `questions`).
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §4;
+`docs/studio-plugins.md`): the clause above takes its first branch. Its
+Claude Code build ticket is 0046, and the question inbox is that
+pane's needs-you card. **Either order with 0045:** if 0045 is done,
+count the posted waiting items in its pane snapshot's `questions` and
+make their runs `needs-you`; if not, nothing to do (0045 counts them).
+**Either order with 0047:** if 0047 is done, add each option's clips,
+read from the record it keeps, to `questions --json`; if not, nothing
+to do (0047 adds them). **Either order with 0048:** if 0048 is done,
+its MCP server offers the waiting questions as elicitation forms: add
+them; if not, nothing to do (0048 builds the forms on `questions
+--json`).
+
 **Either order with 3712:** if 3712 is done, extend its `shuyi work
 answer` to take `--item <id>` and `--revision <n>` for an engine
 ticket's waiting question, writing the `answered` event below; if not,

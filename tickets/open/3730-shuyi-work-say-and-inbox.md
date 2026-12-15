@@ -128,6 +128,15 @@ own code, wherever that lives (Shuyi Crew after 3758), and the engine's
 `cargo xtask tickets peers` keeps its own copy, as no engine gate may run
 a Crew binary.
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §6
+item 8): a user's reply from Shuyi Studio's pane would have no actor,
+since "a run speaks only for itself" (Scope) and the user is no run.
+So the pane's messages section (0046) never replies for the user: a
+press opens that run's session, where the user writes to it. Nothing
+else here changes. **Either order with 0045:** if 0045 is done, fill its
+pane snapshot's `threads` (each pair of runs and its unread count) from
+the read marks; if not, nothing to do (0045 reads them).
+
 **Either order with 0028:** if 0028 is done, every free-text field this
 ticket writes calls its credential check: `say --why`, `reply --why`,
 `choice --what`, `agree --shape` and `post`'s note text; if not, 0028

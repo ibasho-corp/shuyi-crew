@@ -45,6 +45,16 @@ pipeline skills (both MIT), in our own words:
 Nick chose it on 2026-12-03 (*which of others' agent habits the
 studio's loop takes*).
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §10
+item 1, §6 item 10): a goal whose tickets exist no longer comes here
+whole. 3732's conductor reads the open tickets and judges what they
+cover; no code matches a goal to tickets. When it finds no open ticket
+for a goal, or for part of one, that part comes to this plan step, with
+the ids it did find, so the search starts from them and the slices take
+`blocked_by` edges on them. A goal no ticket covers comes whole, as
+before. The signed-off batch joins the course 3732 recorded under its
+title.
+
 ## Nick input
 
 None. He signs off each batch of tickets it writes, which is the

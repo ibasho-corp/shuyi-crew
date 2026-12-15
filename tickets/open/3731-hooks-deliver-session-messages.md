@@ -7,7 +7,7 @@ tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3730", "engine#3758"]
+blocked_by: ["3730", "0044", "engine#3758"]
 nick_input: none
 completed:
 ---
@@ -88,6 +88,28 @@ engine's `shuyi new`) gains them (ADR-0210).
 plugin shape its report chose; if not, build them as a plain plugin in
 the mod's folder (`studio/`), and 3721's research reads them as a rail
 already built.
+
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §5,
+§6 items 1 and 3, §7): 3721 chose the shape, so the clause above takes
+its first branch. These hooks go in `studio/`'s plugin (0046), each one
+a call of `shuyi-crew hook <harness> <event>` (0044), which holds the
+harness's JSON in and out, the root discovery, the fail-open rule and
+the one failure line per session; `say --auto` and `inbox --hook` are
+reached through it. The edit hook denies, with the CLI's texts, when
+`claim --check` says another live run holds a claim on an exclusive
+resource the edit writes (0044). That replaces `say --auto`'s line for
+a held claim, and its acceptance line reads as that denial; the line
+for another run's intent only stays a warning, as no claim refuses
+yet. Where the text below says the mod, or 3721's hook that claims at a
+commit, read 0046's plugin and 0044's claim rail. A Grok Build form of
+these hooks stays out, after this ticket (the report's §5): this
+ticket's `Follow-ups:` line names the ticket that adds it.
+**Either order with 0046 and 0048:** if 0046 is done, add the Claude
+Code hooks to its `hooks/claude-code.json`; if 0048 is done, add the
+Codex hooks to its `hooks/codex.json`; each one line, `shuyi-crew hook
+<harness> <event>`. If not, write them into `studio/hooks/claude-code.json`
+or `studio/hooks/codex.json` in that form, and 0046 or 0048 names the
+file in its manifest.
 
 **From 3754 (done):** the push through a harness's messaging
 (`SendMessage`) reaches only the sessions 3730's port of the engine's
