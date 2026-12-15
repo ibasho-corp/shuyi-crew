@@ -106,7 +106,10 @@ None.
     --porcelain --untracked-files=all`). The hook runs before the whole
     command, so in `git add new.rs && git commit -m x` the new file
     isn't staged yet; the superset means a compound command can't slip
-    it past. A refusal denies the call.
+    it past. It also takes every path named to a `git add` in the same
+    command, ignored or not, so `git add -f ignored.rs && git commit`
+    is checked too (a forced add can stage an ignored file `git status`
+    doesn't list). A refusal denies the call.
   - On an edit (`Edit|Write|MultiEdit|NotebookEdit`; Codex's
     `apply_patch`, paths read from the patch's file headers; Grok
     Build's `preToolUse` `Write`): the work of `claim --check`; denies
@@ -180,7 +183,9 @@ None.
       each harness's shape; a free path gets no output.
 - [ ] `git commit` with a staged path another run holds is denied, and
       so are `git commit -a` over a held modified tracked path and `git
-      add new.rs && git commit -m x` over a held untracked `new.rs`;
+      add new.rs && git commit -m x` over a held untracked `new.rs`,
+      and `git add -f ignored.rs && git commit -m x` over a held ignored
+      `ignored.rs`;
       `git status` and `echo git commit` are not commits.
 - [ ] `claim --check` leaves the journal, the claim store, the read ids
       and the refs on origin unchanged, refused or not.
@@ -215,7 +220,8 @@ None.
   and event word, so a new event joins it.
 - Unit: the shell command reader; the cap at its edge; Codex's patch
   headers; the commit's path set (staged, modified tracked, untracked
-  not ignored).
+  not ignored, and the paths a `git add` in the command names, a
+  forced add of an ignored file included).
 - Integration: a bare remote and two worktrees: `claim --check` and
   each rail event, refused and granted; `claim --check` with the remote
   gone (`unknown`); `land` refused on a held path with no hook run,
