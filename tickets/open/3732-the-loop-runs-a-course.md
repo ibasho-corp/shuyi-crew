@@ -101,6 +101,41 @@ in the decision; he may rename it, which changes only the words.
   take ready items off the course; without it they stay idle. The
   answer lists the course: its items, waves, held items with their
   `why`, and the parked tickets in it.
+- **From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §10
+  item 1, §6 items 4 and 10): a goal may also be a phrase the user says
+  ("let's work on 3D rendering today"). Picking its tickets is the
+  conductor's judgment, not code's (Nick, 2026-12-15): it reads the open
+  tickets, picks the ones that belong to the goal, and passes their ids.
+  No resolver, matcher, lookup table or tag field does it, and Shuyi
+  Crew parses no ticket file. The planner already runs what is
+  unblocked and ranks by critical path, so the work that frees the most
+  goes first, and the loop runs until the user is needed at their
+  level. The conductor also writes a short, accurate title in the
+  user's terms ("3D rendering") and names a few groups ("lighting",
+  "shadows", "materials", "tests"), each with its share of the course's
+  items. `course` records them in its event (`--title <words>`,
+  `--group "<name>=<id>,<id>"`), so they survive a compaction, and the
+  pane shows the title as today's goal. **Either order with 0045:** if
+  0045 is done, `--group` takes its `groups` command's form, and
+  `course` fills its snapshot's `goal` with this title, its landed
+  window with the course and its first groups; if not, 0045 reads them
+  and adds `groups`, which revises them and writes their lines. A part
+  of the goal no open ticket covers, as the conductor judges it, goes
+  to 3737's plan step; a goal whose tickets exist never sends the whole
+  of it there. The `course` answer gives the whole course graph, not
+  only its ready items: every item with its wave, or its hold and
+  `why`, the later waves and the blocked items included. The `conduct`
+  skill stops asking for a count: it triggers on a goal, says that the
+  conductor picks the course's tickets and writes its title and groups,
+  and its "run N tickets at once" and "up to the user's agent count"
+  go. The course
+  runs up to the cap, which is the machine's fit when no count is set
+  (0003, 0007) and reads the harness's usage window once 0050 is done.
+  **Either order with 0050:** if 0050 is done, the count words are
+  gone from the skill: reword it for courses and keep its step 2's line
+  that the cap reads the window; if not, drop the count words here, and
+  0050 adds that line. The pane this ticket's *Out* leaves to 3721 is
+  0046's.
 - **A parked ticket in the course** is a question to the user (unparking
   is the user's, `AGENTS.md` rule 3); it is held with code `parked`
   until answered, and never started. Attended, it is asked; hands-off,
@@ -267,6 +302,10 @@ into a new ticket.
 - [ ] A parked ticket in a course is held with code `parked`: asked when
       attended; held and listed, not asked, when hands-off.
 - [ ] `course` without a fresh `--ack` is refused.
+- [ ] `course` on a list of ids with `--title` and `--group` records the
+      title and the groups in its event, and `status` gives them back
+      after the chat restarts; no code in the change matches words to
+      tickets.
 - [ ] `land` refuses a `sign-off` item whose patch changed since its
       sign-off, and lands one rebased onto a newer `main` with its
       patch unchanged.

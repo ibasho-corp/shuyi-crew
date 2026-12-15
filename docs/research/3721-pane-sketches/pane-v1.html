@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Shuyi Studio pane, pane-v1</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--text-primary:#1f1e1d;--text-secondary:#6b6a66;--text-muted:#8a8984;--surface-1:#faf9f5;--surface-2:#ffffff;--bg-neutral:#f0eee6;--border:rgba(0,0,0,.1);--border-strong:rgba(0,0,0,.18);--border-danger:#E24B4A;--text-warning:#854F0B;--radius:8px}
+body{font-family:system-ui,sans-serif;background:var(--surface-1);color:var(--text-primary);max-width:720px;margin:24px auto;padding:0 12px}
+button{font:inherit;font-size:12px;padding:4px 10px;background:transparent;border:0.5px solid var(--border-strong);border-radius:var(--radius);cursor:pointer;color:inherit}
+select{font:inherit}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style><script>function sendPrompt(t){alert('Would put in the chat: '+t)}</script></head><body>
+<h2 class="sr-only">Sketch of the Shuyi Studio pane docked beside the Claude Code chat, with status, a question with two clips side by side, waves, messages and a band above the prompt.</h2>
+<style>
+.win{display:grid;grid-template-columns:minmax(0,1fr) 330px;border:0.5px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface-1);font-size:13px}
+.chat{padding:14px;border-right:0.5px solid var(--border);display:flex;flex-direction:column;gap:10px}
+.pane{padding:12px;display:flex;flex-direction:column;gap:12px;background:var(--surface-2)}
+.sec{border:0.5px solid var(--border);border-radius:var(--radius);padding:10px}
+.lbl{font-size:11px;color:var(--text-secondary);margin:0 0 6px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
+.pill{font-size:11px;padding:1px 8px;border-radius:var(--radius)}
+.msg{color:var(--text-secondary);line-height:1.5}
+button{font-size:12px;padding:4px 10px}
+</style>
+<div class="win">
+<div class="chat">
+<div class="msg"><span style="color:var(--text-primary)">You</span> · Run the ready tickets, three at a time.</div>
+<div class="msg">Claude · Wave 1 started: t0044, t0045, t0047. I'll land what passes.</div>
+<div class="msg" style="border:0.5px solid var(--border-danger);border-radius:var(--radius);padding:6px 8px"><i class="ti ti-hand-stop" aria-hidden="true"></i> Edit refused: <code>src/registry.rs</code> is claimed by <code>t0045</code>. Work elsewhere or reply E212.</div>
+<div style="flex:1"></div>
+<div style="border:0.5px solid var(--border);border-radius:var(--radius);padding:5px 8px;font-size:12px;color:var(--text-secondary);display:flex;gap:12px"><span><i class="ti ti-player-play" aria-hidden="true"></i> 3 running</span><span style="color:var(--text-warning)"><i class="ti ti-help-circle" aria-hidden="true"></i> 1 question</span><span><i class="ti ti-mail" aria-hidden="true"></i> 2 unread</span><span style="margin-left:auto">director</span></div>
+<div style="border:0.5px solid var(--border-strong);border-radius:var(--radius);padding:8px;color:var(--text-muted)">Reply to Claude…</div>
+</div>
+<div class="pane">
+<div style="display:flex;align-items:center;gap:8px"><i class="ti ti-layout-sidebar-right" aria-hidden="true"></i><span style="font-weight:500">Shuyi Studio</span><span style="margin-left:auto;font-size:11px;color:var(--text-secondary)">updated 2s ago</span></div>
+<div class="sec"><p class="lbl">Running</p>
+<div class="row"><span>t0044 jump buffer</span><span class="pill" style="background:var(--bg-success);color:var(--text-success)">checks pass</span></div>
+<div class="row"><span>t0045 enemy registry</span><span style="color:var(--text-secondary)">12 min</span></div>
+<div class="row"><span>t0047 save slots</span><span style="color:var(--text-secondary)">4 min</span></div></div>
+<div class="sec" style="border-color:var(--border-warning)"><p class="lbl">Question · feel · frees t0048, t0049</p>
+<p style="margin:0 0 8px">How floaty should the jump feel?</p>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+<div><canvas id="ca" width="140" height="80" style="width:100%;border-radius:6px;background:var(--bg-neutral)"></canvas><div style="font-size:11px;color:var(--text-secondary)">A · snappy</div></div>
+<div><canvas id="cb" width="140" height="80" style="width:100%;border-radius:6px;background:var(--bg-neutral)"></canvas><div style="font-size:11px;color:var(--text-secondary)">B · floaty</div></div></div>
+<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button id="pp" aria-label="Pause"><i class="ti ti-player-pause" aria-hidden="true"></i></button><button onclick="sendPrompt('Answer the jump question: A (snappy)')">Pick A ↗</button><button onclick="sendPrompt('Answer the jump question: B (floaty)')">Pick B ↗</button><button onclick="sendPrompt('Answer the jump question with my own: ')">Describe ↗</button></div>
+<div style="font-size:11px;color:var(--text-secondary);margin-top:6px">Recommended: A. Your pick goes into the chat as your words.</div></div>
+<div class="sec"><p class="lbl">Next wave, and why the rest wait</p>
+<div class="row"><span>t0048 coyote time</span><span style="color:var(--text-secondary)">waits for your answer</span></div>
+<div class="row"><span>t0050 enemy spawns</span><span style="color:var(--text-secondary)">t0045 holds registry</span></div>
+<div class="row"><span>t0051 menu music</span><span style="color:var(--text-secondary)">cap: 3 running</span></div></div>
+<div class="sec"><p class="lbl">Messages</p>
+<div class="row"><span>t0047 → t0045 · concern</span><button onclick="sendPrompt('Open the session for t0047')">Open ↗</button></div>
+<div class="row"><span>t0044 · note: hand-off</span><button onclick="sendPrompt('Open the session for t0044')">Open ↗</button></div></div>
+<div class="sec" style="display:flex;align-items:center;gap:8px"><span class="lbl" style="margin:0">Level</span><select style="flex:1"><option>engineer</option><option>designer</option><option selected>director</option><option>one-shot</option></select></div>
+</div>
+</div>
+<script>
+const c=[document.getElementById('ca'),document.getElementById('cb')];let f=0,run=true;
+const col=getComputedStyle(document.body).getPropertyValue('--text-primary')||'#333';
+function draw(cv,g){const x=cv.getContext('2d');x.clearRect(0,0,140,80);const t=(f%20)/20;const h=Math.sin(Math.PI*Math.pow(t,g));x.fillStyle='#888780';x.fillRect(0,70,140,10);x.fillStyle='#534AB7';x.fillRect(20+t*100,58-h*46,12,12)}
+function tick(){if(run){draw(c[0],0.6);draw(c[1],1.6);f++}}
+tick();setInterval(tick,100);
+const pp=document.getElementById('pp');pp.onclick=()=>{run=!run;pp.innerHTML=run?'<i class="ti ti-player-pause" aria-hidden="true"></i>':'<i class="ti ti-player-play" aria-hidden="true"></i>';pp.setAttribute('aria-label',run?'Pause':'Play')};
+</script>
+
+</body></html>

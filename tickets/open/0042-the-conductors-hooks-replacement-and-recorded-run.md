@@ -6,7 +6,7 @@ milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3708", "3721"]
+blocked_by: ["3708", "3721", "0044", "0046"]
 nick_input: none
 completed:
 ---
@@ -84,6 +84,40 @@ says it (read it in `tickets/done/`):
 - **The recorded run**: one run on Shuyi Engine with a cap of 3 over at
   least six tickets, recorded in this ticket's completion notes.
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §5 and
+§7; `docs/studio-plugins.md`): the research is done, and its shape
+holds for this ticket's hooks. The compaction hooks and the sub-agent
+ceiling go in `studio/`'s plugin (0046) as settings hooks, not as the
+mod's own hooks, which the mods guard can turn off. Each is a call of
+`shuyi-crew hook <harness> <event>` (0044), which holds the harness's
+JSON, the root discovery and the fail-open rule, so the logic of each
+is written in the CLI, with tests. The other harnesses' forms:
+
+- **Codex**: the `SessionStart` hook on `compact`, and the ceiling as
+  `PreToolUse` on `spawn_agent`.
+- **Grok Build** (report §1, §5): `preCompact` only observes and
+  `sessionStart` is fire-and-forget, so nothing is injected at the
+  compaction itself. `shuyi-crew hook grok-build preCompact` writes the
+  handoff (`journal --handoff`) and records the compaction for the
+  session under `<git common dir>/shuyi-crew/hooks/`; the session's
+  next `postToolUse` injects once, as `additional_context`, what the
+  `SessionStart` hook injects (`journal --compacted`, then `status`),
+  and clears the record. A `postToolUse` with nothing recorded reads
+  only the store and runs no project command. The ceiling is
+  `subagentStart`'s deny.
+
+**Either order with 0048:** if 0048 is done, add the Codex hooks to its
+`hooks/codex.json`, each `shuyi-crew hook codex <event>`; if not, write
+them into `studio/hooks/codex.json` in that form, and 0048's manifest
+names the file. **Either order with 0049:** if 0049 is done, add the
+Grok Build events to its `hooks/grok-build.json`, each `shuyi-crew hook
+grok-build <event>`, and check them in each of its surfaces; if not,
+write them into `studio/hooks/grok-build.json` in that form, and 0049
+names the file in its manifest and checks them in each surface.
+**Either order with 0050:** the usage window left in `status` is
+0050's reading (its `cap.usage`): if 0050 is done, `status`'s clock block
+(above) shows it from there; if not, leave it out, and 0050 adds it.
+
 ## Nick input
 
 None.
@@ -102,7 +136,9 @@ None.
 
 ## Implementation steps
 
-1. `journal --handoff`, then the mod's hooks and the sub-agent hook.
+1. `journal --handoff`, then the compaction hooks and the sub-agent
+   hook, as events of `shuyi-crew hook` (0044), in Claude Code's,
+   Codex's and Grok Build's forms.
 2. The proposed allowlist and the waiting-worker fixture.
 3. The workflow script and its test.
 4. Worker replacement after a compaction; `land --detach`.
@@ -131,6 +167,10 @@ None.
       step writes to the harness's settings.
 - [ ] No hook injects a budget or usage figure into a worker's tool
       results.
+- [ ] In Grok Build's form, after a `preCompact` the session's next
+      `postToolUse` carries the re-inject once and the one after it
+      carries nothing; a `postToolUse` with nothing recorded runs no
+      project command.
 - [ ] Killing the conductor after it launches a worker and before the
       worker's first command, then restarting it, leaves one start, one
       branch and one worktree for the item.
@@ -164,7 +204,9 @@ None.
 ## Tests required
 
 - Integration: `journal --handoff`; the sub-agent hook with and without
-  a `shuyi-crew.ron`; a denied command outside the allowlist; a waiting
+  a `shuyi-crew.ron`; golden I/O of each compaction and ceiling event
+  in each harness's form, Grok Build's `postToolUse` with and without a
+  record (a fixture `shuyi-crew.ron` whose commands fail if run); a denied command outside the allowlist; a waiting
   worker; `land --detach` and the capped-call bound; conductor restarts
   before the worker's first command and with it running; a replacement
   with no release.

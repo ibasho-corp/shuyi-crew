@@ -6,8 +6,11 @@ flight, their claims and their questions, beside the chat. Claude's
 desktop app and Claude Code come first, then Codex and Cursor. Its
 plugin id will be `shuyi-studio`.
 
-Nothing is here yet. Its research comes first: ticket 3721, moved here
-from Shuyi Engine. No plugin manifest or hook is written before it.
+Its research is done: ticket 3721, in
+[`docs/research/3721-harness-plugins.md`](../docs/research/3721-harness-plugins.md).
+The shape it chose is [`docs/studio-plugins.md`](../docs/studio-plugins.md),
+and tickets 0044 to 0049 build it. Nothing is in this folder until they
+do.
 
 **It fails open.** In a repository without a `shuyi-crew.ron`, every
 hook of the mod exits 0 and does nothing, so a broken mod can never

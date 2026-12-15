@@ -6,10 +6,10 @@ milestone: "Engine: studio"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["engine#2923", "engine#3758"]
 nick_input: sign-off
-completed:
+completed: 2026-12-15
 ---
 
 # 3721 — Research: harness plugins and mods for the studio
@@ -137,13 +137,13 @@ the tickets 150).
 
 ## Acceptance criteria
 
-- [ ] The report has the per-harness table, the surfaces and rails per
+- [x] The report has the per-harness table, the surfaces and rails per
       harness, and the upkeep numbers, each with a source.
-- [ ] The build tickets exist in `tickets/open/`, each one PR, with
+- [x] The build tickets exist in `tickets/open/`, each one PR, with
       `blocked_by` on the studio tickets they show (ADR-0187 names
       which ticket builds each part).
-- [ ] Nick's sign-off is in the completion notes.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] Nick's sign-off is in the completion notes.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -156,6 +156,63 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+**What was done** (2026-12-15):
+- [`docs/research/3721-harness-plugins.md`](../../docs/research/3721-harness-plugins.md):
+  the per-harness table (Claude Code 2.1.345, Codex `rust-v0.177.4`,
+  Grok Build 3.34, VS Code 1.150), ADR-0187 §6's matrix and
+  `harnesses.ron`'s `ToVerify` cells re-checked, the surfaces and rails
+  per harness, what the CLI lacks, one source for three harnesses, the
+  upkeep numbers, and Nick's review of the pane. Each claim has its
+  source; the lead fetched and checked the ones the design rests on.
+- [`docs/studio-plugins.md`](../../docs/studio-plugins.md): the design
+  page draft for the shape chosen.
+- [`docs/research/3721-pane-sketches/`](../../docs/research/3721-pane-sketches/):
+  the four sketches Nick reviewed, each a standalone page, with the
+  designers' alternates.
+- Build tickets 0044 to 0050, and "From 3721" notes in the tickets the
+  findings belong to (0015, 0039, 0042, 3710, 3712, 3719, 3730, 3731,
+  3732, 3737, 3751) and in `studio/README.md`.
+
+**Findings worth knowing:**
+- Claude Code has had mods since 2.1.286/2.1.287: a plugin can dock a
+  pane beside the chat in the terminal, the desktop app and VS Code. That
+  is the shift. The rails go in the plugin's settings hooks, not in the
+  mod: under the mods guard (managed settings, Team or Enterprise login)
+  a user mod's hooks on settings events don't run.
+- Cursor is now Grok Build (2026-11-30) and its plugins draw no UI.
+  Codex has plugins and hooks, but each hook runs only once the user
+  trusts it, again after every update.
+- ADR-0187 §6 says each rail already holds without a hook. Running the
+  CLI showed that holds for the charter refusal and `push-main` only:
+  nothing runs `claim --staged` today, so the plugin is the claim rail's
+  first real home (0044, 0046).
+- ADR-0187 §6's Codex cell on elicitation is wrong: it reaches the user
+  under the default `on-request` policy.
+
+**Deviations:**
+- *Sign-off before the tickets, in four rounds.* Nick asked for a sketch
+  of the pane and for clips that move, then reviewed four versions
+  (report §10). The design changed with each: a goal instead of a count,
+  the crew as a studio map of pixel workers inspired by the Lot Map and
+  Habblaud mods, clips at full rate, the next work in the groups the
+  conductor names, the level
+  slider, and no ids in anything the user reads.
+- *The model decides, the code records.* Nick, on how a goal becomes
+  work: "basically LLM should be able to do everything fairly dynamically
+  w/o much issue." The conductor picks a goal's tickets, its title and
+  its groups; the CLI stores them; no resolver or area field is built.
+- *More than one ticket per harness.* The harness tickets (0046 Claude
+  Code, 0048 Codex, 0049 Grok Build) stand on two CLI tickets every
+  harness needs (0044 the hook command, 0045 the pane's snapshot); clips
+  (0047) and the usage-window cap (0050) are their own PRs.
+- *No VS Code extension ticket* for Grok Build's editor: it waits for
+  3717's eval, which says whether the studio is used there.
+- *Gates:* `cargo nextest run --workspace` and `cargo test --workspace
+  --doc` stand for this ticket's `cargo test --workspace`, as `AGENTS.md`
+  rule 9 runs them; `cargo xtask ticket-lint` too.
+
+**Nick's sign-off** (2026-12-15, on `pane-v4.html`): "v4 non isometric
+looks quite nice and I think any more refinement can come after it
+ships".
+
+Follow-ups: 0044, 0045, 0046, 0047, 0048, 0049, 0050 (written here).

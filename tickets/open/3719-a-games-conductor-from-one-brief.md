@@ -7,7 +7,7 @@ tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3708", "3710", "engine#3711", "3712", "engine#3713", "3714", "engine#3741", "engine#3758"]
+blocked_by: ["3708", "3710", "engine#3711", "3712", "engine#3713", "3714", "engine#3741", "engine#3758", "0044", "0046"]
 nick_input: none
 completed:
 ---
@@ -66,6 +66,19 @@ answer whose `via` is a user surface (3712's list, from Nick's answer).
 Until Nick names one, none counts (3712), so the hook refuses every
 push that needs a floor answer, and the user pushes by hand. 3712's
 clause for the other order doesn't arise here.
+
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §5 and
+§7; `docs/studio-plugins.md`): "the mod" below is Shuyi Studio's plugin,
+`studio/`, and its hooks are settings hooks, not the mod's, which the
+mods guard can turn off. 0044 (a blocker) gives the one command every
+hook calls, `shuyi-crew hook <harness> <event>`, which already tells a
+`git push` from other commands; the push hook here is its floor query
+on that event, one line in each harness's hooks file: Claude Code's
+(0046, a blocker), Codex's (0048) and Grok Build's
+(`beforeShellExecution`, 0049). A hooks file 0048 or 0049 hasn't named
+in a manifest yet is written all the same, and that ticket names it.
+The `PreCompact` and `SessionStart` hooks are 0042's, for every project,
+a game included: this ticket adds none.
 
 Amended on 2026-12-13 against Anthropic's shared skills
 (`anthropics/skills`, commit c82f95b:

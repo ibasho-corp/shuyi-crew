@@ -23,6 +23,10 @@ carries `playtest: null` and `questions: []`, and its schema
 ticket adds them: 3710 writes `design/questions/Q-NNNN.ron`, and 3714
 plays an item through `playtest`, but neither names `status`.
 
+**Either order with 0045:** if 0045 is done, its pane snapshot's
+`questions` count also counts the blocking questions `status` shows
+here; if not, nothing to do (0045 counts them).
+
 ## Nick input
 
 None.

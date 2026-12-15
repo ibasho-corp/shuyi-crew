@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Shuyi Studio pane, pane-v2</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--text-primary:#1f1e1d;--text-secondary:#6b6a66;--text-muted:#8a8984;--surface-1:#faf9f5;--surface-2:#ffffff;--bg-neutral:#f0eee6;--border:rgba(0,0,0,.1);--border-strong:rgba(0,0,0,.18);--border-danger:#E24B4A;--text-warning:#854F0B;--radius:8px}
+body{font-family:system-ui,sans-serif;background:var(--surface-1);color:var(--text-primary);max-width:720px;margin:24px auto;padding:0 12px}
+button{font:inherit;font-size:12px;padding:4px 10px;background:transparent;border:0.5px solid var(--border-strong);border-radius:var(--radius);cursor:pointer;color:inherit}
+select{font:inherit}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style><script>function sendPrompt(t){alert('Would put in the chat: '+t)}</script></head><body>
+<h2 class="sr-only">Second sketch of the Shuyi Studio pane: a goal header with progress, the crew as coloured dots on area tracks, one needs-you card with two clips playing side by side, the next work by area, the level switch, and a band of dots above the prompt.</h2>
+<style>
+.w{display:grid;grid-template-columns:minmax(0,1fr) 372px;border:0.5px solid var(--border);border-radius:12px;overflow:hidden;font-size:13px}
+.chat{padding:14px;display:flex;flex-direction:column;gap:10px;border-right:0.5px solid var(--border)}
+.p{padding:12px;display:flex;flex-direction:column;gap:12px;background:var(--surface-2)}
+.card{border-radius:12px;padding:10px 12px}
+.k{font-size:11px;color:var(--text-secondary);margin:0 0 6px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 9px;border-radius:99px}
+.lv button{font-size:12px;padding:4px 0;flex:1;border-radius:0}
+.lv button.on{background:#EEEDFE;color:#3C3489;border-color:#7F77DD}
+@keyframes pu{0%,100%{opacity:1}50%{opacity:.35}}
+.run{animation:pu 1.4s ease-in-out infinite}
+@keyframes dash{to{stroke-dashoffset:-12}}
+.talk{animation:dash 1s linear infinite}
+</style>
+<div class="w">
+<div class="chat">
+<div style="align-self:flex-end;background:var(--bg-neutral);border-radius:12px;padding:6px 10px">Let's work on 3D rendering today.</div>
+<div style="color:var(--text-secondary);line-height:1.55">On it. I found 11 pieces of 3D rendering work in lighting, shadows, materials and tests. Five start now, and the rest follow as they free up. One choice about how jump shadows feel needs you, in the pane.</div>
+<div style="display:flex;gap:8px;align-items:center;color:var(--text-secondary);font-size:12px;border-left:2px solid #EF9F27;padding-left:8px;border-radius:0"><i class="ti ti-hourglass" aria-hidden="true"></i>Shadows is waiting for lighting to finish the shared shader. Nothing for you to do.</div>
+<div style="flex:1"></div>
+<div style="display:flex;align-items:center;gap:10px;font-size:12px;border:0.5px solid var(--border);border-radius:99px;padding:5px 12px">
+<svg width="74" height="10" aria-hidden="true"><circle class="run" cx="5" cy="5" r="4" fill="#378ADD"/><circle class="run" cx="15" cy="5" r="4" fill="#378ADD"/><circle class="run" cx="25" cy="5" r="4" fill="#378ADD"/><circle cx="35" cy="5" r="4" fill="#378ADD"/><circle cx="45" cy="5" r="4" fill="#EF9F27"/><circle cx="55" cy="5" r="4" fill="#B4B2A9"/><circle cx="65" cy="5" r="4" fill="#B4B2A9"/></svg>
+<span style="color:var(--text-secondary)">3D rendering · 4 of 11 landed</span><span class="chip" style="background:#FAEEDA;color:#633806;margin-left:auto">1 needs you</span></div>
+<div style="border:0.5px solid var(--border-strong);border-radius:12px;padding:9px 12px;color:var(--text-muted)">Reply to Claude…</div>
+</div>
+<div class="p">
+<div class="card" style="background:#EEEDFE;display:flex;gap:12px;align-items:center">
+<svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="21" fill="none" stroke="#CECBF6" stroke-width="6"/><circle cx="26" cy="26" r="21" fill="none" stroke="#534AB7" stroke-width="6" stroke-dasharray="48 132" transform="rotate(-90 26 26)" stroke-linecap="round"/><circle cx="26" cy="26" r="21" fill="none" stroke="#7F77DD" stroke-width="6" stroke-dasharray="30 132" stroke-dashoffset="-48" transform="rotate(-90 26 26)"/><text x="26" y="30" text-anchor="middle" font-size="12" fill="#26215C">4/11</text></svg>
+<div style="flex:1"><div style="font-size:11px;color:#534AB7">Today's goal</div><div style="font-size:16px;font-weight:500;color:#26215C">3D rendering</div><div style="font-size:11px;color:#534AB7"><i class="ti ti-gauge" aria-hidden="true"></i> Pace: automatic, up to 10 at once</div></div></div>
+<div class="card" style="border:0.5px solid var(--border)">
+<p class="k">The crew, by area</p>
+<svg width="100%" viewBox="0 0 344 118" aria-label="Crew dots on area tracks">
+<g font-size="11"><text x="0" y="16" fill="#854F0B">Lighting</text><text x="0" y="44" fill="#3C3489">Shadows</text><text x="0" y="72" fill="#085041">Materials</text><text x="0" y="100" fill="#27500A">Tests</text></g>
+<g stroke-width="6" stroke-linecap="round"><line x1="70" y1="12" x2="300" y2="12" stroke="#FAEEDA"/><line x1="70" y1="40" x2="300" y2="40" stroke="#EEEDFE"/><line x1="70" y1="68" x2="300" y2="68" stroke="#E1F5EE"/><line x1="70" y1="96" x2="300" y2="96" stroke="#EAF3DE"/></g>
+<path class="talk" d="M178 12 C190 26 190 28 150 40" fill="none" stroke="#7F77DD" stroke-dasharray="3 3"/>
+<circle class="run" cx="178" cy="12" r="6" fill="#378ADD"/><circle cx="260" cy="12" r="6" fill="#B4B2A9"/><circle cx="290" cy="12" r="6" fill="#B4B2A9"/>
+<circle cx="150" cy="40" r="6" fill="#EF9F27"/><circle cx="110" cy="40" r="6" fill="none" stroke="#B4B2A9" stroke-dasharray="2 2"/>
+<circle class="run" cx="200" cy="68" r="6" fill="#378ADD"/><circle class="run" cx="132" cy="68" r="6" fill="#378ADD"/><circle cx="290" cy="68" r="6" fill="#B4B2A9"/>
+<circle class="run" cx="168" cy="96" r="6" fill="#378ADD"/><circle cx="224" cy="96" r="6" fill="#E24B4A"/><circle cx="290" cy="96" r="6" fill="#B4B2A9"/>
+<g font-size="11" fill="#5F5E5A"><text x="312" y="16">⚑</text><text x="312" y="44">⚑</text><text x="312" y="72">⚑</text><text x="312" y="100">⚑</text></g>
+</svg>
+<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--text-secondary)"><span><span style="color:#378ADD">●</span> working</span><span><span style="color:#EF9F27">●</span> waiting</span><span><span style="color:#E24B4A">●</span> snag</span><span><span style="color:#B4B2A9">●</span> landed</span><span><span style="color:#7F77DD">┅</span> talking</span></div></div>
+<div class="card" style="border:1.5px solid #EF9F27">
+<div style="display:flex;justify-content:space-between;align-items:center"><span class="chip" style="background:#FAEEDA;color:#633806"><i class="ti ti-hand-finger" aria-hidden="true"></i> Needs you · feel</span><span style="font-size:11px;color:var(--text-secondary)">asked 6 min ago</span></div>
+<p style="margin:8px 0;font-weight:500">How should the jump shadow land?</p>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+<div><canvas id="a" width="160" height="96" style="width:100%;border-radius:8px;background:#F1EFE8"></canvas><div style="font-size:11px;color:var(--text-secondary)">A · tight, follows the feet</div></div>
+<div><canvas id="b" width="160" height="96" style="width:100%;border-radius:8px;background:#F1EFE8"></canvas><div style="font-size:11px;color:var(--text-secondary)">B · soft, spreads on landing</div></div></div>
+<div style="display:flex;gap:6px;margin:8px 0;align-items:center"><button id="pp" aria-label="Pause"><i class="ti ti-player-pause" aria-hidden="true"></i></button><button id="sl">Half speed</button><button onclick="sendPrompt('Open the jump shadow takes full size')"><i class="ti ti-arrows-maximize" aria-hidden="true"></i> Full size ↗</button></div>
+<div style="font-size:11px;color:var(--text-secondary);margin-bottom:6px">Your answer frees <span class="chip" style="background:#EEEDFE;color:#3C3489">2 shadow pieces</span> <span class="chip" style="background:#EAF3DE;color:#27500A">1 test</span></div>
+<div style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="sendPrompt('Go with A for the jump shadow.')">Go with A ↗</button><button onclick="sendPrompt('Go with B for the jump shadow.')">Go with B ↗</button><button onclick="sendPrompt('For the jump shadow, I want: ')">Something else ↗</button></div></div>
+<div class="card" style="border:0.5px solid var(--border)">
+<p class="k">Up next</p>
+<div style="display:flex;height:10px;border-radius:99px;overflow:hidden;gap:2px;margin-bottom:8px"><div style="flex:3;background:#EF9F27"></div><div style="flex:2;background:#7F77DD"></div><div style="flex:1;background:#1D9E75"></div><div style="flex:1;background:#639922"></div></div>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><span class="chip" style="background:#FAEEDA;color:#633806">3 lighting fixes</span><span class="chip" style="background:#EEEDFE;color:#3C3489">2 shadow pieces, after your answer</span><span class="chip" style="background:#E1F5EE;color:#085041">1 material feature</span><span class="chip" style="background:#EAF3DE;color:#27500A">1 test, after lighting</span></div></div>
+<div><p class="k">How much I ask you</p><div class="lv" style="display:flex"><button style="border-radius:8px 0 0 8px">Engineer</button><button>Designer</button><button class="on">Director</button><button style="border-radius:0 8px 8px 0">One-shot</button></div></div>
+</div>
+</div>
+<script>
+const cv=[document.getElementById('a'),document.getElementById('b')];let t=0,run=true,sp=1,last=performance.now();
+function draw(c,soft){const x=c.getContext('2d');x.clearRect(0,0,160,96);const p=(t%1.2)/1.2;const h=Math.sin(Math.PI*p);const y=74-h*52;const px=30+p*100;
+x.fillStyle='#D3D1C7';x.fillRect(0,86,160,10);const sw=soft?10+h*22+(p>.9?(p-.9)*60:0):12-h*4;x.globalAlpha=soft?.35-h*.15:.6;x.fillStyle='#26215C';x.beginPath();x.ellipse(px+7,86,sw,soft?4:2.5,0,0,7);x.fill();x.globalAlpha=1;
+x.fillStyle='#534AB7';x.fillRect(px,y,14,14);x.fillStyle='#EEEDFE';x.fillRect(px+8,y+3,3,3)}
+function f(n){const d=(n-last)/1000;last=n;if(run)t+=d*sp;draw(cv[0],false);draw(cv[1],true);requestAnimationFrame(f)}requestAnimationFrame(f);
+const pp=document.getElementById('pp');pp.onclick=()=>{run=!run;pp.innerHTML=run?'<i class="ti ti-player-pause" aria-hidden="true"></i>':'<i class="ti ti-player-play" aria-hidden="true"></i>';pp.setAttribute('aria-label',run?'Pause':'Play')};
+const sl=document.getElementById('sl');sl.onclick=()=>{sp=sp===1?.5:1;sl.textContent=sp===1?'Half speed':'Full speed'};
+document.querySelectorAll('.lv button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.lv button').forEach(o=>o.classList.remove('on'));b.classList.add('on')});
+</script>
+
+</body></html>

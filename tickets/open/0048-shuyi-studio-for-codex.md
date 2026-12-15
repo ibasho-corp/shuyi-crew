@@ -1,0 +1,187 @@
+---
+id: "0048"
+title: "Shuyi Studio for Codex: the same rails in Codex's hooks, a status line in its terminal and the waiting questions as forms"
+type: feature
+milestone: First release
+model: opus-5.5 / gpt-6.1-sol
+effort: high
+status: todo
+blocked_by: ["0044", "0046"]
+nick_input: none
+completed:
+---
+
+# 0048 — Shuyi Studio for Codex
+
+## Context
+
+Research: `docs/research/3721-harness-plugins.md` (§2, §3, §5, §7, §8,
+§9); design: `docs/studio-plugins.md`, *Codex and Grok Build*. Codex is
+the second harness, after Claude Code.
+
+What Codex gives a plugin, read 2026-12-15 (`rust-v0.177.4`):
+
+- **Plugins** since 0.110.0: skills, MCP servers and hooks. The manifest
+  is a root `plugin.json` in the Agent Plugins format, with
+  `.codex-plugin/plugin.json` as a fallback. Codex reads
+  `.claude-plugin/marketplace.json`.
+- **Hooks**, stable since 0.124.0: `PreToolUse` on `apply_patch` and
+  `Bash` refuses with `permissionDecision: "deny"` or exit 2; `ask` is
+  unsupported. A hook runs only once the user trusts it, and **trust is
+  per content hash: every change to the hooks file asks again**. Until
+  then the hook is skipped and the CLI's own checks hold.
+- **A status line** in the terminal UI, fed by an MCP server (the
+  `openai/ui` statusline entrypoint). Experimental in 0.177.4, on by
+  default on `main`. Read-only.
+- **Elicitation reaches the user** under the default `on-request`
+  policy; it is refused under `never`, or under a granular policy with
+  `mcp_elicitations = false`. ADR-0187 §6's Codex cell said otherwise
+  and was wrong (report §1).
+- **The desktop app** is a view inside the ChatGPT desktop app. MCP Apps
+  can draw `thread`, `global` and `file` panels. Whether a locally
+  installed plugin's panel renders in a Codex thread is not known.
+- **The public directory refuses plugins with hooks**, so Shuyi Studio
+  ships only through this repository's marketplace.
+- **Upkeep:** 132 stable releases in a year, 18 touching a plugin
+  (report §8). A hook that errors is reported and the action proceeds.
+
+0044 gives `shuyi-crew hook <harness> <event>` and `claim --check`;
+0045 the store-only snapshot, `status --pane --json`; 0046 the
+`studio/` package and its marketplace. Every hook here is one line,
+`shuyi-crew hook codex <event>`, so the logic lives in the CLI. That
+also keeps the hooks file's hash stable: updating `shuyi-crew` changes
+no hook, and the user is asked to trust again only when the hooks file
+itself changes.
+
+**Either order with 0042:** if 0042 is done, its Codex hooks
+(`SessionStart` on `compact`, `PreToolUse` on `spawn_agent`) are in
+`hooks/codex.json` already, each `shuyi-crew hook codex <event>`: keep
+them; if not, 0042 adds them there in that form.
+
+**Either order with 3731:** if 3731 is done, its Codex message hooks
+are in `hooks/codex.json` already: keep them; if not, 3731 adds them
+there in the same one-line form.
+
+**Either order with 0050:** if 0050 is done and its check found that
+Codex's hook input carries a window, add `PostModelRequest` to
+`hooks/codex.json` as `shuyi-crew hook codex PostModelRequest`, which
+records the reading in process; if not, 0050 adds it in that form.
+
+**Either order with 3751:** the forms offer only the items `questions
+--json` marks `posted: true`, never one held by the limit of three or
+by hands-off. If 3751 is done, the MCP server offers its posted waiting
+questions as forms; if not, build the server with its status line
+only, and 3751 adds the forms here, posted ones only.
+
+## Nick input
+
+None.
+
+## Scope
+
+**In:**
+- **The manifest**, in `studio/` beside the others: a root `plugin.json`
+  in the Agent Plugins format naming `hooks/codex.json` and the MCP
+  server, so no harness reads another's format. Check on the day that
+  Codex and Claude Code both load `studio/` cleanly (neither reads the
+  other's manifest or hooks file); if not, Codex's manifest goes in
+  `studio/codex/`. The marketplace entry Codex reads points at it.
+- **The claim rail** in `hooks/codex.json`: `PreToolUse` on
+  `apply_patch` (`claim --check` on the patch's paths, deny only what a
+  claim would refuse) and on `Bash` whose command is `git commit`
+  (`claim --staged`, deny on refusal). Each hook only denies or adds
+  context, and sets a short `timeout` (Codex's default is 600 s). A
+  hook another ticket already wrote in the file (0042's, 3731's,
+  3719's, 0050's) stays as it wrote it.
+- **`shuyi-crew mcp`**, a stdio MCP server:
+  - the **status line**, from 0045's snapshot: a dot per piece in its state's colour, "3 of 13 landed",
+    "1 needs you". It never runs the project's commands, and it updates
+    when the snapshot's digest changes.
+  - the **waiting questions as elicitation forms**, one at a time,
+    through a tool the chat calls. It offers only the items `questions
+    --json` marks `posted: true`; a held one (the limit of three,
+    hands-off) is never offered. The tool returns the person's answer
+    as its result; the chat, which holds the read id, runs `answer`
+    (`via: conductor-chat`). The server changes no state. A floor answer
+    waits on 3712's decision.
+  - in a repository without a `shuyi-crew.ron`, an empty status line and
+    no tools (`AGENTS.md`, rule 6). It sends nothing off the machine.
+- **The desktop thread panel, checked.** Install the plugin locally and
+  see whether an MCP Apps `thread` panel renders in a Codex thread of
+  the ChatGPT desktop app. If it does, it shows the status line's
+  snapshot, read-only. If not, record what was seen and why in the
+  completion notes and the design page.
+- **`harnesses.ron`'s Codex cells** written from the report's §3, each
+  checked again on the day with its date and source. A cell 0042 or
+  0050 already wrote stays as it wrote it.
+- `studio/README.md`'s Codex install line, and its note that each update
+  of the hooks file asks for trust again.
+
+**Out (do not do):**
+- A pane: Codex has nothing like a mod's.
+- Grok Build: 0049.
+- The compaction re-inject and sub-agent ceiling (0042), the messages
+  and `codex queue` delivery (3731), the floor hook (3719): each adds
+  its Codex hook to `hooks/codex.json` in the same one-line form.
+- Publishing to Codex's public directory, which refuses hooks.
+- Any `ask` or `allow` answer, or a change to Codex's approval policy.
+
+## Implementation steps
+
+1. Re-read Codex's plugin, hooks, statusline and elicitation docs and
+   source on the day; note any change from the report.
+2. The manifest and `hooks/codex.json`; the two-harness load check.
+3. `shuyi-crew mcp`: JSON-RPC over stdio, with no async runtime and no
+   MCP crate (a dependency would bring licences and an upgrade path for
+   one small loop). The status line, then the question forms.
+4. The desktop panel check, and the panel if it renders.
+5. The `harnesses.ron` cells, the README and the design page.
+
+## Acceptance criteria
+
+- [ ] In Codex, a trusted plugin's `PreToolUse` hook refuses an
+      `apply_patch` on a path another run has claimed exclusively,
+      with the CLI's words, and refuses a `git commit` whose staged
+      paths a claim would refuse.
+- [ ] In a repository without a `shuyi-crew.ron`, every hook prints
+      nothing and exits 0, and `shuyi-crew mcp` offers no tools.
+- [ ] Every command in `hooks/codex.json` is `shuyi-crew hook codex
+      <event>`; no hook answers `allow` or `ask`.
+- [ ] The terminal status line shows the snapshot's line and changes
+      within one poll of a run's state changing, with no project command
+      run.
+- [ ] With 3751 done, a posted waiting question arrives as a form under
+      `on-request`, a held one never does, and its answer is recorded
+      `via: conductor-chat` by the chat's `answer`, not by the server.
+- [ ] No string the status line, a form or the panel draws holds an id,
+      a branch, a path or a hold code.
+- [ ] The desktop panel is built, or the notes say why not.
+- [ ] Codex's `harnesses.ron` cells carry the report's findings, each
+      dated; none still reads "MCP elicitation only with a granular
+      approval policy".
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+
+## Tests required
+
+- Golden hook I/O through 0044's harness: Codex's `PreToolUse` input
+  for `apply_patch` and for `Bash` `git commit`, each claimed and
+  unclaimed, and without a `shuyi-crew.ron`; the expected stdout and
+  exit code.
+- A test that reads `hooks/codex.json` and fails on any command not of
+  the one-line form.
+- `shuyi-crew mcp` over a fixture store: `initialize`, the status line
+  resource, its update after a journal event, and an elicitation round
+  trip with an accepted, a declined and a cancelled answer; a fixture
+  item with `posted: false` is never offered.
+- 0044's user-text check (ids, branches, paths, hold codes), run over the
+  status line and the forms.
+- `shuyi-crew harness --json` shows Codex's cells as written.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket: what was done,
+deviations, notes for Nick, and always a `Follow-ups:` line naming the
+tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
+line: what now fails if the problem comes back, or `Guard: none, <why>`.
+A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
+moved to NNNN)` or `(not done: dropped, <why>)`.)*

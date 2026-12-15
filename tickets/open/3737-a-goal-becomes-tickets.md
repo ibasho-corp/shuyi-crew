@@ -45,6 +45,18 @@ pipeline skills (both MIT), in our own words:
 Nick chose it on 2026-12-03 (*which of others' agent habits the
 studio's loop takes*).
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §10
+item 1, §6 item 10): a goal whose tickets exist no longer comes here
+whole. 3732's conductor reads the open tickets and judges what they
+cover; no code matches a goal to tickets. When it finds no open ticket
+for a goal, or for part of one, that part comes to this plan step, with
+the ids it did find. Those ids guide the step's search and its
+context; they are not blockers by themselves. A new ticket takes a
+`blocked_by` edge only on a ticket that truly must land first
+(`tickets/README.md`, *Blockers*), and a slice that stands alone stays
+unblocked. A goal no ticket covers comes whole, as before. The
+signed-off batch joins the course 3732 recorded under its title.
+
 ## Nick input
 
 None. He signs off each batch of tickets it writes, which is the
@@ -121,8 +133,9 @@ docs 300).
       refuses nothing.
 - [ ] A piece that decisions.md refused is not ticketed, and the plan
       cites the decision.
-- [ ] Every ticket the step writes passes the ticket lint, carries
-      `blocked_by` edges between its slices, and has had the cold read.
+- [ ] Every ticket the step writes passes the ticket lint, carries a
+      `blocked_by` edge only on a ticket that must land first (a slice
+      that stands alone has none), and has had the cold read.
 - [ ] The course runs none of the new tickets before the batch PR is
       signed off and merged.
 - [ ] On a fixture goal one of whose questions decisions.md already

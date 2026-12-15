@@ -68,6 +68,28 @@ its Claude Code build ticket, or, if that ticket is done too, show them
 in the inbox it built; if not, nothing to do (3721 plans the inbox on
 `questions`).
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §4;
+`docs/studio-plugins.md`): the clause above takes its first branch. Its
+Claude Code build ticket is 0046, and the question inbox is that
+pane's needs-you card. **Either order with 0045:** if 0045 is done,
+count the posted waiting items in its pane snapshot's `questions` and
+make their runs `needs-you`; if not, nothing to do (0045 counts them).
+**Either order with 0047:** if 0047 is done, add each option's clips,
+read from the record it keeps, to `questions --json`; if not, nothing
+to do (0047 adds them). **Clips in the needs-you card (0046, 0047,
+3751):** the card is in 0046's pane, showing this ticket's questions;
+the clips are 0047's. Whichever of 0047 and 3751 lands second wires
+0047's clips (both options in one animated `Svg`, in step, and "Full
+size" opening 0047's local player in the desktop app's built-in
+browser) into the card: if 0047 lands after the card exists, 0047 wires
+them; if 3751 adds the card after 0047 landed, 3751 wires them in. If
+0046 lands after both, it draws the card with them. **Either order with 0048:**
+the forms offer only the items `questions --json` marks `posted:
+true`, never one held by the limit of three or by hands-off. If 0048
+is done, its MCP server offers the waiting questions as elicitation
+forms: add them, posted ones only; if not, nothing to do (0048 builds
+the forms on `questions --json`, posted ones only).
+
 **Either order with 3712:** if 3712 is done, extend its `shuyi work
 answer` to take `--item <id>` and `--revision <n>` for an engine
 ticket's waiting question, writing the `answered` event below; if not,

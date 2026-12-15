@@ -93,6 +93,43 @@ check.
 its push hook accept only a floor answer whose `via` is a user
 surface; if before, this ticket adds that check to its hook.
 
+**From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §6
+items 5 to 7):
+- **The pane's buttons write into the chat.** A press in Shuyi
+  Studio's pane (0046) puts the person's answer into the conductor's
+  chat as their own words; the chat holds the read id and runs
+  `answer`, which records `via: conductor-chat`. A pane answer to a
+  question of any class but the floor is taken that way.
+- **A finding for Nick's decision, not a choice of it.** A mod and an
+  agent's `Bash` run as the same user, so the CLI can't tell a call
+  from one from a call from the other. Option 1 ("a button in Shuyi
+  Studio's inbox, once its build shows an agent can't press it") holds
+  only with a secret the agent's tools can't read: the user's sandbox
+  keeping `Bash` out of the mod's store, or the mod's half running as
+  another OS user. No mod API gives one today. So option 1 counts only
+  through a recorded origin the agent can't write, such as one backed by
+  that secret, and that origin is named and built before any gate
+  accepts a pane answer. The pane's chat route is not that origin: an
+  agent can drive the conductor's chat, so a pane answer taken through
+  it records `via: conductor-chat` and is never option 1; it counts
+  only if Nick picks option 3. Until such an origin exists, today's
+  refusal stands for option 1: no floor answer from the pane counts
+  through it, and until Nick decides, none counts through any channel.
+- **Where `level` commits.** `level` writes the tracked
+  `shuyi-crew.ron`. It commits the `direction:` change alone, as a
+  commit of its own, on the project's `land.main` branch checked out
+  where the conductor runs, never on a worker's branch, and pushes
+  nothing (a push is the floor). It is refused, naming why, on any
+  other branch or when `shuyi-crew.ron` there has uncommitted changes.
+  **Either order with 0046:** its level slider puts "set the level to
+  …" in the chat, and the `conduct` skill runs `level` on that
+  sentence. If 0046 is done, add that line to the skill and check it
+  with the slider's sentence; if not, add it all the same, and 0046's
+  slider only types the sentence.
+- **A question may carry clips** (0047): each option's clip, from the
+  project's clip command. Routing and batches carry them as they are;
+  this ticket's *Out* line on clips stands.
+
 ## Nick input
 
 Nick chose the four levels and the floor on 2026-11-28
@@ -112,6 +149,13 @@ where may that yes come from?
 
 Recommendation: 2. Or describe your own. Until you answer, no channel
 counts, and the floor actions are yours to do by hand.
+
+Found by 3721 (2026-12-15), for option 1: a button in the studio's pane
+runs as you, and so do the agent's own commands, so the agent could
+press it. Option 1 holds only if your sandbox keeps the agent's
+commands out of the studio's files, or the studio runs as another user
+on the machine. Until you decide, the pane's buttons type your answer
+into the chat as your own words.
 
 ## Scope
 
