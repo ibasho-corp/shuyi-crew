@@ -5,7 +5,7 @@ type: infra
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["0001", "0002", "0003", "0010", "0014", "3701", "3703", "3704", "3705", "3706", "3708", "engine#3513", "engine#3516", "engine#3758", "engine#3917"]
 nick_input: setup
 completed:
@@ -59,8 +59,12 @@ engine. It wires the releases after the first to the engine's watcher.
 
 1. *(Done 2026-12-12: Nick's answer is in* Nick input *and*
    `blocked_by`*.)*
-2. When they're done, prepare the crates and dry-run them.
-3. Hand Nick the publish commands; tag and release after.
+2. When they're done, prepare the crates and dry-run them. *(Done
+   2026-12-15, in the PR `[0005] Prepare …`: the ticket stays open, as
+   `in-progress`, until step 3, because the crates are published from
+   the merged commit on `main`, which the tag names.)*
+3. Hand Nick the publish commands; tag and release after. A second PR
+   fills in the completion notes and moves the ticket to `done/`.
 
 ## Acceptance criteria
 

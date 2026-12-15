@@ -4,7 +4,10 @@ description = "Shuyi Crew: run many agent sessions on one repository's tickets a
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = true
+readme = "README.md"
+keywords = ["agents", "tickets", "parallel", "git", "worktree"]
+categories = ["command-line-utilities", "development-tools"]
 license.workspace = true
 repository.workspace = true
 

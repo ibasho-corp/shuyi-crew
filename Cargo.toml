@@ -6,7 +6,8 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
-# Not on crates.io yet: the first release is ticket 0005.
+# Only `shuyi-crew` and `shuyi-crew-plan` go to crates.io (ticket 0005);
+# each says `publish = true` itself, so `xtask` never does.
 publish = false
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/ibasho-corp/shuyi-crew"
