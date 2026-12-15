@@ -216,7 +216,8 @@ fn a_pack_fits_its_budget_holds_the_rules_and_decisions_and_its_read_id_is_accep
     assert!(pack.len() <= 24_576, "{} bytes", pack.len());
     for want in [
         "# Context pack: 0001\n",
-        "0001: Packs say what they cut\n\nBuild `context`.\n\nKeep the planner pure.\n",
+        "0001: Packs say what they cut\nGoal: A worker gets what its item needs, and knows \
+         what was left out.\n\nBuild `context`.\n\nKeep the planner pure.\n",
         "- [`D-2026-10-14.5`](decisions.md#x): rule number 5 of the project.\n",
         "ADR-0187: the planner is pure",
         "outline 010:",
@@ -384,6 +385,26 @@ fn since_prints_only_the_changed_sections_and_no_read_id_without_the_rules() {
         json!(["item", "rules", "outlines", "docs", "journal"])
     );
     assert_eq!(reads(&dir), 1);
+
+    // The goal alone changed: the item prints again, the goal in it.
+    let item = json!({
+        "title": "Packs say what they cut",
+        "goal": "A worker knows what was left out of its pack.",
+        "text": "Build `context`.\n\nKeep the planner pure.",
+        "acceptance": ["A pack fits its budget.", "A pack over its budget warns."],
+    });
+    write(&dir, "item/0001.json", &item.to_string());
+    let (pack, _) = ok(&dir, &["context", "0001", "--since", &digest]);
+    assert!(pack.contains("## The item and its acceptance"), "{pack}");
+    assert!(
+        pack.contains("Goal: A worker knows what was left out of its pack.\n\nBuild"),
+        "{pack}"
+    );
+    let (whole, _) = ok(&dir, &["context", "0001", "--section", "item"]);
+    assert!(
+        whole.contains("Goal: A worker knows what was left out"),
+        "{whole}"
+    );
 
     // The charter changed: the rules print, and a read id with them.
     write(&dir, "charter.md", &rules(6));

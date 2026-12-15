@@ -147,7 +147,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         let text = match section {
             Section::Item => {
                 let read = read_item(root, config, item)?;
-                item_text(item, &read.title, &read.text, &read.acceptance)
+                item_text(item, &read.title, &read.goal, &read.text, &read.acceptance)
             }
             Section::Journal => journal(root, item, &footprint, None)?,
             _ => gathered(root, config, item, &footprint, section)?,
@@ -161,7 +161,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let mut parts = Vec::new();
     for section in Section::ORDER {
         let text = match section {
-            Section::Item => item_text(item, &read.title, &read.text, &read.acceptance),
+            Section::Item => item_text(item, &read.title, &read.goal, &read.text, &read.acceptance),
             Section::Rules => rules_text(&now),
             Section::Journal => journal(root, item, &footprint, Some(JOURNAL_EVENTS))?,
             _ => gathered(root, config, item, &footprint, section)?,
@@ -458,6 +458,14 @@ struct On<'a> {
     resources: BTreeSet<&'a str>,
     /// Its paths.
     paths: Vec<&'a str>,
+    /// The pairs that conflicted on its paths, each in order: their later
+    /// `cleared` is on it too.
+    pairs: BTreeSet<(&'a str, &'a str)>,
+}
+
+/// The pair `a`, `b`, in order, so either way round is one pair.
+fn pair<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+    if a <= b { (a, b) } else { (b, a) }
 }
 
 impl<'a> On<'a> {
@@ -469,12 +477,21 @@ impl<'a> On<'a> {
                 _ => None,
             })
             .collect();
-        Self {
+        let mut on = Self {
             item,
             branches,
             resources: footprint.resources.iter().map(|r| r.id.as_str()).collect(),
             paths: paths(footprint),
+            pairs: BTreeSet::new(),
+        };
+        for e in events {
+            if let Kind::Conflict { a, b, paths } = &e.kind
+                && paths.iter().any(|p| on.path(p))
+            {
+                on.pairs.insert(pair(a, b));
+            }
         }
+        on
     }
 
     /// Whether the path `p` is one of the item's: the same, or one in a
@@ -545,7 +562,7 @@ impl<'a> On<'a> {
             {
                 Some(format!("{id}  conflict {a} / {b}: {}", paths.join(", ")))
             }
-            Kind::Cleared { a, b } if side(a) || side(b) => {
+            Kind::Cleared { a, b } if side(a) || side(b) || self.pairs.contains(&pair(a, b)) => {
                 Some(format!("{id}  cleared {a} / {b}"))
             }
             _ => None,
@@ -671,6 +688,33 @@ mod tests {
                     worktree: "w".to_owned(),
                 },
             ),
+            // Two other items' branches conflict on its path, then clear;
+            // another pair clears that never conflicted on it.
+            event(
+                7,
+                "main",
+                Kind::Conflict {
+                    a: "x".to_owned(),
+                    b: "y".to_owned(),
+                    paths: vec!["a.rs".to_owned()],
+                },
+            ),
+            event(
+                8,
+                "main",
+                Kind::Cleared {
+                    a: "y".to_owned(),
+                    b: "x".to_owned(),
+                },
+            ),
+            event(
+                9,
+                "main",
+                Kind::Cleared {
+                    a: "x".to_owned(),
+                    b: "z".to_owned(),
+                },
+            ),
         ];
         let on = On::new("0001", &footprint, &events);
         let lines: Vec<String> = events.iter().filter_map(|e| on.line(e)).collect();
@@ -681,6 +725,8 @@ mod tests {
                 "E2  claim by t2: path:src/b.rs",
                 "E4  claim by t3: registry",
                 "E5  cleared t1 / main",
+                "E7  conflict x / y: a.rs",
+                "E8  cleared y / x",
             ]
         );
     }

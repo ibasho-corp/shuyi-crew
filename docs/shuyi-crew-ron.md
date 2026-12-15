@@ -98,10 +98,11 @@ on standard error and exits 0, doing nothing.
         open: Option<String>,
     )>,
     // The commands behind `shuyi-crew context`'s sections (docs/context.md),
-    // each optional: a section whose command is left out gets the item's
-    // paths only. Each but `item` gets the item's paths on its standard
-    // input, one a line, and in `{paths}`, each double-quoted; `{id}` is
-    // the item.
+    // each optional. Left out, `decisions`, `outlines` or `docs` is the
+    // item's paths only, and `item` is the item's id and a line to read it
+    // yourself (the rules come from `commands.charter`). Each but `item`
+    // gets the item's paths on its standard input, one a line, and in
+    // `{paths}`, each double-quoted; `{id}` is the item.
     context: Option<(
         item: Option<String>,       // the item and its acceptance, as JSON; has `{id}`
         decisions: Option<String>,  // the decisions governing its paths, as text
@@ -340,7 +341,9 @@ It lands by pull request, with its checks alone: its `renumber`,
 decisions governing a ticket's paths from `cargo xtask adrs-for`; the
 item, the standing rules, the outlines and the docs wait on commands the
 engine doesn't have yet ([`context.md`](context.md), *Shuyi Engine's
-half*), so those sections are the paths only.
+half*). Until then the outlines and the docs are the paths only, the
+item is its id and a line to read it yourself, and the rules section
+says the profile names no charter.
 
 The engine's `tickets ready` prints `No ticket is ready.` when none is:
 its `items_none` (ticket 0008), so that day lists no item, and the

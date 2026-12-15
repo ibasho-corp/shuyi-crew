@@ -56,9 +56,12 @@ returns dropped).
   starting with `-`) is left out of `{paths}`, with a warning, and stays
   on the standard input. `{id}` is the item. With no path, `decisions`
   and `outlines` aren't run; `docs` is.
-- A section whose command is left out gets **the paths only**: a line
-  saying so, then the item's paths, one a line. Without `context.item`
-  the item section is its id, and the goal says to read the item.
+- `decisions`, `outlines` or `docs` left out gets **the paths only**: a
+  line saying so, then the item's paths, one a line. Without
+  `context.item` the item section is its id and a line to read the item
+  yourself, and the goal says the same.
+- The item section shows the goal under the title when it isn't the
+  title, so a change to the goal alone is a change to the section.
 - Without `commands.charter`, the rules section says the project names
   no charter; a read id is still issued, as `charter` issues one.
 
@@ -67,7 +70,8 @@ starts, finishes, landing steps and locks, reworks), on the branches it
 was started on (their conflicts, cleared), and on its resources (claims
 and releases of a declared resource of its footprint, or of a `path:`
 equal to one of its paths or inside one of its folders; a glob matches
-only as written).
+only as written). A conflict on its paths is on it whichever branches
+had it, and so is the same pair's `cleared`.
 
 ## The budget and the cut
 
@@ -129,7 +133,7 @@ The pack's **digest** is `pack:` and each section's digest's first 12
 hex digits, in the pack's order, joined by `.`:
 
 ```text
-pack:be5b9bad6d64.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616
+pack:
 ```
 
 `--since <digest>` reads each section's digest back from it, so no state
@@ -138,7 +142,7 @@ the closing block (which names the sections left out). When none
 changed, it prints one line and issues nothing:
 
 ```text
-unchanged    pack:be5b…: nothing changed since that pack
+unchanged    pack:…: nothing changed since that pack
 ```
 
 A section's digest is of its whole as gathered, before any cut, so a

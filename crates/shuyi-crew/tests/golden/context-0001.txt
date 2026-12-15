@@ -1,8 +1,9 @@
 # Context pack: 0001
 
-## The item and its acceptance (sha256:be5b9bad6d64; whole: `shuyi-crew context 0001 --section item`)
+## The item and its acceptance (sha256:4204a9d0fd79; whole: `shuyi-crew context 0001 --section item`)
 
 0001: Packs say what they cut
+Goal: A worker gets what its item needs, and knows what was left out.
 
 Build `context`.
 
@@ -104,8 +105,7 @@ outline 072: a line of the section, as printed
 outline 073: a line of the section, as printed
 outline 074: a line of the section, as printed
 outline 075: a line of the section, as printed
-outline 076: a line of the section, as printed
-[cut here: 44 more of 120 lines; whole: `shuyi-crew context 0001 --section outlines`]
+[cut here: 45 more of 120 lines; whole: `shuyi-crew context 0001 --section outlines`]
 
 ## Docs (sha256:e082bd1495a4; whole: `shuyi-crew context 0001 --section docs`)
 
@@ -132,5 +132,5 @@ Acceptance:
 - A pack over its budget warns.
 Standing rules (charter sha256:8c348a1c49b3), each printed whole above: `D-2026-10-14.1`, `D-2026-10-14.2`, `D-2026-10-14.3`, `D-2026-10-14.4`, `D-2026-10-14.5`.
 Read id: R1 for worker main: quote `--ack R1` on each state-changing call; a compaction or a change of the charter expires it.
-cut: outlines (76 of 120 lines kept; `shuyi-crew context 0001 --section outlines`); read further as you need
-Digest pack:be5b9bad6d64.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616: `shuyi-crew context 0001 --since pack:be5b9bad6d64.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616` prints only what changed.
+cut: outlines (75 of 120 lines kept; `shuyi-crew context 0001 --section outlines`); read further as you need
+Digest pack:4204a9d0fd79.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616: `shuyi-crew context 0001 --since pack:4204a9d0fd79.8c348a1c49b3.8648b6f730cc.ac4367710646.e082bd1495a4.15ac99741616` prints only what changed.

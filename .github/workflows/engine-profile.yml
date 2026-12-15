@@ -120,17 +120,26 @@ jobs:
             echo "::notice::no item is ready on Shuyi Engine's main: no pack"
             exit 0
           fi
-          "$crew" context "$id" --as nightly > "$RUNNER_TEMP/pack.txt" 2> "$RUNNER_TEMP/pack.err"
+          # Its exit is kept, so a failed command's error is printed first.
+          status=0
+          "$crew" context "$id" --as nightly > "$RUNNER_TEMP/pack.txt" 2> "$RUNNER_TEMP/pack.err" \
+            || status=$?
           cat "$RUNNER_TEMP/pack.err"
           echo "::group::context $id"
           cat "$RUNNER_TEMP/pack.txt"
           echo "::endgroup::"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::context $id exited with $status"
+            exit "$status"
+          fi
           if grep -q "warning: the pack of" "$RUNNER_TEMP/pack.err"; then
             echo "::error::the pack of $id is over its budget"
             exit 1
           fi
           if ! grep -q "^## Decisions governing its paths" "$RUNNER_TEMP/pack.txt" \
-            || grep -q "names no \`context.decisions\`" "$RUNNER_TEMP/pack.txt"; then
+            || grep -q -e "names no \`context.decisions\`" \
+              -e "\`context.decisions\` printed nothing for its paths" \
+              -e "so \`context.decisions\` wasn't run" "$RUNNER_TEMP/pack.txt"; then
             echo "::error::the pack of $id has no decisions from the engine's adrs-for"
             exit 1
           fi

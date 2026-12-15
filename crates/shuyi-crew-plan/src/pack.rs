@@ -247,13 +247,20 @@ pub fn read_since(digest: &str) -> Option<Vec<(Section, String)>> {
     )
 }
 
-/// The item's section: its id and title, its text, then its acceptance.
-pub fn item_text(item: &str, title: &str, text: &str, acceptance: &[String]) -> String {
-    let mut out = if title.trim().is_empty() {
+/// The item's section: its id and title, its goal when it isn't the
+/// title, its text, then its acceptance. A goal is shown only beside a
+/// title: an item with none is its id alone. So a change to the goal
+/// alone changes the section's digest.
+pub fn item_text(item: &str, title: &str, goal: &str, text: &str, acceptance: &[String]) -> String {
+    let (title, goal) = (title.trim(), goal.trim());
+    let mut out = if title.is_empty() {
         format!("{item}\n")
     } else {
-        format!("{item}: {}\n", title.trim())
+        format!("{item}: {title}\n")
     };
+    if !title.is_empty() && !goal.is_empty() && goal != title {
+        let _ = writeln!(out, "Goal: {goal}");
+    }
     let text = text.trim_matches('\n');
     if !text.trim().is_empty() {
         out.push('\n');
@@ -539,7 +546,7 @@ mod tests {
             parts: vec![
                 part(
                     Section::Item,
-                    &item_text("0001", "The thing", "Do it.", &acceptance),
+                    &item_text("0001", "The thing", "", "Do it.", &acceptance),
                 ),
                 part(Section::Rules, "- `R-1` Be kind.\n- `R-2` Be brief.\n"),
                 part(Section::Decisions, &lines("decision", 40)),
@@ -683,6 +690,23 @@ mod tests {
         assert_eq!(closing.matches("`R-2`").count(), 1);
         assert_eq!(body.matches("- `R-2` Be brief.").count(), 1);
         assert_eq!(closing.matches("Goal:").count(), 1);
+    }
+
+    #[test]
+    fn the_item_shows_its_goal_beside_its_title_when_it_differs() {
+        let a = vec!["Done.".to_owned()];
+        assert_eq!(
+            item_text("0001", "T", "Make T.", "", &a),
+            "0001: T\nGoal: Make T.\n\nAcceptance:\n- Done.\n"
+        );
+        assert_eq!(
+            item_text("0001", "T", "T", "", &a),
+            "0001: T\n\nAcceptance:\n- Done.\n"
+        );
+        assert_eq!(
+            item_text("0001", "", "item 0001", "", &a),
+            "0001\n\nAcceptance:\n- Done.\n"
+        );
     }
 
     #[test]
