@@ -52,13 +52,18 @@ their end, one row at a time, in this order:
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
-doesn't fit says by how much it is over.
+doesn't fit says by how much it is over as measured, the clock block
+counted at its widest (a run line only when a run is open), so the
+note never depends on the time.
 
 ## Deterministic, and its digest
 
 Two calls on the same state are the same bytes but for the clock. The
 `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and
-the clock. `--since <digest>` answers one line, `unchanged  <digest>`,
+`clock`, compact and its keys in order, as `--json` prints it: a client
+recomputes it from the answer. The plan, the running rows and the ages
+come from one read of the store, so an item is never both running and
+in the next wave. `--since <digest>` answers one line, `unchanged  <digest>`,
 and the clock, when the digest is that one still, and the whole answer
 otherwise.
 

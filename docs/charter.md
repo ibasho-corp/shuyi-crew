@@ -86,6 +86,11 @@ the error code, the cause and its evidence, then the one next step:
 shuyi-crew: ack-refused: R12 is used: 25 of 25: read `shuyi-crew charter` for a new id
 ```
 
+A call made `--as <worker>` is told to read `shuyi-crew charter --as
+<worker>`, so its new id is issued to the same worker. `claim --staged`
+and `land --break` are exempt only as written: a `--staged` after a
+path, or a `--break` after an item, is still a gated call.
+
 The **error code** is `ack-refused`, Shuyi Crew's own. With `--json`,
 the refusal is one JSON line on standard output instead:
 

@@ -116,6 +116,13 @@ impl Refusal {
 
     /// The cause and its evidence, then the one next step.
     pub fn message(&self) -> String {
+        self.message_as(None)
+    }
+
+    /// [`message`](Self::message) for a call made `--as <worker>`: the
+    /// next step reads the charter as that worker too, or its new id would
+    /// be issued to this branch's worker and refused again.
+    pub fn message_as(&self, worker: Option<&str>) -> String {
         let why = match self {
             Self::Missing => String::from("no --ack given"),
             Self::Unknown { read } => format!("R{read} is no charter read"),
@@ -132,7 +139,10 @@ impl Refusal {
             ),
             Self::UsedUp { read, used, uses } => format!("R{read} is used: {used} of {uses}"),
         };
-        format!("{why}: read `shuyi-crew charter` for a new id")
+        match worker {
+            Some(w) => format!("{why}: read `shuyi-crew charter --as {w}` for a new id"),
+            None => format!("{why}: read `shuyi-crew charter` for a new id"),
+        }
     }
 }
 
@@ -331,6 +341,16 @@ mod tests {
                 format!("{why}: read `shuyi-crew charter` for a new id")
             );
         }
+    }
+
+    #[test]
+    fn a_call_made_as_a_worker_is_told_to_read_as_it() {
+        let refusal = Refusal::Compacted { read: 3, at: 7 };
+        assert_eq!(
+            refusal.message_as(Some("w1")),
+            "compacted at E7 after R3: read `shuyi-crew charter --as w1` for a new id"
+        );
+        assert_eq!(refusal.message_as(None), refusal.message());
     }
 
     #[test]

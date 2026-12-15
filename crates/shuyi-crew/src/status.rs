@@ -22,7 +22,7 @@ use crate::charter;
 use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, open_starts};
+use crate::store::{Event, Kind, open_starts};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -101,9 +101,10 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         None => None,
     };
     let now = charter::read(root, &config.commands)?;
+    // One snapshot of the store: the plan, the running rows and the ages
+    // all come from what `wave` read under one lock.
     let planned = plan::wave(root, config, args.agents)?;
-    let live = plan::live_runs(root)?;
-    let events = Store::open(root)?.lock()?.events()?;
+    let (live, events) = (planned.live, planned.events);
 
     let mut by_item: BTreeMap<String, u64> = BTreeMap::new();
     let mut by_branch: BTreeMap<&str, u64> = BTreeMap::new();
@@ -196,9 +197,12 @@ fn render(status: &Status, digest: &str, clock: &Clock, json: bool) -> String {
     }
 }
 
-/// The digest of `status`: SHA-256 of its JSON, which has no clock.
+/// The digest of `status`: SHA-256 of its JSON as `--json` prints it, its
+/// keys in order, without `schema`, `digest` and `clock`, so a client
+/// recomputes it from the answer.
 fn digest_of(status: &Status) -> String {
-    charter::digest(&serde_json::to_string(status).unwrap_or_default())
+    let value = serde_json::to_value(status).unwrap_or(Value::Null);
+    charter::digest(&serde_json::to_string(&value).unwrap_or_default())
 }
 
 /// The item an event is about, if one.
@@ -323,7 +327,8 @@ impl Clock {
         };
         Self {
             now: utc(WIDEST),
-            run: Some(wide(u64::MAX)),
+            // A run is an open start, so it has a running row.
+            run: (!status.running.is_empty()).then(|| wide(u64::MAX)),
             rows: rows(status)
                 .into_iter()
                 .filter_map(|(item, last)| {

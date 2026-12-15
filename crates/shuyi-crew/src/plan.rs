@@ -14,7 +14,7 @@ use shuyi_crew::wave::{self, LiveRun, PlanV1};
 
 use crate::config::Config;
 use crate::run::ProjectCommand;
-use crate::store::{Kind, Store, open_starts};
+use crate::store::{Event, Kind, Store, open_starts};
 
 /// `plan`'s arguments.
 pub struct Args {
@@ -56,6 +56,12 @@ pub struct Planned {
     /// The run's cap; `None` when no item is ready, so nothing was
     /// measured.
     pub cap: Option<Cap>,
+    /// The runs in flight the plan saw, and the journal they were read
+    /// from: one snapshot of the store, so `status` shows the running
+    /// items the plan left out, never others.
+    pub live: Vec<LiveRun>,
+    /// The journal, as read with `live`.
+    pub events: Vec<Event>,
 }
 
 /// Runs `plan` in the project's root `root`.
@@ -97,9 +103,12 @@ pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned
         }
     }
     if ids.is_empty() {
+        let (live, events) = live_runs(root)?;
         return Ok(Planned {
             plan: shuyi_crew_plan::Plan::new(),
             cap: None,
+            live,
+            events,
         });
     }
 
@@ -135,7 +144,7 @@ pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned
         Conflicts { pairs: Vec::new() }
     };
 
-    let live = live_runs(root)?;
+    let (live, events) = live_runs(root)?;
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
@@ -171,6 +180,8 @@ pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned
     Ok(Planned {
         plan,
         cap: Some(cap),
+        live,
+        events,
     })
 }
 
@@ -187,8 +198,9 @@ fn print_json(plan: &shuyi_crew_plan::Plan) -> Result<(), String> {
 /// that holds claims with no open start (it claimed before it started, or
 /// kept its claims after it finished) is a run too, its item
 /// `branch:<branch>`, taking no slot, so no item that a claim would refuse
-/// is planned beside it.
-pub fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
+/// is planned beside it. Returned with the journal they were read from,
+/// under the same lock.
+pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
     let events = lock.events()?;
@@ -228,5 +240,5 @@ pub fn live_runs(root: &Path) -> Result<Vec<LiveRun>, String> {
             started: false,
         });
     }
-    Ok(live)
+    Ok((live, events))
 }

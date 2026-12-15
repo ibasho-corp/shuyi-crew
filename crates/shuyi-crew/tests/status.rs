@@ -10,6 +10,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 /// What `resources` lists for `rules.txt`: `rules`, exclusive.
 const LISTING: &str = r#"{"resources":[{"id":"rules","exclusive":true,"paths":["rules.txt"]}]}"#;
@@ -232,6 +233,21 @@ fn two_calls_on_unchanged_state_are_the_same_bytes_but_for_the_clock() {
     let (b, _) = status_json(&dir, &[]);
     assert_eq!(body(&first), body(&second));
     assert_eq!(a["digest"], b["digest"]);
+    // A client recomputes the digest from the answer: its JSON without
+    // `schema`, `digest` and `clock`, compact.
+    let mut rest = a.clone();
+    if let Value::Object(map) = &mut rest {
+        for key in ["schema", "digest", "clock"] {
+            map.remove(key);
+        }
+    }
+    let body_json = serde_json::to_string(&rest).unwrap_or_default();
+    let hash = Sha256::digest(body_json.as_bytes());
+    let hex: String = hash.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    });
+    assert_eq!(a["digest"], format!("sha256:{hex}"));
     assert_ne!(a["clock"]["now"], b["clock"]["now"], "a second apart");
     assert!(first.contains("clock        the run began "), "{first}");
     assert!(
@@ -349,6 +365,15 @@ fn a_claim_quotes_a_fresh_read_id_or_is_refused_with_its_cause() {
             .as_str()
             .is_some_and(|m| m.starts_with(&format!("charter changed since {fresh} (digest "))),
         "{v}"
+    );
+
+    // Only the exact guard is exempt: a path beside `--staged` is gated.
+    refused(&claim(&["--staged"]), "no --ack given");
+    // A call made as a worker is told to read the charter as it.
+    let out = claim(&["--as", "w3", "--ack", &read]);
+    assert!(
+        text(&out.stderr).contains("read `shuyi-crew charter --as w3` for a new id"),
+        "{out:?}"
     );
 
     // `claim --staged` is git's guard: it takes no read id.

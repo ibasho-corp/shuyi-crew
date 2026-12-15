@@ -273,11 +273,12 @@ pub struct Gate {
 
 /// Whether `words` are a state-changing call: `land <item>` (not `land
 /// --break`), or `claim <path>...` (not `claim --staged`, git's guard,
-/// which takes no read id).
+/// which takes no read id). Only those two exact forms are exempt: a
+/// `--staged` or `--break` after a path or an item is still gated.
 pub fn gated(words: &[&str]) -> bool {
     match words {
-        ["land", rest @ ..] => !rest.is_empty() && !rest.contains(&"--break"),
-        ["claim", rest @ ..] => !rest.is_empty() && !rest.contains(&"--staged"),
+        ["land", "--break", ..] | ["claim", "--staged", ..] => false,
+        ["land" | "claim", rest @ ..] => !rest.is_empty(),
         _ => false,
     }
 }
@@ -326,11 +327,14 @@ pub fn check(root: &Path, config: &Config, gate: &Gate, call: &str) -> Result<()
                 let value = serde_json::json!({
                     "error": ACK_REFUSED,
                     "cause": refusal.cause(),
-                    "message": refusal.message(),
+                    "message": refusal.message_as(gate.worker.as_deref()),
                 });
                 println!("{value}");
             } else {
-                eprintln!("shuyi-crew: {ACK_REFUSED}: {}", refusal.message());
+                eprintln!(
+                    "shuyi-crew: {ACK_REFUSED}: {}",
+                    refusal.message_as(gate.worker.as_deref())
+                );
             }
             Err(ExitCode::FAILURE)
         }
@@ -439,6 +443,9 @@ mod tests {
     fn land_and_claim_of_paths_are_gated_the_guard_and_the_break_are_not() {
         assert!(gated(&["land", "0001"]));
         assert!(gated(&["claim", "a.txt"]));
+        // Only the exact guard is exempt: paths around `--staged` are gated.
+        assert!(gated(&["claim", "a.txt", "--staged"]));
+        assert!(gated(&["land", "0001", "--break"]));
         assert!(!gated(&["claim", "--staged"]));
         assert!(!gated(&["land", "--break"]));
         assert!(!gated(&["land"]));

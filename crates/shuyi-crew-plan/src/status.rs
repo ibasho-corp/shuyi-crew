@@ -453,7 +453,7 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         for _ in 0..3 {
             let mut cut: Vec<String> = notes.iter().flatten().cloned().collect();
             cut.push(format!(
-                "over the budget by {over} bytes: nothing more is cut"
+                "over the budget by {over} bytes as measured: nothing more is cut"
             ));
             status.limits.cut = cut;
             over = measure(&status).saturating_sub(budget);
