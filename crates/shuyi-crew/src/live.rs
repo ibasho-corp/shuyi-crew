@@ -48,9 +48,14 @@ pub const HELP: &str = "\
                                   let go of this branch's claims, or
                                   <branch>'s, on origin too
   shuyi-crew watch [--every <seconds>] [--once] [--base <ref>]
+            [--until-event --after E<n>]
                                   merge every pair of live branches, and each
                                   with <ref> (origin/main), every <seconds>
-                                  (60); journal each new conflict
+                                  (60); journal each new conflict;
+                                  --until-event: exit 0, printing them, at the
+                                  first pass after which the journal holds an
+                                  event the conduct skill acts on with an id
+                                  after E<n>, whoever wrote it
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -73,6 +78,8 @@ pub enum Live {
         once: bool,
         /// What each branch is merged with too.
         base: String,
+        /// Until an event the conductor acts on comes after `E<n>`.
+        until: Option<u64>,
     },
 }
 
@@ -349,9 +356,38 @@ fn repo_path(path: &str) -> Result<String, String> {
 
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
     let (mut every, mut once, mut base) = (60, false, "origin/main".to_owned());
+    let (mut until, mut after) = (false, None);
     loop {
         flags = match flags {
-            [] => return Ok(Live::Watch { every, once, base }),
+            [] => {
+                let until = match (until, after) {
+                    (true, Some(n)) if !once => Some(n),
+                    (false, None) => None,
+                    _ => {
+                        return Err("`--until-event` and `--after E<n>` go together, without \
+                             `--once`"
+                            .to_owned());
+                    }
+                };
+                return Ok(Live::Watch {
+                    every,
+                    once,
+                    base,
+                    until,
+                });
+            }
+            ["--until-event", rest @ ..] => {
+                until = true;
+                rest
+            }
+            ["--after", e, rest @ ..] => {
+                after = Some(
+                    e.strip_prefix('E')
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .ok_or_else(|| format!("`--after` takes an event id E<n>, not `{e}`"))?,
+                );
+                rest
+            }
             ["--once", rest @ ..] => {
                 once = true;
                 rest
@@ -438,7 +474,12 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             }
             println!("released the claims of `{holder}`");
         }
-        Live::Watch { every, once, base } => loop {
+        Live::Watch {
+            every,
+            once,
+            base,
+            until,
+        } => loop {
             let (events, notes) = {
                 let lock = store.lock()?;
                 watch::pass(&lock, root, &writer, &base)?
@@ -446,14 +487,26 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
-            for event in events {
+            // With `--until-event`, what this pass wrote is printed with
+            // the rest of what it waited for, once.
+            for event in events.iter().filter(|_| until.is_none()) {
                 println!(
                     "{}",
-                    serde_json::to_string(&event).map_err(|e| e.to_string())?
+                    serde_json::to_string(event).map_err(|e| e.to_string())?
                 );
             }
             if once {
                 break;
+            }
+            if let Some(n) = until {
+                let events = store.events()?;
+                let new = watch::after(&events, n);
+                if !new.is_empty() {
+                    for e in new {
+                        println!("{}", serde_json::to_string(e).map_err(|e| e.to_string())?);
+                    }
+                    break;
+                }
             }
             std::thread::sleep(Duration::from_secs(every));
         },

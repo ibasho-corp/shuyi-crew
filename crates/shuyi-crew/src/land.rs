@@ -206,6 +206,7 @@ fn land(
         mutated: false,
         published: false,
         said: Vec::new(),
+        mark: std::cell::Cell::new(std::time::Instant::now()),
         guarded: None,
         at: None,
     };
@@ -299,6 +300,9 @@ struct Lander<'a> {
     published: bool,
     /// What it said already while it waited for the lock, each said once.
     said: Vec<String>,
+    /// When the step now running began: the last step's event, or the
+    /// lock's take (ticket 3708 journals each step's duration).
+    mark: std::cell::Cell<std::time::Instant>,
     /// The commit the guard of reserved ids checked, and what it passed
     /// on: re-checked right before the push or merge (ticket 0036).
     guarded: Option<(String, crate::id::Guarded)>,
@@ -323,6 +327,8 @@ impl Lander<'_> {
     }
 
     fn lock_event(&self, item: &str, lock: Lock, action: &str, why: &str) -> Result<(), String> {
+        // The first step's time starts once the lock is the lander's.
+        self.mark.set(std::time::Instant::now());
         self.note(Kind::LandLock {
             item: item.to_owned(),
             lock: match lock {
@@ -344,6 +350,9 @@ impl Lander<'_> {
         commit: Option<String>,
         paths: Vec<String>,
     ) -> Result<(), String> {
+        let now = std::time::Instant::now();
+        let ms = u64::try_from(now.duration_since(self.mark.replace(now)).as_millis())
+            .unwrap_or(u64::MAX);
         self.note(Kind::LandStep {
             item: self.item.to_owned(),
             step: step.to_owned(),
@@ -352,6 +361,7 @@ impl Lander<'_> {
             log: log.map(|l| l.display().to_string()),
             commit,
             paths,
+            ms: Some(ms),
         })
     }
 

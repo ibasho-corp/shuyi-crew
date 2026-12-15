@@ -652,6 +652,7 @@ mod tests {
                 log: None,
                 commit: None,
                 paths: vec![],
+                ms: None,
             },
         }
     }

@@ -175,6 +175,10 @@ pub enum Kind {
         commit: Option<String>,
         /// A rebase's paths whose conflict was taken from `main`.
         paths: Vec<String>,
+        /// The step's wall-clock milliseconds (ticket 3708); none in an
+        /// event written before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ms: Option<u64>,
     },
     /// The user's answer to a floor question (`push-main`): the floor is
     /// what leaves the machine.
@@ -1590,6 +1594,7 @@ mod tests {
                 log: None,
                 commit: None,
                 paths: vec![],
+                ms: None,
             },
             Kind::Floor {
                 question: w(),

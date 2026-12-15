@@ -12,6 +12,41 @@ use crate::claim::{runs, sweep};
 use crate::git;
 use crate::store::{Event, Kind, Locked, Writer, parent_holder};
 
+/// The kinds the conduct skill's journal-event table acts on (ticket
+/// 3708): `watch --until-event` ends on one of them.
+pub const ACTS_ON: [&str; 9] = [
+    "conflict",
+    "cleared",
+    "finish",
+    "outcome-unknown",
+    "problem",
+    "resolved",
+    "report",
+    "rework",
+    "land-step",
+];
+
+/// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
+/// them: this watcher, a `watch --once` of the user's or another
+/// session's, or a run. The state is read from the journal, never waited
+/// for as an edge.
+pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
+    events
+        .iter()
+        .filter(|e| {
+            e.id.trim_start_matches('E')
+                .parse::<u64>()
+                .is_ok_and(|n| n > after)
+        })
+        .filter(|e| {
+            serde_json::to_value(&e.kind)
+                .ok()
+                .and_then(|v| v["kind"].as_str().map(|k| ACTS_ON.contains(&k)))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
 /// One pass: lets go of runs that are gone, then merges each pair of the
 /// live branches, and each with `base` when it exists. Returns the events
 /// it wrote and its notes.
@@ -123,5 +158,45 @@ fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Vec<String>>, Strin
             args.join(" "),
             git::reason(&out)
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(n: u64, kind: Kind) -> Event {
+        Event {
+            v: crate::store::VERSION,
+            id: format!("E{n}"),
+            at: 0,
+            branch: None,
+            head: None,
+            kind,
+        }
+    }
+
+    #[test]
+    fn only_an_acted_on_event_after_the_cursor_ends_the_wait() {
+        let pair = || Kind::Cleared {
+            a: "a".to_owned(),
+            b: "b".to_owned(),
+        };
+        let events = [
+            event(1, pair()),
+            event(2, Kind::Claim { resources: vec![] }),
+            event(
+                3,
+                Kind::Compacted {
+                    worker: "w".to_owned(),
+                },
+            ),
+            event(4, pair()),
+        ];
+        let ids = |n| -> Vec<&str> { after(&events, n).iter().map(|e| e.id.as_str()).collect() };
+        assert_eq!(ids(0), ["E1", "E4"]);
+        assert_eq!(ids(1), ["E4"]);
+        assert_eq!(ids(4), Vec::<&str>::new());
+        assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
     }
 }

@@ -136,7 +136,8 @@
         "code": { "type": ["integer", "null"] },
         "log": { "type": ["string", "null"] },
         "commit": { "type": ["string", "null"] },
-        "paths": { "type": "array", "items": { "type": "string" } }
+        "paths": { "type": "array", "items": { "type": "string" } },
+        "ms": { "type": "integer", "minimum": 0, "description": "The step's wall-clock milliseconds; none in an event written before ticket 3708." }
       }
     },
     "floor": {
