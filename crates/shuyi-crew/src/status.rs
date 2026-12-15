@@ -7,7 +7,7 @@
 //! [`fit`](shuyi_crew_plan::fit) keeps it to the budget. The digest is
 //! SHA-256 of the answer's JSON without the clock, which goes beside it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
@@ -272,8 +272,16 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
                 end(&mut runs, &mut last, item, run);
             }
             Kind::OutcomeUnknown { item, start, .. } => {
-                let run = start_number(start).and_then(|n| runs.of.get(&n).copied());
-                end(&mut runs, &mut last, item, run);
+                // As the store does: the sweep closes only the start it
+                // names, and the run ends once none of its starts is open.
+                match start_number(start).filter(|n| runs.of.contains_key(n)) {
+                    Some(n) => {
+                        if let Some(run) = runs.close_start(n) {
+                            clear(&mut last, item, run);
+                        }
+                    }
+                    None => end(&mut runs, &mut last, item, None),
+                }
             }
             _ => {}
         }
@@ -283,8 +291,11 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
     checks
 }
 
-/// The journal's runs, replayed: one item on one branch, from its first
-/// start until it is closed.
+/// The journal's runs, replayed as the store replays them: one item on one
+/// branch, from its first start until none of its starts is open. A
+/// finish closes every start of its run; an `outcome-unknown` only the
+/// start it names (a sweep may close a run from before 0014 one start at
+/// a time).
 #[derive(Default)]
 struct Runs<'a> {
     /// The open run of each item on each branch, by its id.
@@ -293,6 +304,8 @@ struct Runs<'a> {
     of: BTreeMap<u64, u64>,
     /// Each run's item and branch.
     key: BTreeMap<u64, (&'a str, &'a str)>,
+    /// Each open run's starts still open.
+    starts: BTreeMap<u64, BTreeSet<u64>>,
 }
 
 impl<'a> Runs<'a> {
@@ -302,15 +315,30 @@ impl<'a> Runs<'a> {
         let run = *self.open.entry((item, branch)).or_insert(n);
         self.of.insert(n, run);
         self.key.insert(run, (item, branch));
+        self.starts.entry(run).or_default().insert(n);
     }
 
-    /// The run `run` is closed.
+    /// The run `run` is closed, every start of it.
     fn close(&mut self, run: u64) {
+        self.starts.remove(&run);
         if let Some(key) = self.key.get(&run)
             && self.open.get(key) == Some(&run)
         {
             self.open.remove(key);
         }
+    }
+
+    /// The start `n` alone is closed: its run, when that was its last
+    /// open start, which then ends.
+    fn close_start(&mut self, n: u64) -> Option<u64> {
+        let run = *self.of.get(&n)?;
+        let open = self.starts.get_mut(&run)?;
+        open.remove(&n);
+        if !open.is_empty() {
+            return None;
+        }
+        self.close(run);
+        Some(run)
     }
 }
 
@@ -697,6 +725,35 @@ mod tests {
             finish_of(4, None, "b"),
         ];
         assert_eq!(failing(&events), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn a_partly_swept_legacy_run_keeps_its_check_until_its_last_start_ends() {
+        let swept = |id, start: &str| {
+            let kind = Kind::OutcomeUnknown {
+                item: "a".to_owned(),
+                start: start.to_owned(),
+                why: "gone".to_owned(),
+            };
+            event(id, kind)
+        };
+        // E1 and E2 are one run; a sweep closes E1 alone, so the run is
+        // still open on `b` when its check fails, and that check is its.
+        let events = [
+            start_on(1, "b"),
+            start_on(2, "b"),
+            swept(3, "E1"),
+            on(step(4, "a", false), "b"),
+        ];
+        assert_eq!(failing(&events), [4]);
+        // The finish of E2 ends the run, and clears its check.
+        let mut finished = events.to_vec();
+        finished.push(finish_of(5, Some("E2"), "main"));
+        assert_eq!(failing(&finished), Vec::<u64>::new());
+        // So does the sweep of its last start.
+        let mut swept_all = events.to_vec();
+        swept_all.push(swept(5, "E2"));
+        assert_eq!(failing(&swept_all), Vec::<u64>::new());
     }
 
     #[test]
