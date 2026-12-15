@@ -112,9 +112,15 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
              and takes no --ack"
                 .to_owned(),
         ),
-        ["claim", paths @ ..] if !paths.is_empty() && !paths[0].starts_with("--") => Ok(
-            Live::Claim(Some(paths.iter().map(|p| (*p).to_owned()).collect())),
-        ),
+        ["claim", paths @ ..] if let Some(flag) = paths.iter().find(|p| p.starts_with("--")) => {
+            Err(format!(
+                "`claim` takes `--staged` or paths, not `{flag}`: a path that starts with \
+                 `--` is written `./{flag}`"
+            ))
+        }
+        ["claim", paths @ ..] if !paths.is_empty() => Ok(Live::Claim(Some(
+            paths.iter().map(|p| (*p).to_owned()).collect(),
+        ))),
         ["claim", ..] => Err("`claim` takes `--staged` or paths".to_owned()),
         ["release"] => Ok(Live::Release(None)),
         ["release", "--holder", holder] => Ok(Live::Release(Some((*holder).to_owned()))),

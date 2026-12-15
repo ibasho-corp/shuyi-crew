@@ -21,7 +21,7 @@ In this order:
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
 | `blocked` | the held items whose why is a blocker not done |
-| `checks` | each item's last `checks` landing step, when it failed and the item hasn't ended since |
+| `checks` | each item's last `checks` landing step, when it failed and its run (the item's last start on that branch) hasn't ended since: a late finish of an earlier run keeps a successor's failure |
 | `playtest`, `questions` | none yet: no store holds them (3710, 3712) |
 | `next_action` | the one next step |
 | `limits` | the budget, and what was cut |
@@ -65,7 +65,8 @@ Two calls on the same state are the same bytes but for the clock. The
 `clock`, compact and its keys in order, as `--json` prints it: a client
 recomputes it from the answer. The plan, the running rows and the ages
 come from one read of the store, so an item is never both running and
-in the next wave. `--since <digest>` answers one line, `unchanged  <digest>`,
+in the next wave; the answer also leaves out of the next wave any item
+it lists as running. `--since <digest>` answers one line, `unchanged  <digest>`,
 and the clock, when the digest is that one still, and the whole answer
 otherwise.
 

@@ -223,12 +223,23 @@ fn number(event: &Event) -> u64 {
     event.id.trim_start_matches('E').parse().unwrap_or(0)
 }
 
-/// Each item's last `checks` landing step when it failed and the item
-/// hasn't ended since, in the journal's order.
+/// Each item's last `checks` landing step when it failed and its run
+/// hasn't ended since, in the journal's order. A check belongs to the run
+/// of the last start of its item on its branch before it; a `finish` or
+/// `outcome-unknown` clears it only when it closes that run, so a late
+/// finish of an earlier run never hides a successor's failure.
 fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
-    let mut last: BTreeMap<&str, Option<CheckIn>> = BTreeMap::new();
+    // Each item's last start on each branch: its number.
+    let mut starts: BTreeMap<(&str, &str), u64> = BTreeMap::new();
+    // Each item's last check, if it failed, with its run's start.
+    let mut last: BTreeMap<&str, Failed> = BTreeMap::new();
+    let start_number = |id: &str| id.trim_start_matches('E').parse::<u64>().ok();
     for e in events {
+        let branch = e.branch.as_deref().unwrap_or_default();
         match &e.kind {
+            Kind::Start { item, .. } => {
+                starts.insert((item, branch), number(e));
+            }
             Kind::LandStep {
                 item,
                 step,
@@ -236,23 +247,49 @@ fn failing_checks(events: &[Event]) -> Vec<CheckIn> {
                 code,
                 ..
             } if step == "checks" => {
-                let failed = (!ok).then(|| CheckIn {
-                    item: item.clone(),
-                    step: step.clone(),
-                    event: number(e),
-                    code: *code,
+                let run = starts.get(&(item.as_str(), branch)).copied();
+                let failed = (!ok).then(|| {
+                    let check = CheckIn {
+                        item: item.clone(),
+                        step: step.clone(),
+                        event: number(e),
+                        code: *code,
+                    };
+                    (check, run)
                 });
                 last.insert(item, failed);
             }
-            Kind::Finish { item, .. } | Kind::OutcomeUnknown { item, .. } => {
-                last.insert(item, None);
+            Kind::Finish { item, start, .. } => {
+                let closes = match start {
+                    Some(id) => start_number(id),
+                    // A finish from before 0014 closes its own branch's run.
+                    None => starts.get(&(item.as_str(), branch)).copied(),
+                };
+                clear(&mut last, item, closes);
+            }
+            Kind::OutcomeUnknown { item, start, .. } => {
+                clear(&mut last, item, start_number(start));
             }
             _ => {}
         }
     }
-    let mut checks: Vec<CheckIn> = last.into_values().flatten().collect();
+    let mut checks: Vec<CheckIn> = last.into_values().flatten().map(|(c, _)| c).collect();
     checks.sort_by_key(|c| c.event);
     checks
+}
+
+/// An item's last check when it failed, and its run's start, if known.
+type Failed = Option<(CheckIn, Option<u64>)>;
+
+/// Clears `item`'s failed check when the run `closes` ends it: its own
+/// run, or any run when the check's run isn't known.
+fn clear(last: &mut BTreeMap<&str, Failed>, item: &str, closes: Option<u64>) {
+    if let Some(slot) = last.get_mut(item)
+        && let Some((_, run)) = slot
+        && (run.is_none() || *run == closes)
+    {
+        *slot = None;
+    }
 }
 
 /// The wall clock beside the answer: outside its digest, its `--since`
@@ -508,6 +545,57 @@ mod tests {
                 paths: vec![],
             },
         }
+    }
+
+    fn on(mut e: Event, branch: &str) -> Event {
+        e.branch = Some(branch.to_owned());
+        e
+    }
+
+    fn event(id: u64, kind: Kind) -> Event {
+        Event {
+            kind,
+            ..step(id, "x", true)
+        }
+    }
+
+    #[test]
+    fn a_late_finish_of_an_earlier_run_keeps_a_successors_failed_check() {
+        let start = |id, b: &str| {
+            let kind = Kind::Start {
+                item: "a".to_owned(),
+                worktree: "w".to_owned(),
+            };
+            on(event(id, kind), b)
+        };
+        let finish = |id, start: &str| {
+            let kind = Kind::Finish {
+                item: "a".to_owned(),
+                outcome: "landed".to_owned(),
+                start: Some(start.to_owned()),
+            };
+            on(event(id, kind), "main")
+        };
+        let swept = Kind::OutcomeUnknown {
+            item: "a".to_owned(),
+            start: "E1".to_owned(),
+            why: "gone".to_owned(),
+        };
+        // b1's run is swept, a successor starts on b2 and fails its
+        // checks, then the earlier run's late outcome arrives.
+        let events = [
+            start(1, "b1"),
+            event(2, swept),
+            start(3, "b2"),
+            on(step(4, "a", false), "b2"),
+            finish(5, "E1"),
+        ];
+        let failing: Vec<u64> = failing_checks(&events).iter().map(|c| c.event).collect();
+        assert_eq!(failing, [4]);
+        // The successor's own finish clears it.
+        let mut ended = events.to_vec();
+        ended.push(finish(6, "E3"));
+        assert_eq!(failing_checks(&ended), Vec::<CheckIn>::new());
     }
 
     #[test]

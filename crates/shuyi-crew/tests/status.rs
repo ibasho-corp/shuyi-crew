@@ -367,8 +367,16 @@ fn a_claim_quotes_a_fresh_read_id_or_is_refused_with_its_cause() {
         "{v}"
     );
 
-    // Only the exact guard is exempt: a path beside `--staged` is gated.
-    refused(&claim(&["--staged"]), "no --ack given");
+    // Only the exact guard is exempt: a path beside `--staged` is never
+    // claimed without a read id, and a path that looks like a flag is
+    // refused, never dropped.
+    assert_eq!(claim(&["--staged"]).status.code(), Some(2));
+    let out = claim(&["--ack", &read, "--frob"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        text(&out.stderr).contains("is written `./--frob`"),
+        "{out:?}"
+    );
     // A call made as a worker is told to read the charter as it.
     let out = claim(&["--as", "w3", "--ack", &read]);
     assert!(

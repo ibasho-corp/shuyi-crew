@@ -235,9 +235,13 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         }
     };
     let plan = &input.plan;
+    // A running item is never in the next wave: whatever store reads the
+    // plan and the runs came from, the answer never tells a conductor to
+    // start what it lists as running.
+    let running_item = |item: &str| input.running.iter().any(|r| r.item == item);
     let mut held = Vec::new();
     let mut blocked = Vec::new();
-    for h in &plan.held {
+    for h in plan.held.iter().filter(|h| !running_item(h.item.as_str())) {
         let last = of_item(h.item.as_str());
         let row = HeldRow {
             item: h.item.as_str().to_owned(),
@@ -277,11 +281,13 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         run: plan
             .run
             .iter()
+            .filter(|i| !running_item(i.as_str()))
             .map(|i| wave_row(i.as_str(), Vec::new()))
             .collect(),
         speculative: plan
             .speculative
             .iter()
+            .filter(|i| !running_item(i.as_str()))
             .map(|i| {
                 let after = plan
                     .edges
@@ -737,6 +743,27 @@ mod tests {
         let a = text(&fit(status(&input(40), BUDGET), 2_000, bytes), "d");
         let b = text(&fit(status(&input(40), BUDGET), 2_000, bytes), "d");
         assert_eq!(a, b);
+    }
+
+    /// Guard of the single-snapshot fix: a plan read before `0002`
+    /// started, with runs read after, still never lists `0002` both as
+    /// running and in the next wave, nor tells a conductor to start it.
+    #[test]
+    fn a_running_item_is_never_in_the_next_wave() {
+        let mut i = input(0);
+        i.running[0].item = "0002".to_owned();
+        i.plan = plan(&["0002", "0003"], &[("0002", Code::Cap)]);
+        i.plan.speculative = vec![ItemId::from("0002")];
+        let s = status(&i, BUDGET);
+        let ids = |rows: &[WaveRow]| rows.iter().map(|r| r.item.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&s.next_wave.run), ["0003"]);
+        assert_eq!(s.next_wave.speculative, Vec::<WaveRow>::new());
+        assert!(s.next_wave.held.is_empty() && s.blocked.is_empty());
+        assert!(
+            s.next_action.starts_with("Start a worker on 0003"),
+            "{}",
+            s.next_action
+        );
     }
 
     #[test]
