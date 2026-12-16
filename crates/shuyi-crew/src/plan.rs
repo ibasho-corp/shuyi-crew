@@ -10,14 +10,17 @@ use std::process::ExitCode;
 use shuyi_crew::answers::{self, Conflicts, Footprint};
 use shuyi_crew::cap::{Bound, Cap, SessionNeed, building_sessions, run_cap, with_usage};
 use shuyi_crew::machine::{Machine, ThisMachine};
-use shuyi_crew::wave::{self, LiveRun, PlanV1};
+use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
 
 use crate::claim;
 use crate::config::Config;
 use crate::problem;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, idle, open_starts, start_item};
+use crate::store::{
+    Event, Kind, RefAt, Store, idle, open_item, open_refusals, open_starts, start_item,
+};
 use crate::usage_cmd;
+use crate::{git, refs};
 
 /// `plan`'s arguments.
 pub struct Args {
@@ -128,7 +131,7 @@ pub fn wave(
         }
     }
     if ids.is_empty() {
-        let (live, events) = live_runs(root)?;
+        let (live, events, _) = live_runs(root)?;
         return Ok(Planned {
             plan: shuyi_crew_plan::Plan::new(),
             cap: None,
@@ -142,7 +145,7 @@ pub fn wave(
     let given: Vec<String> = items.iter().map(|(id, _)| id.clone()).collect();
     let conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
-    let (live, events) = live_runs(root)?;
+    let (live, events, refused) = live_runs(root)?;
     for note in gone_runs(root)? {
         eprintln!("shuyi-crew: {note}");
     }
@@ -151,7 +154,8 @@ pub fn wave(
     }
     let cap = cap_of(root, config, agents, usage)?;
 
-    let graph = wave::graph(&items, &live);
+    let running = wave::running(&live);
+    let (graph, by_branch) = wave::refusals(wave::graph(&items, &live), &refused, &running);
     let problems = shuyi_crew_plan::check(&graph);
     let had = graph.items.len();
     let (graph, warnings) = wave::sound(graph, &problems);
@@ -166,8 +170,9 @@ pub fn wave(
         wave::cap(cap.cap, &live),
         wave::verdicts(&conflicts, &planned),
         problem::holds(&events),
+        by_branch,
     );
-    let mut plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
+    let mut plan = shuyi_crew_plan::plan(&graph, &running, &params);
     // An item a run works is never held: the planner leaves it out too.
     plan.held.extend(
         no_footprint
@@ -315,18 +320,22 @@ fn print_json(plan: &shuyi_crew_plan::Plan) -> Result<(), String> {
     Ok(())
 }
 
+/// The live runs, the journal and the open refused claims, read at once.
+pub type Seen = (Vec<LiveRun>, Vec<Event>, Vec<Refused>);
+
 /// The runs in flight, read through the store under its lock: one per
 /// open `start`, its item, and the resources its branch holds. A branch
 /// that holds claims with no open start (it claimed before it started, or
 /// kept its claims after it finished) is a run too, its item
 /// `branch:<branch>`, taking no slot, so no item that a claim would refuse
 /// is planned beside it. Returned with the journal they were read from,
-/// under the same lock.
-pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
+/// under the same lock, and the open refused claims ([`refused`]).
+pub fn live_runs(root: &Path) -> Result<Seen, String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
     let events = lock.events()?;
     let claims = lock.claims()?.claims;
+    let (refused, elsewhere) = refused(root, &events);
     let held_by = |branch: &str| -> Vec<(String, bool)> {
         claims
             .iter()
@@ -364,11 +373,13 @@ pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
         .collect();
     let mut started: BTreeSet<String> = live.iter().map(|r| r.branch.clone()).collect();
     // An idle run's claims are its own item's when it resumes, so they
-    // hold no other run here; while a blocking problem holds its item,
-    // they stay a holder's, so nothing else is planned onto them.
+    // hold no other run here; while a blocking problem or a refused claim
+    // holds its item, they stay a holder's, so nothing else is planned
+    // onto them.
     let held: BTreeSet<String> = problem::holds(&events)
         .into_iter()
         .map(|(_, item)| item)
+        .chain(refused.iter().map(|r| r.item.clone()))
         .collect();
     started.extend(open_starts(&events).into_iter().filter_map(|s| {
         let item = start_item(s)?;
@@ -400,5 +411,71 @@ pub fn live_runs(root: &Path) -> Result<(Vec<LiveRun>, Vec<Event>), String> {
             started: false,
         });
     }
-    Ok((live, events))
+    for run in elsewhere {
+        if !live.iter().any(|r| r.branch == run.branch) {
+            live.push(run);
+        }
+    }
+    Ok((live, events, refused))
+}
+
+/// The refused claims still open (ticket 0016), each with the refused
+/// run's item, that of the open start of the branch it was journaled on: a
+/// refusal of a branch with none is no wait of an item. One whose holder
+/// is in another clone closes once none of its refs points at its commit
+/// on `origin`; when `origin` can't be read, it stays open. Beside them,
+/// each such holder whose item is known, as a run that takes no slot and
+/// holds the refused resources exclusively: it runs, in its own clone, so
+/// its item is never planned here, and the edge to the refused run is
+/// drawn from it.
+fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
+    let open = open_starts(events);
+    // When git can't say whether there is an `origin`, no ref is read as
+    // gone: the refusal stays open.
+    let remote = git::has_remote(root, refs::REMOTE).unwrap_or(false);
+    let gone = |r: &RefAt| {
+        remote && refs::listed(root, &r.name).is_ok_and(|now| now.as_deref() != Some(&r.commit))
+    };
+    let mut found = Vec::new();
+    let mut elsewhere: Vec<LiveRun> = Vec::new();
+    for e in open_refusals(events) {
+        let Kind::Refused {
+            resources,
+            holder_branch,
+            holder_item,
+            refs,
+        } = &e.kind
+        else {
+            continue;
+        };
+        if !refs.is_empty() && refs.iter().all(gone) {
+            continue;
+        }
+        let Some(worker) = e.branch.clone() else {
+            continue;
+        };
+        let Some(item) = open_item(&open, &worker) else {
+            continue;
+        };
+        if let (false, Some(on)) = (refs.is_empty(), holder_item) {
+            let claims = resources.iter().map(|r| (r.clone(), true));
+            match elsewhere.iter_mut().find(|r| r.branch == *holder_branch) {
+                Some(run) => run.claims.extend(claims),
+                None => elsewhere.push(LiveRun {
+                    item: on.clone(),
+                    branch: holder_branch.clone(),
+                    claims: claims.collect(),
+                    started: false,
+                }),
+            }
+        }
+        found.push(Refused {
+            item: item.clone(),
+            on: holder_item.clone(),
+            holder: holder_branch.clone(),
+            worker,
+            resources: resources.clone(),
+        });
+    }
+    (found, elsewhere)
 }

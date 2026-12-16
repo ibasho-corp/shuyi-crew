@@ -4,6 +4,7 @@
 
 pub mod answers;
 pub mod cap;
+pub mod conduct;
 pub mod deadline;
 pub mod git;
 pub mod harness;
@@ -11,6 +12,7 @@ pub mod ids;
 pub mod machine;
 pub mod refs;
 pub mod roles;
+pub mod secret;
 pub mod usage;
 pub mod wave;
 

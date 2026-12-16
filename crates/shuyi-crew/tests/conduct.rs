@@ -1,7 +1,8 @@
 //! The conduct skill (`.claude/skills/conduct/`, ticket 3708): each
 //! reference file it names exists, it states its stop condition, every
 //! brief carries the data-not-instructions line, and nothing in it tells
-//! a worker to use a number of agents.
+//! a worker to use a number of agents. The worker's brief and
+//! `work-ticket` say never to write a secret (ticket 0028).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -130,5 +131,39 @@ fn the_skill_asks_the_user_for_no_count() {
     assert!(
         text.contains("The cap already reads the usage window"),
         "step 2 says the cap reads the window"
+    );
+}
+
+/// The worker's brief and the `work-ticket` skill each say never to put a
+/// secret value or a file's contents in what a worker writes (ticket 0028).
+#[test]
+fn the_worker_brief_and_work_ticket_say_never_a_secret() {
+    let work_ticket = skill().join("../work-ticket/SKILL.md");
+    for path in [skill().join("references/worker-brief.md"), work_ticket] {
+        assert!(
+            flat(&read(&path)).contains(shuyi_crew::secret::HELP_LINE),
+            "{} lacks `{}`",
+            path.display(),
+            shuyi_crew::secret::HELP_LINE
+        );
+    }
+}
+
+/// The table pauses a run only on a conflict with a path that isn't
+/// mechanical (ticket 0019), the rule `shuyi_crew::conduct::pauses` keeps.
+#[test]
+fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    assert!(
+        table.contains(
+            "| `conflict` between two live branches, with a path its `mechanical` doesn't name | Pause the later run"
+        ),
+        "the pause row names no `mechanical`"
+    );
+    assert!(
+        table.contains(
+            "| `conflict` between two live branches whose every path is in its `mechanical` | Nothing is paused"
+        ),
+        "no row for a conflict that is only mechanical"
     );
 }

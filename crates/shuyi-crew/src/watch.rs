@@ -2,19 +2,21 @@
 //! the base, in memory (`git merge-tree --write-tree`), and journals a
 //! conflict when a pair starts to conflict, or conflicts on other paths,
 //! and `cleared` when it merges cleanly again. What the journal last said
-//! of a pair is its state, so a pair that keeps conflicting is one event,
-//! across passes and across watchers.
+//! of a pair (its paths, and which are mechanical, ticket 0019) is its
+//! state, so a pair that keeps conflicting is one event, across passes
+//! and across watchers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::claim::{runs, sweep};
 use crate::git;
+use crate::run::ProjectCommand;
 use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
 /// 3708): `watch --until-event` ends on one of them.
-pub const ACTS_ON: [&str; 9] = [
+pub const ACTS_ON: [&str; 10] = [
     "conflict",
     "cleared",
     "finish",
@@ -24,6 +26,7 @@ pub const ACTS_ON: [&str; 9] = [
     "report",
     "rework",
     "land-step",
+    "refused",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -51,7 +54,10 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
 /// lock itself, and deletes their refs on `origin` without it, ticket
 /// 0059), then, under the lock, clears the pairs of a branch that is no
 /// longer a live run, and merges each pair of the live branches, and each
-/// with `base` when it exists. Returns the events it wrote and its notes.
+/// with `base` when it exists. A conflicting path is marked mechanical
+/// when [`mechanical`] says so, the project's `resources` command
+/// (`resources`, its line) read for it. Returns the events it wrote and
+/// its notes.
 ///
 /// Only the store's errors end it (ticket 0017): a pair git can't merge
 /// is a note naming it and git's reason, and the other pairs are still
@@ -61,6 +67,7 @@ pub fn pass(
     root: &Path,
     writer: &Writer,
     base: &str,
+    resources: Option<&str>,
 ) -> Result<(Vec<Event>, Vec<String>), String> {
     let mut notes = sweep(store, root, writer)?;
     let held = store.lock()?;
@@ -79,7 +86,7 @@ pub fn pass(
                 .map(|b| (a.clone(), b.clone())),
         );
     }
-    if git::run(
+    let has_base = git::run(
         root,
         &[
             "rev-parse",
@@ -88,8 +95,8 @@ pub fn pass(
             &format!("{base}^{{commit}}"),
         ],
     )
-    .is_ok_and(|o| o.status.success())
-    {
+    .is_ok_and(|o| o.status.success());
+    if has_base {
         pairs.extend(branches.iter().map(|a| (a.clone(), base.to_owned())));
     } else {
         notes.push(format!(
@@ -105,27 +112,58 @@ pub fn pass(
         (ran.contains(side) && !live.contains(side))
             .then(|| format!("`{side}` is no longer a live run"))
     })?;
-    let (merged, merge_notes) = merge(lock, root, writer, pairs)?;
+    let marking = Marking {
+        base: has_base.then_some(base),
+        resources,
+    };
+    let (merged, merge_notes) = merge(lock, root, writer, pairs, &marking)?;
     written.extend(merged);
     notes.extend(merge_notes);
     Ok((written, notes))
 }
 
+/// What marks a conflicting path mechanical: the base, when it exists
+/// (a pair with it is a branch and the base; each run's range starts at
+/// its fork with it), and the project's `resources` command's line.
+#[derive(Debug, Clone, Copy, Default)]
+struct Marking<'a> {
+    base: Option<&'a str>,
+    resources: Option<&'a str>,
+}
+
 /// Merges each of `pairs`, and journals what changed: a conflict that
-/// starts or moves to other paths, or a pair that merges cleanly again. A
-/// pair git can't merge (a branch deleted since the runs were read, a ref
-/// git can't read) is a note, its state kept. Only the store's errors end
-/// it.
+/// starts, moves to other paths or changes its marks, or a pair that
+/// merges cleanly again. A pair git can't merge (a branch deleted since
+/// the runs were read, a ref git can't read) is a note, its state kept.
+/// Only the store's errors end it.
 fn merge(
     lock: &Locked<'_>,
     root: &Path,
     writer: &Writer,
     pairs: Vec<(String, String)>,
+    marking: &Marking<'_>,
 ) -> Result<(Vec<Event>, Vec<String>), String> {
     let mut last = last_states(&lock.events()?);
     let (mut written, mut notes) = (Vec::new(), Vec::new());
     for (a, b) in pairs {
-        let now = match conflicts(root, &a, &b) {
+        let state = |notes: &mut Vec<String>| -> Result<Option<State>, String> {
+            let Some(merged) = conflicts(root, &a, &b)? else {
+                return Ok(None);
+            };
+            // The runs whose commits a landing replays: the branch alone
+            // against the base, or both.
+            let runs: Vec<&str> = if marking.base == Some(b.as_str()) {
+                vec![a.as_str()]
+            } else {
+                vec![a.as_str(), b.as_str()]
+            };
+            let mechanical = marks(root, &merged, &runs, marking, notes)?;
+            Ok(Some(State {
+                paths: merged.paths,
+                mechanical,
+            }))
+        };
+        let now = match state(&mut notes) {
             Ok(now) => now,
             Err(e) => {
                 notes.push(format!(
@@ -137,7 +175,12 @@ fn merge(
         };
         let was = last.remove(&(a.clone(), b.clone())).flatten();
         let kind = match (now, was) {
-            (Some(paths), was) if was.as_ref() != Some(&paths) => Kind::Conflict { a, b, paths },
+            (Some(now), was) if was.as_ref() != Some(&now) => Kind::Conflict {
+                a,
+                b,
+                paths: now.paths,
+                mechanical: now.mechanical,
+            },
             (None, Some(_)) => Kind::Cleared { a, b, why: None },
             _ => continue,
         };
@@ -178,14 +221,33 @@ fn ran(events: &[Event]) -> BTreeSet<&str> {
         .collect()
 }
 
-/// What the journal last said of each pair: its conflicting paths, or
-/// `None` once cleared.
-fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<Vec<String>>> {
+/// What the journal says of a conflicting pair: its paths, and which of
+/// them are mechanical. A change of either is a new `conflict` event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct State {
+    paths: Vec<String>,
+    mechanical: Vec<String>,
+}
+
+/// What the journal last said of each pair: its state, or `None` once
+/// cleared.
+fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<State>> {
     let mut last = BTreeMap::new();
     for e in events {
         match &e.kind {
-            Kind::Conflict { a, b, paths } => {
-                last.insert((a.clone(), b.clone()), Some(paths.clone()));
+            Kind::Conflict {
+                a,
+                b,
+                paths,
+                mechanical,
+            } => {
+                last.insert(
+                    (a.clone(), b.clone()),
+                    Some(State {
+                        paths: paths.clone(),
+                        mechanical: mechanical.clone(),
+                    }),
+                );
             }
             Kind::Cleared { a, b, .. } => {
                 last.insert((a.clone(), b.clone()), None);
@@ -196,70 +258,224 @@ fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<Vec<String
     last
 }
 
-/// The paths on which `a` and `b` conflict, `None` when they merge
-/// cleanly. A branch is `refs/heads/<name>`; the base is as given.
+/// A merge that conflicts: its paths, in git's order, and those of them
+/// both sides have (a stage 2 and a stage 3 entry), so neither deleted.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Merged {
+    paths: Vec<String>,
+    both: BTreeSet<String>,
+}
+
+/// The commit `s` names: the branch `refs/heads/<s>` when there is one,
+/// else `s` as given (the base). One git can't read is an error naming it.
+fn commit_of(root: &Path, s: &str) -> Result<String, String> {
+    let name = if git::has_branch(root, s)? {
+        format!("refs/heads/{s}")
+    } else {
+        s.to_owned()
+    };
+    let args = [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{name}^{{commit}}"),
+    ];
+    let out = git::run(root, &args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(format!(
+            "`{s}` is no commit here (a branch deleted since the runs were read?): \
+             `git {}` exited {}",
+            args.join(" "),
+            out.status
+                .code()
+                .map_or_else(|| "on a signal".to_owned(), |c| c.to_string())
+        ))
+    }
+}
+
+/// How `a` and `b` merge: `None` when cleanly, else its conflicting paths
+/// and their stages.
 ///
 /// Each side is resolved to a commit first: `git merge-tree` exits 1, its
 /// "they conflict", for a side it can't read too, so a deleted branch
 /// would read as a conflict on no path (ticket 0017). An exit of 1 whose
 /// output doesn't start with a tree is an error for the same reason.
-fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Vec<String>>, String> {
-    let side = |s: &str| -> Result<String, String> {
-        let name = if git::has_branch(root, s)? {
-            format!("refs/heads/{s}")
-        } else {
-            s.to_owned()
-        };
-        let args = [
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{name}^{{commit}}"),
-        ];
-        let out = git::run(root, &args)?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        } else {
-            Err(format!(
-                "`{s}` is no commit here (a branch deleted since the runs were read?): \
-                 `git {}` exited {}",
-                args.join(" "),
-                out.status
-                    .code()
-                    .map_or_else(|| "on a signal".to_owned(), |c| c.to_string())
-            ))
-        }
-    };
-    let (a, b) = (side(a)?, side(b)?);
-    let args = [
-        "merge-tree",
-        "--write-tree",
-        "--name-only",
-        "--no-messages",
-        &a,
-        &b,
-    ];
+fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Merged>, String> {
+    let (a, b) = (commit_of(root, a)?, commit_of(root, b)?);
+    let args = ["merge-tree", "--write-tree", "-z", "--no-messages", &a, &b];
     let out = git::run(root, &args)?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut lines = stdout.lines();
-    let tree = lines
+    let tree = out
+        .stdout
+        .split(|&c| c == 0)
         .next()
-        .is_some_and(|l| !l.is_empty() && l.bytes().all(|c| c.is_ascii_hexdigit()));
+        .is_some_and(|t| !t.is_empty() && t.iter().all(u8::is_ascii_hexdigit));
     match out.status.code() {
         Some(0) => Ok(None),
-        // The tree, then each conflicting path, up to a blank line.
-        Some(1) if tree => Ok(Some(
-            lines
-                .take_while(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )),
+        Some(1) if tree => Ok(Some(stages(&out.stdout))),
         _ => Err(format!(
             "`git {}` failed: {}",
             args.join(" "),
             git::reason(&out)
         )),
     }
+}
+
+/// `merge-tree --write-tree -z`'s output read: the tree, then each stage
+/// of each conflicting path (`<mode> <oid> <stage>\t<path>`), up to an
+/// empty entry.
+fn stages(stdout: &[u8]) -> Merged {
+    let mut merged = Merged::default();
+    let mut seen: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+    let text = String::from_utf8_lossy(stdout);
+    for entry in text.split('\0').skip(1).take_while(|e| !e.is_empty()) {
+        let Some((info, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let stage = info.rsplit(' ').next().unwrap_or_default();
+        let has = seen.entry(path.to_owned()).or_insert_with(|| {
+            merged.paths.push(path.to_owned());
+            (false, false)
+        });
+        match stage {
+            "2" => has.0 = true,
+            "3" => has.1 = true,
+            _ => {}
+        }
+    }
+    merged.both = seen
+        .into_iter()
+        .filter(|(_, (ours, theirs))| *ours && *theirs)
+        .map(|(p, _)| p)
+        .collect();
+    merged
+}
+
+/// Which of `merged`'s paths are mechanical, read from the repository:
+/// the project's `resources` command is asked about the paths both sides
+/// have, and the paths a commit of a run's range deletes are read with
+/// `git log` (each of `runs`, from its fork with `base`, or with the
+/// other side when there is no base). A `resources` command that fails
+/// is a note, and no path is mechanical: a conflict is never hidden.
+fn marks(
+    root: &Path,
+    merged: &Merged,
+    runs: &[&str],
+    marking: &Marking<'_>,
+    notes: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
+    let Some(line) = marking.resources else {
+        return Ok(Vec::new());
+    };
+    let asked: Vec<String> = merged
+        .paths
+        .iter()
+        .filter(|p| merged.both.contains(*p))
+        .cloned()
+        .collect();
+    if asked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let command = ProjectCommand::new("commands.resources", line, &[]);
+    let input = asked.join("\n") + "\n";
+    let listed = match command.json_with(root, Some(&input)) {
+        Ok(listed) => listed,
+        Err(e) => {
+            notes.push(format!("{e}: no conflicting path is marked mechanical"));
+            return Ok(Vec::new());
+        }
+    };
+    let mut deleted = BTreeSet::new();
+    for run in runs {
+        let tip = commit_of(root, run)?;
+        let other = match marking.base {
+            Some(base) => commit_of(root, base)?,
+            None => runs
+                .iter()
+                .find(|r| *r != run)
+                .map(|r| commit_of(root, r))
+                .transpose()?
+                .unwrap_or_else(|| tip.clone()),
+        };
+        deleted.extend(deleted_in_range(root, &other, &tip)?);
+    }
+    match mechanical(merged, listed, &deleted) {
+        Ok(marked) => Ok(marked),
+        Err(e) => {
+            notes.push(format!(
+                "{} printed {e}: no conflicting path is marked mechanical",
+                command.name()
+            ));
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// The paths a commit from the fork of `tip` with `other` to `tip`
+/// deletes: a landing's rebase replays that commit and stops on the
+/// deletion, though a later commit adds the path back.
+fn deleted_in_range(root: &Path, other: &str, tip: &str) -> Result<Vec<String>, String> {
+    let args = ["merge-base", other, tip];
+    let out = git::run(root, &args)?;
+    let range = match out.status.code() {
+        Some(0) => format!("{}..{tip}", String::from_utf8_lossy(&out.stdout).trim()),
+        // No common commit: the whole of `tip` is replayed.
+        Some(1) => tip.to_owned(),
+        _ => {
+            return Err(format!(
+                "`git {}` failed: {}",
+                args.join(" "),
+                git::reason(&out)
+            ));
+        }
+    };
+    let log = [
+        "log",
+        "-z",
+        "--no-renames",
+        "--diff-filter=D",
+        "--name-only",
+        "--format=",
+        &range,
+    ];
+    let out = git::run(root, &log)?;
+    if !out.status.success() {
+        return Err(format!(
+            "`git {}` failed: {}",
+            log.join(" "),
+            git::reason(&out)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .map(|p| p.trim_start_matches('\n'))
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Of `merged`'s paths, the mechanical ones, in its order: in a resource
+/// the `resources` answer `listed` marks `regenerated` (`land` rewrites
+/// it, its `land.mechanical` taking `main`'s side), with a stage on both
+/// sides (a path either side deleted is no regenerated file's conflict:
+/// `regenerate` need not write it back), and in no commit's deletions of
+/// a run's range (`deleted`), on which the rebase would stop. A resource
+/// that isn't `regenerated`, an `Append` one among them, makes no path
+/// mechanical: two appends at a file's end conflict in content, and no
+/// step of `land` resolves them.
+fn mechanical(
+    merged: &Merged,
+    listed: serde_json::Value,
+    deleted: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let candidates: Vec<String> = merged
+        .paths
+        .iter()
+        .filter(|p| merged.both.contains(*p) && !deleted.contains(*p))
+        .cloned()
+        .collect();
+    crate::claim::regenerated(&candidates, listed)
 }
 
 #[cfg(test)]
@@ -300,6 +516,7 @@ mod tests {
         assert_eq!(ids(1), ["E4"]);
         assert_eq!(ids(4), Vec::<&str>::new());
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
+        assert!(ACTS_ON.contains(&"refused"));
     }
 
     /// The writer of these tests, on `main`.
@@ -363,8 +580,8 @@ mod tests {
         let (dir, store) = repo("gone");
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         let pairs = vec![pair("a", "deleted"), pair("a", "b"), pair("b", "main")];
-        let (written, notes) =
-            merge(&lock, &dir, &writer(), pairs).unwrap_or_else(|e| panic!("{e}"));
+        let (written, notes) = merge(&lock, &dir, &writer(), pairs, &Marking::default())
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("`a` / `deleted`"), "{notes:?}");
         assert!(
@@ -389,8 +606,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         let pairs = vec![pair("broken", "a"), pair("a", "b")];
-        let (written, notes) =
-            merge(&lock, &dir, &writer(), pairs).unwrap_or_else(|e| panic!("{e}"));
+        let (written, notes) = merge(&lock, &dir, &writer(), pairs, &Marking::default())
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("`broken` / `a`"), "{notes:?}");
         assert_eq!(written.len(), 1, "{written:?}");
@@ -408,6 +625,7 @@ mod tests {
             a: a.to_owned(),
             b: b.to_owned(),
             paths: vec!["f.txt".to_owned()],
+            mechanical: vec![],
         };
         for kind in [conflict("a", "b"), conflict("c", "d")] {
             lock.append(kind, &writer())
@@ -430,5 +648,99 @@ mod tests {
         assert_eq!(clear(&lock, &writer(), gone).map(|c| c.len()), Ok(0));
         drop(lock);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `merge-tree -z`'s output: the tree, then `(stage, path)` entries.
+    fn tree_output(entries: &[(u8, &str)]) -> Vec<u8> {
+        let mut out = b"e82821f8ea57d8b9079ebf847f1596e166f69795\0".to_vec();
+        for (stage, path) in entries {
+            out.extend(
+                format!("100644 587be6b4c3f93f93c489c0111bba5596147a26cb {stage}\t{path}\0")
+                    .as_bytes(),
+            );
+        }
+        out.push(0);
+        out
+    }
+
+    fn strings(s: &[&str]) -> Vec<String> {
+        s.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// A fixture `resources` answer: `lock.txt` regenerated, `log.txt`
+    /// an `Append` resource not marked, `rules.txt` exclusive.
+    fn listed() -> serde_json::Value {
+        serde_json::json!({"resources": [
+            {"id": "lock", "regenerated": true, "paths": ["lock.txt", "gone.txt", "readded.txt"]},
+            {"id": "log", "paths": ["log.txt"]},
+            {"id": "rules", "exclusive": true, "paths": ["rules.txt"]},
+        ]})
+    }
+
+    #[test]
+    fn a_regenerated_path_both_sides_have_and_no_commit_deleted_is_mechanical() {
+        let merged = stages(&tree_output(&[
+            (1, "lock.txt"),
+            (2, "lock.txt"),
+            (3, "lock.txt"),
+            // Both appended at the end of the log: a content conflict.
+            (1, "log.txt"),
+            (2, "log.txt"),
+            (3, "log.txt"),
+            (1, "rules.txt"),
+            (2, "rules.txt"),
+            (3, "rules.txt"),
+            // Modify/delete: stages 1 and 2 only.
+            (1, "gone.txt"),
+            (2, "gone.txt"),
+            // All three stages, but a commit of a run's range deleted it.
+            (1, "readded.txt"),
+            (2, "readded.txt"),
+            (3, "readded.txt"),
+        ]));
+        assert_eq!(
+            merged.paths,
+            strings(&[
+                "lock.txt",
+                "log.txt",
+                "rules.txt",
+                "gone.txt",
+                "readded.txt"
+            ])
+        );
+        assert!(!merged.both.contains("gone.txt"));
+        let deleted: BTreeSet<String> = ["readded.txt".to_owned()].into();
+        assert_eq!(
+            mechanical(&merged, listed(), &deleted),
+            Ok(strings(&["lock.txt"]))
+        );
+        // Without `regenerated` anywhere, an older answer: none is.
+        let older = serde_json::json!({"resources": [{"id": "lock", "paths": ["lock.txt"]}]});
+        assert_eq!(mechanical(&merged, older, &BTreeSet::new()), Ok(Vec::new()));
+        assert!(mechanical(&merged, serde_json::json!("x"), &BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn a_change_of_mark_alone_is_a_new_state() {
+        let conflict = |n, mechanical: &[&str]| {
+            event(
+                n,
+                Kind::Conflict {
+                    a: "a".to_owned(),
+                    b: "b".to_owned(),
+                    paths: strings(&["lock.txt"]),
+                    mechanical: strings(mechanical),
+                },
+            )
+        };
+        let was = last_states(&[conflict(1, &["lock.txt"])]);
+        let now = State {
+            paths: strings(&["lock.txt"]),
+            mechanical: Vec::new(),
+        };
+        let key = ("a".to_owned(), "b".to_owned());
+        assert_ne!(was[&key].as_ref(), Some(&now));
+        let was = last_states(&[conflict(1, &["lock.txt"]), conflict(2, &[])]);
+        assert_eq!(was[&key].as_ref(), Some(&now));
     }
 }

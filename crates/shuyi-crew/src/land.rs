@@ -1520,14 +1520,9 @@ fn is_ancestor(root: &Path, a: &str, b: &str) -> bool {
     git::run(root, &["merge-base", "--is-ancestor", a, b]).is_ok_and(|o| o.status.success())
 }
 
-/// Fetches `origin`'s `main` into `origin/<main>`.
+/// Fetches `origin`'s `main` into `origin/<main>` ([`git::fetch_main`]).
 fn fetch_main(root: &Path, main: &str) -> Result<(), String> {
-    let spec = format!("+refs/heads/{main}:refs/remotes/{}/{main}", refs::REMOTE);
-    git::text(
-        root,
-        &["fetch", "--quiet", "--no-tags", refs::REMOTE, &spec],
-    )
-    .map(|_| ())
+    git::fetch_main(root, refs::REMOTE, main)
 }
 
 /// Whether `main` has what `pushed` pushed: its commit, or a commit with
