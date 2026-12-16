@@ -11,7 +11,8 @@
 //! A ref is created with an empty lease (`git push
 //! --force-with-lease=<ref>: origin <commit>:<ref>`), which fails when the
 //! ref exists. The commit is made for that one ref: the empty tree with no
-//! parent, its message naming the ref, the resource, the branch and a
+//! parent, its message naming the ref, the resource, the branch, the item
+//! of the run's open start when it has one (`Item:`, ticket 0016) and a
 //! random nonce. It never carries `HEAD`'s tree, so a claim publishes no
 //! file. A push git reports as up to date counts as lost. A ref is deleted
 //! with a lease on its own commit, so a run never deletes another's. The
@@ -32,6 +33,7 @@ pub const REMOTE: &str = "origin";
 pub const PREFIX: &str = "refs/shuyi-crew/claims/res/";
 
 const BRANCH: &str = "Branch: ";
+const ITEM: &str = "Item: ";
 const IDENTITY: &str = "shuyi-crew refs";
 const IDENTITY_EMAIL: &str = "refs@shuyi-crew.invalid";
 
@@ -142,10 +144,26 @@ pub fn list(root: &Path, pattern: &str) -> Result<Vec<(String, String)>, String>
 /// The branch the commit `commit` of [`REMOTE`]'s `name` names, fetched
 /// without writing a ref or `FETCH_HEAD`.
 pub fn holder(root: &Path, name: &str, commit: &str) -> Option<String> {
-    message(root, name, commit)?
-        .lines()
-        .find_map(|l| l.strip_prefix(BRANCH))
-        .map(|b| b.trim().to_owned())
+    claim_of(root, name, commit).map(|(branch, _)| branch)
+}
+
+/// The branch and, when its run had an open start, the item the claim
+/// commit `commit` of [`REMOTE`]'s `name` names (ticket 0016): `None` when
+/// it can't be read or names no branch.
+pub fn claim_of(root: &Path, name: &str, commit: &str) -> Option<(String, Option<String>)> {
+    read_claim(&message(root, name, commit)?)
+}
+
+/// The branch and the item a claim commit's message names.
+fn read_claim(message: &str) -> Option<(String, Option<String>)> {
+    let field = |prefix: &str| {
+        message
+            .lines()
+            .find_map(|l| l.strip_prefix(prefix))
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    Some((field(BRANCH)?, field(ITEM)))
 }
 
 /// The message of the commit `commit` of [`REMOTE`]'s `name`, fetched
@@ -214,12 +232,25 @@ fn push(root: &Path, lease: &str, refspec: &str, name: &str) -> Result<(), Pushe
 }
 
 /// A commit of the empty tree with no parent, made for `name`: its
-/// message names the ref, `resource`, `branch` and a nonce.
-pub fn commit_for(root: &Path, name: &str, resource: &str, branch: &str) -> Result<String, String> {
-    commit_with(
-        root,
-        &format!("Claim {name}\n\nResource: {resource}\n{BRANCH}{branch}"),
-    )
+/// message names the ref, `resource`, `branch`, the item of the run's open
+/// start when it has one (ticket 0016), and a nonce.
+pub fn commit_for(
+    root: &Path,
+    name: &str,
+    resource: &str,
+    branch: &str,
+    item: Option<&str>,
+) -> Result<String, String> {
+    commit_with(root, &claim_message(name, resource, branch, item))
+}
+
+/// The message of a claim commit, before its nonce.
+fn claim_message(name: &str, resource: &str, branch: &str, item: Option<&str>) -> String {
+    let mut message = format!("Claim {name}\n\nResource: {resource}\n{BRANCH}{branch}");
+    if let Some(item) = item {
+        let _ = write!(message, "\n{ITEM}{item}");
+    }
+    message
 }
 
 /// A commit of the empty tree with no parent whose message is `message`
@@ -272,6 +303,19 @@ mod tests {
             Some("new")
         );
         assert_eq!(exact(found[..1].to_vec(), "refs/shuyi-crew/land"), None);
+    }
+
+    #[test]
+    fn a_claim_commit_names_its_branch_and_its_item_when_it_has_one() {
+        let with = claim_message("n", "rules", "a", Some("0001")) + "\nNonce: 1\n";
+        assert_eq!(
+            read_claim(&with),
+            Some(("a".to_owned(), Some("0001".to_owned())))
+        );
+        // A ref an older version wrote, or a run with no start: no item.
+        let without = claim_message("n", "rules", "a", None) + "\nNonce: 1\n";
+        assert_eq!(read_claim(&without), Some(("a".to_owned(), None)));
+        assert_eq!(read_claim("Claim n\n\nResource: rules\n"), None);
     }
 
     #[test]

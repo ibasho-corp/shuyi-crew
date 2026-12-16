@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use shuyi_crew::secret;
+
 use crate::charter;
 use crate::claim;
 use crate::config::{Commands, Config};
@@ -40,7 +42,8 @@ pub const HELP: &str = "\
                                   there is no such start. --start names one
                                   run: use it to finish a run you saw
                                   earlier; --branch whichever is open there
-                                  now
+                                  now; <text> says why, never a secret value
+                                  or a file's contents
   shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e>
             --file <json> [--branch <b> | --start E<n>]
                                   journal one session's usage, keyed to
@@ -70,7 +73,9 @@ pub const HELP: &str = "\
   shuyi-crew release --holder <branch> --force --why <reason>
                                   the user's, for a run they say is
                                   abandoned: frees it live or not, <reason>
-                                  journaled; never an agent's to pass
+                                  journaled; never an agent's to pass;
+                                  <reason> says why, never a secret value or
+                                  a file's contents
   shuyi-crew watch [--every <seconds>] [--base <ref>] [--fetch]
                                   merge every pair of live branches, and each
                                   with <ref> (the main `land` lands on: the
@@ -507,6 +512,20 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
             }
             [other, ..] => return Err(format!("`watch` doesn't take `{other}`")),
         };
+    }
+}
+
+impl Live {
+    /// Refuses a credential in its text (ticket 0028), before anything
+    /// is opened, so a refused call writes nothing.
+    pub fn no_credential(&self) -> Result<(), String> {
+        match self {
+            Live::Note(Note::Finish(_, _, _, Some(why)))
+            | Live::Release {
+                force: Some(why), ..
+            } => secret::refuse("`--why`", why),
+            _ => Ok(()),
+        }
     }
 }
 

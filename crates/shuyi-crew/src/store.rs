@@ -137,6 +137,26 @@ pub enum Kind {
         /// Why: `released`, or why the holder is taken as gone.
         why: String,
     },
+    /// A claim of the event's branch was refused, claiming nothing, because
+    /// `holder_branch` holds `resources` exclusively (ticket 0016): one
+    /// event per blocking holder. Open until the holder releases or its
+    /// run's start closes, or, for a holder in another clone, until none of
+    /// `refs` points at its commit on `origin`. `plan` reads an open one as
+    /// a discovered edge from `holder_item` to the refused run's item.
+    Refused {
+        /// The resources refused.
+        resources: Vec<String>,
+        /// The branch that holds them.
+        holder_branch: String,
+        /// The item of the holder's open start, from this clone's journal or
+        /// the claim ref's `Item:` line; absent when neither gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holder_item: Option<String>,
+        /// For a holder in another clone, the claim refs on `origin` that
+        /// refused, each with the commit it pointed at.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<RefAt>,
+    },
     /// `item` is redone because of `caused_by`, another item or a
     /// decision, not a defect of its own.
     Rework {
@@ -349,6 +369,15 @@ pub enum Kind {
     /// written: `journal` prints its line as it was.
     #[serde(other)]
     Unknown,
+}
+
+/// A ref on `origin` and the commit it pointed at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefAt {
+    /// The ref's full name.
+    pub name: String,
+    /// The commit.
+    pub commit: String,
 }
 
 /// What a harness reported of one session; each field it doesn't report
@@ -1626,6 +1655,48 @@ pub fn parent_holder(events: &[Event], branch: &str) -> Option<(String, String)>
     })
 }
 
+/// The item of `branch`'s open start: of its run, or, for a sub-agent's
+/// branch, of its parent's (one item).
+pub fn open_item<'e>(open: &[&'e Event], branch: &str) -> Option<&'e String> {
+    open.iter()
+        .find(|s| s.branch.as_deref() == Some(branch))
+        .and_then(|s| start_item(s))
+}
+
+/// The `refused` events still open by the journal (ticket 0016): no
+/// `release` of their holder came after, and the holder's run, if it had
+/// an open start when refused, has it open still (a landed or abandoned
+/// run, or one the sweep let go, closes it). A holder in another clone's
+/// is also closed when its refs are gone from `origin`, which only the
+/// caller can read ([`RefAt`]).
+pub fn open_refusals(events: &[Event]) -> Vec<&Event> {
+    let now: BTreeSet<&str> = open_starts(events)
+        .into_iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    let mut open = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        let Kind::Refused { holder_branch, .. } = &e.kind else {
+            continue;
+        };
+        let released = events[i + 1..].iter().any(
+            |later| matches!(&later.kind, Kind::Release { holder, .. } if holder == holder_branch),
+        );
+        if released {
+            continue;
+        }
+        let then = open_starts(&events[..i]);
+        let ended = then
+            .iter()
+            .find(|s| s.branch.as_deref() == Some(holder_branch.as_str()))
+            .is_some_and(|s| !now.contains(s.id.as_str()));
+        if !ended {
+            open.push(e);
+        }
+    }
+    open
+}
+
 /// The item of a `start` event.
 pub fn start_item(event: &Event) -> Option<&String> {
     match &event.kind {
@@ -1975,6 +2046,12 @@ mod tests {
                 resources: vec![],
                 why: w(),
             },
+            Kind::Refused {
+                resources: vec![],
+                holder_branch: w(),
+                holder_item: None,
+                refs: vec![],
+            },
             Kind::Rework {
                 item: w(),
                 caused_by: w(),
@@ -2155,6 +2232,65 @@ mod tests {
             head: None,
             unreadable: None,
         }
+    }
+
+    fn refused(holder: &str) -> Kind {
+        Kind::Refused {
+            resources: vec!["rules".to_owned()],
+            holder_branch: holder.to_owned(),
+            holder_item: Some("0001".to_owned()),
+            refs: vec![],
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_open_until_its_holder_releases_or_its_run_closes() {
+        let store = temp("refusals");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let ok = |r: Result<Event, String>| r.unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0001", "w".to_owned(), &here("a"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        lock.start("0002", "w".to_owned(), &here("b"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let by_a = ok(lock.append(refused("a"), &here("b")));
+        let by_c = ok(lock.append(refused("c"), &here("b")));
+        let open = |lock: &Locked<'_>| -> Vec<String> {
+            let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+            open_refusals(&events)
+                .iter()
+                .map(|e| e.id.clone())
+                .collect()
+        };
+        assert_eq!(open(&lock), [by_a.id.clone(), by_c.id.clone()]);
+        // A release of another holder closes nothing; of `c`, its refusal.
+        let release = |holder: &str| Kind::Release {
+            holder: holder.to_owned(),
+            resources: vec!["rules".to_owned()],
+            why: "released".to_owned(),
+        };
+        ok(lock.append(release("d"), &here("d")));
+        ok(lock.append(release("c"), &here("c")));
+        assert_eq!(open(&lock), std::slice::from_ref(&by_a.id));
+        // A session of `a` ending keeps its run, and the refusal, open...
+        ok(lock.finish(
+            "0001",
+            &Outcome::EndedUnfinished,
+            None,
+            &FinishBy::Here,
+            &here("a"),
+        ));
+        assert_eq!(open(&lock), std::slice::from_ref(&by_a.id));
+        // ...its landing closes them.
+        ok(lock.finish(
+            "0001",
+            &Outcome::Landed,
+            None,
+            &FinishBy::Branch("a".to_owned()),
+            &here("a"),
+        ));
+        assert_eq!(open(&lock), Vec::<String>::new());
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
     }
 
     #[test]

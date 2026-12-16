@@ -12,6 +12,7 @@ pub mod ids;
 pub mod machine;
 pub mod refs;
 pub mod roles;
+pub mod secret;
 pub mod usage;
 pub mod wave;
 

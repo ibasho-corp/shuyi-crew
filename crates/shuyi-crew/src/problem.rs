@@ -13,6 +13,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use shuyi_crew::secret;
+
 use crate::refusal;
 use crate::run::check_id;
 use crate::store::{Event, Kind, Store, WHY_BYTES, Writer, open_starts, start_item};
@@ -25,10 +27,14 @@ pub const HELP: &str = "\
                                   environment (at most 2048 bytes): only its
                                   own run or the conductor (another item's run
                                   is refused, exit 3); --blocking holds the
-                                  item until it is resolved
+                                  item until it is resolved; <text> names what
+                                  is broken, never a secret value or a file's
+                                  contents
   shuyi-crew problem <item> --resolve E<n> --ack R<n> [--why <text>]
                                   resolve it: the hold clears; refused (exit
-                                  3) while its --ref question has no answer
+                                  3) while its --ref question has no answer;
+                                  <text> says how, never a secret value or a
+                                  file's contents
 ";
 
 /// The kinds of a problem.
@@ -58,6 +64,16 @@ impl Args {
     pub fn item(&self) -> &str {
         match self {
             Args::Report { item, .. } | Args::Resolve { item, .. } => item,
+        }
+    }
+
+    /// Refuses a credential in its text (ticket 0028): checked before
+    /// the read id's use is journaled, so a refused call writes nothing.
+    pub fn no_credential(&self) -> Result<(), String> {
+        match self {
+            Args::Report { what, .. } => secret::refuse("`--what`", what),
+            Args::Resolve { why: Some(why), .. } => secret::refuse("`--why`", why),
+            Args::Resolve { why: None, .. } => Ok(()),
         }
     }
 

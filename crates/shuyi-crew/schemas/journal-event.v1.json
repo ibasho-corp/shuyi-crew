@@ -19,6 +19,7 @@
     { "$ref": "#/$defs/outcome-unknown" },
     { "$ref": "#/$defs/claim" },
     { "$ref": "#/$defs/release" },
+    { "$ref": "#/$defs/refused" },
     { "$ref": "#/$defs/rework" },
     { "$ref": "#/$defs/conflict" },
     { "$ref": "#/$defs/cleared" },
@@ -84,6 +85,26 @@
         "holder": { "type": "string" },
         "resources": { "type": "array", "items": { "type": "string" } },
         "why": { "type": "string" }
+      }
+    },
+    "refused": {
+      "description": "A claim of the event's branch was refused, claiming nothing, because `holder_branch` holds `resources` exclusively (ticket 0016): one event per blocking holder, none again for a pair and resource while one is open. Open until a `release` of the holder, or the close of the holder's open start, or, for a holder in another clone, until none of `refs` points at its commit on origin. `plan` reads an open one as a discovered edge from `holder_item` to the refused run's item; with no `holder_item`, it holds that item naming `holder_branch`, with no edge.",
+      "required": ["kind", "resources", "holder_branch"],
+      "properties": {
+        "kind": { "const": "refused" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "holder_branch": { "type": "string" },
+        "holder_item": { "type": "string", "description": "The item of the holder's open start, from this clone's journal or the claim ref's `Item:` line." },
+        "refs": {
+          "type": "array",
+          "description": "For a holder in another clone, the claim refs on origin that refused, each with the commit it pointed at.",
+          "items": {
+            "type": "object",
+            "required": ["name", "commit"],
+            "properties": { "name": { "type": "string" }, "commit": { "type": "string" } },
+            "additionalProperties": false
+          }
+        }
       }
     },
     "rework": {
