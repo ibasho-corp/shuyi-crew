@@ -543,6 +543,15 @@ impl<'a> On<'a> {
             Kind::LandLock {
                 item, action, why, ..
             } if mine(item) => Some(format!("{id}  land lock: {action} ({why})")),
+            Kind::LandQueued { item, behind, .. } if mine(item) => Some(format!(
+                "{id}  land queued behind {}",
+                behind
+                    .as_deref()
+                    .unwrap_or("a landing whose record can't be read")
+            )),
+            Kind::LandReleased { item, why, .. } if mine(item) => {
+                Some(format!("{id}  land lock let go of, not landed ({why})"))
+            }
             Kind::LandStep {
                 item,
                 step,

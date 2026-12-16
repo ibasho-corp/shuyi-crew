@@ -24,6 +24,8 @@
     { "$ref": "#/$defs/conflict" },
     { "$ref": "#/$defs/cleared" },
     { "$ref": "#/$defs/land-lock" },
+    { "$ref": "#/$defs/land-queued" },
+    { "$ref": "#/$defs/land-released" },
     { "$ref": "#/$defs/land-step" },
     { "$ref": "#/$defs/floor" },
     { "$ref": "#/$defs/push-main" },
@@ -138,13 +140,36 @@
       }
     },
     "land-lock": {
-      "description": "The land lock of `item`'s landing (ticket 3704): `ref` is refs/shuyi-crew/land on origin, `file` is land.lock in the store; `action` is take, wait or release, and `why` says why (taken, adopted, its holder, merged, closed, holder-gone, failed, broken, landed).",
+      "description": "The land lock of `item`'s landing (ticket 3704): `ref` is refs/shuyi-crew/land on origin, `file` is land.lock in the store; `action` is take or release, and `why` says why (taken, adopted; landed, merged, adopter broken). A journal written before ticket 0031 also has `wait` (its holder) and a `release` with the item not on main (closed, holder-gone, failed at <step>, broken), which land-queued and land-released replace.",
       "required": ["kind", "item", "lock", "action", "why"],
       "properties": {
         "kind": { "const": "land-lock" },
         "item": { "type": "string" },
         "lock": { "enum": ["ref", "file"] },
         "action": { "enum": ["take", "wait", "release"] },
+        "why": { "type": "string" },
+        "attempt": { "type": "string", "description": "A take's attempt, `<clone>-<folder>` (ticket 0031): the lock names it, and a holder is this clone's only when this journal has its take. None before ticket 0031." }
+      }
+    },
+    "land-queued": {
+      "description": "`item`'s landing is queued (ticket 0031): another landing holds the land lock, and `land` returned at once, exit 3 (or past its --wait). `behind`, `behind_branch` and `attempt` are the holder's item, branch and attempt (`<clone>-<folder>`), each null when its record can't be read (an attempt, for a lock taken before ticket 0031). The event's own `branch` is the writer's.",
+      "required": ["kind", "item", "behind", "behind_branch", "attempt"],
+      "properties": {
+        "kind": { "const": "land-queued" },
+        "item": { "type": "string" },
+        "behind": { "type": ["string", "null"] },
+        "behind_branch": { "type": ["string", "null"] },
+        "attempt": { "type": ["string", "null"] }
+      }
+    },
+    "land-released": {
+      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
+      "required": ["kind", "item", "item_branch", "attempt", "why"],
+      "properties": {
+        "kind": { "const": "land-released" },
+        "item": { "type": "string" },
+        "item_branch": { "type": "string" },
+        "attempt": { "type": ["string", "null"] },
         "why": { "type": "string" }
       }
     },

@@ -7,6 +7,12 @@
 //! its output kept in the store), commits what they rewrite, then pushes
 //! for the pull request or merges into the local `main`. Every step is a
 //! journal event.
+//!
+//! Ticket 0031: a lock another landing holds queues the landing, which
+//! returns at once (exit 3) saying what frees it, never blocking on it;
+//! what a landing runs comes from the `shuyi-crew.ron` of the commit it
+//! lands onto, never the item's own; and `push-main` holds until an
+//! answer it accepts exists, which none does yet.
 
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
@@ -19,31 +25,38 @@ use std::time::{Duration, Instant};
 
 use shuyi_crew::cap::{jobs_per_session, with_jobs};
 use shuyi_crew_plan::{
-    Command, Lock, LockHeld, LockVerdict, PrState, Step, Target, land_steps, releases_on_failure,
-    verdict,
+    Command, Freed, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
+    releases_on_failure, verdict,
 };
 
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::git;
 use crate::process;
 use crate::refs::{self, NotCreated};
+use crate::refusal;
 use crate::run::{self, ProjectCommand, check_id};
-use crate::store::{Kind, LandLock, Store, Writer};
+use crate::store::{Kind, LandHolder, LandLock, Store, Writer};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew land <item> [--every <seconds>] [--wait <seconds>]
                                   land <item>, this branch: take the land
-                                  lock (waiting, looking every <seconds>,
-                                  10, for at most --wait), rebase, run the
-                                  project's land steps and checks, then push
-                                  for its pull request or merge into main
+                                  lock, rebase, run the land steps and
+                                  checks of the shuyi-crew.ron of the main
+                                  it lands on (never the branch's), then
+                                  push for its pull request or merge into
+                                  main. While another landing holds the
+                                  lock, it returns at once, exit 3, queued,
+                                  saying what frees it; --wait waits at most
+                                  that long, looking every <seconds> (10)
   shuyi-crew land --break         free the land ref of a lander gone before
                                   its push (one on another machine)
   shuyi-crew floor push-main <yes|no>
-                                  record the user's answer: may the local
-                                  main go to origin, once
-  shuyi-crew push-main            push the local main to origin, after a yes
+                                  record the user's answer; it unlocks no
+                                  push yet (ticket 3712)
+  shuyi-crew push-main            push the local main to origin once the
+                                  user's answer counts; none does yet, so it
+                                  holds, exit 3: the user pushes by hand
 ";
 
 /// The land lock of a project that lands by pull request, on `origin`.
@@ -58,6 +71,27 @@ const TAIL: usize = 40;
 /// Set by Ctrl-C: the landing stops at its next step and lets go of the
 /// lock, as a failure does.
 static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// The tests' hook (ticket 0031), read only under `cfg(debug_assertions)`:
+/// the point at which the lander exits, as a crash would ([`crash_point`]).
+const KILL: &str = "SHUYI_CREW_LAND_KILL";
+
+/// The tests' hook, read only under `cfg(debug_assertions)`: the name of
+/// this attempt's log folder, so a test gives two attempts the same one.
+const ATTEMPT_FOLDER: &str = "SHUYI_CREW_LAND_ATTEMPT";
+
+/// Ends this process at `point` when [`KILL`] names it, as a crash would:
+/// nothing after it runs, no destructor, no journal event. Only in a
+/// debug build: a release build never reads [`KILL`].
+fn crash_point(point: &str) {
+    #[cfg(debug_assertions)]
+    if std::env::var(KILL).as_deref() == Ok(point) {
+        eprintln!("shuyi-crew: killed at `{point}`, as {KILL} asks");
+        std::process::exit(86);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = point;
+}
 
 /// A landing subcommand, its arguments checked.
 pub enum Args {
@@ -151,13 +185,23 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 &Writer::here(root),
             )?;
             println!("{}", event.id);
+            // Any session can run this command: its answer is recorded,
+            // and unlocks nothing (ticket 0031) until ticket 3712 names the
+            // user's surfaces an answer must come through.
+            eprintln!(
+                "shuyi-crew: recorded; it doesn't unlock a push yet: `push-main` accepts no recorded answer until the user's own surfaces are named (ticket 3712), so the user pushes `{}` by hand",
+                config.land.main
+            );
             Ok(ExitCode::SUCCESS)
         }
         Args::PushMain => push_main(root, config, &store),
     }
 }
 
-/// Lands `item`, the branch checked out in `root`.
+/// Lands `item`, the branch checked out in `root`, `config` that
+/// worktree's `shuyi-crew.ron`: it says only where the item lands
+/// (`land.to`, `land.main`). Everything the landing runs comes from the
+/// `shuyi-crew.ron` of the commit it lands onto (ticket 0031).
 fn land(
     root: &Path,
     config: &Config,
@@ -173,37 +217,75 @@ fn land(
             refs::REMOTE
         ));
     }
-    let branch = git::branch(root)?;
+    let (branch, rebasing) = worktree_branch(root)?;
+    let logs = LogFolder(attempt_folder(&store.dir().join("land").join(item))?);
+    let attempt = format!("{}-{}", store.clone_id()?, folder_name(&logs));
+    let me = LandHolder {
+        item: item.to_owned(),
+        branch: branch.clone(),
+        attempt: Some(attempt.clone()),
+    };
+    // A lander of this item already runs in this clone: this one is queued
+    // behind it before it looks at the worktree that lander works in, so
+    // it never aborts that lander's rebase nor reads its half-made state.
+    let Some(lander_lock) = store.try_lander(&me)? else {
+        return Err(refusal::text(&queued_behind_itself(root, store, item)));
+    };
     if branch == land.main {
         return Err(format!(
             "this is `{}`: land runs on the item's branch",
             land.main
         ));
     }
-    if !clean(root)? {
+    // A rebase an earlier landing left in progress (it was killed) is the
+    // dead attempt's: it is aborted once the lock is held (`rebase`).
+    if !rebasing && !clean(root)? {
         return Err(
             "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
         );
     }
-    let before = git::head(root)?.ok_or("this branch has no commit yet")?;
+    let before = git::text(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("refs/heads/{branch}^{{commit}}"),
+        ],
+    )
+    .map_err(|_| "this branch has no commit yet".to_owned())?;
+    let target = TargetMain::read(root, config)?;
+    shuyi_crew::deadline::set(target.config.deadlines.get());
+    if let Some(done) = judged(root, store, item, &branch, rebasing, &before, &target) {
+        return done;
+    }
+    eprintln!(
+        "shuyi-crew: land runs the steps and checks of {}'s `{}` (at {}), not this branch's",
+        target.name,
+        config::FILE,
+        short(&target.commit)
+    );
     // A Ctrl-C reaches the step's command too, which ends, failing the
     // step: the landing then lets go of the lock as for any failure.
     let _ = ctrlc::set_handler(|| STOPPED.store(true, Ordering::SeqCst));
 
-    let steps = land_steps(item, &land.main, &land.plan());
-    let mut lander = Lander {
+    let steps = land_steps(item, &land.main, &target.config.land.plan());
+    let lander = Lander {
         root,
-        config,
+        config: target.config,
+        target: target.name,
         store,
         item,
         branch,
+        attempt,
+        rebasing,
+        _item_lock: lander_lock,
         before,
         onto: String::new(),
         fork: String::new(),
         remote_branch: None,
         held: None,
         adopted: None,
-        logs: attempt_folder(&store.dir().join("land").join(item))?,
+        logs,
         mutated: false,
         published: false,
         said: Vec::new(),
@@ -211,17 +293,7 @@ fn land(
         guarded: None,
         at: None,
     };
-    for (i, step) in steps.iter().enumerate() {
-        let done = if STOPPED.load(Ordering::SeqCst) {
-            Err(Failure::new("stopped"))
-        } else {
-            lander.step(step, every, wait)
-        };
-        if let Err(failure) = done {
-            let releases = releases_on_failure(&steps, i, lander.adopted.is_some());
-            return Err(lander.fail(step, &failure, releases));
-        }
-    }
+    let lander = lander.run(&steps, every, wait)?;
     let head = lander.at.clone().unwrap_or_default();
     match land.to {
         Target::LocalMain => println!("landed {item} on {} at {head}", land.main),
@@ -231,6 +303,246 @@ fn land(
         ),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What the target says of the item before the lock: `None` to go on to
+/// the lock; else how `land` ends. The item on the target already ends
+/// it; one that changes `shuyi-crew.ron` is said, and held on a local
+/// `main`, which has no pull request's review to see the change.
+fn judged(
+    root: &Path,
+    store: &Store,
+    item: &str,
+    branch: &str,
+    rebasing: bool,
+    before: &str,
+    target: &TargetMain,
+) -> Option<Result<ExitCode, String>> {
+    if !rebasing && is_ancestor(root, before, &target.commit) {
+        return Some(on_main_already(root, store, item, target, before));
+    }
+    let changes = git::text(root, &["merge-base", before, &target.commit])
+        .and_then(|fork| changes_config(root, &fork, before));
+    match changes {
+        Err(e) => return Some(Err(e)),
+        Ok(false) => return None,
+        Ok(true) => {}
+    }
+    let file = config::FILE;
+    eprintln!(
+        "shuyi-crew: {item} changes `{file}`: this landing runs {}'s, not the item's",
+        target.name
+    );
+    let main = &target.config.land.main;
+    (target.config.land.to == Target::LocalMain).then(|| {
+        Err(refusal::text(&format!(
+            "{item} is held: it changes `{file}`, which says what every landing runs, and a landing on the local `{main}` has no pull request's review to see it. No recorded answer unlocks it here; the queue goes on without it.\nthe user merges `{branch}` into `{main}` by hand, then lands the next item"
+        )))
+    })
+}
+
+/// The commit an item lands onto, and its `shuyi-crew.ron`, which judges
+/// the item (ticket 0031).
+struct TargetMain {
+    /// `origin/<main>`, fetched, or the local `<main>`.
+    name: String,
+    /// Its commit.
+    commit: String,
+    /// Its `shuyi-crew.ron`.
+    config: Config,
+}
+
+impl TargetMain {
+    /// The target of the worktree `root`, whose `shuyi-crew.ron` is
+    /// `worktree`: `origin/<main>`, fetched first, for a project landing by
+    /// pull request; the local `<main>` otherwise.
+    fn read(root: &Path, worktree: &Config) -> Result<Self, String> {
+        let main = &worktree.land.main;
+        let name = match worktree.land.to {
+            Target::PullRequest => {
+                fetch_main(root, main).map_err(|e| {
+                    format!(
+                        "{}'s `{main}` can't be fetched, so its `{}`, which judges the item, can't be read: {e}",
+                        refs::REMOTE,
+                        config::FILE
+                    )
+                })?;
+                format!("{}/{main}", refs::REMOTE)
+            }
+            Target::LocalMain => main.clone(),
+        };
+        let commit = git::text(
+            root,
+            &["rev-parse", "--verify", &format!("{name}^{{commit}}")],
+        )?;
+        let config = config_at(root, &commit, &name, &worktree.land)?;
+        Ok(Self {
+            name,
+            commit,
+            config,
+        })
+    }
+}
+
+/// The `shuyi-crew.ron` of `commit` (`name` in messages), which must land
+/// where `worktree` (the worktree's `land`) says: a target with none, or
+/// one that names another target, is refused, and the item that adds or
+/// moves it is landed by hand.
+fn config_at(
+    root: &Path,
+    commit: &str,
+    name: &str,
+    worktree: &config::Land,
+) -> Result<Config, String> {
+    let file = config::FILE;
+    let spec = format!("{commit}:{file}");
+    if !git::run(root, &["cat-file", "-e", &spec])?.status.success() {
+        return Err(format!(
+            "{name} has no `{file}`: land runs what the main it lands on names, so the item that adds it is landed by hand"
+        ));
+    }
+    let text = git::text(root, &["cat-file", "blob", &spec])?;
+    let target = config::parse(&text).map_err(|e| format!("{name}'s {e}"))?;
+    if target.land.to != worktree.to || target.land.main != worktree.main {
+        return Err(format!(
+            "{name}'s `{file}` lands on {:?} `{}`, and this worktree's on {:?} `{}`: land runs what the main it lands on names, so an item that moves where items land is landed by hand",
+            target.land.to, target.land.main, worktree.to, worktree.main
+        ));
+    }
+    Ok(target)
+}
+
+/// Whether the diff from `fork` to `before` changes `shuyi-crew.ron`.
+fn changes_config(root: &Path, fork: &str, before: &str) -> Result<bool, String> {
+    let out = git::run(root, &["diff", "--quiet", fork, before, "--", config::FILE])?;
+    match out.status.code() {
+        Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(format!(
+            "`git diff {fork} {before} -- {}` failed: {}",
+            config::FILE,
+            git::reason(&out)
+        )),
+    }
+}
+
+/// The first 12 characters of `commit`.
+fn short(commit: &str) -> &str {
+    commit.get(..12).unwrap_or(commit)
+}
+
+/// The branch of the worktree `root`, and whether a rebase is left in
+/// progress there: a rebase detaches `HEAD`, and the branch it works on is
+/// in `rebase-merge/head-name` (or `rebase-apply`'s).
+fn worktree_branch(root: &Path) -> Result<(String, bool), String> {
+    if let Some(branch) = git::current_branch(root)? {
+        return Ok((branch, false));
+    }
+    for dir in ["rebase-merge", "rebase-apply"] {
+        let path = git::text(
+            root,
+            &["rev-parse", "--path-format=absolute", "--git-path", dir],
+        )?;
+        if let Ok(name) = fs::read_to_string(Path::new(&path).join("head-name"))
+            && let Some(branch) = name.trim().strip_prefix("refs/heads/")
+        {
+            return Ok((branch.to_owned(), true));
+        }
+    }
+    Err(git::DETACHED.to_owned())
+}
+
+/// The item's `before` is on `target` already: a landing of it that
+/// merged, its event lost (it was killed), or a branch with nothing of its
+/// own. A merge a landing of it began (its `take` is in the journal) and
+/// whose `merge` event is missing is journaled now; then it ends, exit 0.
+fn on_main_already(
+    root: &Path,
+    store: &Store,
+    item: &str,
+    target: &TargetMain,
+    before: &str,
+) -> Result<ExitCode, String> {
+    let events = store.events()?;
+    let began = events.iter().any(|e| {
+        matches!(&e.kind, Kind::LandLock { item: i, action, .. } if i == item && action == "take")
+    });
+    let merged = events.iter().any(|e| {
+        matches!(&e.kind, Kind::LandStep { item: i, step, ok: true, commit: Some(c), .. }
+            if i == item && (step == "merge" || step == "push") && c == before)
+    });
+    let local = target.config.land.to == Target::LocalMain;
+    if local && began && !merged {
+        store.lock()?.append(
+            Kind::LandStep {
+                item: item.to_owned(),
+                step: Journaled::Merge.name().to_owned(),
+                ok: true,
+                code: None,
+                log: None,
+                commit: Some(before.to_owned()),
+                paths: Vec::new(),
+                ms: None,
+            },
+            &Writer::here(root),
+        )?;
+        println!(
+            "{item} is on {} already, at {before}: its landing merged it, and its `merge` event, which never reached the journal, is written now",
+            target.name
+        );
+    } else {
+        println!(
+            "{item} is on {} already, at {before}: nothing to land",
+            target.name
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The refusal of a `land` of `item` while a lander of it runs in this
+/// clone: queued behind it, its `land-queued` written.
+fn queued_behind_itself(root: &Path, store: &Store, item: &str) -> String {
+    let holder = read_holder(|| store.lander_holder(item));
+    let (branch, attempt) = holder.as_ref().map_or((None, None), |h| {
+        (Some(h.branch.clone()), h.attempt.clone())
+    });
+    let written = store.lock().and_then(|lock| {
+        lock.append(
+            Kind::LandQueued {
+                item: item.to_owned(),
+                behind: Some(item.to_owned()),
+                behind_branch: branch.clone(),
+                attempt: attempt.clone(),
+            },
+            &Writer::here(root),
+        )
+    });
+    let mut text = format!(
+        "{item} is queued: a lander of {item} runs in this clone already{}, and works in its worktree",
+        branch
+            .as_deref()
+            .map_or_else(String::new, |b| format!(" (on `{b}`)"))
+    );
+    if let Err(e) = written {
+        let _ = write!(text, " (its `land-queued` wasn't journaled: {e})");
+    }
+    let _ = write!(
+        text,
+        "\nwhat frees it: that lander ends, pushed or merged, failed or stopped\nno notification reaches this run: run `shuyi-crew land {item}` again once that lander has ended"
+    );
+    text
+}
+
+/// A holder record that its holder writes right after it takes its lock:
+/// read again for a moment while it is still empty.
+fn read_holder(read: impl Fn() -> Option<LandHolder>) -> Option<LandHolder> {
+    for _ in 0..20 {
+        if let Some(holder) = read() {
+            return Some(holder);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
 }
 
 /// What a step that failed says: why, and the output of its command.
@@ -274,10 +586,21 @@ enum Held {
 /// A landing in progress.
 struct Lander<'a> {
     root: &'a Path,
-    config: &'a Config,
+    /// The `shuyi-crew.ron` of the commit it lands onto: what it runs.
+    config: Config,
+    /// That commit's name: `origin/<main>` or `<main>`.
+    target: String,
     store: &'a Store,
     item: &'a str,
     branch: String,
+    /// This attempt, `<clone>-<folder>`: in the lock it takes and its
+    /// events (ticket 0031).
+    attempt: String,
+    /// Whether an earlier landing left a rebase in progress here: aborted
+    /// once the lock is held.
+    rebasing: bool,
+    /// This item's lander lock in this clone, held for the landing's life.
+    _item_lock: LandLock,
     /// The branch's commit before the landing.
     before: String,
     /// The commit rebased on, once the rebase has run.
@@ -292,7 +615,7 @@ struct Lander<'a> {
     adopted: Option<String>,
     /// The folder this attempt's step outputs are kept in, one an
     /// attempt, so an earlier failure's log stays its own.
-    logs: PathBuf,
+    logs: LogFolder,
     /// Whether this landing has begun to change the worktree (it holds the
     /// lock): only then does a failure put it back.
     mutated: bool,
@@ -312,6 +635,34 @@ struct Lander<'a> {
 }
 
 impl Lander<'_> {
+    /// Runs `steps`, the lock taken by the first: a queued landing is a
+    /// refusal (exit 3); a failed step, the failure's message.
+    fn run(
+        mut self,
+        steps: &[Step],
+        every: Duration,
+        wait: Option<Duration>,
+    ) -> Result<Self, String> {
+        for (i, step) in steps.iter().enumerate() {
+            let done = if STOPPED.load(Ordering::SeqCst) {
+                Err(Failure::new("stopped"))
+            } else if let Step::Take { lock, .. } = step {
+                match self.take(*lock, every, wait) {
+                    Ok(Took::Taken) => Ok(()),
+                    Ok(Took::Queued(text)) => return Err(refusal::text(&text)),
+                    Err(failure) => Err(failure),
+                }
+            } else {
+                self.step(step)
+            };
+            if let Err(failure) = done {
+                let releases = releases_on_failure(steps, i, self.adopted.is_some());
+                return Err(self.fail(step, &failure, releases));
+            }
+        }
+        Ok(self)
+    }
+
     /// Says `what` on standard error, unless it was said already.
     fn say_once(&mut self, what: String) {
         if !self.said.contains(&what) {
@@ -327,17 +678,32 @@ impl Lander<'_> {
             .map(|_| ())
     }
 
+    /// A `land-lock` event: a `take`'s carries this attempt.
     fn lock_event(&self, item: &str, lock: Lock, action: &str, why: &str) -> Result<(), String> {
         // The first step's time starts once the lock is the lander's.
         self.mark.set(std::time::Instant::now());
         self.note(Kind::LandLock {
             item: item.to_owned(),
-            lock: match lock {
-                Lock::Ref => "ref",
-                Lock::File => "file",
-            }
-            .to_owned(),
+            lock: lock_name(lock).to_owned(),
             action: action.to_owned(),
+            why: why.to_owned(),
+            attempt: (action == "take").then(|| self.attempt.clone()),
+        })
+    }
+
+    /// A `land-released` event: the lock of `item`, on `branch`, let go
+    /// of with the item not on `main` (ticket 0031).
+    fn released(
+        &self,
+        item: &str,
+        branch: &str,
+        attempt: Option<&str>,
+        why: &str,
+    ) -> Result<(), String> {
+        self.note(Kind::LandReleased {
+            item: item.to_owned(),
+            item_branch: branch.to_owned(),
+            attempt: attempt.map(str::to_owned),
             why: why.to_owned(),
         })
     }
@@ -378,14 +744,9 @@ impl Lander<'_> {
         }
     }
 
-    fn step(
-        &mut self,
-        step: &Step,
-        every: Duration,
-        wait: Option<Duration>,
-    ) -> Result<(), Failure> {
+    fn step(&mut self, step: &Step) -> Result<(), Failure> {
         match step {
-            Step::Take { lock, .. } => self.take(*lock, every, wait),
+            Step::Take { .. } => Err(Failure::new("the lock is taken apart from the steps")),
             Step::Rebase { onto, fetch } => self.rebase(onto, *fetch),
             Step::Run(command) => self.command(*command),
             Step::Push => self.push(),
@@ -398,8 +759,16 @@ impl Lander<'_> {
         }
     }
 
-    /// Takes the lock, waiting while another landing holds it.
-    fn take(&mut self, lock: Lock, every: Duration, wait: Option<Duration>) -> Result<(), Failure> {
+    /// Takes the lock. While another landing holds it, the landing is
+    /// queued ([`busy`]): it returns at once, its `land-queued` written, or,
+    /// given `--wait`, waits until then, looking every `every`, and is
+    /// queued past it. Never a failure: nothing was changed.
+    fn take(
+        &mut self,
+        lock: Lock,
+        every: Duration,
+        wait: Option<Duration>,
+    ) -> Result<Took, Failure> {
         let deadline = match wait {
             None => None,
             Some(w) => Some(Instant::now().checked_add(w).ok_or_else(|| {
@@ -409,49 +778,149 @@ impl Lander<'_> {
                 ))
             })?),
         };
-        let mut waited = false;
-        let mut first = true;
-        let mut holder = "another landing".to_owned();
+        let mut queued = false;
         loop {
-            // The first look is at once; every later one only before the
-            // deadline, so a waiter past it never starts landing.
-            if !first && deadline.is_some_and(|d| Instant::now() >= d) {
-                return Err(Failure::new(format!(
-                    "gave up waiting for the land lock, held by {holder}"
-                )));
-            }
-            first = false;
-            holder = match lock {
+            let holding = match lock {
                 Lock::File => {
-                    let me = format!("{} on {}", self.item, self.branch);
+                    let me = LandHolder {
+                        item: self.item.to_owned(),
+                        branch: self.branch.clone(),
+                        attempt: Some(self.attempt.clone()),
+                    };
                     if let Some(held) = self.store.try_land(&me)? {
                         self.held = Some(Held::File(held));
                         self.lock_event(self.item, lock, "take", "taken")?;
-                        return Ok(());
+                        return Ok(Took::Taken);
                     }
-                    let found = self.store.land_holder();
-                    if found.is_empty() {
-                        "another landing".to_owned()
-                    } else {
-                        found
-                    }
+                    Holding::file(read_holder(|| self.store.land_holder()))
                 }
                 Lock::Ref => match self.try_ref(deadline)? {
-                    Tried::Taken => return Ok(()),
+                    Tried::Taken => return Ok(Took::Taken),
                     Tried::Again => continue,
-                    Tried::Busy(holder) => holder,
+                    Tried::Busy(holding) => holding,
                 },
             };
-            if !waited {
-                eprintln!("shuyi-crew: waiting for the land lock, held by {holder}");
-                self.lock_event(self.item, lock, "wait", &holder)?;
-                waited = true;
+            let wait_left = deadline.is_some_and(|d| Instant::now() < d);
+            let text = self.held_text(&holding, wait);
+            if !queued {
+                queued = true;
+                self.note(Kind::LandQueued {
+                    item: self.item.to_owned(),
+                    behind: holding.item.clone(),
+                    behind_branch: holding.branch.clone(),
+                    attempt: holding.attempt.clone(),
+                })?;
+                if wait_left {
+                    eprintln!(
+                        "shuyi-crew: waiting for the land lock, for at most {}s: {}",
+                        wait.map_or(0, |w| w.as_secs()),
+                        text.lines().next().unwrap_or_default()
+                    );
+                }
+            }
+            if busy(LockVerdict::Wait, wait_left) == LockVerdict::Queued {
+                return Ok(Took::Queued(text));
             }
             let pause = deadline.map_or(every, |d| {
                 d.saturating_duration_since(Instant::now()).min(every)
             });
             sleep(pause)?;
         }
+    }
+
+    /// What a run queued behind `holding` is told (ticket 0031): who holds
+    /// the lock, what frees it, and, on its last line, when to run `land`
+    /// again. It names no way to take the lock but the stale-lock rule.
+    fn held_text(&self, holding: &Holding, wait: Option<Duration>) -> String {
+        let item = self.item;
+        let main = &self.config.land.main;
+        let origin = refs::REMOTE;
+        let mut text = format!(
+            "{item} is queued: the land lock is held by {}",
+            holding.who()
+        );
+        if let Some(w) = wait {
+            let _ = write!(text, " (waited {}s, its `--wait`)", w.as_secs());
+        }
+        if let Some(attempt) = &holding.attempt {
+            let whose = if self.holder_here(attempt) {
+                "this clone's"
+            } else {
+                "another clone's"
+            };
+            let _ = write!(text, ", attempt {attempt}, {whose}");
+        }
+        text.push_str("\nwhat frees it:");
+        let mut line = |l: String| {
+            let _ = write!(text, "\n- {l}");
+        };
+        let again = match &holding.state {
+            HoldState::Merging => {
+                line(format!(
+                    "that landing ends: merged into `{main}`, or failed or stopped, which lets go of the lock at once"
+                ));
+                format!(
+                    "once {} is on `{main}` or its landing has ended",
+                    holding.named()
+                )
+            }
+            HoldState::Landing { host } => {
+                line(
+                    "that landing fails or is stopped, which lets go of it at once; once pushed, it is held until its pull request merges or closes".to_owned(),
+                );
+                line(format!(
+                    "if that lander is gone, the next `land` on its machine ({host}) lets go of it (the stale-lock rule)"
+                ));
+                format!(
+                    "once that landing fails, or its pull request merges or closes ({})",
+                    holding.named()
+                )
+            }
+            HoldState::Pushed => {
+                line("its pull request merges or closes; nothing else".to_owned());
+                format!("once {}'s pull request merges or closes", holding.named())
+            }
+            HoldState::Unknown => "later".to_owned(),
+        };
+        if self.config.land.to == Target::PullRequest && holding.state != HoldState::Unknown {
+            line(format!(
+                "its merge is seen here only after a fetch shows it on {origin}'s `{main}`: the next `land` fetches before it looks"
+            ));
+            line(format!(
+                "a closed pull request frees the lock at the next `land` that looks ({}), and nothing before one: nothing of Shuyi Crew's watches the host",
+                if self.config.land.pr_state.is_some() {
+                    "`land.pr_state` answers `closed`"
+                } else {
+                    "its branch gone from origin"
+                }
+            ));
+            match &holding.attempt {
+                Some(attempt) if self.holder_here(attempt) => line(
+                    "a `land-released` this clone writes for it is in this clone's journal; a release another clone's `land` makes (it saw the pull request closed) is not".to_owned(),
+                ),
+                Some(_) => line(
+                    "its holder is another clone's: a release it makes is in that clone's journal, never this one's".to_owned(),
+                ),
+                None => {}
+            }
+        }
+        let _ = write!(
+            text,
+            "\nno notification reaches this run (ticket 3752 isn't done): run `shuyi-crew land {item}` again {again}"
+        );
+        text
+    }
+
+    /// Whether the attempt `attempt` is this clone's: this clone's journal
+    /// has its `take`. An earlier attempt here at the same item doesn't
+    /// make another clone's lock this clone's.
+    fn holder_here(&self, attempt: &str) -> bool {
+        self.store.events().is_ok_and(|events| {
+            events.iter().any(|e| {
+                matches!(&e.kind, Kind::LandLock { action, attempt: Some(a), .. }
+                    if action == "take" && a == attempt)
+            })
+        })
     }
 
     /// One look at the land ref: taken, freed (look again), or busy. Past
@@ -468,7 +937,13 @@ impl Lander<'_> {
                     self.branch
                 ));
             }
-            let record = Record::taken(self.item, &self.branch, &self.config.land.main, &me);
+            let record = Record::taken(
+                self.item,
+                &self.branch,
+                &self.config.land.main,
+                &me,
+                &self.attempt,
+            );
             let commit = refs::commit_with(self.root, &record.message())?;
             return match refs::create(self.root, LAND_REF, &commit) {
                 Ok(()) => {
@@ -484,9 +959,9 @@ impl Lander<'_> {
             .as_deref()
             .and_then(Record::parse)
         else {
-            return Ok(Tried::Busy(format!(
+            return Ok(Tried::Busy(Holding::unknown(format!(
                 "{LAND_REF} at {commit}, which isn't a land lock this program reads"
-            )));
+            ))));
         };
         // Its own item, on its own branch, landing on the same main: a
         // profile naming another main can't take over a push made for this
@@ -494,41 +969,48 @@ impl Lander<'_> {
         let mine = record.item == self.item
             && record.branch == self.branch
             && record.main == self.config.land.main;
+        let busy = |note: Option<String>| Ok(Tried::Busy(Holding::of(&record, note)));
         match verdict(self.see(&record, &me, deadline), mine) {
-            LockVerdict::Wait => Ok(Tried::Busy(record.describe())),
+            LockVerdict::Wait | LockVerdict::Queued => busy(None),
             // Stopped (Ctrl-C) since the look: nothing is let go of.
-            LockVerdict::Free(_) if STOPPED.load(Ordering::SeqCst) => {
-                Ok(Tried::Busy(record.describe()))
-            }
+            LockVerdict::Free(_) if STOPPED.load(Ordering::SeqCst) => busy(None),
             LockVerdict::Free(freed) => {
-                // Refused (offline), or moved since it was read: look again
-                // after the pause, never at once, so a refusal never spins.
+                // Refused (offline), or moved since it was read: looked at
+                // again only after a pause, so a refusal never spins.
                 if let Err(why) = refs::delete(self.root, LAND_REF, &commit) {
-                    return Ok(Tried::Busy(format!(
-                        "{}, {} but not let go of: {why}",
-                        record.describe(),
-                        freed.word()
-                    )));
+                    return busy(Some(format!("{} but not let go of: {why}", freed.word())));
                 }
                 eprintln!(
                     "shuyi-crew: let go of the land lock of {}: {}",
                     record.item,
                     freed.word()
                 );
-                self.lock_event(&record.item, Lock::Ref, "release", freed.word())?;
+                // A merge lets go with the item on `main`; any other freeing
+                // without it (ticket 0031).
+                match freed {
+                    Freed::Merged => {
+                        self.lock_event(&record.item, Lock::Ref, "release", freed.word())?;
+                    }
+                    Freed::Closed | Freed::HolderGone => self.released(
+                        &record.item,
+                        &record.branch,
+                        record.attempt.as_deref(),
+                        freed.word(),
+                    )?,
+                }
                 Ok(Tried::Again)
             }
             // The look (the project's `land.pr_state`) may have taken
             // the rest of `--wait`: no landing starts past it.
-            LockVerdict::Adopt if deadline.is_some_and(|d| Instant::now() >= d) => {
-                Ok(Tried::Busy(record.describe()))
-            }
+            LockVerdict::Adopt if deadline.is_some_and(|d| Instant::now() >= d) => busy(None),
             LockVerdict::Adopt => {
                 // Say who takes it over before any work, by compare-and-swap,
                 // so two landings of the item never both do; the record it
-                // replaces is put back if this landing fails.
+                // replaces is put back if this landing fails. The lock names
+                // this attempt while it does.
                 let adopting = Record {
                     adopter: Some(me),
+                    attempt: Some(self.attempt.clone()),
                     ..record.clone()
                 };
                 let new = refs::commit_with(self.root, &adopting.message())?;
@@ -538,10 +1020,7 @@ impl Lander<'_> {
                     match refs::listed(self.root, LAND_REF) {
                         Ok(Some(now)) if now == new => {}
                         Ok(_) => {
-                            return Ok(Tried::Busy(format!(
-                                "{}, not taken over: {why}",
-                                record.describe()
-                            )));
+                            return busy(Some(format!("not taken over: {why}")));
                         }
                         Err(read) => {
                             return Err(format!(
@@ -673,6 +1152,24 @@ impl Lander<'_> {
     /// Rebases the branch on `onto`, a conflict the project calls
     /// mechanical taken from `onto`.
     fn rebase(&mut self, onto: &str, fetch: bool) -> Result<(), Failure> {
+        // A rebase an earlier landing of the item left in progress: that
+        // landing is dead (no lander of the item runs in this clone but
+        // this one, and this one holds the lock), so it is aborted, which
+        // puts the branch back where it was (ticket 0031).
+        if self.rebasing {
+            eprintln!(
+                "shuyi-crew: an earlier landing of {} left a rebase in progress: aborting it",
+                self.item
+            );
+            let out = git::run(self.root, &["rebase", "--abort"])?;
+            if !out.status.success() {
+                return Err(Failure::new(format!(
+                    "an earlier landing left a rebase in progress here, and `git rebase --abort` failed: {}; end it by hand, then land again",
+                    git::reason(&out)
+                )));
+            }
+            self.rebasing = false;
+        }
         // Looked at again now the lock is held: a change made while it
         // waited is the user's, and a failure's cleanup would take it.
         if !clean(self.root)? {
@@ -708,65 +1205,108 @@ impl Lander<'_> {
             self.root,
             &["rev-parse", "--verify", &format!("{onto}^{{commit}}")],
         )?;
-        self.fork = git::text(self.root, &["merge-base", &self.before, &self.onto])?;
-        let mut taken = Vec::new();
-        if self.fork != self.onto {
-            eprintln!("shuyi-crew: rebasing {} on {onto}", self.branch);
-            let mut out = rebase(self.root, &["rebase", "--no-autosquash", &self.onto])?;
-            while !out.status.success() {
-                let conflicted = conflicted(self.root)?;
-                if conflicted.is_empty() {
-                    abort_rebase(self.root);
-                    return Err(Failure::new(format!(
-                        "the rebase on {onto} failed: {}",
-                        git::reason(&out)
-                    )));
-                }
-                let mechanical = self.mechanical(&conflicted)?;
-                let left: Vec<&String> = conflicted
-                    .iter()
-                    .filter(|p| !mechanical.contains(p))
-                    .collect();
-                if !left.is_empty() {
-                    abort_rebase(self.root);
-                    let list = left
-                        .iter()
-                        .map(|p| p.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let _ = self.step_event(Journaled::Rebase, false, None, None, None, Vec::new());
-                    return Err(Failure::new(match self.config.land.mechanical {
-                        Some(_) => format!(
-                            "the rebase on {onto} conflicts in {list}, which `land.mechanical` doesn't take from {main}"
-                        ),
-                        None => format!(
-                            "the rebase on {onto} conflicts in {list} (no `land.mechanical` takes a conflict from {main})"
-                        ),
-                    }));
-                }
-                for path in &conflicted {
-                    let ours = git::run(self.root, &["checkout", "--ours", "--", path])?;
-                    if ours.status.success() {
-                        git::text(self.root, &["add", "--", path])?;
-                    } else {
-                        // `main` deleted it: the deletion is staged.
-                        git::text(self.root, &["rm", "--quiet", "--force", "--", path])?;
-                    }
-                }
-                taken.extend(conflicted);
-                let nothing = git::run(self.root, &["diff", "--cached", "--quiet"])?;
-                out = if nothing.status.success() {
-                    rebase(self.root, &["rebase", "--skip"])?
-                } else {
-                    rebase(self.root, &["rebase", "--continue"])?
-                };
-            }
+        // What runs is `onto`'s `shuyi-crew.ron`: the one read before the
+        // lock, unless `main` moved since and changed it.
+        let at_onto = config_at(self.root, &self.onto, &self.target, &self.config.land)?;
+        if at_onto != self.config {
+            return Err(Failure::new(format!(
+                "{}'s `{}` changed while this landing waited for the lock: land again, to run what it names now",
+                self.target,
+                config::FILE
+            )));
         }
+        self.fork = git::text(self.root, &["merge-base", &self.before, &self.onto])?;
+        let mut taken = if self.fork == self.onto {
+            Vec::new()
+        } else {
+            eprintln!("shuyi-crew: rebasing {} on {onto}", self.branch);
+            let out = rebase(self.root, &["rebase", "--no-autosquash", &self.onto])?;
+            if !out.status.success() {
+                crash_point("rebase");
+            }
+            self.resolve(out, onto)?
+        };
         taken.sort();
         taken.dedup();
         let head = git::head(self.root)?;
         self.step_event(Journaled::Rebase, true, None, None, head, taken)?;
         Ok(())
+    }
+
+    /// Goes on with a rebase on `onto` whose last command gave `out`,
+    /// each conflict `land.mechanical` names taken from `main`, until it
+    /// ends: the paths taken. Any other conflict, or one in a path the
+    /// item deleted and `main` changed, aborts it and fails.
+    fn resolve(&mut self, mut out: Output, onto: &str) -> Result<Vec<String>, Failure> {
+        let main = self.config.land.main.clone();
+        let mut taken = Vec::new();
+        while !out.status.success() {
+            let conflicted = conflicted(self.root)?;
+            if conflicted.is_empty() {
+                abort_rebase(self.root);
+                return Err(Failure::new(format!(
+                    "the rebase on {onto} failed: {}",
+                    git::reason(&out)
+                )));
+            }
+            let mechanical = self.mechanical(&conflicted)?;
+            let left: Vec<&String> = conflicted
+                .iter()
+                .filter(|p| !mechanical.contains(p))
+                .collect();
+            if !left.is_empty() {
+                abort_rebase(self.root);
+                let list = left
+                    .iter()
+                    .map(|p| p.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let _ = self.step_event(Journaled::Rebase, false, None, None, None, Vec::new());
+                return Err(Failure::new(match self.config.land.mechanical {
+                    Some(_) => format!(
+                        "the rebase on {onto} conflicts in {list}, which `land.mechanical` doesn't take from {main}"
+                    ),
+                    None => format!(
+                        "the rebase on {onto} conflicts in {list} (no `land.mechanical` takes a conflict from {main})"
+                    ),
+                }));
+            }
+            // A path the item's commit deleted and `main` changed: taking
+            // `main`'s side would bring it back on the item, and nothing
+            // after the rebase need remove it again (ticket 0031).
+            let mut deleted = Vec::new();
+            for path in &conflicted {
+                let stages = stages(self.root, path)?;
+                if stages.contains(&2) && !stages.contains(&3) {
+                    deleted.push(path.as_str());
+                }
+            }
+            if !deleted.is_empty() {
+                abort_rebase(self.root);
+                let _ = self.step_event(Journaled::Rebase, false, None, None, None, Vec::new());
+                return Err(Failure::new(format!(
+                    "the rebase on {onto} conflicts in {}, which the item deleted and {main} changed: taking {main}'s side would bring it back on the item, so it isn't taken, even though `land.mechanical` names it; bring the item up to date with {main} by hand",
+                    deleted.join(", ")
+                )));
+            }
+            for path in &conflicted {
+                let ours = git::run(self.root, &["checkout", "--ours", "--", path])?;
+                if ours.status.success() {
+                    git::text(self.root, &["add", "--", path])?;
+                } else {
+                    // `main` deleted it: the deletion is staged.
+                    git::text(self.root, &["rm", "--quiet", "--force", "--", path])?;
+                }
+            }
+            taken.extend(conflicted);
+            let nothing = git::run(self.root, &["diff", "--cached", "--quiet"])?;
+            out = if nothing.status.success() {
+                rebase(self.root, &["rebase", "--skip"])?
+            } else {
+                rebase(self.root, &["rebase", "--continue"])?
+            };
+        }
+        Ok(taken)
     }
 
     /// Which of `conflicted` the project's `land.mechanical` takes from
@@ -822,7 +1362,7 @@ impl Lander<'_> {
         }
         eprintln!("shuyi-crew: ids: each new id reserved for {}", self.branch);
         let head = git::head(self.root)?.ok_or("no HEAD")?;
-        match crate::id::guard(self.root, self.config, &self.onto) {
+        match crate::id::guard(self.root, &self.config, &self.onto) {
             Ok(guarded) => {
                 for warning in &guarded.warnings {
                     eprintln!("shuyi-crew: warning: {warning}");
@@ -885,7 +1425,7 @@ impl Lander<'_> {
             "shuyi-crew: ids: each new id still reserved for {}",
             self.branch
         );
-        if let Err(errors) = crate::id::still_reserved(self.root, self.config, guarded) {
+        if let Err(errors) = crate::id::still_reserved(self.root, &self.config, guarded) {
             return refused(
                 "a new id's reservation is no longer this branch's (docs/ids.md)".to_owned(),
                 Some(errors),
@@ -945,6 +1485,9 @@ impl Lander<'_> {
         } else {
             None
         };
+        if command == Command::Renumber && commit.is_some() {
+            crash_point("renumber");
+        }
         self.step_event(step, true, code, Some(&log), commit, Vec::new())?;
         Ok(())
     }
@@ -980,7 +1523,13 @@ impl Lander<'_> {
                 head: head.clone(),
                 tree,
             }),
-            ..Record::taken(self.item, &self.branch, &self.config.land.main, &me())
+            ..Record::taken(
+                self.item,
+                &self.branch,
+                &self.config.land.main,
+                &me(),
+                &self.attempt,
+            )
         };
         let new = refs::commit_with(self.root, &record.message())?;
         eprintln!("shuyi-crew: pushing {}", self.branch);
@@ -1055,6 +1604,7 @@ impl Lander<'_> {
                 }
             }
         }
+        crash_point("push");
         self.published = true;
         self.at = Some(head.clone());
         self.held = Some(Held::Ref(new));
@@ -1099,6 +1649,7 @@ impl Lander<'_> {
                 })?,
             }
         }
+        crash_point("merge");
         self.published = true;
         self.at = Some(head.clone());
         self.recorded(self.step_event(Journaled::Merge, true, None, None, Some(head), Vec::new()));
@@ -1182,19 +1733,36 @@ impl Lander<'_> {
         } else {
             let _ = write!(out, "\nthe branch is back at {}", self.before);
         }
-        let why = format!("failed at {name}");
+        let why = if STOPPED.load(Ordering::SeqCst) {
+            format!("stopped at {name}")
+        } else {
+            format!("failed at {name}")
+        };
+        out.push_str(&self.let_go(releases, &why));
+        out
+    }
+
+    /// After a failure (`why`): the lock let go of when `releases` (its
+    /// `land-released` written), or kept, a pushed one, or the earlier
+    /// push's record put back on it. What the failure's message adds.
+    fn let_go(&mut self, releases: bool, why: &str) -> String {
+        let mut out = String::new();
+        let again = format!(
+            "\nrun `shuyi-crew land {}` again once what failed is fixed",
+            self.item
+        );
         match self.held.take() {
             None => {}
             Some(Held::File(lock)) => {
                 drop(lock);
-                let _ = self.lock_event(self.item, Lock::File, "release", &why);
-                let _ = write!(out, "; the land lock is let go of");
+                let _ = self.released(self.item, &self.branch, Some(&self.attempt), why);
+                let _ = write!(out, "; the land lock is let go of{again}");
             }
             Some(Held::Ref(commit)) if releases => {
                 match refs::delete(self.root, LAND_REF, &commit) {
                     Ok(()) => {
-                        let _ = self.lock_event(self.item, Lock::Ref, "release", &why);
-                        let _ = write!(out, "; the land lock is let go of");
+                        let _ = self.released(self.item, &self.branch, Some(&self.attempt), why);
+                        let _ = write!(out, "; the land lock is let go of{again}");
                     }
                     Err(e) => {
                         let _ = write!(out, "; the land lock couldn't be let go of: {e}");
@@ -1439,16 +2007,24 @@ fn with_index(worktree: &Path, index: &Path, args: &[&str]) -> Result<(), String
 
 /// A new folder under `under` for this attempt's logs, made exclusively
 /// (`<secs>-<pid>`, then `-2`, `-3`... while one exists), so no attempt
-/// ever writes into another's.
+/// ever writes into another's. Its name is unique only under `under`: the
+/// attempt is `<clone>-<folder>` (ticket 0031).
 fn attempt_folder(under: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(under).map_err(|e| format!("{}: {e}", under.display()))?;
-    let stem = format!(
+    let mut stem = format!(
         "{}-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs()),
         std::process::id()
     );
+    // The tests' hook: two attempts given one folder name.
+    #[cfg(debug_assertions)]
+    if let Ok(forced) = std::env::var(ATTEMPT_FOLDER) {
+        stem = forced;
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (&mut stem, ATTEMPT_FOLDER);
     for n in 1..=1000 {
         let name = if n == 1 {
             stem.clone()
@@ -1468,12 +2044,160 @@ fn attempt_folder(under: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// An attempt's log folder: removed when dropped if nothing was written
+/// in it (the attempt was queued, held or refused before any step ran).
+struct LogFolder(PathBuf);
+
+impl std::ops::Deref for LogFolder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for LogFolder {
+    fn drop(&mut self) {
+        // Only an empty folder is removed.
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+/// The name of the folder `path`.
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// The journal's name of `lock`.
+const fn lock_name(lock: Lock) -> &'static str {
+    match lock {
+        Lock::Ref => "ref",
+        Lock::File => "file",
+    }
+}
+
+/// The stages a conflicted `path` has in the index: 1 its base, 2 `main`'s
+/// side (a rebase's "ours"), 3 the item's commit's ("theirs"). A side
+/// missing deleted it.
+fn stages(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let out = git::text(root, &["ls-files", "--unmerged", "-z", "--", path])?;
+    Ok(out
+        .split('\0')
+        .filter_map(|entry| {
+            let (meta, _) = entry.split_once('\t')?;
+            meta.split_whitespace().nth(2)?.parse().ok()
+        })
+        .collect())
+}
+
 /// What one look at the land ref found.
 enum Tried {
     Taken,
     Again,
-    Busy(String),
+    Busy(Holding),
 }
+
+/// What taking the lock came to.
+enum Took {
+    Taken,
+    /// Queued: the refusal's text, what frees the lock.
+    Queued(String),
+}
+
+/// Who holds a land lock this landing found held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Holding {
+    item: Option<String>,
+    branch: Option<String>,
+    attempt: Option<String>,
+    state: HoldState,
+    /// What else was seen: a record it can't read, a freeing that failed.
+    note: Option<String>,
+}
+
+/// What the holder of a land lock is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HoldState {
+    /// Landing on the local `main` (`land.lock`), in this clone.
+    Merging,
+    /// Landing by pull request, its push not begun: its lander's machine.
+    Landing { host: String },
+    /// Pushed: held until its pull request merges or closes.
+    Pushed,
+    /// Its record can't be read.
+    Unknown,
+}
+
+impl Holding {
+    /// The holder of `land.lock`, as `land.holder` says.
+    fn file(holder: Option<LandHolder>) -> Self {
+        match holder {
+            Some(h) => Self {
+                item: Some(h.item),
+                branch: Some(h.branch),
+                attempt: h.attempt,
+                state: HoldState::Merging,
+                note: None,
+            },
+            None => Self {
+                state: HoldState::Merging,
+                ..Self::unknown(format!("another landing ({LAND_HOLDER_NAME} is empty)"))
+            },
+        }
+    }
+
+    /// The holder of the land ref `record`, and what else was seen.
+    fn of(record: &Record, note: Option<String>) -> Self {
+        Self {
+            item: Some(record.item.clone()),
+            branch: Some(record.branch.clone()),
+            attempt: record.attempt.clone(),
+            state: match (&record.pushed, &record.adopter) {
+                (Some(_), None) => HoldState::Pushed,
+                (Some(_), Some(a)) => HoldState::Landing {
+                    host: a.host.clone(),
+                },
+                (None, _) => HoldState::Landing {
+                    host: record.host.clone(),
+                },
+            },
+            // Who holds it, as the record says it.
+            note: Some(match note {
+                Some(n) => format!("{}; {n}", record.holder()),
+                None => record.holder(),
+            }),
+        }
+    }
+
+    /// A lock whose holder can't be read: `what` says what was seen.
+    fn unknown(what: String) -> Self {
+        Self {
+            item: None,
+            branch: None,
+            attempt: None,
+            state: HoldState::Unknown,
+            note: Some(what),
+        }
+    }
+
+    /// Who holds it, as said in a message.
+    fn who(&self) -> String {
+        match (&self.note, &self.item, &self.branch) {
+            (Some(note), _, _) => note.clone(),
+            (None, Some(item), Some(branch)) => format!("{item} on `{branch}` (landing)"),
+            _ => "another landing".to_owned(),
+        }
+    }
+
+    /// Its item, or a word for it.
+    fn named(&self) -> String {
+        self.item.clone().unwrap_or_else(|| "the holder".to_owned())
+    }
+}
+
+/// `land.holder`'s name in messages.
+const LAND_HOLDER_NAME: &str = "land.holder";
 
 /// Sleeps `pause`, waking early on Ctrl-C.
 fn sleep(pause: Duration) -> Result<(), Failure> {
@@ -1819,6 +2543,9 @@ struct Record {
     host: String,
     pid: u32,
     started: u64,
+    /// The attempt holding it, `<clone>-<folder>` (ticket 0031); none in a
+    /// record written before.
+    attempt: Option<String>,
     pushed: Option<Pushed>,
     /// The landing of its item taking a pushed lock over, if one is.
     adopter: Option<Me>,
@@ -1836,7 +2563,7 @@ struct Pushed {
 }
 
 impl Record {
-    fn taken(item: &str, branch: &str, main: &str, me: &Me) -> Self {
+    fn taken(item: &str, branch: &str, main: &str, me: &Me, attempt: &str) -> Self {
         Self {
             item: item.to_owned(),
             branch: branch.to_owned(),
@@ -1844,6 +2571,7 @@ impl Record {
             host: me.host.clone(),
             pid: me.pid,
             started: me.started,
+            attempt: Some(attempt.to_owned()),
             pushed: None,
             adopter: None,
         }
@@ -1854,6 +2582,9 @@ impl Record {
             "Land {LAND_REF}\n\nItem: {}\nBranch: {}\nMain: {}\nHost: {}\nPid: {}\nStarted: {}\n",
             self.item, self.branch, self.main, self.host, self.pid, self.started
         );
+        if let Some(attempt) = &self.attempt {
+            let _ = writeln!(m, "Attempt: {attempt}");
+        }
         match &self.pushed {
             None => m.push_str("State: taken\n"),
             Some(p) => {
@@ -1906,6 +2637,7 @@ impl Record {
             host: field("Host")?,
             pid: field("Pid")?.parse().ok()?,
             started: field("Started")?.parse().ok()?,
+            attempt: field("Attempt"),
             pushed,
             adopter,
         })
@@ -1961,17 +2693,7 @@ fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
             "{LAND_REF} at {commit} can't be read as a land lock (offline?): it is left as it is"
         ));
     };
-    let journal = |why: &str| {
-        store.lock()?.append(
-            Kind::LandLock {
-                item: record.item.clone(),
-                lock: "ref".to_owned(),
-                action: "release".to_owned(),
-                why: why.to_owned(),
-            },
-            &Writer::here(root),
-        )
-    };
+    let journal = |kind: Kind| store.lock()?.append(kind, &Writer::here(root));
     if record.pushed.is_some() {
         if record.adopter.is_none() {
             return Err(format!(
@@ -1987,7 +2709,13 @@ fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
         };
         let new = refs::commit_with(root, &cleared.message())?;
         refs::replace(root, LAND_REF, &commit, &new)?;
-        journal("adopter broken")?;
+        journal(Kind::LandLock {
+            item: record.item.clone(),
+            lock: "ref".to_owned(),
+            action: "release".to_owned(),
+            why: "adopter broken".to_owned(),
+            attempt: None,
+        })?;
         println!(
             "cleared the landing that took over {}'s lock; its push still holds it",
             record.item
@@ -1995,20 +2723,41 @@ fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
         return Ok(ExitCode::SUCCESS);
     }
     refs::delete(root, LAND_REF, &commit)?;
-    journal("broken")?;
-    println!("freed the land lock of {}", record.item);
+    // Let go of with its item not on `main` (ticket 0031).
+    journal(Kind::LandReleased {
+        item: record.item.clone(),
+        item_branch: record.branch.clone(),
+        attempt: record.attempt.clone(),
+        why: "broken".to_owned(),
+    })?;
+    println!(
+        "freed the land lock of {}; it lands again with `shuyi-crew land {}`",
+        record.item, record.item
+    );
     Ok(ExitCode::SUCCESS)
 }
 
-/// `push-main`: the local `main` to `origin`, once the user said yes.
+/// Whether a recorded floor answer unlocks a push (ticket 0031): only one
+/// given through a user's own surface, its `via` one of those ticket 3712
+/// names. No `floor` event has a `via` yet, and the `floor` command, which
+/// any session can run, writes none: so none does, and `push-main` holds.
+const fn unlocks(answer: &Kind) -> bool {
+    let _ = answer;
+    false
+}
+
+/// `push-main`: the local `main` to `origin`, once the user's answer
+/// counts ([`unlocks`]); until then it holds, exit 3, and the user pushes
+/// by hand (ticket 0031). It reads the target's `shuyi-crew.ron`, the
+/// local `main`'s, as `land` does.
 ///
-/// Under the journal's lock, the yes is reserved first: a `push-main`
+/// Under the journal's lock, the answer is reserved first: a `push-main`
 /// event `started`, naming the commit, which any later push counts as
-/// having used the yes. Only then does git push that very commit, and its
-/// outcome is a second event. So one yes is one push, even for two at
+/// having used it. Only then does git push that very commit, and its
+/// outcome is a second event. So one answer is one push, even for two at
 /// once, or one whose outcome never reached the journal.
-fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, String> {
-    if config.land.to == Target::PullRequest {
+fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, String> {
+    if worktree.land.to == Target::PullRequest {
         return Err(
             "this project lands by pull request: its main moves only by a pull request's merge, never by push-main"
                 .to_owned(),
@@ -2017,6 +2766,8 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
     if !git::has_remote(root, refs::REMOTE)? {
         return Err(format!("this clone has no `{}` remote", refs::REMOTE));
     }
+    let target = TargetMain::read(root, worktree)?;
+    let config = &target.config;
     let main = &config.land.main;
     let name = format!("refs/heads/{main}");
     let writer = Writer::here(root);
@@ -2037,27 +2788,22 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
                 question,
                 answer,
                 target,
-            } if question == PUSH_MAIN && target == main => Some(answer.as_str()),
+            } if question == PUSH_MAIN && target == main && unlocks(&e.kind) => {
+                Some(answer.as_str())
+            }
             _ => None,
         });
-        match answer {
-            Some("yes") => {}
-            Some(_) => {
-                return Err(
-                    "the user's floor answer to push-main is no: nothing is pushed".to_owned(),
-                );
-            }
-            None => {
-                return Err(
-                    "pushing main leaves the machine: it waits for the user's floor answer (`shuyi-crew floor push-main yes`), one for each push"
-                        .to_owned(),
-                );
-            }
-        }
         let commit = git::text(
             root,
             &["rev-parse", "--verify", &format!("{name}^{{commit}}")],
         )?;
+        match answer {
+            Some("yes") => {}
+            Some(_) => {
+                return Err("the user's answer to push-main is no: nothing is pushed".to_owned());
+            }
+            None => return Err(refusal::text(&held_push(main, &commit))),
+        }
         lock.append(
             Kind::PushMain {
                 commit: commit.clone(),
@@ -2101,6 +2847,17 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
             "the push of {main} failed: {why}; the local {main} is as it was, and landings go on from it"
         )),
     }
+}
+
+/// What a held `push-main` says (ticket 0031). It names no command that
+/// records an answer: any session could run one.
+fn held_push(main: &str, commit: &str) -> String {
+    format!(
+        "pushing `{main}` leaves the machine, so it needs the user, and no recorded answer can count yet: an answer counts only once it comes through a user's own surface (ticket 3712)\n\
+         what landed is on the local `{main}`, at {commit}: carry on with the next item\n\
+         the user pushes it by hand: `git push {} {commit}:{main}`",
+        refs::REMOTE
+    )
 }
 
 /// A step whose `land-step` event a landing journals. Every name is in
@@ -2258,8 +3015,16 @@ mod tests {
             pid: 42,
             started: 1_765_500_000,
         };
-        let taken = Record::taken("0001", "t0001-x", "main", &me);
+        let taken = Record::taken("0001", "t0001-x", "main", &me, "c0ffee-1765500000-42");
         assert_eq!(Record::parse(&taken.message()), Some(taken.clone()));
+        assert_eq!(taken.attempt.as_deref(), Some("c0ffee-1765500000-42"));
+        // A record written before ticket 0031 names no attempt, and reads.
+        let old = Record {
+            attempt: None,
+            ..taken.clone()
+        };
+        assert!(!old.message().contains("Attempt"));
+        assert_eq!(Record::parse(&old.message()), Some(old));
         let pushed = Record {
             pushed: Some(Pushed {
                 base: "b".to_owned(),
