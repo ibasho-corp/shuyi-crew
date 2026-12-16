@@ -103,10 +103,15 @@ impl ProjectCommand {
     }
 
     /// Its standard output, run in `root`, read as a list of items; `none`
-    /// is the project's `items_none` line.
+    /// is the project's `items_none` line. Each note [`items`] gives is
+    /// said on stderr, naming the command.
     pub fn items(&self, root: &Path, none: Option<&str>) -> Result<Vec<Item>, String> {
         let out = self.output(root)?;
-        items(&out, none).map_err(|e| format!("{} printed {e}", self.name()))
+        let listing = items(&out, none).map_err(|e| format!("{} printed {e}", self.name()))?;
+        for note in &listing.notes {
+            eprintln!("shuyi-crew: warning: {} printed {note}", self.name());
+        }
+        Ok(listing.items)
     }
 }
 
@@ -147,33 +152,81 @@ pub struct Item {
     pub rest: String,
 }
 
+/// What an `items` command's output says: its items, and a note for each
+/// thing in it that looks wrong but leaves the rest readable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// The items.
+    pub items: Vec<Item>,
+    /// A line each, to follow "printed": an empty output read as no item,
+    /// a line whose id isn't one.
+    pub notes: Vec<String>,
+}
+
 /// The items of an `items` command's output: one a line, its id first, up
 /// to the first blank line after them (what follows is not counted). An
 /// output whose only non-blank line is `none` (both trimmed), the project's
 /// `items_none`, is no item.
-pub fn items(out: &str, none: Option<&str>) -> Result<Vec<Item>, String> {
-    if let Some(none) = none {
-        let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
-        if lines.next() == Some(none.trim()) && lines.next().is_none() {
-            return Ok(Vec::new());
-        }
+///
+/// An empty output (blank lines only) is an error when `none` is given:
+/// the project said what "none" looks like, and this isn't it (a command
+/// that now writes to stderr, a wrapper that drops its output). Without
+/// `none` it is no item, with a note. A line whose id isn't one is left
+/// out with a note, and the others are read; when no line is an item, it
+/// is an error naming the first (ticket 0018).
+pub fn items(out: &str, none: Option<&str>) -> Result<Listing, String> {
+    let mut lines = out.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next();
+    let Some(first) = first else {
+        return match none {
+            Some(none) => Err(format!(
+                "nothing, while its `items_none` says no item is the line `{}`: \
+                 an empty output isn't a none answer",
+                none.trim()
+            )),
+            None => Ok(Listing {
+                items: Vec::new(),
+                notes: vec![
+                    "nothing: an empty output was read as no item (`items_none` \
+                     names the line that says none)"
+                        .to_owned(),
+                ],
+            }),
+        };
+    };
+    if none.is_some_and(|none| first == none.trim()) && lines.next().is_none() {
+        return Ok(Listing::default());
     }
-    let mut items = Vec::new();
+    let mut listing = Listing::default();
+    let mut bad: Option<String> = None;
+    let mut counted = false;
     for line in out.lines().map(str::trim) {
         if line.is_empty() {
-            if items.is_empty() {
+            if !counted {
                 continue;
             }
             break;
         }
+        counted = true;
         let (id, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-        check_id(id).map_err(|e| format!("the line `{line}`, whose {e}"))?;
-        items.push(Item {
-            id: id.to_owned(),
-            rest: rest.trim().to_owned(),
-        });
+        match check_id(id) {
+            Ok(()) => listing.items.push(Item {
+                id: id.to_owned(),
+                rest: rest.trim().to_owned(),
+            }),
+            Err(e) => {
+                let why = format!("the line `{line}`, whose {e}");
+                listing
+                    .notes
+                    .push(format!("{why}: left out, the other lines read"));
+                bad.get_or_insert(why);
+            }
+        }
     }
-    Ok(items)
+    match bad {
+        Some(why) if listing.items.is_empty() => Err(format!("no item: {why}")),
+        _ => Ok(listing),
+    }
 }
 
 /// An id is letters, digits, `.`, `_` and `-`, so that it never needs
@@ -192,6 +245,11 @@ pub fn check_id(id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The items of `out`, which must read.
+    fn ids(out: &str, none: Option<&str>) -> Vec<Item> {
+        items(out, none).unwrap_or_else(|e| panic!("{e}")).items
+    }
 
     fn item(id: &str, rest: &str) -> Item {
         Item {
@@ -215,21 +273,14 @@ mod tests {
     fn items_are_the_lines_up_to_the_first_blank_one() {
         let out = "\n3701  MVP  The planner\r\n3702  MVP  Claims\n\nWaiting:\n3703  x\n";
         assert_eq!(
-            items(out, None).unwrap_or_else(|e| panic!("{e}")),
+            ids(out, None),
             [
                 item("3701", "MVP  The planner"),
                 item("3702", "MVP  Claims")
             ]
         );
-        assert_eq!(items("", None).unwrap_or_else(|e| panic!("{e}")), []);
-        assert_eq!(
-            items("solo", None).unwrap_or_else(|e| panic!("{e}")),
-            [item("solo", "")]
-        );
-        assert_eq!(
-            items("  a\tb  \n", None).unwrap_or_else(|e| panic!("{e}")),
-            [item("a", "b")]
-        );
+        assert_eq!(ids("solo", None), [item("solo", "")]);
+        assert_eq!(ids("  a\tb  \n", None), [item("a", "b")]);
     }
 
     const NONE: &str = "No ticket is ready.";
@@ -241,23 +292,43 @@ mod tests {
             "\n  No ticket is ready.  \r\n\n",
             "No ticket is ready.",
         ] {
-            assert_eq!(items(out, Some(NONE)), Ok(Vec::new()), "{out:?}");
+            assert_eq!(items(out, Some(NONE)), Ok(Listing::default()), "{out:?}");
         }
         // The field's own spaces are trimmed too.
-        assert_eq!(items(NONE, Some("  No ticket is ready. ")), Ok(Vec::new()));
-        assert_eq!(items("", Some(NONE)), Ok(Vec::new()));
+        assert_eq!(
+            items(NONE, Some("  No ticket is ready. ")),
+            Ok(Listing::default())
+        );
+    }
+
+    /// An empty output isn't the none line: with `items_none` it is an
+    /// error naming the line; without it, no item and a note (ticket
+    /// 0018).
+    #[test]
+    fn an_empty_output_is_an_error_with_items_none_and_a_note_without() {
+        for empty in ["", "\n", "  \r\n\n"] {
+            let e = items(empty, Some(NONE))
+                .err()
+                .unwrap_or_else(|| panic!("no error for {empty:?}"));
+            assert!(e.contains("`No ticket is ready.`"), "{e}");
+            assert!(e.contains("empty output"), "{e}");
+            let listing = items(empty, None).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(listing.items, []);
+            assert_eq!(listing.notes.len(), 1, "{listing:?}");
+            assert!(listing.notes[0].contains("empty output"), "{listing:?}");
+        }
     }
 
     #[test]
     fn the_none_line_among_items_or_unlike_it_is_read_as_items() {
         assert_eq!(
-            items("3701 x\nNo ticket is ready.\n", Some(NONE)),
-            Ok(vec![item("3701", "x"), item("No", "ticket is ready.")])
+            ids("3701 x\nNo ticket is ready.\n", Some(NONE)),
+            [item("3701", "x"), item("No", "ticket is ready.")]
         );
         // After a blank line, what follows is not counted, the none line too.
         assert_eq!(
-            items("No ticket is ready.\n\n3701 x\n", Some(NONE)),
-            Ok(vec![item("No", "ticket is ready.")])
+            ids("No ticket is ready.\n\n3701 x\n", Some(NONE)),
+            [item("No", "ticket is ready.")]
         );
         // Only the exact line: no other text, no guess.
         for other in [
@@ -265,24 +336,30 @@ mod tests {
             "no ticket is ready.",
             "No ticket is ready",
         ] {
-            assert_eq!(items(other, Some(NONE)).map(|i| i.len()), Ok(1), "{other}");
+            assert_eq!(ids(other, Some(NONE)).len(), 1, "{other}");
         }
     }
 
     #[test]
     fn without_items_none_the_none_line_is_an_item_as_before() {
         assert_eq!(
-            items("No ticket is ready.\n", None),
-            Ok(vec![item("No", "ticket is ready.")])
+            ids("No ticket is ready.\n", None),
+            [item("No", "ticket is ready.")]
         );
     }
 
+    /// One bad line is left out with a note naming it; when every line
+    /// is bad, the output is an error naming the first (ticket 0018).
     #[test]
-    fn an_item_whose_id_needs_quoting_is_refused() {
-        let e = items("ok\nrm;x y\n", None)
+    fn a_line_whose_id_needs_quoting_is_left_out_and_all_bad_is_refused() {
+        let listing = items("ok\nrm;x y\nfine\n", None).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(listing.items, [item("ok", ""), item("fine", "")]);
+        assert_eq!(listing.notes.len(), 1, "{listing:?}");
+        assert!(listing.notes[0].contains("`rm;x y`"), "{listing:?}");
+        let e = items("a;b\nrm;x y\n", Some(NONE))
             .err()
             .unwrap_or_else(|| panic!("no error"));
-        assert!(e.contains("`rm;x y`"), "{e}");
+        assert!(e.contains("`a;b`") && !e.contains("rm;x"), "{e}");
         for bad in ["", "a b", "a;b", "a$b", "a'b", "a\"b", "a#b", "a/b", "é"] {
             assert!(check_id(bad).is_err(), "{bad}");
         }

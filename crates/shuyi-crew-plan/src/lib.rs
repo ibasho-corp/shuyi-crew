@@ -94,7 +94,7 @@ pub use pack::{
     Cut, JOURNAL_EVENTS, PACK_BUDGET, Pack, PackInput, Part, ReadId, SHORT, Section, Shown,
     item_text, pack, pack_digest, read_since, short,
 };
-pub use plan::{WHY_BYTES, plan};
+pub use plan::{WHY_BYTES, no_footprint, plan};
 pub use score::{
     CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
 };
