@@ -130,6 +130,19 @@ items 5 to 7):
   project's clip command. Routing and batches carry them as they are;
   this ticket's *Out* line on clips stands.
 
+**Amended on 2026-12-15** after Nick's merge-order note ("if the CI is
+green, I merge what I want", Nick, 2026-12-15): which green pull
+requests land without the user is 0054's, blocked by this ticket. It
+builds on three things here, which this ticket keeps as written: the
+class from resources (`feel`, `look-and-sound` and
+`player-visible-technical` reach the player, `internal-technical`
+doesn't), the floor answer's `via` (0054's standing yes to merge into
+the host's `main`, the floor question `merge-green`, counts only from a
+surface Nick's answer names), and `level`, which 0054 extends with
+`--review`. So this ticket makes an item's class a value another module
+reads, not only `route`'s input, and writes `level` so a second field
+of `direction:` can be set the same way.
+
 ## Nick input
 
 Nick chose the four levels and the floor on 2026-11-28
@@ -175,7 +188,9 @@ into the chat as your own words.
   `look-and-sound`, `player-visible-technical`, `internal-technical`.
 - An item's class computed from its resources (`rules` → feel; the
   palette or an image → look-and-sound; a save format or a target →
-  player-visible technical; an internal crate → internal technical).
+  player-visible technical; an internal crate → internal technical),
+  public in `shuyi-crew-plan` with whether it reaches the player, for
+  0054's review rule.
 - `shuyi-crew ask|answer|assume`: a question file, a provisional decision
   with `provisional: true`; each item built on it carries `assumes:`,
   written on its own branch (ADR-0187 §1); an answer that differs files
@@ -217,6 +232,8 @@ into the chat as your own words.
 
 **Out (do not do):**
 - Clips in questions: 3713. Taste: 3715.
+- Which green pull requests land without the user, `level --review`
+  and the `merge-green` floor question: 0054.
 
 **Estimated size:** about 1,300 lines (code 550, tests 550, docs 200).
 

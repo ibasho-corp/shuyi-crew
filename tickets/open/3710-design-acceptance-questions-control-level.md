@@ -60,6 +60,14 @@ with 0045:** if 0045 is done, fill its pane snapshot's `level` from
 `direction:`'s `control` (`director` when it has none); if not, nothing
 to do (0045 reads it).
 
+**Amended on 2026-12-15** after Nick's merge-order note ("if the CI is
+green, I merge what I want", Nick, 2026-12-15): the levels also say
+which green pull requests land without the user. 0054 adds that as
+`direction:`'s `review`, which takes `control`'s value when left out,
+and is blocked by this ticket. This ticket adds no `review` field; its
+page on `direction:` says the level also sets the default review, and
+points at 0054.
+
 ## Nick input
 
 None. Nick chose four levels on 2026-11-28 (`docs/decisions.md`, *the
@@ -93,7 +101,8 @@ north star*): `engineer`, `designer`, `director` and `one-shot`.
 - `shuyi-crew check` (3709) validates all five.
 
 **Out (do not do):**
-- Routing and asking: 3712. The done veto: 3714.
+- Routing and asking: 3712. The done veto: 3714. Which green pull
+  requests land without the user (`direction:`'s `review`): 0054.
 - An `Invariant(name, bound)` check calling `engine#3738`'s
   `check_invariant` on a game's rules crate: it lives in `shuyi-core`,
   an engine crate Shuyi Crew may not depend on (`AGENTS.md`, rule 4).
@@ -112,7 +121,9 @@ into a new ticket.
    table is the engine's, not Shuyi Crew's).
 2. `shuyi-crew.ron`'s `direction:` field.
 3. `shuyi-crew check`; a page for each format in Shuyi Crew's `docs/`
-   (the engine's skill pack and book are not Shuyi Crew's).
+   (the engine's skill pack and book are not Shuyi Crew's). The page
+   on `direction:` says the control level is also the default review
+   level (0054).
 4. File the engine's half as a request (Shuyi Engine's `AGENTS.md`, *Sibling
    repositories*) once the `design/` formats and the `direction:` field
    are settled: `shuyi new` writes these folders and `shuyi-crew.ron`

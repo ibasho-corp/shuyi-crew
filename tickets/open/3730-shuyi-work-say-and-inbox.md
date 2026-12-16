@@ -148,8 +148,8 @@ ticket writes calls its credential check: `say --why`, `reply --why`,
 adds the call to each.
 
 **Either order with 3708:** if 3708 is done, add rows to the `conduct`
-skill's journal-event table: an `overlap` with no `agree` pauses the
-later run, as a conflict does; an `agree` adds its `Discovered` edge;
+skill's journal-event table: an `overlap` and an `agree` pause nothing
+and order nothing (a watcher `conflict` still pauses, by 3708's row);
 at its next step the conductor sends a worker with unread events only a
 one-line pointer stated as a fact (the count, refs and kinds of the new
 events, then `shuyi work inbox`), never a peer's text and never worded
@@ -157,6 +157,18 @@ as an order, as 3731's hooks do; a landed blocker or a changed
 footprint is likewise sent as a statement of what happened, and the
 worker's own ticket stays its brief; if not, nothing to do (3708 writes
 those rows).
+
+**Amended on 2026-12-15** after Nick's merge-order note (Nick,
+2026-12-15: "features --> why should this matter? if the CI is green,
+I merge what I want"): an order between two items is kept only where
+one fixes the other's failure (0052). So an `agree` no longer writes a
+`Discovered` edge: it records who builds the shared piece, and the
+hand-over moves that ownership; an order comes only from 0052's `agree
+--fixes E<n>`, which names a recorded failure of the non-owner. And an
+`overlap` with no `agree`, typed or synthesized, no longer pauses the
+later run: both runs hear it and answer it, and a `concern` still holds
+the commit (that is hearing, not order). The overlap evidence for the
+conflict weights is unchanged.
 
 ## Nick input
 
@@ -261,18 +273,18 @@ None.
   run has no `ack` or `agree` from it, naming the thread, the sender and
   `shuyi work reply E<n> --kind ack --why …`. Only a concern holds a
   commit; `overlap` and `tell_me` never do.
-- **The planner:** an `agree` writes a `Discovered` edge (ADR-0187 §2)
-  from the non-owner to the owner, for the rest of the run; the
-  non-owner lands after the owner. The edge is met when the owner's
-  item is done on `main`, as a hard edge is (ADR-0187 §2), journal or
-  no journal. When the owner's claim is released or goes stale
-  (3572's rule) and its item is not done, the edge drops and exactly
-  one non-owner becomes the owner: the live one whose `agree` came
-  first in the journal (lowest event id). It gets a `choice` event
-  saying it now builds the shared piece; each other non-owner's edge
-  moves to it, with a `choice` saying so. After a lost journal, a
-  non-owner records its edge again from its own PR body's
-  `Coordinated:` line (`agree` again), and the skill says so.
+- **Ownership, not order:** an `agree` records that the owner builds
+  the shared piece for the rest of the run, and writes no planner edge:
+  either run may land first (0052 adds the order for an `agree` that
+  names a failure). The agreement closes when the owner's item is done
+  on `main`, journal or no journal. When the owner's claim is released
+  or goes stale (3572's rule) and its item is not done, exactly one
+  non-owner becomes the owner: the live one whose `agree` came first in
+  the journal (lowest event id). It gets a `choice` event saying it now
+  builds the shared piece; each other non-owner's agreement moves to
+  it, with a `choice` saying so. After a lost journal, a non-owner
+  records its agreement again from its own PR body's `Coordinated:`
+  line (`agree` again), and the skill says so.
 - **What the journal can lose.** Its files may be rebuilt or lost
   without harm to the repository (ADR-0187 §1), and a lost journal
   loses its waiting concerns, so a commit then goes through: a concern
@@ -299,8 +311,9 @@ None.
   and counted as outside the holder's footprint when no item gives
   one; its `Overlap:` PR line is the pair's record. A
   shared resource both footprints named is one the planner allowed on
-  purpose, and is not a missed pair. The conductor pauses on a
-  synthesized overlap as on a typed one. The typed `reply --kind
+  purpose, and is not a missed pair. The conductor pauses on neither a
+  synthesized nor a typed overlap: it is evidence and advice, never an
+  order. The typed `reply --kind
   overlap` stays (the engine's "me too" shape, and 3731's line points
   at it), and every reply kind above stays; a synthesized overlap is
   written whether or not anyone replies.
@@ -354,7 +367,7 @@ None.
 **Estimated size:** about 1,300 lines (code 600, tests 450, docs, the
 design page and skills 250).
 
-**Split:** past 1,000 lines, split off `agree`'s edge and the learning
+**Split:** past 1,000 lines, split off `agree`'s hand-over and the learning
 into a new ticket.
 
 ## Implementation steps
@@ -368,7 +381,7 @@ into a new ticket.
 4. The piggyback field on every `shuyi work` answer.
 5. Addressing from `claim --staged`'s `claim` event, and its concern
    refusal, for a project's own pre-commit hook to call.
-6. `agree`'s `Discovered` edge into `shuyi_crew_plan::plan`'s inputs.
+6. `agree`'s ownership and its hand-over (no planner edge).
 7. The design page, the skill parts, the docs (the engine's
    `sync-agent-skills.ps1 -Check` is the engine's: Shuyi Crew has no
    loaders to sync).
@@ -391,14 +404,17 @@ into a new ticket.
       the file; `journal --tag progress --for <run>` lists it; a
       `note` of 2,048 bytes is kept whole, and a longer one is refused
       naming the limit.
-- [ ] `agree` with B as the owner makes `plan` hold A's landing after B
-      with code `discovered`.
+- [ ] `agree` with B as the owner writes no edge: `plan --json` shows
+      none between A and B, and with both green either lands first.
+- [ ] An `overlap` with no `agree`, typed or synthesized, pauses
+      neither run: the conductor's template filled from that journal
+      holds no pause.
 - [ ] Every `shuyi work` answer carries the `inbox` field.
 - [ ] An `ack` naming another worktree's run is refused, naming it.
 - [ ] When the owner's claim goes stale before it lands, with two
       non-owners, only the one that agreed first gets the build
-      `choice`; the other's edge moves to it.
-- [ ] An owner whose item is done on `main` meets the edge, and no
+      `choice`; the other's agreement moves to it.
+- [ ] An owner whose item is done on `main` closes the agreement, and no
       `choice` is sent when its claim is later deleted.
 - [ ] `inbox --pr-lines` prints one `Overlap:` line per overlap thread
       of the run, naming the other item and the resources.
