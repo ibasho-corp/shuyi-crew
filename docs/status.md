@@ -84,6 +84,7 @@ out of its digest, of `--since` and of the byte-identical tests:
 clock        now 2026-12-14T10:22:03Z, outside the digest
 clock        the run began 1h02m ago (journal:E3)
 clock        0001: 12m05s since journal:E57
+clock        the watcher's last pass was 45s ago (store:watch.pass)
 ```
 
 It gives now (UTC), the time since the run's oldest open start, and each
@@ -92,6 +93,12 @@ its age in events. The planner stays clock-free (`AGENTS.md`, rule 7):
 the clock is the program's, outside what the planner builds. A run or
 item time limit, once 3708 or 3732 adds one, will show its time left
 here; neither is invented here.
+
+The last line is the time since a watcher's last pass here (ticket
+0017), read from `watch.pass` in the store, or `no watcher has passed
+here`; in `--json`, `clock.watch`, an age like the run's, or `null`. A
+watcher that died shows as an age that keeps growing, never as no
+conflicts.
 
 The subscription's usage window, where the harness reports it
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)), shows the
@@ -113,7 +120,7 @@ at their widest.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[]}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any

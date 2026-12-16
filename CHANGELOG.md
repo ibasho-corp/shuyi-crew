@@ -3,6 +3,15 @@
 The releases of `shuyi-crew` and `shuyi-crew-plan`, which share a
 version. Each entry names the tickets it comes from (`tickets/done/`).
 
+## Unreleased
+
+### `shuyi-crew`
+
+- A call that never returns times out: network git calls and project
+  commands run under deadlines set in `shuyi-crew.ron`'s `deadlines`,
+  a claim that times out refuses its commit, and the store's lock waits
+  up to a bound, then names its holder (0024).
+
 ## 0.1.0 — the first release
 
 The MVP: one chat runs several tickets at once, each on its own branch,

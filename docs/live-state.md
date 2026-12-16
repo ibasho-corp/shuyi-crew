@@ -14,7 +14,8 @@ tracks and `cargo clean` doesn't touch:
 
 | File | What |
 |---|---|
-| `lock` | held while the journal or the claims are written, so two writers take turns |
+| `lock` | held while the journal or the claims are written, so two writers take turns; a waiter waits at most `deadlines.lock_wait_secs` (below) |
+| `lock.holder` | who holds `lock`: `pid <pid> at <seconds since the Unix epoch>`, written by the holder once it holds it, emptied when it lets go |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
 | `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it ([`land.md`](land.md)) |
@@ -23,6 +24,24 @@ tracks and `cargo clean` doesn't touch:
 
 A file here can be lost without harm to the repository: the journal is
 the record of the runs, not the source of an item or a decision.
+
+### The lock's bound
+
+Every writer and reader of the journal and the claims takes `lock`:
+`journal`, `claim`, `release`, `watch`, and `plan`'s read of the live
+runs. A `claim` holds it through its network git calls, so a waiter
+waits at most `deadlines.lock_wait_secs` (120 by default,
+[`shuyi-crew-ron.md`](shuyi-crew-ron.md#deadlines)), then fails, writing
+nothing, naming the holder from `lock.holder`:
+
+```text
+shuyi-crew: <git common dir>/shuyi-crew/lock: waited 120s for the store's lock and gave up: process 4242 holds it, since 1765843200 (131s ago). Nothing was written; try again, and if the same process still holds it, see what it is waiting on (a network git call ends at `deadlines.network_git_secs`)
+```
+
+The record is a file beside the lock because a lock on Windows keeps
+every other reader out of the locked file. The holder's network calls
+end at their own deadline, so the lock is never held forever by a
+stalled push.
 
 ## The journal
 
@@ -164,22 +183,23 @@ until its branch lets go of it, since the project may name that resource
 otherwise now. Without a `resources` command, the paths are the only
 resources, and nothing is refused, but for such an older claim.
 
-A claim is **refused**, exit 1, claiming nothing, when another run
+A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's
 branch and worktree, says whether the holder is live (its branch and
 worktree exist), a run in this clone whose liveness git can't read
 (ticket 0013), or in another clone, whose liveness can't be read here,
-and gives the safe next steps (ticket 0015), then the sweep's notes:
+then the sweep's notes, and last the safe next steps (ticket 0015), so
+its last line names the recovery (ticket 0029):
 
 ```text
 shuyi-crew: refused: this write needs what another run holds:
   rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a), a live run: its branch and its worktree exist
+`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 This is not a question for the user. Your next steps:
   1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
   2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
   3. or wait for that run to land, then commit again.
-`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 ```
 
 The line reads `held by branch `a` …; this write needs it exclusively`
@@ -198,7 +218,8 @@ command's JSON.
 ### Releasing another run's claims
 
 `release --holder <branch>` frees another run's claims only when this
-clone can see that run is gone. It is refused, freeing nothing, while
+clone can see that run is gone. It is refused (exit 3), freeing nothing,
+ending on the same next steps, while
 `<branch>`'s branch and worktree both exist, or when its liveness can't
 be read here: a probe of its branch or worktree that fails (ticket
 0013), a branch that holds refs on `origin` and no claim here (a run in
@@ -265,6 +286,14 @@ commit by the next try, which counts it as pushed; a release also tries
 the leased delete of a ref recorded as not pushed, so such a ref never
 stays on `origin`.
 
+A push, a read or a fetch that **times out** (`deadlines.network_git_secs`,
+ticket 0024) is not "offline": `origin` may hold the ref or not, and no
+one can say. The claim fails closed: it is refused (exit 1), so the
+commit is too, nothing is claimed, and each ref it pushed is taken back,
+the one whose push timed out too, leased on its own commit (a take-back
+that fails is a warning naming the ref). A release whose delete times out releases nothing, so the
+next release leases on the ref again.
+
 ### A run that is gone
 
 A run is live while its branch and its worktree both exist; a crashed
@@ -273,11 +302,19 @@ chat leaves both, so its claims hold. Each `claim` and each pass of
 its worktree removed): its claims are released (a `release` event whose
 `why` says what is gone), and each `start` it left open is closed by an
 `outcome-unknown` event, so the history never ends on an open start.
+Each pair naming its branch whose last state is a conflict gets a
+`cleared` event whose `why` says what is gone (ticket 0017): the branch
+is never merged again, so nothing else would clear it, and a conductor
+that pauses on conflicts would keep the other side paused with nothing
+saying why.
 
 Only a run known to be gone is let go of. When git can't answer
 (it fails to start, the repository can't be opened, the branch's ref is
 broken) or the worktree's path can't be checked, the run is kept, its
 claims and its start untouched, and a warning names it and the error.
+So is a gone run whose release times out (a delete of its ref on
+`origin` that doesn't answer, ticket 0024): nothing of it is released,
+no `outcome-unknown` is journaled, and the next sweep tries again.
 
 ## The watcher
 
@@ -296,6 +333,21 @@ pair that keeps conflicting is one event, across passes and across
 watchers. `--once` runs one pass. A base that doesn't exist is left out,
 with a note.
 
+A run that ends by `finish` or `release` rather than by the sweep is no
+longer live either: the next pass clears each of its pairs still in
+conflict, with `why` "`<branch>` is no longer a live run". A `cleared`
+with no `why` is a pair that merged cleanly again.
+
+Only the store's errors end the watcher (ticket 0017). A pair git can't
+merge, such as one whose branch was deleted after the pass read the
+runs or whose ref git can't read, is a warning naming the pair and
+git's reason, its state kept, and the pass goes on to the other pairs.
+Each side is resolved to a commit before the merge: `git merge-tree`
+exits 1, its "they conflict", for a side it can't read too. Each pass
+ends by writing its time to `watch.pass` in the store, and `status`'s
+clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
+so a watcher that died is seen, never read as "no conflicts".
+
 The watcher only reports. Pausing a run on a conflict is the
 conductor's (3708), which reads the event.
 
@@ -311,3 +363,25 @@ it starts ends it at its first pass; a pass that writes none doesn't.
 A harness that notifies on a background command's exit runs it so, and
 the conductor starts it again with its new cursor once it has handled
 them.
+
+## Exit codes
+
+Shuyi Crew exits with one of four codes (ticket 0029), so an agent tells
+"refused, here is the recovery" from "broken":
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | an error: a file, git, or a project command or its output broke |
+| 2 | bad usage: an unknown subcommand, flag or value (an outcome `finish` doesn't take), with the help |
+| 3 | refused: the call did nothing because the state says no, and the refusal's last line names what to do instead |
+
+The refusals are: a claim of what another run holds, a release of a
+live run (or one whose liveness can't be read), a `journal start` while
+the branch has another item's start open or the item's start is in
+another worktree, a `journal finish` with no such open start, whose
+run has its outcome already, or that ends a session of a run that isn't
+open, and a refused `--ack`
+([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
+refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
+still exit 1 until tickets 0031 and 0061 give them this code.

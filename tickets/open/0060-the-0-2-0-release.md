@@ -60,7 +60,9 @@ for 0.1.0 (the agent never handles the token).
 - The version `0.2.0` for both crates, and `shuyi-crew`'s dependency on
   `shuyi-crew-plan` at `0.2.0`.
 - A `0.2.0` entry in `CHANGELOG.md`, naming the tickets behind it (those
-  in `tickets/done/` since 0.1.0 that change either crate).
+  in `tickets/done/` since 0.1.0 that change either crate): its
+  `Unreleased` section becomes `0.2.0`, and a ticket that landed without
+  a line there gets one.
 - `cargo publish --dry-run` of both, in order (the planner first).
 - A git tag `v0.2.0` on the released commit, and a GitHub release.
 

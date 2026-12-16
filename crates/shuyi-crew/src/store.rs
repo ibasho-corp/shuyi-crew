@@ -3,7 +3,12 @@
 //! a crashed chat (`docs/live-state.md`).
 //!
 //! - `lock`: held while the journal or the claims are written, so two
-//!   writers, in two worktrees or two threads, take turns.
+//!   writers, in two worktrees or two threads, take turns. A waiter waits
+//!   at most `deadlines.lock_wait_secs`, then fails naming the holder
+//!   (ticket 0024): `lock.holder`, which the holder writes once it holds
+//!   the lock (its process id and when it took it) and empties when it
+//!   lets go. It is a file of its own because a lock on Windows keeps
+//!   every other reader out of the locked file.
 //! - `journal.jsonl`: append-only, one [`Event`] a line, its id `E<n>`
 //!   one more than the last line's. Schema:
 //!   `schemas/journal-event.v1.json`.
@@ -12,6 +17,8 @@
 //!   `main`, held by the system while its lander runs ([`LandLock`]), and
 //!   `land.holder`, which landing holds it; `land/`, each landing step's
 //!   output (ticket 3704).
+//! - `watch.pass`: when a watcher's pass last ended, for `status`'s clock
+//!   (ticket 0017).
 //!
 //! A line is written whole, with its newline, and synced before the lock
 //! is let go: a reader takes only lines that end in a newline, so it never
@@ -27,6 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::git;
+use crate::refusal::text as refused;
 
 /// The folder's name in the git common directory.
 pub const DIR: &str = "shuyi-crew";
@@ -36,10 +44,12 @@ pub const VERSION: u32 = 1;
 pub const CLAIMS_VERSION: u32 = 1;
 
 const LOCK: &str = "lock";
+const LOCK_HOLDER: &str = "lock.holder";
 const JOURNAL: &str = "journal.jsonl";
 const CLAIMS: &str = "claims.ron";
 const LAND_LOCK: &str = "land.lock";
 const LAND_HOLDER: &str = "land.holder";
+const WATCH_PASS: &str = "watch.pass";
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,12 +148,17 @@ pub enum Kind {
         /// The paths that conflict.
         paths: Vec<String>,
     },
-    /// `a` and `b`, which conflicted, merge cleanly again.
+    /// `a` and `b`, which conflicted, merge cleanly again, or one of them
+    /// is no longer a live run (ticket 0017).
     Cleared {
         /// One side.
         a: String,
         /// The other side.
         b: String,
+        /// Why, when it isn't a clean merge: the side that is gone, and
+        /// how. Absent before ticket 0017 and for a clean merge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
     /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
     /// `action` is `take`, `wait` or `release`.
@@ -489,6 +504,13 @@ pub enum ErrorClass {
     Tool,
 }
 
+/// The outcomes of one word, with no `:<class>`.
+const PLAIN: [(&str, Outcome); 3] = [
+    ("landed", Outcome::Landed),
+    ("abandoned", Outcome::Abandoned),
+    ("ended-unfinished", Outcome::EndedUnfinished),
+];
+
 const CAPS: [(&str, Cap); 4] = [
     ("tool-calls", Cap::ToolCalls),
     ("bytes", Cap::Bytes),
@@ -513,6 +535,16 @@ impl Outcome {
          errored:<class> (api, usage-limit, harness-crash, model-mismatch, tool), \
          ended-unfinished";
 
+    /// Every word [`Outcome::parse`] takes, the closed set: the help lists
+    /// each (ticket 0029's coverage test).
+    #[cfg(test)]
+    pub fn words() -> Vec<String> {
+        let plain = PLAIN.iter().map(|(n, _)| (*n).to_owned());
+        let caps = CAPS.iter().map(|(n, _)| format!("capped:{n}"));
+        let classes = CLASSES.iter().map(|(n, _)| format!("errored:{n}"));
+        plain.chain(caps).chain(classes).collect()
+    }
+
     /// The outcome `word` names, or a refusal naming the allowed words.
     pub fn parse(word: &str) -> Result<Self, String> {
         match Self::read(word) {
@@ -528,12 +560,10 @@ impl Outcome {
     /// doesn't have (an older journal's) is [`Outcome::Other`].
     pub fn read(word: &str) -> Self {
         match word.split_once(':') {
-            None => match word {
-                "landed" => Self::Landed,
-                "abandoned" => Self::Abandoned,
-                "ended-unfinished" => Self::EndedUnfinished,
-                _ => Self::Other(word.to_owned()),
-            },
+            None => PLAIN
+                .iter()
+                .find(|(n, _)| *n == word)
+                .map_or_else(|| Self::Other(word.to_owned()), |(_, o)| o.clone()),
             Some(("capped", c)) => {
                 of(&CAPS, c).map_or_else(|| Self::Other(word.to_owned()), Self::Capped)
             }
@@ -652,6 +682,69 @@ pub struct Locked<'a> {
     _lock: File,
 }
 
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        // Emptied before the lock is let go of: a record is never read as
+        // a later holder's.
+        let _ = fs::write(self.store.dir.join(LOCK_HOLDER), "");
+    }
+}
+
+/// Who holds the store's lock, as `lock.holder` says: `pid <pid> at
+/// <seconds since the Unix epoch>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LockHolder {
+    /// Its process id.
+    pub pid: u32,
+    /// When it took the lock, in seconds since the Unix epoch.
+    pub at: u64,
+}
+
+impl LockHolder {
+    /// This process, now.
+    fn me() -> Self {
+        Self {
+            pid: std::process::id(),
+            at: now(),
+        }
+    }
+
+    /// Its line in `lock.holder`.
+    fn line(self) -> String {
+        format!("pid {} at {}\n", self.pid, self.at)
+    }
+
+    /// The holder a `lock.holder`'s `text` names, if it names one.
+    pub fn read(text: &str) -> Option<Self> {
+        let rest = text.trim().strip_prefix("pid ")?;
+        let (pid, at) = rest.split_once(" at ")?;
+        Some(Self {
+            pid: pid.parse().ok()?,
+            at: at.parse().ok()?,
+        })
+    }
+}
+
+/// The error of a wait for the lock that ended at `secs` seconds, while
+/// `holder` (as `lock.holder` said, if it said) held it, at `now`.
+fn lock_wait_error(path: &Path, secs: u64, holder: Option<LockHolder>, now: u64) -> String {
+    let who = match holder {
+        Some(h) => format!(
+            "process {} holds it, since {} ({}s ago)",
+            h.pid,
+            h.at,
+            now.saturating_sub(h.at)
+        ),
+        None => format!("its holder isn't named in {LOCK_HOLDER} yet"),
+    };
+    format!(
+        "{}: waited {secs}s for the store's lock and gave up: {who}. Nothing was written; \
+         try again, and if the same process still holds it, see what it is waiting on \
+         (a network git call ends at `deadlines.network_git_secs`)",
+        path.display()
+    )
+}
+
 impl Store {
     /// The store of the clone `dir` is in, made if it is missing.
     pub fn open(dir: &Path) -> Result<Self, String> {
@@ -664,8 +757,15 @@ impl Store {
         Ok(Self { dir })
     }
 
-    /// Takes the lock, waiting for another writer to let it go.
+    /// Takes the lock, waiting for another writer to let it go for at
+    /// most the lock's bound (`deadlines.lock_wait_secs`), then fails
+    /// naming its holder. Once held, its holder record is written.
     pub fn lock(&self) -> Result<Locked<'_>, String> {
+        self.lock_within(shuyi_crew::deadline::get().lock_wait)
+    }
+
+    /// [`Store::lock`], waiting at most `secs` seconds.
+    pub fn lock_within(&self, secs: u64) -> Result<Locked<'_>, String> {
         let path = self.dir.join(LOCK);
         let file = OpenOptions::new()
             .create(true)
@@ -673,12 +773,39 @@ impl Store {
             .write(true)
             .open(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        file.lock()
-            .map_err(|e| format!("{}: can't lock: {e}", path.display()))?;
-        Ok(Locked {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+        let mut pause = std::time::Duration::from_millis(1);
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(std::fs::TryLockError::Error(e)) => {
+                    return Err(format!("{}: can't lock: {e}", path.display()));
+                }
+            }
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(lock_wait_error(&path, secs, self.lock_holder(), now()));
+            }
+            std::thread::sleep(pause.min(left));
+            pause = (pause * 2).min(std::time::Duration::from_millis(50));
+        }
+        let locked = Locked {
             store: self,
             _lock: file,
-        })
+        };
+        let holder = self.dir.join(LOCK_HOLDER);
+        fs::write(&holder, LockHolder::me().line())
+            .map_err(|e| format!("{}: {e}", holder.display()))?;
+        Ok(locked)
+    }
+
+    /// Who holds the lock now, as its record says; `None` when no one
+    /// does, or the record is empty.
+    pub fn lock_holder(&self) -> Option<LockHolder> {
+        fs::read_to_string(self.dir.join(LOCK_HOLDER))
+            .ok()
+            .and_then(|t| LockHolder::read(&t))
     }
 
     /// The folder the store is in.
@@ -730,6 +857,26 @@ impl Store {
         Ok(format!("out/{name}"))
     }
 
+    /// Records that a watcher's pass ended at `at` (seconds since the
+    /// epoch), in `watch.pass`: `status` shows its age, so a watcher that
+    /// died is seen (ticket 0017).
+    pub fn passed(&self, at: u64) -> Result<(), String> {
+        let path = self.dir.join(WATCH_PASS);
+        let new = self.dir.join(format!("{WATCH_PASS}.new"));
+        fs::write(&new, format!("{at}\n")).map_err(|e| format!("{}: {e}", new.display()))?;
+        fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// When a watcher's pass last ended, `None` when none has here, or
+    /// when what `watch.pass` holds can't be read as a time.
+    pub fn last_pass(&self) -> Option<u64> {
+        fs::read_to_string(self.dir.join(WATCH_PASS))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
     /// Who holds the land lock, as its holder wrote it; empty when none.
     pub fn land_holder(&self) -> String {
         fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default()
@@ -777,6 +924,13 @@ impl Store {
             .map(|line| String::from_utf8(line.to_vec()).map_err(|e| format!("{JOURNAL}: {e}")))
             .collect()
     }
+}
+
+/// Now, in seconds since the Unix epoch.
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// The lines of `bytes` that end in a newline, without it.
@@ -842,19 +996,21 @@ impl Locked<'_> {
         let events = self.events()?;
         if let Some(parent) = &with.parent {
             if parent == branch {
-                return Err(format!(
-                    "`--parent {parent}` names this branch: a sub-agent's branch is its own"
-                ));
+                return Err(refused(&format!(
+                    "`--parent {parent}` names this branch: a sub-agent's branch is its own.\n\
+                     Start it from the sub-agent's own branch, or without `--parent`."
+                )));
             }
             let has = open_starts(&events).into_iter().any(|s| {
                 s.branch.as_deref() == Some(parent.as_str())
                     && start_item(s).map(String::as_str) == Some(item)
             });
             if !has {
-                return Err(format!(
+                return Err(refused(&format!(
                     "branch `{parent}` has no open start of `{item}`: a sub-agent's branch \
-                     starts under its parent's run (`shuyi-crew journal start {item}` there first)"
-                ));
+                     starts under its parent's run.\nRun `shuyi-crew journal start {item}` \
+                     on `{parent}` first, then start here again."
+                )));
             }
         }
         if let Some(open) = open_starts(&events)
@@ -889,20 +1045,20 @@ impl Locked<'_> {
                 return Ok((open.clone(), false));
             }
             if other == item {
-                return Err(format!(
+                return Err(refused(&format!(
                     "branch `{branch}`'s open start of `{item}` ({}) is in worktree {at}, \
                      not this one: a run is one branch in one worktree.\nIf that run is \
                      over, finish it (`shuyi-crew journal finish {item} <outcome>`), then \
                      start here again.",
                     open.id
-                ));
+                )));
             }
-            return Err(format!(
+            return Err(refused(&format!(
                 "branch `{branch}` has an open start of `{other}` ({}): a branch works one \
                  item at a time.\nFinish it first (`shuyi-crew journal finish {other} \
                  <outcome>`), or start `{item}` on a branch of its own.",
                 open.id
-            ));
+            )));
         }
         let event = self.append_any(
             Kind::Start {
@@ -998,10 +1154,10 @@ impl Locked<'_> {
             if let Some((first, by_finish)) = meant.and_then(|id| replay.outcome_of(id)) {
                 self.sync()?;
                 let next = open_list.unwrap_or_else(|| "`shuyi-crew journal` shows it.".to_owned());
-                return Err(format!(
+                return Err(refused(&format!(
                     "`{item}`'s run of {first} has its outcome already, journaled by \
                      {by_finish}: nothing more to finish.\n{next}"
-                ));
+                )));
             }
             let which = match by {
                 FinishBy::Here => match writer.branch.as_deref() {
@@ -1024,9 +1180,9 @@ impl Locked<'_> {
                      (`shuyi-crew journal` lists the starts)."
                 ),
             };
-            return Err(format!(
+            return Err(refused(&format!(
                 "no open start of `{item}` {which}: nothing to finish.\n{recovery}"
-            ));
+            )));
         };
         ends_an_open_session(outcome, start, of_item.iter().any(|s| s.id == start.id))?;
         let start = start.id.clone();
@@ -1074,9 +1230,7 @@ impl Locked<'_> {
         let event = Event {
             v: VERSION,
             id: format!("E{}", last.unwrap_or(0) + 1),
-            at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
+            at: now(),
             branch: writer.branch.clone(),
             head: writer.head.clone(),
             kind,
@@ -1142,12 +1296,14 @@ fn ends_an_open_session(outcome: &Outcome, start: &Event, open: bool) -> Result<
     if outcome.closes() || open {
         return Ok(());
     }
-    Err(format!(
-        "`{}` ends a session of an open run, and {} isn't open: record how its run ended \
-         with a closing outcome (landed, abandoned)",
+    Err(refused(&format!(
+        "`{}` ends a session of an open run, and {} isn't open.\nRecord how its run ended \
+         with a closing outcome: `shuyi-crew journal finish <item> landed` or `abandoned`, \
+         with `--start {}`.",
         outcome.word(),
+        start.id,
         start.id
-    ))
+    )))
 }
 
 /// The number of a whole line's id, `E<n>`.
@@ -1410,6 +1566,60 @@ mod tests {
         Store::at(dir).unwrap_or_else(|e| panic!("{e}"))
     }
 
+    // Ticket 0024: the lock is waited for up to a bound, and its holder
+    // names itself while it holds it.
+    #[test]
+    fn the_lock_names_its_holder_and_a_waiter_gives_up_naming_it() {
+        let store = temp("lock-holder");
+        assert_eq!(store.lock_holder(), None);
+        let lock = store.lock_within(1).unwrap_or_else(|e| panic!("{e}"));
+        let me = store
+            .lock_holder()
+            .unwrap_or_else(|| panic!("no holder record"));
+        assert_eq!(me.pid, std::process::id());
+        assert!(now().abs_diff(me.at) < 60, "{me:?}");
+
+        // Another writer (its own handle, as another process has) waits
+        // its bound, then fails naming the holder.
+        let started = std::time::Instant::now();
+        let e = std::thread::scope(|s| {
+            s.spawn(|| store.lock_within(1).err())
+                .join()
+                .unwrap_or_else(|_| panic!("the waiter panicked"))
+        })
+        .unwrap_or_else(|| panic!("a second holder took the lock"));
+        assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+        assert!(
+            e.contains(&format!("process {} holds it, since {}", me.pid, me.at)),
+            "{e}"
+        );
+        assert!(e.contains("waited 1s"), "{e}");
+
+        // Let go of, the record is empty, and the next writer takes it.
+        drop(lock);
+        assert_eq!(store.lock_holder(), None);
+        drop(store.lock_within(1).unwrap_or_else(|e| panic!("{e}")));
+    }
+
+    #[test]
+    fn a_holder_record_reads_back_and_an_empty_or_bad_one_is_none() {
+        let h = LockHolder {
+            pid: 42,
+            at: 1_700_000_000,
+        };
+        assert_eq!(LockHolder::read(&h.line()), Some(h));
+        for bad in ["", "\n", "pid x at 1", "pid 1", "42 at 1"] {
+            assert_eq!(LockHolder::read(bad), None, "{bad:?}");
+        }
+        let e = lock_wait_error(Path::new("lock"), 5, None, 10);
+        assert!(e.contains("isn't named in lock.holder yet"), "{e}");
+        let e = lock_wait_error(Path::new("lock"), 5, Some(h), 1_700_000_090);
+        assert!(
+            e.contains("process 42 holds it, since 1700000000 (90s ago)"),
+            "{e}"
+        );
+    }
+
     fn start(item: &str) -> Kind {
         Kind::Start {
             item: item.to_owned(),
@@ -1615,7 +1825,11 @@ mod tests {
                 b: w(),
                 paths: vec![],
             },
-            Kind::Cleared { a: w(), b: w() },
+            Kind::Cleared {
+                a: w(),
+                b: w(),
+                why: None,
+            },
             Kind::LandLock {
                 item: w(),
                 lock: w(),
@@ -1745,6 +1959,15 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(finish["start"], "E1");
         assert!(kinds["finish"]["properties"].get("start").is_some());
+        // A cleared's `why` (ticket 0017), left out for a clean merge.
+        let cleared = serde_json::to_value(Kind::Cleared {
+            a: w(),
+            b: w(),
+            why: Some(w()),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cleared["why"], "w");
+        assert!(kinds["cleared"]["properties"].get("why").is_some());
     }
 
     // Guard of ticket 0013: a writer git can't read keeps git's reason, so
@@ -2468,6 +2691,18 @@ mod tests {
     }
 
     #[test]
+    fn every_listed_outcome_parses_and_the_refusal_names_its_parts() {
+        let words = Outcome::words();
+        assert_eq!(words.len(), 12, "{words:?}");
+        for word in &words {
+            let outcome = Outcome::parse(word).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(&outcome.word(), word);
+            let part = word.split_once(':').map_or(word.as_str(), |(_, c)| c);
+            assert!(Outcome::WORDS.contains(part), "{word}: {}", Outcome::WORDS);
+        }
+    }
+
+    #[test]
     fn the_outcome_set_is_closed_and_an_older_word_reads_as_other() {
         for word in [
             "landed",
@@ -2483,6 +2718,7 @@ mod tests {
             "errored:tool",
             "ended-unfinished",
         ] {
+            assert!(Outcome::words().iter().any(|w| w == word), "{word}");
             let outcome = Outcome::parse(word).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(outcome.word(), word);
             assert_eq!(

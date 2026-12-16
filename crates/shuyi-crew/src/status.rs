@@ -22,7 +22,7 @@ use crate::charter;
 use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, open_starts};
+use crate::store::{Event, Kind, Store, open_starts};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -38,6 +38,9 @@ pub const HELP: &str = "\
 
 /// The tag of `status --json`'s answer.
 pub const SCHEMA: &str = "shuyi-crew/status/v1";
+
+/// Where the clock's watcher age is read from.
+const WATCH_PASS: &str = "store:watch.pass";
 
 /// The JSON clock's widest time, for the budget's reserve.
 const WIDEST: u64 = 99_999_999_999;
@@ -177,7 +180,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let now_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let clock = Clock::of(&status, &at, run_began, now_s);
+    let watched = Store::open(root)?.last_pass();
+    let clock = Clock::of(&status, &at, run_began, watched, now_s);
     if args.since.as_deref() == Some(digest.as_str()) {
         if args.json {
             let value = serde_json::json!({
@@ -509,6 +513,10 @@ struct Clock {
     run: Option<Age>,
     /// Each row's time since its last event.
     rows: Vec<Row>,
+    /// The time since a watcher's last pass ended here (`watch.pass` in
+    /// the store), `None` when none has: a watcher that died shows as a
+    /// growing age, never as "no conflicts" (ticket 0017).
+    watch: Option<Age>,
 }
 
 /// A time since an event.
@@ -533,9 +541,15 @@ struct Row {
 }
 
 impl Clock {
-    /// The clock of `status`'s rows, the events' times `at`, `now` seconds
-    /// since the epoch.
-    fn of(status: &Status, at: &BTreeMap<u64, u64>, began: Option<u64>, now: u64) -> Self {
+    /// The clock of `status`'s rows, the events' times `at`, the
+    /// watcher's last pass `watched`, `now` seconds since the epoch.
+    fn of(
+        status: &Status,
+        at: &BTreeMap<u64, u64>,
+        began: Option<u64>,
+        watched: Option<u64>,
+        now: u64,
+    ) -> Self {
         let age = |n: u64| -> Option<Age> {
             let then = *at.get(&n)?;
             let seconds = now.saturating_sub(then);
@@ -558,6 +572,14 @@ impl Clock {
             now: utc(now),
             run: began.and_then(age),
             rows,
+            watch: watched.map(|then| {
+                let seconds = now.saturating_sub(then);
+                Age {
+                    since: WATCH_PASS.to_owned(),
+                    seconds,
+                    span: span(seconds),
+                }
+            }),
         }
     }
 
@@ -583,6 +605,12 @@ impl Clock {
                     })
                 })
                 .collect(),
+            // Its line is longer than the one saying there is none.
+            watch: Some(Age {
+                since: WATCH_PASS.to_owned(),
+                seconds: WIDEST,
+                span: span(WIDEST),
+            }),
         }
     }
 
@@ -602,6 +630,16 @@ impl Clock {
                 "clock        {}: {} since {}",
                 row.item, row.age.span, row.age.since
             );
+        }
+        match &self.watch {
+            Some(w) => {
+                let _ = writeln!(
+                    out,
+                    "clock        the watcher's last pass was {} ago ({})",
+                    w.span, w.since
+                );
+            }
+            None => out.push_str("clock        no watcher has passed here\n"),
         }
         out
     }
@@ -701,10 +739,32 @@ mod tests {
         let open = Clock::widest(&s, true);
         assert!(open.text().contains("the run began"));
         let at = BTreeMap::from([(1, 0), (2, 10)]);
-        let real = Clock::of(&s, &at, Some(1), 1_765_707_723);
-        assert!(real.text().len() <= open.text().len());
-        let real = Clock::of(&s, &at, None, 1_765_707_723);
-        assert!(real.text().len() <= claims_only.text().len());
+        for watched in [None, Some(1_765_707_000)] {
+            let real = Clock::of(&s, &at, Some(1), watched, 1_765_707_723);
+            assert!(real.text().len() <= open.text().len());
+            let real = Clock::of(&s, &at, None, watched, 1_765_707_723);
+            assert!(real.text().len() <= claims_only.text().len());
+            let json = |c: &Clock| serde_json::to_string(c).unwrap_or_default().len();
+            assert!(json(&real) <= json(&claims_only));
+        }
+    }
+
+    // Ticket 0017: a watcher that died is seen: the clock says how long
+    // since its last pass here, or that none has passed.
+    #[test]
+    fn the_clock_says_how_long_since_the_watchers_last_pass() {
+        let s = one_running_row();
+        let at = BTreeMap::new();
+        let none = Clock::of(&s, &at, None, None, 10_000).text();
+        assert!(none.contains("no watcher has passed here"), "{none}");
+        let old = Clock::of(&s, &at, None, Some(2_500), 10_000);
+        assert!(
+            old.text()
+                .contains("the watcher's last pass was 2h05m ago (store:watch.pass)"),
+            "{}",
+            old.text()
+        );
+        assert_eq!(old.watch.map(|w| w.seconds), Some(7_500));
     }
 
     #[test]
