@@ -68,6 +68,15 @@ pub enum Kind {
         #[schemars(range(max = 1000))]
         u16,
     ),
+    /// The text may merge cleanly and the result still break the checks:
+    /// two writers conflict in this many pairs of 1,000, the planner
+    /// scoring them at that rate. Added in footprint v1.1; an older
+    /// footprint, which never says it, reads unchanged.
+    Semantic(
+        #[serde(deserialize_with = "permille")]
+        #[schemars(range(max = 1000))]
+        u16,
+    ),
 }
 
 /// Which of some items may run together: one row a pair.
@@ -162,13 +171,22 @@ mod tests {
                 {"id": "x", "kind": "Exclusive", "reasons": []},
                 {"id": "y", "kind": "Append", "reasons": []},
                 {"id": "z", "kind": {"Ordinary": 120}, "reasons": []},
+                {"id": "w", "kind": {"Semantic": 300}, "reasons": []},
             ],
             "lift_words": ["schema"],
         });
         let f: Footprint = read(&value).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(f.paths[0].path, "a/b.rs");
         let kinds: Vec<Kind> = f.resources.iter().map(|r| r.kind).collect();
-        assert_eq!(kinds, [Kind::Exclusive, Kind::Append, Kind::Ordinary(120)]);
+        assert_eq!(
+            kinds,
+            [
+                Kind::Exclusive,
+                Kind::Append,
+                Kind::Ordinary(120),
+                Kind::Semantic(300)
+            ]
+        );
     }
 
     #[test]
@@ -207,6 +225,13 @@ mod tests {
         .err()
         .unwrap_or_default();
         assert!(e.contains("resources[0].kind"), "{e}");
+        assert!(e.contains("1001 permille is more than 1000"), "{e}");
+        let e = read::<Footprint>(&json!({
+            "paths": [],
+            "resources": [{"id": "x", "kind": {"Semantic": 1001}, "reasons": []}],
+        }))
+        .err()
+        .unwrap_or_default();
         assert!(e.contains("1001 permille is more than 1000"), "{e}");
         let row = json!({"a": "1", "b": "2", "together": true, "score_permille": 2000,
                          "reasons": [], "trusted": false});
