@@ -288,7 +288,7 @@ stays on `origin`.
 
 A push, a read or a fetch that **times out** (`deadlines.network_git_secs`,
 ticket 0024) is not "offline": `origin` may hold the ref or not, and no
-one can say. The claim fails closed: it is refused (exit 1), so the
+one can say. The claim fails closed: it is an error (exit 1), so the
 commit is too, nothing is claimed, and each ref it pushed is taken back,
 the one whose push timed out too, leased on its own commit (a take-back
 that fails is a warning naming the ref). A release whose delete times out releases nothing, so the
@@ -385,3 +385,7 @@ open, and a refused `--ack`
 ([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
 refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
 still exit 1 until tickets 0031 and 0061 give them this code.
+
+A call that timed out (ticket 0024) is an error, exit 1, never a
+refusal, whatever its text (ticket 0062): what the state says is
+unknown, so it can't say no.

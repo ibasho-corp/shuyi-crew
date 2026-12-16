@@ -1618,6 +1618,8 @@ mod tests {
             e.contains("process 42 holds it, since 1700000000 (90s ago)"),
             "{e}"
         );
+        // A wait that gave up is an error, not a refusal (ticket 0062).
+        assert!(!crate::refusal::is(&e), "{e}");
     }
 
     fn start(item: &str) -> Kind {
