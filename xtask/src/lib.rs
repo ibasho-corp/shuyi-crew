@@ -6,6 +6,9 @@
 //! (ticket 0032). `next-id` ([`ids`]) gives and reserves the next ticket
 //! id. Both run on Shuyi Crew's own allocator and guard,
 //! `shuyi_crew::ids` (ticket 0034), with this repository's kind.
+//! `answer-schema` ([`answer_schema`]) checks a project's JSON answer
+//! against the schema version it names (ticket 0006).
 
+pub mod answer_schema;
 pub mod ids;
 pub mod ticket_lint;
