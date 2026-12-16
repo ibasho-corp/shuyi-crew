@@ -259,14 +259,16 @@ pub fn commit_with(root: &Path, message: &str) -> Result<String, String> {
     // Standard input is empty: the empty tree.
     let tree = git::text(root, &["hash-object", "-t", "tree", "-w", "--stdin"])?;
     let message = format!("{message}\nNonce: {:016x}\n", nonce());
-    let out = git::command(root)
-        .args(["commit-tree", &tree, "-m", &message])
-        .env("GIT_AUTHOR_NAME", IDENTITY)
-        .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
-        .env("GIT_COMMITTER_NAME", IDENTITY)
-        .env("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL)
-        .output()
-        .map_err(|e| format!("`git` didn't run: {e}"))?;
+    let args = ["commit-tree", &tree, "-m", &message];
+    let out = git::finish(
+        git::command(root)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", IDENTITY)
+            .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
+            .env("GIT_COMMITTER_NAME", IDENTITY)
+            .env("GIT_COMMITTER_EMAIL", IDENTITY_EMAIL),
+        &args,
+    )?;
     if !out.status.success() {
         return Err(format!("`git commit-tree` failed: {}", git::reason(&out)));
     }

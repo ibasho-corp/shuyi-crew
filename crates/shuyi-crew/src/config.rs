@@ -40,6 +40,68 @@ pub struct Config {
     /// paths only.
     #[serde(default)]
     pub context: Option<Context>,
+    /// How long a call that may never return is waited for (ticket 0024,
+    /// `docs/shuyi-crew-ron.md`'s *Deadlines*); every field has a default.
+    #[serde(default)]
+    pub deadlines: Deadlines,
+}
+
+/// `deadlines`: in whole seconds, each at least 1, each defaulting to
+/// [`shuyi_crew::deadline::Deadlines::DEFAULT`]'s.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Deadlines {
+    /// A network git call: `push`, `fetch`, `ls-remote`.
+    #[serde(rename = "network_git_secs", default = "default_network_git")]
+    pub network_git: u64,
+    /// A project command that answers a question.
+    #[serde(rename = "command_secs", default = "default_command")]
+    pub command: u64,
+    /// A project command that builds: the checks and `land`'s steps.
+    #[serde(rename = "checks_secs", default = "default_checks")]
+    pub checks: u64,
+    /// The wait for the store's lock.
+    #[serde(rename = "lock_wait_secs", default = "default_lock_wait")]
+    pub lock_wait: u64,
+}
+
+impl Default for Deadlines {
+    fn default() -> Self {
+        Self {
+            network_git: default_network_git(),
+            command: default_command(),
+            checks: default_checks(),
+            lock_wait: default_lock_wait(),
+        }
+    }
+}
+
+impl Deadlines {
+    /// As the library has them.
+    pub fn get(self) -> shuyi_crew::deadline::Deadlines {
+        shuyi_crew::deadline::Deadlines {
+            network_git: self.network_git,
+            command: self.command,
+            checks: self.checks,
+            lock_wait: self.lock_wait,
+        }
+    }
+}
+
+fn default_network_git() -> u64 {
+    shuyi_crew::deadline::Deadlines::DEFAULT.network_git
+}
+
+fn default_command() -> u64 {
+    shuyi_crew::deadline::Deadlines::DEFAULT.command
+}
+
+fn default_checks() -> u64 {
+    shuyi_crew::deadline::Deadlines::DEFAULT.checks
+}
+
+fn default_lock_wait() -> u64 {
+    shuyi_crew::deadline::Deadlines::DEFAULT.lock_wait
 }
 
 /// `context`: the project's commands for a context pack's sections. Each
@@ -395,8 +457,36 @@ fn check_ids(ids: &Ids) -> Result<(), (String, String)> {
     Ok(())
 }
 
+/// `session` and `deadlines`: each amount at least 1.
+fn check_amounts(config: &Config) -> Result<(), (String, String)> {
+    if let Some(session) = config.session
+        && let Err(zero) = session.need()
+    {
+        return Err((
+            format!("session.{}", zero.field),
+            shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
+        ));
+    }
+    let d = config.deadlines;
+    for (field, secs) in [
+        ("network_git_secs", d.network_git),
+        ("command_secs", d.command),
+        ("checks_secs", d.checks),
+        ("lock_wait_secs", d.lock_wait),
+    ] {
+        if secs == 0 {
+            return Err((
+                format!("deadlines.{field}"),
+                "is 0: a deadline is at least 1 second; leave it out for the default".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What serde can't say: the version, empty commands, the placeholders
-/// each command needs, a blank `items_none` and a 0 in `session`.
+/// each command needs, a blank `items_none` and a 0 in `session` or
+/// `deadlines`.
 fn check(config: &Config) -> Result<(), (String, String)> {
     if config.version != VERSION {
         return Err((
@@ -407,14 +497,7 @@ fn check(config: &Config) -> Result<(), (String, String)> {
             ),
         ));
     }
-    if let Some(session) = config.session
-        && let Err(zero) = session.need()
-    {
-        return Err((
-            format!("session.{}", zero.field),
-            shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
-        ));
-    }
+    check_amounts(config)?;
     let land = &config.land;
     let branch_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
     if land.main.is_empty()
@@ -638,6 +721,7 @@ mod tests {
                 land: Land::default(),
                 context: None,
                 ids: None,
+                deadlines: Deadlines::default(),
             }
         );
     }
@@ -754,6 +838,29 @@ mod tests {
         assert_eq!(config.land.to, Target::LocalMain);
         assert_eq!(config.land.main, "main");
         assert_eq!(config.land.plan().named, Vec::<Command>::new());
+    }
+
+    #[test]
+    fn deadlines_are_read_each_field_optional_and_never_0() {
+        let with = |d: &str| GOOD.replacen("\n)", &format!("\n    deadlines: {d},\n)"), 1);
+        let config = parse(&with("(network_git_secs: 5, lock_wait_secs: 7)"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let d = config.deadlines.get();
+        assert_eq!((d.network_git, d.lock_wait), (5, 7));
+        let default = shuyi_crew::deadline::Deadlines::DEFAULT;
+        assert_eq!((d.command, d.checks), (default.command, default.checks));
+        let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.deadlines.get(), default);
+        for field in [
+            "network_git_secs",
+            "command_secs",
+            "checks_secs",
+            "lock_wait_secs",
+        ] {
+            let e = error(&with(&format!("({field}: 0)")));
+            assert!(e.contains(&format!("deadlines.{field}: is 0")), "{e}");
+        }
+        assert_names(&with("(network_secs: 5)"), "deadlines.network_secs");
     }
 
     #[test]

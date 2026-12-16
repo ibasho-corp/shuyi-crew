@@ -14,7 +14,8 @@ tracks and `cargo clean` doesn't touch:
 
 | File | What |
 |---|---|
-| `lock` | held while the journal or the claims are written, so two writers take turns |
+| `lock` | held while the journal or the claims are written, so two writers take turns; a waiter waits at most `deadlines.lock_wait_secs` (below) |
+| `lock.holder` | who holds `lock`: `pid <pid> at <seconds since the Unix epoch>`, written by the holder once it holds it, emptied when it lets go |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
 | `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it ([`land.md`](land.md)) |
@@ -23,6 +24,24 @@ tracks and `cargo clean` doesn't touch:
 
 A file here can be lost without harm to the repository: the journal is
 the record of the runs, not the source of an item or a decision.
+
+### The lock's bound
+
+Every writer and reader of the journal and the claims takes `lock`:
+`journal`, `claim`, `release`, `watch`, and `plan`'s read of the live
+runs. A `claim` holds it through its network git calls, so a waiter
+waits at most `deadlines.lock_wait_secs` (120 by default,
+[`shuyi-crew-ron.md`](shuyi-crew-ron.md#deadlines)), then fails, writing
+nothing, naming the holder from `lock.holder`:
+
+```text
+shuyi-crew: <git common dir>/shuyi-crew/lock: waited 120s for the store's lock and gave up: process 4242 holds it, since 1765843200 (131s ago). Nothing was written; try again, and if the same process still holds it, see what it is waiting on (a network git call ends at `deadlines.network_git_secs`)
+```
+
+The record is a file beside the lock because a lock on Windows keeps
+every other reader out of the locked file. The holder's network calls
+end at their own deadline, so the lock is never held forever by a
+stalled push.
 
 ## The journal
 
@@ -317,6 +336,14 @@ commit by the next try, which counts it as pushed; a release also tries
 the leased delete of a ref recorded as not pushed, so such a ref never
 stays on `origin`.
 
+A push, a read or a fetch that **times out** (`deadlines.network_git_secs`,
+ticket 0024) is not "offline": `origin` may hold the ref or not, and no
+one can say. The claim fails closed: it is refused (exit 1), so the
+commit is too, nothing is claimed, and each ref it pushed is taken back,
+the one whose push timed out too, leased on its own commit (a take-back
+that fails is a warning naming the ref). A release whose delete times out releases nothing, so the
+next release leases on the ref again.
+
 ### A run that is gone
 
 A run is live while its branch and its worktree both exist; a crashed
@@ -330,6 +357,9 @@ Only a run known to be gone is let go of. When git can't answer
 (it fails to start, the repository can't be opened, the branch's ref is
 broken) or the worktree's path can't be checked, the run is kept, its
 claims and its start untouched, and a warning names it and the error.
+So is a gone run whose release times out (a delete of its ref on
+`origin` that doesn't answer, ticket 0024): nothing of it is released,
+no `outcome-unknown` is journaled, and the next sweep tries again.
 
 ## The watcher
 
