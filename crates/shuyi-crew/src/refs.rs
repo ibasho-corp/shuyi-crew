@@ -169,18 +169,36 @@ fn read_claim(message: &str) -> Option<(String, Option<String>)> {
 /// The message of the commit `commit` of [`REMOTE`]'s `name`, fetched
 /// without writing a ref or `FETCH_HEAD`.
 pub fn message(root: &Path, name: &str, commit: &str) -> Option<String> {
-    git::run(
-        root,
-        &[
-            "fetch",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--refmap=",
-            REMOTE,
-            name,
-        ],
-    )
-    .ok()?;
+    fetch_commits(root, &[name.to_owned()]).ok()?;
+    message_here(root, commit)
+}
+
+/// Fetches the commits [`REMOTE`]'s refs `names` point at, in one fetch,
+/// without writing a ref or `FETCH_HEAD`, making a tag or fetching a
+/// submodule. A name `origin` doesn't have fails the fetch.
+pub fn fetch_commits(root: &Path, names: &[String]) -> Result<(), String> {
+    let mut args = vec![
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--refmap=",
+        REMOTE,
+    ];
+    args.extend(names.iter().map(String::as_str));
+    git::text(root, &args).map(|_| ())
+}
+
+/// The branch and the item the claim commit `commit`, already in this
+/// clone (its ref fetched by [`fetch_commits`]), names: `None` when it
+/// can't be read or names no branch.
+pub fn claim_here(root: &Path, commit: &str) -> Option<(String, Option<String>)> {
+    read_claim(&message_here(root, commit)?)
+}
+
+/// The message of the commit `commit`, already in this clone.
+fn message_here(root: &Path, commit: &str) -> Option<String> {
     let text = git::text(root, &["cat-file", "commit", commit]).ok()?;
     text.split_once("\n\n")
         .map(|(_, message)| message.to_owned())

@@ -68,7 +68,8 @@ degrades to the CLI's own check, never to no check.
 4. **Wait on the journal, not on a return.** Where the harness notifies
    on a background command's exit, run `shuyi-crew watch --until-event
    --after E<n>` in the background (`--fetch` too for a project landing
-   by pull request, so a landing made elsewhere is seen; the base is the
+   by pull request, so a landing made elsewhere and other clones' runs
+   are seen; the base is the
    `main` `land` lands on), `E<n>` your last handled event; handle what
    it prints, then start it again. Where it
    doesn't, run `shuyi-crew watch --once` at each step you take anyway,

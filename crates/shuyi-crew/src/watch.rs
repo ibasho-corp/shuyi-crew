@@ -4,13 +4,15 @@
 //! and `cleared` when it merges cleanly again. What the journal last said
 //! of a pair (its paths, and which are mechanical, ticket 0019) is its
 //! state, so a pair that keeps conflicting is one event, across passes
-//! and across watchers.
+//! and across watchers. With `--fetch`, each live branch is merged with
+//! other clones' runs too ([`crate::others`], ticket 0020).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::claim::{runs, sweep};
 use crate::git;
+use crate::others::{self, Remote};
 use crate::run::ProjectCommand;
 use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
 
@@ -59,6 +61,13 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
 /// (`resources`, its line) read for it. Returns the events it wrote and
 /// its notes.
 ///
+/// `remote` is what `--fetch` found of other clones' runs (ticket 0020):
+/// each live branch is merged with each, named `origin/<branch>`, but a
+/// branch that is, or was, a run of this clone, which is this clone's own
+/// work pushed. A pair with one that `remote` knows is gone is cleared,
+/// with why [`others::GONE`]; without `remote` (no `--fetch`, or a fetch
+/// that failed) no pair with one is merged or cleared.
+///
 /// Only the store's errors end it (ticket 0017): a pair git can't merge
 /// is a note naming it and git's reason, and the other pairs are still
 /// merged, so a long-running watcher never stops on one bad pair.
@@ -68,6 +77,7 @@ pub fn pass(
     writer: &Writer,
     base: &str,
     resources: Option<&str>,
+    remote: Option<&Remote>,
 ) -> Result<(Vec<Event>, Vec<String>), String> {
     let mut notes = sweep(store, root, writer)?;
     let held = store.lock()?;
@@ -104,17 +114,38 @@ pub fn pass(
         ));
     }
 
-    // A run that ended by `finish` or `release`, not by the sweep, leaves
-    // its pairs too: nothing merges them again.
     let ran = ran(&events);
+    // Other clones' runs: each live branch with each, but this clone's own
+    // branches, whose claim refs and pull requests are on `origin` too.
+    let own = |b: &str| ran.contains(b) || branches.iter().any(|l| l == b);
+    let mut prs = BTreeMap::new();
+    for (branch, pr) in remote.map(|r| &r.runs).into_iter().flatten() {
+        let side = format!("{}{branch}", others::SIDE);
+        if own(branch) || side == base {
+            continue;
+        }
+        pairs.extend(branches.iter().map(|a| (a.clone(), side.clone())));
+        if let Some(pr) = pr {
+            prs.insert(side, pr.clone());
+        }
+    }
+
+    // A run that ended by `finish` or `release`, not by the sweep, leaves
+    // its pairs too: nothing merges them again. So does another clone's
+    // run that is gone (ticket 0020).
     let live: BTreeSet<&str> = branches.iter().map(String::as_str).chain([base]).collect();
     let mut written = clear(lock, writer, |side| {
-        (ran.contains(side) && !live.contains(side))
-            .then(|| format!("`{side}` is no longer a live run"))
+        if ran.contains(side) && !live.contains(side) {
+            return Some(format!("`{side}` is no longer a live run"));
+        }
+        let branch = side.strip_prefix(others::SIDE)?;
+        let remote = remote?;
+        (side != base && (own(branch) || remote.gone(branch))).then(|| others::GONE.to_owned())
     })?;
     let marking = Marking {
         base: has_base.then_some(base),
         resources,
+        prs: &prs,
     };
     let (merged, merge_notes) = merge(lock, root, writer, pairs, &marking)?;
     written.extend(merged);
@@ -124,11 +155,15 @@ pub fn pass(
 
 /// What marks a conflicting path mechanical: the base, when it exists
 /// (a pair with it is a branch and the base; each run's range starts at
-/// its fork with it), and the project's `resources` command's line.
-#[derive(Debug, Clone, Copy, Default)]
+/// its fork with it), and the project's `resources` command's line; and
+/// what names another clone's run's pull request in its `conflict`.
+#[derive(Debug, Clone, Copy)]
 struct Marking<'a> {
     base: Option<&'a str>,
     resources: Option<&'a str>,
+    /// Each other clone's run (`origin/<branch>`) with an open pull
+    /// request, and its URL.
+    prs: &'a BTreeMap<String, String>,
 }
 
 /// Merges each of `pairs`, and journals what changed: a conflict that
@@ -176,6 +211,7 @@ fn merge(
         let was = last.remove(&(a.clone(), b.clone())).flatten();
         let kind = match (now, was) {
             (Some(now), was) if was.as_ref() != Some(&now) => Kind::Conflict {
+                pr: marking.prs.get(&b).cloned(),
                 a,
                 b,
                 paths: now.paths,
@@ -240,6 +276,7 @@ fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<State>> {
                 b,
                 paths,
                 mechanical,
+                ..
             } => {
                 last.insert(
                     (a.clone(), b.clone()),
@@ -568,6 +605,16 @@ mod tests {
         (dir, store)
     }
 
+    /// No base, no `resources` command, no pull request.
+    fn unmarked() -> Marking<'static> {
+        static NONE: BTreeMap<String, String> = BTreeMap::new();
+        Marking {
+            base: None,
+            resources: None,
+            prs: &NONE,
+        }
+    }
+
     fn pair(a: &str, b: &str) -> (String, String) {
         (a.to_owned(), b.to_owned())
     }
@@ -580,8 +627,8 @@ mod tests {
         let (dir, store) = repo("gone");
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         let pairs = vec![pair("a", "deleted"), pair("a", "b"), pair("b", "main")];
-        let (written, notes) = merge(&lock, &dir, &writer(), pairs, &Marking::default())
-            .unwrap_or_else(|e| panic!("{e}"));
+        let (written, notes) =
+            merge(&lock, &dir, &writer(), pairs, &unmarked()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("`a` / `deleted`"), "{notes:?}");
         assert!(
@@ -606,8 +653,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         let pairs = vec![pair("broken", "a"), pair("a", "b")];
-        let (written, notes) = merge(&lock, &dir, &writer(), pairs, &Marking::default())
-            .unwrap_or_else(|e| panic!("{e}"));
+        let (written, notes) =
+            merge(&lock, &dir, &writer(), pairs, &unmarked()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("`broken` / `a`"), "{notes:?}");
         assert_eq!(written.len(), 1, "{written:?}");
@@ -626,6 +673,7 @@ mod tests {
             b: b.to_owned(),
             paths: vec!["f.txt".to_owned()],
             mechanical: vec![],
+            pr: None,
         };
         for kind in [conflict("a", "b"), conflict("c", "d")] {
             lock.append(kind, &writer())
@@ -730,6 +778,7 @@ mod tests {
                     b: "b".to_owned(),
                     paths: strings(&["lock.txt"]),
                     mechanical: strings(mechanical),
+                    pr: None,
                 },
             )
         };

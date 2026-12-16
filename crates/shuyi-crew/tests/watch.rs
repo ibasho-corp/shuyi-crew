@@ -1,5 +1,6 @@
 //! `shuyi-crew watch`'s base and its mechanical conflicts (ticket 0019),
-//! on fixture projects in temporary folders, never Shuyi Engine's.
+//! and other clones' runs (ticket 0020), on fixture projects in temporary
+//! folders, never Shuyi Engine's.
 //!
 //! The fixture project:
 //!
@@ -8,7 +9,8 @@
 //!   resource `lock` is marked `regenerated`: `land.regenerate` writes it
 //!   again, and `land.mechanical` prints it when a rebase conflicts in it;
 //! - `log.txt`, an append-only file, its resource `log` not marked;
-//! - `other.txt`, ordinary code.
+//! - `other.txt`, ordinary code, its resource `rules` exclusive, so a
+//!   claim on it is pushed as a claim ref.
 //!
 //! Its `land` steps are this test binary itself, run with `--ignored
 //! --exact fixture_<step>`, as in `tests/land.rs`; its `resources`
@@ -26,7 +28,7 @@ use shuyi_crew::conduct::pauses;
 const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
 
 /// The fixture's `resources` answer, whatever the paths.
-const LISTING: &str = r#"{"resources":[{"id":"lock","regenerated":true,"paths":["lock.txt"]},{"id":"log","paths":["log.txt"]}]}"#;
+const LISTING: &str = r#"{"resources":[{"id":"lock","regenerated":true,"paths":["lock.txt"]},{"id":"log","paths":["log.txt"]},{"id":"rules","exclusive":true,"paths":["other.txt"]}]}"#;
 
 // ---- The fixture's steps ------------------------------------------------
 
@@ -149,6 +151,10 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
         .args(acked(dir, args))
         .current_dir(dir)
         .env(FIXTURE, "1")
+        // `gh` reads the repository from the clone's remotes, local paths
+        // here, which no forge has: never from these.
+        .env_remove("GH_REPO")
+        .env_remove("GH_HOST")
         .output()
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
 }
@@ -313,6 +319,14 @@ fn watch(dir: &Path, flags: &[&str]) -> Output {
 
 const RUNS: [&str; 2] = ["a", "b"];
 
+/// Asserts that `watch --fetch`'s output has no note of a fetch or a read
+/// of `origin` that failed: `origin/<main>`'s, or other clones' runs'.
+fn fetched(out: &Output) {
+    let said = stderr(out);
+    assert!(!said.contains("as last fetched"), "{said}");
+    assert!(!said.contains("aren't merged this pass"), "{said}");
+}
+
 // ---- The base, and --fetch ------------------------------------------------
 
 /// A bare `origin` seeded with the fixture landing by pull request on
@@ -450,7 +464,7 @@ fn fetch_leaves_a_submodule_alone_whose_remote_is_gone() {
     fs::remove_dir_all(&sub).unwrap_or_else(|e| panic!("{e}"));
 
     let out = watch(&one, &["--fetch"]);
-    assert!(!stderr(&out).contains("failed"), "{}", stderr(&out));
+    fetched(&out);
     assert_eq!(git(&one, &["rev-parse", "origin/main"]), moved);
     let has = git_output(
         &one.join("sub"),
@@ -468,7 +482,7 @@ fn a_pull_request_project_on_trunk_fetches_and_compares_with_origin_trunk() {
     let moved = advance(&two, "trunk", "two, on trunk");
 
     let out = watch(&one, &["--fetch"]);
-    assert!(!stderr(&out).contains("failed"), "{}", stderr(&out));
+    fetched(&out);
     assert_eq!(git(&one, &["rev-parse", "origin/trunk"]), moved);
     let conflict = last_conflict(&one, "a", "origin/trunk");
     assert_eq!(conflict["paths"], json!(["other.txt"]));
@@ -661,4 +675,155 @@ fn two_appends_at_the_end_of_an_unmarked_resource_are_not_mechanical() {
     assert_eq!(conflict["paths"], json!(["log.txt"]));
     assert!(conflict.get("mechanical").is_none(), "{conflict}");
     assert!(pauses(&conflict, &RUNS));
+}
+
+// ---- Other clones' runs ---------------------------------------------------
+
+/// In `clone`, a run on `branch` that changes `other.txt`'s second line to
+/// `line`, claims it (exclusive: its claim ref is pushed) and pushes the
+/// branch to `origin`. Returns its worktree.
+fn claimed_and_pushed(clone: &Path, branch: &str, item: &str, line: &str) -> PathBuf {
+    let worktree = run(clone, branch, item);
+    write(&worktree, "other.txt", &format!("one\n{line}\nthree\n"));
+    git(&worktree, &["add", "other.txt"]);
+    let claimed = ok(&worktree, &["claim", "--staged"]);
+    assert!(claimed.contains("rules"), "{claimed}");
+    commit(&worktree, line);
+    git(&worktree, &["push", "--quiet", "origin", branch]);
+    worktree
+}
+
+/// The claim refs on `origin`.
+fn claim_refs(origin: &Path) -> String {
+    git(origin, &["for-each-ref", "refs/shuyi-crew/"])
+}
+
+/// Two clones of one bare remote: clone `two`'s run `b`, pushed with an
+/// exclusive claim ref, and clone `one`'s live run `a`, which conflicts
+/// with it. Returns the remote, both clones and `b`'s worktree.
+fn other_clones_run(name: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (origin, one, two) = clones(name, "main");
+    let b = claimed_and_pushed(&two, "b", "0002", "two, by b");
+    assert!(
+        !claim_refs(&origin).is_empty(),
+        "b's claim ref is on origin"
+    );
+    let a = run(&one, "a", "0001");
+    write(&a, "other.txt", "one\ntwo, by a\nthree\n");
+    commit(&a, "a");
+    (origin, one, two, b)
+}
+
+#[test]
+fn a_pushed_run_with_a_claim_ref_in_another_clone_conflicts_by_its_branch() {
+    let (_, one, _, _) = other_clones_run("others/conflict");
+
+    // Without --fetch, nothing of the other clone is read.
+    watch(&one, &[]);
+    assert!(conflicts(&one).is_empty(), "{:#?}", events(&one));
+
+    let out = watch(&one, &["--fetch"]);
+    fetched(&out);
+    let conflict = last_conflict(&one, "a", "origin/b");
+    assert_eq!(conflict["paths"], json!(["other.txt"]));
+    // A local path is on no forge: no pull request is known.
+    assert!(conflict.get("pr").is_none(), "{conflict}");
+    assert_eq!(git(&one, &["rev-parse", "origin/b"]).len(), 40);
+    // `gh` can't list this remote's pull requests (absent, or no forge
+    // here): a note, and the claim ref's branch is watched all the same.
+    assert!(
+        stderr(&out).contains("open pull requests weren't read"),
+        "{}",
+        stderr(&out)
+    );
+    // Another clone's run is never ours to pause.
+    assert!(!pauses(&conflict, &RUNS));
+    // Nothing is pushed: `origin` has `b`'s claim ref only.
+    let refs = claim_refs(&one.join("../origin.git"));
+    assert_eq!(refs.lines().count(), 1, "{refs}");
+
+    // A second pass with nothing changed writes nothing new.
+    let before = events(&one).len();
+    watch(&one, &["--fetch"]);
+    assert_eq!(events(&one).len(), before, "{:#?}", events(&one));
+}
+
+#[test]
+fn this_clones_own_pushed_run_is_not_another_clones() {
+    let (origin, one, _) = clones("others/own", "main");
+    let a = claimed_and_pushed(&one, "a", "0001", "two, by a");
+    assert_ne!(claim_refs(&origin), "");
+    // Its tip rewritten here, so `a` and the `origin/a` it pushed conflict:
+    // were it taken for another clone's run, they would be a pair.
+    write(&a, "other.txt", "one\ntwo, by a again\nthree\n");
+    git(
+        &a,
+        &["commit", "--quiet", "--all", "--amend", "-m", "a again"],
+    );
+    let out = watch(&a, &["--fetch"]);
+    fetched(&out);
+    assert!(conflicts(&one).is_empty(), "{:#?}", events(&one));
+}
+
+#[test]
+fn a_remote_run_gone_from_origin_is_cleared_with_why() {
+    let (origin, one, _, b) = other_clones_run("others/gone");
+    watch(&one, &["--fetch"]);
+    last_conflict(&one, "a", "origin/b");
+
+    // `b` releases its claim, and its branch is deleted on `origin`.
+    ok(&b, &["release"]);
+    assert_eq!(claim_refs(&origin), "", "the claim ref is released");
+    git(&b, &["push", "--quiet", "origin", "--delete", "b"]);
+
+    watch(&one, &["--fetch"]);
+    let cleared = events(&one)
+        .into_iter()
+        .rfind(|e| e["kind"] == "cleared")
+        .unwrap_or_else(|| panic!("no cleared: {:#?}", events(&one)));
+    assert_eq!(cleared["a"], "a");
+    assert_eq!(cleared["b"], "origin/b");
+    assert_eq!(cleared["why"], "remote run gone");
+}
+
+#[test]
+fn a_remote_run_still_on_origin_without_its_claim_ref_isnt_cleared_while_prs_arent_read() {
+    let (origin, one, _, b) = other_clones_run("others/unclaimed");
+    watch(&one, &["--fetch"]);
+    last_conflict(&one, "a", "origin/b");
+
+    // The claim is released, but `b` is still on `origin`: it may be an
+    // open pull request's head, which this pass can't read.
+    ok(&b, &["release"]);
+    assert_eq!(claim_refs(&origin), "");
+    let out = watch(&one, &["--fetch"]);
+    assert!(stderr(&out).contains("isn't cleared"), "{}", stderr(&out));
+    assert_eq!(
+        events(&one).last().map(|e| e["kind"].clone()),
+        Some(json!("conflict"))
+    );
+}
+
+#[test]
+fn an_unreachable_remote_clears_nothing_and_says_the_fetch_failed() {
+    let (_, one, _, b) = other_clones_run("others/unreachable");
+    watch(&one, &["--fetch"]);
+    last_conflict(&one, "a", "origin/b");
+
+    ok(&b, &["release"]);
+    git(&b, &["push", "--quiet", "origin", "--delete", "b"]);
+    let gone = one.with_file_name("nowhere.git");
+    git(
+        &one,
+        &["remote", "set-url", "origin", &gone.to_string_lossy()],
+    );
+
+    let out = watch(&one, &["--fetch"]);
+    let said = stderr(&out);
+    assert!(said.contains("weren't read"), "{said}");
+    assert!(said.contains("no pair with one is cleared"), "{said}");
+    assert_eq!(
+        events(&one).last().map(|e| e["kind"].clone()),
+        Some(json!("conflict"))
+    );
 }

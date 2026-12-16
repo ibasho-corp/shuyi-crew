@@ -728,6 +728,7 @@ mod tests {
                     b: "y".to_owned(),
                     paths: vec!["a.rs".to_owned()],
                     mechanical: vec![],
+                    pr: None,
                 },
             ),
             event(

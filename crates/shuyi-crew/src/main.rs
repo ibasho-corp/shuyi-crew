@@ -21,6 +21,7 @@ mod harness_cmd;
 mod id;
 mod land;
 mod live;
+mod others;
 mod plan;
 mod problem;
 mod process;

@@ -187,6 +187,11 @@ pub enum Kind {
         /// out when none is; a reader older than it passes over it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mechanical: Vec<String>,
+        /// When `b` is another clone's run (`origin/<branch>`, ticket
+        /// 0020), its open pull request, when one is known. Left out
+        /// otherwise; a reader older than it passes over it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pr: Option<String>,
     },
     /// `a` and `b`, which conflicted, merge cleanly again, or one of them
     /// is no longer a live run (ticket 0017).
@@ -2307,6 +2312,7 @@ mod tests {
                 b: w(),
                 paths: vec![],
                 mechanical: vec![],
+                pr: None,
             },
             Kind::Cleared {
                 a: w(),

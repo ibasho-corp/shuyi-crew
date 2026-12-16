@@ -455,7 +455,7 @@ a landing moves it. `origin/<main>` is what this clone last fetched,
 and nothing else in Shuyi Crew fetches it but `land`. Without
 `--fetch`, a landing made from another clone or on the forge is not a
 conflict for the runs here until something fetches it. With `--fetch`,
-each pass first fetches `origin`'s `<main>`, and nothing else, into
+each pass first fetches `origin`'s `<main>` into
 `origin/<main>` (`git fetch --no-recurse-submodules
 --no-write-fetch-head --no-tags origin
 +refs/heads/<main>:refs/remotes/origin/<main>`): the destination is
@@ -499,6 +499,52 @@ reports a conflict, which the watcher journals as it is, not
 mechanical. `land`'s rebase, lacking the same commits, stops on it too,
 so the pause is not needless there; `--fetch` stays non-recursive, and
 the submodule is judged with the commits this clone has.
+
+**Other clones' runs** (ticket 0020). With `--fetch`, each pass also
+finds the runs of other clones (a cloud session, a second machine, a
+teammate) on `origin`, read-only:
+
+- the branches its claim refs (`refs/shuyi-crew/claims/res/*`) name,
+  each claim commit's `Branch:` line, and the heads of its open pull
+  requests where `gh` can list them (`gh pr list --state open`; a pull
+  request counts only when its head's repository is `origin`'s, since a
+  fork's branch isn't on `origin`);
+- of those, the ones that are branches on `origin` (`git ls-remote`), are
+  not `<main>`, and are not a branch that is or was a run of this clone
+  (its own claim refs and pull requests are on `origin` too), are fetched
+  into `refs/remotes/origin/<branch>` as `<main>` is (forced, no tag, no
+  submodule, no `FETCH_HEAD`), in one fetch;
+- each live branch of this clone is merged with each, as a pair whose
+  other side is `origin/<branch>`. A `conflict` with one names it so, and
+  its `pr` is the pull request's URL when one is known. Two other clones'
+  runs are not merged with each other, nor with the base: that is their
+  clones' watchers'.
+
+Nothing is pushed, and nothing crosses clones but what `origin` already
+holds: the journal, messaging and the `path:` claims stay per clone
+(3730). The conductor pauses nothing on such a conflict
+([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+
+A pass whose reads and fetch all succeed writes `cleared`, with `why`
+`remote run gone`, for each pair still in conflict with another clone's
+run it no longer finds, when it knows the run is gone: its branch is no
+longer on `origin`, or it is but has no claim ref and no open pull
+request, every one read. A pass that can't list `origin`'s refs, or
+fetch the claim refs or the branches, merges no other clone's run and
+clears none, and its note says why. A pass that can't read the open pull
+requests (no `gh`, not signed in, an `origin` on no forge `gh` knows)
+says so in a note, still watches the claim refs' branches, and clears
+only the pairs whose branch is gone from `origin`: one still there may
+be a pull request's head. Without `--fetch`, no other clone's run is
+read, merged or cleared.
+
+**What stays invisible.** Work in another clone that isn't pushed, or is
+pushed on a branch with no claim ref and no open pull request (an
+ordinary claim pushes no ref: only an exclusive one does), or a pull
+request from a fork, is not seen until it lands on `<main>`, or until it
+meets this clone's work in a pull request. A branch of another clone
+that has the name of one of this clone's runs is taken for this clone's
+own, and not watched.
 
 A run that ends by `finish` or `release` rather than by the sweep is no
 longer live either: the next pass clears each of its pairs still in
