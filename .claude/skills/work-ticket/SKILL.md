@@ -33,7 +33,9 @@ this page are the review.
    ticket, not the code, is what's wrong, report it (`shuyi-crew problem
    <item> --kind env|tool|ticket|other --what <text>`) and carry on with
    what doesn't depend on it, unless it is blocking, which stops you at
-   your next checkpoint.
+   your next checkpoint. In a problem, a report or any `--why`, name
+   what is broken, never a secret value or a file's contents: a text
+   with a known credential shape is refused.
    A commit refused because another run holds a resource it needs:
    follow the refusal's next steps. Never pass `--force` to `shuyi-crew
    release`: it is the user's, for a run they say is abandoned.

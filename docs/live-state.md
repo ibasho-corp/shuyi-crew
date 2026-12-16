@@ -14,7 +14,7 @@ tracks and `cargo clean` doesn't touch:
 
 | File | What |
 |---|---|
-| `lock` | held while the journal or the claims are written, so two writers take turns; a waiter waits at most `deadlines.lock_wait_secs` (below) |
+| `lock` | held while the journal or the claims are read or written, so two writers take turns, and never through a network call; a waiter waits at most `deadlines.lock_wait_secs` (below) |
 | `lock.holder` | who holds `lock`: `pid <pid> at <seconds since the Unix epoch>`, written by the holder once it holds it, emptied when it lets go |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
@@ -29,8 +29,16 @@ the record of the runs, not the source of an item or a decision.
 
 Every writer and reader of the journal and the claims takes `lock`:
 `journal`, `claim`, `release`, `watch`, and `plan`'s read of the live
-runs. A `claim` holds it through its network git calls, so a waiter
-waits at most `deadlines.lock_wait_secs` (120 by default,
+runs. What it covers is local: reading and writing `journal.jsonl` and
+`claims.ron`, and the git and file-system probes of a run's liveness.
+**No network call runs under it** (ticket 0059): a claim pushes its
+refs to `origin`, and a release deletes them, between two short holds of
+the lock, the claims pending in between ([below](#pending-claims)), so a
+slow or stalled `origin` holds no other writer or reader of the clone.
+(`land`'s network calls and its own lock are [`land.md`](land.md)'s; `id`'s
+reservations take no store lock.)
+
+A waiter still waits at most `deadlines.lock_wait_secs` (120 by default,
 [`shuyi-crew-ron.md`](shuyi-crew-ron.md#deadlines)), then fails, writing
 nothing, naming the holder from `lock.holder`:
 
@@ -39,9 +47,7 @@ shuyi-crew: <git common dir>/shuyi-crew/lock: waited 120s for the store's lock a
 ```
 
 The record is a file beside the lock because a lock on Windows keeps
-every other reader out of the locked file. The holder's network calls
-end at their own deadline, so the lock is never held forever by a
-stalled push.
+every other reader out of the locked file.
 
 ## The journal
 
@@ -68,7 +74,7 @@ Each line is a JSON object, its schema
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
-  `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
+  `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
@@ -195,6 +201,7 @@ its last line names the recovery (ticket 0029):
 ```text
 shuyi-crew: refused: this write needs what another run holds:
   rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a), a live run: its branch and its worktree exist
+Recorded: journaled E9: `plan` has the edge 0001 → 0002: 0002 waits for 0001 (branch `a`).
 `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 This is not a question for the user. Your next steps:
   1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
@@ -214,6 +221,56 @@ waiting for lighting to finish with the shared shader. Nothing for you
 to do." It names the two pieces of work by their groups or their items'
 titles, and the resource by the optional `label` of the `resources`
 command's JSON.
+
+### A refusal is recorded
+
+A refused claim journals, under the same lock and claiming nothing, one
+**`refused`** event per blocking holder (ticket 0016): `resources`,
+`holder_branch`, and `holder_item`, the item of the holder's open start.
+Refused on `x` held by `a` and on `y` held by `c`, a claim writes two.
+The event's `branch` is the refused one.
+
+- A holder in this clone has its item from this clone's journal. One in
+  another clone has none here (the journal is per clone), so a claim
+  ref's commit carries an `Item: <id>` line when its run has an open
+  start, and `holder_item` is read from it; the event also keeps the
+  ref and the commit it pointed at (`refs`). With neither (a ref an
+  older version wrote, a run with no start) `holder_item` is absent.
+- An event is **open** until its holder releases (a `release` of
+  `holder_branch`), or the holder's open start of the time closes
+  (landed, abandoned, or let go by the sweep), or, for a holder in
+  another clone, until none of its `refs` points at its commit on
+  `origin` (when `origin` can't be read, it stays open).
+- A refusal on a holder and resources an open event of the same branch
+  already names (and, for another clone, the same ref at the same
+  commit) writes nothing: the refusal names that event.
+- `plan` reads each open one as a **discovered edge** from the holder's
+  item to the refused run's (the item of the open start of the event's
+  branch): the holder's goes first, the refused one waits, code
+  `discovered`, its why `<item> waits: <resources> held exclusively by
+  <holder's item>`. A holder that refused one run on two resources is
+  one edge, its why naming both. An end that `items` doesn't list but that runs is drawn
+  as an item of its own, never planned. A holder in another clone whose
+  item is known is a run of `plan`'s that takes no slot, holding those
+  resources exclusively. With no `holder_item` (or one that is neither
+  listed nor running, or the refused run's own), there is no edge: the
+  refused item, when `plan` offers it (its session ended), is held,
+  naming the holder's branch. A refused run whose session ended keeps
+  its claims a holder's, as one a blocking problem holds.
+- The refusal message names the event and the edge `plan` draws, or why
+  it draws none.
+
+A refusal keeps its call's warnings. When another clone's ref refuses a
+claim after the same call pushed a ref for another resource, the
+rollback deletes that ref; if `origin` refuses the delete, the refusal
+names the ref left there and how it goes: it names the refused branch,
+so that branch's next claim of the resource takes it as its claim and
+its release deletes it. If the branch never claims it again, the ref
+outlives the run: its release frees only what this clone stored, and
+`release --holder <branch>` refuses a branch with refs on `origin` and
+no claim here (below), so only the user's release of that branch
+deletes it. The refusal names no `--force`. A failed delete is not
+retried on its own.
 
 ### Releasing another run's claims
 
@@ -239,7 +296,10 @@ fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
 not an agent's choice (ADR-0187 §4). What runs it before a commit is a
 hook of Shuyi Studio's mod, never a tracked hook of the project.
 
-`claims.ron`:
+`claims.ron` (version 1 while no claim is pending, which a build from
+before ticket 0059 reads too; version 2 while one is, its `pending:
+Some((op: Claim, pid: 4242, started: 1765843200))`, `op` `Claim` or
+`Release`, which such a build refuses):
 
 ```ron
 (
@@ -270,9 +330,10 @@ refused too. The push is a compare-and-swap (`git push
 --force-with-lease=<ref>: origin <commit>:<ref>`), which fails when the
 ref exists. The commit is made for that one ref: the empty tree with no
 parent, its message naming the ref, the resource, the branch and a
+an `Item:` line when the run has an open start (ticket 0016), and a
 nonce, so a claim publishes no file. A release deletes the ref with a
 lease on its own commit, so it never deletes another holder's. The
-local claim is written only once the ref is won.
+local claim holds only once the ref is won; until then it is pending.
 
 Offline, or when `origin` refuses the push, the claim is local only,
 with a warning, and the next claim pushes it again, with a warning each
@@ -288,11 +349,52 @@ stays on `origin`.
 
 A push, a read or a fetch that **times out** (`deadlines.network_git_secs`,
 ticket 0024) is not "offline": `origin` may hold the ref or not, and no
-one can say. The claim fails closed: it is refused (exit 1), so the
+one can say. The claim fails closed: it is an error (exit 1), so the
 commit is too, nothing is claimed, and each ref it pushed is taken back,
 the one whose push timed out too, leased on its own commit (a take-back
 that fails is a warning naming the ref). A release whose delete times out releases nothing, so the
 next release leases on the ref again.
+
+### Pending claims
+
+The lock is what keeps two worktrees of one clone from claiming one
+resource at once: a claim reads `claims.ron`, finds the resource free,
+and writes its claim, under the lock. Since its push to `origin` runs
+outside the lock (ticket 0059), a claim that pushes takes three steps:
+
+1. **Under the lock**, it checks the claims of the other runs, is
+   refused on what they hold, and writes each resource it newly claims
+   as **pending** for its holder, with its process id and start time.
+   A pending claim holds, as a claim does: a claim of the same resource
+   in another worktree is refused, naming it (`rules (rules.txt) is
+   being claimed by branch `a` (worktree D:/w/a), its push to origin in
+   flight: it holds until that is done`). A claim of a resource pending
+   for its own holder in another process (a sub-agent's and its
+   parent's, ticket 3708) waits for it, at most
+   `deadlines.lock_wait_secs`.
+2. **Without the lock**, it pushes the refs of its new exclusive
+   resources, then those of its held claims that are local only.
+3. **Under the lock again**, it makes its pending claims held (pushed,
+   or local only with a warning, as above) and journals the `claim`
+   event; or, when another clone holds one or a push timed out, removes
+   them, the refs it pushed taken back between steps 2 and 3, and is
+   refused.
+
+A claim that pushes nothing (no `origin`, nothing exclusive or local
+only) is one step under the lock. A release takes three steps the same
+way: its claims are marked pending release under the lock (they hold,
+and no other release takes them), their refs are deleted on `origin`
+without it, then they are removed and the `release` journaled under it,
+or, when a delete timed out, held again as they were. A claim another
+process is claiming or releasing now is kept by a release, with a
+warning, until that is done.
+
+A pending claim whose process is gone (it died between the steps) holds
+until the sweep sees that: its process id no longer runs, or runs a
+process started at another time. The sweep then lets go of it, a
+`release` event whose `why` says `its process ended before its claim or
+release was done (pid <pid>)`, its ref deleted with a lease on its own
+commit in case the push reached `origin`; the run itself lives on.
 
 ### A run that is gone
 
@@ -302,6 +404,11 @@ chat leaves both, so its claims hold. Each `claim` and each pass of
 its worktree removed): its claims are released (a `release` event whose
 `why` says what is gone), and each `start` it left open is closed by an
 `outcome-unknown` event, so the history never ends on an open start.
+The sweep takes the lock itself and deletes the refs between two holds
+of it, as a release does; the run is let go of, its starts closed, once
+it holds no claim. One a claim of which another process is claiming or
+releasing now is kept, with a warning, and the next sweep tries again.
+
 Each pair naming its branch whose last state is a conflict gets a
 `cleared` event whose `why` says what is gone (ticket 0017): the branch
 is never merged again, so nothing else would clear it, and a conductor
@@ -319,19 +426,76 @@ no `outcome-unknown` is journaled, and the next sweep tries again.
 ## The watcher
 
 ```text
-shuyi-crew watch [--every <seconds>] [--once] [--base <ref>] [--until-event --after E<n>]
+shuyi-crew watch [--every <seconds>] [--once] [--base <ref>] [--fetch] [--until-event --after E<n>]
 ```
 
 Every `--every` seconds (60), it merges every pair of live branches,
-and each with `--base` (`origin/main`), in memory (`git merge-tree
---write-tree`, which writes nothing to any worktree). The live branches
-are those with a claim or an open start. A pair that starts to conflict,
-or conflicts on other paths than before, is a `conflict` event naming
-both sides and the paths; a pair that merges cleanly again is a
-`cleared` event. What the journal last said of a pair is its state, so a
-pair that keeps conflicting is one event, across passes and across
-watchers. `--once` runs one pass. A base that doesn't exist is left out,
-with a note.
+and each with the base, in memory (`git merge-tree --write-tree`, which
+writes nothing to any worktree). The live branches are those with a
+claim or an open start. A pair that starts to conflict, or conflicts on
+other paths than before, or on the same paths marked otherwise, is a
+`conflict` event naming both sides and the paths; a pair that merges
+cleanly again is a `cleared` event. What the journal last said of a pair
+(its paths and their marks) is its state, so a pair that keeps
+conflicting is one event, across passes and across watchers. `--once`
+runs one pass. A base that doesn't exist is left out, with a note.
+
+**The base** is the `main` an item lands on, as `land` rebases on it
+(ticket 0019, [`land.md`](land.md), step 2): the local `<main>`
+(`land.main`) for a project landing on it (`LocalMain`, the default, so
+a project without a remote is watched against its local `main`), and
+`origin/<main>` for one landing by pull request. `--base <ref>` names
+another.
+
+**How stale it may be.** The local `main` is as current as the clone:
+a landing moves it. `origin/<main>` is what this clone last fetched,
+and nothing else in Shuyi Crew fetches it but `land`. Without
+`--fetch`, a landing made from another clone or on the forge is not a
+conflict for the runs here until something fetches it. With `--fetch`,
+each pass first fetches `origin`'s `<main>`, and nothing else, into
+`origin/<main>` (`git fetch --no-recurse-submodules
+--no-write-fetch-head --no-tags origin
++refs/heads/<main>:refs/remotes/origin/<main>`): the destination is
+explicit, as a bare `git fetch origin <main>` moves `origin/<main>` only
+when the clone's fetch refspec covers it; no tag is made; and no
+submodule is fetched, so a submodule whose remote can't be reached
+fails nothing. The base is then as stale as one pass (`--every`). A
+clone without `origin`, or a fetch that fails, is a note, and the pass
+compares with what was last fetched. Nothing is pushed.
+
+**Mechanical conflicts.** The paths of a `conflict` that `land` resolves
+on its own are listed again in its `mechanical` (left out when none is;
+journal schema v1.1, which an older reader passes over). A path is
+mechanical when:
+
+- the project's `resources` command, given the conflicting paths, puts
+  it in a resource marked `regenerated` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)):
+  `land.regenerate` rewrites it, and `land.mechanical`, which prints the
+  paths of the `regenerated` resources, takes `main`'s side of it in the
+  rebase. A lockfile two items each add a dependency to is one;
+- both sides have it: a path either side deleted (no stage 2 or no
+  stage 3 entry in `merge-tree`'s output) is no regenerated file's
+  conflict, and `regenerate` need not write it back;
+- and no commit of a run's range (from its fork with the base to its
+  tip; for two runs, either's) deletes it, though a later one adds it
+  back: the merge of the tips shows all three stages, but the rebase
+  replays that commit and stops on the deletion (`git log
+  --diff-filter=D`).
+
+A resource the answer doesn't mark `regenerated` makes no path
+mechanical, an append-only one among them: two appends at the same end
+of a file conflict in content, the rebase stops on it, and no step of
+`land` resolves it. A `resources` command that fails is a note, and no
+path is marked: a conflict is never hidden. The conductor pauses a run
+only on a conflict with a path that isn't mechanical
+([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+
+**Submodules.** When both sides move a submodule, `merge-tree`
+fast-forwards it only if this clone has both commits, and otherwise
+reports a conflict, which the watcher journals as it is, not
+mechanical. `land`'s rebase, lacking the same commits, stops on it too,
+so the pause is not needless there; `--fetch` stays non-recursive, and
+the submodule is judged with the commits this clone has.
 
 A run that ends by `finish` or `release` rather than by the sweep is no
 longer live either: the next pass clears each of its pairs still in
@@ -356,7 +520,7 @@ conductor's (3708), which reads the event.
 watcher exits 0 at the first pass after which the journal holds an
 event with a later id of a kind the conduct skill acts on (`conflict`,
 `cleared`, `finish`, `outcome-unknown`, `problem`, `resolved`,
-`report`, `rework`, `land-step`), whoever wrote it: its own pass, a
+`report`, `rework`, `land-step`, `refused`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
 run. It prints those events, a line each. An event already there when
 it starts ends it at its first pass; a pass that writes none doesn't.
@@ -385,3 +549,7 @@ open, and a refused `--ack`
 ([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
 refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
 still exit 1 until tickets 0031 and 0061 give them this code.
+
+A call that timed out (ticket 0024) is an error, exit 1, never a
+refusal, whatever its text (ticket 0062): what the state says is
+unknown, so it can't say no.

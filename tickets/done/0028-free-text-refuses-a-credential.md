@@ -5,10 +5,10 @@ type: feature
 milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0028 — Free text refuses a credential
@@ -73,14 +73,14 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] Each existing free-text writer refuses a fixture token of each
+- [x] Each existing free-text writer refuses a fixture token of each
       shape, and the refusal names the field and pattern and doesn't
       contain the token. A refused call writes nothing: no event, no
       file, no other effect of the command.
-- [ ] Text with no credential shape is written as before.
-- [ ] The help of each free-text writer, and `work-ticket`, say never
+- [x] Text with no credential shape is written as before.
+- [x] The help of each free-text writer, and `work-ticket`, say never
       to include a secret value or a file's contents.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -88,3 +88,35 @@ A suggested plan.
 - Integration: each existing writer with a fixture token.
 
 ## Completion notes
+
+`crates/shuyi-crew/src/secret.rs` holds the check (`secret::refuse`) and
+its five shapes: `ghp_` and `github_pat_` with 30 or more characters
+after them, `sk-ant-` the same, `AKIA` and exactly 16 capitals or
+digits, and a `-----BEGIN ... PRIVATE KEY-----` header. A prefix must
+start a word, so a prefix named in prose or inside a longer word passes.
+The refusal names the field and the shape, says what the help says, and
+never repeats the value.
+
+The free-text writers that exist today, each checked: `problem --what`,
+`problem --resolve --why`, `journal finish --why` and `release --force
+--why` (checked in `main` once the project is read, **before the read
+id's use is journaled**, so a gated call refused here writes nothing
+either), and every string of the work report (`report`, checked as it is
+read, the field named by its path, e.g. `acceptance[0].ref`). The ticket
+said today's `journal` takes no free text; 3708 and 0015 had since added
+`finish --why` and `release --force --why`, so both are covered.
+
+Help: each writer's help says "never a secret value or a file's
+contents"; a unit test in `main.rs` finds every help entry with a
+`<text>` or `<reason>` flag, or the work report, and fails when one
+doesn't, so a writer added later is held to it. `work-ticket` and the
+conduct skill's worker brief say the same, guarded in `tests/conduct.rs`.
+
+Tests: unit tests over each shape and near misses; `tests/secret.rs`
+runs each writer with a fixture token of each shape (built at run time,
+so no whole token is in the source) and checks exit 1, the message, and
+that the journal, the store's files and the refs are unchanged; and
+that clean text is written as before.
+
+Follow-ups: none. 3730, 3715 and 3751 already say they call the check
+from the writers they add.

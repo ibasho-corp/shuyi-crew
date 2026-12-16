@@ -4,6 +4,9 @@
 //! because something broke: it exits [`CODE`], apart from an error's 1
 //! and bad usage's 2, and its last line names the recovery, so an agent
 //! tells "refused, here is what to do" from "broken".
+//!
+//! A call that timed out (ticket 0024) is broken, not refused: it is
+//! never a refusal, whatever its text (ticket 0062).
 
 use std::process::ExitCode;
 
@@ -18,9 +21,10 @@ pub fn text(why: &str) -> String {
     format!("{PREFIX}{why}")
 }
 
-/// Whether the error `why` is a refusal.
+/// Whether the error `why` is a refusal. One that timed out, or wraps
+/// one that did, never is: whether the state says no is unknown.
 pub fn is(why: &str) -> bool {
-    why.starts_with(PREFIX)
+    why.starts_with(PREFIX) && !shuyi_crew::deadline::is_timed_out(why)
 }
 
 /// The exit code of a call that failed with `why`: [`CODE`] for a
@@ -45,5 +49,18 @@ mod tests {
         assert_eq!(exit_of(&text("held")), ExitCode::from(CODE));
         assert_eq!(exit_of("broken"), ExitCode::FAILURE);
         assert!(![0, 1, 2].contains(&CODE));
+    }
+
+    #[test]
+    fn a_call_that_timed_out_is_an_error_whatever_its_text() {
+        let timed_out = shuyi_crew::deadline::timed_out(60, "`git push origin x`");
+        for why in [
+            timed_out.clone(),
+            text(&timed_out),
+            text(&format!("`git push` failed: {timed_out}\ntry again")),
+        ] {
+            assert!(!is(&why), "{why}");
+            assert_eq!(exit_of(&why), ExitCode::FAILURE, "{why}");
+        }
     }
 }

@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0019 — The watcher's base and mechanical conflicts
@@ -114,43 +114,43 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] A bare remote advanced by another clone: `watch --once --fetch`
+- [x] A bare remote advanced by another clone: `watch --once --fetch`
       reports the new base conflict, and without `--fetch` the docs'
       staleness note holds.
-- [ ] A clone whose `remote.origin.fetch` doesn't cover `main`: `watch
+- [x] A clone whose `remote.origin.fetch` doesn't cover `main`: `watch
       --once --fetch` still moves `origin/main` to the remote's `main`,
       and creates no tag the remote has.
-- [ ] A remote `main` that moves a populated submodule whose own remote
+- [x] A remote `main` that moves a populated submodule whose own remote
       is unreachable: `watch --once --fetch` moves `origin/main`, fetches
       nothing for the submodule, and doesn't fail.
-- [ ] A `PullRequest` project whose `land.main` is `trunk`: `watch
+- [x] A `PullRequest` project whose `land.main` is `trunk`: `watch
       --once --fetch` moves `origin/trunk` and compares against it.
-- [ ] A project without a remote is watched against local `main`.
-- [ ] Two branches that both change a lockfile-like fixture resource
+- [x] A project without a remote is watched against local `main`.
+- [x] Two branches that both change a lockfile-like fixture resource
       marked `regenerated` give a `conflict` with that path marked
       mechanical; a conductor fixture doesn't pause on it; and `land`
       lands the second one after the first: its rebase stops on that
       path, takes `main`'s side, continues, and the fixture's
       `regenerate` rewrites it to include both branches' entries.
-- [ ] A rebase stop with a regenerated path and another conflicting
+- [x] A rebase stop with a regenerated path and another conflicting
       path fails the item, with `main` untouched.
-- [ ] A branch that deletes a `regenerated` fixture file which another
+- [x] A branch that deletes a `regenerated` fixture file which another
       branch modified gives a `conflict` with that path not mechanical;
       the conductor fixture pauses on it. (Landing the deleting item
       after the other: 0031's criterion.)
-- [ ] A branch that deletes a `regenerated` fixture file in one commit
+- [x] A branch that deletes a `regenerated` fixture file in one commit
       and adds it back changed in a later one, against a base that
       changed it, gives a `conflict` with that path not mechanical; the
       conductor fixture pauses on it. (Its landing: 0031's criterion.)
-- [ ] A pair already journaled with a `regenerated` path mechanical,
+- [x] A pair already journaled with a `regenerated` path mechanical,
       whose branch then deletes that file and adds it back: the next
       pass writes a new `conflict` with the same path not mechanical,
       and the conductor fixture pauses on it.
-- [ ] Two branches that each append a different line to the end of an
+- [x] Two branches that each append a different line to the end of an
       `Append` fixture resource not marked `regenerated` give a
       `conflict` with that path not mechanical; the conductor fixture
       pauses on it.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -167,3 +167,36 @@ A suggested plan.
   another conflicting path.
 
 ## Completion notes
+
+Done on 2026-12-15.
+
+- `watch`'s base is `report::target`, the `main` `land` rebases on
+  (`live.rs`); `--base` still overrides it. `--fetch` runs the new
+  `git::fetch_main` before each pass; a clone without `origin`, or a
+  fetch that fails, is a note, and the pass compares with what was last
+  fetched. Deviation: `land`'s own fetch now goes through the same
+  `git::fetch_main`, so it too makes no tag, fetches no submodule and
+  leaves `FETCH_HEAD`: one fetch of `main`, not two that drift.
+- `watch` reads `merge-tree --write-tree -z` (stages, not
+  `--name-only`); `claim::regenerated` reads the optional `regenerated`
+  of the `resources` answer (v1.1); `watch::mechanical` keeps a path only
+  with stages 2 and 3 and no deletion in a run's range (`git log -z
+  --no-renames --diff-filter=D`). The `conflict` event's `mechanical`
+  is optional and left out when empty, so `v` stays 1 and an older
+  build passes over it (journal schema v1.1). A `resources` command
+  that fails is a note, and no path is marked.
+- The `resources` answer carries no merge kind, so "an `Append`
+  resource" is a resource not marked `regenerated`; it is never
+  mechanical on that alone.
+- The conductor fixture is `shuyi_crew::conduct::pauses`, the
+  journal-event table's rule as a pure function, which the integration
+  tests apply to the journaled events; `tests/conduct.rs` holds the
+  table to it. The conduct skill no longer passes `--base <main>` and
+  passes `--fetch` for a pull-request project.
+- Tests: unit tests in `watch.rs` (the marking, modify/delete, a range
+  deletion, a change of mark alone) and `conduct.rs`; `tests/watch.rs`
+  for every criterion, its fixture's `land.mechanical` printing the
+  `regenerated` paths. Dropping `--no-tags` or
+  `--no-recurse-submodules` from the fetch fails two of them.
+
+Follow-ups: none.
