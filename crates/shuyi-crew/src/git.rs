@@ -139,6 +139,33 @@ pub fn has_remote(dir: &Path, name: &str) -> Result<bool, String> {
     }
 }
 
+/// Fetches `remote`'s branch `main` into `refs/remotes/<remote>/<main>`,
+/// and nothing else (ticket 0019, probed on Git 2.55): the destination is
+/// explicit, since a bare `git fetch <remote> <main>` moves the
+/// remote-tracking branch only when the configured fetch refspec covers
+/// it, and succeeds without moving it when not; `--no-tags`, or git also
+/// creates the tags that point into what it fetched;
+/// `--no-recurse-submodules`, or a fetched commit that moves a populated
+/// submodule makes git fetch that submodule too, failing when its remote
+/// can't be reached though `<remote>/<main>` moved; and
+/// `--no-write-fetch-head`, so it leaves `FETCH_HEAD` alone.
+pub fn fetch_main(dir: &Path, remote: &str, main: &str) -> Result<(), String> {
+    let spec = format!("+refs/heads/{main}:refs/remotes/{remote}/{main}");
+    text(
+        dir,
+        &[
+            "fetch",
+            "--quiet",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--no-tags",
+            remote,
+            &spec,
+        ],
+    )
+    .map(|_| ())
+}
+
 /// The error of `git args` that failed: the command and git's reason.
 fn failed(args: &[&str], out: &Output) -> String {
     format!("`git {}` failed: {}", args.join(" "), reason(out))

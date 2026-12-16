@@ -1,0 +1,664 @@
+//! `shuyi-crew watch`'s base and its mechanical conflicts (ticket 0019),
+//! on fixture projects in temporary folders, never Shuyi Engine's.
+//!
+//! The fixture project:
+//!
+//! - `deps/*.txt`, one dependency a file;
+//! - `lock.txt`, a lockfile: every dependency, sorted, one a line. Its
+//!   resource `lock` is marked `regenerated`: `land.regenerate` writes it
+//!   again, and `land.mechanical` prints it when a rebase conflicts in it;
+//! - `log.txt`, an append-only file, its resource `log` not marked;
+//! - `other.txt`, ordinary code.
+//!
+//! Its `land` steps are this test binary itself, run with `--ignored
+//! --exact fixture_<step>`, as in `tests/land.rs`; its `resources`
+//! command echoes [`LISTING`]. The conductor is
+//! [`shuyi_crew::conduct::pauses`], the conduct skill's rule.
+
+use std::fs;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+use shuyi_crew::conduct::pauses;
+
+const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
+
+/// The fixture's `resources` answer, whatever the paths.
+const LISTING: &str = r#"{"resources":[{"id":"lock","regenerated":true,"paths":["lock.txt"]},{"id":"log","paths":["log.txt"]}]}"#;
+
+// ---- The fixture's steps ------------------------------------------------
+
+fn as_step() -> bool {
+    std::env::var_os(FIXTURE).is_some()
+}
+
+/// `lock.txt` as `regenerate` writes it from `dir`'s `deps/`.
+fn lock_of(dir: &Path) -> String {
+    let mut deps: Vec<String> = fs::read_dir(dir.join("deps"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|e| {
+            let path = e.unwrap_or_else(|e| panic!("{e}")).path();
+            fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .trim()
+                .to_owned()
+        })
+        .collect();
+    deps.sort();
+    deps.join("\n") + "\n"
+}
+
+/// `land.regenerate`: writes `lock.txt` again.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_regenerate() {
+    if !as_step() {
+        return;
+    }
+    fs::write("lock.txt", lock_of(Path::new("."))).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `land.mechanical`: of the conflicted paths on its input, those of the
+/// resources [`LISTING`] marks `regenerated`.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_mechanical() {
+    if !as_step() {
+        return;
+    }
+    let listing: Value = serde_json::from_str(LISTING).unwrap_or_else(|e| panic!("{e}"));
+    let regenerated: Vec<&str> = listing["resources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["regenerated"] == true)
+        .flat_map(|r| r["paths"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // libtest has written `test fixture_mechanical ... ` with no newline.
+    println!();
+    for path in input.lines().map(str::trim) {
+        if regenerated.contains(&path) {
+            println!("{path}");
+        }
+    }
+}
+
+/// `commands.checks`: the lockfile is its dependencies'.
+#[test]
+#[ignore = "a step of the fixture project, run by `land`"]
+fn fixture_checks() {
+    if !as_step() {
+        return;
+    }
+    let here = Path::new(".");
+    assert_eq!(read(here, "lock.txt"), lock_of(here), "lock.txt");
+}
+
+// ---- Running things -------------------------------------------------------
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_output(dir, args);
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {out:?}",
+        dir.display()
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// `git args` in `dir`, local submodules allowed.
+fn git_output(dir: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .args(["-c", "protocol.file.allow=always"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"))
+}
+
+/// `args`, and for `land <item>` a fresh read id of `dir`'s worker.
+fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    if args.first() == Some(&"land") {
+        let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .arg("charter")
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+        assert!(out.status.success(), "shuyi-crew charter: {out:?}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let read = text
+            .lines()
+            .find_map(|l| l.strip_prefix("read     "))
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no read id: {text}"));
+        all.extend(["--ack".to_owned(), read.to_owned()]);
+    }
+    all
+}
+
+fn crew(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(acked(dir, args))
+        .current_dir(dir)
+        .env(FIXTURE, "1")
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = crew(dir, args);
+    assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
+}
+
+fn events(dir: &Path) -> Vec<Value> {
+    ok(dir, &["journal"])
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect()
+}
+
+/// The journal's `conflict` events.
+fn conflicts(dir: &Path) -> Vec<Value> {
+    events(dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "conflict")
+        .collect()
+}
+
+/// The last `conflict` of the pair `a`, `b`.
+fn last_conflict(dir: &Path, a: &str, b: &str) -> Value {
+    conflicts(dir)
+        .into_iter()
+        .rfind(|e| e["a"] == a && e["b"] == b)
+        .unwrap_or_else(|| panic!("no conflict of {a} / {b}: {:#?}", events(dir)))
+}
+
+fn read(dir: &Path, path: &str) -> String {
+    fs::read_to_string(dir.join(path))
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .replace("\r\n", "\n")
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Commits everything in `dir` as `message`.
+fn commit(dir: &Path, message: &str) {
+    git(dir, &["add", "--all"]);
+    git(dir, &["commit", "--quiet", "-m", message]);
+}
+
+// ---- The fixture project --------------------------------------------------
+
+/// A fresh folder for `name`.
+fn folder(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("watch")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+fn identity(dir: &Path) {
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+}
+
+/// The command running the fixture's step `name`.
+fn step(name: &str) -> String {
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    format!(
+        "\"{}\" --ignored --exact --nocapture --test-threads=1 fixture_{name}",
+        exe.display()
+    )
+}
+
+/// The fixture's `shuyi-crew.ron`, landing `to` on `main`.
+fn ron(to: &str, main: &str) -> String {
+    let listing = if cfg!(windows) {
+        format!("echo {LISTING}")
+    } else {
+        format!("echo '{LISTING}'")
+    };
+    format!(
+        "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
+         footprint: \"x {{id}}\",\n        conflicts: \"x {{ids}}\",\n        \
+         resources: Some({listing:?}),\n        checks: [{checks:?}],\n    ),\n    \
+         land: (\n        to: {to},\n        main: {main:?},\n        \
+         regenerate: Some({regenerate:?}),\n        mechanical: Some({mechanical:?}),\n    ),\n)\n",
+        checks = step("checks"),
+        regenerate = step("regenerate"),
+        mechanical = step("mechanical"),
+    )
+}
+
+/// The fixture's files, landing `to` on `main`, committed in `dir` on the
+/// branch `main`, a new repository.
+fn repo(dir: &Path, to: &str, main: &str) {
+    git(
+        dir,
+        &["init", "--quiet", &format!("--initial-branch={main}")],
+    );
+    identity(dir);
+    write(dir, "shuyi-crew.ron", &ron(to, main));
+    // First in the lockfile, so two items' entries meet below it.
+    write(dir, "deps/0-base.txt", "0-base\n");
+    write(dir, "lock.txt", "0-base\n");
+    write(dir, "log.txt", "start\n");
+    write(dir, "other.txt", "one\ntwo\nthree\n");
+    commit(dir, "start");
+}
+
+/// A worktree of `main_dir` beside it, on a new branch `branch`, its item
+/// `item` started there.
+fn run(main_dir: &Path, branch: &str, item: &str) -> PathBuf {
+    let path = main_dir.with_file_name(format!(
+        "{}-{branch}",
+        main_dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    ));
+    let _ = fs::remove_dir_all(&path);
+    git(
+        main_dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &path.to_string_lossy(),
+        ],
+    );
+    ok(&path, &["journal", "start", item]);
+    path
+}
+
+/// Adds the dependency `dep` in `dir` and writes the lockfile again, as an
+/// item that adds a dependency does.
+fn add_dep(dir: &Path, dep: &str) {
+    write(dir, &format!("deps/{dep}.txt"), &format!("{dep}\n"));
+    write(dir, "lock.txt", &lock_of(dir));
+}
+
+/// Watches `dir` once, with `flags`, and returns what it said.
+fn watch(dir: &Path, flags: &[&str]) -> Output {
+    let mut args = vec!["watch", "--once"];
+    args.extend_from_slice(flags);
+    let out = crew(dir, &args);
+    assert!(out.status.success(), "watch: {out:?}");
+    out
+}
+
+const RUNS: [&str; 2] = ["a", "b"];
+
+// ---- The base, and --fetch ------------------------------------------------
+
+/// A bare `origin` seeded with the fixture landing by pull request on
+/// `main`, and two clones of it, each with its identity.
+fn clones(name: &str, main: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let root = folder(name);
+    let origin = root.join("origin.git");
+    let seed = root.join("seed");
+    fs::create_dir_all(&seed).unwrap_or_else(|e| panic!("{e}"));
+    repo(&seed, "PullRequest", main);
+    git(
+        &root,
+        &[
+            "init",
+            "--quiet",
+            "--bare",
+            &format!("--initial-branch={main}"),
+            "origin.git",
+        ],
+    );
+    git(
+        &seed,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&seed, &["push", "--quiet", "origin", main]);
+    let mut made = Vec::new();
+    for clone in ["one", "two"] {
+        git(
+            &root,
+            &[
+                "clone",
+                "--quiet",
+                "--config",
+                "core.autocrlf=false",
+                &origin.to_string_lossy(),
+                clone,
+            ],
+        );
+        identity(&root.join(clone));
+        made.push(root.join(clone));
+    }
+    (origin, made.remove(0), made.remove(0))
+}
+
+/// In `clone`, changes `other.txt`'s second line to `line` on `main` and
+/// pushes it.
+fn advance(clone: &Path, main: &str, line: &str) -> String {
+    write(clone, "other.txt", &format!("one\n{line}\nthree\n"));
+    commit(clone, line);
+    git(clone, &["push", "--quiet", "origin", main]);
+    git(clone, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn fetch_shows_a_landing_another_clone_made_and_without_it_the_base_is_as_last_fetched() {
+    let (_, one, two) = clones("fetch", "main");
+    let a = run(&one, "a", "0001");
+    write(&a, "other.txt", "one\ntwo, by a\nthree\n");
+    commit(&a, "a");
+    let moved = advance(&two, "main", "two, landed elsewhere");
+
+    // Without --fetch: `origin/main` as last fetched, which a merges with.
+    watch(&one, &[]);
+    assert!(conflicts(&one).is_empty(), "{:#?}", events(&one));
+
+    watch(&one, &["--fetch"]);
+    assert_eq!(git(&one, &["rev-parse", "origin/main"]), moved);
+    let conflict = last_conflict(&one, "a", "origin/main");
+    assert_eq!(conflict["paths"], json!(["other.txt"]));
+    assert!(conflict.get("mechanical").is_none(), "{conflict}");
+}
+
+#[test]
+fn fetch_moves_origin_main_though_the_refspec_doesnt_cover_it_and_makes_no_tag() {
+    let (_, one, two) = clones("refspec", "main");
+    git(
+        &one,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/elsewhere:refs/remotes/origin/elsewhere",
+        ],
+    );
+    let moved = advance(&two, "main", "two, tagged");
+    git(&two, &["tag", "v2", &moved]);
+    git(&two, &["push", "--quiet", "origin", "v2"]);
+
+    watch(&one, &["--fetch"]);
+    assert_eq!(git(&one, &["rev-parse", "origin/main"]), moved);
+    assert_eq!(git(&one, &["tag", "--list"]), "");
+}
+
+#[test]
+fn fetch_leaves_a_submodule_alone_whose_remote_is_gone() {
+    let root = folder("submodule");
+    // The submodule's own remote, a bare repository.
+    let sub_seed = root.join("sub-seed");
+    fs::create_dir_all(&sub_seed).unwrap_or_else(|e| panic!("{e}"));
+    git(&sub_seed, &["init", "--quiet", "--initial-branch=main"]);
+    identity(&sub_seed);
+    write(&sub_seed, "s.txt", "s1\n");
+    commit(&sub_seed, "s1");
+    let sub = root.join("sub.git");
+    git(
+        &root,
+        &[
+            "clone",
+            "--quiet",
+            "--bare",
+            &sub_seed.to_string_lossy(),
+            "sub.git",
+        ],
+    );
+    let (_, one, two) = clones("submodule/super", "main");
+    git(
+        &two,
+        &["submodule", "add", "--quiet", &sub.to_string_lossy(), "sub"],
+    );
+    commit(&two, "add sub");
+    git(&two, &["push", "--quiet", "origin", "main"]);
+    git(&one, &["pull", "--quiet", "--ff-only", "origin", "main"]);
+    git(&one, &["submodule", "update", "--quiet", "--init"]);
+    assert!(one.join("sub/s.txt").exists(), "the submodule is populated");
+
+    // Another clone moves the submodule, then its remote goes away.
+    let two_sub = two.join("sub");
+    identity(&two_sub);
+    write(&two_sub, "s.txt", "s2\n");
+    commit(&two_sub, "s2");
+    git(&two_sub, &["push", "--quiet", "origin", "HEAD:main"]);
+    let new_sub = git(&two_sub, &["rev-parse", "HEAD"]);
+    commit(&two, "move sub");
+    git(&two, &["push", "--quiet", "origin", "main"]);
+    let moved = git(&two, &["rev-parse", "HEAD"]);
+    fs::remove_dir_all(&sub).unwrap_or_else(|e| panic!("{e}"));
+
+    let out = watch(&one, &["--fetch"]);
+    assert!(!stderr(&out).contains("failed"), "{}", stderr(&out));
+    assert_eq!(git(&one, &["rev-parse", "origin/main"]), moved);
+    let has = git_output(
+        &one.join("sub"),
+        &["cat-file", "-e", &format!("{new_sub}^{{commit}}")],
+    );
+    assert!(!has.status.success(), "the submodule's commit was fetched");
+}
+
+#[test]
+fn a_pull_request_project_on_trunk_fetches_and_compares_with_origin_trunk() {
+    let (_, one, two) = clones("trunk", "trunk");
+    let a = run(&one, "a", "0001");
+    write(&a, "other.txt", "one\ntwo, by a\nthree\n");
+    commit(&a, "a");
+    let moved = advance(&two, "trunk", "two, on trunk");
+
+    let out = watch(&one, &["--fetch"]);
+    assert!(!stderr(&out).contains("failed"), "{}", stderr(&out));
+    assert_eq!(git(&one, &["rev-parse", "origin/trunk"]), moved);
+    let conflict = last_conflict(&one, "a", "origin/trunk");
+    assert_eq!(conflict["paths"], json!(["other.txt"]));
+}
+
+#[test]
+fn a_project_without_a_remote_is_watched_against_its_local_main() {
+    let main = folder("local/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    write(&a, "other.txt", "one\ntwo, by a\nthree\n");
+    commit(&a, "a");
+    write(&main, "other.txt", "one\ntwo, on main\nthree\n");
+    commit(&main, "main");
+
+    let out = watch(&main, &[]);
+    assert!(!stderr(&out).contains("no `"), "{}", stderr(&out));
+    let conflict = last_conflict(&main, "a", "main");
+    assert_eq!(conflict["paths"], json!(["other.txt"]));
+    // --fetch with no origin: a note, and the pass still runs.
+    let out = watch(&main, &["--fetch"]);
+    assert!(
+        stderr(&out).contains("no `origin` here"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+// ---- Mechanical conflicts -------------------------------------------------
+
+#[test]
+fn a_regenerated_lockfile_is_mechanical_pauses_nothing_and_lands_with_both_entries() {
+    let main = folder("lock/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    add_dep(&a, "alpha");
+    commit(&a, "alpha");
+    add_dep(&b, "beta");
+    commit(&b, "beta");
+
+    watch(&main, &[]);
+    let conflict = last_conflict(&main, "a", "b");
+    assert_eq!(conflict["paths"], json!(["lock.txt"]));
+    assert_eq!(conflict["mechanical"], json!(["lock.txt"]));
+    assert!(!pauses(&conflict, &RUNS), "{conflict}");
+
+    let out = ok(&a, &["land", "0001"]);
+    assert!(out.starts_with("landed 0001 on main"), "{out}");
+    let out = ok(&b, &["land", "0002"]);
+    assert!(out.starts_with("landed 0002 on main"), "{out}");
+    assert_eq!(
+        git(&main, &["show", "main:lock.txt"]),
+        "0-base\nalpha\nbeta"
+    );
+    let journal = events(&main);
+    let rebase = journal
+        .iter()
+        .find(|e| e["kind"] == "land-step" && e["item"] == "0002" && e["step"] == "rebase")
+        .unwrap_or_else(|| panic!("no rebase: {journal:#?}"));
+    assert_eq!(rebase["paths"], json!(["lock.txt"]), "{journal:#?}");
+    let regenerate = journal
+        .iter()
+        .find(|e| e["kind"] == "land-step" && e["item"] == "0002" && e["step"] == "regenerate")
+        .unwrap_or_else(|| panic!("no regenerate: {journal:#?}"));
+    assert!(regenerate["commit"].is_string(), "{journal:#?}");
+}
+
+#[test]
+fn a_rebase_stop_with_a_regenerated_and_another_path_fails_and_main_stays() {
+    let main = folder("lock-and-other/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    for (dir, dep) in [(&a, "alpha"), (&b, "beta")] {
+        add_dep(dir, dep);
+        write(dir, "other.txt", &format!("one\ntwo, by {dep}\nthree\n"));
+        commit(dir, dep);
+    }
+    watch(&main, &[]);
+    let conflict = last_conflict(&main, "a", "b");
+    assert_eq!(conflict["mechanical"], json!(["lock.txt"]));
+    assert!(pauses(&conflict, &RUNS), "{conflict}");
+
+    let out = ok(&a, &["land", "0001"]);
+    assert!(out.starts_with("landed 0001 on main"), "{out}");
+    let main_at = git(&main, &["rev-parse", "main"]);
+    let before = git(&b, &["rev-parse", "HEAD"]);
+    let out = crew(&b, &["land", "0002"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("other.txt"), "{}", stderr(&out));
+    assert_eq!(git(&main, &["rev-parse", "main"]), main_at);
+    assert_eq!(git(&b, &["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn a_regenerated_file_one_side_deleted_is_not_mechanical() {
+    let main = folder("deleted/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    fs::remove_file(a.join("lock.txt")).unwrap_or_else(|e| panic!("{e}"));
+    commit(&a, "drop the lockfile");
+    add_dep(&b, "beta");
+    commit(&b, "beta");
+
+    watch(&main, &[]);
+    let conflict = last_conflict(&main, "a", "b");
+    assert_eq!(conflict["paths"], json!(["lock.txt"]));
+    assert!(conflict.get("mechanical").is_none(), "{conflict}");
+    assert!(pauses(&conflict, &RUNS));
+}
+
+#[test]
+fn a_regenerated_file_a_commit_deleted_and_a_later_one_added_back_is_not_mechanical() {
+    let main = folder("readded/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    fs::remove_file(a.join("lock.txt")).unwrap_or_else(|e| panic!("{e}"));
+    commit(&a, "drop the lockfile");
+    add_dep(&a, "alpha");
+    commit(&a, "add it back");
+    // The base changes it, and b, forked after, changes it further.
+    add_dep(&main, "gamma");
+    commit(&main, "gamma");
+    let b = run(&main, "b", "0002");
+    add_dep(&b, "beta");
+    commit(&b, "beta");
+
+    watch(&main, &[]);
+    for other in ["b", "main"] {
+        let conflict = last_conflict(&main, "a", other);
+        assert_eq!(conflict["paths"], json!(["lock.txt"]), "{other}");
+        assert!(conflict.get("mechanical").is_none(), "{conflict}");
+    }
+    assert!(pauses(&last_conflict(&main, "a", "b"), &RUNS));
+}
+
+#[test]
+fn a_pair_whose_mark_changes_alone_is_journaled_again() {
+    let main = folder("remarked/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    add_dep(&a, "alpha");
+    commit(&a, "alpha");
+    add_dep(&b, "beta");
+    commit(&b, "beta");
+    watch(&main, &[]);
+    let first = last_conflict(&main, "a", "b");
+    assert_eq!(first["mechanical"], json!(["lock.txt"]));
+
+    // The same path, still conflicting, now deleted by a commit of a's.
+    fs::remove_file(a.join("lock.txt")).unwrap_or_else(|e| panic!("{e}"));
+    commit(&a, "drop the lockfile");
+    add_dep(&a, "alpha2");
+    commit(&a, "add it back");
+    watch(&main, &[]);
+    let pair: Vec<Value> = conflicts(&main)
+        .into_iter()
+        .filter(|e| e["a"] == "a" && e["b"] == "b")
+        .collect();
+    assert_eq!(pair.len(), 2, "{pair:#?}");
+    assert_eq!(pair[1]["paths"], json!(["lock.txt"]));
+    assert!(pair[1].get("mechanical").is_none(), "{:?}", pair[1]);
+    assert!(pauses(&pair[1], &RUNS));
+    // Nothing changed: no third event.
+    watch(&main, &[]);
+    assert_eq!(
+        conflicts(&main)
+            .iter()
+            .filter(|e| e["a"] == "a" && e["b"] == "b")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn two_appends_at_the_end_of_an_unmarked_resource_are_not_mechanical() {
+    let main = folder("append/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    for (dir, line) in [(&a, "by a"), (&b, "by b")] {
+        write(dir, "log.txt", &format!("start\n{line}\n"));
+        commit(dir, line);
+    }
+    watch(&main, &[]);
+    let conflict = last_conflict(&main, "a", "b");
+    assert_eq!(conflict["paths"], json!(["log.txt"]));
+    assert!(conflict.get("mechanical").is_none(), "{conflict}");
+    assert!(pauses(&conflict, &RUNS));
+}

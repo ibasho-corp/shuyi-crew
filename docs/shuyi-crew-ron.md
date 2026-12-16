@@ -70,7 +70,9 @@ on standard error and exits 0, doing nothing.
         // Which of the paths a rebase conflicts in (on its standard input,
         // one a line) the steps above write again: it prints those, and
         // their conflict is taken from `main`. Without it, any conflict
-        // fails the landing.
+        // fails the landing. It prints the paths of the resources the
+        // `resources` command marks `regenerated`, so the watcher's
+        // mechanical conflicts are the ones a landing resolves.
         mechanical: Option<String>,
         // The state of the pull request of the branch `{branch}`, one
         // word: `open`, `merged` or `closed`, any case. A lander that sees
@@ -163,7 +165,8 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description; an output whose only non-blank line is `items_none` (trimmed) is no item | each item, its id first, then two spaces and the rest; nothing, exit 0, when there is none |
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
-| `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table"}]}`; `exclusive`, `paths` and `label` may be left out (`false`, none, none); `label` is the resource's plain name in the user's text of a refusal | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
+| `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
+| `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
 | `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
 | `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), then `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |

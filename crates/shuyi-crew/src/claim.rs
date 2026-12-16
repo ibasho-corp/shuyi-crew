@@ -47,6 +47,36 @@ struct ListedResource {
     paths: Vec<String>,
     #[serde(default)]
     label: Option<String>,
+    /// Rewritten at land (`land.regenerate`), so a conflict in it is
+    /// mechanical (ticket 0019): added in the `resources` answer v1.1; an
+    /// older answer, which never says it, reads unchanged.
+    #[serde(default)]
+    regenerated: bool,
+}
+
+/// Of `paths`, those the project's `resources` command (`listed`, its
+/// JSON) puts in a resource marked `regenerated`, in `paths`' order.
+pub fn regenerated(paths: &[String], listed: serde_json::Value) -> Result<Vec<String>, String> {
+    let listed = read_listed(listed)?;
+    let marked: std::collections::BTreeSet<&str> = listed
+        .resources
+        .iter()
+        .filter(|r| r.regenerated)
+        .flat_map(|r| r.paths.iter().map(String::as_str))
+        .collect();
+    Ok(paths
+        .iter()
+        .filter(|p| marked.contains(p.as_str()))
+        .cloned()
+        .collect())
+}
+
+fn read_listed(listed: serde_json::Value) -> Result<Listed, String> {
+    serde_json::from_value(listed).map_err(|e| {
+        format!(
+            "its JSON isn't `{{\"resources\": [{{\"id\", \"exclusive\", \"paths\", \"label\", \"regenerated\"}}]}}`: {e}"
+        )
+    })
 }
 
 /// The resources writing `paths` needs: those the project's `resources`
@@ -55,11 +85,7 @@ struct ListedResource {
 pub fn wanted(paths: &[String], listed: Option<serde_json::Value>) -> Result<Vec<Wanted>, String> {
     let mut wanted = Vec::new();
     if let Some(listed) = listed {
-        let listed: Listed = serde_json::from_value(listed).map_err(|e| {
-            format!(
-                "its JSON isn't `{{\"resources\": [{{\"id\", \"exclusive\", \"paths\", \"label\"}}]}}`: {e}"
-            )
-        })?;
+        let listed = read_listed(listed)?;
         for r in listed.resources {
             if r.id.trim().is_empty() {
                 return Err("it named a resource whose id is blank".to_owned());

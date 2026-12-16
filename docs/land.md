@@ -34,6 +34,10 @@ program runs them in order and journals each:
    without a remote). A conflict in a path the project's
    `land.mechanical` names is taken from `main`, for the steps below to
    write again; any other conflict fails the landing, naming the paths.
+   A project's `land.mechanical` prints the paths of its `regenerated`
+   resources (its `resources` command's answer), so the watcher marks
+   mechanical the conflicts this step resolves, and pauses no run on
+   them ([`live-state.md`](live-state.md), *The watcher*).
 3. **The project's steps**, each named or not, in this order:
    - `renumber`: renumbers an id, a version or an ADR number that `main`
      took without a reservation, and its links;
