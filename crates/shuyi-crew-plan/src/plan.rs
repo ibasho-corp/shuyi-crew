@@ -530,6 +530,16 @@ fn why(item: &ItemId, reasons: &[Reason]) -> Why {
     Why::new(code, fit(format!("{item} waits: {}", texts.join("; "))))
 }
 
+/// `item` held because its footprint can't be read, `error` saying why
+/// (the command and its error): what it writes is unknown, so it is
+/// never started, and the other items are planned without it (ticket
+/// 0018).
+pub fn no_footprint(item: impl Into<ItemId>, error: &str) -> Held {
+    let item = item.into();
+    let line = fit(format!("{item} waits: no footprint: {error}"));
+    Held::new(item, Why::new(Code::NoFootprint, line))
+}
+
 /// `line`, cut to [`WHY_BYTES`] bytes with a `…` when it is longer.
 fn fit(mut line: String) -> String {
     if line.len() <= WHY_BYTES {
@@ -637,6 +647,24 @@ mod tests {
         assert!(cut.len() <= WHY_BYTES, "{}", cut.len());
         assert!(cut.ends_with('…'));
         assert_eq!(fit(String::from("short")), "short");
+    }
+
+    #[test]
+    fn an_item_with_no_footprint_is_held_with_its_code_and_the_error() {
+        let held = no_footprint("0002", "`commands.footprint` (`fp 0002`) exited with 1");
+        assert_eq!(held.item, ItemId::new("0002"));
+        assert_eq!(held.why.code, Code::NoFootprint);
+        assert_eq!(
+            held.why.line,
+            "0002 waits: no footprint: `commands.footprint` (`fp 0002`) exited with 1"
+        );
+        assert_eq!(
+            serde_json::to_value(held.why.code).ok(),
+            Some(serde_json::json!("no-footprint"))
+        );
+        assert_eq!(crate::code_word(Code::NoFootprint), "no-footprint");
+        let long = no_footprint("0002", &"x".repeat(400));
+        assert!(long.why.line.len() <= WHY_BYTES, "{}", long.why.line);
     }
 
     #[test]

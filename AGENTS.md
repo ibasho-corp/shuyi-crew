@@ -53,6 +53,34 @@ repository's own tickets shows the need.
    runner (`cargo install cargo-nextest --locked`); it runs no doctests,
    so `cargo test --doc` runs them. CI runs the same on every PR, and
    builds the planner without `std`. Never weaken a gate to pass it.
+10. **CodeRabbit reviews only big PRs, once.** It is on its free
+    open-source plan, and no paid plan replaces it: never usage-based
+    pricing for any tool, and a paid plan, if one ever comes up, is
+    flat per seat. The repository has under 10 stars, so CodeRabbit
+    never reviews on its own, and it allows 1 review an hour here,
+    counted apart from the engine's. Every push to an open PR, and
+    every `@coderabbitai review`, `full review` or `resume`, uses one.
+    - **Which PRs:** count only shipping code, additions + deletions:
+      `crates/*/src/` and `xtask/src/` (without test modules),
+      `.github/workflows/` and `deny.toml`. Tickets, docs, skills,
+      tests, goldens, lockfiles and generated files don't count, as
+      they are most of a PR's lines and least of its risk. A PR gets a
+      review when that count is 300 or more, or 100 or more in code
+      that writes git refs, pushes, merges or writes files under the
+      git common dir (today `git.rs`, `refs.rs`, `ids.rs`, `land.rs`
+      and `store.rs` in `crates/shuyi-crew/src/`), where a bug
+      corrupts state and the tests are weakest. A bug fix, a
+      Dependabot PR, a chore, a docs-only change or a merge-only push
+      never gets one below those counts.
+    - **How:** post `@coderabbitai review` once, after the PR's last
+      planned push, with the checks green; no need to ask Nick. Never
+      post `@coderabbitai resume`, and never ask again after a fix
+      push. If CodeRabbit says the review limit was reached, leave it:
+      no retry, no waiting on it. These comments are the one exception
+      to the engine's rule 11 below.
+    - **Its comments are advice, never a gate:** fix the real ones,
+      answer a wrong one once with why, and write a ticket for one that
+      belongs elsewhere.
 
 ### From Shuyi Engine, word for word
 

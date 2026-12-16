@@ -158,16 +158,19 @@ than 0 is an error naming the command's field and line.
 
 An id is letters, digits, `.`, `_` and `-`, so a placeholder never needs
 quoting in a shell. An id given to `shuyi-crew` that isn't one is bad
-usage (exit 2); a line of `items` whose id isn't one is an error.
+usage (exit 2); a line of `items` whose id isn't one is left out with
+a warning naming it, and the other lines are read, but an output none of
+whose lines is an item is an error naming the command and the first
+line (ticket 0018).
 
 | Subcommand | Runs | Reads its output as | Prints |
 |---|---|---|---|
-| `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description; an output whose only non-blank line is `items_none` (trimmed) is no item | each item, its id first, then two spaces and the rest; nothing, exit 0, when there is none |
+| `shuyi-crew items` | `items` | the lines up to the first blank line after the first item, each an item: its first word the id, the rest a description; an output whose only non-blank line is `items_none` (trimmed) is no item; an empty output is an error naming the none line when `items_none` is given, and no item with a warning when it isn't | each item, its id first, then two spaces and the rest; nothing, exit 0, when there is none |
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
-| `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
+| `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
 | `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), then `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
@@ -266,6 +269,17 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   as speculative, landing after the other. A row `together: true` lets
   them run together. A row naming anything but two of the items planned
   (an open pull request, `#812`) is left out.
+- A pair of the items given with no row (`{"pairs": []}` has none) is
+  planned on its footprints alone, with a warning naming the command,
+  how many pairs have no row and the first few. It is not an error: a
+  project's `conflicts` may answer only the pairs it knows about.
+- An item whose `footprint` command fails or whose
+  answer isn't footprint v1 is held, code `no-footprint`, its why naming
+  the command and the error, and the other items are planned: what it
+  writes is unknown, so it is never started. When no ready item's
+  footprint can be read, `plan` fails (exit 1) naming the command. A
+  failing `items` command, and a `conflicts` answer that can't be read,
+  fail `plan` as before.
 - The runs in flight are the journal's open `start`s
   ([`live-state.md`](live-state.md)), read through the store under its
   lock: each is its item, with every resource its branch claims, a claim
@@ -279,6 +293,11 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   only an older version could claim, stops `plan` (exit 1) until its
   branch lets go of it. The cap in a why's `cap: n of m running`
   counts these branches on both sides.
+- `plan` is a reader: it checks each run's branch and worktree
+  (read-only, with git and the file system) and never sweeps. A run
+  whose branch or worktree is gone still counts as running, with a
+  warning naming it, what is gone, and that `shuyi-crew watch --once`
+  lets go of it; one whose liveness can't be read is said too.
 - The cap is `cap`'s: the lowest of the building sessions the machine
   fits, the usage window's share and `--agents` when the user gave one
   (below).

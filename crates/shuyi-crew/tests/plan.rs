@@ -348,16 +348,72 @@ fn no_ready_item_is_said_and_exits_zero() {
     assert_eq!(v["held"], json!([]));
 }
 
-#[test]
-fn a_footprint_missing_resources_fails_naming_the_command_the_item_and_the_field() {
-    let dir = folder("bad-footprint");
-    project(&dir, &["0001", "0002"]);
-    footprint(&dir, "0001", &[], &[]);
-    write(&dir, "fp/0002.json", r#"{"paths": []}"#);
-    let out = crew(&dir, &["plan"]);
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// `plan`'s output in `dir`, which must exit 1: its stdout must be empty;
+/// its stderr is returned.
+fn plan_fails(dir: &Path) -> String {
+    let out = crew(dir, &["plan"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    let e = String::from_utf8_lossy(&out.stderr);
+    stderr(&out)
+}
+
+/// A worktree of `dir` on a new branch `branch`, beside it, whose run has
+/// started `item`.
+fn started(dir: &Path, branch: &str, item: &str) -> PathBuf {
+    let run = dir.with_file_name(format!("repo-{branch}"));
+    let _ = fs::remove_dir_all(&run);
+    git(
+        dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &run.to_string_lossy(),
+        ],
+    );
+    ok(&run, &["journal", "start", item]);
+    run
+}
+
+/// With three ready items, one whose footprint command fails and then one
+/// whose answer isn't footprint v1 is held with `no-footprint`, naming the
+/// command and the error; the other two are planned (ticket 0018).
+#[test]
+fn one_item_with_no_footprint_is_held_and_the_others_planned() {
+    let dir = folder("bad-footprint");
+    project(&dir, &["0001", "0002", "0003"]);
+    two_sessions_fit(&dir);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0003", &["c.rs"], &[]);
+    // No `fp/0002.json`: its command fails.
+    let out = crew(&dir, &["plan", "--agents", "2"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(
+        text.starts_with("run          0001\nrun          0003\nheld         0002 waits: no footprint: `commands.footprint`"),
+        "{text}"
+    );
+    assert!(text.contains("exited with"), "{text}");
+    let e = stderr(&out);
+    assert!(
+        e.contains("`commands.footprint`") && e.contains("0002 is held, never started"),
+        "{e}"
+    );
+    let v = plan_json(&dir, &["--agents", "2"]);
+    assert_eq!(v["run"], json!(["0001", "0003"]));
+    assert_eq!(v["held"][0]["item"], "0002");
+    assert_eq!(v["held"][0]["why"]["code"], "no-footprint");
+
+    write(&dir, "fp/0002.json", r#"{"paths": []}"#);
+    let out = crew(&dir, &["plan", "--agents", "2"]);
+    assert!(out.status.success(), "{out:?}");
+    let e = stderr(&out);
     for part in [
         "`commands.footprint`",
         "a footprint of 0002",
@@ -365,6 +421,160 @@ fn a_footprint_missing_resources_fails_naming_the_command_the_item_and_the_field
     ] {
         assert!(e.contains(part), "no `{part}` in: {e}");
     }
+    let v = plan_json(&dir, &["--agents", "2"]);
+    assert_eq!(v["run"], json!(["0001", "0003"]));
+    assert_eq!(v["held"][0]["why"]["code"], "no-footprint");
+    let line = v["held"][0]["why"]["line"].as_str().unwrap_or_default();
+    assert!(
+        line.starts_with("0002 waits: no footprint: `commands.footprint`"),
+        "{line}"
+    );
+}
+
+/// When no ready item's footprint can be read, `plan` fails naming the
+/// command: a broken command never reads as "nothing to start".
+#[test]
+fn every_footprint_failing_fails_naming_the_command() {
+    let dir = folder("no-footprints");
+    project(&dir, &["0001", "0002"]);
+    write(&dir, "fp/0002.json", r#"{"paths": []}"#);
+    let e = plan_fails(&dir);
+    assert!(e.contains("no ready item has a footprint"), "{e}");
+    assert!(e.contains("`commands.footprint`"), "{e}");
+}
+
+/// An empty items output with `items_none` set is an error naming the
+/// command and the none line; without `items_none`, a note, and no item.
+#[test]
+fn an_empty_items_output_is_an_error_with_items_none_and_a_note_without() {
+    let dir = folder("empty-items");
+    project(&dir, &[]);
+    write(&dir, "items.txt", "");
+    let e = plan_fails(&dir);
+    assert!(e.contains("`commands.items`"), "{e}");
+    assert!(e.contains("`No ticket is ready.`"), "{e}");
+    let out = crew(&dir, &["items"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+
+    let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron
+        .lines()
+        .filter(|l| !l.contains("items_none"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    write(&dir, "shuyi-crew.ron", &ron);
+    let out = crew(&dir, &["plan"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "nothing is ready"
+    );
+    let e = stderr(&out);
+    assert!(
+        e.contains("`commands.items`") && e.contains("empty output"),
+        "{e}"
+    );
+    let out = crew(&dir, &["items"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("empty output"), "{out:?}");
+}
+
+/// A line of `items` whose id isn't one is a note naming it, and the
+/// others are planned; when every line is such, `plan` fails naming the
+/// command, never "nothing is ready".
+#[test]
+fn a_bad_items_line_is_a_note_and_all_bad_is_an_error() {
+    let dir = folder("bad-items-line");
+    project(&dir, &["0001", "rm;x y", "0002"]);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0002", &["b.rs"], &[]);
+    let out = crew(&dir, &["plan", "--agents", "1"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("`rm;x y`"), "{out:?}");
+    let v = plan_json(&dir, &["--agents", "1"]);
+    assert_eq!(v["run"], json!(["0001"]));
+    assert_eq!(v["held"][0]["item"], "0002");
+
+    write(&dir, "items.txt", "a;b\nrm;x y\n");
+    let e = plan_fails(&dir);
+    assert!(e.contains("`commands.items`") && e.contains("`a;b`"), "{e}");
+}
+
+/// A failing `items` command still fails `plan`.
+#[test]
+fn a_failing_items_command_fails_plan() {
+    let dir = folder("failing-items");
+    project(&dir, &["0001"]);
+    fs::remove_file(dir.join("items.txt")).unwrap_or_else(|e| panic!("{e}"));
+    let e = plan_fails(&dir);
+    assert!(
+        e.contains("`commands.items`") && e.contains("exited with"),
+        "{e}"
+    );
+}
+
+/// Two ids and a conflicts answer with no row for them: planned on their
+/// footprints, with a warning naming the command and the pair.
+#[test]
+fn a_conflicts_answer_missing_a_pair_warns() {
+    let dir = folder("missing-pair");
+    project(&dir, &["1", "2"]);
+    footprint(&dir, "1", &["a.rs"], &[]);
+    footprint(&dir, "2", &["b.rs"], &[]);
+    let out = crew(&dir, &["plan", "--agents", "1"]);
+    assert!(out.status.success(), "{out:?}");
+    let e = stderr(&out);
+    assert!(
+        e.contains("`commands.conflicts`") && e.contains("no row for 1 of 1 pairs (1-2)"),
+        "{e}"
+    );
+}
+
+/// A run whose worktree is gone is named in a warning, and `plan`, a
+/// reader, leaves the journal as it was.
+#[test]
+fn a_run_whose_worktree_is_gone_is_named_and_the_journal_unchanged() {
+    let dir = folder("gone/repo");
+    project(&dir, &["0001", "0002"]);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0002", &["b.rs"], &[]);
+    let run = started(&dir, "a", "0001");
+    git(
+        &dir,
+        &["worktree", "remove", "--force", &run.to_string_lossy()],
+    );
+    let journal = dir.join(".git/shuyi-crew/journal.jsonl");
+    let before = fs::read(&journal).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&dir, &["plan", "--agents", "2"]);
+    assert!(out.status.success(), "{out:?}");
+    let e = stderr(&out);
+    assert!(
+        e.contains("the run on `a`")
+            && e.contains("is gone")
+            && e.contains("shuyi-crew watch --once"),
+        "{e}"
+    );
+    assert_eq!(fs::read(&journal).unwrap_or_else(|e| panic!("{e}")), before);
+}
+
+/// With every ready item running, text `plan` says so; its JSON is plan/v1
+/// as before, with nothing in it.
+#[test]
+fn every_ready_item_running_is_nothing_to_start() {
+    let dir = folder("all-running/repo");
+    project(&dir, &["0001", "0002"]);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0002", &["b.rs"], &[]);
+    started(&dir, "a", "0001");
+    started(&dir, "b", "0002");
+    assert_eq!(
+        ok(&dir, &["plan", "--agents", "2"]),
+        "nothing to start: 2 running (0001, 0002)\n"
+    );
+    let v = plan_json(&dir, &["--agents", "2"]);
+    assert_eq!(v["run"], json!([]));
+    assert_eq!(v["speculative"], json!([]));
+    assert_eq!(v["held"], json!([]));
 }
 
 #[test]

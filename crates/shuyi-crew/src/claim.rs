@@ -187,7 +187,7 @@ impl How {
 /// what is gone, `Ok(None)` while its branch and its worktree both exist,
 /// or an error when git or the file system can't say (ticket 0013), which
 /// counts as live.
-fn gone(root: &Path, branch: &str, worktree: &str) -> Result<Option<String>, String> {
+pub fn gone(root: &Path, branch: &str, worktree: &str) -> Result<Option<String>, String> {
     if !git::has_branch(root, branch)? {
         return Ok(Some(format!("branch `{branch}` is gone")));
     }

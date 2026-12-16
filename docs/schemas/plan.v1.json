@@ -93,6 +93,11 @@
           "description": "An open blocking problem a run reported.",
           "type": "string",
           "const": "problem"
+        },
+        {
+          "description": "Its footprint couldn't be read: never started.",
+          "type": "string",
+          "const": "no-footprint"
         }
       ]
     },

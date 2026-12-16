@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0013"]
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0018 — `plan` says when its inputs look wrong
@@ -113,27 +113,27 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] An empty items output with `items_none` set is an error naming the
+- [x] An empty items output with `items_none` set is an error naming the
       command and the none line; without it, a stderr note; the old
       assertion is changed.
-- [ ] Two ids and an empty pairs list give the conflicts warning.
-- [ ] A fixture run whose worktree is gone is named in a `plan` warning,
+- [x] Two ids and an empty pairs list give the conflicts warning.
+- [x] A fixture run whose worktree is gone is named in a `plan` warning,
       and the journal is unchanged.
-- [ ] With every ready item running, text `plan` prints the "nothing to
+- [x] With every ready item running, text `plan` prints the "nothing to
       start" line; JSON is unchanged.
-- [ ] With three ready items and one whose footprint command fails,
+- [x] With three ready items and one whose footprint command fails,
       `plan` holds that one with `no-footprint`, naming the command and
       the error, and plans the other two; with one whose answer isn't
       footprint v1, the same.
-- [ ] When every ready item's footprint command fails, `plan` exits
+- [x] When every ready item's footprint command fails, `plan` exits
       non-zero naming the command.
-- [ ] An items output with one line that fails `check_id` gives a
+- [x] An items output with one line that fails `check_id` gives a
       stderr note naming the line, and the other items are planned; an
       output whose every line fails it makes `plan` exit non-zero
       naming the command, never "nothing is ready".
-- [ ] A failing items command, and an unreadable conflicts answer,
+- [x] A failing items command, and an unreadable conflicts answer,
       still fail `plan`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -146,3 +146,45 @@ A suggested plan.
   command and with an unreadable conflicts answer.
 
 ## Completion notes
+
+`run::items` returns a `Listing` (items and notes). An empty output is
+an error naming the `items_none` line when one is set, and no item with
+a note otherwise; a line failing `check_id` is left out with a note, and
+an output with no valid line is an error naming the first. The notes go
+to stderr naming the command, for `items` and `plan` alike.
+
+`plan` reads each footprint on its own: a failing command or a non-v1
+answer holds the item with the new `Code::NoFootprint`
+(`"no-footprint"`), built by the pure `shuyi_crew_plan::no_footprint`.
+The item is never handed to the planner, and the hold is added after
+planning, unless a live run works the item. When no ready item has a
+footprint, `plan` fails naming the command. `conflicts` is asked only
+about the items that have a footprint, and `wave::missing_pairs` names
+the pairs it gives no row (a warning, not an error). `plan` probes each
+run with `claim::gone` (0013's probes, now `pub`) under the store's lock
+and warns on a gone or unreadable run, writing nothing. Text `plan`
+prints `nothing to start: N running (ids)` when the plan is empty and
+ready items are running.
+
+Deviation: plan/v1's code enum gains `no-footprint`, an addition like
+`Semantic` in footprint 1.1. Old answers still read, and the schema is
+regenerated. The JSON for "all running" is unchanged, as the ticket
+asks. 0024 isn't done yet, so a footprint timeout is 0024's to hold this
+way (the ticket's "either order"); the docs don't claim it yet.
+
+Guard: `run::tests::an_empty_output_is_an_error_with_items_none_and_a_note_without`,
+`run::tests::a_line_whose_id_needs_quoting_is_left_out_and_all_bad_is_refused`,
+`wave::tests::a_pair_with_no_row_is_named_in_a_warning`,
+`wave::tests::every_ready_item_running_is_nothing_to_start`,
+`plan::tests::an_item_with_no_footprint_is_held_with_its_code_and_the_error`,
+and the `plan` integration tests
+`one_item_with_no_footprint_is_held_and_the_others_planned`,
+`every_footprint_failing_fails_naming_the_command`,
+`an_empty_items_output_is_an_error_with_items_none_and_a_note_without`,
+`a_bad_items_line_is_a_note_and_all_bad_is_an_error`,
+`a_failing_items_command_fails_plan`,
+`a_conflicts_answer_missing_a_pair_warns`,
+`a_run_whose_worktree_is_gone_is_named_and_the_journal_unchanged`,
+`every_ready_item_running_is_nothing_to_start`,
+`a_conflicts_answer_that_isnt_v1_fails_naming_its_field`.
+Follow-ups: none.

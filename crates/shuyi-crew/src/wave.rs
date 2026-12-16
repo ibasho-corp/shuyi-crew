@@ -183,6 +183,80 @@ pub fn verdicts(conflicts: &Conflicts, ids: &BTreeSet<&str>) -> Vec<Given> {
         .collect()
 }
 
+/// The pairs of `ids` that `conflicts` gives no row, in either order, each
+/// `(a, b)` in `ids`' order. Such a pair is planned on its footprints
+/// alone (ticket 0018).
+pub fn missing_pairs(conflicts: &Conflicts, ids: &[String]) -> Vec<(String, String)> {
+    let rows: BTreeSet<(&str, &str)> = conflicts
+        .pairs
+        .iter()
+        .flat_map(|r| [(r.a.as_str(), r.b.as_str()), (r.b.as_str(), r.a.as_str())])
+        .collect();
+    let mut missing = Vec::new();
+    for (i, a) in ids.iter().enumerate() {
+        for b in &ids[i + 1..] {
+            if !rows.contains(&(a.as_str(), b.as_str())) {
+                missing.push((a.clone(), b.clone()));
+            }
+        }
+    }
+    missing
+}
+
+/// How many pairs [`missing_pairs`]' warning names.
+const PAIRS_NAMED: usize = 3;
+
+/// The warning for `missing` of the `ids` given to `command`, `None` when
+/// no pair is missing.
+pub fn missing_pairs_warning(
+    command: &str,
+    ids: &[String],
+    missing: &[(String, String)],
+) -> Option<String> {
+    if missing.is_empty() {
+        return None;
+    }
+    let n = ids.len();
+    let all = n * n.saturating_sub(1) / 2;
+    let named: Vec<String> = missing
+        .iter()
+        .take(PAIRS_NAMED)
+        .map(|(a, b)| format!("{a}-{b}"))
+        .collect();
+    let more = if missing.len() > PAIRS_NAMED {
+        ", …"
+    } else {
+        ""
+    };
+    Some(format!(
+        "warning: {command} gave no row for {} of {all} pairs ({}{more}): \
+         they are planned on their footprints alone",
+        missing.len(),
+        named.join(", ")
+    ))
+}
+
+/// What text `plan` prints when every ready item is already running, so
+/// the plan has nothing to say: `nothing to start: N running (ids)`.
+/// `None` when the plan says something, or no ready item runs.
+pub fn nothing_to_start(plan: &Plan, ready: &[String], live: &[LiveRun]) -> Option<String> {
+    if !(plan.run.is_empty() && plan.speculative.is_empty() && plan.held.is_empty()) {
+        return None;
+    }
+    let running: Vec<&str> = ready
+        .iter()
+        .map(String::as_str)
+        .filter(|id| live.iter().any(|r| r.item == *id))
+        .collect();
+    (!running.is_empty()).then(|| {
+        format!(
+            "nothing to start: {} running ({})",
+            running.len(),
+            running.join(", ")
+        )
+    })
+}
+
 /// The params of a plan: up to `cap` agents (as [`cap`] gives it),
 /// `verdicts` given, every weight and threshold the planner's default.
 pub fn params(cap: u32, verdicts: Vec<Given>, problems: Vec<(String, String)>) -> Params {
@@ -315,6 +389,9 @@ pub enum CodeV1 {
     Cycle,
     /// An open blocking problem a run reported.
     Problem,
+    /// Its footprint couldn't be read: never started.
+    #[serde(rename = "no-footprint")]
+    NoFootprint,
 }
 
 /// An edge: `to` waits for `from`, or lands after it.
@@ -683,6 +760,65 @@ mod tests {
         assert_eq!(v[0].verdict.reasons, ["r"]);
     }
 
+    /// A pair of the ids given with no row, in either order, is named;
+    /// `{"pairs": []}` misses every pair (ticket 0018).
+    #[test]
+    fn a_pair_with_no_row_is_named_in_a_warning() {
+        let ids: Vec<String> = ["1", "2", "3"].map(String::from).into();
+        let c = Conflicts {
+            pairs: vec![
+                row("2", "1", true, 0, true),
+                row("1", "#812", true, 0, true),
+            ],
+        };
+        let missing = missing_pairs(&c, &ids);
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(missing, [pair("1", "3"), pair("2", "3")]);
+        assert_eq!(
+            missing_pairs_warning("`commands.conflicts` (`c`)", &ids, &missing).as_deref(),
+            Some(
+                "warning: `commands.conflicts` (`c`) gave no row for 2 of 3 pairs (1-3, 2-3): \
+                 they are planned on their footprints alone"
+            )
+        );
+
+        let two: Vec<String> = ["1", "2"].map(String::from).into();
+        let empty = Conflicts { pairs: vec![] };
+        let missing = missing_pairs(&empty, &two);
+        assert_eq!(missing, [pair("1", "2")]);
+        let w = missing_pairs_warning("c", &two, &missing).unwrap_or_default();
+        assert!(w.contains("1 of 1 pairs (1-2)"), "{w}");
+
+        let five: Vec<String> = ["1", "2", "3", "4", "5"].map(String::from).into();
+        let missing = missing_pairs(&empty, &five);
+        assert_eq!(missing.len(), 10);
+        let w = missing_pairs_warning("c", &five, &missing).unwrap_or_default();
+        assert!(w.contains("10 of 10 pairs (1-2, 1-3, 1-4, …)"), "{w}");
+        assert_eq!(missing_pairs_warning("c", &two, &[]), None);
+    }
+
+    /// With every ready item running, the plan says nothing, and the text
+    /// says so (ticket 0018).
+    #[test]
+    fn every_ready_item_running_is_nothing_to_start() {
+        let run = |item: &str| LiveRun {
+            item: item.to_owned(),
+            branch: format!("b{item}"),
+            claims: vec![],
+            started: true,
+        };
+        let ready: Vec<String> = ["1", "2"].map(String::from).into();
+        let live = [run("1"), run("2"), run("9")];
+        assert_eq!(
+            nothing_to_start(&Plan::new(), &ready, &live).as_deref(),
+            Some("nothing to start: 2 running (1, 2)")
+        );
+        assert_eq!(nothing_to_start(&Plan::new(), &ready, &[]), None);
+        let mut p = Plan::new();
+        p.run = vec!["3".into()];
+        assert_eq!(nothing_to_start(&p, &ready, &live), None);
+    }
+
     #[test]
     fn an_unsound_item_is_left_out_with_a_warning() {
         let g = Graph::new(vec![
@@ -741,6 +877,7 @@ mod tests {
             Code::Discovered,
             Code::Cycle,
             Code::Problem,
+            Code::NoFootprint,
         ] {
             let v: CodeV1 = same(&code).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(
