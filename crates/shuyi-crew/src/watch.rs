@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::claim::{runs, sweep};
 use crate::git;
-use crate::store::{Event, Kind, Locked, Writer, parent_holder};
+use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
 /// 3708): `watch --until-event` ends on one of them.
@@ -47,21 +47,24 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
         .collect()
 }
 
-/// One pass: lets go of runs that are gone, clears the pairs of a branch
-/// that is no longer a live run, then merges each pair of the live
-/// branches, and each with `base` when it exists. Returns the events it
-/// wrote and its notes.
+/// One pass: lets go of runs that are gone (the sweep takes the store's
+/// lock itself, and deletes their refs on `origin` without it, ticket
+/// 0059), then, under the lock, clears the pairs of a branch that is no
+/// longer a live run, and merges each pair of the live branches, and each
+/// with `base` when it exists. Returns the events it wrote and its notes.
 ///
 /// Only the store's errors end it (ticket 0017): a pair git can't merge
 /// is a note naming it and git's reason, and the other pairs are still
 /// merged, so a long-running watcher never stops on one bad pair.
 pub fn pass(
-    lock: &Locked<'_>,
+    store: &Store,
     root: &Path,
     writer: &Writer,
     base: &str,
 ) -> Result<(Vec<Event>, Vec<String>), String> {
-    let mut notes = sweep(lock, root, writer)?;
+    let mut notes = sweep(store, root, writer)?;
+    let held = store.lock()?;
+    let lock = &held;
     let branches: Vec<String> = runs(lock)?.into_keys().collect();
     // A sub-agent's branch and its parent are one run (ticket 3708): their
     // pair isn't watched.

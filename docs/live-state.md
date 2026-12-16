@@ -14,7 +14,7 @@ tracks and `cargo clean` doesn't touch:
 
 | File | What |
 |---|---|
-| `lock` | held while the journal or the claims are written, so two writers take turns; a waiter waits at most `deadlines.lock_wait_secs` (below) |
+| `lock` | held while the journal or the claims are read or written, so two writers take turns, and never through a network call; a waiter waits at most `deadlines.lock_wait_secs` (below) |
 | `lock.holder` | who holds `lock`: `pid <pid> at <seconds since the Unix epoch>`, written by the holder once it holds it, emptied when it lets go |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
@@ -29,8 +29,16 @@ the record of the runs, not the source of an item or a decision.
 
 Every writer and reader of the journal and the claims takes `lock`:
 `journal`, `claim`, `release`, `watch`, and `plan`'s read of the live
-runs. A `claim` holds it through its network git calls, so a waiter
-waits at most `deadlines.lock_wait_secs` (120 by default,
+runs. What it covers is local: reading and writing `journal.jsonl` and
+`claims.ron`, and the git and file-system probes of a run's liveness.
+**No network call runs under it** (ticket 0059): a claim pushes its
+refs to `origin`, and a release deletes them, between two short holds of
+the lock, the claims pending in between ([below](#pending-claims)), so a
+slow or stalled `origin` holds no other writer or reader of the clone.
+(`land`'s network calls and its own lock are [`land.md`](land.md)'s; `id`'s
+reservations take no store lock.)
+
+A waiter still waits at most `deadlines.lock_wait_secs` (120 by default,
 [`shuyi-crew-ron.md`](shuyi-crew-ron.md#deadlines)), then fails, writing
 nothing, naming the holder from `lock.holder`:
 
@@ -39,9 +47,7 @@ shuyi-crew: <git common dir>/shuyi-crew/lock: waited 120s for the store's lock a
 ```
 
 The record is a file beside the lock because a lock on Windows keeps
-every other reader out of the locked file. The holder's network calls
-end at their own deadline, so the lock is never held forever by a
-stalled push.
+every other reader out of the locked file.
 
 ## The journal
 
@@ -239,7 +245,10 @@ fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
 not an agent's choice (ADR-0187 §4). What runs it before a commit is a
 hook of Shuyi Studio's mod, never a tracked hook of the project.
 
-`claims.ron`:
+`claims.ron` (version 1 while no claim is pending, which a build from
+before ticket 0059 reads too; version 2 while one is, its `pending:
+Some((op: Claim, pid: 4242, started: 1765843200))`, `op` `Claim` or
+`Release`, which such a build refuses):
 
 ```ron
 (
@@ -272,7 +281,7 @@ ref exists. The commit is made for that one ref: the empty tree with no
 parent, its message naming the ref, the resource, the branch and a
 nonce, so a claim publishes no file. A release deletes the ref with a
 lease on its own commit, so it never deletes another holder's. The
-local claim is written only once the ref is won.
+local claim holds only once the ref is won; until then it is pending.
 
 Offline, or when `origin` refuses the push, the claim is local only,
 with a warning, and the next claim pushes it again, with a warning each
@@ -294,6 +303,47 @@ the one whose push timed out too, leased on its own commit (a take-back
 that fails is a warning naming the ref). A release whose delete times out releases nothing, so the
 next release leases on the ref again.
 
+### Pending claims
+
+The lock is what keeps two worktrees of one clone from claiming one
+resource at once: a claim reads `claims.ron`, finds the resource free,
+and writes its claim, under the lock. Since its push to `origin` runs
+outside the lock (ticket 0059), a claim that pushes takes three steps:
+
+1. **Under the lock**, it checks the claims of the other runs, is
+   refused on what they hold, and writes each resource it newly claims
+   as **pending** for its holder, with its process id and start time.
+   A pending claim holds, as a claim does: a claim of the same resource
+   in another worktree is refused, naming it (`rules (rules.txt) is
+   being claimed by branch `a` (worktree D:/w/a), its push to origin in
+   flight: it holds until that is done`). A claim of a resource pending
+   for its own holder in another process (a sub-agent's and its
+   parent's, ticket 3708) waits for it, at most
+   `deadlines.lock_wait_secs`.
+2. **Without the lock**, it pushes the refs of its new exclusive
+   resources, then those of its held claims that are local only.
+3. **Under the lock again**, it makes its pending claims held (pushed,
+   or local only with a warning, as above) and journals the `claim`
+   event; or, when another clone holds one or a push timed out, removes
+   them, the refs it pushed taken back between steps 2 and 3, and is
+   refused.
+
+A claim that pushes nothing (no `origin`, nothing exclusive or local
+only) is one step under the lock. A release takes three steps the same
+way: its claims are marked pending release under the lock (they hold,
+and no other release takes them), their refs are deleted on `origin`
+without it, then they are removed and the `release` journaled under it,
+or, when a delete timed out, held again as they were. A claim another
+process is claiming or releasing now is kept by a release, with a
+warning, until that is done.
+
+A pending claim whose process is gone (it died between the steps) holds
+until the sweep sees that: its process id no longer runs, or runs a
+process started at another time. The sweep then lets go of it, a
+`release` event whose `why` says `its process ended before its claim or
+release was done (pid <pid>)`, its ref deleted with a lease on its own
+commit in case the push reached `origin`; the run itself lives on.
+
 ### A run that is gone
 
 A run is live while its branch and its worktree both exist; a crashed
@@ -302,6 +352,11 @@ chat leaves both, so its claims hold. Each `claim` and each pass of
 its worktree removed): its claims are released (a `release` event whose
 `why` says what is gone), and each `start` it left open is closed by an
 `outcome-unknown` event, so the history never ends on an open start.
+The sweep takes the lock itself and deletes the refs between two holds
+of it, as a release does; the run is let go of, its starts closed, once
+it holds no claim. One a claim of which another process is claiming or
+releasing now is kept, with a warning, and the next sweep tries again.
+
 Each pair naming its branch whose last state is a conflict gets a
 `cleared` event whose `why` says what is gone (ticket 0017): the branch
 is never merged again, so nothing else would clear it, and a conductor
