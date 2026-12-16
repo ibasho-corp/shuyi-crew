@@ -57,3 +57,9 @@ this page are the review.
    PR titled `[NNNN] <ticket title>`, its body the summary, the ticked
    criteria and the `Follow-ups:` line. No bare `@word` anywhere on
    GitHub. If CI fails, fix the branch; never weaken a gate.
+7. **CodeRabbit**, only for a PR with 300 or more changed lines of
+   shipping code, or 100 or more in the code that writes git state
+   (`AGENTS.md` rule 10 says what counts): once the last planned push is in and the
+   checks are green, post `@coderabbitai review`, once. Never `resume`,
+   never again after a fix push, no retry when the limit is reached.
+   Its comments are advice: fix, answer once, or ticket.
