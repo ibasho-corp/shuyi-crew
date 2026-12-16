@@ -106,12 +106,13 @@
       }
     },
     "cleared": {
-      "description": "`a` and `b`, which conflicted, merge cleanly again.",
+      "description": "`a` and `b`, which conflicted, merge cleanly again, or one of them is no longer a live run (ticket 0017): then `why` says which and how. Without `why` (and before 0017), a clean merge.",
       "required": ["kind", "a", "b"],
       "properties": {
         "kind": { "const": "cleared" },
         "a": { "type": "string" },
-        "b": { "type": "string" }
+        "b": { "type": "string" },
+        "why": { "type": "string" }
       }
     },
     "land-lock": {

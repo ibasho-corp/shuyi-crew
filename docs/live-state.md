@@ -302,6 +302,11 @@ chat leaves both, so its claims hold. Each `claim` and each pass of
 its worktree removed): its claims are released (a `release` event whose
 `why` says what is gone), and each `start` it left open is closed by an
 `outcome-unknown` event, so the history never ends on an open start.
+Each pair naming its branch whose last state is a conflict gets a
+`cleared` event whose `why` says what is gone (ticket 0017): the branch
+is never merged again, so nothing else would clear it, and a conductor
+that pauses on conflicts would keep the other side paused with nothing
+saying why.
 
 Only a run known to be gone is let go of. When git can't answer
 (it fails to start, the repository can't be opened, the branch's ref is
@@ -327,6 +332,21 @@ both sides and the paths; a pair that merges cleanly again is a
 pair that keeps conflicting is one event, across passes and across
 watchers. `--once` runs one pass. A base that doesn't exist is left out,
 with a note.
+
+A run that ends by `finish` or `release` rather than by the sweep is no
+longer live either: the next pass clears each of its pairs still in
+conflict, with `why` "`<branch>` is no longer a live run". A `cleared`
+with no `why` is a pair that merged cleanly again.
+
+Only the store's errors end the watcher (ticket 0017). A pair git can't
+merge, such as one whose branch was deleted after the pass read the
+runs or whose ref git can't read, is a warning naming the pair and
+git's reason, its state kept, and the pass goes on to the other pairs.
+Each side is resolved to a commit before the merge: `git merge-tree`
+exits 1, its "they conflict", for a side it can't read too. Each pass
+ends by writing its time to `watch.pass` in the store, and `status`'s
+clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
+so a watcher that died is seen, never read as "no conflicts".
 
 The watcher only reports. Pausing a run on a conflict is the
 conductor's (3708), which reads the event.
