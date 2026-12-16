@@ -12,6 +12,8 @@
 //!   `main`, held by the system while its lander runs ([`LandLock`]), and
 //!   `land.holder`, which landing holds it; `land/`, each landing step's
 //!   output (ticket 3704).
+//! - `watch.pass`: when a watcher's pass last ended, for `status`'s clock
+//!   (ticket 0017).
 //!
 //! A line is written whole, with its newline, and synced before the lock
 //! is let go: a reader takes only lines that end in a newline, so it never
@@ -40,6 +42,7 @@ const JOURNAL: &str = "journal.jsonl";
 const CLAIMS: &str = "claims.ron";
 const LAND_LOCK: &str = "land.lock";
 const LAND_HOLDER: &str = "land.holder";
+const WATCH_PASS: &str = "watch.pass";
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,12 +141,17 @@ pub enum Kind {
         /// The paths that conflict.
         paths: Vec<String>,
     },
-    /// `a` and `b`, which conflicted, merge cleanly again.
+    /// `a` and `b`, which conflicted, merge cleanly again, or one of them
+    /// is no longer a live run (ticket 0017).
     Cleared {
         /// One side.
         a: String,
         /// The other side.
         b: String,
+        /// Why, when it isn't a clean merge: the side that is gone, and
+        /// how. Absent before ticket 0017 and for a clean merge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
     /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
     /// `action` is `take`, `wait` or `release`.
@@ -728,6 +736,26 @@ impl Store {
             fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(format!("out/{name}"))
+    }
+
+    /// Records that a watcher's pass ended at `at` (seconds since the
+    /// epoch), in `watch.pass`: `status` shows its age, so a watcher that
+    /// died is seen (ticket 0017).
+    pub fn passed(&self, at: u64) -> Result<(), String> {
+        let path = self.dir.join(WATCH_PASS);
+        let new = self.dir.join(format!("{WATCH_PASS}.new"));
+        fs::write(&new, format!("{at}\n")).map_err(|e| format!("{}: {e}", new.display()))?;
+        fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// When a watcher's pass last ended, `None` when none has here, or
+    /// when what `watch.pass` holds can't be read as a time.
+    pub fn last_pass(&self) -> Option<u64> {
+        fs::read_to_string(self.dir.join(WATCH_PASS))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
     }
 
     /// Who holds the land lock, as its holder wrote it; empty when none.
@@ -1615,7 +1643,11 @@ mod tests {
                 b: w(),
                 paths: vec![],
             },
-            Kind::Cleared { a: w(), b: w() },
+            Kind::Cleared {
+                a: w(),
+                b: w(),
+                why: None,
+            },
             Kind::LandLock {
                 item: w(),
                 lock: w(),
@@ -1745,6 +1777,15 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(finish["start"], "E1");
         assert!(kinds["finish"]["properties"].get("start").is_some());
+        // A cleared's `why` (ticket 0017), left out for a clean merge.
+        let cleared = serde_json::to_value(Kind::Cleared {
+            a: w(),
+            b: w(),
+            why: Some(w()),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cleared["why"], "w");
+        assert!(kinds["cleared"]["properties"].get("why").is_some());
     }
 
     // Guard of ticket 0013: a writer git can't read keeps git's reason, so

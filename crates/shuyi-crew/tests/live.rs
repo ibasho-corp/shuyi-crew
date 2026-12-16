@@ -420,7 +420,10 @@ fn two_branches_editing_one_line_are_one_conflict_event_until_cleared() {
     git(&b, &["reset", "--quiet", "--hard", "main"]);
     ok(&main, &["watch", "--once", "--base", "main"]);
     let journal = events(&main);
-    assert_eq!(of_kind(&journal, "cleared").len(), 1, "{journal:?}");
+    let cleared = of_kind(&journal, "cleared");
+    assert_eq!(cleared.len(), 1, "{journal:?}");
+    // A pair that merges cleanly again says no why (ticket 0017).
+    assert!(cleared[0].get("why").is_none(), "{journal:?}");
     assert_eq!(of_kind(&journal, "conflict").len(), 1);
 }
 
@@ -948,4 +951,142 @@ fn a_git_that_cant_read_the_remote_makes_claim_fail_with_its_reason() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("fake git refuses"), "{out:?}");
     assert_eq!(of_kind(&events(&main), "claim").len(), 0);
+}
+
+// ---- Ticket 0017: the watcher survives a bad pair, clears gone runs ----
+
+/// A fresh repository under `name` with a worktree per side, each side
+/// committing its own `rules.txt` line (so every two conflict) and
+/// starting an item.
+fn conflicting(name: &str, sides: &[&str]) -> (PathBuf, Vec<PathBuf>) {
+    let main = folder(&format!("{name}/repo"));
+    repo(&main);
+    let dirs = sides
+        .iter()
+        .enumerate()
+        .map(|(i, side)| {
+            let dir = worktree(&main, side);
+            stage_rules(&dir, &format!("two, by {side}"));
+            git(&dir, &["commit", "--quiet", "-m", side]);
+            ok(&dir, &["journal", "start", &format!("000{}", i + 1)]);
+            dir
+        })
+        .collect();
+    (main, dirs)
+}
+
+/// The `cleared` events of `main`'s journal naming `side`.
+fn cleared_of(main: &Path, side: &str) -> Vec<Value> {
+    of_kind(&events(main), "cleared")
+        .into_iter()
+        .filter(|e| e["a"] == side || e["b"] == side)
+        .cloned()
+        .collect()
+}
+
+// Guard of ticket 0017: a pair whose branch git can't read is a note
+// naming it and git's reason; the watcher still reports the other pairs,
+// and exits 0.
+#[test]
+fn a_pass_with_a_pair_git_cant_merge_notes_it_and_reports_the_others() {
+    let (main, _dirs) = conflicting("watch-bad-pair", &["a", "b", "c"]);
+    let common = PathBuf::from(git(
+        &main,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ));
+    fs::write(common.join("refs/heads/a"), "garbage\n").unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&main, &["watch", "--once", "--base", "main"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("the pair `a` / `b` isn't merged"), "{err}");
+    assert!(err.contains("show-ref"), "{err}");
+    let journal = events(&main);
+    let conflicts = of_kind(&journal, "conflict");
+    assert!(
+        conflicts.iter().any(|e| e["a"] == "b" && e["b"] == "c"),
+        "{journal:?}"
+    );
+    assert!(
+        conflicts.iter().all(|e| e["a"] != "a" && e["b"] != "a"),
+        "{journal:?}"
+    );
+}
+
+// Ticket 0017: `conflict(a, b)`, then `b` deleted and swept: the pair's
+// last state is `cleared`, with why, once.
+#[test]
+fn a_conflict_with_a_swept_branch_is_cleared_with_why() {
+    let (main, dirs) = conflicting("watch-swept", &["a", "b"]);
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    assert_eq!(of_kind(&events(&main), "conflict").len(), 1);
+    git(
+        &main,
+        &["worktree", "remove", "--force", &dirs[1].to_string_lossy()],
+    );
+    git(&main, &["branch", "-D", "b"]);
+    let out = crew(&main, &["watch", "--once", "--base", "main"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        stderr(&out).contains("cleared the conflict of `a` / `b`"),
+        "{out:?}"
+    );
+    let cleared = cleared_of(&main, "b");
+    assert_eq!(cleared.len(), 1, "{cleared:?}");
+    assert_eq!(cleared[0]["a"], "a");
+    assert!(
+        cleared[0]["why"]
+            .as_str()
+            .is_some_and(|w| w.contains("`b` is gone")),
+        "{cleared:?}"
+    );
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    assert_eq!(cleared_of(&main, "b").len(), 1);
+}
+
+// Ticket 0017, the class: a run that ends by `finish`, not by the sweep,
+// has its conflicts cleared too, by the next pass.
+#[test]
+fn a_conflict_with_a_finished_run_is_cleared_with_why() {
+    let (main, dirs) = conflicting("watch-finished", &["a", "b"]);
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    ok(&dirs[1], &["journal", "finish", "0002", "landed"]);
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    let cleared = cleared_of(&main, "b");
+    assert_eq!(cleared.len(), 1, "{cleared:?}");
+    assert_eq!(cleared[0]["why"], "`b` is no longer a live run");
+}
+
+// Ticket 0017: each pass is recorded, so `status` shows how long since
+// the watcher's last one.
+#[test]
+fn status_shows_the_watchers_last_pass() {
+    let main = folder("watch-status/repo");
+    repo(&main);
+    let none = ok(&main, &["status"]);
+    assert!(none.contains("no watcher has passed here"), "{none}");
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    let after = ok(&main, &["status"]);
+    assert!(after.contains("the watcher's last pass was"), "{after}");
+}
+
+// Guard of ticket 0017: a git that can't read the remote while the sweep
+// lets go of a gone run is a warning; the watcher still lets go of it,
+// clears its conflicts and exits 0.
+#[cfg(unix)]
+#[test]
+fn a_git_that_cant_read_the_remote_doesnt_stop_the_watcher() {
+    let (main, dirs) = conflicting("watch-fake-remote", &["a", "b"]);
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    stage_rules(&dirs[1], "two, by b again");
+    ok(&dirs[1], &["claim", "--staged"]);
+    git(
+        &main,
+        &["worktree", "remove", "--force", &dirs[1].to_string_lossy()],
+    );
+    let bin = fake_git("watch-fake-remote", "remote");
+    let out = crew_with(&bin, &main, &["watch", "--once", "--base", "main"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("fake git refuses"), "{out:?}");
+    assert!(stderr(&out).contains("let go of the run on `b`"), "{out:?}");
+    assert_eq!(cleared_of(&main, "b").len(), 1);
 }

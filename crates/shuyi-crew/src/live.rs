@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::charter;
 use crate::claim;
@@ -535,10 +535,17 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             base,
             until,
         } => loop {
+            // Only the store's errors end the watcher (ticket 0017): a pair
+            // git can't merge is one of the pass's notes.
             let (events, notes) = {
                 let lock = store.lock()?;
                 watch::pass(&lock, root, &writer, &base)?
             };
+            store.passed(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()),
+            )?;
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }

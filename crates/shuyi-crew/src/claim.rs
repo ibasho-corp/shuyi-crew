@@ -587,7 +587,12 @@ pub fn release(
     let (gone, kept): (Vec<Claim>, Vec<Claim>) =
         claims.claims.into_iter().partition(|c| c.branch == holder);
     claims.claims = kept;
-    let remote = git::has_remote(root, refs::REMOTE)?;
+    // A remote git can't read is a warning: the refs recorded as pushed
+    // are still deleted, and the run is still let go of (ticket 0017).
+    let remote = git::has_remote(root, refs::REMOTE).unwrap_or_else(|e| {
+        freed.notes.push(format!("warning: {e}"));
+        true
+    });
     let mut deleted = Vec::new();
     for r in gone.iter().filter_map(|c| c.shared.as_ref()) {
         if !r.pushed && !remote {
@@ -771,8 +776,9 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Lets go of every run that is gone (its branch deleted or its worktree
-/// removed): releases its claims, and closes each of its open starts with
-/// an `outcome-unknown` event, so the history never ends on an open start.
+/// removed): releases its claims, closes each of its open starts with an
+/// `outcome-unknown` event, so the history never ends on an open start,
+/// and clears each of its pairs still in conflict (ticket 0017).
 /// Returns what it did, a line each.
 ///
 /// A run whose liveness can't be read (git can't answer, the worktree's
@@ -807,6 +813,13 @@ pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<Stri
                 },
                 writer,
             )?;
+        }
+        // Its branch is never merged again: each pair of it still in
+        // conflict is cleared, saying why (ticket 0017).
+        for e in crate::watch::clear(lock, writer, |side| (side == branch).then(|| why.clone()))? {
+            if let Kind::Cleared { a, b, .. } = &e.kind {
+                notes.push(format!("cleared the conflict of `{a}` / `{b}` ({})", e.id));
+            }
         }
         notes.push(format!("let go of the run on `{branch}`: {why}"));
     }
