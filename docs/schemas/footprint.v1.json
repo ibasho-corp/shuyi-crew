@@ -52,6 +52,22 @@
           "required": [
             "Ordinary"
           ]
+        },
+        {
+          "description": "The text may merge cleanly and the result still break the checks:\ntwo writers conflict in this many pairs of 1,000, the planner\nscoring them at that rate. Added in footprint v1.1; an older\nfootprint, which never says it, reads unchanged.",
+          "type": "object",
+          "properties": {
+            "Semantic": {
+              "type": "integer",
+              "format": "uint16",
+              "maximum": 1000,
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Semantic"
+          ]
         }
       ]
     },

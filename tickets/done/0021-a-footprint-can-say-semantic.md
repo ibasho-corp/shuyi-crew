@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0021 — A footprint can say "semantic"
@@ -67,17 +67,17 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] A fixture footprint with a `Semantic` resource of 300 permille,
+- [x] A fixture footprint with a `Semantic` resource of 300 permille,
       shared by two items that the fixture's `conflicts` gives no row,
       is planned with that rate (`plan --json` shows the pair scored),
       and an old footprint without the kind still reads.
-- [ ] The same pair with a `conflicts` row `together: true`, score 0, is
+- [x] The same pair with a `conflicts` row `together: true`, score 0, is
       planned by the row: run together, the rate not counted.
-- [ ] `Semantic(100)` beside `Semantic(800)`, `Append` beside
+- [x] `Semantic(100)` beside `Semantic(800)`, `Append` beside
       `Semantic(300)`, and `Ordinary(500)` beside `Semantic(300)` take
       `Semantic(800)`, `Semantic(300)` and `Semantic(500)`, in either
       order.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -87,3 +87,23 @@ A suggested plan.
   semantic pair.
 
 ## Completion notes
+
+`answers::Kind` has a `Semantic(u16)` variant, refused over 1000 like
+`Ordinary`; `docs/schemas/footprint.v1.json` is regenerated and
+`docs/shuyi-crew-ron.md` names it as version 1.1, an addition (the
+schema's title stays `shuyi-crew/footprint/v1`). `wave::mode()` maps it
+to `Mode::Semantic`, and `wave::stricter` now takes the rule of the
+Scope in either order: `Exclusive`; else `Semantic` at the higher rate
+when either is; else the higher `Ordinary` rate; else `Append`. A
+`conflicts` row still decides its pair over the planner's score
+(`wave::verdicts` is unchanged), and the docs say so.
+
+Tests: `wave::tests::each_kind_maps_to_its_mode`,
+`stricter_takes_the_same_mode_of_each_pair_in_either_order` (every pair
+of kinds, both orders), `schemas::every_kind_round_trips_through_the_footprint_schema`
+(with and without `Semantic`), and
+`plan::a_semantic_pair_is_scored_with_its_rate_unless_a_row_says_otherwise`:
+without a row the pair's 300‰ gives a `Soft` edge (the second item runs
+speculative); with a row `together: true`, score 0, both run and no edge.
+
+Follow-ups: none.
