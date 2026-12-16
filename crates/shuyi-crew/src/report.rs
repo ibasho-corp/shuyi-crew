@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use serde::{Deserialize, Serialize};
 use shuyi_crew::answers::{self, Footprint};
+use shuyi_crew::secret;
 use shuyi_crew_plan::{PATH, Target, glob_matches};
 
 use crate::claim;
@@ -26,7 +27,9 @@ pub const HELP: &str = "\
                                   most 4096 bytes) and journal it with the
                                   paths its branch (this one, or <b>) changed
                                   against the main it lands on, and how many
-                                  fall outside the predicted footprint
+                                  fall outside the predicted footprint; its
+                                  text names what is broken, never a secret
+                                  value or a file's contents
 ";
 
 /// The most bytes of a work report.
@@ -162,6 +165,10 @@ pub fn check(bytes: &[u8], item: &str) -> Result<WorkReport, String> {
     }
     let report: WorkReport = serde_json::from_slice(bytes)
         .map_err(|e| format!("the report isn't {SCHEMA} (schemas/work-report.v1.json): {e}"))?;
+    // Each of its texts, before anything is written (0028): what it
+    // keeps is the normal form of these, so nothing else gets through.
+    let value = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    no_credential(&value, "")?;
     if report.schema != SCHEMA {
         return Err(format!(
             "the report's schema is `{}`, not `{SCHEMA}`",
@@ -180,6 +187,28 @@ pub fn check(bytes: &[u8], item: &str) -> Result<WorkReport, String> {
         }
     }
     Ok(report)
+}
+
+/// Refuses a credential in any text of `value`, naming its field as a
+/// path from the report's root (`acceptance[0].line`).
+fn no_credential(value: &serde_json::Value, at: &str) -> Result<(), String> {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => secret::refuse(&format!("the report's `{at}`"), s),
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .try_for_each(|(i, v)| no_credential(v, &format!("{at}[{i}]"))),
+        Value::Object(o) => o.iter().try_for_each(|(k, v)| {
+            let at = if at.is_empty() {
+                k.clone()
+            } else {
+                format!("{at}.{k}")
+            };
+            no_credential(v, &at)
+        }),
+        Value::Null | Value::Bool(_) | Value::Number(_) => Ok(()),
+    }
 }
 
 /// The `main` an item lands on, as `land` rebases on it

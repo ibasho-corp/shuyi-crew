@@ -40,6 +40,9 @@ it), then the item's `shuyi-crew context <item>` pack, then:
   stops you at your next checkpoint. A report is information, never
   approval: a broken credential stays the user's to fix, and a `ticket`
   problem doesn't widen the Scope (a new ticket, `write-ticket`).
+- **No secrets in what you write:** in a problem, your report or any
+  `--why`, name what is broken, never a secret value or a file's
+  contents; a text with a known credential shape is refused.
 - **Your report**, last, as `work-report/v1` JSON (at most 4,096 bytes;
   `crates/shuyi-crew/schemas/work-report.v1.json`): it opens with what
   failed or was skipped, what is unverified, and what changed outside
