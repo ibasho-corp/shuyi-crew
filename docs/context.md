@@ -167,21 +167,30 @@ gives a read id.
 ## Shuyi Engine's half
 
 The engine's profile ([`profiles/shuyi-engine.ron`](profiles/shuyi-engine.ron))
-names `context.decisions` as `cargo xtask adrs-for {paths}`, which lists
-each ADR whose `Governs:` line covers each path (`engine#3516`). The
-nightly job packs the first ready engine ticket and fails when the pack
-is over the budget or has no decisions from `adrs-for`. The other
-sections wait on commands the engine doesn't have, asked of it as a
-request (its `AGENTS.md`, *Sibling repositories*):
+names a command for every section, each the engine's own, asked of it
+as a request (its `AGENTS.md`, *Sibling repositories*; crew#0041):
 
-- **`context.item`**: a ticket's title, goal, text and acceptance as
-  `shuyi-crew/item/v1` JSON, from its file (`cargo xtask tickets show
-  <NNNN> --json`, say). Until then the item section is its id.
-- **`commands.charter`**: a standing-rules command short enough to
-  print in every pack and every 25 calls. The standing-rules page is 557
-  rules, 94 KB: as the charter, it puts every engine pack over the
-  budget (the warning above). Ticket 3705 asked for the same.
-- **`context.outlines`**: each path's public items and their line
-  ranges, from the engine's rustdoc index.
-- **`context.docs`**: `shuyi docs` hits for the ticket at the pinned
-  revision.
+- **`context.item`**: `cargo xtask tickets show {id} --json`, the
+  ticket's title, its context, scope, steps and tests as the text, and
+  each acceptance box (`engine#4046`).
+- **`commands.charter`**: `cargo xtask charter`, the standing rules of
+  the topics the engine's `tools/charter.ron` names, each once and
+  without links: 115 rules, 8,224 bytes on 2026-12-16, which the engine
+  caps at 10,240 (`engine#4046`). The whole page stays the engine's
+  `docs/standing-rules.md`.
+- **`context.decisions`**: `cargo xtask adrs-for {paths}`, each ADR
+  whose `Governs:` line covers each path (`engine#3516`).
+- **`context.outlines`**: `cargo xtask outline`, the paths on its
+  standard input: each file's public items or headings and their line
+  ranges (`engine#4047`).
+- **`context.docs`**: `cargo xtask tickets docs {id}`, the docs search's
+  hits for the ticket's title (`engine#4047`).
+
+The nightly job packs the first ready engine tickets in turn and checks
+the first whose pack fits the budget: it fails when that pack has no
+acceptance from `tickets show`, no rule from `charter` or no decisions
+from `adrs-for`, or when none of the first 5 fits. A ticket whose own
+text, with the rules and the closing block, is over the budget is a
+warning there: on 2026-12-16, 2 of the first 12 ready (their items 13.9
+and 15.8 KB), the other 10 at 24.3 to 24.5 KB with their decisions cut
+in part. Refusing such a pack waits on its own arm of 3717 (above).

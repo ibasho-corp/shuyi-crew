@@ -501,12 +501,13 @@ project sets its own when its calls are slower.
 ## Example: Shuyi Engine's profile
 
 Shuyi Engine's commands, as they are on its `main` today
-(2026-12-12). Its items are `tickets/open/` (`cargo xtask tickets
-ready` lists the ready ones). The engine keeps no `shuyi-crew.ron`:
-this profile is
+(2026-12-16). Its items are `tickets/open/` (`cargo xtask tickets
+ready` lists the ready ones). The engine keeps its own `shuyi-crew.ron`,
+the same commands run as `cargo xtask-process`; this profile is
 [`profiles/shuyi-engine.ron`](profiles/shuyi-engine.ron), which the
-nightly job `engine-profile.yml` writes into a checkout of the engine's
-`main` and runs `items`, `footprint`, `conflicts` and `plan` on, so a change to
+nightly job `engine-profile.yml` writes over it in a checkout of the
+engine's `main` and runs `items`, `footprint`, `conflicts`, `plan` and
+`context` on, so a change to
 the engine's commands shows here first, red in Shuyi Crew's CI only. A
 test keeps the block below and that file the same.
 
@@ -520,26 +521,30 @@ test keeps the block below and that file the same.
         conflicts: "cargo xtask tickets conflicts {ids} --json",
         doubts: Some("cargo xtask tickets doubt --json"),
         new_id: Some("cargo xtask next-id ticket {block}"),
+        charter: Some("cargo xtask charter"),
         checks: ["cargo xtask gates --fast"],
     ),
     land: (
         to: PullRequest,
     ),
     context: Some((
+        item: Some("cargo xtask tickets show {id} --json"),
         decisions: Some("cargo xtask adrs-for {paths}"),
+        outlines: Some("cargo xtask outline"),
+        docs: Some("cargo xtask tickets docs {id}"),
     )),
 )
 ```
 
 It lands by pull request, with its checks alone: its `renumber`,
 `regenerate` and `bless` are the engine's to write
-([`land.md`](land.md), *Shuyi Engine's half*). Its context packs take the
-decisions governing a ticket's paths from `cargo xtask adrs-for`; the
-item, the standing rules, the outlines and the docs wait on commands the
-engine doesn't have yet ([`context.md`](context.md), *Shuyi Engine's
-half*). Until then the outlines and the docs are the paths only, the
-item is its id and a line to read it yourself, and the rules section
-says the profile names no charter.
+([`land.md`](land.md), *Shuyi Engine's half*). Its context packs and
+`charter` take every section from the engine's own commands
+([`context.md`](context.md), *Shuyi Engine's half*): the ticket from
+`tickets show`, a short charter from `charter` (not the whole
+standing-rules page), the decisions governing a ticket's paths from
+`adrs-for`, the paths' outlines from `outline` (the paths on its standard
+input) and the docs hits from `tickets docs`.
 
 The engine's `tickets ready` prints `No ticket is ready.` when none is:
 its `items_none` (ticket 0008), so that day lists no item, and the
