@@ -112,6 +112,9 @@ pub struct Held {
     pub branch: Option<String>,
     /// How it is held: one wording case each.
     pub how: How,
+    /// For a holder in this clone, why its liveness can't be read (a git
+    /// probe that failed, ticket 0013); `None` when it is live.
+    pub unread: Option<String>,
 }
 
 /// How a [`Held`] resource is held.
@@ -142,6 +145,33 @@ pub enum How {
     },
 }
 
+impl How {
+    /// The holder's worktree, for a holder in this clone.
+    fn worktree(&self) -> Option<&str> {
+        match self {
+            How::Exclusive { worktree }
+            | How::ThisWriteNeedsIt { worktree }
+            | How::OlderPathClaim { worktree } => Some(worktree),
+            How::OtherClone { .. } => None,
+        }
+    }
+}
+
+/// Whether the run on `branch`, in `worktree`, is gone: `Ok(Some)` with
+/// what is gone, `Ok(None)` while its branch and its worktree both exist,
+/// or an error when git or the file system can't say (ticket 0013), which
+/// counts as live.
+fn gone(root: &Path, branch: &str, worktree: &str) -> Result<Option<String>, String> {
+    if !git::has_branch(root, branch)? {
+        return Ok(Some(format!("branch `{branch}` is gone")));
+    }
+    match Path::new(worktree).try_exists() {
+        Ok(true) => Ok(None),
+        Ok(false) => Ok(Some(format!("worktree {worktree} is gone"))),
+        Err(e) => Err(format!("worktree {worktree} can't be checked: {e}")),
+    }
+}
+
 /// Why a run this clone sees counts as live.
 const LIVE: &str = "a live run: its branch and its worktree exist";
 
@@ -155,17 +185,21 @@ impl Held {
             format!(" ({})", self.paths.join(", "))
         };
         let b = self.branch.as_deref().unwrap_or("unknown");
+        let state = self.unread.as_ref().map_or_else(
+            || LIVE.to_owned(),
+            |why| format!("a run whose liveness can't be read here ({why})"),
+        );
         match &self.how {
             How::Exclusive { worktree } => format!(
-                "  {r}{paths} is held exclusively by branch `{b}` (worktree {worktree}), {LIVE}"
+                "  {r}{paths} is held exclusively by branch `{b}` (worktree {worktree}), {state}"
             ),
             How::ThisWriteNeedsIt { worktree } => format!(
                 "  {r}{paths} is held by branch `{b}` (worktree {worktree}); this write needs it \
-                 exclusively; `{b}` is {LIVE}"
+                 exclusively; `{b}` is {state}"
             ),
             How::OlderPathClaim { worktree } => format!(
                 "  {r} is held exclusively by branch `{b}` (worktree {worktree}), a claim only an \
-                 older shuyi-crew made: no claim is taken until it lets go; `{b}` is {LIVE}"
+                 older shuyi-crew made: no claim is taken until it lets go; `{b}` is {state}"
             ),
             How::OtherClone { name } => format!(
                 "  {r}{paths} is held exclusively by branch `{b}` in another clone ({name} on {}): \
@@ -249,10 +283,7 @@ pub fn claim(
     worktree: &str,
     wanted: &[Wanted],
 ) -> Result<Claimed, String> {
-    let branch = writer
-        .branch
-        .clone()
-        .ok_or("HEAD is detached here: a run works on a branch")?;
+    let branch = writer.on_branch()?.to_owned();
     let mut done = Claimed {
         notes: sweep(lock, root, writer)?,
         ..Claimed::default()
@@ -266,6 +297,14 @@ pub fn claim(
     let mut claims = lock.claims()?;
 
     let mut refusals = held_elsewhere(&claims.claims, wanted, &branch);
+    for h in &mut refusals {
+        if let (Some(b), Some(worktree)) = (&h.branch, h.how.worktree()) {
+            h.unread = match gone(root, b, worktree) {
+                Ok(None) => None,
+                Ok(Some(why)) | Err(why) => Some(why),
+            };
+        }
+    }
     let new: Vec<&Wanted> = wanted
         .iter()
         .filter(|w| {
@@ -275,7 +314,7 @@ pub fn claim(
                 .any(|c| c.resource == w.resource && c.branch == branch)
         })
         .collect();
-    let remote = git::has_remote(root, refs::REMOTE);
+    let remote = git::has_remote(root, refs::REMOTE)?;
     let mut shared = BTreeMap::new();
     if refusals.is_empty() && remote {
         match push_refs(root, &new, &branch, &mut done.notes)? {
@@ -284,7 +323,20 @@ pub fn claim(
         }
     }
     if !refusals.is_empty() {
-        return Err(refusal(&refusals));
+        // The sweep's notes (a run kept because its liveness can't be
+        // read) explain a refusal too: they are never dropped.
+        let notes: String = done
+            .notes
+            .iter()
+            .flat_map(|n| {
+                [
+                    "
+",
+                    n.as_str(),
+                ]
+            })
+            .collect();
+        return Err(format!("{}{notes}", refusal(&refusals)));
     }
     if remote {
         repush(root, &mut claims.claims, &branch, &mut done.notes)?;
@@ -332,6 +384,7 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
             how: How::OlderPathClaim {
                 worktree: c.worktree.clone(),
             },
+            unread: None,
         })
         .collect();
     for w in wanted {
@@ -348,6 +401,7 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
                     } else {
                         How::ThisWriteNeedsIt { worktree }
                     },
+                    unread: None,
                 });
             }
         }
@@ -398,6 +452,7 @@ fn push_refs<'w>(
                             label: w.label.clone(),
                             branch: h,
                             how: How::OtherClone { name },
+                            unread: None,
                         });
                         break;
                     }
@@ -489,7 +544,7 @@ pub struct OriginRef {
 
 /// Every claim ref on `origin`; none when the clone has no `origin`.
 pub fn origin_refs(root: &Path) -> Result<Vec<OriginRef>, String> {
-    if !git::has_remote(root, refs::REMOTE) {
+    if !git::has_remote(root, refs::REMOTE)? {
         return Ok(Vec::new());
     }
     Ok(refs::list(root, &format!("{}*", refs::PREFIX))?
@@ -532,7 +587,7 @@ pub fn release(
     let (gone, kept): (Vec<Claim>, Vec<Claim>) =
         claims.claims.into_iter().partition(|c| c.branch == holder);
     claims.claims = kept;
-    let remote = git::has_remote(root, refs::REMOTE);
+    let remote = git::has_remote(root, refs::REMOTE)?;
     let mut deleted = Vec::new();
     for r in gone.iter().filter_map(|c| c.shared.as_ref()) {
         if !r.pushed && !remote {
@@ -606,13 +661,18 @@ pub fn release_holder(
     let own = writer.branch.as_deref() == Some(holder);
     if force.is_none() && !own {
         let unreadable = if let Some(c) = here.first() {
-            (git::has_branch(root, holder) && Path::new(&c.worktree).exists()).then(|| {
-                format!(
+            match gone(root, holder, &c.worktree) {
+                Ok(Some(_)) => None,
+                Ok(None) => Some(format!(
                     "refused: `{holder}` is {LIVE} ({}), and a run at work looks the same \
                      as one whose chat crashed. Its claims are kept.",
                     c.worktree
-                )
-            })
+                )),
+                Err(e) => Some(format!(
+                    "refused: `{holder}`'s liveness can't be read here ({e}), so it counts \
+                     as live. Its claims are kept."
+                )),
+            }
         } else if theirs_on_origin > 0 {
             Some(format!(
                 "refused: `{holder}` holds {} on {} and no claim here: a run in another \
@@ -714,15 +774,23 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
 /// removed): releases its claims, and closes each of its open starts with
 /// an `outcome-unknown` event, so the history never ends on an open start.
 /// Returns what it did, a line each.
+///
+/// A run whose liveness can't be read (git can't answer, the worktree's
+/// path can't be checked) is kept, never released or closed, with a note
+/// naming it and the error (ticket 0013): only a run known to be gone is
+/// let go of.
 pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     for (branch, worktree) in runs(lock)? {
-        let why = if !git::has_branch(root, &branch) {
-            format!("branch `{branch}` is gone")
-        } else if !Path::new(&worktree).exists() {
-            format!("worktree {worktree} is gone")
-        } else {
-            continue;
+        let why = match gone(root, &branch, &worktree) {
+            Ok(Some(why)) => why,
+            Ok(None) => continue,
+            Err(e) => {
+                notes.push(format!(
+                    "warning: kept the run on `{branch}`, whose liveness can't be read: {e}"
+                ));
+                continue;
+            }
         };
         notes.extend(release(lock, root, writer, &branch, &why, &[])?.notes);
         let events = lock.events()?;
@@ -779,6 +847,7 @@ mod tests {
             label: label.then(|| "the shared shader".to_owned()),
             branch: Some("t0042-lighting".to_owned()),
             how,
+            unread: None,
         };
         let worktree = || "D:/w/t0042-lighting".to_owned();
         vec![
@@ -833,6 +902,22 @@ mod tests {
             "{}",
             lines[3]
         );
+    }
+
+    #[test]
+    fn a_holder_whose_liveness_cant_be_read_is_never_called_live() {
+        for mut held in every_case(false) {
+            if held.how.worktree().is_none() {
+                continue;
+            }
+            held.unread = Some("`git show-ref` failed".to_owned());
+            let line = held.line();
+            assert!(
+                line.ends_with("a run whose liveness can't be read here (`git show-ref` failed)"),
+                "{line}"
+            );
+            assert!(!line.contains(LIVE), "{line}");
+        }
     }
 
     #[test]

@@ -390,15 +390,53 @@ pub struct Writer {
     pub branch: Option<String>,
     /// `HEAD`'s commit, if any.
     pub head: Option<String>,
+    /// Why git couldn't say the branch or the commit: git's reason, kept
+    /// so a write reports it instead of "HEAD is detached" (ticket 0013).
+    pub unreadable: Option<String>,
 }
 
 impl Writer {
     /// The writer in `dir`'s worktree.
     pub fn here(dir: &Path) -> Self {
+        let mut unreadable = None;
+        let branch = git::current_branch(dir).unwrap_or_else(|e| {
+            unreadable = Some(e);
+            None
+        });
+        let head = git::head(dir).unwrap_or_else(|e| {
+            unreadable.get_or_insert(e);
+            None
+        });
         Self {
-            branch: git::branch(dir).ok(),
-            head: git::head(dir),
+            branch,
+            head,
+            unreadable,
         }
+    }
+
+    /// The writer's branch; an error when git couldn't say (its reason),
+    /// else `detached` when `HEAD` is detached.
+    pub fn on_branch_or(&self, detached: &str) -> Result<&str, String> {
+        self.read_branch()?.ok_or_else(|| detached.to_owned())
+    }
+
+    /// The writer's branch, `None` when `HEAD` is detached; an error when
+    /// git couldn't say (its reason), never read as "detached".
+    pub fn read_branch(&self) -> Result<Option<&str>, String> {
+        self.readable().map(|()| self.branch.as_deref())
+    }
+
+    /// An error when git couldn't say the branch or the commit: its reason.
+    pub fn readable(&self) -> Result<(), String> {
+        match &self.unreadable {
+            Some(why) => Err(format!("git can't say this worktree's branch: {why}")),
+            None => Ok(()),
+        }
+    }
+
+    /// The writer's branch: [`Writer::on_branch_or`] with [`git::DETACHED`].
+    pub fn on_branch(&self) -> Result<&str, String> {
+        self.on_branch_or(git::DETACHED)
     }
 }
 
@@ -800,9 +838,7 @@ impl Locked<'_> {
         with: &StartWith,
         writer: &Writer,
     ) -> Result<(Event, bool), String> {
-        let Some(branch) = writer.branch.as_deref() else {
-            return Err("HEAD is detached here: a run works on a branch".to_owned());
-        };
+        let branch = writer.on_branch()?;
         let events = self.events()?;
         if let Some(parent) = &with.parent {
             if parent == branch {
@@ -923,7 +959,7 @@ impl Locked<'_> {
                 .map(|s| **s)
         };
         let found: Option<&Event> = match by {
-            FinishBy::Here => writer.branch.as_deref().and_then(open_on),
+            FinishBy::Here => writer.read_branch()?.and_then(open_on),
             FinishBy::Branch(b) => open_on(b),
             FinishBy::Start(id) => of_item
                 .iter()
@@ -1711,10 +1747,30 @@ mod tests {
         assert!(kinds["finish"]["properties"].get("start").is_some());
     }
 
+    // Guard of ticket 0013: a writer git can't read keeps git's reason, so
+    // a write reports it instead of "HEAD is detached".
+    #[test]
+    fn a_writer_git_cant_read_says_why_and_not_detached() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-writer-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let writer = Writer::here(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(writer.branch, None);
+        for e in [writer.on_branch().err(), writer.readable().err()] {
+            let e = e.unwrap_or_default();
+            assert!(e.contains("not a git repository"), "{e}");
+            assert!(!e.contains("detached"), "{e}");
+        }
+        // A detached HEAD that git read is still "detached".
+        let detached = Writer::default();
+        assert_eq!(detached.on_branch(), Err(git::DETACHED.to_owned()));
+    }
+
     fn here(branch: &str) -> Writer {
         Writer {
             branch: Some(branch.to_owned()),
             head: None,
+            unreadable: None,
         }
     }
 

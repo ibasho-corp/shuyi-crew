@@ -87,13 +87,13 @@ pub fn ticket_of() -> ByPath<IdOfPath> {
 }
 
 /// The checkout at `root`, its open PRs read with `gh`.
-pub fn origin(root: &Path) -> GitOrigin {
+pub fn origin(root: &Path) -> Result<GitOrigin, String> {
     origin_with(root, "gh")
 }
 
 /// The checkout at `root`, its open PRs read with the program `gh` (a
 /// name that doesn't exist, in a test).
-pub fn origin_with(root: &Path, gh: &str) -> GitOrigin {
+pub fn origin_with(root: &Path, gh: &str) -> Result<GitOrigin, String> {
     // The checkout is its ticket folders on disk, as the ticket lint reads
     // them: a ticket git ignores is still one.
     let mut origin = GitOrigin::new(
@@ -104,9 +104,9 @@ pub fn origin_with(root: &Path, gh: &str) -> GitOrigin {
             root: root.to_path_buf(),
             gh: gh.to_owned(),
         })),
-    );
+    )?;
     origin.listing = Some(listed);
-    origin
+    Ok(origin)
 }
 
 /// `next-id ticket [--count <n>] [--dry-run]`: the crate's [`Ids::next`].

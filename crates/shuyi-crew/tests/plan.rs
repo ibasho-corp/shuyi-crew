@@ -276,6 +276,52 @@ fn a_trusted_apart_holds_a_pair_whose_footprints_share_nothing() {
     assert_eq!(v["speculative"], json!(["3"]));
 }
 
+/// A `Semantic` resource two items share, which `conflicts` gives no row,
+/// is scored with its rate: at 300 permille, the second runs as
+/// speculative, landing after the first. A row `together: true` at 0 is
+/// the project's word on the pair: both run, the rate not counted.
+#[test]
+fn a_semantic_pair_is_scored_with_its_rate_unless_a_row_says_otherwise() {
+    let dir = folder("semantic");
+    project(&dir, &["1", "2"]);
+    two_sessions_fit(&dir);
+    for id in ["1", "2"] {
+        footprint(
+            &dir,
+            id,
+            &[&format!("src/{id}.rs")],
+            &[("save-format", json!({"Semantic": 300}))],
+        );
+    }
+    assert_eq!(
+        ok(&dir, &["plan", "--agents", "2"]),
+        "run          1\n\
+         speculative  2  (lands after 1)\n"
+    );
+    let v = plan_json(&dir, &["--agents", "2"]);
+    assert_eq!(v["run"], json!(["1"]));
+    assert_eq!(v["speculative"], json!(["2"]));
+    assert_eq!(v["edges"][0]["kind"], "Soft");
+    let why = v["edges"][0]["why"]["line"].as_str().unwrap_or_default();
+    assert!(why.contains("300") && why.contains("save-format"), "{why}");
+
+    write(
+        &dir,
+        "conflicts.json",
+        &json!({"pairs": [{"a": "1", "b": "2", "together": true, "score_permille": 0,
+                           "reasons": ["checked together"], "trusted": true}]})
+        .to_string(),
+    );
+    assert_eq!(
+        ok(&dir, &["plan", "--agents", "2"]),
+        "run          1\nrun          2\n"
+    );
+    let v = plan_json(&dir, &["--agents", "2"]);
+    assert_eq!(v["run"], json!(["1", "2"]));
+    assert_eq!(v["speculative"], json!([]));
+    assert_eq!(v["edges"], json!([]));
+}
+
 #[test]
 fn one_agent_runs_one_item_and_holds_the_rest_for_the_cap() {
     let dir = folder("cap");

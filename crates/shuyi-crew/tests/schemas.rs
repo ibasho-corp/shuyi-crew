@@ -69,6 +69,43 @@ fn the_footprint_schema_refuses_a_path_id_as_reading_does() {
     }
 }
 
+/// Each kind, `Semantic` (v1.1) among them, passes the footprint schema,
+/// reads, and writes back as it was; a footprint without `Semantic`, as
+/// v1.0 wrote them, still reads.
+#[test]
+fn every_kind_round_trips_through_the_footprint_schema() {
+    let schema = serde_json::to_value(schema_for!(Footprint)).unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    for kinds in [
+        serde_json::json!(["Exclusive", "Append", {"Ordinary": 120}, {"Semantic": 300}]),
+        serde_json::json!(["Exclusive", "Append", {"Ordinary": 120}]),
+    ] {
+        let resources: Vec<_> = kinds
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(
+                |(i, kind)| serde_json::json!({"id": format!("r{i}"), "kind": kind, "reasons": []}),
+            )
+            .collect();
+        let answer = serde_json::json!({"paths": [], "resources": resources});
+        assert!(validator.is_valid(&answer), "the schema on {answer}");
+        let read: Footprint = shuyi_crew::answers::read(&answer).unwrap_or_else(|e| panic!("{e}"));
+        let back = serde_json::to_value(&read).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(back, answer);
+    }
+    for kind in [
+        serde_json::json!({"Semantic": 1001}),
+        serde_json::json!("Semantic"),
+    ] {
+        let answer = serde_json::json!({"paths": [],
+            "resources": [{"id": "r", "kind": kind, "reasons": []}]});
+        assert!(!validator.is_valid(&answer), "the schema on {answer}");
+        assert!(shuyi_crew::answers::read::<Footprint>(&answer).is_err());
+    }
+}
+
 #[test]
 fn the_conflicts_schema_is_its_types() {
     same_as_file::<Conflicts>("conflicts.v1.json");

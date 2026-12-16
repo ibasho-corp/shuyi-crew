@@ -178,9 +178,13 @@ it takes the two works' names from its caller and is not yet printed:
 reason until then).
 
 `release --holder <b>` is `claim::release_holder`: refused while `<b>`
-has a claim here and its branch and worktree exist, or has refs on
-`origin` and no claim here, or `origin` can't be read; its own branch is
-never refused. `--force` needs `--why` (refused at parse, exit 2) and
+has a claim here and its branch and worktree exist or can't be probed
+(0013's probes, merged in while this PR was open: one `claim::gone` now
+serves the sweep, the refusal and `release`), or has refs on `origin`
+and no claim here, or `origin` can't be read; its own branch is never
+refused. A refusal's holder whose probe fails reads "a run whose
+liveness can't be read here", never "live", and the sweep's notes
+follow the refusal. `--force` needs `--why` (refused at parse, exit 2) and
 the `release` event's `why` reads `forced by the user: <reason>`. It
 prints `released N claims of `b`; deleted M refs on origin`, or that
 `<b>` holds nothing and the holders, exit 0. 0028 is open, so `--why`

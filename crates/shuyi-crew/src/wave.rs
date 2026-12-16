@@ -36,7 +36,8 @@ pub struct LiveRun {
 /// `live` runs: each path an item writes is a `path:` resource, each of
 /// its resources a declared [`Resource`] whose mode is its kind. A
 /// resource two footprints or a claim give two kinds takes the stricter
-/// (`Exclusive`, then the higher `Ordinary` rate, then `Append`); a claim
+/// (`Exclusive`; else `Semantic` at the higher rate when either is; else
+/// the higher `Ordinary` rate; else `Append`); a claim
 /// held exclusively makes its resource `Exclusive`.
 pub fn graph(items: &[(String, Footprint)], live: &[LiveRun]) -> Graph {
     let mut modes: BTreeMap<String, Mode> = BTreeMap::new();
@@ -103,18 +104,29 @@ pub fn mode(kind: Kind) -> Mode {
         Kind::Exclusive => Mode::Exclusive,
         Kind::Append => Mode::Append,
         Kind::Ordinary(p) => Mode::Ordinary(Permille::saturating(p)),
+        Kind::Semantic(p) => Mode::Semantic(Permille::saturating(p)),
     }
 }
 
-/// The stricter of two modes: `Exclusive`, then the higher rate, then
-/// `Append`.
+/// The stricter of two modes, in either order: `Exclusive`; else, when
+/// either is `Semantic`, `Semantic` at the higher of the two rates (an
+/// `Ordinary` rate counts, `Append` has none); else the higher `Ordinary`
+/// rate; else `Append`.
 fn stricter(a: Mode, b: Mode) -> Mode {
+    let rate = |m: Mode| match m {
+        Mode::Ordinary(p) | Mode::Semantic(p) => Some(p),
+        _ => None,
+    };
+    let higher = rate(a).max(rate(b));
     match (a, b) {
         (Mode::Exclusive, _) | (_, Mode::Exclusive) => Mode::Exclusive,
-        (Mode::Ordinary(x), Mode::Ordinary(y)) => Mode::Ordinary(x.max(y)),
-        (Mode::Ordinary(_), _) => a,
-        (_, Mode::Ordinary(_)) => b,
-        _ => a,
+        (Mode::Semantic(_), _) | (_, Mode::Semantic(_)) => {
+            Mode::Semantic(higher.unwrap_or(Permille::ZERO))
+        }
+        (Mode::Ordinary(_), _) | (_, Mode::Ordinary(_)) => {
+            Mode::Ordinary(higher.unwrap_or(Permille::ZERO))
+        }
+        _ => Mode::Append,
     }
 }
 
@@ -456,6 +468,41 @@ mod tests {
             ]
         );
         assert_eq!(shuyi_crew_plan::check(&g), []);
+    }
+
+    #[test]
+    fn each_kind_maps_to_its_mode() {
+        let p = Permille::saturating;
+        assert_eq!(mode(Kind::Exclusive), Mode::Exclusive);
+        assert_eq!(mode(Kind::Append), Mode::Append);
+        assert_eq!(mode(Kind::Ordinary(120)), Mode::Ordinary(p(120)));
+        assert_eq!(mode(Kind::Semantic(300)), Mode::Semantic(p(300)));
+    }
+
+    /// Every pair of kinds, in both orders: `Exclusive`; else `Semantic`
+    /// at the higher rate when either is (an `Ordinary` rate counts,
+    /// `Append` has none); else the higher `Ordinary` rate; else `Append`.
+    #[test]
+    fn stricter_takes_the_same_mode_of_each_pair_in_either_order() {
+        let o = |n| Mode::Ordinary(Permille::saturating(n));
+        let s = |n| Mode::Semantic(Permille::saturating(n));
+        let (x, a) = (Mode::Exclusive, Mode::Append);
+        for (one, other, want) in [
+            (x, x, x),
+            (x, a, x),
+            (x, o(500), x),
+            (x, s(800), x),
+            (a, a, a),
+            (a, o(10), o(10)),
+            (a, s(300), s(300)),
+            (o(100), o(300), o(300)),
+            (o(500), s(300), s(500)),
+            (o(100), s(300), s(300)),
+            (s(100), s(800), s(800)),
+        ] {
+            assert_eq!(stricter(one, other), want, "{one:?} beside {other:?}");
+            assert_eq!(stricter(other, one), want, "{other:?} beside {one:?}");
+        }
     }
 
     #[test]

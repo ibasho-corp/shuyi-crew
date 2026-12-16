@@ -488,9 +488,7 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             }
         }
         Live::Note(note) => {
-            if writer.branch.is_none() {
-                return Err("HEAD is detached here: a run works on a branch".to_owned());
-            }
+            writer.on_branch()?;
             let lock = store.lock()?;
             let event = match note {
                 Note::Usage(args) => {

@@ -125,14 +125,14 @@ fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<Vec<String
 /// The paths on which `a` and `b` conflict, `None` when they merge
 /// cleanly. A branch is `refs/heads/<name>`; the base is as given.
 fn conflicts(root: &Path, a: &str, b: &str) -> Result<Option<Vec<String>>, String> {
-    let side = |s: &str| {
-        if git::has_branch(root, s) {
+    let side = |s: &str| -> Result<String, String> {
+        Ok(if git::has_branch(root, s)? {
             format!("refs/heads/{s}")
         } else {
             s.to_owned()
-        }
+        })
     };
-    let (a, b) = (side(a), side(b));
+    let (a, b) = (side(a)?, side(b)?);
     let args = [
         "merge-tree",
         "--write-tree",

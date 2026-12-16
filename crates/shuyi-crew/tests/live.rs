@@ -804,3 +804,148 @@ fn an_exclusive_claim_taken_without_origin_is_pushed_once_origin_exists() {
     ok(&one, &["release"]);
     assert_eq!(claim_refs(&one), "");
 }
+
+// ---- Ticket 0013: a run whose liveness git can't read is kept ----------
+
+/// Two worktrees `a` and `b` of a fresh repository under `name`; `a` has
+/// started `0001` and claimed `rules` exclusively.
+fn a_run_holding_rules(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let main = folder(&format!("{name}/repo"));
+    repo(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    ok(&a, &["journal", "start", "0001"]);
+    stage_rules(&a, "two, by a");
+    ok(&a, &["claim", "--staged"]);
+    (main, a, b)
+}
+
+/// Asserts the run on `a` is kept: no release, no `outcome-unknown`, and
+/// `a` still holds `rules`, so `b`'s claim of it is refused (every claim
+/// of these projects wants `rules`). Returns that claim's standard error.
+fn a_is_kept(main: &Path, out: &Output) -> String {
+    let journal = events(main);
+    assert_eq!(of_kind(&journal, "release").len(), 0, "{journal:?}");
+    assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(out);
+    assert!(err.contains("held exclusively by branch `a`"), "{out:?}");
+    assert!(!err.contains("let go of"), "{out:?}");
+    err
+}
+
+// Guard of ticket 0013: a branch whose ref git can't read (a loose ref
+// holding garbage) is not "gone": the sweep keeps its run, with a note.
+#[test]
+fn a_run_on_a_broken_branch_is_kept_with_a_note_never_let_go() {
+    let (main, _a, b) = a_run_holding_rules("broken-branch");
+    let common = PathBuf::from(git(
+        &main,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ));
+    fs::write(common.join("refs/heads/a"), "garbage\n").unwrap_or_else(|e| panic!("{e}"));
+
+    stage_rules(&b, "two, by b");
+    let out = crew(&b, &["claim", "--staged"]);
+    let err = a_is_kept(&main, &out);
+    assert!(err.contains("kept the run on `a`"), "{out:?}");
+    assert!(err.contains("show-ref"), "{out:?}");
+}
+
+// Ticket 0013: outside a repository, a run's writes report git's reason,
+// never "HEAD is detached".
+#[test]
+fn outside_a_repository_start_and_claim_say_why_not_detached() {
+    let dir = std::env::temp_dir().join(format!("shuyi-crew-live-norepo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let ron = "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
+               footprint: \"x {id}\",\n        conflicts: \"x {ids}\",\n        \
+               checks: [],\n    ),\n)\n";
+    fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    for args in [&["journal", "start", "0001"][..], &["claim", "rules.txt"]] {
+        let out = crew(&dir, args);
+        assert_ne!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        let err = stderr(&out);
+        assert!(err.contains("not a git repository"), "{args:?}: {err}");
+        assert!(!err.contains("detached"), "{args:?}: {err}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A folder holding a `git` that fails with exit 128 when its first
+/// argument is `fails`, and runs the real git otherwise.
+#[cfg(unix)]
+fn fake_git(name: &str, fails: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let real = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let real = String::from_utf8_lossy(&real.stdout).trim().to_owned();
+    let dir = folder(&format!("{name}/bin"));
+    let script = dir.join("git");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = {fails} ]; then echo 'fatal: fake git refuses' >&2; exit 128; fi\nexec {real} \"$@\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+/// `shuyi-crew args` in `dir`, with `bin` first on `PATH`.
+#[cfg(unix)]
+fn crew_with(bin: &Path, dir: &Path, args: &[&str]) -> Output {
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+// Guard of ticket 0013: with a git that exits 128 on `show-ref`, the sweep
+// releases nothing and closes nothing, and names the run it kept.
+#[cfg(unix)]
+#[test]
+fn a_git_that_cant_answer_makes_the_sweep_keep_every_run() {
+    let (main, _a, b) = a_run_holding_rules("fake-show-ref");
+    let bin = fake_git("fake-show-ref", "show-ref");
+    stage_rules(&b, "two, by b");
+    let out = crew_with(&bin, &b, &["claim", "--staged"]);
+    let err = a_is_kept(&main, &out);
+    assert!(err.contains("kept the run on `a`"), "{out:?}");
+    assert!(err.contains("fake git refuses"), "{out:?}");
+    // The watcher's pass keeps it too: its sweep keeps the run, and the
+    // probe's failure is reported, a note or the pass's error.
+    let out = crew_with(&bin, &b, &["watch", "--once", "--base", "main"]);
+    assert!(stderr(&out).contains("fake git refuses"), "{out:?}");
+    let journal = events(&main);
+    assert_eq!(of_kind(&journal, "release").len(), 0, "{journal:?}");
+    assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
+}
+
+// Ticket 0013: a git that can't say whether `origin` exists makes `claim`
+// fail with its reason, never skip the push in silence.
+#[cfg(unix)]
+#[test]
+fn a_git_that_cant_read_the_remote_makes_claim_fail_with_its_reason() {
+    let main = folder("fake-remote/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    stage_rules(&a, "two, by a");
+    let bin = fake_git("fake-remote", "remote");
+    let out = crew_with(&bin, &a, &["claim", "--staged"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("fake git refuses"), "{out:?}");
+    assert_eq!(of_kind(&events(&main), "claim").len(), 0);
+}

@@ -88,13 +88,25 @@ fn next_flags(rest: &[&str]) -> Option<(u32, bool)> {
 }
 
 fn next_id(count: u32, dry_run: bool) -> ExitCode {
-    let origin = ids::origin(&repository_root());
+    let origin = match ids::origin(&repository_root()) {
+        Ok(origin) => origin,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let owner = origin.checkout_owner();
     print(&ids::next(&origin, count, dry_run, owner))
 }
 
 fn reserve(id: u32, owner: Option<&str>) -> ExitCode {
-    let origin = ids::origin(&repository_root());
+    let origin = match ids::origin(&repository_root()) {
+        Ok(origin) => origin,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let owner = match owner {
         Some(owner) => Ok(owner.to_owned()),
         None => origin.checkout_owner(),
@@ -191,16 +203,22 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let origin = ids::origin(root);
-        let repo = lint.head_repo.clone().map_or_else(|| origin.repo(), Ok);
-        let branch = lint.branch.clone().map_or_else(|| origin.branch(), Ok);
-        let pr = Pr {
-            base: lint.base.clone(),
-            owner: repo.and_then(|repo| Ok(format!("{repo}:{}", branch?))),
-        };
-        let guard = ticket_lint::reservations(&origin, &pr);
-        report.errors.extend(guard.errors);
-        report.warnings.extend(guard.warnings);
+        match ids::origin(root) {
+            Ok(origin) => {
+                let repo = lint.head_repo.clone().map_or_else(|| origin.repo(), Ok);
+                let branch = lint.branch.clone().map_or_else(|| origin.branch(), Ok);
+                let pr = Pr {
+                    base: lint.base.clone(),
+                    owner: repo.and_then(|repo| Ok(format!("{repo}:{}", branch?))),
+                };
+                let guard = ticket_lint::reservations(&origin, &pr);
+                report.errors.extend(guard.errors);
+                report.warnings.extend(guard.warnings);
+            }
+            Err(e) => report
+                .errors
+                .push(format!("the id reservations can't be read: {e}")),
+        }
     }
     for warning in &report.warnings {
         eprintln!("warning: {warning}");

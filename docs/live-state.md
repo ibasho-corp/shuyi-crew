@@ -167,10 +167,10 @@ resources, and nothing is refused, but for such an older claim.
 A claim is **refused**, exit 1, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's
-branch and worktree, says whether the holder is live (in this clone,
-after the sweep, it is: its branch and worktree exist) or in another
-clone, whose liveness can't be read here, and gives the safe next steps
-(ticket 0015):
+branch and worktree, says whether the holder is live (its branch and
+worktree exist), a run in this clone whose liveness git can't read
+(ticket 0013), or in another clone, whose liveness can't be read here,
+and gives the safe next steps (ticket 0015), then the sweep's notes:
 
 ```text
 shuyi-crew: refused: this write needs what another run holds:
@@ -200,8 +200,9 @@ command's JSON.
 `release --holder <branch>` frees another run's claims only when this
 clone can see that run is gone. It is refused, freeing nothing, while
 `<branch>`'s branch and worktree both exist, or when its liveness can't
-be read here: a branch that holds refs on `origin` and no claim here (a
-run in another clone), or an `origin` that can't be read. A run at work
+be read here: a probe of its branch or worktree that fails (ticket
+0013), a branch that holds refs on `origin` and no claim here (a run in
+another clone), or an `origin` that can't be read. A run at work
 and one whose chat crashed look the same, so only the user, who can
 tell, frees a live run: `--force --why <reason>`, the reason journaled
 in the `release` event as `forced by the user: <reason>`. `--force` is
@@ -272,6 +273,11 @@ chat leaves both, so its claims hold. Each `claim` and each pass of
 its worktree removed): its claims are released (a `release` event whose
 `why` says what is gone), and each `start` it left open is closed by an
 `outcome-unknown` event, so the history never ends on an open start.
+
+Only a run known to be gone is let go of. When git can't answer
+(it fails to start, the repository can't be opened, the branch's ref is
+broken) or the worktree's path can't be checked, the run is kept, its
+claims and its start untouched, and a warning names it and the error.
 
 ## The watcher
 

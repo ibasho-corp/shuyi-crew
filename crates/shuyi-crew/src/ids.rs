@@ -529,27 +529,47 @@ pub struct GitOrigin {
 }
 
 impl GitOrigin {
-    /// The checkout at `root`, its main branch `main`.
-    pub fn new(root: &Path, main: &str, of: Box<dyn Of>, open: Option<Box<dyn Open>>) -> Self {
-        Self {
+    /// The checkout at `root`, its main branch `main`; an error when git
+    /// can't say whether the clone has `origin`.
+    pub fn new(
+        root: &Path,
+        main: &str,
+        of: Box<dyn Of>,
+        open: Option<Box<dyn Open>>,
+    ) -> Result<Self, String> {
+        Ok(Self {
             root: root.to_path_buf(),
             main: main.to_owned(),
-            remote: git::has_remote(root, refs::REMOTE),
+            remote: git::has_remote(root, refs::REMOTE)?,
             of,
             open,
             listing: None,
-        }
+        })
     }
 
     /// The current branch; a detached `HEAD` is an error.
     pub fn branch(&self) -> Result<String, String> {
         // The full name: `--short` may add `heads/` when a tag shares it.
-        git::text(&self.root, &["symbolic-ref", "-q", "HEAD"])
-            .ok()
-            .and_then(|full| full.strip_prefix("refs/heads/").map(str::to_owned))
-            .ok_or_else(|| {
-                "HEAD is detached; reserve from the branch the change comes from".to_owned()
-            })
+        // Only exit 1 means detached; any other failure is git's reason.
+        let args = ["symbolic-ref", "-q", "HEAD"];
+        let out = git::run(&self.root, &args)?;
+        match out.status.code() {
+            Some(0) => String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .strip_prefix("refs/heads/")
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    "HEAD is detached; reserve from the branch the change comes from".to_owned()
+                }),
+            Some(1) => {
+                Err("HEAD is detached; reserve from the branch the change comes from".to_owned())
+            }
+            _ => Err(format!(
+                "`git {}` failed: {}",
+                args.join(" "),
+                git::reason(&out)
+            )),
+        }
     }
 
     /// The repository the owners name: `origin`'s, `<owner>/<repo>`, or
