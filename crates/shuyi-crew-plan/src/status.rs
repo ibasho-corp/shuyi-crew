@@ -249,6 +249,7 @@ pub const fn code_word(code: Code) -> &'static str {
         Code::Discovered => "discovered",
         Code::Cycle => "cycle",
         Code::Problem => "problem",
+        Code::NoFootprint => "no-footprint",
     }
 }
 

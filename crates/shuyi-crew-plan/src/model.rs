@@ -853,6 +853,11 @@ pub enum Code {
     Cycle,
     /// An open blocking problem a run reported (ticket 3708).
     Problem,
+    /// Its footprint couldn't be read: its command failed, or its answer
+    /// isn't footprint v1 (ticket 0018). What it writes is unknown, so it
+    /// is never started.
+    #[serde(rename = "no-footprint")]
+    NoFootprint,
 }
 
 /// Why an item waits, or why an edge is there: one line of at most

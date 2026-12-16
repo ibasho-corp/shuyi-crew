@@ -12,6 +12,7 @@ use shuyi_crew::cap::{Bound, Cap, SessionNeed, building_sessions, run_cap, with_
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::wave::{self, LiveRun, PlanV1};
 
+use crate::claim;
 use crate::config::Config;
 use crate::problem;
 use crate::run::ProjectCommand;
@@ -71,6 +72,8 @@ pub struct Planned {
     pub live: Vec<LiveRun>,
     /// The journal, as read with `live`.
     pub events: Vec<Event>,
+    /// The ready items `items` listed, in its order.
+    pub ready: Vec<String>,
 }
 
 /// Runs `plan` in the project's root `root`.
@@ -86,6 +89,9 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     }
     if args.json {
         print_json(&planned.plan)?;
+    } else if let Some(line) = wave::nothing_to_start(&planned.plan, &planned.ready, &planned.live)
+    {
+        println!("{line}");
     } else {
         print!("{}", wave::text(&planned.plan));
     }
@@ -96,6 +102,11 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
 /// `agents`, the machine and the usage window (`usage`'s file, or the one
 /// kept): the project's `items`, each one's `footprint`, `conflicts` once
 /// for all, and the live runs from the store, under its lock.
+///
+/// An item whose footprint can't be read is held (`no-footprint`) and the
+/// others planned; when none can be, it is an error. A pair `conflicts`
+/// gives no row, and a run whose branch or worktree is gone, are said on
+/// stderr (ticket 0018).
 pub fn wave(
     root: &Path,
     config: &Config,
@@ -123,42 +134,18 @@ pub fn wave(
             cap: None,
             live,
             events,
+            ready: ids,
         });
     }
 
-    let mut items: Vec<(String, Footprint)> = Vec::new();
-    for id in &ids {
-        let command =
-            ProjectCommand::new("commands.footprint", &commands.footprint, &[("{id}", id)]);
-        let footprint = answers::read(&command.json(root)?).map_err(|e| {
-            format!(
-                "{} printed a footprint of {id} that isn't footprint v1 \
-                 (docs/shuyi-crew-ron.md): {e}",
-                command.name()
-            )
-        })?;
-        items.push((id.clone(), footprint));
-    }
-    // A project's `conflicts` may need two ids or more.
-    let conflicts = if ids.len() >= 2 {
-        let joined = ids.join(" ");
-        let command = ProjectCommand::new(
-            "commands.conflicts",
-            &commands.conflicts,
-            &[("{ids}", &joined)],
-        );
-        answers::read(&command.json(root)?).map_err(|e| {
-            format!(
-                "{} printed conflicts of {joined} that aren't conflicts v1 \
-                 (docs/shuyi-crew-ron.md): {e}",
-                command.name()
-            )
-        })?
-    } else {
-        Conflicts { pairs: Vec::new() }
-    };
+    let (items, no_footprint) = footprints(root, &commands.footprint, &ids)?;
+    let given: Vec<String> = items.iter().map(|(id, _)| id.clone()).collect();
+    let conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
     let (live, events) = live_runs(root)?;
+    for note in gone_runs(root)? {
+        eprintln!("shuyi-crew: {note}");
+    }
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
@@ -180,13 +167,110 @@ pub fn wave(
         wave::verdicts(&conflicts, &planned),
         problem::holds(&events),
     );
-    let plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
+    let mut plan = shuyi_crew_plan::plan(&graph, &wave::running(&live), &params);
+    // An item a run works is never held: the planner leaves it out too.
+    plan.held.extend(
+        no_footprint
+            .iter()
+            .filter(|(id, _)| !live.iter().any(|r| r.item == *id))
+            .map(|(id, e)| shuyi_crew_plan::no_footprint(id.as_str(), e)),
+    );
     Ok(Planned {
         plan,
         cap: Some(cap),
         live,
         events,
+        ready: ids,
     })
+}
+
+/// The items with their footprints, and those whose footprint can't be
+/// read, each with why.
+type Footprints = (Vec<(String, Footprint)>, Vec<(String, String)>);
+
+/// The footprint of each of `ids`, read with the project's `footprint`
+/// command `template` in `root`, and each item whose footprint can't be
+/// read, with why: it is held, never started (what it writes is unknown),
+/// and the others are planned. An error when no item's can be read.
+fn footprints(root: &Path, template: &str, ids: &[String]) -> Result<Footprints, String> {
+    let mut items = Vec::new();
+    let mut no_footprint: Vec<(String, String)> = Vec::new();
+    for id in ids {
+        match footprint(root, template, id) {
+            Ok(footprint) => items.push((id.clone(), footprint)),
+            Err(e) => {
+                eprintln!("shuyi-crew: warning: {e}: {id} is held, never started");
+                no_footprint.push((id.clone(), e));
+            }
+        }
+    }
+    match no_footprint.first() {
+        Some((_, first)) if items.is_empty() => Err(format!(
+            "no ready item has a footprint, so nothing can be planned: {first}"
+        )),
+        _ => Ok((items, no_footprint)),
+    }
+}
+
+/// The project's `conflicts` answer, its command `template`, for `ids`
+/// (none asked for fewer than two, which a project's command may need),
+/// with a warning on stderr naming the pairs it gives no row.
+fn conflicts_of(root: &Path, template: &str, ids: &[String]) -> Result<Conflicts, String> {
+    if ids.len() < 2 {
+        return Ok(Conflicts { pairs: Vec::new() });
+    }
+    let joined = ids.join(" ");
+    let command = ProjectCommand::new("commands.conflicts", template, &[("{ids}", &joined)]);
+    let conflicts: Conflicts = answers::read(&command.json(root)?).map_err(|e| {
+        format!(
+            "{} printed conflicts of {joined} that aren't conflicts v1 \
+             (docs/shuyi-crew-ron.md): {e}",
+            command.name()
+        )
+    })?;
+    let missing = wave::missing_pairs(&conflicts, ids);
+    if let Some(warning) = wave::missing_pairs_warning(&command.name(), ids, &missing) {
+        eprintln!("shuyi-crew: {warning}");
+    }
+    Ok(conflicts)
+}
+
+/// `id`'s footprint, read with the project's `footprint` command `template`
+/// in `root`: an error naming the command when it fails or its answer
+/// isn't footprint v1.
+fn footprint(root: &Path, template: &str, id: &str) -> Result<Footprint, String> {
+    let command = ProjectCommand::new("commands.footprint", template, &[("{id}", id)]);
+    answers::read(&command.json(root)?).map_err(|e| {
+        format!(
+            "{} printed a footprint of {id} that isn't footprint v1 \
+             (docs/shuyi-crew-ron.md): {e}",
+            command.name()
+        )
+    })
+}
+
+/// A warning for each live run whose branch or worktree is gone, read
+/// with git and the file system and never written: `plan` is a reader,
+/// and `watch` (or `claim`) lets go of such a run. A run whose liveness
+/// can't be read is said too (ticket 0018).
+fn gone_runs(root: &Path) -> Result<Vec<String>, String> {
+    let store = Store::open(root)?;
+    let lock = store.lock()?;
+    let mut notes = Vec::new();
+    for (branch, worktree) in claim::runs(&lock)? {
+        match claim::gone(root, &branch, &worktree) {
+            Ok(None) => {}
+            Ok(Some(why)) => notes.push(format!(
+                "warning: the run on `{branch}` looks dead ({why}), yet it counts as \
+                 running here: `shuyi-crew watch --once` lets go of it"
+            )),
+            Err(e) => notes.push(format!(
+                "warning: the run on `{branch}` counts as running, its liveness \
+                 unread: {e}"
+            )),
+        }
+    }
+    Ok(notes)
 }
 
 /// The run's cap in `root`: `agents`, the machine at the project's need,
