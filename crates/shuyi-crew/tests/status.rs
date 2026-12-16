@@ -654,8 +654,10 @@ fn a_blocking_problem_holds_its_item_once_its_session_ends_and_a_resolve_clears_
     )
     .trim()
     .to_owned();
+    // It is a refusal, exit 3, its last line the recovery (ticket 0061).
     let out = crew(&dir, &["problem", "0003", "--resolve", &q, "--ack", &rm]);
     assert!(text(&out.stderr).contains("question Q-7"), "{out:?}");
+    refused_with(&out, "Answer Q-7 first");
     // Without a read id, a resolve is refused.
     let out = crew(&dir, &["problem", "0001", "--resolve", &problem]);
     assert_eq!(out.status.code(), Some(3), "{out:?}");
@@ -788,6 +790,15 @@ fn a_worker_ending_unfinished_twice_is_resumed_once_then_held_and_its_slot_freed
     );
 }
 
+/// Asserts `out` is a refusal (exit 3) whose last line, its recovery,
+/// starts with `recovery` (ticket 0061).
+fn refused_with(out: &std::process::Output, recovery: &str) {
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let e = text(&out.stderr);
+    let last = e.trim_end().lines().last().unwrap_or_default();
+    assert!(last.starts_with(recovery), "{e}");
+}
+
 #[test]
 fn a_problem_without_its_read_id_over_the_limit_or_from_another_run_is_refused() {
     let dir = folder("problem-refused");
@@ -817,11 +828,22 @@ fn a_problem_without_its_read_id_over_the_limit_or_from_another_run_is_refused()
         "{out:?}"
     );
     // Another item's run may not write it.
+    // Another item's run may not write it: a refusal, exit 3, its last
+    // line the recovery (ticket 0061).
     let out = crew(&t2, &["problem", "0001", "--kind", "env", "--what", "x"]);
     assert!(text(&out.stderr).contains("runs `0002`"), "{out:?}");
+    refused_with(&out, "Report it from `0001`'s own run");
 
     let journal = ok(&dir, &["journal"]);
     assert!(!journal.contains("\"kind\":\"problem\""), "{journal}");
+
+    // A broken journal is an error, exit 1, never a refusal.
+    let path = dir.join(".git/shuyi-crew/journal.jsonl");
+    let mut broken = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    broken.push_str("{not json\n");
+    fs::write(&path, broken).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&t1, &["problem", "0001", "--kind", "env", "--what", "x"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
 }
 
 /// A usage reading's file in `dir`: the seven-day window at `used`,

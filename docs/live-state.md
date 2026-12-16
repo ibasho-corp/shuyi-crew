@@ -545,10 +545,11 @@ live run (or one whose liveness can't be read), a `journal start` while
 the branch has another item's start open or the item's start is in
 another worktree, a `journal finish` with no such open start, whose
 run has its outcome already, or that ends a session of a run that isn't
-open, and a refused `--ack`
-([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
-refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
-still exit 1 until tickets 0031 and 0061 give them this code.
+open, a `problem` written from another item's run, a `problem
+--resolve` while its `--ref` question has no answer, and a refused
+`--ack` ([`charter.md`](charter.md)). Their text starts `refused:` (an
+`--ack` refusal's `ack-refused:`). `land`'s holds still exit 1 until
+ticket 0031 gives them this code.
 
 A call that timed out (ticket 0024) is an error, exit 1, never a
 refusal, whatever its text (ticket 0062): what the state says is
