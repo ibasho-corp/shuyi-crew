@@ -19,6 +19,8 @@
 //!   `main`, held by the system while its lander runs ([`LandLock`]), and
 //!   `land.holder`, which landing holds it; `land/`, each landing step's
 //!   output (ticket 3704).
+//! - `watch.pass`: when a watcher's pass last ended, for `status`'s clock
+//!   (ticket 0017).
 //!
 //! A line is written whole, with its newline, and synced before the lock
 //! is let go: a reader takes only lines that end in a newline, so it never
@@ -34,6 +36,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::git;
+use crate::refusal::text as refused;
 
 /// The folder's name in the git common directory.
 pub const DIR: &str = "shuyi-crew";
@@ -52,6 +55,7 @@ const JOURNAL: &str = "journal.jsonl";
 const CLAIMS: &str = "claims.ron";
 const LAND_LOCK: &str = "land.lock";
 const LAND_HOLDER: &str = "land.holder";
+const WATCH_PASS: &str = "watch.pass";
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,12 +154,17 @@ pub enum Kind {
         /// The paths that conflict.
         paths: Vec<String>,
     },
-    /// `a` and `b`, which conflicted, merge cleanly again.
+    /// `a` and `b`, which conflicted, merge cleanly again, or one of them
+    /// is no longer a live run (ticket 0017).
     Cleared {
         /// One side.
         a: String,
         /// The other side.
         b: String,
+        /// Why, when it isn't a clean merge: the side that is gone, and
+        /// how. Absent before ticket 0017 and for a clean merge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
     /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
     /// `action` is `take`, `wait` or `release`.
@@ -501,6 +510,13 @@ pub enum ErrorClass {
     Tool,
 }
 
+/// The outcomes of one word, with no `:<class>`.
+const PLAIN: [(&str, Outcome); 3] = [
+    ("landed", Outcome::Landed),
+    ("abandoned", Outcome::Abandoned),
+    ("ended-unfinished", Outcome::EndedUnfinished),
+];
+
 const CAPS: [(&str, Cap); 4] = [
     ("tool-calls", Cap::ToolCalls),
     ("bytes", Cap::Bytes),
@@ -525,6 +541,16 @@ impl Outcome {
          errored:<class> (api, usage-limit, harness-crash, model-mismatch, tool), \
          ended-unfinished";
 
+    /// Every word [`Outcome::parse`] takes, the closed set: the help lists
+    /// each (ticket 0029's coverage test).
+    #[cfg(test)]
+    pub fn words() -> Vec<String> {
+        let plain = PLAIN.iter().map(|(n, _)| (*n).to_owned());
+        let caps = CAPS.iter().map(|(n, _)| format!("capped:{n}"));
+        let classes = CLASSES.iter().map(|(n, _)| format!("errored:{n}"));
+        plain.chain(caps).chain(classes).collect()
+    }
+
     /// The outcome `word` names, or a refusal naming the allowed words.
     pub fn parse(word: &str) -> Result<Self, String> {
         match Self::read(word) {
@@ -540,12 +566,10 @@ impl Outcome {
     /// doesn't have (an older journal's) is [`Outcome::Other`].
     pub fn read(word: &str) -> Self {
         match word.split_once(':') {
-            None => match word {
-                "landed" => Self::Landed,
-                "abandoned" => Self::Abandoned,
-                "ended-unfinished" => Self::EndedUnfinished,
-                _ => Self::Other(word.to_owned()),
-            },
+            None => PLAIN
+                .iter()
+                .find(|(n, _)| *n == word)
+                .map_or_else(|| Self::Other(word.to_owned()), |(_, o)| o.clone()),
             Some(("capped", c)) => {
                 of(&CAPS, c).map_or_else(|| Self::Other(word.to_owned()), Self::Capped)
             }
@@ -885,6 +909,26 @@ impl Store {
         Ok(format!("out/{name}"))
     }
 
+    /// Records that a watcher's pass ended at `at` (seconds since the
+    /// epoch), in `watch.pass`: `status` shows its age, so a watcher that
+    /// died is seen (ticket 0017).
+    pub fn passed(&self, at: u64) -> Result<(), String> {
+        let path = self.dir.join(WATCH_PASS);
+        let new = self.dir.join(format!("{WATCH_PASS}.new"));
+        fs::write(&new, format!("{at}\n")).map_err(|e| format!("{}: {e}", new.display()))?;
+        fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// When a watcher's pass last ended, `None` when none has here, or
+    /// when what `watch.pass` holds can't be read as a time.
+    pub fn last_pass(&self) -> Option<u64> {
+        fs::read_to_string(self.dir.join(WATCH_PASS))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
     /// Who holds the land lock, as its holder wrote it; empty when none.
     pub fn land_holder(&self) -> String {
         fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default()
@@ -1004,19 +1048,21 @@ impl Locked<'_> {
         let events = self.events()?;
         if let Some(parent) = &with.parent {
             if parent == branch {
-                return Err(format!(
-                    "`--parent {parent}` names this branch: a sub-agent's branch is its own"
-                ));
+                return Err(refused(&format!(
+                    "`--parent {parent}` names this branch: a sub-agent's branch is its own.\n\
+                     Start it from the sub-agent's own branch, or without `--parent`."
+                )));
             }
             let has = open_starts(&events).into_iter().any(|s| {
                 s.branch.as_deref() == Some(parent.as_str())
                     && start_item(s).map(String::as_str) == Some(item)
             });
             if !has {
-                return Err(format!(
+                return Err(refused(&format!(
                     "branch `{parent}` has no open start of `{item}`: a sub-agent's branch \
-                     starts under its parent's run (`shuyi-crew journal start {item}` there first)"
-                ));
+                     starts under its parent's run.\nRun `shuyi-crew journal start {item}` \
+                     on `{parent}` first, then start here again."
+                )));
             }
         }
         if let Some(open) = open_starts(&events)
@@ -1051,20 +1097,20 @@ impl Locked<'_> {
                 return Ok((open.clone(), false));
             }
             if other == item {
-                return Err(format!(
+                return Err(refused(&format!(
                     "branch `{branch}`'s open start of `{item}` ({}) is in worktree {at}, \
                      not this one: a run is one branch in one worktree.\nIf that run is \
                      over, finish it (`shuyi-crew journal finish {item} <outcome>`), then \
                      start here again.",
                     open.id
-                ));
+                )));
             }
-            return Err(format!(
+            return Err(refused(&format!(
                 "branch `{branch}` has an open start of `{other}` ({}): a branch works one \
                  item at a time.\nFinish it first (`shuyi-crew journal finish {other} \
                  <outcome>`), or start `{item}` on a branch of its own.",
                 open.id
-            ));
+            )));
         }
         let event = self.append_any(
             Kind::Start {
@@ -1160,10 +1206,10 @@ impl Locked<'_> {
             if let Some((first, by_finish)) = meant.and_then(|id| replay.outcome_of(id)) {
                 self.sync()?;
                 let next = open_list.unwrap_or_else(|| "`shuyi-crew journal` shows it.".to_owned());
-                return Err(format!(
+                return Err(refused(&format!(
                     "`{item}`'s run of {first} has its outcome already, journaled by \
                      {by_finish}: nothing more to finish.\n{next}"
-                ));
+                )));
             }
             let which = match by {
                 FinishBy::Here => match writer.branch.as_deref() {
@@ -1186,9 +1232,9 @@ impl Locked<'_> {
                      (`shuyi-crew journal` lists the starts)."
                 ),
             };
-            return Err(format!(
+            return Err(refused(&format!(
                 "no open start of `{item}` {which}: nothing to finish.\n{recovery}"
-            ));
+            )));
         };
         ends_an_open_session(outcome, start, of_item.iter().any(|s| s.id == start.id))?;
         let start = start.id.clone();
@@ -1323,12 +1369,14 @@ fn ends_an_open_session(outcome: &Outcome, start: &Event, open: bool) -> Result<
     if outcome.closes() || open {
         return Ok(());
     }
-    Err(format!(
-        "`{}` ends a session of an open run, and {} isn't open: record how its run ended \
-         with a closing outcome (landed, abandoned)",
+    Err(refused(&format!(
+        "`{}` ends a session of an open run, and {} isn't open.\nRecord how its run ended \
+         with a closing outcome: `shuyi-crew journal finish <item> landed` or `abandoned`, \
+         with `--start {}`.",
         outcome.word(),
+        start.id,
         start.id
-    ))
+    )))
 }
 
 /// The number of a whole line's id, `E<n>`.
@@ -1928,7 +1976,11 @@ mod tests {
                 b: w(),
                 paths: vec![],
             },
-            Kind::Cleared { a: w(), b: w() },
+            Kind::Cleared {
+                a: w(),
+                b: w(),
+                why: None,
+            },
             Kind::LandLock {
                 item: w(),
                 lock: w(),
@@ -2058,6 +2110,15 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(finish["start"], "E1");
         assert!(kinds["finish"]["properties"].get("start").is_some());
+        // A cleared's `why` (ticket 0017), left out for a clean merge.
+        let cleared = serde_json::to_value(Kind::Cleared {
+            a: w(),
+            b: w(),
+            why: Some(w()),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cleared["why"], "w");
+        assert!(kinds["cleared"]["properties"].get("why").is_some());
     }
 
     // Guard of ticket 0013: a writer git can't read keeps git's reason, so
@@ -2781,6 +2842,18 @@ mod tests {
     }
 
     #[test]
+    fn every_listed_outcome_parses_and_the_refusal_names_its_parts() {
+        let words = Outcome::words();
+        assert_eq!(words.len(), 12, "{words:?}");
+        for word in &words {
+            let outcome = Outcome::parse(word).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(&outcome.word(), word);
+            let part = word.split_once(':').map_or(word.as_str(), |(_, c)| c);
+            assert!(Outcome::WORDS.contains(part), "{word}: {}", Outcome::WORDS);
+        }
+    }
+
+    #[test]
     fn the_outcome_set_is_closed_and_an_older_word_reads_as_other() {
         for word in [
             "landed",
@@ -2796,6 +2869,7 @@ mod tests {
             "errored:tool",
             "ended-unfinished",
         ] {
+            assert!(Outcome::words().iter().any(|w| w == word), "{word}");
             let outcome = Outcome::parse(word).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(outcome.word(), word);
             assert_eq!(

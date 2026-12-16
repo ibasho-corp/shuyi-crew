@@ -139,6 +139,13 @@ Deviations, each needed to keep the local race closed:
   a gone run with such a claim is kept until the next sweep.
 - A `repush` that timed out now also takes back the new refs the same
   claim had pushed; before, they stayed on `origin` with no claim.
+- Merged with tickets 0017 and 0029, which landed meanwhile: the sweep's
+  clearing of a gone run's conflicts runs in its release's last step,
+  once the run holds no claim; the new refusals go through
+  `refusal::text` (exit 3). A claim whose push timed out exits 1 again,
+  as 0024's test and `docs/live-state.md` say: its text no longer starts
+  `refused: `, which 0029 had turned into exit 3 although a timeout is
+  `origin` broken, not the state saying no.
 
 Tests: `deadline.rs`'s stalled-lock test now checks the ticket's
 outcome (the journal succeeds at once, and `b`'s claim is refused

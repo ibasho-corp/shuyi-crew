@@ -22,6 +22,7 @@ mod live;
 mod plan;
 mod problem;
 mod process;
+mod refusal;
 mod report;
 mod run;
 mod status;
@@ -55,23 +56,80 @@ usage:
                                   `session` sets, slowed by the usage window
                                   `usage record` kept (or <file>), and at
                                   most <n> when you give a count
-  shuyi-crew items                print the items ready to start, one a line,
-                                  its id first
+  shuyi-crew items                print the project's ready items, one a
+                                  line, its id first, as its own command
+                                  lists them: no live runs, no cap. To
+                                  choose what to start, use `plan`
   shuyi-crew footprint <id>       print an item's footprint (JSON)
   shuyi-crew conflicts <id>...    print which items may run together (JSON)
   shuyi-crew plan [--agents <n>] [--usage <file>] [--json]
                                   what can run now: the items to run, the
                                   speculative ones, and each held item with
-                                  why; up to the run's cap (as `cap`)
+                                  why; up to the run's cap (as `cap`). The
+                                  live runs and claims taken in: use it to
+                                  choose what to start
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
 {STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
-Exit: 0 done, 1 an error (the file, a command or its output) or a refused
---ack, 2 bad usage.
+Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage,
+3 refused: the call did nothing because the state says no (a claim, a
+release, a journal start or finish, an --ack), and the refusal's last line
+says what to do instead (docs/live-state.md).
 ";
+
+/// Every subcommand the dispatcher takes, by its leading words. A first
+/// word not here is unknown, so a new subcommand is dispatched only once
+/// it is listed, and the help-coverage test asks the help for each.
+const SUBCOMMANDS: &[&str] = &[
+    "cap",
+    "items",
+    "footprint",
+    "conflicts",
+    "plan",
+    "checks",
+    "status",
+    "context",
+    "charter",
+    "journal",
+    "journal start",
+    "journal finish",
+    "journal usage",
+    "journal rework",
+    "journal --compacted",
+    "claim",
+    "claim --staged",
+    "release",
+    "release --holder",
+    "watch",
+    "watch --once",
+    "watch --until-event",
+    "land",
+    "land --break",
+    "floor push-main",
+    "push-main",
+    "id new",
+    "id reserve",
+    "id check",
+    "harness",
+    "harness launch",
+    "problem",
+    "report",
+    "usage record",
+];
+
+/// Whether `words` start with a subcommand [`SUBCOMMANDS`] lists, the
+/// help or the version, or are none.
+fn listed(words: &[&str]) -> bool {
+    words.first().is_none_or(|first| {
+        matches!(*first, "--help" | "-h" | "help" | "--version" | "-V")
+            || SUBCOMMANDS
+                .iter()
+                .any(|s| s.split(' ').next() == Some(*first))
+    })
+}
 
 /// The help, its live-state lines in.
 fn help() -> String {
@@ -172,6 +230,10 @@ fn main() -> ExitCode {
 /// subcommand, or the exit code of one answered at once: the help, the
 /// version, `cap`, or bad usage.
 fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
+    let unknown = || usage(&format!("unknown arguments `{}`", args.join(" ")));
+    if !listed(words) {
+        return Err(unknown());
+    }
     let subcommand = match words {
         [] | ["--help" | "-h" | "help"] => {
             print!("{}", help());
@@ -241,7 +303,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             Ok(live) => Subcommand::Live(live),
             Err(e) => return Err(usage(&e)),
         },
-        _ => return Err(usage(&format!("unknown arguments `{}`", args.join(" ")))),
+        _ => return Err(unknown()),
     };
     let ids: &[String] = match &subcommand {
         Subcommand::Footprint(id) => std::slice::from_ref(id),
@@ -362,9 +424,10 @@ fn usage(why: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Prints `why` and exits: a refusal with its own code, anything else 1.
 fn error(why: &str) -> ExitCode {
     eprintln!("shuyi-crew: {why}");
-    ExitCode::FAILURE
+    refusal::exit_of(why)
 }
 
 /// `cap`'s flags: the user's count and a usage file.
@@ -467,6 +530,137 @@ mod tests {
             assert!(first.starts_with("  shuyi-crew "), "{first:?}");
             assert!(usage.contains(block.trim_end()), "{first:?}");
         }
+    }
+
+    /// The help's usage block.
+    fn usage_block() -> String {
+        let help = help();
+        let rest = help.split_once("usage:\n").map_or("", |(_, r)| r);
+        rest.split_once("\n\n").map_or(rest, |(u, _)| u).to_owned()
+    }
+
+    #[test]
+    fn the_help_lists_every_subcommand_the_dispatcher_takes() {
+        let usage = usage_block();
+        for form in SUBCOMMANDS {
+            assert!(
+                usage.contains(&format!("  shuyi-crew {form}")),
+                "the help doesn't list `{form}`"
+            );
+        }
+        // And lists none the dispatcher doesn't take.
+        for line in usage.lines() {
+            if let Some(rest) = line.trim_start().strip_prefix("shuyi-crew ") {
+                let first = rest.split(' ').next().unwrap_or_default();
+                assert!(
+                    first.starts_with('-')
+                        || SUBCOMMANDS
+                            .iter()
+                            .any(|s| s.split(' ').next() == Some(first)),
+                    "{line:?}"
+                );
+            }
+        }
+        // A first word not listed is unknown: bad usage, whatever a
+        // module's parser would take.
+        let words = ["frobnicate"];
+        let args = ["frobnicate".to_owned()];
+        assert!(matches!(subcommand(&words, &args), Err(c) if c == ExitCode::from(2)));
+        // Each listed form, with its arguments, is taken (cap and harness
+        // answer at once: they are left to their own tests).
+        for words in [
+            &["items"][..],
+            &["footprint", "0001"],
+            &["conflicts", "0001", "0002"],
+            &["plan", "--json"],
+            &["checks"],
+            &["status"],
+            &["context", "0001"],
+            &["charter"],
+            &["journal"],
+            &["journal", "start", "0001"],
+            &["journal", "finish", "0001", "landed"],
+            &[
+                "journal",
+                "usage",
+                "0001",
+                "--harness",
+                "h",
+                "--role",
+                "worker",
+                "--effort",
+                "low",
+                "--file",
+                "u.json",
+            ],
+            &["journal", "rework", "0001", "--caused-by", "0002"],
+            &["journal", "--compacted"],
+            &["claim", "a.rs"],
+            &["claim", "--staged"],
+            &["release"],
+            &["release", "--holder", "b"],
+            &["watch"],
+            &["watch", "--once"],
+            &["watch", "--until-event", "--after", "E1"],
+            &["land", "0001"],
+            &["land", "--break"],
+            &["floor", "push-main", "yes"],
+            &["push-main"],
+            &["id", "new", "ticket"],
+            &["id", "reserve", "ticket", "0001"],
+            &["id", "check"],
+            &["problem", "0001", "--kind", "env", "--what", "w"],
+            &["report", "0001", "--file", "r.json"],
+            &["usage", "record", "--harness", "claude-code"],
+        ] {
+            let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            assert!(subcommand(words, &args).is_ok(), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn the_help_lists_every_outcome_finish_takes_and_says_an_unlisted_one_is_refused() {
+        let usage: String = usage_block()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let words = store::Outcome::words();
+        for word in &words {
+            assert!(
+                usage.contains(&format!("{word},")) || usage.contains(&format!("{word} ")),
+                "the help doesn't list the outcome `{word}`"
+            );
+        }
+        // The set is closed: the parser refuses an unlisted word, so the
+        // help may not say it takes any.
+        assert!(store::Outcome::parse("no-such-outcome").is_err());
+        assert!(!usage.contains("any id"), "{usage}");
+        assert!(usage.contains("any other word is bad usage"), "{usage}");
+    }
+
+    #[test]
+    fn the_help_says_when_to_use_each_subcommand_rather_than_its_sibling() {
+        let usage: String = usage_block()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for said in [
+            "To choose what to start, use `plan`",
+            "use it to choose what to start",
+            "the pre-commit hook's, run before every commit, never an agent's to call",
+            "before you write them",
+            "once this clone sees that run is gone",
+            "the user's, for a run they say is abandoned",
+            "one pass, then exit 0",
+            "the conductor's background loop",
+        ] {
+            assert!(usage.contains(said), "{said}");
+        }
+        let help = help();
+        assert!(
+            help.contains(&format!("{} refused", refusal::CODE)),
+            "{help}"
+        );
     }
 
     #[test]

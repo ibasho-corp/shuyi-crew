@@ -316,7 +316,8 @@ fn a_journal_call_while_a_claims_push_stalls_succeeds_at_once() {
     // The pending claim holds: `b`'s claim of `rules` is refused, naming it.
     stage_rules(&b, "two, by b");
     let out = crew_within(&b, &["claim", "--staged"], 30);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    // A refusal (ticket 0029).
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
     let err = stderr(&out);
     assert!(
         err.contains("rules (rules.txt) is being claimed by branch `a`"),
@@ -491,7 +492,11 @@ fn two_claims_of_one_resource_started_together_hold_it_once_over_20_runs() {
             .iter()
             .find(|(_, _, o)| !o.status.success())
             .unwrap_or_else(|| panic!("run {run}: no claim was refused"));
-        assert_eq!(lost.status.code(), Some(1), "run {run}: {lost:?}");
+        assert_eq!(
+            lost.status.code(),
+            Some(3),
+            "run {run}: a refusal: {lost:?}"
+        );
         let err = stderr(lost);
         assert!(
             err.contains("refused: this write needs what another run holds")

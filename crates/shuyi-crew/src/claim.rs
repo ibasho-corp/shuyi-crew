@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 use crate::git;
 use crate::refs::{self, NotCreated};
+use crate::refusal;
 use crate::store::{
     Claim, Kind, Locked, Op, Pending, SharedRef, Store, Writer, open_starts, parent_holder,
     start_item,
@@ -276,17 +277,20 @@ This is not a question for the user. Your next steps:
   2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
   3. or wait for that run to land, then commit again.";
 
-/// The agent's text of a claim refused on `held`: each line, the next
-/// steps, and `release --holder` only for a run the user says is
-/// abandoned. It never offers `--force`: the pre-commit hook shows it to
-/// unattended workers.
-pub fn refusal(held: &[Held]) -> String {
+/// The agent's text of a claim refused on `held`: each line, then
+/// `notes` (the sweep's), `release --holder` only for a run the user says
+/// is abandoned, and the next steps last, so its last line names the
+/// recovery (ticket 0029). It never offers `--force`: the pre-commit hook
+/// shows it to unattended workers.
+pub fn refusal(held: &[Held], notes: &[String]) -> String {
     let lines: Vec<String> = held.iter().map(Held::line).collect();
-    format!(
-        "refused: this write needs what another run holds:\n{}\n{NEXT_STEPS}\n\
-         `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.",
+    let notes: String = notes.iter().flat_map(|n| [n.as_str(), "\n"]).collect();
+    refusal::text(&format!(
+        "this write needs what another run holds:\n{}\n{notes}\
+         `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.\n\
+         {NEXT_STEPS}",
         lines.join("\n")
-    )
+    ))
 }
 
 /// Claims `wanted` for `branch`, whose worktree is `worktree`, after
@@ -323,13 +327,13 @@ pub fn claim(
                 drop(lock);
                 let secs = deadline::get().lock_wait;
                 if since.elapsed() >= Duration::from_secs(secs) {
-                    return Err(format!(
-                        "refused: {} is pending for `{}` in process {}, which hasn't finished \
-                         with it in {secs}s: nothing is claimed. Try again.",
+                    return Err(refusal::text(&format!(
+                        "{} is pending for `{}` in process {}, which hasn't finished with \
+                         it in {secs}s: nothing is claimed.\nTry again.",
                         c.resource,
                         c.branch,
                         c.pending.map_or(0, |p| p.pid)
-                    ));
+                    )));
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -348,7 +352,7 @@ pub fn claim(
         Pushed::Lost(lost) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            return Err(refused_with_notes(&[lost], &done.notes));
+            return Err(refusal(&[lost], &done.notes));
         }
         Pushed::TimedOut(why) => {
             claims.claims.retain(|c| !ours(c));
@@ -363,16 +367,12 @@ pub fn claim(
         lock.write_claims(&claims)?;
         drop(lock);
         take_back(root, &pushed.created, &mut done.notes);
-        let mut text = format!(
-            "refused: `{}`'s claims were released while this claim pushed its refs: nothing \
-             is claimed. Try again.",
+        let notes: String = done.notes.iter().flat_map(|n| [n.as_str(), "\n"]).collect();
+        return Err(refusal::text(&format!(
+            "`{}`'s claims were released while this claim pushed its refs: nothing is \
+             claimed.\n{notes}Try again.",
             first.holder
-        );
-        for n in &done.notes {
-            text.push('\n');
-            text.push_str(n);
-        }
-        return Err(text);
+        )));
     }
     let mut shared = pushed.shared;
     if !first.new.is_empty() {
@@ -474,7 +474,7 @@ fn first_phase(
         }
     }
     if !refusals.is_empty() {
-        return Err(refused_with_notes(&refusals, &done.notes));
+        return Err(refusal(&refusals, &done.notes));
     }
     if let Some(c) = claims.claims.iter().find(|c| {
         c.branch == holder && c.pending.is_some() && wanted.iter().any(|w| w.resource == c.resource)
@@ -585,18 +585,6 @@ fn refs_to_push(
         }
     }
     Ok((refs, again))
-}
-
-/// [`refusal`]'s text of `held`, then `notes`: the sweep's notes (a run
-/// kept because its liveness can't be read) explain a refusal too, so
-/// they are never dropped.
-fn refused_with_notes(held: &[Held], notes: &[String]) -> String {
-    let mut text = refusal(held);
-    for n in notes {
-        text.push('\n');
-        text.push_str(n);
-    }
-    text
 }
 
 /// What another branch than `branch` holds of `wanted`: each resource it
@@ -807,12 +795,14 @@ fn take_back(root: &Path, created: &[(String, String)], notes: &mut Vec<String>)
     }
 }
 
-/// The refusal of a claim a network call of which timed out (`why`):
+/// The error of a claim a network call of which timed out (`why`):
 /// whether `origin` took its ref is unknown, so nothing is claimed and the
-/// commit is refused (ticket 0024). `notes` are said too.
+/// commit is refused (ticket 0024). `notes` are said too. It is an error,
+/// exit 1, not a refusal (ticket 0029): `origin` broke, the state didn't
+/// say no.
 fn refused_timed_out(why: &str, notes: &[String]) -> String {
     let mut text = format!(
-        "refused: {why}. {} didn't answer in time, so whether it holds the claim is \
+        "{why}. {} didn't answer in time, so whether it holds the claim is \
          unknown: nothing is claimed, and the commit is refused. Try again once {} \
          answers.",
         refs::REMOTE,
@@ -998,6 +988,18 @@ fn release_where(
     }
     if gone && !claims.claims.iter().any(|c| c.branch == holder) {
         close_starts(&lock, writer, holder, why)?;
+        // Its branch is never merged again: each pair of it still in
+        // conflict is cleared, saying why (ticket 0017).
+        let cleared = crate::watch::clear(&lock, writer, |side| {
+            (side == holder).then(|| why.to_owned())
+        })?;
+        for e in cleared {
+            if let Kind::Cleared { a, b, .. } = &e.kind {
+                freed
+                    .notes
+                    .push(format!("cleared the conflict of `{a}` / `{b}` ({})", e.id));
+            }
+        }
         freed.let_go = true;
     }
     lock.write_claims(&claims)?;
@@ -1016,7 +1018,12 @@ fn delete_refs(
     holder: &str,
     notes: &mut Vec<String>,
 ) -> Result<(usize, Vec<String>), String> {
-    let remote = git::has_remote(root, refs::REMOTE)?;
+    // A remote git can't read is a warning: the refs recorded as pushed
+    // are still deleted, and the run is still let go of (ticket 0017).
+    let remote = git::has_remote(root, refs::REMOTE).unwrap_or_else(|e| {
+        notes.push(format!("warning: {e}"));
+        true
+    });
     let mut deleted = Vec::new();
     for r in doomed {
         if !r.pushed && !remote {
@@ -1115,18 +1122,18 @@ pub fn release_holder(
             match gone(root, holder, &c.worktree) {
                 Ok(Some(_)) => None,
                 Ok(None) => Some(format!(
-                    "refused: `{holder}` is {LIVE} ({}), and a run at work looks the same \
+                    "`{holder}` is {LIVE} ({}), and a run at work looks the same \
                      as one whose chat crashed. Its claims are kept.",
                     c.worktree
                 )),
                 Err(e) => Some(format!(
-                    "refused: `{holder}`'s liveness can't be read here ({e}), so it counts \
+                    "`{holder}`'s liveness can't be read here ({e}), so it counts \
                      as live. Its claims are kept."
                 )),
             }
         } else if theirs_on_origin > 0 {
             Some(format!(
-                "refused: `{holder}` holds {} on {} and no claim here: a run in another \
+                "`{holder}` holds {} on {} and no claim here: a run in another \
                  clone, whose liveness can't be read here. Its refs on {} are kept.",
                 count(theirs_on_origin, "ref"),
                 refs::REMOTE,
@@ -1134,7 +1141,7 @@ pub fn release_holder(
             ))
         } else if on_origin.is_none() {
             Some(format!(
-                "refused: `{holder}` holds no claim here, and {} can't be read, so its \
+                "`{holder}` holds no claim here, and {} can't be read, so its \
                  liveness can't be read here. Nothing is released.",
                 refs::REMOTE
             ))
@@ -1142,7 +1149,7 @@ pub fn release_holder(
             None
         };
         if let Some(why) = unreadable {
-            return Err(format!("{why}\n{}", not_yours()));
+            return Err(refusal::text(&format!("{why}\n{}", not_yours())));
         }
     }
     let why = force.map_or_else(
@@ -1185,8 +1192,8 @@ pub fn release_holder(
 /// What a refusal to free a live run tells the agent to do instead.
 fn not_yours() -> String {
     format!(
-        "{NEXT_STEPS}\nFreeing it is the user's call, for a run they say is abandoned: \
-         `--force` is the user's flag, never an agent's."
+        "Freeing it is the user's call, for a run they say is abandoned: \
+         `--force` is the user's flag, never an agent's.\n{NEXT_STEPS}"
     )
 }
 
@@ -1225,12 +1232,13 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Lets go of every run that is gone (its branch deleted or its worktree
-/// removed): releases its claims, and closes each of its open starts with
-/// an `outcome-unknown` event, so the history never ends on an open start.
-/// A live run's pending claim whose process is gone (it died between a
-/// claim's steps, ticket 0059) is released too. Returns what it did, a
-/// line each. It takes the store's lock itself, and holds it through no
-/// network call.
+/// removed): releases its claims, closes each of its open starts with an
+/// `outcome-unknown` event, so the history never ends on an open start,
+/// and clears each of its pairs still in conflict (ticket 0017). A live
+/// run's pending claim whose process is gone (it died between a claim's
+/// steps, ticket 0059) is released too. Returns what it did, a line each.
+/// It takes the store's lock itself, and holds it through no network
+/// call.
 ///
 /// A run whose liveness can't be read (git can't answer, the worktree's
 /// path can't be checked) is kept, never released or closed, with a note
@@ -1435,7 +1443,7 @@ mod tests {
 
     #[test]
     fn the_refusal_gives_three_safe_steps_and_never_offers_force() {
-        let text = refusal(&every_case(false));
+        let text = refusal(&every_case(false), &["a note".to_owned()]);
         for step in [
             "This is not a question for the user",
             "1. commit what doesn't need it",
@@ -1448,6 +1456,15 @@ mod tests {
         // The pre-commit hook shows this to unattended workers.
         assert!(!text.contains("--force"), "{text}");
         assert!(!not_yours().contains("--force --why"), "{}", not_yours());
+        // A refusal, whose last line names the recovery (ticket 0029),
+        // the sweep's notes before the steps.
+        let last = NEXT_STEPS.lines().last().unwrap_or_default();
+        for text in [text, not_yours()] {
+            assert_eq!(text.lines().last(), Some(last), "{text}");
+        }
+        let text = refusal(&every_case(false), &["a note".to_owned()]);
+        assert!(refusal::is(&text), "{text}");
+        assert!(text.find("a note") < text.find(NEXT_STEPS), "{text}");
     }
 
     #[test]

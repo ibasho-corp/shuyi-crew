@@ -189,22 +189,23 @@ until its branch lets go of it, since the project may name that resource
 otherwise now. Without a `resources` command, the paths are the only
 resources, and nothing is refused, but for such an older claim.
 
-A claim is **refused**, exit 1, claiming nothing, when another run
+A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's
 branch and worktree, says whether the holder is live (its branch and
 worktree exist), a run in this clone whose liveness git can't read
 (ticket 0013), or in another clone, whose liveness can't be read here,
-and gives the safe next steps (ticket 0015), then the sweep's notes:
+then the sweep's notes, and last the safe next steps (ticket 0015), so
+its last line names the recovery (ticket 0029):
 
 ```text
 shuyi-crew: refused: this write needs what another run holds:
   rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a), a live run: its branch and its worktree exist
+`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 This is not a question for the user. Your next steps:
   1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
   2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
   3. or wait for that run to land, then commit again.
-`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 ```
 
 The line reads `held by branch `a` …; this write needs it exclusively`
@@ -223,7 +224,8 @@ command's JSON.
 ### Releasing another run's claims
 
 `release --holder <branch>` frees another run's claims only when this
-clone can see that run is gone. It is refused, freeing nothing, while
+clone can see that run is gone. It is refused (exit 3), freeing nothing,
+ending on the same next steps, while
 `<branch>`'s branch and worktree both exist, or when its liveness can't
 be read here: a probe of its branch or worktree that fails (ticket
 0013), a branch that holds refs on `origin` and no claim here (a run in
@@ -355,6 +357,12 @@ of it, as a release does; the run is let go of, its starts closed, once
 it holds no claim. One a claim of which another process is claiming or
 releasing now is kept, with a warning, and the next sweep tries again.
 
+Each pair naming its branch whose last state is a conflict gets a
+`cleared` event whose `why` says what is gone (ticket 0017): the branch
+is never merged again, so nothing else would clear it, and a conductor
+that pauses on conflicts would keep the other side paused with nothing
+saying why.
+
 Only a run known to be gone is let go of. When git can't answer
 (it fails to start, the repository can't be opened, the branch's ref is
 broken) or the worktree's path can't be checked, the run is kept, its
@@ -380,6 +388,21 @@ pair that keeps conflicting is one event, across passes and across
 watchers. `--once` runs one pass. A base that doesn't exist is left out,
 with a note.
 
+A run that ends by `finish` or `release` rather than by the sweep is no
+longer live either: the next pass clears each of its pairs still in
+conflict, with `why` "`<branch>` is no longer a live run". A `cleared`
+with no `why` is a pair that merged cleanly again.
+
+Only the store's errors end the watcher (ticket 0017). A pair git can't
+merge, such as one whose branch was deleted after the pass read the
+runs or whose ref git can't read, is a warning naming the pair and
+git's reason, its state kept, and the pass goes on to the other pairs.
+Each side is resolved to a commit before the merge: `git merge-tree`
+exits 1, its "they conflict", for a side it can't read too. Each pass
+ends by writing its time to `watch.pass` in the store, and `status`'s
+clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
+so a watcher that died is seen, never read as "no conflicts".
+
 The watcher only reports. Pausing a run on a conflict is the
 conductor's (3708), which reads the event.
 
@@ -395,3 +418,25 @@ it starts ends it at its first pass; a pass that writes none doesn't.
 A harness that notifies on a background command's exit runs it so, and
 the conductor starts it again with its new cursor once it has handled
 them.
+
+## Exit codes
+
+Shuyi Crew exits with one of four codes (ticket 0029), so an agent tells
+"refused, here is the recovery" from "broken":
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | an error: a file, git, or a project command or its output broke |
+| 2 | bad usage: an unknown subcommand, flag or value (an outcome `finish` doesn't take), with the help |
+| 3 | refused: the call did nothing because the state says no, and the refusal's last line names what to do instead |
+
+The refusals are: a claim of what another run holds, a release of a
+live run (or one whose liveness can't be read), a `journal start` while
+the branch has another item's start open or the item's start is in
+another worktree, a `journal finish` with no such open start, whose
+run has its outcome already, or that ends a session of a run that isn't
+open, and a refused `--ack`
+([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
+refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
+still exit 1 until tickets 0031 and 0061 give them this code.
