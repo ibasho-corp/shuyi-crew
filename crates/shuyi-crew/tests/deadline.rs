@@ -669,6 +669,32 @@ fn an_items_command_that_never_ends_fails_the_plan_naming_it() {
     );
 }
 
+/// A command stopped at its deadline keeps what it wrote to stderr, and
+/// its error carries it (ticket 0026): it is written straight into the
+/// store, never held in a pipe the stop drops.
+#[test]
+fn a_command_stopped_at_its_deadline_keeps_its_stderr() {
+    let main = folder("items-sleeps-noisy/repo");
+    let items = format!("echo waiting on the lock 1>&2 && {}", sleeper());
+    repo(
+        &main,
+        &Project {
+            items: &items,
+            deadlines: "(command_secs: 1)",
+            ..Project::default()
+        },
+    );
+    let out = crew_within(&main, &["plan"], 60);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("timed out after 1s: `commands.items`"),
+        "{err}"
+    );
+    assert!(err.contains("\nits stderr (all of it in "), "{err}");
+    assert!(err.contains("\n  waiting on the lock"), "{err}");
+}
+
 // Until ticket 0018 holds such an item (`no-footprint`), a footprint
 // command that times out fails the plan.
 #[test]

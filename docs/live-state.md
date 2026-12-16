@@ -20,6 +20,7 @@ tracks and `cargo clean` doesn't touch:
 | `claims.ron` | the resources each live run holds |
 | `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it ([`land.md`](land.md)) |
 | `land/<item>/<step>.log` | each landing step's output |
+| `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is

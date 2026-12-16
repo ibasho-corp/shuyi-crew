@@ -28,6 +28,7 @@ mod refusal;
 mod report;
 mod run;
 mod status;
+mod stderr;
 mod store;
 mod usage_cmd;
 mod watch;
@@ -79,7 +80,14 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --help               print this help
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --verbose <subcommand> ...
+                                  as <subcommand>, the project's commands'
+                                  standard error shown as they write it.
+                                  Without it, a command's standard error is
+                                  kept in the store: one line per command
+                                  says how many lines and where, and a
+                                  failure's error carries its last 20
+  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
@@ -176,7 +184,13 @@ enum Subcommand {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--verbose` comes first, before the subcommand, so no free text a
+    // subcommand takes is ever read as it (ticket 0026).
+    if args.first().is_some_and(|a| a == "--verbose") {
+        args.remove(0);
+        stderr::set_verbose(true);
+    }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A state-changing call quotes a read id (ticket 3705): its flags are
     // taken out here, and checked once the project is read.
@@ -241,6 +255,8 @@ fn main() -> ExitCode {
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
+    // Before the error, so a refusal's recovery stays the last line.
+    stderr::print_summary();
     match result {
         Ok(code) => code,
         Err(e) => error(&e),
@@ -415,7 +431,12 @@ fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
             Ok(()) => println!("pass  {}", command.line),
             Err(why) => {
                 passed = false;
-                println!("fail  {}  ({why})", command.line);
+                // The exit on the line, its stderr's last lines after it.
+                let (exit, tail) = why.split_once('\n').unwrap_or((why, ""));
+                println!("fail  {}  ({exit})", command.line);
+                if !tail.is_empty() {
+                    println!("{tail}");
+                }
             }
         }
     }
