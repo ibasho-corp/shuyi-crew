@@ -96,13 +96,14 @@
       }
     },
     "conflict": {
-      "description": "`a` and `b` (two branches, or a branch and the base) no longer merge cleanly; `paths` conflict.",
+      "description": "`a` and `b` (two branches, or a branch and the base) no longer merge cleanly; `paths` conflict. `mechanical` (v1.1, ticket 0019; left out when none is) lists those of them `land` resolves: in a resource the project's `resources` answer marks `regenerated`, with a stage on both sides, and deleted by no commit of a run's range.",
       "required": ["kind", "a", "b", "paths"],
       "properties": {
         "kind": { "const": "conflict" },
         "a": { "type": "string" },
         "b": { "type": "string" },
-        "paths": { "type": "array", "items": { "type": "string" } }
+        "paths": { "type": "array", "items": { "type": "string" } },
+        "mechanical": { "type": "array", "items": { "type": "string" } }
       }
     },
     "cleared": {

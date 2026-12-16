@@ -374,19 +374,76 @@ no `outcome-unknown` is journaled, and the next sweep tries again.
 ## The watcher
 
 ```text
-shuyi-crew watch [--every <seconds>] [--once] [--base <ref>] [--until-event --after E<n>]
+shuyi-crew watch [--every <seconds>] [--once] [--base <ref>] [--fetch] [--until-event --after E<n>]
 ```
 
 Every `--every` seconds (60), it merges every pair of live branches,
-and each with `--base` (`origin/main`), in memory (`git merge-tree
---write-tree`, which writes nothing to any worktree). The live branches
-are those with a claim or an open start. A pair that starts to conflict,
-or conflicts on other paths than before, is a `conflict` event naming
-both sides and the paths; a pair that merges cleanly again is a
-`cleared` event. What the journal last said of a pair is its state, so a
-pair that keeps conflicting is one event, across passes and across
-watchers. `--once` runs one pass. A base that doesn't exist is left out,
-with a note.
+and each with the base, in memory (`git merge-tree --write-tree`, which
+writes nothing to any worktree). The live branches are those with a
+claim or an open start. A pair that starts to conflict, or conflicts on
+other paths than before, or on the same paths marked otherwise, is a
+`conflict` event naming both sides and the paths; a pair that merges
+cleanly again is a `cleared` event. What the journal last said of a pair
+(its paths and their marks) is its state, so a pair that keeps
+conflicting is one event, across passes and across watchers. `--once`
+runs one pass. A base that doesn't exist is left out, with a note.
+
+**The base** is the `main` an item lands on, as `land` rebases on it
+(ticket 0019, [`land.md`](land.md), step 2): the local `<main>`
+(`land.main`) for a project landing on it (`LocalMain`, the default, so
+a project without a remote is watched against its local `main`), and
+`origin/<main>` for one landing by pull request. `--base <ref>` names
+another.
+
+**How stale it may be.** The local `main` is as current as the clone:
+a landing moves it. `origin/<main>` is what this clone last fetched,
+and nothing else in Shuyi Crew fetches it but `land`. Without
+`--fetch`, a landing made from another clone or on the forge is not a
+conflict for the runs here until something fetches it. With `--fetch`,
+each pass first fetches `origin`'s `<main>`, and nothing else, into
+`origin/<main>` (`git fetch --no-recurse-submodules
+--no-write-fetch-head --no-tags origin
++refs/heads/<main>:refs/remotes/origin/<main>`): the destination is
+explicit, as a bare `git fetch origin <main>` moves `origin/<main>` only
+when the clone's fetch refspec covers it; no tag is made; and no
+submodule is fetched, so a submodule whose remote can't be reached
+fails nothing. The base is then as stale as one pass (`--every`). A
+clone without `origin`, or a fetch that fails, is a note, and the pass
+compares with what was last fetched. Nothing is pushed.
+
+**Mechanical conflicts.** The paths of a `conflict` that `land` resolves
+on its own are listed again in its `mechanical` (left out when none is;
+journal schema v1.1, which an older reader passes over). A path is
+mechanical when:
+
+- the project's `resources` command, given the conflicting paths, puts
+  it in a resource marked `regenerated` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)):
+  `land.regenerate` rewrites it, and `land.mechanical`, which prints the
+  paths of the `regenerated` resources, takes `main`'s side of it in the
+  rebase. A lockfile two items each add a dependency to is one;
+- both sides have it: a path either side deleted (no stage 2 or no
+  stage 3 entry in `merge-tree`'s output) is no regenerated file's
+  conflict, and `regenerate` need not write it back;
+- and no commit of a run's range (from its fork with the base to its
+  tip; for two runs, either's) deletes it, though a later one adds it
+  back: the merge of the tips shows all three stages, but the rebase
+  replays that commit and stops on the deletion (`git log
+  --diff-filter=D`).
+
+A resource the answer doesn't mark `regenerated` makes no path
+mechanical, an append-only one among them: two appends at the same end
+of a file conflict in content, the rebase stops on it, and no step of
+`land` resolves it. A `resources` command that fails is a note, and no
+path is marked: a conflict is never hidden. The conductor pauses a run
+only on a conflict with a path that isn't mechanical
+([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+
+**Submodules.** When both sides move a submodule, `merge-tree`
+fast-forwards it only if this clone has both commits, and otherwise
+reports a conflict, which the watcher journals as it is, not
+mechanical. `land`'s rebase, lacking the same commits, stops on it too,
+so the pause is not needless there; `--fetch` stays non-recursive, and
+the submodule is judged with the commits this clone has.
 
 A run that ends by `finish` or `release` rather than by the sweep is no
 longer live either: the next pass clears each of its pairs still in
