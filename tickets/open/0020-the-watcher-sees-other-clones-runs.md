@@ -2,7 +2,7 @@
 id: "0020"
 title: "The watcher sees other clones' runs, read-only: it merges each live branch against origin's branches that hold claim refs or open PRs"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo

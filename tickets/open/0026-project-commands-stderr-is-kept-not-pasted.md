@@ -2,7 +2,7 @@
 id: "0026"
 title: "A project command's standard error is kept in the store, not pasted into every answer: one summary line on success, its tail on failure"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo

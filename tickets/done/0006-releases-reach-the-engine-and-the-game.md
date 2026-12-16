@@ -2,7 +2,7 @@
 id: "0006"
 title: "A Shuyi Crew release reaches the engine that pins it: it is tested against Shuyi Engine's main, wakes the engine's watcher, and lists which releases the engine is green on"
 type: infra
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: done

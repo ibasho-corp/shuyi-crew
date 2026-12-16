@@ -2,7 +2,7 @@
 id: "0061"
 title: "A refused problem or resolve exits with the refusal code, its last line the recovery"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
 status: done

@@ -2,7 +2,7 @@
 id: "0029"
 title: "The help says when to use each subcommand rather than its sibling and lists every accepted value, and a refusal has an exit code apart from an error"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: done

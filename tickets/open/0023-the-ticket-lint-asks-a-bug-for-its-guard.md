@@ -2,7 +2,7 @@
 id: "0023"
 title: "The ticket lint asks a done bug for its `Guard:` line, as `AGENTS.md` rule 14 says it does"
 type: bug
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
 status: todo

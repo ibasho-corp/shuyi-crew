@@ -2,7 +2,7 @@
 id: "0047"
 title: "A question's clips play at full rate beside the chat: the project's clip command names them, the pane plays both options in step, and a page this machine serves plays the real video"
 type: feature
-milestone: First release
+milestone: "Engine: studio"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo

@@ -2,7 +2,7 @@
 id: "0056"
 title: "Shuyi Crew's own skills say that merge order matters only when one PR fixes another's failure, and that a PR building on another's waits as a draft, so no session asks about the order of green features"
 type: infra
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
 status: todo
