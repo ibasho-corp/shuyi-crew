@@ -207,7 +207,7 @@ impl Open for CommandOpen {
 }
 
 /// The checkout at `root`, reached through the project's `ids` commands.
-pub fn origin(root: &Path, config: &Config, ids: &crate::config::Ids) -> GitOrigin {
+pub fn origin(root: &Path, config: &Config, ids: &crate::config::Ids) -> Result<GitOrigin, String> {
     GitOrigin::new(
         root,
         &config.land.main,
@@ -245,7 +245,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
         ));
     };
     let kinds = section.kinds();
-    let origin = origin(root, config, section);
+    let origin = origin(root, config, section)?;
     let ids = Ids::new(&origin, &kinds, Says::default());
     match args {
         Args::New {
@@ -356,7 +356,7 @@ pub fn guard(root: &Path, config: &Config, base: &str) -> Result<Guarded, String
         });
     };
     let kinds = section.kinds();
-    let origin = origin(root, config, section);
+    let origin = origin(root, config, section)?;
     let ids = Ids::new(&origin, &kinds, Says::default());
     let owner = origin.checkout_owner();
     let report = ids.check(&Change {
@@ -385,7 +385,7 @@ pub fn still_reserved(root: &Path, config: &Config, guarded: &Guarded) -> Result
         return Ok(());
     }
     let kinds = section.kinds();
-    let origin = origin(root, config, section);
+    let origin = origin(root, config, section)?;
     Ids::new(&origin, &kinds, Says::default())
         .still_held(&guarded.held, owner)
         .map_err(|errors| errors.join("\n"))

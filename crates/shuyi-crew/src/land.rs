@@ -166,7 +166,7 @@ fn land(
     wait: Option<Duration>,
 ) -> Result<ExitCode, String> {
     let land = &config.land;
-    if land.to == Target::PullRequest && !git::has_remote(root, refs::REMOTE) {
+    if land.to == Target::PullRequest && !git::has_remote(root, refs::REMOTE)? {
         return Err(format!(
             "`land.to` is `PullRequest`, which needs an `{}` remote",
             refs::REMOTE
@@ -184,7 +184,7 @@ fn land(
             "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
         );
     }
-    let before = git::head(root).ok_or("this branch has no commit yet")?;
+    let before = git::head(root)?.ok_or("this branch has no commit yet")?;
     // A Ctrl-C reaches the step's command too, which ends, failing the
     // step: the landing then lets go of the lock as for any failure.
     let _ = ctrlc::set_handler(|| STOPPED.store(true, Ordering::SeqCst));
@@ -682,7 +682,7 @@ impl Lander<'_> {
         // A commit made while it waited would be lost by a failure's reset
         // to where the branch was before: the landing starts again instead.
         let branch = git::branch(self.root)?;
-        let head = git::head(self.root).unwrap_or_default();
+        let head = git::head(self.root)?.unwrap_or_default();
         if branch != self.branch || head != self.before {
             return Err(Failure::new(format!(
                 "the branch moved while the landing waited for the lock (now `{branch}` at {head}): land again"
@@ -763,7 +763,7 @@ impl Lander<'_> {
         }
         taken.sort();
         taken.dedup();
-        let head = git::head(self.root);
+        let head = git::head(self.root)?;
         self.step_event(Journaled::Rebase, true, None, None, head, taken)?;
         Ok(())
     }
@@ -820,7 +820,7 @@ impl Lander<'_> {
             return Ok(());
         }
         eprintln!("shuyi-crew: ids: each new id reserved for {}", self.branch);
-        let head = git::head(self.root).ok_or("no HEAD")?;
+        let head = git::head(self.root)?.ok_or("no HEAD")?;
         match crate::id::guard(self.root, self.config, &self.onto) {
             Ok(guarded) => {
                 for warning in &guarded.warnings {
@@ -853,7 +853,7 @@ impl Lander<'_> {
     /// `HEAD` itself without `ids`.
     fn ids_publish(&self) -> Result<String, Failure> {
         if self.config.ids.is_none() {
-            return Ok(git::head(self.root).ok_or("no HEAD")?);
+            return Ok(git::head(self.root)?.ok_or("no HEAD")?);
         }
         let refused = |why: String, output: Option<String>| {
             self.step_event(Journaled::Ids, false, None, None, None, Vec::new())?;
@@ -869,7 +869,7 @@ impl Lander<'_> {
                 None,
             );
         };
-        let head = git::head(self.root).ok_or("no HEAD")?;
+        let head = git::head(self.root)?.ok_or("no HEAD")?;
         if head != *checked {
             return refused(
                 format!(
@@ -959,7 +959,7 @@ impl Lander<'_> {
         }
         let message = format!("shuyi-crew land {}: {step}", self.item);
         git::text(self.root, &["commit", "--quiet", "-m", &message])?;
-        Ok(git::head(self.root))
+        git::head(self.root)
     }
 
     /// Pushes the branch for its pull request and the land ref's pushed
@@ -1155,7 +1155,10 @@ impl Lander<'_> {
             }
             let _ = write!(out, "\n---");
         }
-        let head = git::head(self.root).unwrap_or_default();
+        let head = match git::head(self.root) {
+            Ok(head) => head.unwrap_or_default(),
+            Err(e) => format!("a commit git can't say ({e})"),
+        };
         if self.published {
             let _ = write!(
                 out,
@@ -2028,7 +2031,7 @@ fn push_main(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
                 .to_owned(),
         );
     }
-    if !git::has_remote(root, refs::REMOTE) {
+    if !git::has_remote(root, refs::REMOTE)? {
         return Err(format!("this clone has no `{}` remote", refs::REMOTE));
     }
     let main = &config.land.main;

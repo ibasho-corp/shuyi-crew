@@ -84,7 +84,7 @@ fn setup(name: &str) -> (PathBuf, GitOrigin) {
     let one = root.join("one");
     identity(&one);
     git(&one, &["switch", "--quiet", "-c", "t0002-x"]);
-    let repo = ids::origin_with(&one, "no-such-gh-program-0032");
+    let repo = ids::origin_with(&one, "no-such-gh-program-0032").unwrap_or_else(|e| panic!("{e}"));
     (seed, repo)
 }
 
