@@ -206,7 +206,8 @@ A footprint, an item's files and shared resources:
   "resources": [
     { "id": "registry", "kind": "Exclusive", "reasons": [] },
     { "id": "index", "kind": "Append", "reasons": [] },
-    { "id": "manifest", "kind": { "Ordinary": 120 }, "reasons": [] }
+    { "id": "manifest", "kind": { "Ordinary": 120 }, "reasons": [] },
+    { "id": "save-format", "kind": { "Semantic": 300 }, "reasons": [] }
   ]
 }
 ```
@@ -216,8 +217,12 @@ A footprint, an item's files and shared resources:
 - A resource's `id` never starts `path:`, which names a path: a path
   goes in `paths`.
 - `kind` is `"Exclusive"` (never two at once), `"Append"` (they merge
-  mechanically) or `{ "Ordinary": <permille> }` (a text merge that
-  conflicted in that many pairs of 1,000, at most 1000).
+  mechanically), `{ "Ordinary": <permille> }` (a text merge that
+  conflicted in that many pairs of 1,000, at most 1000) or
+  `{ "Semantic": <permille> }` (the text may merge cleanly and the
+  result still break the checks, in that many pairs of 1,000, at most
+  1000). `Semantic` came in version 1.1, an addition: a footprint that
+  never says it reads as before. The engine's profile doesn't say it.
 
 A conflicts answer, a row for each pair of the items given:
 
@@ -243,8 +248,15 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
 
 - Each item's paths are `path:` resources and its resources are
   declared with the mode their `kind` names. A resource two footprints
-  give two kinds takes the stricter (`Exclusive`, then the higher rate,
-  then `Append`).
+  give two kinds takes the stricter, in either order: `Exclusive`; else,
+  when either is `Semantic`, `Semantic` at the higher of the two rates
+  (an `Ordinary` rate counts, `Append` has none); else the higher
+  `Ordinary` rate; else `Append`.
+- A pair both writing an `Ordinary` or a `Semantic` resource is scored
+  with its rate, as long as `conflicts` gives the pair no row: a row is
+  the project's word on its pair, and the planner takes it over its own
+  score. A project whose `conflicts` answers every pair puts the
+  semantic risk in its rows.
 - A row `together: false` that is `trusted` holds its pair apart, even
   when their footprints share nothing. One that isn't trusted lets them
   run together at its score, so a high score runs the later item only

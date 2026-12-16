@@ -215,9 +215,8 @@ pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
 /// open start of it on the writer's branch, a sub-agent's too), or the
 /// conductor (a branch with no open start). Another item's run may not.
 fn may_write(events: &[Event], item: &str, writer: &Writer) -> Result<(), String> {
-    let Some(branch) = writer.branch.as_deref() else {
-        return Err("HEAD is detached here: a problem is written from a branch".to_owned());
-    };
+    let branch =
+        writer.on_branch_or("HEAD is detached here: a problem is written from a branch")?;
     let open = open_starts(events);
     let mine: Vec<&&Event> = open
         .iter()

@@ -346,7 +346,9 @@ pub fn live_runs(root: &Path) -> Result<Seen, String> {
 /// drawn from it.
 fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
     let open = open_starts(events);
-    let remote = git::has_remote(root, refs::REMOTE);
+    // When git can't say whether there is an `origin`, no ref is read as
+    // gone: the refusal stays open.
+    let remote = git::has_remote(root, refs::REMOTE).unwrap_or(false);
     let gone = |r: &RefAt| {
         remote && refs::listed(root, &r.name).is_ok_and(|now| now.as_deref() != Some(&r.commit))
     };

@@ -105,10 +105,7 @@ pub fn claim(
     worktree: &str,
     wanted: &[Wanted],
 ) -> Result<Claimed, String> {
-    let branch = writer
-        .branch
-        .clone()
-        .ok_or("HEAD is detached here: a run works on a branch")?;
+    let branch = writer.on_branch()?.to_owned();
     let mut done = Claimed {
         notes: sweep(lock, root, writer)?,
         ..Claimed::default()
@@ -137,7 +134,7 @@ pub fn claim(
                 .any(|c| c.resource == w.resource && c.branch == branch)
         })
         .collect();
-    let remote = git::has_remote(root, refs::REMOTE);
+    let remote = git::has_remote(root, refs::REMOTE)?;
     let mut shared = BTreeMap::new();
     let mut left = Vec::new();
     if refusals.is_empty() && remote {
@@ -150,6 +147,9 @@ pub fn claim(
         }
     }
     if !refusals.is_empty() {
+        // Every note of the call (the sweep's, a run kept because its
+        // liveness can't be read, a ref pushed local only) explains a
+        // refusal too: none is dropped (tickets 0013 and 0016).
         let journaled = journal_refusals(lock, writer, &events, item.as_deref(), &refusals);
         return Err(refusal(&refusals, &journaled, &left, &branch, &done.notes));
     }
@@ -527,7 +527,7 @@ pub fn release(
         }
     }
     let mut resources: Vec<String> = gone.into_iter().map(|c| c.resource).collect();
-    if remote_too && git::has_remote(root, refs::REMOTE) {
+    if remote_too && git::has_remote(root, refs::REMOTE)? {
         for (name, commit) in refs::list(root, &format!("{}*", refs::PREFIX))? {
             if !deleted.contains(&name)
                 && refs::holder(root, &name, &commit).as_deref() == Some(holder)
@@ -573,15 +573,32 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
 /// removed): releases its claims, and closes each of its open starts with
 /// an `outcome-unknown` event, so the history never ends on an open start.
 /// Returns what it did, a line each.
+///
+/// A run whose liveness can't be read (git can't answer, the worktree's
+/// path can't be checked) is kept, never released or closed, with a note
+/// naming it and the error (ticket 0013): only a run known to be gone is
+/// let go of.
 pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     for (branch, worktree) in runs(lock)? {
-        let why = if !git::has_branch(root, &branch) {
-            format!("branch `{branch}` is gone")
-        } else if !Path::new(&worktree).exists() {
-            format!("worktree {worktree} is gone")
-        } else {
-            continue;
+        let gone = match git::has_branch(root, &branch) {
+            Ok(false) => Ok(Some(format!("branch `{branch}` is gone"))),
+            Ok(true) => match Path::new(&worktree).try_exists() {
+                Ok(true) => Ok(None),
+                Ok(false) => Ok(Some(format!("worktree {worktree} is gone"))),
+                Err(e) => Err(format!("worktree {worktree} can't be checked: {e}")),
+            },
+            Err(e) => Err(e),
+        };
+        let why = match gone {
+            Ok(Some(why)) => why,
+            Ok(None) => continue,
+            Err(e) => {
+                notes.push(format!(
+                    "warning: kept the run on `{branch}`, whose liveness can't be read: {e}"
+                ));
+                continue;
+            }
         };
         notes.extend(release(lock, root, writer, &branch, &why, false)?);
         let events = lock.events()?;
@@ -670,6 +687,7 @@ mod tests {
         let b = Writer {
             branch: Some("b".to_owned()),
             head: None,
+            unreadable: None,
         };
         let on = |resource: &str, holder: &str| Refusal {
             line: String::new(),
