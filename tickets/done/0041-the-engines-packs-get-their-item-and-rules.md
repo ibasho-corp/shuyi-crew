@@ -5,10 +5,10 @@ type: feature
 milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: ["engine#4046", "engine#4047"]
 nick_input: none
-completed:
+completed: 2026-12-16
 ---
 
 # 0041 — The engine's context packs get its ticket, its standing rules, outlines and docs
@@ -83,10 +83,10 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A pack for an open engine ticket, through the engine's profile,
+- [x] A pack for an open engine ticket, through the engine's profile,
       fits 24,576 bytes and holds its acceptance, its standing rules and
       its governing decisions; the nightly job checks it.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -94,3 +94,44 @@ None.
   with the new commands; the nightly job's pack step.
 
 ## Completion notes
+
+- **Done.** Step 1 filed the request as two engine tickets, by the
+  engine's `write-ticket` rule that parts able to stand alone are
+  several tickets: `engine#4046` (`tickets show --json`, `charter`) and
+  `engine#4047` (`outline`, `tickets docs`), in
+  ibasho-corp/shuyi-engine#1015; both landed (#1016, #1019). The
+  profile (`docs/profiles/shuyi-engine.ron`) and the docs page's example
+  name all four, `docs/shuyi-crew-ron.md` and `docs/context.md`
+  (*Shuyi Engine's half*) say what each gives, and the profile test
+  reads the new file as before.
+- **Measured** on 2026-12-16, the engine at `0c49b0e8`, with this
+  profile on Nick's machine: `charter` prints 115 rules, 8,224 bytes,
+  against the page's 98 KB. Of the first 12 ready tickets, 10 pack at
+  24,310 to 24,519 bytes, each with its acceptance, the rules and its
+  decisions (cut in part); 2359 and 2843 are over the budget on their
+  fixed part alone (items of 13,925 and 15,785 bytes, with 8,224 of
+  rules and about 4.5 KB of closing block).
+- **The nightly step** now tries the first 5 ready tickets in turn: one
+  over the budget on its fixed part is a `::warning::` naming its item's
+  and rules' sizes, and the first that fits must hold its acceptance
+  (no `context.item` fallback, an `Acceptance:` list in the item
+  section), a rule led by its `D-` id under `## Standing rules`, and
+  decisions from `adrs-for`. None of the 5 fitting fails. Run locally
+  against the engine: green on 3284 after two warnings; red with the
+  old profile (no acceptance) and with the profile without `charter`
+  (no standing rules).
+- **Deviations.** The context note said to name the commands as the
+  engine's own `shuyi-crew.ron` does, `cargo xtask-process …`; they are
+  named `cargo xtask …` like every other command in this profile, which
+  the engine's `xtask` alias runs the same. The over-budget check moved
+  from failing on the first ready ticket to warning on any too-long one
+  and failing only when none of the first 5 fits: failing on 2359 would
+  hold the job red for a ticket's length, not a broken command, and
+  refusing such a pack is 3717's arm (Out).
+- **Tests.** `the_engine_profile_is_the_docs_example_and_reads` with the
+  new profile; the nightly step run as a script against the engine's
+  `main`, green and in its two red cases.
+
+Follow-ups: 0072 (an item's own headings nest under its section in a
+context pack: the engine's ticket text brings `## Context` and
+`## Scope` to the pack's own level).

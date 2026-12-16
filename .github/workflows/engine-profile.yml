@@ -125,40 +125,72 @@ jobs:
           echo "::group::plan --json"
           "$crew" plan --agents 4 --json
           echo "::endgroup::"
-      # A context pack of the first ready item, through the profile
-      # (ticket 3706): it fits `engine#3513`'s budget, 24,576 bytes, and its
-      # decisions come from the engine's `adrs-for`. No ready item: no pack.
-      - name: Context pack of the first ready item
+      # A context pack through the profile (tickets 3706 and 0041): it fits
+      # `engine#3513`'s budget, 24,576 bytes, and holds the ticket's
+      # acceptance (`tickets show`), the standing rules (`charter`) and its
+      # decisions (`adrs-for`). The first ready items are tried in turn: a
+      # ticket too long for one pack is a warning, not a broken profile,
+      # since refusing it is an arm of 3717's (docs/context.md), and the
+      # first that fits is checked. None of the first 5 fitting fails. No
+      # ready item: no pack.
+      - name: Context pack of a ready item
         working-directory: engine
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           crew="$GITHUB_WORKSPACE/target/debug/shuyi-crew"
-          id=$(awk 'NR == 1 { print $1 }' "$RUNNER_TEMP/items.txt")
-          if [ -z "$id" ]; then
+          mapfile -t ids < <(awk '{ print $1 }' "$RUNNER_TEMP/items.txt" | head -n 5)
+          if [ "${#ids[@]}" -eq 0 ]; then
             echo "::notice::no item is ready on Shuyi Engine's main: no pack"
             exit 0
           fi
-          # Its exit is kept, so a failed command's error is printed first.
-          status=0
-          "$crew" context "$id" --as nightly > "$RUNNER_TEMP/pack.txt" 2> "$RUNNER_TEMP/pack.err" \
-            || status=$?
-          cat "$RUNNER_TEMP/pack.err"
-          echo "::group::context $id"
-          cat "$RUNNER_TEMP/pack.txt"
-          echo "::endgroup::"
-          if [ "$status" -ne 0 ]; then
-            echo "::error::context $id exited with $status"
-            exit "$status"
-          fi
-          if grep -q "warning: the pack of" "$RUNNER_TEMP/pack.err"; then
-            echo "::error::the pack of $id is over its budget"
+          pack="$RUNNER_TEMP/pack.txt"
+          err="$RUNNER_TEMP/pack.err"
+          fits=""
+          for id in "${ids[@]}"; do
+            # Its exit is kept, so a failed command's error is printed first.
+            status=0
+            "$crew" context "$id" --as nightly > "$pack" 2> "$err" || status=$?
+            cat "$err"
+            echo "::group::context $id"
+            cat "$pack"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::context $id exited with $status"
+              exit "$status"
+            fi
+            if grep -q "warning: the pack of" "$err"; then
+              echo "::warning::the pack of $id is over its budget: its fixed part (the ticket, the rules, the closing block) is over it alone; $(grep -o 'item [0-9]* bytes, rules [0-9]* bytes' "$err")"
+              continue
+            fi
+            fits="$id"
+            break
+          done
+          if [ -z "$fits" ]; then
+            echo "::error::no pack of the first ${#ids[@]} ready items fits its budget"
             exit 1
           fi
-          if ! grep -q "^## Decisions governing its paths" "$RUNNER_TEMP/pack.txt" \
+          id="$fits"
+          # The item: no fallback line, and an acceptance with one criterion
+          # or more, in the item's section (before the rules).
+          if grep -q "names no \`context.item\`" "$pack" \
+            || ! awk '/^## Standing rules/ { exit } /^Acceptance:$/ { a = 1; next } a && /^- / { n++ } END { exit !(n > 0) }' "$pack"; then
+            echo "::error::the pack of $id has no acceptance from the engine's tickets show"
+            exit 1
+          fi
+          # The standing rules: their section, no fallback, and a rule led by
+          # its decision's id.
+          if ! grep -q "^## Standing rules" "$pack" \
+            || grep -q "names no \`commands.charter\`" "$pack" \
+            || ! awk '/^## Standing rules/ { r = 1; next } /^## / { r = 0 } r && /^- `D-/ { n++ } END { exit !(n > 0) }' "$pack"; then
+            echo "::error::the pack of $id has no standing rules from the engine's charter"
+            exit 1
+          fi
+          if ! grep -q "^## Decisions governing its paths" "$pack" \
             || grep -q -e "names no \`context.decisions\`" \
               -e "\`context.decisions\` printed nothing for its paths" \
-              -e "so \`context.decisions\` wasn't run" "$RUNNER_TEMP/pack.txt"; then
+              -e "so \`context.decisions\` wasn't run" "$pack"; then
             echo "::error::the pack of $id has no decisions from the engine's adrs-for"
             exit 1
           fi
+          echo "::notice::the pack of $id fits its budget and holds its acceptance, the standing rules and its decisions"
