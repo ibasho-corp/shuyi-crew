@@ -10,13 +10,15 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
 use crate::git;
 use crate::refs::{self, NotCreated};
 use crate::store::{
-    Claim, Kind, Locked, SharedRef, Writer, open_starts, parent_holder, start_item,
+    Claim, Kind, Locked, Op, Pending, SharedRef, Store, Writer, open_starts, parent_holder,
+    start_item,
 };
 use shuyi_crew::deadline;
 
@@ -133,6 +135,12 @@ pub enum How {
         /// The holder's worktree.
         worktree: String,
     },
+    /// The holder's claim is pending: its ref's push to `origin` is in
+    /// flight, and it holds until that is done (ticket 0059).
+    Pending {
+        /// The holder's worktree.
+        worktree: String,
+    },
     /// An exclusive `path:` claim, which only an older version made.
     OlderPathClaim {
         /// The holder's worktree.
@@ -152,6 +160,7 @@ impl How {
         match self {
             How::Exclusive { worktree }
             | How::ThisWriteNeedsIt { worktree }
+            | How::Pending { worktree }
             | How::OlderPathClaim { worktree } => Some(worktree),
             How::OtherClone { .. } => None,
         }
@@ -198,6 +207,11 @@ impl Held {
                 "  {r}{paths} is held by branch `{b}` (worktree {worktree}); this write needs it \
                  exclusively; `{b}` is {state}"
             ),
+            How::Pending { worktree } => format!(
+                "  {r}{paths} is being claimed by branch `{b}` (worktree {worktree}), its push \
+                 to {} in flight: it holds until that is done; `{b}` is {state}",
+                refs::REMOTE
+            ),
             How::OlderPathClaim { worktree } => format!(
                 "  {r} is held exclusively by branch `{b}` (worktree {worktree}), a claim only an \
                  older shuyi-crew made: no claim is taken until it lets go; `{b}` is {state}"
@@ -229,7 +243,9 @@ impl Held {
             .as_deref()
             .unwrap_or("a part of the project they share");
         let said = match self.how {
-            How::Exclusive { .. } => format!("{me} is waiting for {them} to finish with {what}."),
+            How::Exclusive { .. } | How::Pending { .. } => {
+                format!("{me} is waiting for {them} to finish with {what}.")
+            }
             How::ThisWriteNeedsIt { .. } => format!(
                 "{me} needs {what} to itself, so it is waiting for {them} to finish with it."
             ),
@@ -277,27 +293,178 @@ pub fn refusal(held: &[Held]) -> String {
 /// letting go of runs that are gone. Refused, claiming nothing, when
 /// another run holds a wanted resource that is exclusive: the error is
 /// [`refusal`]'s text.
+///
+/// The store's lock is never held through a network call (ticket 0059).
+/// Under it, the claim checks the local claims and records each new
+/// resource as pending for its holder, so a claim of the same resource in
+/// another worktree of the clone is refused, naming it. Without it, the
+/// refs are pushed. Under it again, the pending claims are made held, or
+/// removed when another clone holds one or a push timed out. A claim
+/// that needs no network call is one step under the lock, as before.
 pub fn claim(
-    lock: &Locked<'_>,
+    store: &Store,
     root: &Path,
     writer: &Writer,
     worktree: &str,
     wanted: &[Wanted],
 ) -> Result<Claimed, String> {
-    let branch = writer.on_branch()?.to_owned();
+    writer.on_branch()?;
     let mut done = Claimed {
-        notes: sweep(lock, root, writer)?,
+        notes: sweep(store, root, writer)?,
         ..Claimed::default()
     };
+    let remote = git::has_remote(root, refs::REMOTE)?;
+    let me = Pending::me(Op::Claim);
+    let since = Instant::now();
+    let first = loop {
+        let lock = store.lock()?;
+        match first_phase(&lock, root, writer, worktree, wanted, remote, me, &mut done)? {
+            First::Wait(c) => {
+                drop(lock);
+                let secs = deadline::get().lock_wait;
+                if since.elapsed() >= Duration::from_secs(secs) {
+                    return Err(format!(
+                        "refused: {} is pending for `{}` in process {}, which hasn't finished \
+                         with it in {secs}s: nothing is claimed. Try again.",
+                        c.resource,
+                        c.branch,
+                        c.pending.map_or(0, |p| p.pid)
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            First::Done => return Ok(done),
+            First::Push(first) => break first,
+        }
+    };
+
+    let pushed = push_refs(root, &first, &mut done.notes);
+
+    let lock = store.lock()?;
+    let mut claims = lock.claims()?;
+    let ours = |c: &Claim| c.branch == first.holder && c.pending == Some(me);
+    let pushed = match pushed {
+        Pushed::Won(pushed) => pushed,
+        Pushed::Lost(lost) => {
+            claims.claims.retain(|c| !ours(c));
+            lock.write_claims(&claims)?;
+            return Err(refused_with_notes(&[lost], &done.notes));
+        }
+        Pushed::TimedOut(why) => {
+            claims.claims.retain(|c| !ours(c));
+            lock.write_claims(&claims)?;
+            return Err(refused_timed_out(&why, &done.notes));
+        }
+    };
+    if claims.claims.iter().filter(|c| ours(c)).count() != first.new.len() {
+        // A release let go of some of them while the push ran: the claim
+        // can't say it holds what it was told to let go of.
+        claims.claims.retain(|c| !ours(c));
+        lock.write_claims(&claims)?;
+        drop(lock);
+        take_back(root, &pushed.created, &mut done.notes);
+        let mut text = format!(
+            "refused: `{}`'s claims were released while this claim pushed its refs: nothing \
+             is claimed. Try again.",
+            first.holder
+        );
+        for n in &done.notes {
+            text.push('\n');
+            text.push_str(n);
+        }
+        return Err(text);
+    }
+    let mut shared = pushed.shared;
+    if !first.new.is_empty() {
+        let event = lock.append(
+            Kind::Claim {
+                resources: first.new.clone(),
+            },
+            writer,
+        )?;
+        for c in claims.claims.iter_mut().filter(|c| ours(c)) {
+            c.pending = None;
+            c.event.clone_from(&event.id);
+            if let Some(r) = shared.remove(&c.resource) {
+                c.shared = Some(r);
+            }
+        }
+        done.new.clone_from(&first.new);
+    }
+    for (name, commit, again) in pushed.again {
+        let held = claims.claims.iter_mut().find(|c| {
+            c.branch == first.holder
+                && c.pending.is_none()
+                && c.shared
+                    .as_ref()
+                    .is_some_and(|r| r.name == name && r.commit == commit)
+        });
+        if let Some(c) = held {
+            match again {
+                Again::Pushed => {
+                    if let Some(r) = c.shared.as_mut() {
+                        r.pushed = true;
+                    }
+                }
+                // Not ours on origin: nothing of it to delete there.
+                Again::Lost => c.shared = None,
+            }
+        }
+    }
+    lock.write_claims(&claims)?;
+    Ok(done)
+}
+
+/// What a claim's first step under the lock left to do.
+enum First {
+    /// The claim is done (refused, or claimed with no network call).
+    Done,
+    /// A resource it wants is pending for its own holder in another
+    /// process (a sub-agent's claim and its parent's): it waits for it.
+    Wait(Claim),
+    /// Its refs to push, its new claims recorded as pending.
+    Push(ToPush),
+}
+
+/// What a claim pushes outside the lock.
+struct ToPush {
+    /// The holder: the branch, or its parent's (ticket 3708).
+    holder: String,
+    /// The resources newly claimed, pending.
+    new: Vec<String>,
+    /// Each new exclusive resource's ref: the resource, its paths and
+    /// label, and the ref it pushes.
+    refs: Vec<(Wanted, SharedRef)>,
+    /// Each of the holder's held claims whose ref is local only, pushed
+    /// again: its resource and its ref.
+    again: Vec<(String, SharedRef)>,
+}
+
+/// The claim's first step, under `lock`: the claims of other runs are
+/// checked, and the new ones written, pending when a push is to follow.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one step of `claim`, which hands it its own state"
+)]
+fn first_phase(
+    lock: &Locked<'_>,
+    root: &Path,
+    writer: &Writer,
+    worktree: &str,
+    wanted: &[Wanted],
+    remote: bool,
+    me: Pending,
+    done: &mut Claimed,
+) -> Result<First, String> {
+    let branch = writer.on_branch()?.to_owned();
     // A sub-agent's branch claims as its parent (ticket 3708): one holder.
-    let (branch, worktree) = match parent_holder(&lock.events()?, &branch) {
+    let (holder, worktree) = match parent_holder(&lock.events()?, &branch) {
         Some((parent, at)) => (parent, at),
         None => (branch, worktree.to_owned()),
     };
-    let worktree = worktree.as_str();
     let mut claims = lock.claims()?;
 
-    let mut refusals = held_elsewhere(&claims.claims, wanted, &branch);
+    let mut refusals = held_elsewhere(&claims.claims, wanted, &holder);
     for h in &mut refusals {
         if let (Some(b), Some(worktree)) = (&h.branch, h.how.worktree()) {
             h.unread = match gone(root, b, worktree) {
@@ -306,65 +473,130 @@ pub fn claim(
             };
         }
     }
+    if !refusals.is_empty() {
+        return Err(refused_with_notes(&refusals, &done.notes));
+    }
+    if let Some(c) = claims.claims.iter().find(|c| {
+        c.branch == holder && c.pending.is_some() && wanted.iter().any(|w| w.resource == c.resource)
+    }) {
+        return Ok(First::Wait(c.clone()));
+    }
+
     let new: Vec<&Wanted> = wanted
         .iter()
         .filter(|w| {
             !claims
                 .claims
                 .iter()
-                .any(|c| c.resource == w.resource && c.branch == branch)
+                .any(|c| c.resource == w.resource && c.branch == holder)
         })
         .collect();
-    let remote = git::has_remote(root, refs::REMOTE)?;
-    let mut shared = BTreeMap::new();
-    if refusals.is_empty() && remote {
-        match push_refs(root, &new, &branch, &mut done.notes)? {
-            Ok(pushed) => shared = pushed,
-            Err(lost) => refusals = lost,
-        }
-    }
-    if !refusals.is_empty() {
-        // The sweep's notes (a run kept because its liveness can't be
-        // read) explain a refusal too: they are never dropped.
-        let notes: String = done
-            .notes
-            .iter()
-            .flat_map(|n| {
-                [
-                    "
-",
-                    n.as_str(),
-                ]
-            })
-            .collect();
-        return Err(format!("{}{notes}", refusal(&refusals)));
-    }
-    if remote {
-        repush(root, &mut claims.claims, &branch, &mut done.notes)?;
-    }
+    let (refs, again) = if remote {
+        refs_to_push(root, &mut claims.claims, &new, &holder)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let push = !refs.is_empty() || !again.is_empty();
 
-    if !new.is_empty() {
-        let resources: Vec<String> = new.iter().map(|w| w.resource.clone()).collect();
-        let event = lock.append(
-            Kind::Claim {
-                resources: resources.clone(),
-            },
-            writer,
-        )?;
-        for w in new {
-            claims.claims.push(Claim {
-                resource: w.resource.clone(),
-                exclusive: w.exclusive,
-                branch: branch.clone(),
-                worktree: worktree.to_owned(),
-                event: event.id.clone(),
-                shared: shared.remove(w.resource.as_str()),
-            });
-        }
-        done.new = resources;
+    let resources: Vec<String> = new.iter().map(|w| w.resource.clone()).collect();
+    let event = if push || new.is_empty() {
+        None
+    } else {
+        Some(
+            lock.append(
+                Kind::Claim {
+                    resources: resources.clone(),
+                },
+                writer,
+            )?
+            .id,
+        )
+    };
+    for w in &new {
+        claims.claims.push(Claim {
+            resource: w.resource.clone(),
+            exclusive: w.exclusive,
+            branch: holder.clone(),
+            worktree: worktree.clone(),
+            event: event.clone().unwrap_or_default(),
+            shared: refs
+                .iter()
+                .find(|(r, _)| r.resource == w.resource)
+                .map(|(_, r)| r.clone()),
+            pending: push.then_some(me),
+        });
     }
     lock.write_claims(&claims)?;
-    Ok(done)
+    if !push {
+        done.new = resources;
+        return Ok(First::Done);
+    }
+    Ok(First::Push(ToPush {
+        holder,
+        new: resources,
+        refs,
+        again,
+    }))
+}
+
+/// The refs a claim of `new` for `holder` pushes: a ref made for each
+/// exclusive one, and each of the holder's held `claims` whose ref is
+/// local only; an exclusive claim taken while the clone had no `origin`
+/// gets its ref now.
+#[expect(
+    clippy::type_complexity,
+    reason = "the two lists of `ToPush`, which this fills"
+)]
+fn refs_to_push(
+    root: &Path,
+    claims: &mut [Claim],
+    new: &[&Wanted],
+    holder: &str,
+) -> Result<(Vec<(Wanted, SharedRef)>, Vec<(String, SharedRef)>), String> {
+    let mut refs = Vec::new();
+    for w in new.iter().filter(|w| w.exclusive) {
+        let name = refs::name(&w.resource);
+        let commit = refs::commit_for(root, &name, &w.resource, holder)?;
+        refs.push((
+            (*w).clone(),
+            SharedRef {
+                name,
+                commit,
+                pushed: false,
+            },
+        ));
+    }
+    let mut again = Vec::new();
+    for c in claims
+        .iter_mut()
+        .filter(|c| c.branch == holder && c.pending.is_none())
+    {
+        if c.shared.is_none() && c.exclusive && !c.resource.starts_with(PATH) {
+            let name = refs::name(&c.resource);
+            let commit = refs::commit_for(root, &name, &c.resource, holder)?;
+            c.shared = Some(SharedRef {
+                name,
+                commit,
+                pushed: false,
+            });
+        }
+        if let Some(r) = c.shared.as_ref().filter(|r| !r.pushed) {
+            again.push((c.resource.clone(), r.clone()));
+        }
+    }
+    Ok((refs, again))
+}
+
+/// [`refusal`]'s text of `held`, then `notes`: the sweep's notes (a run
+/// kept because its liveness can't be read) explain a refusal too, so
+/// they are never dropped.
+fn refused_with_notes(held: &[Held], notes: &[String]) -> String {
+    let mut text = refusal(held);
+    for n in notes {
+        text.push('\n');
+        text.push_str(n);
+    }
+    text
 }
 
 /// What another branch than `branch` holds of `wanted`: each resource it
@@ -397,7 +629,9 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
                     paths: w.paths.clone(),
                     label: w.label.clone(),
                     branch: Some(c.branch.clone()),
-                    how: if c.exclusive {
+                    how: if c.pending.is_some_and(|p| p.op == Op::Claim) {
+                        How::Pending { worktree }
+                    } else if c.exclusive {
                         How::Exclusive { worktree }
                     } else {
                         How::ThisWriteNeedsIt { worktree }
@@ -413,51 +647,76 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
 /// Every resource id that names a path starts with this.
 const PATH: &str = "path:";
 
-/// Pushes a ref for each exclusive resource of `new`: `Ok` with each
-/// resource's ref, or, when another clone holds one, `Err` with it, the
-/// refs this call made taken back, so a refusal claims nothing. A push
-/// that can't reach the remote leaves the ref local only, with a note; one
-/// that timed out is an error, the refs taken back too, its own with them
-/// (ticket 0024).
-fn push_refs<'w>(
-    root: &Path,
-    new: &[&'w Wanted],
-    branch: &str,
-    notes: &mut Vec<String>,
-) -> Result<Result<BTreeMap<&'w str, SharedRef>, Vec<Held>>, String> {
-    let mut shared = BTreeMap::new();
-    let mut created: Vec<(String, String)> = Vec::new();
-    let mut lost = None;
-    let mut timed_out = None;
-    for w in new.iter().filter(|w| w.exclusive) {
-        let name = refs::name(&w.resource);
-        let commit = refs::commit_for(root, &name, &w.resource, branch)?;
-        let pushed = match refs::create(root, &name, &commit) {
+/// How a claim's pushes went.
+enum Pushed {
+    /// Every new ref is `origin`'s now, or local only with a note.
+    Won(Won),
+    /// Another clone holds one: the refs this claim made are taken back.
+    Lost(Held),
+    /// A push timed out (ticket 0024): the refs this claim made are taken
+    /// back, its own with them.
+    TimedOut(String),
+}
+
+/// The refs of a claim that won.
+struct Won {
+    /// Each new exclusive resource's ref.
+    shared: BTreeMap<String, SharedRef>,
+    /// The refs it pushed itself, each with its commit.
+    created: Vec<(String, String)>,
+    /// Each ref pushed again: its name, its commit, and how it went.
+    again: Vec<(String, String, Again)>,
+}
+
+/// How a ref pushed again went.
+enum Again {
+    /// `origin` has it.
+    Pushed,
+    /// Another clone holds it now.
+    Lost,
+}
+
+/// Pushes the refs of `first`, with no lock held: a ref for each new
+/// exclusive resource, then each held one that is local only. When
+/// another clone holds a new one, or a push timed out, the refs this call
+/// made are taken back, so a refusal claims nothing. A push that can't
+/// reach the remote leaves the ref local only, with a note (ticket 0024).
+fn push_refs(root: &Path, first: &ToPush, notes: &mut Vec<String>) -> Pushed {
+    let mut won = Won {
+        shared: BTreeMap::new(),
+        created: Vec::new(),
+        again: Vec::new(),
+    };
+    let mut failed = None;
+    for (w, r) in &first.refs {
+        let pushed = match refs::create(root, &r.name, &r.commit) {
             Ok(()) => {
-                created.push((name.clone(), commit.clone()));
+                won.created.push((r.name.clone(), r.commit.clone()));
                 true
             }
             Err(NotCreated::Lost { commit: theirs }) => {
-                match refs::holder(root, &name, &theirs) {
+                match refs::holder(root, &r.name, &theirs) {
                     // Ours, from another clone of the same branch.
-                    Some(h) if h == branch => {
-                        let r = SharedRef {
-                            name,
+                    Some(h) if h == first.holder => {
+                        let ours = SharedRef {
+                            name: r.name.clone(),
                             commit: theirs,
                             pushed: true,
                         };
-                        shared.insert(w.resource.as_str(), r);
+                        won.shared.insert(w.resource.clone(), ours);
                         continue;
                     }
                     h => {
-                        lost = Some(Held {
+                        failed = Some(Pushed::Lost(Held {
                             resource: w.resource.clone(),
                             paths: w.paths.clone(),
                             label: w.label.clone(),
                             branch: h,
-                            how: How::OtherClone { name },
+                            how: How::OtherClone {
+                                name: r.name.clone(),
+                            },
                             unread: None,
-                        });
+                        }));
                         break;
                     }
                 }
@@ -467,40 +726,84 @@ fn push_refs<'w>(
             // its ref is taken back too, leased on our own commit, in case
             // it did.
             Err(NotCreated::Refused(why)) if deadline::is_timed_out(&why) => {
-                created.push((name, commit));
-                timed_out = Some(why);
+                won.created.push((r.name.clone(), r.commit.clone()));
+                failed = Some(Pushed::TimedOut(why));
                 break;
             }
             Err(NotCreated::Refused(why)) => {
                 notes.push(format!(
-                    "warning: {} is claimed in this clone only: {name} couldn't be pushed to {} ({why}); the next claim tries again",
+                    "warning: {} is claimed in this clone only: {} couldn't be pushed to {} ({why}); the next claim tries again",
                     w.resource,
+                    r.name,
                     refs::REMOTE
                 ));
                 false
             }
         };
-        shared.insert(
-            w.resource.as_str(),
+        won.shared.insert(
+            w.resource.clone(),
             SharedRef {
-                name,
-                commit,
                 pushed,
+                ..r.clone()
             },
         );
     }
-    if lost.is_none() && timed_out.is_none() {
-        return Ok(Ok(shared));
+    if failed.is_none() {
+        failed = push_again(root, &first.again, &mut won, notes);
     }
-    for (name, commit) in &created {
+    match failed {
+        None => Pushed::Won(won),
+        Some(failed) => {
+            take_back(root, &won.created, notes);
+            failed
+        }
+    }
+}
+
+/// Pushes again each of `again`, a held claim's ref that is local only,
+/// noting how it went in `won`. A push that fails again is noted; one that
+/// timed out refuses the claim (ticket 0024).
+fn push_again(
+    root: &Path,
+    again: &[(String, SharedRef)],
+    won: &mut Won,
+    notes: &mut Vec<String>,
+) -> Option<Pushed> {
+    for (resource, r) in again {
+        match refs::create(root, &r.name, &r.commit) {
+            Ok(()) => won
+                .again
+                .push((r.name.clone(), r.commit.clone(), Again::Pushed)),
+            Err(NotCreated::Lost { .. }) => {
+                notes.push(format!(
+                    "warning: {} was claimed here while {} was out of reach, and another clone holds it now",
+                    resource,
+                    refs::REMOTE
+                ));
+                won.again
+                    .push((r.name.clone(), r.commit.clone(), Again::Lost));
+            }
+            Err(NotCreated::Refused(why)) if deadline::is_timed_out(&why) => {
+                return Some(Pushed::TimedOut(why));
+            }
+            Err(NotCreated::Refused(why)) => notes.push(format!(
+                "warning: {} is still claimed in this clone only: {} couldn't be pushed to {} ({why}); the next claim tries again",
+                resource,
+                r.name,
+                refs::REMOTE
+            )),
+        }
+    }
+    None
+}
+
+/// Deletes each of `created` from `origin`, leased on its own commit; a
+/// delete that fails is a warning naming the ref.
+fn take_back(root: &Path, created: &[(String, String)], notes: &mut Vec<String>) {
+    for (name, commit) in created {
         if let Err(e) = refs::delete(root, name, commit) {
             notes.push(format!("warning: {e}"));
         }
-    }
-    match (lost, timed_out) {
-        (_, Some(why)) => Err(refused_timed_out(&why, notes)),
-        (Some(lost), None) => Ok(Err(vec![lost])),
-        (None, None) => Ok(Ok(shared)),
     }
 }
 
@@ -520,54 +823,6 @@ fn refused_timed_out(why: &str, notes: &[String]) -> String {
         text.push_str(n);
     }
     text
-}
-
-/// Pushes again each ref of `branch`'s claims that is local only, and
-/// makes one for each exclusive claim taken while the clone had no
-/// `origin`. A push that fails again is noted; one that timed out is an
-/// error, so the claim is refused (ticket 0024).
-fn repush(
-    root: &Path,
-    claims: &mut [Claim],
-    branch: &str,
-    notes: &mut Vec<String>,
-) -> Result<(), String> {
-    for c in claims.iter_mut().filter(|c| c.branch == branch) {
-        if c.shared.is_none() && c.exclusive && !c.resource.starts_with(PATH) {
-            let name = refs::name(&c.resource);
-            let commit = refs::commit_for(root, &name, &c.resource, branch)?;
-            c.shared = Some(SharedRef {
-                name,
-                commit,
-                pushed: false,
-            });
-        }
-        let Some(r) = c.shared.as_mut().filter(|r| !r.pushed) else {
-            continue;
-        };
-        match refs::create(root, &r.name, &r.commit) {
-            Ok(()) => r.pushed = true,
-            Err(NotCreated::Lost { .. }) => {
-                notes.push(format!(
-                    "warning: {} was claimed here while {} was out of reach, and another clone holds it now",
-                    c.resource,
-                    refs::REMOTE
-                ));
-                // Not ours on origin: nothing of it to delete there.
-                c.shared = None;
-            }
-            Err(NotCreated::Refused(why)) if deadline::is_timed_out(&why) => {
-                return Err(refused_timed_out(&why, notes));
-            }
-            Err(NotCreated::Refused(why)) => notes.push(format!(
-                "warning: {} is still claimed in this clone only: {} couldn't be pushed to {} ({why}); the next claim tries again",
-                c.resource,
-                r.name,
-                refs::REMOTE
-            )),
-        }
-    }
-    Ok(())
 }
 
 /// A claim ref on `origin`, and the branch its commit names.
@@ -603,8 +858,23 @@ pub struct Freed {
     pub claims: usize,
     /// The refs deleted on `origin`.
     pub refs: usize,
+    /// The claims kept because another process is claiming or releasing
+    /// them now (ticket 0059).
+    pub kept: usize,
+    /// For a run that is gone: whether it was let go of, no claim of it
+    /// left and its open starts closed.
+    pub let_go: bool,
     /// Warnings.
     pub notes: Vec<String>,
+}
+
+/// Which of a holder's claims a release takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// Every one.
+    All,
+    /// Each pending one whose process is gone.
+    DeadPending,
 }
 
 /// Lets go of every claim of `holder`, deleting its refs on `origin`, and
@@ -614,51 +884,108 @@ pub struct Freed {
 /// safe. Each of `on_origin` that names `holder`, for a holder in another
 /// clone, is deleted too. A delete that timed out is an error, and nothing
 /// is released (ticket 0024); one deleted before it stays deleted, and the
-/// next release's lease on it says so in a warning.
+/// next release's lease on it says so in a warning. A claim another
+/// process is claiming or releasing now is kept, and counted.
 pub fn release(
-    lock: &Locked<'_>,
+    store: &Store,
     root: &Path,
     writer: &Writer,
     holder: &str,
     why: &str,
     on_origin: &[OriginRef],
 ) -> Result<Freed, String> {
+    release_where(
+        store,
+        root,
+        writer,
+        holder,
+        why,
+        on_origin,
+        Pick::All,
+        false,
+    )
+}
+
+/// [`release`] of `holder`'s claims that `pick` takes, in three steps so
+/// that no network call holds the store's lock (ticket 0059): under the
+/// lock, the claims are marked pending release, so they hold until they
+/// are gone and no other release takes them; without it, their refs are
+/// deleted on `origin`; under it again, they are removed and the release
+/// journaled, or, when a delete timed out, held again as they were. When
+/// `gone` (the sweep's run that is gone), the run's open starts are closed
+/// once it holds no claim, in that last step.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the one release every caller shares"
+)]
+fn release_where(
+    store: &Store,
+    root: &Path,
+    writer: &Writer,
+    holder: &str,
+    why: &str,
+    on_origin: &[OriginRef],
+    pick: Pick,
+    gone: bool,
+) -> Result<Freed, String> {
+    let me = Pending::me(Op::Release);
     let mut freed = Freed::default();
-    let mut claims = lock.claims()?;
-    let (gone, kept): (Vec<Claim>, Vec<Claim>) =
-        claims.claims.into_iter().partition(|c| c.branch == holder);
-    claims.claims = kept;
-    let remote = git::has_remote(root, refs::REMOTE)?;
-    let mut deleted = Vec::new();
-    for r in gone.iter().filter_map(|c| c.shared.as_ref()) {
-        if !r.pushed && !remote {
-            continue;
-        }
-        match refs::delete(root, &r.name, &r.commit) {
-            Ok(()) => deleted.push(r.name.clone()),
-            // Whether `origin` still holds it is unknown: nothing is
-            // released, so the next release leases on it again.
-            Err(e) if deadline::is_timed_out(&e) => return Err(e),
-            // A ref recorded as not pushed is usually not there at all.
-            Err(e) if r.pushed => freed.notes.push(format!("warning: {e}")),
-            Err(_) => {}
-        }
-    }
-    freed.claims = gone.len();
-    let mut resources: Vec<String> = gone.into_iter().map(|c| c.resource).collect();
-    for r in on_origin {
-        if !deleted.contains(&r.name) && r.holder.as_deref() == Some(holder) {
-            match refs::delete(root, &r.name, &r.commit) {
-                Ok(()) => {
-                    resources.push(r.name.clone());
-                    deleted.push(r.name.clone());
+    // Each claim marked, with its state before.
+    let mut was: Vec<(String, Option<Pending>)> = Vec::new();
+    let mut doomed: Vec<SharedRef> = Vec::new();
+    {
+        let lock = store.lock()?;
+        let mut claims = lock.claims()?;
+        for c in claims.claims.iter_mut().filter(|c| c.branch == holder) {
+            let take = match c.pending {
+                Some(p) if p.alive() => {
+                    freed.kept += 1;
+                    false
                 }
-                Err(e) if deadline::is_timed_out(&e) => return Err(e),
-                Err(e) => freed.notes.push(format!("warning: {e}")),
+                p => pick == Pick::All || p.is_some(),
+            };
+            if take {
+                was.push((c.resource.clone(), c.pending));
+                doomed.extend(c.shared.clone());
+                c.pending = Some(me);
             }
         }
+        if !was.is_empty() {
+            lock.write_claims(&claims)?;
+        }
     }
-    freed.refs = deleted.len();
+    if was.is_empty()
+        && !gone
+        && !on_origin
+            .iter()
+            .any(|r| r.holder.as_deref() == Some(holder))
+    {
+        return Ok(freed);
+    }
+
+    let deleted = delete_refs(root, &doomed, on_origin, holder, &mut freed.notes);
+
+    let lock = store.lock()?;
+    let mut claims = lock.claims()?;
+    let marked = |c: &Claim| c.branch == holder && c.pending == Some(me);
+    let (deleted, theirs) = match deleted {
+        Ok(deleted) => deleted,
+        Err(e) => {
+            for c in claims.claims.iter_mut().filter(|c| marked(c)) {
+                let at = was.iter().position(|(r, _)| *r == c.resource);
+                c.pending = at.and_then(|i| was.swap_remove(i).1);
+            }
+            lock.write_claims(&claims)?;
+            return Err(e);
+        }
+    };
+    let (gone_claims, kept): (Vec<Claim>, Vec<Claim>) =
+        claims.claims.into_iter().partition(|c| marked(c));
+    claims.claims = kept;
+    freed.claims = gone_claims.len();
+    freed.refs = deleted;
+    let mut resources: Vec<String> = gone_claims.into_iter().map(|c| c.resource).collect();
+    resources.extend(theirs);
     if !resources.is_empty() {
         lock.append(
             Kind::Release {
@@ -669,21 +996,100 @@ pub fn release(
             writer,
         )?;
     }
+    if gone && !claims.claims.iter().any(|c| c.branch == holder) {
+        close_starts(&lock, writer, holder, why)?;
+        freed.let_go = true;
+    }
     lock.write_claims(&claims)?;
     Ok(freed)
+}
+
+/// Deletes `doomed`, a released claim's refs, on `origin`, then each of
+/// `on_origin` that names `holder`, with no lock held: how many it
+/// deleted, and the names of `on_origin`'s. A delete that timed out is
+/// the error: whether `origin` still holds the ref is unknown, so nothing
+/// is released, and the next release leases on it again (ticket 0024).
+fn delete_refs(
+    root: &Path,
+    doomed: &[SharedRef],
+    on_origin: &[OriginRef],
+    holder: &str,
+    notes: &mut Vec<String>,
+) -> Result<(usize, Vec<String>), String> {
+    let remote = git::has_remote(root, refs::REMOTE)?;
+    let mut deleted = Vec::new();
+    for r in doomed {
+        if !r.pushed && !remote {
+            continue;
+        }
+        match refs::delete(root, &r.name, &r.commit) {
+            Ok(()) => deleted.push(r.name.clone()),
+            Err(e) if deadline::is_timed_out(&e) => return Err(e),
+            // A ref recorded as not pushed is usually not there at all.
+            Err(e) if r.pushed => notes.push(format!("warning: {e}")),
+            Err(_) => {}
+        }
+    }
+    let mut theirs = Vec::new();
+    for r in on_origin {
+        if !deleted.contains(&r.name) && r.holder.as_deref() == Some(holder) {
+            match refs::delete(root, &r.name, &r.commit) {
+                Ok(()) => {
+                    theirs.push(r.name.clone());
+                    deleted.push(r.name.clone());
+                }
+                Err(e) if deadline::is_timed_out(&e) => return Err(e),
+                Err(e) => notes.push(format!("warning: {e}")),
+            }
+        }
+    }
+    Ok((deleted.len(), theirs))
+}
+
+/// Closes each open start of `holder`, a run that is gone, with an
+/// `outcome-unknown` event saying `why`, so the history never ends on an
+/// open start.
+fn close_starts(lock: &Locked<'_>, writer: &Writer, holder: &str, why: &str) -> Result<(), String> {
+    let events = lock.events()?;
+    for s in open_starts(&events)
+        .into_iter()
+        .filter(|s| s.branch.as_deref() == Some(holder))
+    {
+        let item = start_item(s).cloned().unwrap_or_default();
+        lock.append(
+            Kind::OutcomeUnknown {
+                item,
+                start: s.id.clone(),
+                why: why.to_owned(),
+            },
+            writer,
+        )?;
+    }
+    Ok(())
+}
+
+/// The note of `n` claims of `holder` a release kept, another process
+/// claiming or releasing them now.
+pub fn kept_note(holder: &str, n: usize) -> String {
+    format!(
+        "warning: kept {} of `{holder}`: another process is claiming or releasing {} now",
+        count(n, "claim"),
+        if n == 1 { "it" } else { "them" }
+    )
 }
 
 /// How `release --holder` frees another run's claims: only once this
 /// clone sees the run is gone, or with `force`, the user's reason for
 /// freeing a run they say is abandoned. Returns its report and warnings.
+/// The claim refs on `origin` are read with no lock held (ticket 0059).
 pub fn release_holder(
-    lock: &Locked<'_>,
+    store: &Store,
     root: &Path,
     writer: &Writer,
     holder: &str,
     force: Option<&str>,
 ) -> Result<(String, Vec<String>), String> {
-    let claims = lock.claims()?.claims;
+    let claims = store.lock()?.claims()?.claims;
     let here: Vec<&Claim> = claims.iter().filter(|c| c.branch == holder).collect();
     let mut notes = Vec::new();
     let on_origin = match origin_refs(root) {
@@ -744,7 +1150,7 @@ pub fn release_holder(
         |why| format!("forced by the user: {why}"),
     );
     let freed = release(
-        lock,
+        store,
         root,
         writer,
         holder,
@@ -752,6 +1158,9 @@ pub fn release_holder(
         on_origin.as_deref().unwrap_or_default(),
     )?;
     notes.extend(freed.notes.iter().cloned());
+    if freed.kept > 0 {
+        notes.push(kept_note(holder, freed.kept));
+    }
     let report = if freed.claims == 0 && freed.refs == 0 {
         let mut holders: Vec<String> = claims.iter().map(|c| c.branch.clone()).collect();
         holders.extend(on_origin.iter().flatten().filter_map(|r| r.holder.clone()));
@@ -818,19 +1227,63 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
 /// Lets go of every run that is gone (its branch deleted or its worktree
 /// removed): releases its claims, and closes each of its open starts with
 /// an `outcome-unknown` event, so the history never ends on an open start.
-/// Returns what it did, a line each.
+/// A live run's pending claim whose process is gone (it died between a
+/// claim's steps, ticket 0059) is released too. Returns what it did, a
+/// line each. It takes the store's lock itself, and holds it through no
+/// network call.
 ///
 /// A run whose liveness can't be read (git can't answer, the worktree's
 /// path can't be checked) is kept, never released or closed, with a note
 /// naming it and the error (ticket 0013): only a run known to be gone is
 /// let go of. So is a gone run whose release timed out (ticket 0024): no
-/// claim of it is released and no `outcome-unknown` journaled.
-pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
+/// claim of it is released and no `outcome-unknown` journaled; and one a
+/// claim of which another process is claiming or releasing now, until
+/// that is done.
+pub fn sweep(store: &Store, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
+    let (runs, dead) = {
+        let lock = store.lock()?;
+        let mut dead: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+        for c in lock.claims()?.claims {
+            if let Some(p) = c.pending.filter(|p| !p.alive()) {
+                dead.entry(c.branch).or_default().push(p.pid);
+            }
+        }
+        (runs(&lock)?, dead)
+    };
     let mut notes = Vec::new();
-    for (branch, worktree) in runs(lock)? {
+    for (branch, worktree) in runs {
         let why = match gone(root, &branch, &worktree) {
             Ok(Some(why)) => why,
-            Ok(None) => continue,
+            Ok(None) => {
+                if let Some(pids) = dead.get(&branch) {
+                    let mut pids = pids.clone();
+                    pids.sort_unstable();
+                    pids.dedup();
+                    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
+                    let why = format!(
+                        "its process ended before its claim or release was done (pid {})",
+                        pids.join(", ")
+                    );
+                    let pick = Pick::DeadPending;
+                    match release_where(store, root, writer, &branch, &why, &[], pick, false) {
+                        Ok(freed) => {
+                            notes.extend(freed.notes);
+                            if freed.claims > 0 {
+                                notes.push(format!(
+                                    "let go of {} pending for `{branch}`: {why}",
+                                    count(freed.claims, "claim")
+                                ));
+                            }
+                        }
+                        Err(e) if deadline::is_timed_out(&e) => notes.push(format!(
+                            "warning: kept the pending claims of `{branch}` ({why}): their \
+                             release timed out: {e}"
+                        )),
+                        Err(e) => return Err(e),
+                    }
+                }
+                continue;
+            }
             Err(e) => {
                 notes.push(format!(
                     "warning: kept the run on `{branch}`, whose liveness can't be read: {e}"
@@ -838,35 +1291,26 @@ pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<Stri
                 continue;
             }
         };
-        let freed = match release(lock, root, writer, &branch, &why, &[]) {
-            Ok(freed) => freed,
+        match release_where(store, root, writer, &branch, &why, &[], Pick::All, true) {
+            Ok(freed) => {
+                notes.extend(freed.notes);
+                if freed.let_go {
+                    notes.push(format!("let go of the run on `{branch}`: {why}"));
+                } else {
+                    notes.push(format!(
+                        "warning: kept the run on `{branch}` ({why}): another process is \
+                         claiming or releasing {} of it now; the next sweep tries again",
+                        count(freed.kept, "claim")
+                    ));
+                }
+            }
             // A call that timed out can't say what `origin` holds: the run
             // is kept whole, its claims and its open starts (ticket 0024).
-            Err(e) if deadline::is_timed_out(&e) => {
-                notes.push(format!(
-                    "warning: kept the run on `{branch}` ({why}): its release timed out: {e}"
-                ));
-                continue;
-            }
+            Err(e) if deadline::is_timed_out(&e) => notes.push(format!(
+                "warning: kept the run on `{branch}` ({why}): its release timed out: {e}"
+            )),
             Err(e) => return Err(e),
-        };
-        notes.extend(freed.notes);
-        let events = lock.events()?;
-        for s in open_starts(&events)
-            .into_iter()
-            .filter(|s| s.branch.as_deref() == Some(branch.as_str()))
-        {
-            let item = start_item(s).cloned().unwrap_or_default();
-            lock.append(
-                Kind::OutcomeUnknown {
-                    item,
-                    start: s.id.clone(),
-                    why: why.clone(),
-                },
-                writer,
-            )?;
         }
-        notes.push(format!("let go of the run on `{branch}`: {why}"));
     }
     Ok(notes)
 }
@@ -921,6 +1365,9 @@ mod tests {
             held(How::OtherClone {
                 name: refs::name("rules"),
             }),
+            held(How::Pending {
+                worktree: worktree(),
+            }),
         ]
     }
 
@@ -960,6 +1407,14 @@ mod tests {
             "{}",
             lines[3]
         );
+        assert!(
+            lines[4].contains(
+                "rules (shaders/lit.wgsl) is being claimed by branch `t0042-lighting` (worktree D:/w/t0042-lighting), its push to origin in flight"
+            ),
+            "{}",
+            lines[4]
+        );
+        assert!(lines[4].ends_with(live), "{}", lines[4]);
     }
 
     #[test]
@@ -1056,7 +1511,7 @@ mod tests {
         let freed = |claims, refs| Freed {
             claims,
             refs,
-            notes: Vec::new(),
+            ..Freed::default()
         };
         assert_eq!(
             released("a", &freed(3, 1)),
@@ -1077,6 +1532,7 @@ mod tests {
             worktree: "D:/w/old".to_owned(),
             event: "E1".to_owned(),
             shared: None,
+            pending: None,
         };
         let wanted = wanted(&["other.txt".to_owned()], None).unwrap_or_else(|e| panic!("{e}"));
         let lines = held_elsewhere(&[held("path:rules.txt", true)], &wanted, "new");
@@ -1107,6 +1563,7 @@ mod tests {
             worktree: "D:/w/a".to_owned(),
             event: "E1".to_owned(),
             shared: None,
+            pending: None,
         };
         let want = |exclusive: bool| Wanted {
             resource: "rules".to_owned(),
@@ -1127,8 +1584,51 @@ mod tests {
                 worktree: worktree.clone()
             }]
         );
-        assert_eq!(how(false, true), [How::ThisWriteNeedsIt { worktree }]);
+        assert_eq!(
+            how(false, true),
+            [How::ThisWriteNeedsIt {
+                worktree: worktree.clone()
+            }]
+        );
         assert_eq!(how(false, false), []);
+
+        // A claim pending its push holds, named as pending (ticket 0059);
+        // one pending its release holds as a held claim does.
+        let pending = |op: Op, exclusive: bool| Claim {
+            pending: Some(Pending {
+                op,
+                pid: 4242,
+                started: 1,
+            }),
+            ..held(exclusive)
+        };
+        let how = |c: Claim, w: bool| {
+            held_elsewhere(&[c], &[want(w)], "b")
+                .into_iter()
+                .map(|h| h.how)
+                .collect::<Vec<How>>()
+        };
+        for (exclusive, wants) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                how(pending(Op::Claim, exclusive), wants),
+                [How::Pending {
+                    worktree: worktree.clone()
+                }]
+            );
+        }
+        assert_eq!(how(pending(Op::Claim, false), false), []);
+        assert_eq!(
+            how(pending(Op::Release, true), false),
+            [How::Exclusive {
+                worktree: worktree.clone()
+            }]
+        );
+        // Its own holder's pending claim refuses nothing: `claim` waits
+        // for it instead.
+        assert_eq!(
+            held_elsewhere(&[pending(Op::Claim, true)], &[want(true)], "a"),
+            Vec::<Held>::new()
+        );
     }
 
     #[test]
