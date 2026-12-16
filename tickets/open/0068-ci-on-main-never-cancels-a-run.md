@@ -21,8 +21,11 @@ together once both were merged: 0024's timed-out claim text starts
 `refused: `, which 0029 reads as a refusal. `.github/workflows/ci.yml`'s
 `concurrency` is `group: ci-${{ github.ref }}` with
 `cancel-in-progress: true`, on `push` to `main` as well. 0029's merge
-cancelled 0024's run on `main`, and 0017's merge cancelled 0029's. The
-first run to show the failure was a PR's (52, ticket 0061). Two sessions
+cancelled 0024's run on `main`, 0017's merge cancelled 0029's, and
+0059's cancelled 0017's. For over an hour `main`'s last finished run
+was 0018's, green, while `main` was broken: merges came faster than a
+run takes, so none finished. The first run to show the failure was a
+PR's (52, ticket 0061). Two sessions
 then found it independently and ticketed it twice (0062, and 0063,
 dropped; 0067).
 
