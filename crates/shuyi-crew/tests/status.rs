@@ -823,3 +823,64 @@ fn a_problem_without_its_read_id_over_the_limit_or_from_another_run_is_refused()
     let journal = ok(&dir, &["journal"]);
     assert!(!journal.contains("\"kind\":\"problem\""), "{journal}");
 }
+
+/// A usage reading's file in `dir`: the seven-day window at `used`,
+/// recorded `age` seconds ago, resetting in four hours.
+fn usage_file(dir: &Path, used: u32, age: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let text = format!(
+        r#"{{"schema":"shuyi-crew/usage-window/v1","harness":"claude-code","recorded_at":{},"windows":[{{"window":"seven_day","used":{used},"resets_at":{}}}]}}"#,
+        now - age,
+        now + 4 * 3_600 + 30,
+    );
+    write(dir, "usage.json", &text);
+    dir.join("usage.json").to_string_lossy().into_owned()
+}
+
+#[test]
+fn status_shows_the_usage_window_under_its_cap_and_nothing_without_one() {
+    let dir = folder("usage");
+    project(&dir, 2);
+    let (plain, _) = status_json(&dir, &[]);
+    assert_eq!(plain["cap"]["bound"], "agents");
+    assert_eq!(plain["cap"].get("usage"), None);
+    assert_eq!(plain["cap"].get("why"), None);
+    let text = ok(&dir, &["status", "--agents", "1"]);
+    assert!(!text.contains("\nusage        "), "{text}");
+
+    // A stale reading under 100% is none.
+    let stale = usage_file(&dir, 60, 31 * 60);
+    let (same, _) = status_json(&dir, &["--usage", &stale]);
+    assert_eq!(same["cap"], plain["cap"]);
+    assert_eq!(same["digest"], plain["digest"]);
+
+    // In force but not binding: the user's count still binds.
+    let file = usage_file(&dir, 80, 60);
+    let (v, _) = status_json(&dir, &["--usage", &file]);
+    assert_eq!(v["cap"]["cap"], 1);
+    assert_eq!(v["cap"]["bound"], "agents");
+    assert_eq!(v["cap"]["why"], "the count you gave");
+    assert_eq!(v["cap"]["usage"][0]["window"], "seven_day");
+    assert_eq!(v["cap"]["usage"][0]["used"], 80);
+    // The usage note is outside the digest, like the clock.
+    assert_eq!(v["digest"], plain["digest"]);
+
+    // Used up: paused, however old the reading.
+    let file = usage_file(&dir, 100, 2 * 3_600);
+    let (v, _) = status_json(&dir, &["--usage", &file]);
+    assert_eq!(v["cap"]["cap"], 0);
+    assert_eq!(v["cap"]["bound"], "usage");
+    assert_eq!(
+        v["cap"]["why"],
+        "paused: this week's usage is used up, resets in 4h00m"
+    );
+    assert!(v["cap"]["usage"][0]["age"].as_u64() >= Some(7_200));
+    assert_eq!(v["next_wave"]["run"], json!([]));
+    let text = ok(&dir, &["status", "--agents", "1", "--usage", &file]);
+    assert!(
+        text.contains("usage        paused: this week's usage is used up, resets in 4h00m\n"),
+        "{text}"
+    );
+}

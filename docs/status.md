@@ -17,7 +17,7 @@ In this order:
 |---|---|
 | `brief` | the project's brief (a game's) or north star line (the engine's), as `commands.brief` prints it |
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
-| `cap` | the run's cap at `--agents <n>`, and what bound it (ticket 0003): `shuyi-crew cap` |
+| `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
 | `blocked` | the held items whose why is a blocker not done |
@@ -64,8 +64,8 @@ note never depends on the time.
 ## Deterministic, and its digest
 
 Two calls on the same state are the same bytes but for the clock. The
-`digest` is SHA-256 of the answer's JSON without `schema`, `digest` and
-`clock`, compact and its keys in order, as `--json` prints it: a client
+`digest` is SHA-256 of the answer's JSON without `schema`, `digest`,
+`clock` and `cap`'s `usage` and `why`, compact and its keys in order, as `--json` prints it: a client
 recomputes it from the answer. The plan, the running rows and the ages
 come from one read of the store, so an item is never both running and
 in the next wave; the answer also leaves out of the next wave any item
@@ -91,8 +91,20 @@ row's wall-clock age since its last event (the events' `at`), beside
 its age in events. The planner stays clock-free (`AGENTS.md`, rule 7):
 the clock is the program's, outside what the planner builds. A run or
 item time limit, once 3708 or 3732 adds one, will show its time left
-here; the subscription's usage window, once 3708's `harnesses.ron`
-reports it, a `usage` line; neither is invented here.
+here; neither is invented here.
+
+The subscription's usage window, where the harness reports it
+([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)), shows the
+same way, outside the digest since its times move: in text, a `usage`
+line before the clock's, the cap's bound in plain words; in `--json`,
+`cap.usage` and `cap.why`:
+
+```text
+usage        slowing down: 80% of this week's usage used, resets in 2 days
+```
+
+With no reading in force, neither is printed. The budget counts them
+at their widest.
 
 ## `--json`
 

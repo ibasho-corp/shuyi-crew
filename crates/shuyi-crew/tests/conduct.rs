@@ -104,3 +104,31 @@ fn nothing_in_the_skill_tells_a_worker_to_use_a_number_of_agents() {
         }
     }
 }
+
+#[test]
+fn the_skill_asks_the_user_for_no_count() {
+    let main = read(&skill().join("SKILL.md"));
+    let description = main
+        .lines()
+        .find_map(|l| l.strip_prefix("description: "))
+        .unwrap_or_else(|| panic!("SKILL.md has no description"));
+    for count in ["N tickets", "N agents", "how many"] {
+        assert!(
+            !description.contains(count),
+            "the description asks for a count: {count}"
+        );
+    }
+    assert!(description.contains("names a goal"), "{description}");
+    let text = flat(&main);
+    for count in ["agent count", "status --agents", "plan --agents"] {
+        assert!(!text.contains(count), "SKILL.md names {count:?}");
+    }
+    assert!(
+        text.contains("only when the user volunteered one"),
+        "--agents appears only as a count the user volunteered"
+    );
+    assert!(
+        text.contains("The cap already reads the usage window"),
+        "step 2 says the cap reads the window"
+    );
+}
