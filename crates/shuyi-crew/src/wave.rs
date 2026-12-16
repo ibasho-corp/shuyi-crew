@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use shuyi_crew_plan::{
-    Edge, EdgeKind, Given, Graph, Item, ItemId, Mode, PATH, Params, Permille, Plan, Problem,
-    ProblemId, Resource, ResourceId, Running, Verdict,
+    Discovered, Edge, EdgeKind, Given, Graph, Item, ItemId, Mode, PATH, Params, Permille, Plan,
+    Problem, ProblemId, Resource, ResourceId, Running, Verdict,
 };
 
 use crate::answers::{Conflicts, Footprint, Kind};
@@ -72,6 +72,64 @@ pub fn graph(items: &[(String, Footprint)], live: &[LiveRun]) -> Graph {
             .map(|(id, mode)| Resource::new(id, mode))
             .collect(),
     )
+}
+
+/// An open refused claim (ticket 0016), as `plan` reads it: the refused
+/// run's item, the holder's item when known, the holder's branch, and the
+/// branch the refusal was journaled on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// The refused run's item.
+    pub item: String,
+    /// The holder's item, when known.
+    pub on: Option<String>,
+    /// The holder's branch.
+    pub holder: String,
+    /// The branch that was refused.
+    pub worker: String,
+}
+
+/// `graph` with each of `refused` read in: a `Discovered` edge from the
+/// holder's item to the refused run's (`from` goes first, `to` waits).
+/// An end that the project's `items` doesn't list but that is `running`
+/// is added as an item of its own, never planned (it runs), so the edge
+/// is drawn. A refusal whose holder's item isn't known, is the refused
+/// run's own, or is neither listed nor running is no edge: it holds the
+/// refused item naming the holder's branch (the second list, for
+/// [`params`]).
+pub fn refusals(
+    mut graph: Graph,
+    refused: &[Refused],
+    running: &[Running],
+) -> (Graph, Vec<(String, String)>) {
+    let running: BTreeSet<&str> = running.iter().map(|r| r.item.as_str()).collect();
+    let mut known: BTreeSet<String> = graph.items.iter().map(|i| i.id.to_string()).collect();
+    let mut found = Vec::new();
+    let mut by_branch = Vec::new();
+    for r in refused {
+        let edge =
+            r.on.as_ref()
+                .filter(|on| **on != r.item)
+                .filter(|on| known.contains(*on) || running.contains(on.as_str()))
+                .filter(|_| known.contains(&r.item) || running.contains(r.item.as_str()));
+        match edge {
+            Some(on) => {
+                for end in [on, &r.item] {
+                    if known.insert(end.clone()) {
+                        graph.items.push(Item::new(end.as_str()));
+                    }
+                }
+                found.push(Discovered::new(
+                    r.item.as_str(),
+                    on.as_str(),
+                    r.worker.as_str(),
+                ));
+            }
+            None => by_branch.push((r.holder.clone(), r.item.clone())),
+        }
+    }
+    graph.discovered.extend(found);
+    (graph, by_branch)
 }
 
 /// Why `live` can't be planned, if it can't: a branch holds a `path:`
@@ -171,14 +229,29 @@ pub fn verdicts(conflicts: &Conflicts, ids: &BTreeSet<&str>) -> Vec<Given> {
 }
 
 /// The params of a plan: up to `cap` agents (as [`cap`] gives it),
-/// `verdicts` given, every weight and threshold the planner's default.
-pub fn params(cap: u32, verdicts: Vec<Given>, problems: Vec<(String, String)>) -> Params {
-    Params::new(cap).with_verdicts(verdicts).with_open_problems(
-        problems
-            .into_iter()
-            .map(|(p, item)| (ProblemId::new(p), ItemId::new(item)))
-            .collect(),
-    )
+/// `verdicts` given, the items blocking `problems` hold, the items
+/// refused claims hold on a branch (`by_branch`, from [`refusals`]),
+/// every weight and threshold the planner's default.
+pub fn params(
+    cap: u32,
+    verdicts: Vec<Given>,
+    problems: Vec<(String, String)>,
+    by_branch: Vec<(String, String)>,
+) -> Params {
+    Params::new(cap)
+        .with_verdicts(verdicts)
+        .with_open_problems(
+            problems
+                .into_iter()
+                .map(|(p, item)| (ProblemId::new(p), ItemId::new(item)))
+                .collect(),
+        )
+        .with_blocked_on_branch(
+            by_branch
+                .into_iter()
+                .map(|(branch, item)| (branch, ItemId::new(item)))
+                .collect(),
+        )
 }
 
 /// `graph` without the items a problem names, and a warning for each
@@ -506,7 +579,7 @@ mod tests {
         let p = plan(
             &graph(&items, &live),
             &r,
-            &params(cap(4, &live), vec![], vec![]),
+            &params(cap(4, &live), vec![], vec![], vec![]),
         );
         assert!(p.run.is_empty(), "{p:?}");
         assert_eq!(p.held[0].why.line, "1 waits: apart from 9: both write held");
@@ -536,7 +609,7 @@ mod tests {
         let p = plan(
             &graph(&items, &live),
             &r,
-            &params(cap(3, &live), vec![], vec![]),
+            &params(cap(3, &live), vec![], vec![], vec![]),
         );
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         let whys: Vec<&str> = p.held.iter().map(|h| h.why.line.as_str()).collect();
@@ -592,13 +665,117 @@ mod tests {
         let p = plan(
             &graph(&items, &live),
             &running(&live),
-            &params(cap(1, &live), vec![], vec![]),
+            &params(cap(1, &live), vec![], vec![], vec![]),
         );
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         assert_eq!(
             p.held[0].why.line,
             "1 waits: apart from branch:b: both write r"
         );
+    }
+
+    fn refusal(item: &str, on: Option<&str>, holder: &str) -> Refused {
+        Refused {
+            item: item.to_owned(),
+            on: on.map(str::to_owned),
+            holder: holder.to_owned(),
+            worker: format!("t{item}"),
+        }
+    }
+
+    /// The edges of `p`, `from → to` with their code.
+    fn edges_of(p: &Plan) -> Vec<String> {
+        p.edges
+            .iter()
+            .map(|e| format!("{} → {} {:?} {:?}", e.from, e.to, e.kind, e.why.code))
+            .collect()
+    }
+
+    #[test]
+    fn a_refusal_is_an_edge_from_the_holders_item_to_the_refused_runs() {
+        // 2 was refused on what 1's run holds; both run, neither listed.
+        let live: Vec<LiveRun> = [("1", "t1"), ("2", "t2")]
+            .into_iter()
+            .map(|(item, branch)| LiveRun {
+                item: item.to_owned(),
+                branch: branch.to_owned(),
+                claims: vec![],
+                started: true,
+            })
+            .collect();
+        let items = [("3".to_owned(), footprint(&["x.rs"], &[]))];
+        let r = running(&live);
+        let (g, by_branch) = refusals(graph(&items, &live), &[refusal("2", Some("1"), "t1")], &r);
+        assert_eq!(by_branch, Vec::<(String, String)>::new());
+        let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
+        assert_eq!(edges_of(&p), ["1 → 2 Discovered Discovered"], "{p:?}");
+        assert_eq!(p.edges[0].why.line, "2 waits: blocked on 1 (found by t2)");
+        // The added ends run: neither is planned again.
+        assert_eq!(p.run, [ItemId::from("3")], "{p:?}");
+
+        // An idle refused run, listed again: held, the edge its why.
+        let items = [
+            ("2".to_owned(), footprint(&["x.rs"], &[])),
+            ("3".to_owned(), footprint(&["y.rs"], &[])),
+        ];
+        let r = running(&live[..1]);
+        let (g, by_branch) = refusals(
+            graph(&items, &live[..1]),
+            &[refusal("2", Some("1"), "t1")],
+            &r,
+        );
+        let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
+        assert_eq!(p.held.len(), 1, "{p:?}");
+        assert_eq!(p.held[0].why.code, Code::Discovered);
+        assert_eq!(p.held[0].why.line, "2 waits: blocked on 1 (found by t2)");
+        assert_eq!(p.run, [ItemId::from("3")], "{p:?}");
+    }
+
+    #[test]
+    fn two_holders_are_two_edges_and_an_unknown_holder_item_is_none() {
+        let live: Vec<LiveRun> = ["1", "3"]
+            .into_iter()
+            .map(|item| LiveRun {
+                item: item.to_owned(),
+                branch: format!("t{item}"),
+                claims: vec![],
+                started: true,
+            })
+            .collect();
+        let items = [("2".to_owned(), footprint(&["x.rs"], &[]))];
+        let r = running(&live);
+        let both = [refusal("2", Some("1"), "t1"), refusal("2", Some("3"), "t3")];
+        let (g, by_branch) = refusals(graph(&items, &live), &both, &r);
+        let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
+        assert_eq!(
+            edges_of(&p),
+            ["1 → 2 Discovered Discovered", "3 → 2 Discovered Discovered"]
+        );
+        // After 1's run lets go, its refusal is closed: only 3 → 2.
+        let (g, by_branch) = refusals(graph(&items, &live), &both[1..], &r);
+        let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
+        assert_eq!(edges_of(&p), ["3 → 2 Discovered Discovered"]);
+
+        // A holder whose item isn't known (another clone's older ref): no
+        // edge, and 2's why names its branch.
+        let (g, by_branch) = refusals(graph(&items, &[]), &[refusal("2", None, "t-a")], &[]);
+        assert_eq!(by_branch, [("t-a".to_owned(), "2".to_owned())]);
+        let p = plan(&g, &[], &params(4, vec![], vec![], by_branch));
+        assert_eq!(edges_of(&p), Vec::<String>::new());
+        assert_eq!(
+            p.held[0].why.line,
+            "2 waits: blocked on branch `t-a` (its item unknown here)"
+        );
+        // So is a holder whose item is neither listed nor running, and a
+        // holder of the refused run's own item: no item is added.
+        for r in [
+            refusal("2", Some("8"), "t8"),
+            refusal("2", Some("2"), "t2b"),
+        ] {
+            let (g, by_branch) = refusals(graph(&items, &[]), std::slice::from_ref(&r), &[]);
+            assert_eq!(g.items.len(), 1, "{r:?}");
+            assert_eq!(by_branch, [(r.holder.clone(), "2".to_owned())]);
+        }
     }
 
     #[test]

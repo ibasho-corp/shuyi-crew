@@ -734,6 +734,11 @@ pub struct Params {
     /// The open blocking problems (ticket 3708) and the item each holds.
     #[serde(default)]
     pub open_problems: Vec<(ProblemId, ItemId)>,
+    /// The items a worker found blocked on a run outside the graph, whose
+    /// item isn't known (a refused claim's holder in another clone, ticket
+    /// 0016): the run's branch, and the item it holds, reason `Discovered`.
+    #[serde(default)]
+    pub blocked_on_branch: Vec<(String, ItemId)>,
     /// The verdicts of the project's own `conflicts` command, when its
     /// `shuyi-crew.ron` names one: each used in place of [`crate::pair`].
     #[serde(default)]
@@ -769,6 +774,7 @@ impl Params {
             weights: Weights::default(),
             open_blocking: Vec::new(),
             open_problems: Vec::new(),
+            blocked_on_branch: Vec::new(),
             verdicts: Vec::new(),
         }
     }
@@ -819,6 +825,13 @@ impl Params {
     #[must_use]
     pub fn with_open_problems(mut self, open_problems: Vec<(ProblemId, ItemId)>) -> Self {
         self.open_problems = open_problems;
+        self
+    }
+
+    /// With these items blocked on a branch's run whose item isn't known.
+    #[must_use]
+    pub fn with_blocked_on_branch(mut self, blocked_on_branch: Vec<(String, ItemId)>) -> Self {
+        self.blocked_on_branch = blocked_on_branch;
         self
     }
 

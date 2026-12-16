@@ -528,6 +528,27 @@
         )),
     ),
     (
+        name: "an item blocked on a branch whose item is unknown is held naming it, with no edge",
+        graph: (items: [(id: "1"), (id: "2")]),
+        params: (cap: 3, blocked_on_branch: [("t-a", "2")]),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: discovered,
+                        line: "2 waits: blocked on branch `t-a` (its item unknown here)",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
         name: "a running item's claim clashes",
         graph: (
             items: [(id: "1"), (id: "2", resources: ["registry:keymap"]), (id: "3")],

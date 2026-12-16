@@ -177,6 +177,20 @@ impl<'x> Live<'x> {
                 format!("blocked on {} (found by {})", found.on, found.worker),
             ));
         }
+        let mut branches: Vec<&String> = params
+            .blocked_on_branch
+            .iter()
+            .filter(|(_, held)| *held == item.id)
+            .map(|(branch, _)| branch)
+            .collect();
+        branches.sort();
+        branches.dedup();
+        for branch in branches {
+            reasons.push((
+                Code::Discovered,
+                format!("blocked on branch `{branch}` (its item unknown here)"),
+            ));
+        }
         let mut questions: Vec<_> = params
             .open_blocking
             .iter()

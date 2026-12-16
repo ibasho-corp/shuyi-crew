@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0016 — A refused claim is recorded and planned
@@ -95,28 +95,28 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] Two worktrees, B refused on A's exclusive resource: the journal has
+- [x] Two worktrees, B refused on A's exclusive resource: the journal has
       one `refused`; `plan --json` shows the edge from A's item to B's
       (B waits) with code `discovered`; a second refusal on the same
       pair writes no new event.
-- [ ] After A releases, the edge is gone from `plan`.
-- [ ] B refused on X held by A and on Y held by C: two `refused`
+- [x] After A releases, the edge is gone from `plan`.
+- [x] B refused on X held by A and on Y held by C: two `refused`
       events and two edges, A to B and C to B; after A releases, only
       C to B remains, and after C releases, none.
-- [ ] Two clones and a bare remote, B refused by A's ref on origin:
+- [x] Two clones and a bare remote, B refused by A's ref on origin:
       the `refused` event's `holder_item` is A's item, read from the
       ref; with a ref that has no `Item:` line it is absent, `plan`
       shows no edge and names A's branch in B's reason.
-- [ ] Two clones and a bare remote whose hook refuses deleting B's
+- [x] Two clones and a bare remote whose hook refuses deleting B's
       ref for X: B, refused on Y, gets a refusal that names X's ref
       left on origin. With the hook then removed, B's next claim of X
       takes that ref as its claim, and B's release deletes it from
       origin. The refusal contains no `--force`.
-- [ ] The same, but B never claims X again and ends: with 0015 done,
+- [x] The same, but B never claims X again and ends: with 0015 done,
       `release --holder <B's branch>` keeps X's ref and says its
       liveness can't be read here, and the forced release, with
       `--why`, deletes it; without 0015, the plain release deletes it.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -127,3 +127,48 @@ A suggested plan.
   refuses the rollback's delete.
 
 ## Completion notes
+
+A refused `claim` journals one `refused { resources, holder_branch,
+holder_item, refs }` event per blocking holder, under the lock it holds,
+claiming nothing; a second refusal on the same pair and resources (and,
+for another clone, the same ref at the same commit) writes nothing and
+names the open event. An event is open until a `release` of its holder,
+the close of the holder's open start of the time, or, in another clone,
+until none of its refs points at its commit on origin
+(`store::open_refusals`, then `plan`'s ref check). A claim ref's commit
+carries `Item: <id>` when its run has an open start
+(`refs::claim_of`). `plan` reads each open refusal as a `Discovered`
+edge from the holder's item to the refused run's item, code
+`discovered` (`wave::refusals`); the refusal message names the event
+and the edge, or why there is none. The rollback's leftover refs are
+named in the refusal with how they go, and every warning of the call is
+kept. `docs/live-state.md`, the journal schema (a new kind, still
+`v: 1`, as the versions rule asks), the conduct skill's journal-event
+table (3708 is done: its `blocked_on` is this event), and `watch
+--until-event` (it acts on `refused`) gain it.
+
+**Deviations:**
+- *Ends the graph doesn't list.* A project's `items` lists ready items,
+  so the two runs' items are often not in the graph. An end that runs is
+  added as an item of its own, never planned (it runs), so the edge is
+  drawn. A holder in another clone with a known item becomes a live run
+  of `plan`'s that takes no slot and holds the refused resources
+  exclusively, so the edge has a start and nothing else is planned onto
+  them.
+- *A holder with no item.* "Names the holder branch in the refused
+  item's reason" needed a reason with no edge: the planner's `Params`
+  gains `blocked_on_branch` (code `discovered`, "blocked on branch `a`
+  (its item unknown here)"), with a golden case. The same reason covers
+  a holder item that is neither listed nor running, and a holder of the
+  refused run's own item, where an edge would be a cycle or plan an
+  unlisted item.
+- *When the refused item shows a reason.* As with a blocking problem, a
+  running item is never held: the edge is in `plan`'s edges while it
+  runs, and once its session ends (`ended-unfinished`) its item is held
+  by it, its claims kept a holder's.
+- The event keeps `refs` (each ref and its commit) beside the ticket's
+  three fields, so a closed other-clone holder is told from a new one.
+- *Gates:* the acceptance's 0015 branch ("with 0015 done") is not tested,
+  as 0015 is open; the "without 0015" branch is.
+
+Follow-ups: none.

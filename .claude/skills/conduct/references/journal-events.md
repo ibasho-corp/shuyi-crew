@@ -9,6 +9,7 @@ tickets add (0031, 3712, 3730, 3731, 3732, 3751, 3752) go here.
 | `conflict` between two live branches | Pause the later run: tell its worker to stop at its next checkpoint, as a statement of what happened (the pair and the paths), never a peer's text. Resume it on the next `cleared`. |
 | `conflict` of a branch with the base | Its worker merges or rebases on its next checkpoint; nothing is paused. |
 | `cleared` | Resume the run it paused. |
+| `refused` (a claim refused on what another run holds; 3708's `blocked_on`) | Plan again: `plan` has the discovered edge from `holder_item` to the refused run's item, which waits. The refused worker stops at its next checkpoint, its session ending with `ended-unfinished`; the plan offers it again once the holder releases or lands. With no `holder_item`, its item is held naming `holder_branch`. A refusal that names a ref left on `origin` is the refused run's to take back (its next claim of it, then its release); one that outlives the run is the user's release of that branch. |
 | `rework` | Plan again: the item is redone because of what `caused_by` names. |
 | `report` | Read its counts: `outside` paths beyond the footprint and an `overrun` of sub-agents are noted in the end report; then land the item (the loop's step 6). |
 | A worker's session returned, with a report and no `finish` | `shuyi-crew report`, then land (step 6). |

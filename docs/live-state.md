@@ -48,7 +48,7 @@ Each line is a JSON object, its schema
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
-  `release`, `rework`, `conflict`, `cleared`, and `land-lock`,
+  `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`, and `land-lock`,
   `land-step`, `floor` and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
@@ -170,8 +170,55 @@ and says how to free it:
 ```text
 shuyi-crew: refused: this write needs what another live run holds:
   rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a)
+Recorded: journaled E9: `plan` has the edge 0001 → 0002: 0002 waits for 0001 (branch `a`).
 Wait for that run to land, or, once it is over, free its claims with `shuyi-crew release --holder <branch>`.
 ```
+
+### A refusal is recorded
+
+A refused claim journals, under the same lock and claiming nothing, one
+**`refused`** event per blocking holder (ticket 0016): `resources`,
+`holder_branch`, and `holder_item`, the item of the holder's open start.
+Refused on `x` held by `a` and on `y` held by `c`, a claim writes two.
+The event's `branch` is the refused one.
+
+- A holder in this clone has its item from this clone's journal. One in
+  another clone has none here (the journal is per clone), so a claim
+  ref's commit carries an `Item: <id>` line when its run has an open
+  start, and `holder_item` is read from it; the event also keeps the
+  ref and the commit it pointed at (`refs`). With neither (a ref an
+  older version wrote, a run with no start) `holder_item` is absent.
+- An event is **open** until its holder releases (a `release` of
+  `holder_branch`), or the holder's open start of the time closes
+  (landed, abandoned, or let go by the sweep), or, for a holder in
+  another clone, until none of its `refs` points at its commit on
+  `origin` (when `origin` can't be read, it stays open).
+- A refusal on a holder and resources an open event of the same branch
+  already names (and, for another clone, the same ref at the same
+  commit) writes nothing: the refusal names that event.
+- `plan` reads each open one as a **discovered edge** from the holder's
+  item to the refused run's (the item of the open start of the event's
+  branch): the holder's goes first, the refused one waits, code
+  `discovered`. An end that `items` doesn't list but that runs is drawn
+  as an item of its own, never planned. A holder in another clone whose
+  item is known is a run of `plan`'s that takes no slot, holding those
+  resources exclusively. With no `holder_item` (or one that is neither
+  listed nor running, or the refused run's own), there is no edge: the
+  refused item, when `plan` offers it (its session ended), is held,
+  naming the holder's branch. A refused run whose session ended keeps
+  its claims a holder's, as one a blocking problem holds.
+- The refusal message names the event and the edge `plan` draws, or why
+  it draws none.
+
+A refusal keeps its call's warnings. When another clone's ref refuses a
+claim after the same call pushed a ref for another resource, the
+rollback deletes that ref; if `origin` refuses the delete, the refusal
+names the ref left there and how it goes: it names the refused branch,
+so that branch's next claim of the resource takes it as its claim and
+its release deletes it. If the branch never claims it again, the ref
+outlives the run: its release frees only what this clone stored, and the
+ref needs the user's release of that branch (`release --holder`). A
+failed delete is not retried on its own.
 
 `claim <path>...` changes state at an agent's choice, so it quotes a
 fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
@@ -210,6 +257,7 @@ refused too. The push is a compare-and-swap (`git push
 --force-with-lease=<ref>: origin <commit>:<ref>`), which fails when the
 ref exists. The commit is made for that one ref: the empty tree with no
 parent, its message naming the ref, the resource, the branch and a
+an `Item:` line when the run has an open start (ticket 0016), and a
 nonce, so a claim publishes no file. A release deletes the ref with a
 lease on its own commit, so it never deletes another holder's. The
 local claim is written only once the ref is won.
@@ -253,7 +301,7 @@ conductor's (3708), which reads the event.
 watcher exits 0 at the first pass after which the journal holds an
 event with a later id of a kind the conduct skill acts on (`conflict`,
 `cleared`, `finish`, `outcome-unknown`, `problem`, `resolved`,
-`report`, `rework`, `land-step`), whoever wrote it: its own pass, a
+`report`, `rework`, `land-step`, `refused`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
 run. It prints those events, a line each. An event already there when
 it starts ends it at its first pass; a pass that writes none doesn't.

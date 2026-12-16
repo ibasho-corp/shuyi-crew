@@ -6,7 +6,8 @@
 //! its claims hold until the branch lands or is deleted, or someone runs
 //! `shuyi-crew release --holder <branch>`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -14,7 +15,8 @@ use serde::Deserialize;
 use crate::git;
 use crate::refs::{self, NotCreated};
 use crate::store::{
-    Claim, Kind, Locked, SharedRef, Writer, open_starts, parent_holder, start_item,
+    Claim, Event, Kind, Locked, RefAt, SharedRef, Writer, open_item, open_refusals, open_starts,
+    parent_holder, start_item,
 };
 
 /// A resource a write needs, and the paths that need it.
@@ -93,7 +95,9 @@ pub struct Claimed {
 /// Claims `wanted` for `branch`, whose worktree is `worktree`, after
 /// letting go of runs that are gone. Refused, claiming nothing, when
 /// another live run holds a wanted resource that is exclusive: the error
-/// names each holder and `shuyi-crew release`.
+/// names each holder, the `refused` event journaled for it (ticket 0016)
+/// and `shuyi-crew release`, each ref a rollback left on `origin`, and
+/// every warning of the call.
 pub fn claim(
     lock: &Locked<'_>,
     root: &Path,
@@ -109,15 +113,21 @@ pub fn claim(
         notes: sweep(lock, root, writer)?,
         ..Claimed::default()
     };
+    let events = lock.events()?;
     // A sub-agent's branch claims as its parent (ticket 3708): one holder.
-    let (branch, worktree) = match parent_holder(&lock.events()?, &branch) {
+    let (branch, worktree) = match parent_holder(&events, &branch) {
         Some((parent, at)) => (parent, at),
         None => (branch, worktree.to_owned()),
     };
     let worktree = worktree.as_str();
+    let open = open_starts(&events);
+    let item = open_item(&open, &branch).cloned();
     let mut claims = lock.claims()?;
 
     let mut refusals = held_elsewhere(&claims.claims, wanted, &branch);
+    for r in &mut refusals {
+        r.holder_item = open_item(&open, &r.holder).cloned();
+    }
     let new: Vec<&Wanted> = wanted
         .iter()
         .filter(|w| {
@@ -129,19 +139,19 @@ pub fn claim(
         .collect();
     let remote = git::has_remote(root, refs::REMOTE);
     let mut shared = BTreeMap::new();
+    let mut left = Vec::new();
     if refusals.is_empty() && remote {
-        match push_refs(root, &new, &branch, &mut done.notes)? {
+        match push_refs(root, &new, &branch, item.as_deref(), &mut done.notes)? {
             Ok(pushed) => shared = pushed,
-            Err(lost) => refusals = lost,
+            Err(lost) => {
+                refusals = vec![lost.refusal];
+                left = lost.left;
+            }
         }
     }
     if !refusals.is_empty() {
-        return Err(format!(
-            "refused: this write needs what another live run holds:\n{}\n\
-             Wait for that run to land, or, once it is over, free its claims with \
-             `shuyi-crew release --holder <branch>`.",
-            refusals.join("\n")
-        ));
+        let journaled = journal_refusals(lock, writer, &events, item.as_deref(), &refusals);
+        return Err(refusal(&refusals, &journaled, &left, &branch, &done.notes));
     }
     if remote {
         repush(root, &mut claims.claims, &branch, &mut done.notes);
@@ -171,65 +181,240 @@ pub fn claim(
     Ok(done)
 }
 
-/// A line for each resource in `wanted` that another branch than
+/// One resource a claim was refused on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Refusal {
+    /// The refusal's line.
+    line: String,
+    /// The resource.
+    resource: String,
+    /// The branch that holds it.
+    holder: String,
+    /// The item of the holder's open start, when known.
+    holder_item: Option<String>,
+    /// For a holder in another clone, its ref and the commit it is at.
+    on_origin: Option<RefAt>,
+}
+
+/// A ref this call pushed that its rollback couldn't delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Left {
+    /// The ref.
+    name: String,
+    /// Its resource.
+    resource: String,
+    /// Why it wasn't deleted.
+    why: String,
+}
+
+/// What [`push_refs`] found when another clone holds a resource.
+struct Lost {
+    /// The refusal.
+    refusal: Refusal,
+    /// The refs the rollback left on `origin`.
+    left: Vec<Left>,
+}
+
+/// The `refused` events of `refusals`, one per holder, for each the line
+/// that names it: journaled now, or, when an open one of this writer's
+/// branch already names the holder and every resource (and, in another
+/// clone, the same ref at the same commit), that one, and nothing written.
+fn journal_refusals(
+    lock: &Locked<'_>,
+    writer: &Writer,
+    events: &[Event],
+    item: Option<&str>,
+    refusals: &[Refusal],
+) -> Vec<String> {
+    let mut holders: BTreeMap<&str, Vec<&Refusal>> = BTreeMap::new();
+    for r in refusals {
+        holders.entry(r.holder.as_str()).or_default().push(r);
+    }
+    let open = open_refusals(events);
+    let mut lines = Vec::new();
+    for (holder, held) in holders {
+        let holder_item = held.iter().find_map(|r| r.holder_item.clone());
+        let covered = |r: &Refusal| {
+            open.iter().find(|e| {
+                e.branch == writer.branch
+                    && matches!(&e.kind, Kind::Refused { resources, holder_branch, refs, .. }
+                        if holder_branch == holder
+                            && resources.contains(&r.resource)
+                            && r.on_origin.as_ref().is_none_or(|at| refs.contains(at)))
+            })
+        };
+        let fresh: Vec<&Refusal> = held
+            .iter()
+            .copied()
+            .filter(|r| covered(r).is_none())
+            .collect();
+        let edge = edge_line(holder, holder_item.as_deref(), item);
+        if fresh.is_empty() {
+            let ids: BTreeSet<&str> = held
+                .iter()
+                .filter_map(|r| covered(r).map(|e| e.id.as_str()))
+                .collect();
+            let ids: Vec<&str> = ids.into_iter().collect();
+            lines.push(format!("already journaled as {}: {edge}", ids.join(", ")));
+            continue;
+        }
+        let mut resources: Vec<String> = fresh.iter().map(|r| r.resource.clone()).collect();
+        resources.dedup();
+        let refs: Vec<RefAt> = fresh.iter().filter_map(|r| r.on_origin.clone()).collect();
+        let kind = Kind::Refused {
+            resources,
+            holder_branch: holder.to_owned(),
+            holder_item,
+            refs,
+        };
+        lines.push(match lock.append(kind, writer) {
+            Ok(event) => format!("journaled {}: {edge}", event.id),
+            Err(e) => format!("not journaled ({e}): {edge}"),
+        });
+    }
+    lines
+}
+
+/// What `plan` reads of a refusal by `holder`: the edge from its item to
+/// this run's, or why it draws none.
+pub fn edge_line(holder: &str, holder_item: Option<&str>, item: Option<&str>) -> String {
+    match (holder_item, item) {
+        (Some(on), Some(item)) if on != item => {
+            format!("`plan` has the edge {on} → {item}: {item} waits for {on} (branch `{holder}`)")
+        }
+        (_, None) => {
+            format!("this branch has no open start, so `plan` draws no edge from branch `{holder}`")
+        }
+        (Some(_), Some(item)) => format!(
+            "branch `{holder}` works {item} too, so `plan` holds {item} naming that branch, \
+             with no edge"
+        ),
+        (None, Some(item)) => format!(
+            "branch `{holder}`'s item isn't known here, so `plan` holds {item} naming that \
+             branch, with no edge"
+        ),
+    }
+}
+
+/// The error of a refused claim of `branch`: each refusal's line, what
+/// was journaled, how to go on, each ref left on `origin`, and the notes.
+fn refusal(
+    refusals: &[Refusal],
+    journaled: &[String],
+    left: &[Left],
+    branch: &str,
+    notes: &[String],
+) -> String {
+    let mut text = String::from("refused: this write needs what another live run holds:\n");
+    for r in refusals {
+        text.push_str(&r.line);
+        text.push('\n');
+    }
+    for line in journaled {
+        let _ = writeln!(text, "Recorded: {line}.");
+    }
+    text.push_str(
+        "Wait for that run to land, or, once it is over, free its claims with \
+         `shuyi-crew release --holder <branch>`.",
+    );
+    for l in left {
+        let _ = write!(
+            text,
+            "\nLeft on {}: {} ({}), which this call pushed and couldn't take back ({}). \
+             It names branch `{branch}`, so this branch's next claim of {} takes it as \
+             its claim, and its release deletes it; if this branch never claims {} \
+             again, the ref outlives the run and needs the user's release of branch \
+             `{branch}`.",
+            refs::REMOTE,
+            l.name,
+            l.resource,
+            l.why,
+            l.resource,
+            l.resource
+        );
+    }
+    for note in notes {
+        text.push('\n');
+        text.push_str(note);
+    }
+    text
+}
+
+/// A refusal for each resource in `wanted` that another branch than
 /// `branch` holds, when it or the claim is exclusive; and one for each
 /// `path:` resource another branch holds exclusively, which only an
 /// older version could claim (the project's `resources` command may since
 /// name that resource otherwise, so no id here ties the two): until it
 /// lets go, no claim is taken.
-fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<String> {
-    let mut lines: Vec<String> = claims
+fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Refusal> {
+    let refusal = |line: String, c: &Claim| Refusal {
+        line,
+        resource: c.resource.clone(),
+        holder: c.branch.clone(),
+        holder_item: None,
+        on_origin: None,
+    };
+    let mut found: Vec<Refusal> = claims
         .iter()
         .filter(|c| c.branch != branch && c.exclusive && c.resource.starts_with("path:"))
         .map(|c| {
-            format!(
-                "  {} is held exclusively by branch `{}` (worktree {}), a claim only an \
-                 older shuyi-crew made: no claim is taken until it lets go",
-                c.resource, c.branch, c.worktree
+            refusal(
+                format!(
+                    "  {} is held exclusively by branch `{}` (worktree {}), a claim only an \
+                     older shuyi-crew made: no claim is taken until it lets go",
+                    c.resource, c.branch, c.worktree
+                ),
+                c,
             )
         })
         .collect();
     for w in wanted {
         for c in claims.iter().filter(|c| c.resource == w.resource) {
             if c.branch != branch && (c.exclusive || w.exclusive) {
-                lines.push(format!(
-                    "  {} ({}) is held exclusively by branch `{}` (worktree {})",
-                    w.resource,
-                    w.paths.join(", "),
-                    c.branch,
-                    c.worktree
+                found.push(refusal(
+                    format!(
+                        "  {} ({}) is held exclusively by branch `{}` (worktree {})",
+                        w.resource,
+                        w.paths.join(", "),
+                        c.branch,
+                        c.worktree
+                    ),
+                    c,
                 ));
             }
         }
     }
-    lines
+    found
 }
 
-/// Pushes a ref for each exclusive resource of `new`: `Ok` with each
-/// resource's ref, or, when another clone holds one, `Err` with a line for
-/// it, the refs this call made taken back, so a refusal claims nothing. A
-/// push that can't reach the remote leaves the ref local only, with a note.
+/// Pushes a ref for each exclusive resource of `new`, each naming `item`,
+/// the run's: `Ok` with each resource's ref, or, when another clone holds
+/// one, `Err` with its refusal, the refs this call made taken back, so a
+/// refusal claims nothing, and those it couldn't take back. A push that
+/// can't reach the remote leaves the ref local only, with a note.
 fn push_refs<'w>(
     root: &Path,
     new: &[&'w Wanted],
     branch: &str,
+    item: Option<&str>,
     notes: &mut Vec<String>,
-) -> Result<Result<BTreeMap<&'w str, SharedRef>, Vec<String>>, String> {
+) -> Result<Result<BTreeMap<&'w str, SharedRef>, Lost>, String> {
     let mut shared = BTreeMap::new();
-    let mut created: Vec<(String, String)> = Vec::new();
+    let mut created: Vec<(String, String, &str)> = Vec::new();
     let mut lost = None;
     for w in new.iter().filter(|w| w.exclusive) {
         let name = refs::name(&w.resource);
-        let commit = refs::commit_for(root, &name, &w.resource, branch)?;
+        let commit = refs::commit_for(root, &name, &w.resource, branch, item)?;
         let pushed = match refs::create(root, &name, &commit) {
             Ok(()) => {
-                created.push((name.clone(), commit.clone()));
+                created.push((name.clone(), commit.clone(), w.resource.as_str()));
                 true
             }
             Err(NotCreated::Lost { commit: theirs }) => {
-                match refs::holder(root, &name, &theirs) {
+                let claim = refs::claim_of(root, &name, &theirs);
+                match claim {
                     // Ours, from another clone of the same branch.
-                    Some(h) if h == branch => {
+                    Some((h, _)) if h == branch => {
                         let r = SharedRef {
                             name,
                             commit: theirs,
@@ -238,14 +423,28 @@ fn push_refs<'w>(
                         shared.insert(w.resource.as_str(), r);
                         continue;
                     }
-                    h => {
-                        lost = Some(format!(
-                            "  {} ({}) is held exclusively by branch `{}` in another clone ({name} on {})",
-                            w.resource,
-                            w.paths.join(", "),
-                            h.as_deref().unwrap_or("unknown"),
-                            refs::REMOTE
-                        ));
+                    _ => {
+                        let (holder, holder_item) = claim.unwrap_or_default();
+                        lost = Some(Refusal {
+                            line: format!(
+                                "  {} ({}) is held exclusively by branch `{}` in another clone ({name} on {})",
+                                w.resource,
+                                w.paths.join(", "),
+                                if holder.is_empty() {
+                                    "unknown"
+                                } else {
+                                    &holder
+                                },
+                                refs::REMOTE
+                            ),
+                            resource: w.resource.clone(),
+                            holder,
+                            holder_item,
+                            on_origin: Some(RefAt {
+                                name,
+                                commit: theirs,
+                            }),
+                        });
                         break;
                     }
                 }
@@ -268,15 +467,20 @@ fn push_refs<'w>(
             },
         );
     }
-    let Some(lost) = lost else {
+    let Some(refusal) = lost else {
         return Ok(Ok(shared));
     };
-    for (name, commit) in &created {
-        if let Err(e) = refs::delete(root, name, commit) {
-            notes.push(format!("warning: {e}"));
+    let mut left = Vec::new();
+    for (name, commit, resource) in created {
+        if let Err(why) = refs::delete(root, &name, &commit) {
+            left.push(Left {
+                name,
+                resource: resource.to_owned(),
+                why,
+            });
         }
     }
-    Ok(Err(vec![lost]))
+    Ok(Err(Lost { refusal, left }))
 }
 
 /// Pushes again each ref of `branch`'s claims that is local only.
@@ -438,17 +642,77 @@ mod tests {
         let wanted = wanted(&["other.txt".to_owned()], None).unwrap_or_else(|e| panic!("{e}"));
         let lines = held_elsewhere(&[held("path:rules.txt", true)], &wanted, "new");
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(lines[0].contains("path:rules.txt is held exclusively by branch `old`"));
+        assert!(
+            lines[0]
+                .line
+                .contains("path:rules.txt is held exclusively by branch `old`")
+        );
+        assert_eq!(lines[0].holder, "old");
         // Its own branch, or a `path:` claim that isn't exclusive, refuses
         // nothing.
         assert_eq!(
             held_elsewhere(&[held("path:rules.txt", true)], &wanted, "old"),
-            Vec::<String>::new()
+            Vec::<Refusal>::new()
         );
         assert_eq!(
             held_elsewhere(&[held("path:rules.txt", false)], &wanted, "new"),
-            Vec::<String>::new()
+            Vec::<Refusal>::new()
         );
+    }
+
+    #[test]
+    fn a_second_refusal_on_the_same_pair_and_resource_journals_nothing() {
+        let dir =
+            std::env::temp_dir().join(format!("shuyi-crew-claim-dedup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = crate::store::Store::at(dir.clone()).unwrap_or_else(|e| panic!("{e}"));
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let b = Writer {
+            branch: Some("b".to_owned()),
+            head: None,
+        };
+        let on = |resource: &str, holder: &str| Refusal {
+            line: String::new(),
+            resource: resource.to_owned(),
+            holder: holder.to_owned(),
+            holder_item: Some(format!("item-{holder}")),
+            on_origin: None,
+        };
+        let journal = |refusals: &[Refusal]| {
+            let events = lock.events().unwrap_or_else(|e| panic!("{e}"));
+            journal_refusals(&lock, &b, &events, Some("0002"), refusals)
+        };
+        // Two holders: two events.
+        let lines = journal(&[on("x", "a"), on("y", "c")]);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].starts_with("journaled E1: `plan` has the edge item-a → 0002"));
+        assert!(lines[1].starts_with("journaled E2: "));
+        // Again: nothing new, each naming its event.
+        let lines = journal(&[on("x", "a"), on("y", "c")]);
+        assert!(
+            lines[0].starts_with("already journaled as E1: "),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].starts_with("already journaled as E2: "),
+            "{lines:?}"
+        );
+        // Another resource of the same holder is new.
+        let lines = journal(&[on("z", "a")]);
+        assert!(lines[0].starts_with("journaled E3: "), "{lines:?}");
+        assert_eq!(lock.events().map(|e| e.len()), Ok(3));
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_edge_line_names_the_edge_or_why_there_is_none() {
+        assert_eq!(
+            edge_line("a", Some("0001"), Some("0002")),
+            "`plan` has the edge 0001 → 0002: 0002 waits for 0001 (branch `a`)"
+        );
+        assert!(edge_line("a", None, Some("0002")).contains("holds 0002 naming that branch"));
+        assert!(edge_line("a", Some("0001"), None).contains("no open start"));
     }
 
     #[test]
