@@ -6,7 +6,7 @@ milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: []
+blocked_by: ["engine#4046", "engine#4047"]
 nick_input: none
 completed:
 ---
@@ -34,6 +34,19 @@ Rule 4 (`AGENTS.md`): Shuyi Crew never reads the engine's files; it is
 the engine's to answer through its own commands. Rule 12 doesn't apply:
 the engine is ours, and a request becomes a ticket there (Shuyi Engine's
 `AGENTS.md`, *Sibling repositories*).
+
+**The requests, filed** (step 1, 2026-12-16, in
+[ibasho-corp/shuyi-engine#1015](https://github.com/ibasho-corp/shuyi-engine/pull/1015)):
+`engine#4046`, `cargo xtask tickets show <NNNN> --json` (the item) and
+`cargo xtask charter` (the rules of four topics, about 8 KB, capped at
+10,240 bytes); `engine#4047`, `cargo xtask outline` (paths on standard
+input) and `cargo xtask tickets docs <NNNN>`. Each names its commands in
+the engine's own `shuyi-crew.ron`, as `cargo xtask-process …`, the form
+that profile uses: name them here in that form too. An engine ticket is
+6 KB at the median and 16 KB at the 90th percentile, so a long first
+ready ticket can still put the nightly pack over the budget; the
+nightly's over-budget check stays, and such a day is a finding for
+3717's arm, not a reason to cut the item.
 
 ## Nick input
 
