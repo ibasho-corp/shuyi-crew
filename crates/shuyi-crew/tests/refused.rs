@@ -497,7 +497,17 @@ fn a_ref_the_rollback_left_outlives_its_run_until_the_users_release() {
     // Its own release frees only what this clone stored.
     ok(&two, &["release"]);
     assert!(claim_refs(&two).contains(&x));
-    // Without ticket 0015, the plain release of its branch deletes it.
-    ok(&one, &["release", "--holder", "b"]);
+    // With 0015, a branch with refs on origin and no claim here is a run
+    // whose liveness can't be read: the plain release keeps the ref.
+    let out = crew(&one, &["release", "--holder", "b"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(e.contains("liveness can't be read here"), "{e}");
+    assert!(claim_refs(&one).contains(&x));
+    // The user's forced release, with its reason, deletes it.
+    ok(
+        &one,
+        &["release", "--holder", "b", "--force", "--why", "b is over"],
+    );
     assert!(!claim_refs(&one).contains(&x));
 }

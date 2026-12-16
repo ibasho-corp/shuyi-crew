@@ -2340,6 +2340,80 @@ mod tests {
         let _ = fs::remove_dir_all(&under);
     }
 
+    /// A bounded look whose command ends while something it started still
+    /// holds its output ends at its limit, not after the whole grace
+    /// (`land.pr_state` with a `--wait` that ends in the grace).
+    ///
+    /// The command ends when told to, 2 seconds before the limit, so the
+    /// limit falls 2 seconds at most into the grace however slow the
+    /// machine is (ticket 0057: the integration test, timed through
+    /// `land`'s git calls, could not choose where its `--wait` fell). A
+    /// grace not cut at the limit ends 5 seconds after the command, 3 at
+    /// least after the limit; one cut at it ends at the limit. A command
+    /// that didn't end by the limit never reached the grace, and is run
+    /// again, five times at most.
+    #[test]
+    fn a_bounded_looks_grace_ends_at_its_limit() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-grace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let (script, go) = (dir.join("look.sh"), dir.join("go"));
+        // Its output held 20 seconds, past any grace this test could see.
+        fs::write(
+            &script,
+            format!(
+                "(sleep 20; echo more) &\nwhile [ ! -e '{}' ]; do sleep 0.05; done\necho closed\n",
+                slash(&go)
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        // By git's own shell, as the integration tests run theirs.
+        let command = ProjectCommand::new(
+            "land.pr_state",
+            &format!("git -c \"alias.look=!sh '{}'\" look", slash(&script)),
+            &[],
+        );
+        for _ in 0..5 {
+            let _ = fs::remove_file(&go);
+            let start = Instant::now();
+            let (tell, limit) = (
+                start + Duration::from_secs(8),
+                start + Duration::from_secs(10),
+            );
+            let told = {
+                let go = go.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(tell.saturating_duration_since(Instant::now()));
+                    fs::write(go, "").unwrap_or_else(|e| panic!("{e}"));
+                })
+            };
+            let ran = capture(&dir, &command, None, None, Some(limit));
+            let returned = Instant::now();
+            told.join()
+                .unwrap_or_else(|_| panic!("the go file wasn't written"));
+            let Ok(ran) = ran else {
+                continue;
+            };
+            assert!(ran.status.success(), "{:?}", ran.status);
+            assert!(!ran.complete, "its output was held past the limit");
+            assert!(
+                String::from_utf8_lossy(&ran.stdout).contains("closed"),
+                "{:?}",
+                ran.stdout
+            );
+            assert!(
+                returned >= limit,
+                "{:?} before the limit",
+                limit.saturating_duration_since(returned)
+            );
+            let past = returned.saturating_duration_since(limit);
+            assert!(past < Duration::from_secs(3), "{past:?} past the limit");
+            return;
+        }
+        panic!("in five runs, the command never ended before its limit");
+    }
+
     #[test]
     fn this_process_is_alive_and_another_start_time_is_not() {
         let me = me();

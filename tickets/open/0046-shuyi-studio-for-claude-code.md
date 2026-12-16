@@ -184,7 +184,8 @@ differs; refinement beyond v4 is a new ticket.
 - [ ] A thread button opens the other run's session, or puts `open the
       session of <run's group>` in the chat, as the spike found.
 - [ ] No string the pane draws holds a ticket id, a branch, a path or a
-      hold code.
+      hold code; a question that names a ticket is drawn with the
+      ticket's title in its place (0051).
 - [ ] Nick signs off the pane against `pane-v4.html`.
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 

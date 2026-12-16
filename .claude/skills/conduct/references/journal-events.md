@@ -24,5 +24,6 @@ tickets add (0031, 3712, 3730, 3731, 3732, 3751, 3752) go here.
 | `outcome-unknown` | The run's branch or worktree is gone: record how it really ended with `finish <item> <outcome> --start E<n>` if you know; else name it in the end report. |
 | `finish landed` | Remove its worktree (`git worktree remove <path>`, never `--force`). |
 
-You never pass `release --holder` for a live run, and never remove a
-worktree before its item's `landed`.
+You never pass `release --holder` for a live run (it refuses one), never
+pass its `--force`, which is the user's, and never remove a worktree
+before its item's `landed`.

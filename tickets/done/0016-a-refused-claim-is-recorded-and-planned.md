@@ -190,7 +190,11 @@ table (3708 is done: its `blocked_on` is this event), and `watch
   "either order" says.
 - The event keeps `refs` (each ref and its commit) beside the ticket's
   three fields, so a closed other-clone holder is told from a new one.
-- *Gates:* the acceptance's 0015 branch ("with 0015 done") is not tested,
-  as 0015 is open; the "without 0015" branch is.
+- *0015 landed while this PR was open.* Its `Held` refusal lines carry
+  the holder's item and ref here, and its refusal text is followed by
+  what was journaled, the refs left on origin and the call's notes. The
+  acceptance's "with 0015 done" branch is the one tested: `release
+  --holder <B's branch>` keeps the ref, saying its liveness can't be read
+  here, and the forced release with `--why` deletes it.
 
 Follow-ups: none.
