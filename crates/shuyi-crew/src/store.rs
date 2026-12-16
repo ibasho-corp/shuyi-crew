@@ -12,7 +12,9 @@
 //! - `journal.jsonl`: append-only, one [`Event`] a line, its id `E<n>`
 //!   one more than the last line's. Schema:
 //!   `schemas/journal-event.v1.json`.
-//! - `claims.ron`: the resources each live run holds ([`Claims`]).
+//! - `claims.ron`: the resources each live run holds ([`Claims`]), a
+//!   claim pending while its ref's push or delete runs outside the lock
+//!   ([`Pending`], ticket 0059).
 //! - `land.lock`: the land lock of a project that lands on its local
 //!   `main`, held by the system while its lander runs ([`LandLock`]), and
 //!   `land.holder`, which landing holds it; `land/`, each landing step's
@@ -40,8 +42,12 @@ use crate::refusal::text as refused;
 pub const DIR: &str = "shuyi-crew";
 /// The journal's schema version, each event's `v`.
 pub const VERSION: u32 = 1;
-/// The claims file's schema version.
-pub const CLAIMS_VERSION: u32 = 1;
+/// The claims file's newest schema version: 2 adds a claim's `pending`
+/// (ticket 0059). A file with no pending claim is written as version 1,
+/// which an older build reads the same.
+pub const CLAIMS_VERSION: u32 = 2;
+/// The oldest claims file this build reads.
+const CLAIMS_OLDEST: u32 = 1;
 
 const LOCK: &str = "lock";
 const LOCK_HOLDER: &str = "lock.holder";
@@ -643,6 +649,52 @@ pub struct Claim {
     pub event: String,
     /// For an exclusive resource, its shared ref on `origin`.
     pub shared: Option<SharedRef>,
+    /// Set while a process claims or releases it outside the lock, its
+    /// ref's push or delete in flight (ticket 0059). A pending claim
+    /// holds, as a claim does; one whose process is gone is let go of by
+    /// the sweep. Absent in a version-1 file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Pending>,
+}
+
+/// What a process is doing to a claim outside the lock, and which process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pending {
+    /// Claiming it or releasing it.
+    pub op: Op,
+    /// Its process id.
+    pub pid: u32,
+    /// When its process started, in seconds since the Unix epoch: with
+    /// the id, it names one process.
+    pub started: u64,
+}
+
+/// What a [`Pending`] claim waits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Op {
+    /// Its claim: its ref is being pushed. Made held, or removed, once
+    /// the push is done.
+    Claim,
+    /// Its release: its ref is being deleted. Removed once the delete is
+    /// done, or held again when it timed out.
+    Release,
+}
+
+impl Pending {
+    /// This process, doing `op`.
+    pub fn me(op: Op) -> Self {
+        let pid = std::process::id();
+        Self {
+            op,
+            pid,
+            started: crate::process::started(pid).unwrap_or(0),
+        }
+    }
+
+    /// Whether its process still runs.
+    pub fn alive(&self) -> bool {
+        crate::process::alive(self.pid, self.started)
+    }
 }
 
 /// An exclusive claim's ref, `refs/shuyi-crew/claims/res/<h>`.
@@ -1251,14 +1303,7 @@ impl Locked<'_> {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Claims::default()),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        let claims: Claims = ron::from_str(&text).map_err(|e| format!("{CLAIMS}: {e}"))?;
-        if claims.version != CLAIMS_VERSION {
-            return Err(format!(
-                "{CLAIMS}: version {} is not one this program reads (only {CLAIMS_VERSION})",
-                claims.version
-            ));
-        }
-        Ok(claims)
+        read_claims(&text)
     }
 
     /// Replaces the claims: written beside, synced, then renamed over, so
@@ -1267,8 +1312,7 @@ impl Locked<'_> {
         let path = self.store.dir.join(CLAIMS);
         let new = self.store.dir.join(format!("{CLAIMS}.new"));
         let err = |e: std::io::Error| format!("{}: {e}", path.display());
-        let text = ron::ser::to_string_pretty(claims, ron::ser::PrettyConfig::default())
-            .map_err(|e| e.to_string())?;
+        let text = claims_text(claims)?;
         let mut file = File::create(&new).map_err(err)?;
         file.write_all(text.as_bytes()).map_err(err)?;
         file.write_all(b"\n").map_err(err)?;
@@ -1276,6 +1320,35 @@ impl Locked<'_> {
         drop(file);
         fs::rename(&new, &path).map_err(err)
     }
+}
+
+/// The claims `text` holds, of a version this build reads.
+fn read_claims(text: &str) -> Result<Claims, String> {
+    let claims: Claims = ron::from_str(text).map_err(|e| format!("{CLAIMS}: {e}"))?;
+    if !(CLAIMS_OLDEST..=CLAIMS_VERSION).contains(&claims.version) {
+        return Err(format!(
+            "{CLAIMS}: version {} is not one this program reads ({CLAIMS_OLDEST} to \
+             {CLAIMS_VERSION}): a newer shuyi-crew wrote it",
+            claims.version
+        ));
+    }
+    Ok(claims)
+}
+
+/// `claims`' text, its version the oldest that holds it: 1 while no claim
+/// is pending, so an older build in another worktree reads it.
+fn claims_text(claims: &Claims) -> Result<String, String> {
+    let version = if claims.claims.iter().any(|c| c.pending.is_some()) {
+        CLAIMS_VERSION
+    } else {
+        CLAIMS_OLDEST
+    };
+    let claims = Claims {
+        version,
+        claims: claims.claims.clone(),
+    };
+    ron::ser::to_string_pretty(&claims, ron::ser::PrettyConfig::default())
+        .map_err(|e| e.to_string())
 }
 
 /// A finish's `why`, if any, within [`WHY_BYTES`]: never cut.
@@ -1718,25 +1791,103 @@ mod tests {
         let store = temp("claims");
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(lock.claims(), Ok(Claims::default()));
-        let claims = Claims {
-            version: CLAIMS_VERSION,
-            claims: vec![Claim {
-                resource: "rules".to_owned(),
-                exclusive: true,
-                branch: "t1".to_owned(),
-                worktree: "D:/w".to_owned(),
-                event: "E1".to_owned(),
-                shared: Some(SharedRef {
-                    name: "refs/shuyi-crew/claims/res/0123456789abcdef".to_owned(),
-                    commit: "abc".to_owned(),
-                    pushed: false,
-                }),
-            }],
+        let mut claims = Claims {
+            version: CLAIMS_OLDEST,
+            claims: vec![held_rules()],
         };
         lock.write_claims(&claims).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(lock.claims(), Ok(claims));
+        assert_eq!(lock.claims(), Ok(claims.clone()));
+
+        // A pending claim is written as version 2, its process named.
+        let pending = Pending {
+            op: Op::Claim,
+            pid: 4242,
+            started: 1_765_843_200,
+        };
+        claims.claims[0].pending = Some(pending);
+        lock.write_claims(&claims).unwrap_or_else(|e| panic!("{e}"));
+        let text = fs::read_to_string(store.dir.join(CLAIMS)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(text.contains("version: 2"), "{text}");
+        assert!(
+            text.contains("pending: Some((") && text.contains("op: Claim"),
+            "{text}"
+        );
+        claims.version = CLAIMS_VERSION;
+        assert_eq!(lock.claims(), Ok(claims.clone()));
+
+        // Let go of: version 1 again, with no `pending` in it.
+        claims.claims[0].pending = None;
+        lock.write_claims(&claims).unwrap_or_else(|e| panic!("{e}"));
+        let text = fs::read_to_string(store.dir.join(CLAIMS)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(text.contains("version: 1"), "{text}");
+        assert!(!text.contains("pending"), "{text}");
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    /// A claim of `rules` held by `t1`, its ref recorded as not pushed.
+    fn held_rules() -> Claim {
+        Claim {
+            resource: "rules".to_owned(),
+            exclusive: true,
+            branch: "t1".to_owned(),
+            worktree: "D:/w".to_owned(),
+            event: "E1".to_owned(),
+            shared: Some(SharedRef {
+                name: "refs/shuyi-crew/claims/res/0123456789abcdef".to_owned(),
+                commit: "abc".to_owned(),
+                pushed: false,
+            }),
+            pending: None,
+        }
+    }
+
+    #[test]
+    fn a_version_1_file_reads_with_no_claim_pending_and_a_newer_one_is_refused() {
+        // As a build from before ticket 0059 wrote it.
+        let v1 = r#"(
+    version: 1,
+    claims: [
+        (
+            resource: "rules",
+            exclusive: true,
+            branch: "t1",
+            worktree: "D:/w",
+            event: "E1",
+            shared: Some((
+                name: "refs/shuyi-crew/claims/res/0123456789abcdef",
+                commit: "abc",
+                pushed: false,
+            )),
+        ),
+    ],)
+"#;
+        assert_eq!(
+            read_claims(v1),
+            Ok(Claims {
+                version: 1,
+                claims: vec![held_rules()],
+            })
+        );
+        let e = read_claims(&v1.replace("version: 1", "version: 3"))
+            .err()
+            .unwrap_or_else(|| panic!("a version 3 file was read"));
+        assert!(
+            e.contains("version 3 is not one this program reads (1 to 2)"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_pending_claim_of_this_process_is_alive_and_of_another_start_is_not() {
+        let me = Pending::me(Op::Release);
+        assert_eq!(me.pid, std::process::id());
+        assert!(me.alive(), "{me:?}");
+        let other = Pending {
+            started: me.started + 1,
+            ..me
+        };
+        assert!(!other.alive(), "{other:?}");
     }
 
     #[test]

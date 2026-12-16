@@ -82,9 +82,11 @@ None.
 `refusal::is` is false for any error `deadline::is_timed_out` names, so a
 call that timed out exits 1 whatever its text, even wrapped in
 `refusal::text`. The claim's timed-out text (`claim_timed_out`, was
-`refused_timed_out`, used by claim and repush) drops the `refused: `
-prefix, and now says its notes first and the recovery, "Try again once
-origin answers.", on its own last line. The sweep's timed-out release
+`refused_timed_out`) gives its notes first and the recovery, "Try again
+once origin answers.", on its own last line. Ticket 0059 landed while
+this was open: it also dropped the text's `refused: ` prefix and took
+`repush` out, so the merge keeps 0059's code and this ticket's guard and
+message shape. The sweep's timed-out release
 (a warning) and the store-lock wait ("waited <n>s for the store's lock")
 never started `refused: `; the lock wait now has a test saying so.
 `docs/live-state.md` says a timed-out call is an error, never a refusal.
