@@ -145,7 +145,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let footprint = footprint(root, config, item)?;
     if let Some(section) = args.section {
         let text = match section {
-            Section::Item => read_item(root, config, item)?.section(item),
+            Section::Item => read_item(root, config, item)?.printed(item),
             Section::Journal => journal(root, item, &footprint, None)?,
             _ => gathered(root, config, item, &footprint, section)?,
         };
@@ -158,14 +158,20 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let mut parts = Vec::new();
     for section in Section::ORDER {
         let text = match section {
-            Section::Item => read.section(item),
+            Section::Item => read.printed(item),
             Section::Rules => rules_text(&now),
             Section::Journal => journal(root, item, &footprint, Some(JOURNAL_EVENTS))?,
             _ => gathered(root, config, item, &footprint, section)?,
         };
+        // The item's digest is of the item as gathered, not as printed:
+        // nesting its headings is printing only (ticket 0072).
+        let digest = match section {
+            Section::Item => charter::digest(&read.section(item)),
+            _ => charter::digest(&text),
+        };
         parts.push(Part {
             section,
-            digest: charter::digest(&text),
+            digest,
             text,
             reference: reference(item, section),
         });
@@ -306,11 +312,57 @@ struct Read {
 }
 
 impl Read {
-    /// The item's section.
+    /// The item's section as gathered: what its digest is of.
     fn section(&self, item: &str) -> String {
-        let goal = if self.printed { self.goal.as_str() } else { "" };
-        item_text(item, &self.title, goal, &self.text, &self.acceptance)
+        self.text_with(item, &self.text)
     }
+
+    /// The item's section as printed: as gathered, its text's headings
+    /// nested under the section ([`nest_headings`]).
+    fn printed(&self, item: &str) -> String {
+        self.text_with(item, &nest_headings(&self.text))
+    }
+
+    fn text_with(&self, item: &str, text: &str) -> String {
+        let goal = if self.printed { self.goal.as_str() } else { "" };
+        item_text(item, &self.title, goal, text, &self.acceptance)
+    }
+}
+
+/// How many levels an item's own headings are pushed down: the pack's
+/// sections are `##`, so the item's `##` prints as `####`.
+const NEST: usize = 2;
+
+/// `text` with each ATX heading line (`#` to `######` then a space,
+/// outside a fenced code block) pushed down [`NEST`] levels, capped at
+/// `######`, so an item's own headings can't read as the pack's sections
+/// (ticket 0072). A line opening with three or more backticks or tildes
+/// opens a fence; one opening with three or more of the same closes it.
+/// Every other line is kept as it is.
+fn nest_headings(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut fence: Option<char> = None;
+    for line in text.split_inclusive('\n') {
+        let start = line.trim_start();
+        let mark = start.chars().next().filter(|c| matches!(c, '`' | '~'));
+        if let Some(c) = mark
+            && start.chars().take_while(|&x| x == c).count() >= 3
+            && fence.is_none_or(|f| f == c)
+        {
+            fence = if fence.is_some() { None } else { Some(c) };
+            out.push_str(line);
+            continue;
+        }
+        let hashes = line.bytes().take_while(|&b| b == b'#').count();
+        let rest = &line[hashes..];
+        if fence.is_none() && (1..=6).contains(&hashes) && rest.starts_with(' ') {
+            out.push_str(&"#".repeat((hashes + NEST).min(6)));
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// `item`, from `context.item`; without it, its id alone.
@@ -598,6 +650,21 @@ impl<'a> On<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_items_headings_nest_two_levels_outside_a_fence() {
+        let text = "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six\n\
+                    ####### Seven\n#hashtag\n#\nbody ## not\n\
+                    ```md\n## not a heading\n~~~\n# still not\n```\n\
+                    ~~~~\n# not either\n~~~~\n## Again";
+        let want = "### One\n#### Two\n##### Three\n###### Four\n###### Five\n###### Six\n\
+                    ####### Seven\n#hashtag\n#\nbody ## not\n\
+                    ```md\n## not a heading\n~~~\n# still not\n```\n\
+                    ~~~~\n# not either\n~~~~\n#### Again";
+        assert_eq!(nest_headings(text), want);
+        assert_eq!(nest_headings(""), "");
+        assert_eq!(nest_headings("plain\n"), "plain\n");
+    }
 
     #[test]
     fn the_arguments_are_checked() {

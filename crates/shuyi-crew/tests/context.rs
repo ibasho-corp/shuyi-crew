@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -425,6 +426,57 @@ fn since_prints_only_the_changed_sections_and_no_read_id_without_the_rules() {
     assert!(pack.contains("## Standing rules"), "{pack}");
     assert!(pack.contains("Read id: R2 for worker main"), "{pack}");
     assert_eq!(reads(&dir), 2);
+}
+
+#[test]
+fn an_items_own_headings_nest_under_its_section_and_its_digest_is_of_the_item_as_gathered() {
+    let dir = folder("item-headings");
+    project(&dir, &Sections::files());
+    let text = "## Context\nWhy.\n\n```md\n## not a heading\n```\n\n### Steps\n#hashtag";
+    let item = json!({
+        "title": "Packs say what they cut",
+        "goal": "A worker gets what its item needs.",
+        "text": text,
+        "acceptance": ["A pack fits its budget."],
+    });
+    write(&dir, "item/0001.json", &item.to_string());
+
+    let (pack, _) = ok(&dir, &["context", "0001"]);
+    let headings: Vec<&str> = pack.lines().filter(|l| l.starts_with("## ")).collect();
+    assert!(
+        headings
+            .iter()
+            .all(|h| !h.contains("Context") && !h.contains("Steps")),
+        "{headings:?}"
+    );
+    for want in [
+        "\n#### Context\nWhy.\n",
+        "```md\n## not a heading\n```\n",
+        "\n##### Steps\n#hashtag\n",
+    ] {
+        assert!(pack.contains(want), "{want:?} in:\n{pack}");
+    }
+    let (whole, _) = ok(&dir, &["context", "0001", "--section", "item"]);
+    assert!(whole.contains("\n#### Context\n"), "{whole}");
+
+    // The digest is of the item as gathered: its text as given.
+    let gathered = format!(
+        "0001: Packs say what they cut\nGoal: A worker gets what its item needs.\n\n{text}\n\n\
+         Acceptance:\n- A pack fits its budget.\n"
+    );
+    let hex: String = Sha256::digest(gathered.as_bytes())
+        .iter()
+        .fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        });
+    let value = context_json(&dir, &[]);
+    let digest = value["digest"].as_str().unwrap_or_default();
+    let first = digest
+        .strip_prefix("pack:")
+        .and_then(|d| d.split('.').next())
+        .unwrap_or_else(|| panic!("{digest}"));
+    assert!(hex.starts_with(first), "{first} is not {hex}");
 }
 
 #[test]
