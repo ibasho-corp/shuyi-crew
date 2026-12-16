@@ -250,14 +250,36 @@ fn a_claim_whose_push_stalls_times_out_and_refuses_the_commit() {
     assert!(!claims.contains("rules"), "{claims}");
 }
 
+/// Waits until `a`'s claim, spawned as `claim`, has written its pending
+/// claim: its first step under the lock is done, and its push runs
+/// (ticket 0059). Returns `claims.ron` then.
+fn pending_in(main: &Path, claim: &mut Child) -> String {
+    let path = store(main).join("claims.ron");
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let claims = fs::read_to_string(&path).unwrap_or_default();
+        if claims.contains("pending: Some(") {
+            return claims;
+        }
+        assert!(
+            claim.try_wait().ok().flatten().is_none(),
+            "the claim ended before it wrote a pending claim: {claims}"
+        );
+        assert!(Instant::now() < end, "no pending claim: {claims}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// Ticket 0059: a claim's push runs outside the store's lock, so another
+// worktree's journal call never waits on it; its pending claim holds.
 #[test]
-fn a_journal_call_while_a_stalled_claim_holds_the_lock_never_hangs() {
+fn a_journal_call_while_a_claims_push_stalls_succeeds_at_once() {
     let (_listener, url) = stalled_origin();
     let main = folder("stalled-lock/repo");
     repo(
         &main,
         &Project {
-            deadlines: "(network_git_secs: 6, lock_wait_secs: 1)",
+            deadlines: "(network_git_secs: 8, lock_wait_secs: 1)",
             ..Project::default()
         },
     );
@@ -266,41 +288,231 @@ fn a_journal_call_while_a_stalled_claim_holds_the_lock_never_hangs() {
     let b = worktree(&main, "b");
     stage_rules(&a, "two, by a");
 
-    let claim = crew_command(&a, &["claim", "--staged"])
+    let mut claim = crew_command(&a, &["claim", "--staged"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|e| panic!("{e}"));
-    let claimer = claim.id();
-    // Once it holds the lock, its record names it.
-    let holder = store(&main).join("lock.holder");
-    let end = Instant::now() + Duration::from_secs(30);
-    while !fs::read_to_string(&holder).is_ok_and(|t| t.starts_with("pid ")) {
-        assert!(Instant::now() < end, "the claim never took the lock");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let claims = pending_in(&main, &mut claim);
+    assert!(claims.contains("version: 2"), "{claims}");
+    assert!(claims.contains("op: Claim"), "{claims}");
+    assert!(claims.contains(&format!("pid: {}", claim.id())), "{claims}");
 
-    // The claim holds the lock for its push's 6 seconds; the journal waits
-    // 1 and gives up, naming it (the ticket allows a success too, which
-    // these timings rule out).
+    // The lock is free while the push stalls: the journal, which waits 1s
+    // at most for it, succeeds at once.
+    let asked = Instant::now();
     let out = crew_within(
         &b,
         &["journal", "rework", "0001", "--caused-by", "0002"],
+        30,
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        asked.elapsed()
+    );
+
+    // The pending claim holds: `b`'s claim of `rules` is refused, naming it.
+    stage_rules(&b, "two, by b");
+    let out = crew_within(&b, &["claim", "--staged"], 30);
+    // A refusal (ticket 0029).
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("rules (rules.txt) is being claimed by branch `a`"),
+        "{err}"
+    );
+    assert!(err.contains("its push to origin in flight"), "{err}");
+
+    // The push times out: the claim is refused, and nothing is held, pending or not.
+    let out = ended_within(claim, 60, &["claim", "--staged"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("timed out after 8s"), "{out:?}");
+    let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
+    assert!(!claims.contains("rules"), "{claims}");
+    assert!(!claims.contains("pending"), "{claims}");
+    assert_eq!(of_kind(&events(&main), "claim").len(), 0);
+}
+
+// Ticket 0024: a wait for the lock is bounded and names the holder (since
+// 0059 no claim holds it through a push: the test holds it itself).
+#[test]
+fn a_journal_call_while_another_process_holds_the_lock_gives_up_naming_it() {
+    let main = folder("held-lock/repo");
+    repo(
+        &main,
+        &Project {
+            deadlines: "(lock_wait_secs: 1)",
+            ..Project::default()
+        },
+    );
+    let a = worktree(&main, "a");
+    ok(&a, &["journal", "rework", "0001", "--caused-by", "0002"]);
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(store(&main).join("lock"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    lock.try_lock().unwrap_or_else(|e| panic!("{e}"));
+    fs::write(store(&main).join("lock.holder"), "pid 4242 at 1765843200\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let out = crew_within(
+        &a,
+        &["journal", "rework", "0001", "--caused-by", "0003"],
         30,
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains("waited 1s for the store's lock"), "{err}");
     assert!(
-        err.contains(&format!("process {claimer} holds it, since ")),
+        err.contains("process 4242 holds it, since 1765843200"),
         "the error names the holder's pid and lock time: {err}"
     );
+    drop(lock);
+    assert_eq!(of_kind(&events(&main), "rework").len(), 1);
+}
 
-    let out = ended_within(claim, 60, &["claim", "--staged"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(stderr(&out).contains("timed out after 6s"), "{out:?}");
-    // Let go of: the record is empty again.
-    assert_eq!(fs::read_to_string(&holder).unwrap_or_default(), "");
+// Ticket 0059: a claim killed between its steps leaves its pending claim,
+// which holds while its process runs; once it is gone, the sweep lets go
+// of it with a `release` event.
+#[test]
+fn a_claim_killed_between_its_steps_is_let_go_of_once_its_process_is_gone() {
+    let (_listener, url) = stalled_origin();
+    let main = folder("killed-claim/repo");
+    repo(
+        &main,
+        &Project {
+            deadlines: "(network_git_secs: 120)",
+            ..Project::default()
+        },
+    );
+    git(&main, &["remote", "add", "origin", &url]);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    stage_rules(&a, "two, by a");
+
+    let mut claim = crew_command(&a, &["claim", "--staged"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    pending_in(&main, &mut claim);
+    shuyi_crew::deadline::stop(&mut claim);
+
+    // Its ref's delete reaches an `origin` that answers.
+    let bare = main.with_file_name("origin.git");
+    let _ = fs::remove_dir_all(&bare);
+    git(
+        &main,
+        &["init", "--quiet", "--bare", &bare.to_string_lossy()],
+    );
+    git(
+        &main,
+        &["remote", "set-url", "origin", &bare.to_string_lossy()],
+    );
+    let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
+    assert!(claims.contains("op: Claim"), "still pending: {claims}");
+
+    let out = crew_within(&main, &["watch", "--once", "--base", "main"], 60);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("pending for `a`"), "{err}");
+    let journal = events(&main);
+    let released = of_kind(&journal, "release");
+    assert_eq!(released.len(), 1, "{journal:?}");
+    assert_eq!(released[0]["holder"], "a", "{journal:?}");
+    assert!(
+        released[0]["why"]
+            .as_str()
+            .is_some_and(|w| w.contains("its process ended before its claim or release was done")),
+        "{journal:?}"
+    );
+    // The run itself lives: no start of it is closed.
+    assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
+    let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
+    assert!(!claims.contains("rules"), "{claims}");
+
+    // `b` claims it now.
+    stage_rules(&b, "two, by b");
+    assert!(ok(&b, &["claim", "--staged"]).contains("claimed  rules"));
+}
+
+/// A bare `origin` beside `main` whose every push takes a while: its
+/// `pre-receive` hook sleeps.
+fn slow_origin(main: &Path) -> PathBuf {
+    let bare = main.with_file_name("origin.git");
+    let _ = fs::remove_dir_all(&bare);
+    git(
+        main,
+        &["init", "--quiet", "--bare", &bare.to_string_lossy()],
+    );
+    let hook = bare.join("hooks").join("pre-receive");
+    fs::write(&hook, "#!/bin/sh\nsleep 0.3\n").unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    git(main, &["remote", "add", "origin", &bare.to_string_lossy()]);
+    bare
+}
+
+// Ticket 0059: with the pushes outside the lock, the pending claim still
+// keeps two worktrees of one clone from both claiming one resource.
+#[test]
+fn two_claims_of_one_resource_started_together_hold_it_once_over_20_runs() {
+    let main = folder("claim-race/repo");
+    repo(&main, &Project::default());
+    let bare = slow_origin(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    stage_rules(&a, "two, by a");
+    stage_rules(&b, "two, by b");
+    let claim_refs = || git(&bare, &["for-each-ref", "refs/shuyi-crew/claims/"]);
+
+    for run in 0..20 {
+        let spawn = |dir: &Path| {
+            crew_command(dir, &["claim", "--staged"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let (one, two) = (spawn(&a), spawn(&b));
+        let outs = [
+            ("a", &a, ended_within(one, 120, &["claim", "--staged"])),
+            ("b", &b, ended_within(two, 120, &["claim", "--staged"])),
+        ];
+        let won: Vec<_> = outs.iter().filter(|(_, _, o)| o.status.success()).collect();
+        assert_eq!(won.len(), 1, "run {run}: one claim holds: {outs:?}");
+        let (winner, dir, _) = won[0];
+        let (_, _, lost) = outs
+            .iter()
+            .find(|(_, _, o)| !o.status.success())
+            .unwrap_or_else(|| panic!("run {run}: no claim was refused"));
+        assert_eq!(
+            lost.status.code(),
+            Some(3),
+            "run {run}: a refusal: {lost:?}"
+        );
+        let err = stderr(lost);
+        assert!(
+            err.contains("refused: this write needs what another run holds")
+                && (err.contains(&format!(
+                    "rules (rules.txt) is being claimed by branch `{winner}`"
+                )) || err.contains(&format!(
+                    "rules (rules.txt) is held exclusively by branch `{winner}`"
+                ))),
+            "run {run}: the refusal names `{winner}`: {err}"
+        );
+        assert_eq!(claim_refs().lines().count(), 1, "run {run}");
+        let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
+        assert!(!claims.contains("pending"), "run {run}: {claims}");
+        ok(dir, &["release"]);
+        assert_eq!(claim_refs(), "", "run {run}");
+    }
 }
 
 #[test]

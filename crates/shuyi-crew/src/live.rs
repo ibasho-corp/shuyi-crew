@@ -581,10 +581,8 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             }
             // Only the store's errors end the watcher (ticket 0017): a pair
             // git can't merge is one of the pass's notes.
-            let (events, more) = {
-                let lock = store.lock()?;
-                watch::pass(&lock, root, &writer, &base, commands.resources.as_deref())?
-            };
+            let (events, more) =
+                watch::pass(&store, root, &writer, &base, commands.resources.as_deref())?;
             notes.extend(more);
             store.passed(
                 SystemTime::now()
@@ -646,18 +644,21 @@ fn release(
     holder: Option<String>,
     force: Option<&str>,
 ) -> Result<(), String> {
-    let lock = store.lock()?;
     let (report, notes) = if let Some(holder) = holder {
-        claim::release_holder(&lock, root, writer, &holder, force)?
+        claim::release_holder(store, root, writer, &holder, force)?
     } else {
         let holder = git::branch(root)?;
-        let freed = claim::release(&lock, root, writer, &holder, "released", &[])?;
+        let freed = claim::release(store, root, writer, &holder, "released", &[])?;
         let report = if freed.claims == 0 && freed.refs == 0 {
             format!("`{holder}` holds no claim here")
         } else {
             claim::released(&holder, &freed)
         };
-        (report, freed.notes)
+        let mut notes = freed.notes;
+        if freed.kept > 0 {
+            notes.push(claim::kept_note(&holder, freed.kept));
+        }
+        (report, notes)
     };
     for note in &notes {
         eprintln!("shuyi-crew: {note}");
@@ -696,8 +697,7 @@ fn claim(
     let wanted = claim::wanted(&paths, listed.map(|(_, json)| json))
         .map_err(|e| format!("{} printed {e}", name.unwrap_or_default()))?;
     let worktree = git::toplevel(root)?;
-    let lock = store.lock()?;
-    let done = claim::claim(&lock, root, writer, &worktree, &wanted)?;
+    let done = claim::claim(store, root, writer, &worktree, &wanted)?;
     for note in &done.notes {
         eprintln!("shuyi-crew: {note}");
     }
