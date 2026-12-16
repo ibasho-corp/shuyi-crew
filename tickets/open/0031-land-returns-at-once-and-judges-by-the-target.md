@@ -79,6 +79,16 @@ not, `push-main` accepts no recorded answer (below), and 3712 replaces
 that with its `via` check. In neither order does a `floor` event with
 no `via` (the `floor` command's) unlock a push.
 
+**Amended on 2026-12-15** after Nick's merge-order note (Nick,
+2026-12-15: order matters for "resolving errors", not for green
+features): 0052 holds an item that waits for a fix of its own failure
+before the lock, so this ticket's holds gain one, below.
+
+**Either order with 0052:** if 0052 is done, its hold of an item with
+an open `fixes` wait exits 1; make it one of this ticket's holds before
+the lock, exit 3 with no `land-queued`, its message as 0052 wrote it;
+if not, nothing to do (0052 returns exit 3 among these holds).
+
 ## Nick input
 
 None.

@@ -30,6 +30,18 @@ holder; `shuyi-crew-plan` has the edge type, with no writer), and the
 conflict learner never counts the missed pair. 3708's journal-event
 table names a `blocked_on` with no defined writer.
 
+**Amended on 2026-12-15** after Nick's merge-order note (Nick,
+2026-12-15: merge order matters for "resolving errors", not for green
+features): 0052 keeps an order only where a failure or a resource
+clash is behind it. A refused claim is a clash on an exclusive
+resource (one writer at a time), so its edge stays, and now says so:
+it carries the cause `resource`, naming the resource, and its why
+names the holder of that resource.
+
+**Either order with 0052:** if 0052 is done, the edge is built with
+its `Cause::Resource { resource }` (a discovered edge has no other way
+to be built then); if not, 0052 gives this edge that cause.
+
 ## Nick input
 
 None.
@@ -54,7 +66,10 @@ None.
   the holder branch in the refused item's reason.
 - `plan` reads an open `refused` as a `Discovered` edge from the
   holder's item to the refused run's item (`from` goes first, `to`
-  waits), with code `discovered`.
+  waits), with code `discovered`, its cause the resource (0052's
+  `Cause::Resource`, where done) and its why `<B> waits: <resource>
+  held exclusively by <A>`. With two resources held by one holder, one
+  edge, its why naming both.
 - The refusal message names the edge written.
 - A refusal keeps its rollback's warnings. When another clone's ref
   refuses B after B pushed a ref for X in the same call, and the
@@ -97,8 +112,9 @@ A suggested plan.
 
 - [ ] Two worktrees, B refused on A's exclusive resource: the journal has
       one `refused`; `plan --json` shows the edge from A's item to B's
-      (B waits) with code `discovered`; a second refusal on the same
-      pair writes no new event.
+      (B waits) with code `discovered`, its why naming the resource
+      (and, with 0052 done, its cause `resource`); a second refusal on
+      the same pair writes no new event.
 - [ ] After A releases, the edge is gone from `plan`.
 - [ ] B refused on X held by A and on Y held by C: two `refused`
       events and two edges, A to B and C to B; after A releases, only

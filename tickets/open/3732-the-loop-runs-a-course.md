@@ -82,6 +82,26 @@ Today 85 open engine tickets need Nick (35 `decision`, 28 `setup`, 22
 `sign-off`, counted 2026-12-02 with `grep -h '^nick_input:'
 tickets/open/*.md`).
 
+**Amended on 2026-12-15** after Nick's merge-order note (Nick,
+2026-12-15: in the single-chat conductor flow, follow-ups "should join
+the queue of work for the waves", and a human is in the pull request
+loop only at the review level they chose). Two things changed. The
+course is no longer fixed when `course <goal>` unfolds it: 0055 grows
+it with the follow-up tickets its workers write, once each parent
+lands, so this ticket's course is the input 0055 extends, and its end
+report's form leaves room for 0055's block. And a `SignOff` now has a
+second source, 0054's review level, so this ticket says how hands-off
+and the review level relate (*Hands-off and the review level*, below).
+
+**From 0054 (blocked by this ticket):** this ticket's `SignOff` comes
+from `nick_input`, a game's question or floor class and the
+`shuyi-crew.ron` rule; 0054 adds its review level as a second source,
+building on this ticket's `SignOff` hold, patch identity and end
+report. 0054 also makes `land`, under `land.to: PullRequest`, push a
+`SignOff` item for its pull request and hold only the merge, the
+user's merge on the host being the sign-off; this ticket's refusal
+stands as written until then.
+
 ## Nick input
 
 None. The working name `hands-off` for his "braindead mode" is recorded
@@ -209,6 +229,20 @@ in the decision; he may rename it, which changes only the words.
   the user, largest unblocking first (the items each one would free).
   It differs from `one-shot` (3712): one-shot assumes and tells;
   hands-off holds.
+- **Hands-off and the review level** (0054, blocked by this ticket)
+  are two switches, not one; this ticket's hands-off holds a `SignOff`
+  whatever its source, so it needs no change when 0054 lands. The
+  review level decides *which* worked items need the user's look
+  before they land (every pull request, the user-facing ones, or none)
+  and makes those `SignOff`; the mode decides *when* the user is asked:
+  attended asks each as it becomes ready, hands-off holds it with code
+  `hands-off` and lists it in the end report, while every item the
+  level doesn't hold lands when green. Hands-off never lowers the
+  review level, and a review level never answers a `Decision` or a
+  `Setup` or crosses the floor. A `SignOff` this ticket requires itself
+  (a diff that changes `shuyi-crew.ron` landing on a local `main`) and
+  3737's batch sign-off stand at every review level, `one-shot`
+  included: neither is a pull request review.
 - **The user's level still rules what is asked** (ADR-0187 §5): the loop
   never asks less than the level says, and an `engineer` level is asked
   every edge the planner adds or doubts. The engine keeps its fixed
@@ -267,6 +301,10 @@ in the decision; he may rename it, which changes only the words.
 - Writing new tickets for a goal that lacks them: the course lists what
   it found; 3737's plan step writes them.
 - A pane for the loop: 3721.
+- Follow-up tickets a worker writes joining the running course, and
+  their block in the end report: 0055.
+- Which pull requests need the user's review, and merging the rest
+  when green: 0054.
 - A session of its own for a `Decision` or `Setup` item, which
   prepares its question against the code and the course before it is
   asked; the course's news and wakes for a waiting item; and the
