@@ -204,8 +204,14 @@ fn footprints(root: &Path, template: &str, ids: &[String]) -> Result<Footprints,
         match footprint(root, template, id) {
             Ok(footprint) => items.push((id.clone(), footprint)),
             Err(e) => {
-                eprintln!("shuyi-crew: warning: {e}: {id} is held, never started");
-                no_footprint.push((id.clone(), e));
+                // A held line is one line: a failure's stderr tail, the
+                // lines after its first, is said here only (ticket 0026).
+                let (first, tail) = e.split_once('\n').unwrap_or((&e, ""));
+                eprintln!("shuyi-crew: warning: {first}: {id} is held, never started");
+                if !tail.is_empty() {
+                    eprintln!("{tail}");
+                }
+                no_footprint.push((id.clone(), first.to_owned()));
             }
         }
     }

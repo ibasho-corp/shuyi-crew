@@ -22,6 +22,7 @@ tracks and `cargo clean` doesn't touch:
 | `land/<item>/<attempt>/<step>.log` | each landing step's output, a folder an attempt |
 | `land/<item>/lander.lock`, `lander.holder` | held while a lander of the item runs in this clone, so a second `land` of it is queued before it touches the worktree (ticket 0031) |
 | `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
+| `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is

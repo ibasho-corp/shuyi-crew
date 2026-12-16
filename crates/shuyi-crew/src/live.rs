@@ -601,6 +601,9 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
+            // A pass's commands are summed up once a pass, not once a
+            // watcher, which may never end (ticket 0026).
+            crate::stderr::print_summary();
             // With `--until-event`, what this pass wrote is printed with
             // the rest of what it waited for, once.
             for event in events.iter().filter(|_| until.is_none()) {

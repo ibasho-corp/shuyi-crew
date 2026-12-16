@@ -1,7 +1,10 @@
 //! Running a project's commands: in its root, by the platform's shell
 //! (`sh -c` or `cmd /C`), with their placeholders replaced. Only a
-//! command's exit code and standard output are read; its standard error
-//! goes to ours, shown and never parsed (`docs/shuyi-crew-ron.md`).
+//! command's exit code and standard output are read. Its standard error
+//! is never parsed: it is kept in the store, one summary line said per
+//! command, and a failure's error carries its last lines
+//! ([`crate::stderr`], ticket 0026); with `--verbose` it goes to ours as
+//! it comes (`docs/shuyi-crew-ron.md`).
 //!
 //! Each runs under a deadline (ticket 0024): a command that builds
 //! ([`builds`]) under `deadlines.checks_secs`, any other under
@@ -13,6 +16,8 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
 use shuyi_crew::deadline;
+
+use crate::stderr;
 
 /// One of a project's commands: the field that names it, for errors, and
 /// its line once its placeholders are replaced.
@@ -62,8 +67,9 @@ impl ProjectCommand {
 
     /// [`output`](Self::output), with `input` on its standard input.
     pub fn output_with(&self, root: &Path, input: Option<&str>) -> Result<String, String> {
+        let (err, call) = self.stderr_to(root);
         let started = |e| format!("{} didn't start: {e}", self.name());
-        let mut child = shell(&self.line)
+        let spawned = shell(&self.line)
             .current_dir(root)
             .stdin(if input.is_some() {
                 Stdio::piped()
@@ -71,9 +77,15 @@ impl ProjectCommand {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(started)?;
+            .stderr(err)
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                ended(call, false);
+                return Err(started(e));
+            }
+        };
         // Written from a thread, so a command that prints before it reads
         // never waits on us; one that never reads is no error.
         let writer = child.stdin.take().zip(input).map(|(mut stdin, input)| {
@@ -82,33 +94,66 @@ impl ProjectCommand {
                 let _ = stdin.write_all(input.as_bytes());
             })
         });
-        let out = deadline::collect(child, self.deadline(), &self.name())?;
+        let out = deadline::collect(child, self.deadline(), &self.name());
+        let about = ended(call, out.as_ref().is_ok_and(|o| o.status.success()));
+        let out = out.map_err(|e| format!("{e}{about}"))?;
         // A writer still blocked (the command never read it all) is let go
         // of: the command has ended.
         if let Some(writer) = writer.filter(std::thread::JoinHandle::is_finished) {
             let _ = writer.join();
         }
         if !out.status.success() {
-            return Err(format!("{} {}", self.name(), failed(out.status)));
+            return Err(format!("{} {}{about}", self.name(), failed(out.status)));
         }
         String::from_utf8(out.stdout)
             .map_err(|e| format!("{} printed output that isn't UTF-8: {e}", self.name()))
     }
 
-    /// Runs it in `root`, its output shown as it comes, and returns
-    /// whether it passed (exit 0), or why it failed.
+    /// Runs it in `root`, its standard output shown as it comes (its
+    /// standard error kept, as [`output`](Self::output)'s), and returns
+    /// whether it passed (exit 0), or why it failed: the first line its
+    /// exit, the lines after it its stderr's last.
     pub fn status(&self, root: &Path) -> Result<Result<(), String>, String> {
-        let mut child = shell(&self.line)
+        let (err, call) = self.stderr_to(root);
+        let spawned = shell(&self.line)
             .current_dir(root)
             .stdin(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("{} didn't start: {e}", self.name()))?;
-        let status = deadline::wait(&mut child, self.deadline(), &self.name())?;
+            .stderr(err)
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                ended(call, false);
+                return Err(format!("{} didn't start: {e}", self.name()));
+            }
+        };
+        let status = deadline::wait(&mut child, self.deadline(), &self.name());
+        let about = ended(call, status.as_ref().is_ok_and(ExitStatus::success));
+        let status = status.map_err(|e| format!("{e}{about}"))?;
         Ok(if status.success() {
             Ok(())
         } else {
-            Err(failed(status))
+            Err(format!("{}{about}", failed(status)))
         })
+    }
+
+    /// Where its standard error goes: into the store ([`stderr::open`]),
+    /// or to ours with `--verbose`, or when it can't be kept (said once
+    /// a call), so none is lost.
+    fn stderr_to(&self, root: &Path) -> (Stdio, Option<stderr::Call>) {
+        if stderr::verbose() {
+            return (Stdio::inherit(), None);
+        }
+        match stderr::open(root, &self.field, &self.line) {
+            Ok((call, to)) => (to, Some(call)),
+            Err(why) => {
+                eprintln!(
+                    "shuyi-crew: warning: {}'s stderr isn't kept ({why}): shown as it comes",
+                    self.name()
+                );
+                (Stdio::inherit(), None)
+            }
+        }
     }
 
     /// Its standard output, run in `root`, read as JSON.
@@ -134,6 +179,12 @@ impl ProjectCommand {
         }
         Ok(listing.items)
     }
+}
+
+/// Ends `call`, if its stderr was kept, which `passed` or not: what a
+/// failure's error adds ([`stderr::Call::finish`]).
+fn ended(call: Option<stderr::Call>, passed: bool) -> String {
+    call.map_or_else(String::new, |call| call.finish(passed))
 }
 
 /// Whether the command of `field` builds, and so runs under the checks'

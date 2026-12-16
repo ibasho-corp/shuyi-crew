@@ -166,10 +166,9 @@ shuyi-crew: shuyi-crew.ron: session.memory_mib: is 0; a session needs at least 1
 Each command is run in the project's root by the platform's shell
 (`sh -c` on Linux and macOS, `cmd /D /S /C` on Windows), with its
 placeholders replaced. Shuyi Crew reads only its exit code and its
-standard output; standard error is shown, never parsed. An exit other
-than 0 is an error naming the command's field and line. A command that
-runs past its deadline is stopped, with all it started, and is an error
-naming it ([*Deadlines*](#deadlines)).
+standard output. An exit other than 0 is an error naming the command's
+field and line. A command that runs past its deadline is stopped, with
+all it started, and is an error naming it ([*Deadlines*](#deadlines)).
 
 An id is letters, digits, `.`, `_` and `-`, so a placeholder never needs
 quoting in a shell. An id given to `shuyi-crew` that isn't one is bad
@@ -208,6 +207,48 @@ command, each path is its own resource and none is exclusive, so a claim
 is never refused, but while another branch holds a `path:` resource
 exclusively, which only an older version could claim
 ([`live-state.md`](live-state.md)).
+
+### Standard error
+
+A command's standard error is never parsed, and it isn't pasted into
+every answer either: `plan` runs `footprint` once per ready item, and a
+command that builds first writes pages of progress (ticket 0026). It is
+kept in the store, `<git common dir>/shuyi-crew/stderr/<run>/<field>.log`
+(`<run>` is one call of `shuyi-crew`: `<seconds since the Unix
+epoch it started>-<its pid>`),
+each call's text under a `== <command line>` header, colour codes and
+all. The command writes it there itself, so a command stopped at its
+deadline leaves it too. What is shown:
+
+- **A command that passed and wrote to it:** one line per command, not
+  per call, once `shuyi-crew` is done (once a pass, for `watch`):
+
+  ```text
+  shuyi-crew: commands.footprint wrote 300 stderr lines in 3 calls: <git common dir>/shuyi-crew/stderr/1765843200-4242/commands.footprint.log
+  ```
+
+- **A command that failed or timed out:** its error's first line is its
+  exit (or the timeout), and the lines after it are its last 20 lines
+  of standard error, colour codes stripped and a redrawn progress line
+  only its last drawing, under the file that has all of it:
+
+  ```text
+  shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002`) exited with 1
+  its last 20 of 412 stderr lines (all of it in <git common dir>/shuyi-crew/stderr/1765843200-4242/commands.footprint.log):
+    error[E0425]: cannot find value `x` in this scope
+    ...
+  ```
+
+  Where the answer is one line an item: `plan`'s held item keeps the
+  first line, the rest said on standard error; `checks` prints the rest
+  under its `fail` line.
+- **A command that wrote nothing to it:** nothing.
+
+`shuyi-crew --verbose <subcommand>` shows every command's standard error
+as it writes it instead, and keeps none. `--verbose` comes before the
+subcommand, never after. The kept files are not cleaned up: they are
+local and small. `land`'s steps keep theirs in their own logs
+([`land.md`](land.md)).
 
 ## The footprint and conflicts JSON, version 1
 
