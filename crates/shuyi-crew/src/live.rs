@@ -11,6 +11,7 @@ use crate::charter;
 use crate::claim;
 use crate::config::{Commands, Config};
 use crate::git;
+use crate::others;
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{FinishBy, Kind, Outcome, StartWith, Store, WHY_BYTES, Writer};
@@ -85,7 +86,10 @@ pub const HELP: &str = "\
                                   paths in a `regenerated` resource marked
                                   mechanical: the conductor's background loop;
                                   --fetch: fetch origin's <main> first, each
-                                  pass
+                                  pass, and other clones' runs (branches
+                                  with a claim ref or an open pull request
+                                  on origin), each live branch merged with
+                                  them too; nothing is pushed
   shuyi-crew watch --once [--base <ref>] [--fetch]
                                   one pass, then exit 0: to check now, from
                                   a script or between waves
@@ -592,22 +596,8 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             fetch,
             until,
         } => loop {
-            // The `main` an item lands on, as `land` rebases on it.
-            let base = base.clone().unwrap_or_else(|| report::target(config));
-            let mut notes = Vec::new();
-            if fetch {
-                notes.extend(fetch_main(root, &config.land.main));
-            }
-            // Only the store's errors end the watcher (ticket 0017): a pair
-            // git can't merge is one of the pass's notes.
-            let (events, more) =
-                watch::pass(&store, root, &writer, &base, commands.resources.as_deref())?;
-            notes.extend(more);
-            store.passed(
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs()),
-            )?;
+            let (events, notes) =
+                watch_pass(&store, root, &writer, config, base.as_deref(), fetch)?;
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
@@ -638,8 +628,47 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
     Ok(ExitCode::SUCCESS)
 }
 
-/// `--fetch`: `origin`'s `main` fetched into `origin/<main>`, and nothing
-/// else ([`git::fetch_main`]). A clone without `origin`, or a fetch that
+/// One pass of `watch`, its time written to the store: against `base`, or
+/// the `main` an item lands on, as `land` rebases on it; with `fetch`,
+/// after fetching. Only the store's errors end the watcher (ticket 0017):
+/// a pair git can't merge is one of the pass's notes.
+fn watch_pass(
+    store: &Store,
+    root: &Path,
+    writer: &Writer,
+    config: &Config,
+    base: Option<&str>,
+    fetch: bool,
+) -> Result<(Vec<crate::store::Event>, Vec<String>), String> {
+    let base = base.map_or_else(|| report::target(config), str::to_owned);
+    let (remote, mut notes) = if fetch {
+        fetch_all(root, &config.land.main)
+    } else {
+        (None, Vec::new())
+    };
+    let resources = config.commands.resources.as_deref();
+    let (events, more) = watch::pass(store, root, writer, &base, resources, remote.as_ref())?;
+    notes.extend(more);
+    store.passed(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    )?;
+    Ok((events, notes))
+}
+
+/// `--fetch`: `origin`'s `main` ([`fetch_main`]), then other clones' runs
+/// ([`others::discover`], ticket 0020), found and fetched before the
+/// store's lock is taken, which is never held through a network call.
+fn fetch_all(root: &Path, main: &str) -> (Option<others::Remote>, Vec<String>) {
+    let mut notes: Vec<String> = fetch_main(root, main).into_iter().collect();
+    let (remote, more) = others::discover(root, main);
+    notes.extend(more);
+    (remote, notes)
+}
+
+/// `origin`'s `main` fetched into `origin/<main>`, and nothing else
+/// ([`git::fetch_main`]). A clone without `origin`, or a fetch that
 /// fails, is a note: the pass compares against what was last fetched.
 fn fetch_main(root: &Path, main: &str) -> Option<String> {
     match git::has_remote(root, crate::refs::REMOTE) {

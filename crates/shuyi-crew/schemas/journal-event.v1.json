@@ -117,14 +117,15 @@
       }
     },
     "conflict": {
-      "description": "`a` and `b` (two branches, or a branch and the base) no longer merge cleanly; `paths` conflict. `mechanical` (v1.1, ticket 0019; left out when none is) lists those of them `land` resolves: in a resource the project's `resources` answer marks `regenerated`, with a stage on both sides, and deleted by no commit of a run's range.",
+      "description": "`a` and `b` (two branches, or a branch and the base) no longer merge cleanly; `paths` conflict. `mechanical` (v1.1, ticket 0019; left out when none is) lists those of them `land` resolves: in a resource the project's `resources` answer marks `regenerated`, with a stage on both sides, and deleted by no commit of a run's range. A `b` of `origin/<branch>` is another clone's run (ticket 0020), and `pr` (v1.1; left out when none is known) its open pull request's URL.",
       "required": ["kind", "a", "b", "paths"],
       "properties": {
         "kind": { "const": "conflict" },
         "a": { "type": "string" },
         "b": { "type": "string" },
         "paths": { "type": "array", "items": { "type": "string" } },
-        "mechanical": { "type": "array", "items": { "type": "string" } }
+        "mechanical": { "type": "array", "items": { "type": "string" } },
+        "pr": { "type": "string" }
       }
     },
     "cleared": {

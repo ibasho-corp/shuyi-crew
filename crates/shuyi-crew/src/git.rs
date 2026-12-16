@@ -178,20 +178,36 @@ pub fn has_remote(dir: &Path, name: &str) -> Result<bool, String> {
 /// can't be reached though `<remote>/<main>` moved; and
 /// `--no-write-fetch-head`, so it leaves `FETCH_HEAD` alone.
 pub fn fetch_main(dir: &Path, remote: &str, main: &str) -> Result<(), String> {
-    let spec = format!("+refs/heads/{main}:refs/remotes/{remote}/{main}");
-    text(
-        dir,
-        &[
+    fetch_branches(dir, remote, &[main.to_owned()])
+}
+
+/// How many branches one fetch of [`fetch_branches`] names, so its
+/// command line stays short on every platform.
+const FETCH_CHUNK: usize = 64;
+
+/// Fetches each of `remote`'s branches `branches` into
+/// `refs/remotes/<remote>/<branch>`, forced as a remote-tracking branch
+/// is, as [`fetch_main`] fetches `main` (ticket 0020): an explicit
+/// destination, no tag, no submodule, no `FETCH_HEAD`. A branch `remote`
+/// doesn't have fails the fetch.
+pub fn fetch_branches(dir: &Path, remote: &str, branches: &[String]) -> Result<(), String> {
+    for chunk in branches.chunks(FETCH_CHUNK) {
+        let specs: Vec<String> = chunk
+            .iter()
+            .map(|b| format!("+refs/heads/{b}:refs/remotes/{remote}/{b}"))
+            .collect();
+        let mut args = vec![
             "fetch",
             "--quiet",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
             "--no-tags",
             remote,
-            &spec,
-        ],
-    )
-    .map(|_| ())
+        ];
+        args.extend(specs.iter().map(String::as_str));
+        text(dir, &args)?;
+    }
+    Ok(())
 }
 
 /// The error of `git args` that failed: the command and git's reason.
