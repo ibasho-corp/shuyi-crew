@@ -16,7 +16,7 @@ use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
 /// 3708): `watch --until-event` ends on one of them.
-pub const ACTS_ON: [&str; 9] = [
+pub const ACTS_ON: [&str; 10] = [
     "conflict",
     "cleared",
     "finish",
@@ -26,6 +26,7 @@ pub const ACTS_ON: [&str; 9] = [
     "report",
     "rework",
     "land-step",
+    "refused",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -515,6 +516,7 @@ mod tests {
         assert_eq!(ids(1), ["E4"]);
         assert_eq!(ids(4), Vec::<&str>::new());
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
+        assert!(ACTS_ON.contains(&"refused"));
     }
 
     /// The writer of these tests, on `main`.

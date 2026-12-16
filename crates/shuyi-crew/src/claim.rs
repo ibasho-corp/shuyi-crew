@@ -8,7 +8,7 @@
 //! <branch> --force --why <reason>` (ticket 0015). `--force` is the
 //! user's: no refusal an agent reads offers it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -18,8 +18,8 @@ use crate::git;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::store::{
-    Claim, Kind, Locked, Op, Pending, SharedRef, Store, Writer, open_starts, parent_holder,
-    start_item,
+    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Store, Writer, open_item,
+    open_refusals, open_starts, parent_holder, start_item,
 };
 use shuyi_crew::deadline;
 
@@ -145,6 +145,12 @@ pub struct Held {
     /// For a holder in this clone, why its liveness can't be read (a git
     /// probe that failed, ticket 0013); `None` when it is live.
     pub unread: Option<String>,
+    /// The item of the holder's open start, from this clone's journal or
+    /// its claim ref's `Item:` line, when known (ticket 0016).
+    pub holder_item: Option<String>,
+    /// For a holder in another clone, its ref and the commit it is at
+    /// (ticket 0016).
+    pub on_origin: Option<RefAt>,
 }
 
 /// How a [`Held`] resource is held.
@@ -375,10 +381,11 @@ pub fn claim(
     let ours = |c: &Claim| c.branch == first.holder && c.pending == Some(me);
     let pushed = match pushed {
         Pushed::Won(pushed) => pushed,
-        Pushed::Lost(lost) => {
+        Pushed::Lost(lost, left) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            return Err(refusal(&[lost], &done.notes));
+            let why = refused_on_origin(&lock, writer, &first, lost, &left, &done)?;
+            return Err(why);
         }
         Pushed::TimedOut(why) => {
             claims.claims.retain(|c| !ours(c));
@@ -392,7 +399,7 @@ pub fn claim(
         claims.claims.retain(|c| !ours(c));
         lock.write_claims(&claims)?;
         drop(lock);
-        take_back(root, &pushed.created, &mut done.notes);
+        take_back_noting(root, &pushed.created, &mut done.notes);
         let notes: String = done.notes.iter().flat_map(|n| [n.as_str(), "\n"]).collect();
         return Err(refusal::text(&format!(
             "`{}`'s claims were released while this claim pushed its refs: nothing is \
@@ -441,6 +448,22 @@ pub fn claim(
     Ok(done)
 }
 
+/// The refusal of a claim another clone's ref refused, under `lock`: its
+/// `refused` event journaled, and the refs its rollback left on `origin`
+/// named (ticket 0016).
+fn refused_on_origin(
+    lock: &Locked<'_>,
+    writer: &Writer,
+    first: &ToPush,
+    held: Held,
+    left: &[Left],
+    done: &Claimed,
+) -> Result<String, String> {
+    let held = [held];
+    let journaled = journal_refusals(lock, writer, &lock.events()?, first.item.as_deref(), &held);
+    Ok(refused(&held, &journaled, left, &first.holder, &done.notes))
+}
+
 /// What a claim's first step under the lock left to do.
 enum First {
     /// The claim is done (refused, or claimed with no network call).
@@ -456,6 +479,9 @@ enum First {
 struct ToPush {
     /// The holder: the branch, or its parent's (ticket 3708).
     holder: String,
+    /// The item of the holder's open start, which its refs name (ticket
+    /// 0016).
+    item: Option<String>,
     /// The resources newly claimed, pending.
     new: Vec<String>,
     /// Each new exclusive resource's ref: the resource, its paths and
@@ -483,15 +509,23 @@ fn first_phase(
     done: &mut Claimed,
 ) -> Result<First, String> {
     let branch = writer.on_branch()?.to_owned();
+    let events = lock.events()?;
     // A sub-agent's branch claims as its parent (ticket 3708): one holder.
-    let (holder, worktree) = match parent_holder(&lock.events()?, &branch) {
+    let (holder, worktree) = match parent_holder(&events, &branch) {
         Some((parent, at)) => (parent, at),
         None => (branch, worktree.to_owned()),
     };
+    let open = open_starts(&events);
+    let item = open_item(&open, &holder).cloned();
     let mut claims = lock.claims()?;
 
     let mut refusals = held_elsewhere(&claims.claims, wanted, &holder);
     for h in &mut refusals {
+        h.holder_item = h
+            .branch
+            .as_deref()
+            .and_then(|b| open_item(&open, b))
+            .cloned();
         if let (Some(b), Some(worktree)) = (&h.branch, h.how.worktree()) {
             h.unread = match gone(root, b, worktree) {
                 Ok(None) => None,
@@ -500,7 +534,8 @@ fn first_phase(
         }
     }
     if !refusals.is_empty() {
-        return Err(refusal(&refusals, &done.notes));
+        let journaled = journal_refusals(lock, writer, &events, item.as_deref(), &refusals);
+        return Err(refused(&refusals, &journaled, &[], &holder, &done.notes));
     }
     if let Some(c) = claims.claims.iter().find(|c| {
         c.branch == holder && c.pending.is_some() && wanted.iter().any(|w| w.resource == c.resource)
@@ -518,7 +553,7 @@ fn first_phase(
         })
         .collect();
     let (refs, again) = if remote {
-        refs_to_push(root, &mut claims.claims, &new, &holder)?
+        refs_to_push(root, &mut claims.claims, &new, &holder, item.as_deref())?
     } else {
         (Vec::new(), Vec::new())
     };
@@ -559,6 +594,7 @@ fn first_phase(
     }
     Ok(First::Push(ToPush {
         holder,
+        item,
         new: resources,
         refs,
         again,
@@ -568,7 +604,7 @@ fn first_phase(
 /// The refs a claim of `new` for `holder` pushes: a ref made for each
 /// exclusive one, and each of the holder's held `claims` whose ref is
 /// local only; an exclusive claim taken while the clone had no `origin`
-/// gets its ref now.
+/// gets its ref now. Each names `item`, the run's (ticket 0016).
 #[expect(
     clippy::type_complexity,
     reason = "the two lists of `ToPush`, which this fills"
@@ -578,11 +614,12 @@ fn refs_to_push(
     claims: &mut [Claim],
     new: &[&Wanted],
     holder: &str,
+    item: Option<&str>,
 ) -> Result<(Vec<(Wanted, SharedRef)>, Vec<(String, SharedRef)>), String> {
     let mut refs = Vec::new();
     for w in new.iter().filter(|w| w.exclusive) {
         let name = refs::name(&w.resource);
-        let commit = refs::commit_for(root, &name, &w.resource, holder)?;
+        let commit = refs::commit_for(root, &name, &w.resource, holder, item)?;
         refs.push((
             (*w).clone(),
             SharedRef {
@@ -599,7 +636,7 @@ fn refs_to_push(
     {
         if c.shared.is_none() && c.exclusive && !c.resource.starts_with(PATH) {
             let name = refs::name(&c.resource);
-            let commit = refs::commit_for(root, &name, &c.resource, holder)?;
+            let commit = refs::commit_for(root, &name, &c.resource, holder, item)?;
             c.shared = Some(SharedRef {
                 name,
                 commit,
@@ -632,6 +669,8 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
                 worktree: c.worktree.clone(),
             },
             unread: None,
+            holder_item: None,
+            on_origin: None,
         })
         .collect();
     for w in wanted {
@@ -651,6 +690,8 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
                         How::ThisWriteNeedsIt { worktree }
                     },
                     unread: None,
+                    holder_item: None,
+                    on_origin: None,
                 });
             }
         }
@@ -665,8 +706,9 @@ const PATH: &str = "path:";
 enum Pushed {
     /// Every new ref is `origin`'s now, or local only with a note.
     Won(Won),
-    /// Another clone holds one: the refs this claim made are taken back.
-    Lost(Held),
+    /// Another clone holds one: the refs this claim made are taken back,
+    /// with those it couldn't take back (ticket 0016).
+    Lost(Held, Vec<Left>),
     /// A push timed out (ticket 0024): the refs this claim made are taken
     /// back, its own with them.
     TimedOut(String),
@@ -676,8 +718,8 @@ enum Pushed {
 struct Won {
     /// Each new exclusive resource's ref.
     shared: BTreeMap<String, SharedRef>,
-    /// The refs it pushed itself, each with its commit.
-    created: Vec<(String, String)>,
+    /// The refs it pushed itself, each with its commit and its resource.
+    created: Vec<(String, String, String)>,
     /// Each ref pushed again: its name, its commit, and how it went.
     again: Vec<(String, String, Again)>,
 }
@@ -705,13 +747,15 @@ fn push_refs(root: &Path, first: &ToPush, notes: &mut Vec<String>) -> Pushed {
     for (w, r) in &first.refs {
         let pushed = match refs::create(root, &r.name, &r.commit) {
             Ok(()) => {
-                won.created.push((r.name.clone(), r.commit.clone()));
+                won.created
+                    .push((r.name.clone(), r.commit.clone(), w.resource.clone()));
                 true
             }
             Err(NotCreated::Lost { commit: theirs }) => {
-                match refs::holder(root, &r.name, &theirs) {
+                let claim = refs::claim_of(root, &r.name, &theirs);
+                match claim {
                     // Ours, from another clone of the same branch.
-                    Some(h) if h == first.holder => {
+                    Some((h, _)) if h == first.holder => {
                         let ours = SharedRef {
                             name: r.name.clone(),
                             commit: theirs,
@@ -720,17 +764,26 @@ fn push_refs(root: &Path, first: &ToPush, notes: &mut Vec<String>) -> Pushed {
                         won.shared.insert(w.resource.clone(), ours);
                         continue;
                     }
-                    h => {
-                        failed = Some(Pushed::Lost(Held {
-                            resource: w.resource.clone(),
-                            paths: w.paths.clone(),
-                            label: w.label.clone(),
-                            branch: h,
-                            how: How::OtherClone {
-                                name: r.name.clone(),
+                    claim => {
+                        let (h, holder_item) = claim.unzip();
+                        failed = Some(Pushed::Lost(
+                            Held {
+                                resource: w.resource.clone(),
+                                paths: w.paths.clone(),
+                                label: w.label.clone(),
+                                branch: h,
+                                how: How::OtherClone {
+                                    name: r.name.clone(),
+                                },
+                                unread: None,
+                                holder_item: holder_item.flatten(),
+                                on_origin: Some(RefAt {
+                                    name: r.name.clone(),
+                                    commit: theirs,
+                                }),
                             },
-                            unread: None,
-                        }));
+                            Vec::new(),
+                        ));
                         break;
                     }
                 }
@@ -740,7 +793,8 @@ fn push_refs(root: &Path, first: &ToPush, notes: &mut Vec<String>) -> Pushed {
             // its ref is taken back too, leased on our own commit, in case
             // it did.
             Err(NotCreated::Refused(why)) if deadline::is_timed_out(&why) => {
-                won.created.push((r.name.clone(), r.commit.clone()));
+                won.created
+                    .push((r.name.clone(), r.commit.clone(), w.resource.clone()));
                 failed = Some(Pushed::TimedOut(why));
                 break;
             }
@@ -767,8 +821,11 @@ fn push_refs(root: &Path, first: &ToPush, notes: &mut Vec<String>) -> Pushed {
     }
     match failed {
         None => Pushed::Won(won),
+        // What the rollback couldn't take back, the refusal names (ticket
+        // 0016).
+        Some(Pushed::Lost(held, _)) => Pushed::Lost(held, take_back(root, &won.created)),
         Some(failed) => {
-            take_back(root, &won.created, notes);
+            take_back_noting(root, &won.created, notes);
             failed
         }
     }
@@ -811,14 +868,162 @@ fn push_again(
     None
 }
 
-/// Deletes each of `created` from `origin`, leased on its own commit; a
-/// delete that fails is a warning naming the ref.
-fn take_back(root: &Path, created: &[(String, String)], notes: &mut Vec<String>) {
-    for (name, commit) in created {
-        if let Err(e) = refs::delete(root, name, commit) {
-            notes.push(format!("warning: {e}"));
+/// [`take_back`], each ref it couldn't delete a warning in `notes`.
+fn take_back_noting(root: &Path, created: &[(String, String, String)], notes: &mut Vec<String>) {
+    notes.extend(
+        take_back(root, created)
+            .into_iter()
+            .map(|l| format!("warning: {}", l.why)),
+    );
+}
+
+/// Deletes each of `created` from `origin`, leased on its own commit:
+/// those it couldn't delete, each with why (its text names the ref).
+fn take_back(root: &Path, created: &[(String, String, String)]) -> Vec<Left> {
+    created
+        .iter()
+        .filter_map(|(name, commit, resource)| {
+            refs::delete(root, name, commit).err().map(|why| Left {
+                name: name.clone(),
+                resource: resource.clone(),
+                why,
+            })
+        })
+        .collect()
+}
+
+/// A ref this call pushed that its rollback couldn't delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Left {
+    /// The ref.
+    name: String,
+    /// Its resource.
+    resource: String,
+    /// Why it wasn't deleted.
+    why: String,
+}
+
+/// The `refused` events of `held`, one per holder (ticket 0016), for each
+/// the line that names it: journaled now, or, when an open one of this
+/// writer's branch already names the holder and every resource (and, in
+/// another clone, the same ref at the same commit), that one, and nothing
+/// written. A holder whose branch can't be read is journaled under none.
+fn journal_refusals(
+    lock: &Locked<'_>,
+    writer: &Writer,
+    events: &[Event],
+    item: Option<&str>,
+    held: &[Held],
+) -> Vec<String> {
+    let mut holders: BTreeMap<&str, Vec<&Held>> = BTreeMap::new();
+    let mut lines = Vec::new();
+    for h in held {
+        match h.branch.as_deref() {
+            Some(b) => holders.entry(b).or_default().push(h),
+            None => lines.push(format!(
+                "not journaled: the holder of {} names no branch that can be read",
+                h.resource
+            )),
         }
     }
+    let open = open_refusals(events);
+    for (holder, held) in holders {
+        let holder_item = held.iter().find_map(|h| h.holder_item.clone());
+        let covered = |h: &Held| {
+            open.iter().find(|e| {
+                e.branch == writer.branch
+                    && matches!(&e.kind, Kind::Refused { resources, holder_branch, refs, .. }
+                        if holder_branch == holder
+                            && resources.contains(&h.resource)
+                            && h.on_origin.as_ref().is_none_or(|at| refs.contains(at)))
+            })
+        };
+        let fresh: Vec<&Held> = held
+            .iter()
+            .copied()
+            .filter(|h| covered(h).is_none())
+            .collect();
+        let edge = edge_line(holder, holder_item.as_deref(), item);
+        if fresh.is_empty() {
+            let ids: BTreeSet<&str> = held
+                .iter()
+                .filter_map(|h| covered(h).map(|e| e.id.as_str()))
+                .collect();
+            let ids: Vec<&str> = ids.into_iter().collect();
+            lines.push(format!("already journaled as {}: {edge}", ids.join(", ")));
+            continue;
+        }
+        let mut resources: Vec<String> = fresh.iter().map(|h| h.resource.clone()).collect();
+        resources.dedup();
+        let refs: Vec<RefAt> = fresh.iter().filter_map(|h| h.on_origin.clone()).collect();
+        let kind = Kind::Refused {
+            resources,
+            holder_branch: holder.to_owned(),
+            holder_item,
+            refs,
+        };
+        lines.push(match lock.append(kind, writer) {
+            Ok(event) => format!("journaled {}: {edge}", event.id),
+            Err(e) => format!("not journaled ({e}): {edge}"),
+        });
+    }
+    lines
+}
+
+/// What `plan` reads of a refusal by `holder`: the edge from its item to
+/// this run's, or why it draws none.
+pub fn edge_line(holder: &str, holder_item: Option<&str>, item: Option<&str>) -> String {
+    match (holder_item, item) {
+        (Some(on), Some(item)) if on != item => {
+            format!("`plan` has the edge {on} → {item}: {item} waits for {on} (branch `{holder}`)")
+        }
+        (_, None) => {
+            format!("this branch has no open start, so `plan` draws no edge from branch `{holder}`")
+        }
+        (Some(_), Some(item)) => format!(
+            "branch `{holder}` works {item} too, so `plan` holds {item} naming that branch, \
+             with no edge"
+        ),
+        (None, Some(item)) => format!(
+            "branch `{holder}`'s item isn't known here, so `plan` holds {item} naming that \
+             branch, with no edge"
+        ),
+    }
+}
+
+/// The error of a claim of `branch` refused on `held`: [`refusal`]'s
+/// text, its notes first what was journaled, then each ref the rollback
+/// left on `origin` and how it goes, then the call's notes (ticket 0016),
+/// so the next steps stay its last lines (ticket 0029). It never offers
+/// `--force` (ticket 0015).
+fn refused(
+    held: &[Held],
+    journaled: &[String],
+    left: &[Left],
+    branch: &str,
+    notes: &[String],
+) -> String {
+    let mut said: Vec<String> = journaled
+        .iter()
+        .map(|line| format!("Recorded: {line}."))
+        .collect();
+    said.extend(left.iter().map(|l| {
+        format!(
+            "Left on {}: {} ({}), which this call pushed and couldn't take back ({}). \
+             It names branch `{branch}`, so this branch's next claim of {} takes it as \
+             its claim, and its release deletes it; if this branch never claims {} \
+             again, the ref outlives the run and needs the user's release of branch \
+             `{branch}`.",
+            refs::REMOTE,
+            l.name,
+            l.resource,
+            l.why,
+            l.resource,
+            l.resource
+        )
+    }));
+    said.extend(notes.iter().cloned());
+    refusal(held, &said)
 }
 
 /// The error of a claim a network call of which timed out (`why`):
@@ -1384,6 +1589,8 @@ mod tests {
             branch: Some("t0042-lighting".to_owned()),
             how,
             unread: None,
+            holder_item: None,
+            on_origin: None,
         };
         let worktree = || "D:/w/t0042-lighting".to_owned();
         vec![
