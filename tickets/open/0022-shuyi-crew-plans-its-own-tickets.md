@@ -6,7 +6,7 @@ milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
-blocked_by: ["0030"]
+blocked_by: ["0030", "0065"]
 nick_input: none
 completed:
 ---
@@ -41,16 +41,20 @@ cheapest place to test that Crew does, and it has the problem itself.
 
 ## Nick input
 
-None.
+None. Decided 2026-12-15 (`docs/decisions.md`): Shuyi Crew runs on its
+own repository, so this ticket's `shuyi-crew.ron` is wanted, not
+optional; 0064 builds the program a session runs it with, and 0066
+makes announcing a command of it. The `Touches:` template line moved
+to 0065, which this ticket now builds on.
 
 ## Scope
 
 **In:**
-- **A `**Touches:**` line** in `tickets/TEMPLATE.md`'s Scope: the files
-  or modules the ticket expects to change (globs allowed). `write-ticket`
-  asks for it, with its reason: it is how parallel sessions see an
-  overlap that isn't a blocker. It is an estimate; the worker report
-  (3708) compares the actual footprint with it.
+- **The `Touches:` line** is in the template and `write-ticket` by
+  0065 (it is how parallel sessions see an overlap that isn't a
+  blocker); here it is what `tickets footprint` reads. It is an
+  estimate; the worker report (3708) compares the actual footprint
+  with it.
 - **This repository's commands**, in `xtask` (Shuyi Crew reads only
   their output, `AGENTS.md` rule 4):
   - `cargo xtask tickets ready`: the ready ids, one a line, by the
@@ -106,8 +110,6 @@ A suggested plan.
       and 3730 both ready it holds them apart (or plans them with a
       speculative reason) on the journal schema resource; so for 3708
       and 3732 on the planner's `Code`.
-- [ ] `tickets/TEMPLATE.md` has the `Touches:` line and `write-ticket`
-      asks for it with its reason.
 - [ ] A ticket with no `Touches:` line gets an empty footprint and a note.
 - [ ] `work-ticket` step 1 states the overlap check and applies it to
       `plan`'s wave as well as to the hand selection: a ticket whose
