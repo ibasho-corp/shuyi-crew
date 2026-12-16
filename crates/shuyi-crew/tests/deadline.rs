@@ -102,6 +102,95 @@ fn ended_within(mut child: Child, secs: u64, what: &[&str]) -> Output {
     child.wait_with_output().unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// Kills `child`, a `shuyi-crew`, as a crash would (ticket 0069): the
+/// process itself first, so it finishes nothing, and only then every
+/// process it started, which it never sees end. (`deadline::stop` kills
+/// the deepest first, right for a timeout, but a `shuyi-crew` that
+/// outlives its `git push` reads the push's death as a failed push and
+/// finishes its step.)
+fn crash(child: &mut Child) {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    let root = Pid::from_u32(child.id());
+    let mut system = System::new().unwrap_or_else(|e| panic!("{e}"));
+    // Its tree as it runs, before a kill can orphan any of it.
+    let mut tree = vec![root];
+    let grow = |system: &System, tree: &mut Vec<Pid>| {
+        let mut i = 0;
+        while i < tree.len() {
+            let parent = tree[i];
+            let new: Vec<Pid> = system
+                .processes()
+                .iter()
+                .filter(|(pid, p)| p.parent() == Some(parent) && !tree.contains(pid))
+                .map(|(pid, _)| *pid)
+                .collect();
+            tree.extend(new);
+            i += 1;
+        }
+    };
+    system.refresh_processes(ProcessesToUpdate::All, true);
+    grow(&system, &mut tree);
+    child.kill().unwrap_or_else(|e| panic!("{e}"));
+    child.wait().unwrap_or_else(|e| panic!("{e}"));
+    // What it started, again until none is left: one may have started
+    // another since.
+    for _ in 0..10 {
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        grow(&system, &mut tree);
+        let alive: Vec<Pid> = tree
+            .iter()
+            .skip(1)
+            .rev()
+            .copied()
+            .filter(|pid| system.process(*pid).is_some())
+            .collect();
+        if alive.is_empty() {
+            return;
+        }
+        for pid in alive {
+            if let Some(p) = system.process(pid) {
+                p.kill();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// Guard of ticket 0069: a test simulates a crash with `crash`, never with
+// `deadline::stop`, whose deepest-first order lets the `shuyi-crew`
+// finish the step it was to be killed in.
+#[test]
+fn no_test_simulates_a_crash_with_deadline_stop() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or_else(|| panic!("crates/"));
+    let needle = ["deadline", "::stop("].concat();
+    let mut found = Vec::new();
+    for krate in fs::read_dir(crates).unwrap_or_else(|e| panic!("{e}")) {
+        let tests = krate.unwrap_or_else(|e| panic!("{e}")).path().join("tests");
+        let Ok(files) = fs::read_dir(&tests) else {
+            continue;
+        };
+        for file in files {
+            let path = file.unwrap_or_else(|e| panic!("{e}")).path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+            for (n, line) in text.lines().enumerate() {
+                if line.contains(&needle) {
+                    found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a test stops a `shuyi-crew` with `deadline::stop`, which kills it last: simulate a \
+         crash with `crash` (ticket 0069): {found:#?}"
+    );
+}
+
 fn ok(dir: &Path, args: &[&str]) -> String {
     let out = crew_within(dir, args, 120);
     assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
@@ -398,7 +487,7 @@ fn a_claim_killed_between_its_steps_is_let_go_of_once_its_process_is_gone() {
         .spawn()
         .unwrap_or_else(|e| panic!("{e}"));
     pending_in(&main, &mut claim);
-    shuyi_crew::deadline::stop(&mut claim);
+    crash(&mut claim);
 
     // Its ref's delete reaches an `origin` that answers.
     let bare = main.with_file_name("origin.git");
