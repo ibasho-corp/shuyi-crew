@@ -1,6 +1,6 @@
 ---
 name: conduct
-description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, read their reports and the journal, land what passes, and stop when nothing is ready and nothing is running. Use when asked to "conduct", "run the waves", "work the ready tickets in parallel" or "run N tickets at once". For one ticket, use `work-ticket`.
+description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, read their reports and the journal, land what passes, and stop when nothing is ready and nothing is running. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
 ---
 
 # Conduct
@@ -15,8 +15,10 @@ going: name it in the report.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
-several at once, up to the user's agent count (`--agents <n>`, the
-run's cap). A sub-agent a worker starts works the same item, in the
+several at once, up to the run's cap, which is automatic: what the
+machine fits, slowed by the harness's usage window. Never ask the user
+for a count; pass `--agents <n>` only when the user volunteered one. A
+sub-agent a worker starts works the same item, in the
 worker's worktree and branch, or on a branch of its own started with
 `shuyi-crew journal start <item> --parent <worker's branch>`.
 
@@ -32,13 +34,15 @@ degrades to the CLI's own check, never to no check.
 
 ## The loop
 
-1. **State.** `shuyi-crew status --agents <n>`, then `shuyi-crew charter`
+1. **State.** `shuyi-crew status`, then `shuyi-crew charter`
    for a read id `R<n>` (yours, as this branch). After a compaction, a
    restart or a refused call, start here again.
-2. **Plan.** `shuyi-crew plan --agents <n> --json`: start each item of
-   `run` (and of `speculative`, which lands after its edges' items).
-   Size the wave from the machine's fit, and, where the harness reports
-   it (`reports usage or rate-limit state`), from the usage window left.
+2. **Plan.** `shuyi-crew plan --json`: start each item of `run` (and of
+   `speculative`, which lands after its edges' items). The cap already
+   reads the usage window where the harness reports it (`shuyi-crew
+   usage record`, kept by the mod or the harness's hooks): it slows from
+   50% used and pauses at 100%, and `status`'s `cap.why` says so in
+   plain words; tell the user that line when it slows or pauses the run.
    No budget question is asked: the runs use the user's subscription.
 3. **Start each item, safe to repeat.** Read
    [`references/worker-brief.md`](references/worker-brief.md) now.

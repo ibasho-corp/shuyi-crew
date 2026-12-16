@@ -10,9 +10,10 @@ pub mod ids;
 pub mod machine;
 pub mod refs;
 pub mod roles;
+pub mod usage;
 pub mod wave;
 
-use cap::{Bound, Cap, jobs_per_session};
+use cap::{Bound, Cap, jobs_per_session, reset_words, window_words};
 use std::fmt::Write as _;
 
 /// `shuyi-crew cap`'s report: both limits, the cap, why the lower one is
@@ -40,6 +41,16 @@ pub fn cap_report(cap: &Cap) -> String {
             s.fits
         );
     }
+    if let Some(usage) = &cap.usage {
+        for w in usage.windows.iter().flatten() {
+            let _ = writeln!(
+                out,
+                "usage:    {} (read {} ago)",
+                window_words(usage, w),
+                reset_words(usage.age())
+            );
+        }
+    }
     let _ = match (cap.bound, cap.agents) {
         _ if cap.cap == 0 && fit.sessions == 0 => writeln!(
             out,
@@ -61,6 +72,12 @@ pub fn cap_report(cap: &Cap) -> String {
             "cap:      {}: the machine fits fewer building sessions than your {n} agents; {} binds",
             cap.cap,
             r.name()
+        ),
+        (Bound::Usage(_), _) => writeln!(
+            out,
+            "cap:      {}: {}",
+            cap.cap,
+            cap::why(cap).unwrap_or_default()
         ),
         (Bound::Machine(r), None) => writeln!(
             out,

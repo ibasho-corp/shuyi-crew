@@ -4,11 +4,11 @@
 //! planner the graph, the runs and the cap.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use shuyi_crew::answers::{self, Conflicts, Footprint};
-use shuyi_crew::cap::{Cap, SessionNeed, building_sessions, run_cap};
+use shuyi_crew::cap::{Bound, Cap, SessionNeed, building_sessions, run_cap, with_usage};
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::wave::{self, LiveRun, PlanV1};
 
@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{Event, Kind, Store, idle, open_starts, start_item};
+use crate::usage_cmd;
 
 /// `plan`'s arguments.
 pub struct Args {
@@ -23,6 +24,8 @@ pub struct Args {
     pub agents: Option<u32>,
     /// Print the plan as JSON.
     pub json: bool,
+    /// A usage reading's file, read instead of the one kept.
+    pub usage: Option<PathBuf>,
 }
 
 /// `words`, after `plan`, as its arguments.
@@ -30,6 +33,7 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
     let mut args = Args {
         agents: None,
         json: false,
+        usage: None,
     };
     loop {
         words = match words {
@@ -43,6 +47,10 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
                     Some(n.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
                         format!("`--agents` takes a whole number from 1, not `{n}`")
                     })?);
+                rest
+            }
+            ["--usage", f, rest @ ..] => {
+                args.usage = Some(PathBuf::from(f));
                 rest
             }
             [other, ..] => return Err(format!("`plan` doesn't take `{other}`")),
@@ -67,7 +75,7 @@ pub struct Planned {
 
 /// Runs `plan` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
-    let planned = wave(root, config, args.agents)?;
+    let planned = wave(root, config, args.agents, args.usage.as_deref())?;
     if planned.cap.is_none() {
         if args.json {
             print_json(&planned.plan)?;
@@ -85,10 +93,15 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
 }
 
 /// Plans what can run now in the project's root `root`, under the cap of
-/// `agents` and the machine: the project's `items`, each one's
-/// `footprint`, `conflicts` once for all, and the live runs from the
-/// store, under its lock.
-pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned, String> {
+/// `agents`, the machine and the usage window (`usage`'s file, or the one
+/// kept): the project's `items`, each one's `footprint`, `conflicts` once
+/// for all, and the live runs from the store, under its lock.
+pub fn wave(
+    root: &Path,
+    config: &Config,
+    agents: Option<u32>,
+    usage: Option<&Path>,
+) -> Result<Planned, String> {
     let commands = &config.commands;
     let listing = ProjectCommand::new("commands.items", &commands.items, &[]);
     let mut ids: Vec<String> = Vec::new();
@@ -149,18 +162,7 @@ pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
-    let need = config.session_need().unwrap_or(SessionNeed::DEFAULT);
-    let measures = ThisMachine
-        .measure(root)
-        .map_err(|e| format!("can't measure the machine: {e}"))?;
-    let cap = run_cap(agents, building_sessions(measures, need));
-    if cap.cap == 0 {
-        eprintln!(
-            "shuyi-crew: warning: the machine can't build one session ({} is short): \
-             every item waits for the cap",
-            cap.fit.bound.name()
-        );
-    }
+    let cap = cap_of(root, config, agents, usage)?;
 
     let graph = wave::graph(&items, &live);
     let problems = shuyi_crew_plan::check(&graph);
@@ -185,6 +187,40 @@ pub fn wave(root: &Path, config: &Config, agents: Option<u32>) -> Result<Planned
         live,
         events,
     })
+}
+
+/// The run's cap in `root`: `agents`, the machine at the project's need,
+/// and the usage window (`usage`'s file, or the one kept); a cap of 0 or
+/// one the usage window binds is said on stderr.
+fn cap_of(
+    root: &Path,
+    config: &Config,
+    agents: Option<u32>,
+    usage: Option<&Path>,
+) -> Result<Cap, String> {
+    let need = config.session_need().unwrap_or(SessionNeed::DEFAULT);
+    let measures = ThisMachine
+        .measure(root)
+        .map_err(|e| format!("can't measure the machine: {e}"))?;
+    let reading = usage_cmd::reading(root, usage)?;
+    let cap = with_usage(
+        run_cap(agents, building_sessions(measures, need)),
+        reading.as_ref(),
+        usage_cmd::now(),
+    );
+    if let Bound::Usage(_) = cap.bound {
+        eprintln!(
+            "shuyi-crew: {}",
+            shuyi_crew::cap::why(&cap).unwrap_or_default()
+        );
+    } else if cap.cap == 0 {
+        eprintln!(
+            "shuyi-crew: warning: the machine can't build one session ({} is short): \
+             every item waits for the cap",
+            cap.fit.bound.name()
+        );
+    }
+    Ok(cap)
 }
 
 /// Prints `plan` as plan/v1's JSON.
