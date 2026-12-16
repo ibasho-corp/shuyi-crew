@@ -2,7 +2,7 @@
 id: "0067"
 title: "`write-ticket` searches the work in flight, not only this checkout: open PRs' tickets and the ids `next-id` skipped, each with its branch"
 type: infra
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
 status: todo

@@ -2,7 +2,7 @@
 id: "0068"
 title: "CI on `main` never cancels a run, so every merge's result is seen; only a PR's superseded run is cancelled"
 type: bug
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
 status: todo
