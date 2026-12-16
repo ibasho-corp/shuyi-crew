@@ -43,7 +43,8 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 /// The refusal of a claim of what is staged in `dir`: its standard error.
 fn refused(dir: &Path) -> String {
     let out = crew(dir, &["claim", "--staged"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    // A refusal exits 3 (ticket 0029).
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
     String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
 }
 
@@ -500,7 +501,8 @@ fn a_ref_the_rollback_left_outlives_its_run_until_the_users_release() {
     // With 0015, a branch with refs on origin and no claim here is a run
     // whose liveness can't be read: the plain release keeps the ref.
     let out = crew(&one, &["release", "--holder", "b"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    // A refusal exits 3 (ticket 0029).
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
     let e = String::from_utf8_lossy(&out.stderr);
     assert!(e.contains("liveness can't be read here"), "{e}");
     assert!(claim_refs(&one).contains(&x));
