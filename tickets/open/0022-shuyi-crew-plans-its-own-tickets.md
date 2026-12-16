@@ -2,7 +2,7 @@
 id: "0022"
 title: "Shuyi Crew plans its own tickets: a `shuyi-crew.ron` for this repository, a `Touches:` line in each ticket as its footprint, and the journal's and planner's schemas as exclusive resources"
 type: infra
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo

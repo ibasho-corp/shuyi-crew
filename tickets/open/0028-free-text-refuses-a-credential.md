@@ -2,7 +2,7 @@
 id: "0028"
 title: "Free text refuses a credential: every writer of free text into the journal or a committed file refuses known credential shapes, and the help says never to include one"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo

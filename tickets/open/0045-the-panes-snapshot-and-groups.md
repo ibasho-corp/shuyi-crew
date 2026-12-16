@@ -2,7 +2,7 @@
 id: "0045"
 title: "`status --pane --json` gives Shuyi Studio's pane everything it draws in one store-only answer, counting the course's work in the groups the conductor named and carrying the conductor's lines for them"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo

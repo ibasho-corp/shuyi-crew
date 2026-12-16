@@ -2,7 +2,7 @@
 id: "0031"
 title: "shuyi-crew land returns at once when the lock is held, says what frees it, judges an item by its target's config, and holds what no recorded answer may unlock yet"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo

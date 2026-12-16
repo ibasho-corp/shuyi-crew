@@ -2,7 +2,7 @@
 id: "NNNN"
 title: Short imperative title
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo

@@ -2,7 +2,7 @@
 id: "0017"
 title: "The watcher keeps watching: a pair it can't merge is a note, not the end of the loop, and a run the sweep lets go of has its conflicts cleared"
 type: bug
-milestone: First release
+milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo

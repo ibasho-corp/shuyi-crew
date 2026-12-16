@@ -2,7 +2,7 @@
 id: "0039"
 title: "`status` shows the open questions and the last playtest, once a store holds them"
 type: feature
-milestone: First release
+milestone: "Engine: studio"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo

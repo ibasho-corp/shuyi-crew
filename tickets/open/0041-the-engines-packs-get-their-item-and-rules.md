@@ -2,7 +2,7 @@
 id: "0041"
 title: "The engine's context packs get its ticket, its standing rules, outlines and docs, through commands the engine is asked for"
 type: feature
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo

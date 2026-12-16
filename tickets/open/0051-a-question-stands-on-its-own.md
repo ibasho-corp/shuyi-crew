@@ -2,7 +2,7 @@
 id: "0051"
 title: "A question stands on its own: it carries what led to it, what each answer does, when and where it was asked, and the needs-you card shows that and goes back to the turn that asked it"
 type: feature
-milestone: First release
+milestone: "Engine: studio"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo

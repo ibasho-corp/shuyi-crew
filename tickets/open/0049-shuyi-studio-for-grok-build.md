@@ -2,7 +2,7 @@
 id: "0049"
 title: "Shuyi Studio for Grok Build (Cursor): the same rails in its hooks, checked in its three surfaces, and nothing printed where a malformed answer would block"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo

@@ -2,7 +2,7 @@
 id: "0042"
 title: "The conductor's hooks, its workflow script, fresh workers after a compaction, detached long calls, and the recorded run on the engine"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
