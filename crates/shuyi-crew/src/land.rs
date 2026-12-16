@@ -984,7 +984,7 @@ impl Lander<'_> {
         let new = refs::commit_with(self.root, &record.message())?;
         eprintln!("shuyi-crew: pushing {}", self.branch);
         let branch = format!("refs/heads/{}", self.branch);
-        let out = git::run(
+        let pushed = git::run(
             self.root,
             &[
                 "push",
@@ -999,23 +999,23 @@ impl Lander<'_> {
                 &format!("{new}:{LAND_REF}"),
                 &format!("{head}:{branch}"),
             ],
-        )?;
+        );
+        // A push that timed out is one that reports a failure: it may have
+        // reached `origin` (ticket 0024).
+        let (success, code, reason) = match &pushed {
+            Ok(out) => (out.status.success(), out.status.code(), git::reason(out)),
+            Err(e) if shuyi_crew::deadline::is_timed_out(e) => (false, None, e.clone()),
+            Err(e) => return Err(e.clone().into()),
+        };
         // A push that reports a failure may have reached `origin` all the
         // same. Only the land ref still at `old` proves it didn't: at `new`,
         // it did; gone or another's (freed after a merge, say), the branch on
         // `origin` says whether it did; and anything else is unknown, the
         // branch kept as pushed. The release leases on `old`, so it never
         // deletes a lock the push did write.
-        if !out.status.success() {
+        if !success {
             let failed = |this: &Self| {
-                let _ = this.step_event(
-                    Journaled::Push,
-                    false,
-                    out.status.code(),
-                    None,
-                    None,
-                    Vec::new(),
-                );
+                let _ = this.step_event(Journaled::Push, false, code, None, None, Vec::new());
             };
             let reached = match refs::listed(self.root, LAND_REF) {
                 Ok(Some(now)) if now == new => Some(true),
@@ -1033,20 +1033,18 @@ impl Lander<'_> {
                 Some(false) => {
                     failed(self);
                     return Err(Failure::new(format!(
-                        "the push of {} failed: {}",
-                        self.branch,
-                        git::reason(&out)
+                        "the push of {} failed: {reason}",
+                        self.branch
                     )));
                 }
                 None => {
                     failed(self);
                     return Err(Failure {
                         why: format!(
-                            "the push of {} may or may not have reached {}: {}. \
+                            "the push of {} may or may not have reached {}: {reason}. \
                              Compare {}'s `{}` and {LAND_REF} with {head} before landing again",
                             self.branch,
                             refs::REMOTE,
-                            git::reason(&out),
                             refs::REMOTE,
                             self.branch
                         ),
@@ -1421,11 +1419,12 @@ impl Drop for IndexLock<'_> {
 
 /// Runs `git args` in `worktree` on the index file `index`.
 fn with_index(worktree: &Path, index: &Path, args: &[&str]) -> Result<(), String> {
-    let out = git::command(worktree)
-        .args(args)
-        .env("GIT_INDEX_FILE", index)
-        .output()
-        .map_err(|e| format!("`git` didn't run: {e}"))?;
+    let out = git::finish(
+        git::command(worktree)
+            .args(args)
+            .env("GIT_INDEX_FILE", index),
+        args,
+    )?;
     if out.status.success() {
         Ok(())
     } else {
@@ -1491,12 +1490,13 @@ fn sleep(pause: Duration) -> Result<(), Failure> {
 fn rebase(root: &Path, args: &[&str]) -> Result<Output, String> {
     // `rebase.updateRefs` would move other branches at the item's commits,
     // which a failure doesn't put back: off, whatever the user's config.
-    git::command(root)
-        .args(["-c", "rebase.updateRefs=false"])
-        .args(args)
-        .env("GIT_EDITOR", "true")
-        .output()
-        .map_err(|e| format!("`git` didn't run: {e}"))
+    git::finish(
+        git::command(root)
+            .args(["-c", "rebase.updateRefs=false"])
+            .args(args)
+            .env("GIT_EDITOR", "true"),
+        args,
+    )
 }
 
 /// Ends a rebase in progress, if any, the branch as it was.
@@ -1608,7 +1608,7 @@ fn exited(status: ExitStatus) -> String {
 /// `log` given, which it is appended to). Once the command ends, its output
 /// is read for at most [`OUTPUT_GRACE`] more, and never past `limit`
 /// (incomplete then). Still running at `limit`, it is stopped, and that is
-/// an error.
+/// an error; without a `limit`, the same past its deadline (ticket 0024).
 pub(crate) fn capture(
     root: &Path,
     command: &ProjectCommand,
@@ -1766,24 +1766,30 @@ impl Pump {
 }
 
 /// Waits for `child`, `command`'s process, to end: stopped, and an
-/// error, when it still runs at `limit` or on Ctrl-C (with a `limit`).
+/// error, when it still runs at `limit` or on Ctrl-C (with a `limit`);
+/// without one, past its deadline ([`ProjectCommand::deadline`]), the
+/// error [`shuyi_crew::deadline::timed_out`]'s.
 fn wait_until(
     child: &mut std::process::Child,
     command: &ProjectCommand,
     limit: Option<Instant>,
 ) -> Result<ExitStatus, String> {
     let started = |e| format!("{} didn't start: {e}", command.name());
-    let Some(limit) = limit else {
-        return child.wait().map_err(started);
-    };
+    // Without a limit of its own, the command's deadline (ticket 0024).
+    let secs = command.deadline();
+    let end = limit.unwrap_or_else(|| Instant::now() + Duration::from_secs(secs));
     loop {
         if let Some(status) = child.try_wait().map_err(started)? {
             return Ok(status);
         }
-        if Instant::now() >= limit || STOPPED.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("{} took too long, and was stopped", command.name()));
+        let past = Instant::now() >= end;
+        if past || (limit.is_some() && STOPPED.load(Ordering::SeqCst)) {
+            shuyi_crew::deadline::stop(child);
+            return Err(if past && limit.is_none() {
+                shuyi_crew::deadline::timed_out(secs, &command.name())
+            } else {
+                format!("{} took too long, and was stopped", command.name())
+            });
         }
         std::thread::sleep(Duration::from_millis(20));
     }

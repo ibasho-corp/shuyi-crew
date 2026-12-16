@@ -2,10 +2,17 @@
 //! (`sh -c` or `cmd /C`), with their placeholders replaced. Only a
 //! command's exit code and standard output are read; its standard error
 //! goes to ours, shown and never parsed (`docs/shuyi-crew-ron.md`).
+//!
+//! Each runs under a deadline (ticket 0024): a command that builds
+//! ([`builds`]) under `deadlines.checks_secs`, any other under
+//! `deadlines.command_secs`. Past it the command, and all it started, is
+//! stopped, and the call is "timed out after <n>s: <its name>".
 
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+
+use shuyi_crew::deadline;
 
 /// One of a project's commands: the field that names it, for errors, and
 /// its line once its placeholders are replaced.
@@ -36,6 +43,17 @@ impl ProjectCommand {
         format!("`{}` (`{}`)", self.field, self.line)
     }
 
+    /// Its deadline, in seconds: the checks' when it [`builds`], else the
+    /// commands'.
+    pub fn deadline(&self) -> u64 {
+        let d = deadline::get();
+        if builds(&self.field) {
+            d.checks
+        } else {
+            d.command
+        }
+    }
+
     /// Runs it in `root` and returns its standard output, which must be
     /// UTF-8; an exit other than 0 is an error.
     pub fn output(&self, root: &Path) -> Result<String, String> {
@@ -64,8 +82,10 @@ impl ProjectCommand {
                 let _ = stdin.write_all(input.as_bytes());
             })
         });
-        let out = child.wait_with_output().map_err(started)?;
-        if let Some(writer) = writer {
+        let out = deadline::collect(child, self.deadline(), &self.name())?;
+        // A writer still blocked (the command never read it all) is let go
+        // of: the command has ended.
+        if let Some(writer) = writer.filter(std::thread::JoinHandle::is_finished) {
             let _ = writer.join();
         }
         if !out.status.success() {
@@ -78,11 +98,12 @@ impl ProjectCommand {
     /// Runs it in `root`, its output shown as it comes, and returns
     /// whether it passed (exit 0), or why it failed.
     pub fn status(&self, root: &Path) -> Result<Result<(), String>, String> {
-        let status = shell(&self.line)
+        let mut child = shell(&self.line)
             .current_dir(root)
             .stdin(Stdio::null())
-            .status()
+            .spawn()
             .map_err(|e| format!("{} didn't start: {e}", self.name()))?;
+        let status = deadline::wait(&mut child, self.deadline(), &self.name())?;
         Ok(if status.success() {
             Ok(())
         } else {
@@ -113,6 +134,18 @@ impl ProjectCommand {
         }
         Ok(listing.items)
     }
+}
+
+/// Whether the command of `field` builds, and so runs under the checks'
+/// deadline: `commands.checks` and `land`'s steps that rewrite or check
+/// the tree. Every other command answers a question.
+pub fn builds(field: &str) -> bool {
+    field == "commands.checks"
+        || field.starts_with("commands.checks[")
+        || matches!(
+            field,
+            "land.renumber" | "land.regenerate" | "land.bless" | "land.checks"
+        )
 }
 
 /// The shell command running `line`.
@@ -267,6 +300,34 @@ mod tests {
         );
         assert_eq!(c.line, "x 1 2 --json {other}");
         assert_eq!(c.name(), "`commands.conflicts` (`x 1 2 --json {other}`)");
+    }
+
+    #[test]
+    fn only_the_checks_and_lands_steps_build() {
+        for field in [
+            "commands.checks[0]",
+            "commands.checks[12]",
+            "land.renumber",
+            "land.regenerate",
+            "land.bless",
+            "land.checks",
+        ] {
+            assert!(builds(field), "{field}");
+        }
+        for field in [
+            "commands.items",
+            "commands.footprint",
+            "commands.conflicts",
+            "commands.resources",
+            "commands.new_id",
+            "land.mechanical",
+            "land.pr_state",
+            "ids.of",
+            "context.item",
+            "commands.checksum",
+        ] {
+            assert!(!builds(field), "{field}");
+        }
     }
 
     #[test]
