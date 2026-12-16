@@ -229,6 +229,11 @@ its worktree removed): its claims are released (a `release` event whose
 `why` says what is gone), and each `start` it left open is closed by an
 `outcome-unknown` event, so the history never ends on an open start.
 
+Only a run known to be gone is let go of. When git can't answer
+(it fails to start, the repository can't be opened, the branch's ref is
+broken) or the worktree's path can't be checked, the run is kept, its
+claims and its start untouched, and a warning names it and the error.
+
 ## The watcher
 
 ```text

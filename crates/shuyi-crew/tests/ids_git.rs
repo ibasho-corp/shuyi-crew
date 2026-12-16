@@ -320,7 +320,7 @@ fn with_origin(root: &Path, ron: Option<&str>) -> (PathBuf, PathBuf) {
 }
 
 fn git_origin(root: &Path) -> GitOrigin {
-    GitOrigin::new(root, "main", Box::new(ByPath(of)), None)
+    GitOrigin::new(root, "main", Box::new(ByPath(of)), None).unwrap_or_else(|e| panic!("{e}"))
 }
 
 // ---- The git origin -------------------------------------------------------

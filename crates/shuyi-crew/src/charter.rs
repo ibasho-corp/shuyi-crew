@@ -192,9 +192,8 @@ pub fn read(root: &Path, commands: &Commands) -> Result<Now, String> {
 pub fn worker(root: &Path, given: Option<&str>) -> Result<String, String> {
     let name = match given {
         Some(name) => name.to_owned(),
-        None => git::branch(root).map_err(|_| {
-            "HEAD is detached here: name the worker with `--as <worker>`".to_owned()
-        })?,
+        None => git::current_branch(root)?
+            .ok_or("HEAD is detached here: name the worker with `--as <worker>`")?,
     };
     let good = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
     if name.is_empty() || !name.chars().all(good) || name.starts_with(['-', '/']) {

@@ -5,10 +5,10 @@ type: bug
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0013 — Git probes say when git can't answer
@@ -78,19 +78,19 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] With git unable to answer (a root that isn't a repository, or a
+- [x] With git unable to answer (a root that isn't a repository, or a
       fake `git` on `PATH` that exits 128), the sweep writes no release
       and no `outcome-unknown`, and prints a note naming the run.
-- [ ] `has_remote` failing makes `claim` report the error instead of
+- [x] `has_remote` failing makes `claim` report the error instead of
       skipping the push silently.
-- [ ] In a directory that isn't a repository, `journal start` and
+- [x] In a directory that isn't a repository, `journal start` and
       `claim` report git's reason, not "HEAD is detached".
-- [ ] No probe in `git.rs` reads a failure as `false`: a test calls
+- [x] No probe in `git.rs` reads a failure as `false`: a test calls
       each with a failing git.
-- [ ] `has_branch` on a branch whose loose ref holds garbage is an
+- [x] `has_branch` on a branch whose loose ref holds garbage is an
       error, and on a missing branch is `Ok(false)`; the sweep skips a
       run on the broken branch with a note.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -99,3 +99,41 @@ A suggested plan.
 - Integration: the sweep with a fake `git` that exits 128.
 
 ## Completion notes
+
+`git.rs`'s probes answer `Result`: `has_branch` and `has_ref` run
+`show-ref --exists` (exit 2 is absent), `head` runs `rev-parse --verify
+--quiet` (exit 1 is no commit), and `current_branch` runs `symbolic-ref
+--quiet` (exit 1 is detached, `Ok(None)`); `branch` maps only that to
+"HEAD is detached". Any other exit, or a git that doesn't start, is an
+error naming the command and git's reason. `head` was not named in the
+ticket but read a failure as "no commit" the same way, so it is fixed
+with its class.
+
+Deviation: `has_remote` runs `remote get-url` (exit 2 is "no such
+remote") rather than `config --get`, which outside a repository, or
+under a `safe.directory` refusal, reads the global configuration and
+exits 1, "absent".
+
+The sweep reads `has_branch` and `Path::try_exists`; a run whose
+liveness can't be read is kept, untouched, with a warning naming it and
+the error. A refused claim now carries the sweep's notes too, which it
+used to drop. `Writer` keeps git's reason (`unreadable`); `claim`,
+`journal start`, `finish` on this branch and `problem` report it through
+`Writer::on_branch` / `readable`. Every caller handles the error:
+`claim`, `release`, the watcher's conflicts, `land`, `GitOrigin::new`
+(now `Result`, and so `id::origin` and xtask's `ids::origin`), the
+charter's worker name and `GitOrigin::branch`. `docs/live-state.md`
+says the sweep keeps what it can't check.
+
+The fake-`git` integration tests are `cfg(unix)` (a shell script on
+`PATH`; Windows finds only `git.exe`); CI runs them on Linux and macOS.
+On every platform the broken-branch test covers the sweep through real
+git, and the unit tests cover each probe outside a repository.
+
+Guard: `git::tests::every_probe_tells_absent_from_a_failing_git`,
+`store::tests::a_writer_git_cant_read_says_why_and_not_detached`,
+`live::a_run_on_a_broken_branch_is_kept_with_a_note_never_let_go`,
+`live::a_git_that_cant_answer_makes_the_sweep_keep_every_run`,
+`live::a_git_that_cant_read_the_remote_makes_claim_fail_with_its_reason`,
+`live::outside_a_repository_start_and_claim_say_why_not_detached`.
+Follow-ups: none.
