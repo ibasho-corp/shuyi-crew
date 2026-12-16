@@ -92,6 +92,13 @@ is blocking (`--blocking --ack R<n>`), which stops its worker at its
 next checkpoint. A problem that needs the user (an account, a
 credential) is asked through the questions channel, not settled here.
 
+**`release --holder --force` is the user's.** You never pass `--force`
+to `release`, nor offer it to a worker: it frees a run the user says is
+abandoned, and only they can tell a crashed chat from a working one. A
+claim refused because another run holds what it needs is worked around
+(commit the rest, a blocking `problem`, or wait); a run you think is
+abandoned is a question to the user, who runs `--force --why` themself.
+
 **Questions** go by the engine's fixed level: the user gets product
 classes and the floor; you decide the technical ones.
 

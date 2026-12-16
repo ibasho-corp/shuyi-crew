@@ -148,7 +148,8 @@ it first writes it:
 shuyi-crew claim --staged       claim what the staged paths write
 shuyi-crew claim <path>... --ack R<n>   the same, for these paths
 shuyi-crew release              let go of this branch's claims
-shuyi-crew release --holder <branch>   let go of <branch>'s, on origin too
+shuyi-crew release --holder <branch>   let go of <branch>'s, on origin too, once it is gone
+shuyi-crew release --holder <branch> --force --why <reason>   the user's: free a run they say is abandoned
 ```
 
 The paths are mapped to resources by the project's own `resources`
@@ -163,16 +164,53 @@ until its branch lets go of it, since the project may name that resource
 otherwise now. Without a `resources` command, the paths are the only
 resources, and nothing is refused, but for such an older claim.
 
-A claim is **refused**, exit 1, claiming nothing, when another live run
-holds a resource it needs and that resource is exclusive. The error
-names each resource, its paths and its holder's branch and worktree,
-and says how to free it:
+A claim is **refused**, exit 1, claiming nothing, when another run
+holds a resource it needs and either that run's claim or this write is
+exclusive. The error names each resource, its paths and its holder's
+branch and worktree, says whether the holder is live (its branch and
+worktree exist), a run in this clone whose liveness git can't read
+(ticket 0013), or in another clone, whose liveness can't be read here,
+and gives the safe next steps (ticket 0015), then the sweep's notes:
 
 ```text
-shuyi-crew: refused: this write needs what another live run holds:
-  rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a)
-Wait for that run to land, or, once it is over, free its claims with `shuyi-crew release --holder <branch>`.
+shuyi-crew: refused: this write needs what another run holds:
+  rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a), a live run: its branch and its worktree exist
+This is not a question for the user. Your next steps:
+  1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
+  2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
+  3. or wait for that run to land, then commit again.
+`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 ```
+
+The line reads `held by branch `a` …; this write needs it exclusively`
+when only this write is exclusive, and `held exclusively by branch `a`
+in another clone (<ref> on origin): its liveness can't be read here`
+for a ref another clone pushed. The refusal the pre-commit hook shows
+never names `--force`.
+
+Each case also has a text for the user (`claim::Held::user_text`), one
+calm sentence with no id, branch, path or hold code in it: "Shadows is
+waiting for lighting to finish with the shared shader. Nothing for you
+to do." It names the two pieces of work by their groups or their items'
+titles, and the resource by the optional `label` of the `resources`
+command's JSON.
+
+### Releasing another run's claims
+
+`release --holder <branch>` frees another run's claims only when this
+clone can see that run is gone. It is refused, freeing nothing, while
+`<branch>`'s branch and worktree both exist, or when its liveness can't
+be read here: a probe of its branch or worktree that fails (ticket
+0013), a branch that holds refs on `origin` and no claim here (a run in
+another clone), or an `origin` that can't be read. A run at work
+and one whose chat crashed look the same, so only the user, who can
+tell, frees a live run: `--force --why <reason>`, the reason journaled
+in the `release` event as `forced by the user: <reason>`. `--force` is
+never an agent's to pass, and no refusal an agent reads offers it.
+
+It prints what it freed, `released 3 claims of `a`; deleted 1 ref on
+origin`, or, when nothing, `` `a` holds no claim here or on origin; the
+holders are `b`, `c` ``, exit 0 either way.
 
 `claim <path>...` changes state at an agent's choice, so it quotes a
 fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
@@ -216,9 +254,16 @@ lease on its own commit, so it never deletes another holder's. The
 local claim is written only once the ref is won.
 
 Offline, or when `origin` refuses the push, the claim is local only,
-with a warning, and the next claim pushes it again. A clone with no
-`origin` keeps its claims in `claims.ron` alone, written under the lock,
-which every worktree of the clone shares.
+with a warning, and the next claim pushes it again, with a warning each
+time it fails. A clone with no `origin` keeps its claims in `claims.ron`
+alone, written under the lock, which every worktree of the clone
+shares; once it has an `origin`, the next claim makes and pushes a ref
+for each exclusive claim it holds.
+
+A push that reached `origin` but reported failure is found at its own
+commit by the next try, which counts it as pushed; a release also tries
+the leased delete of a ref recorded as not pushed, so such a ref never
+stays on `origin`.
 
 ### A run that is gone
 

@@ -34,6 +34,9 @@ this page are the review.
    <item> --kind env|tool|ticket|other --what <text>`) and carry on with
    what doesn't depend on it, unless it is blocking, which stops you at
    your next checkpoint.
+   A commit refused because another run holds a resource it needs:
+   follow the refusal's next steps. Never pass `--force` to `shuyi-crew
+   release`: it is the user's, for a run they say is abandoned.
 4. **Verify** before each push:
 
    ```sh

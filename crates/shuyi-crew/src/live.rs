@@ -10,7 +10,7 @@ use crate::claim;
 use crate::config::Commands;
 use crate::git;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{FinishBy, Kind, Outcome, StartWith, Store, Writer};
+use crate::store::{FinishBy, Kind, Outcome, StartWith, Store, WHY_BYTES, Writer};
 use crate::watch;
 
 /// The help lines of these subcommands.
@@ -46,7 +46,13 @@ pub const HELP: &str = "\
   shuyi-crew claim <path>...      the same, for these paths
   shuyi-crew release [--holder <branch>]
                                   let go of this branch's claims, or
-                                  <branch>'s, on origin too
+                                  <branch>'s, on origin too: refused while
+                                  <branch> is live, or its liveness can't be
+                                  read here; prints what it freed
+  shuyi-crew release --holder <branch> --force --why <reason>
+                                  the user's, for a run they say is
+                                  abandoned: frees it live or not, <reason>
+                                  journaled; never an agent's to pass
   shuyi-crew watch [--every <seconds>] [--once] [--base <ref>]
             [--until-event --after E<n>]
                                   merge every pair of live branches, and each
@@ -66,8 +72,13 @@ pub enum Live {
     Note(Note),
     /// Claim what these paths write; `None` is the staged ones.
     Claim(Option<Vec<String>>),
-    /// Let go of a holder's claims; `None` is this branch.
-    Release(Option<String>),
+    /// Let go of a holder's claims.
+    Release {
+        /// The holder; `None` is this branch.
+        holder: Option<String>,
+        /// With `--force`, the user's reason (`--why`).
+        force: Option<String>,
+    },
     /// A worker's chat was compacted; `None` is this branch's worker.
     Compacted(Option<String>),
     /// Watch for conflicts.
@@ -329,9 +340,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
             .collect::<Result<Vec<String>, String>>()
             .map(|paths| Live::Claim(Some(paths))),
         ["claim", ..] => Err("`claim` takes `--staged` or paths".to_owned()),
-        ["release"] => Ok(Live::Release(None)),
-        ["release", "--holder", holder] => Ok(Live::Release(Some((*holder).to_owned()))),
-        ["release", ..] => Err("`release` takes nothing or `--holder <branch>`".to_owned()),
+        ["release", flags @ ..] => release_flags(flags),
         ["watch", flags @ ..] => watch_flags(flags),
         _ => return None,
     })
@@ -352,6 +361,63 @@ fn repo_path(path: &str) -> Result<String, String> {
         ));
     }
     Ok(rest.to_owned())
+}
+
+/// `release`'s flags: nothing, or `--holder <branch>`, with `--force`
+/// and `--why <reason>` together.
+fn release_flags(mut flags: &[&str]) -> Result<Live, String> {
+    let (mut holder, mut force, mut why) = (None, false, None);
+    loop {
+        flags = match flags {
+            [] => break,
+            ["--holder", h, rest @ ..] if holder.is_none() && !h.starts_with("--") => {
+                holder = Some((*h).to_owned());
+                rest
+            }
+            ["--force", rest @ ..] if !force => {
+                force = true;
+                rest
+            }
+            ["--why", w, rest @ ..] if why.is_none() => {
+                why = Some((*w).to_owned());
+                rest
+            }
+            _ => {
+                return Err(
+                    "`release` takes nothing, or `--holder <branch>`; only the user \
+                     adds `--force --why <reason>`"
+                        .to_owned(),
+                );
+            }
+        };
+    }
+    let force = match (force, why) {
+        (false, None) => None,
+        (true, Some(why)) if holder.is_some() && !why.trim().is_empty() => {
+            if why.len() > WHY_BYTES {
+                return Err(format!(
+                    "`--why` is at most {WHY_BYTES} bytes; this one is {}: say it shorter, \
+                     nothing is cut",
+                    why.len()
+                ));
+            }
+            Some(why)
+        }
+        (true, _) if holder.is_none() => {
+            return Err("`--force` frees another run: it goes with `--holder <branch>`".to_owned());
+        }
+        (true, _) => {
+            return Err(
+                "`--force` is the user's, for a run they say is abandoned, and needs \
+                 `--why <their reason>`: nothing is released"
+                    .to_owned(),
+            );
+        }
+        (false, Some(_)) => {
+            return Err("`--why` goes with `--force`, the user's flag".to_owned());
+        }
+    };
+    Ok(Live::Release { holder, force })
 }
 
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
@@ -460,17 +526,8 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
         }
         Live::Compacted(worker) => return charter::compacted(root, worker.as_deref()),
         Live::Claim(paths) => return claim(root, commands, &store, &writer, paths),
-        Live::Release(holder) => {
-            let remote_too = holder.is_some();
-            let holder = match holder {
-                Some(h) => h,
-                None => git::branch(root)?,
-            };
-            let lock = store.lock()?;
-            for note in claim::release(&lock, root, &writer, &holder, "released", remote_too)? {
-                eprintln!("shuyi-crew: {note}");
-            }
-            println!("released the claims of `{holder}`");
+        Live::Release { holder, force } => {
+            release(root, &store, &writer, holder, force.as_deref())?;
         }
         Live::Watch {
             every,
@@ -510,6 +567,35 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
         },
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `release`: this branch's claims, or `holder`'s once this clone sees
+/// that run is gone, or with the user's `force`.
+fn release(
+    root: &Path,
+    store: &Store,
+    writer: &Writer,
+    holder: Option<String>,
+    force: Option<&str>,
+) -> Result<(), String> {
+    let lock = store.lock()?;
+    let (report, notes) = if let Some(holder) = holder {
+        claim::release_holder(&lock, root, writer, &holder, force)?
+    } else {
+        let holder = git::branch(root)?;
+        let freed = claim::release(&lock, root, writer, &holder, "released", &[])?;
+        let report = if freed.claims == 0 && freed.refs == 0 {
+            format!("`{holder}` holds no claim here")
+        } else {
+            claim::released(&holder, &freed)
+        };
+        (report, freed.notes)
+    };
+    for note in &notes {
+        eprintln!("shuyi-crew: {note}");
+    }
+    println!("{report}");
+    Ok(())
 }
 
 /// `claim`: maps the paths to resources through the project's `resources`
@@ -574,5 +660,44 @@ mod tests {
             panic!("not a claim of paths");
         };
         assert_eq!(paths, ["--json", "a.rs"]);
+    }
+
+    #[test]
+    fn force_is_refused_without_a_why_and_a_holder() {
+        let release = |words: &[&str]| {
+            let mut all = vec!["release"];
+            all.extend_from_slice(words);
+            match parse(&all) {
+                Some(Ok(Live::Release { holder, force })) => Ok((holder, force)),
+                Some(Ok(_)) => panic!("not a release"),
+                Some(Err(e)) => Err(e),
+                None => panic!("not parsed"),
+            }
+        };
+        assert_eq!(release(&[]), Ok((None, None)));
+        assert_eq!(
+            release(&["--holder", "a"]),
+            Ok((Some("a".to_owned()), None))
+        );
+        assert_eq!(
+            release(&["--why", "crashed", "--holder", "a", "--force"]),
+            Ok((Some("a".to_owned()), Some("crashed".to_owned())))
+        );
+        let e = release(&["--holder", "a", "--force"])
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains("needs `--why"), "{e}");
+        for bad in [
+            &["--holder", "a", "--force", "--why", " "][..],
+            &["--force", "--why", "crashed"],
+            &["--holder", "a", "--why", "crashed"],
+            &["--holder"],
+            &["--holder", "--force"],
+            &["a"],
+        ] {
+            assert!(release(bad).is_err(), "{bad:?}");
+        }
+        let long = "x".repeat(WHY_BYTES + 1);
+        assert!(release(&["--holder", "a", "--force", "--why", &long]).is_err());
     }
 }
