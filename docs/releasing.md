@@ -16,14 +16,16 @@ project to move its pin**, and a project moves its pin when it chooses.
 
 ## The order of a release
 
-1. **`main` is green.** This repository's CI (`ci.yml`) passes on the
-   commit to be tagged, and so does the nightly run of Shuyi Engine's
-   commands at the engine's `main` (`engine-profile.yml`, ticket 0002),
-   run by hand (*Run workflow*) on that commit when the last night's
-   is older than it. These two are what gate a release; nothing a
-   pinning project does is.
-2. **The version and the changelog.** One PR sets the shared version in
-   the workspace's `Cargo.toml` and adds its section to `CHANGELOG.md`.
+1. **The version and the changelog.** One PR sets the shared version in
+   the workspace's `Cargo.toml`, the `shuyi-crew-plan` requirement in
+   `crates/shuyi-crew/Cargo.toml` to the same version (it doesn't follow
+   the workspace's), and adds its section to `CHANGELOG.md`.
+2. **That merged commit is green.** This repository's CI (`ci.yml`)
+   passes on the version PR's merge commit on `main`, and so does the run
+   of Shuyi Engine's commands at the engine's `main`
+   (`engine-profile.yml`, ticket 0002), run by hand (*Run workflow*) on
+   that commit, as the nightly run is older than it. These two are what
+   gate a release; nothing a pinning project does is.
 3. **Publish** both crates from `main`, the planner first, as ticket
    0005 did (`cargo publish -p shuyi-crew-plan`, then
    `cargo publish -p shuyi-crew`). This is Nick's, with his own
@@ -81,6 +83,12 @@ a setting):
 - the environment `dependents` in this repository, its deployment
   branches and tags `main` and `v*`, with that token as its secret
   `DEPENDENTS_DISPATCH_TOKEN`;
+- a tag ruleset on this repository (*Settings → Rules → Rulesets → New
+  ruleset → New tag ruleset*), *Enforcement status* *Active*, targeting
+  `v*`, with *Restrict creations*, *Restrict updates* and *Restrict
+  deletions*, and only the *Repository admin* role in its bypass list:
+  the environment trusts a `v*` tag by name, so only those who may
+  publish may make one;
 - the repository variable `DEPENDENT_WORKFLOWS`, one
   `owner/repo workflow-file` a line: today
   `ibasho-corp/shuyi-engine crew-watch.yml`.
