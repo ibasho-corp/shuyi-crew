@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use shuyi_crew::secret;
+
 use crate::charter;
 use crate::claim;
 use crate::config::Commands;
@@ -30,7 +32,9 @@ pub const HELP: &str = "\
                                   ended-unfinished end the session only, the
                                   start kept open; refused when there is none
                                   or the word isn't one; --start names one
-                                  run, --branch whichever is open there now
+                                  run, --branch whichever is open there now;
+                                  <text> says why, never a secret value or a
+                                  file's contents
   shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e>
             --file <json> [--branch <b> | --start E<n>]
                                   journal one session's usage, keyed to
@@ -52,7 +56,9 @@ pub const HELP: &str = "\
   shuyi-crew release --holder <branch> --force --why <reason>
                                   the user's, for a run they say is
                                   abandoned: frees it live or not, <reason>
-                                  journaled; never an agent's to pass
+                                  journaled; never an agent's to pass;
+                                  <reason> says why, never a secret value or
+                                  a file's contents
   shuyi-crew watch [--every <seconds>] [--once] [--base <ref>]
             [--until-event --after E<n>]
                                   merge every pair of live branches, and each
@@ -471,6 +477,20 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
             }
             [other, ..] => return Err(format!("`watch` doesn't take `{other}`")),
         };
+    }
+}
+
+impl Live {
+    /// Refuses a credential in its text (ticket 0028), before anything
+    /// is opened, so a refused call writes nothing.
+    pub fn no_credential(&self) -> Result<(), String> {
+        match self {
+            Live::Note(Note::Finish(_, _, _, Some(why)))
+            | Live::Release {
+                force: Some(why), ..
+            } => secret::refuse("`--why`", why),
+            _ => Ok(()),
+        }
     }
 }
 

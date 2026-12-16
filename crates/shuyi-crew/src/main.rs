@@ -137,6 +137,17 @@ fn main() -> ExitCode {
         }
         Err(e) => return error(&e),
     };
+    // A credential in free text is refused before anything is written,
+    // the read id's use included (ticket 0028). The work report is
+    // checked as `report` reads it, before it writes anything.
+    let texts = match &subcommand {
+        Subcommand::Problem(args) => args.no_credential(),
+        Subcommand::Live(live) => live.no_credential(),
+        _ => Ok(()),
+    };
+    if let Err(e) = texts {
+        return error(&e);
+    }
     if let Some(gate) = &gate {
         let call = match &subcommand {
             Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
@@ -464,6 +475,39 @@ mod tests {
             let first = block.lines().next().unwrap_or_default();
             assert!(first.starts_with("  shuyi-crew "), "{first:?}");
             assert!(usage.contains(block.trim_end()), "{first:?}");
+        }
+    }
+
+    /// Every writer of free text, a `<text>` or `<reason>` flag or the
+    /// work report, says in its help never to include a secret value or a
+    /// file's contents (ticket 0028); one added later is held to it too.
+    #[test]
+    fn every_free_text_writer_says_never_a_secret() {
+        let help = help();
+        let mut entries: Vec<String> = Vec::new();
+        for line in help.lines() {
+            if line.starts_with("  shuyi-crew ") {
+                entries.push(String::new());
+            }
+            if let Some(entry) = entries.last_mut() {
+                entry.push(' ');
+                entry.push_str(line.trim());
+            }
+        }
+        let writers: Vec<&String> = entries
+            .iter()
+            .filter(|e| {
+                e.contains("<text>") || e.contains("<reason>") || e.contains("report <item> --file")
+            })
+            .collect();
+        // problem, its resolve, journal finish, release --force, report.
+        assert_eq!(writers.len(), 5, "{writers:#?}");
+        for entry in writers {
+            assert!(
+                entry.contains(shuyi_crew::secret::HELP_LINE),
+                "{entry}: say `{}`",
+                shuyi_crew::secret::HELP_LINE
+            );
         }
     }
 
