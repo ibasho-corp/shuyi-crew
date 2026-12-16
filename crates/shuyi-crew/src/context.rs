@@ -496,7 +496,7 @@ impl<'a> On<'a> {
             pairs: BTreeSet::new(),
         };
         for e in events {
-            if let Kind::Conflict { a, b, paths } = &e.kind
+            if let Kind::Conflict { a, b, paths, .. } = &e.kind
                 && paths.iter().any(|p| on.path(p))
             {
                 on.pairs.insert(pair(a, b));
@@ -568,7 +568,7 @@ impl<'a> On<'a> {
                 "{id}  release by {holder}: {} ({why})",
                 resources.join(", ")
             )),
-            Kind::Conflict { a, b, paths }
+            Kind::Conflict { a, b, paths, .. }
                 if side(a) || side(b) || paths.iter().any(|p| self.path(p)) =>
             {
                 Some(format!("{id}  conflict {a} / {b}: {}", paths.join(", ")))
@@ -718,6 +718,7 @@ mod tests {
                     a: "x".to_owned(),
                     b: "y".to_owned(),
                     paths: vec!["a.rs".to_owned()],
+                    mechanical: vec![],
                 },
             ),
             event(

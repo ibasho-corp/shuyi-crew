@@ -219,7 +219,7 @@ fn main() -> ExitCode {
         }
     }
     let result = match subcommand {
-        Subcommand::Live(live) => live::run(root, &config.commands, live),
+        Subcommand::Live(live) => live::run(root, &config, live),
         Subcommand::Plan(args) => plan::run(root, &config, &args),
         Subcommand::Status(args) => status::run(root, &config, &args),
         Subcommand::Context(args) => context::run(root, &config, &args),

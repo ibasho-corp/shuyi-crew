@@ -153,6 +153,12 @@ pub enum Kind {
         b: String,
         /// The paths that conflict.
         paths: Vec<String>,
+        /// Of `paths`, those that are mechanical (ticket 0019): in a
+        /// resource the project marks `regenerated`, which `land`
+        /// rewrites, changed on both sides and deleted by neither. Left
+        /// out when none is; a reader older than it passes over it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mechanical: Vec<String>,
     },
     /// `a` and `b`, which conflicted, merge cleanly again, or one of them
     /// is no longer a live run (ticket 0017).
@@ -1977,6 +1983,7 @@ mod tests {
                 a: w(),
                 b: w(),
                 paths: vec![],
+                mechanical: vec![],
             },
             Kind::Cleared {
                 a: w(),

@@ -148,3 +148,22 @@ fn the_worker_brief_and_work_ticket_say_never_a_secret() {
         );
     }
 }
+
+/// The table pauses a run only on a conflict with a path that isn't
+/// mechanical (ticket 0019), the rule `shuyi_crew::conduct::pauses` keeps.
+#[test]
+fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    assert!(
+        table.contains(
+            "| `conflict` between two live branches, with a path its `mechanical` doesn't name | Pause the later run"
+        ),
+        "the pause row names no `mechanical`"
+    );
+    assert!(
+        table.contains(
+            "| `conflict` between two live branches whose every path is in its `mechanical` | Nothing is paused"
+        ),
+        "no row for a conflict that is only mechanical"
+    );
+}
