@@ -30,9 +30,8 @@ This ticket re-cuts the milestones (the agent's call, 2026-12-15):
   tickets are this ticket's `blocked_by`. The repository-process tickets
   in it (0022, 0023, 0025, 0027, 0030, 0056) change neither published
   crate, so they land whenever they are ready and don't hold the
-  release. 0006 (a release reaches the engine) lands before 0.2.0 if
-  `engine#3772` is ready, so 0.2.0 is the first release the engine's
-  watcher sees; it doesn't hold the release either.
+  release. 0006 (a release reaches the engine) landed on 2026-12-16
+  (#56), so 0.2.0 is the first release that wakes the engine's watcher.
 - **`0.3.0`**: Shuyi Studio for Claude Code (0044, 0045, 0046, 0042),
   then Codex (0048) and Grok Build (0049). 0046 waits on Nick's
   sign-off, which should not hold the fixes above.
@@ -48,11 +47,19 @@ planner's next release 0.2.0. 0052 is in `Engine: studio` and is not in
 this release; if it lands after 0.2.0, the release that carries it is
 the next minor version.
 
+The release follows `docs/releasing.md` (0006), *The order of a
+release*: this ticket is its steps for 0.2.0.
+
 ## Nick input
 
 **Setup:** publish the two crates with a crates.io token of your own,
 scoped to them and short-lived, when the agent says they are ready, as
-for 0.1.0 (the agent never handles the token).
+for 0.1.0 (the agent never handles the token). Before the release, the
+one-time setup in `docs/releasing.md`, *The setup* (the
+`DEPENDENTS_DISPATCH_TOKEN` secret in the `dependents` environment, the
+`v*` tag ruleset and `DEPENDENT_WORKFLOWS`), if it isn't done yet:
+without it the release still passes, but the engine's watcher isn't
+woken.
 
 ## Scope
 
@@ -64,21 +71,27 @@ for 0.1.0 (the agent never handles the token).
   `Unreleased` section becomes `0.2.0`, and a ticket that landed without
   a line there gets one.
 - `cargo publish --dry-run` of both, in order (the planner first).
-- A git tag `v0.2.0` on the released commit, and a GitHub release.
+- `engine-profile.yml` run by hand on the version PR's merge commit, as
+  `docs/releasing.md` step 2 asks, and green there with `ci.yml`.
+- A git tag `v0.2.0` on the released commit, and a GitHub release
+  carrying the changelog's section, whose publishing runs
+  `notify-dependents.yml`.
 
 **Out (do not do):**
 - A release workflow that publishes on its own (0005's *Out* still
   holds).
-- Waiting on 0006, the process tickets, or any `0.3.0` ticket.
+- Waiting on the process tickets or any `0.3.0` ticket.
 
 ## Implementation steps
 
 1. When `blocked_by` is done, bump the versions, write the changelog
    entry and dry-run both crates.
-2. Hand Nick the publish commands. As for 0.1.0, the ticket stays open
+2. Once it merges, run `engine-profile.yml` on its merge commit
+   (*Run workflow*) and wait for it and `ci.yml` to pass there.
+3. Hand Nick the publish commands. As for 0.1.0, the ticket stays open
    while that PR merges; the crates are published from its merged commit
    on `main`, which the tag names.
-3. A second PR fills in the completion notes and moves the ticket to
+4. A second PR fills in the completion notes and moves the ticket to
    `done/` once the publish, the tag and the release exist.
 
 ## Acceptance criteria
@@ -86,7 +99,10 @@ for 0.1.0 (the agent never handles the token).
 - [ ] Both crates are on crates.io at `0.2.0`, and `cargo install
       shuyi-crew` runs `shuyi-crew --version` and prints `0.2.0`.
 - [ ] `CHANGELOG.md` has a `0.2.0` entry naming its tickets.
-- [ ] The tag `v0.2.0` and its GitHub release exist.
+- [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
+- [ ] The tag `v0.2.0` and its GitHub release exist, and the release's
+      `notify-dependents.yml` run passed (a missing token is its notice,
+      named in the completion notes).
 - [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
