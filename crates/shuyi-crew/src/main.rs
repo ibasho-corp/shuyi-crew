@@ -25,13 +25,16 @@ mod report;
 mod run;
 mod status;
 mod store;
+mod usage_cmd;
 mod watch;
 
-use shuyi_crew::cap::{SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs};
+use shuyi_crew::cap::{
+    SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs, with_usage,
+};
 use shuyi_crew::cap_report;
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::{git, refs};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use config::{Commands, FILE};
@@ -45,20 +48,23 @@ It reaches a project only through the commands its shuyi-crew.ron names
 Without a shuyi-crew.ron there, it says so and exits 0, doing nothing.
 
 usage:
-  shuyi-crew cap [--agents <n>]   the run's cap: the lower of <n> and the
-                                  building sessions this machine fits, at
-                                  the need shuyi-crew.ron's `session` sets
+  shuyi-crew cap [--agents <n>] [--usage <file>]
+                                  the run's cap: the building sessions this
+                                  machine fits, at the need shuyi-crew.ron's
+                                  `session` sets, slowed by the usage window
+                                  `usage record` kept (or <file>), and at
+                                  most <n> when you give a count
   shuyi-crew items                print the items ready to start, one a line,
                                   its id first
   shuyi-crew footprint <id>       print an item's footprint (JSON)
   shuyi-crew conflicts <id>...    print which items may run together (JSON)
-  shuyi-crew plan [--agents <n>] [--json]
+  shuyi-crew plan [--agents <n>] [--usage <file>] [--json]
                                   what can run now: the items to run, the
                                   speculative ones, and each held item with
                                   why; up to the run's cap (as `cap`)
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{HARNESS}  shuyi-crew --help               print this help
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
@@ -79,6 +85,7 @@ fn help() -> String {
         .replace("{HARNESS}", harness_cmd::HELP)
         .replace("{PROBLEM}", problem::HELP)
         .replace("{REPORT}", report::HELP)
+        .replace("{USAGE}", usage_cmd::HELP)
 }
 
 /// A subcommand, its arguments checked.
@@ -96,6 +103,7 @@ enum Subcommand {
     Id(id::Args),
     Problem(problem::Args),
     Report(report::Args),
+    Usage(usage_cmd::Args),
 }
 
 fn main() -> ExitCode {
@@ -149,6 +157,7 @@ fn main() -> ExitCode {
         Subcommand::Id(args) => id::run(root, &config, args),
         Subcommand::Problem(args) => problem::run(root, args),
         Subcommand::Report(args) => report::run(root, &config, &args),
+        Subcommand::Usage(args) => usage_cmd::run(root, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     match result {
@@ -170,13 +179,10 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             println!("shuyi-crew {}", env!("CARGO_PKG_VERSION"));
             return Err(ExitCode::SUCCESS);
         }
-        ["cap"] => return Err(cap(None)),
-        ["cap", "--agents", n] => {
-            return Err(match n.parse::<u32>() {
-                Ok(n) if n > 0 => cap(Some(n)),
-                _ => usage(&format!(
-                    "`--agents` takes a whole number from 1, not `{n}`"
-                )),
+        ["cap", flags @ ..] => {
+            return Err(match cap_flags(flags) {
+                Ok((agents, file)) => cap(agents, file.as_deref()),
+                Err(e) => usage(&e),
             });
         }
         _ if let Some(parsed) = harness_cmd::parse(words) => {
@@ -221,6 +227,10 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             Ok(args) => Subcommand::Problem(args),
             Err(e) => return Err(usage(&e)),
         },
+        _ if let Some(parsed) = usage_cmd::parse(words) => match parsed {
+            Ok(args) => Subcommand::Usage(args),
+            Err(e) => return Err(usage(&e)),
+        },
         _ if let Some(parsed) = id::parse(words) => match parsed {
             Ok(args) => Subcommand::Id(args),
             Err(e) => return Err(usage(&e)),
@@ -244,7 +254,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Land(_)
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
-        | Subcommand::Report(_) => &[],
+        | Subcommand::Report(_)
+        | Subcommand::Usage(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -290,7 +301,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Land(_)
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
-        | Subcommand::Report(_) => {
+        | Subcommand::Report(_)
+        | Subcommand::Usage(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -353,9 +365,32 @@ fn error(why: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
+/// `cap`'s flags: the user's count and a usage file.
+fn cap_flags(mut flags: &[&str]) -> Result<(Option<u32>, Option<PathBuf>), String> {
+    let (mut agents, mut file) = (None, None);
+    loop {
+        flags = match flags {
+            [] => return Ok((agents, file)),
+            ["--agents", n, rest @ ..] => {
+                agents =
+                    Some(n.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        format!("`--agents` takes a whole number from 1, not `{n}`")
+                    })?);
+                rest
+            }
+            ["--usage", f, rest @ ..] => {
+                file = Some(PathBuf::from(f));
+                rest
+            }
+            [other, ..] => return Err(format!("`cap` doesn't take `{other}`")),
+        };
+    }
+}
+
 /// Prints the run's cap. The worktrees are measured where the program
-/// runs, at the need the `shuyi-crew.ron` there sets, or the default.
-fn cap(agents: Option<u32>) -> ExitCode {
+/// runs, at the need the `shuyi-crew.ron` there sets, or the default; the
+/// usage window is `file`'s, or the one `usage record` kept.
+fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
     let (need, whose) = match config::load(Path::new(".")) {
         Ok(Some(config)) => match config.session_need() {
             Some(need) => (need, format!("{FILE}'s `session`")),
@@ -378,7 +413,15 @@ fn cap(agents: Option<u32>) -> ExitCode {
         "session:  {} cores, {} MiB memory, {} MiB disk ({whose})",
         need.cores, need.memory_mib, need.disk_mib
     );
-    let cap = run_cap(agents, building_sessions(measures, need));
+    let reading = match usage_cmd::reading(Path::new("."), file) {
+        Ok(reading) => reading,
+        Err(e) => return error(&e),
+    };
+    let cap = with_usage(
+        run_cap(agents, building_sessions(measures, need)),
+        reading.as_ref(),
+        usage_cmd::now(),
+    );
     print!("{}", cap_report(&cap));
     if cap.cap == 0 {
         ExitCode::FAILURE
@@ -415,6 +458,7 @@ mod tests {
             id::HELP,
             problem::HELP,
             report::HELP,
+            usage_cmd::HELP,
             harness_cmd::HELP,
         ] {
             let first = block.lines().next().unwrap_or_default();

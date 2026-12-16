@@ -280,3 +280,157 @@ fn cap_refuses_a_zero_in_session_by_name() {
     );
     assert_eq!(stdout(&out), "");
 }
+
+/// Now, in seconds since the Unix epoch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `shuyi-crew <args>` in `dir`, `input` on its stdin.
+fn crew_in(dir: &PathBuf, args: &[&str], input: &str) -> Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    if let Some(mut stdin) = child.stdin.take() {
+        // A refused input may close stdin before all of it is written.
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    child
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't finish: {e}"))
+}
+
+/// A project of one core, one MiB of memory and of disk a session, in a
+/// git repository of its own, so its usage reading is its own.
+fn usage_project(name: &str) -> PathBuf {
+    let dir = project(
+        name,
+        Some(&with_session(
+            "Some((cores: 1, memory_mib: 1, disk_mib: 1))",
+        )),
+    );
+    let out = Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(out.status.success(), "{out:?}");
+    dir
+}
+
+/// Claude Code's status line input, its seven-day window at `used`, its
+/// five-hour window at 10%.
+fn status_line(used: &str) -> String {
+    let (five, seven) = (now() + 3_600, now() + 2 * 86_400 + 3_600);
+    format!(
+        r#"{{"session_id":"abc","model":{{"id":"claude-opus-5-5"}},"rate_limits":{{"five_hour":{{"used_percentage":10,"resets_at":{five}}},"seven_day":{{"used_percentage":{used},"resets_at":{seven}}}}}}}"#
+    )
+}
+
+#[test]
+fn usage_record_keeps_claude_codes_window_and_cap_slows_down() {
+    let dir = usage_project("usage-record");
+    let before = stdout(&crew(&dir, &["cap"]));
+    assert!(!before.contains("usage:"), "{before}");
+
+    // Input with no window records nothing and exits 0.
+    let out = crew_in(
+        &dir,
+        &["usage", "record", "--harness", "claude-code"],
+        r#"{"session_id":"abc"}"#,
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(!stdout(&crew(&dir, &["cap"])).contains("usage:"));
+
+    let out = crew_in(
+        &dir,
+        &["usage", "record", "--harness", "claude-code"],
+        &status_line("79.2"),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let text = stdout(&crew(&dir, &["cap"]));
+    assert!(
+        text.contains("usage:    80% of this week's usage used, resets in 2 days (read "),
+        "{text}"
+    );
+    assert!(
+        text.contains("usage:    10% of the five-hour usage used, resets in "),
+        "{text}"
+    );
+    assert!(
+        text.contains(": slowing down: 80% of this week's usage used, resets in 2 days\n"),
+        "{text}"
+    );
+
+    // Codex's hook input carries no window: nothing is recorded.
+    let out = crew_in(
+        &dir,
+        &["usage", "record", "--harness", "codex"],
+        r#"{"hook_event_name":"PostModelRequest","token_usage":{"input_tokens":5}}"#,
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout(&crew(&dir, &["cap"])).contains("slowing down"));
+
+    // A paused window.
+    let out = crew_in(
+        &dir,
+        &["usage", "record", "--harness", "claude-code"],
+        &status_line("100"),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let out = crew(&dir, &["cap"]);
+    assert!(
+        stdout(&out)
+            .contains("cap:      0: paused: this week's usage is used up, resets in 2 days"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn usage_record_refuses_input_over_64_kib_and_a_harness_it_doesnt_read() {
+    let dir = usage_project("usage-refused");
+    let big = format!(r#"{{"pad":"{}"}}"#, "x".repeat(64 * 1024));
+    let out = crew_in(&dir, &["usage", "record", "--harness", "claude-code"], &big);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("over 64 KiB"), "{out:?}");
+    let out = crew_in(&dir, &["usage", "record", "--harness", "vim"], "{}");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(!stdout(&crew(&dir, &["cap"])).contains("usage:"));
+}
+
+#[test]
+fn a_stale_reading_under_100_keeps_todays_cap() {
+    let dir = usage_project("usage-stale");
+    let file = dir.join("stale.json");
+    let write = |used: u32, age: u64| {
+        let text = format!(
+            r#"{{"schema":"shuyi-crew/usage-window/v1","harness":"claude-code","recorded_at":{},"windows":[{{"window":"seven_day","used":{used},"resets_at":{}}}]}}"#,
+            now() - age,
+            now() + 4 * 3_600,
+        );
+        fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    let usage = file.to_string_lossy().into_owned();
+    write(60, 31 * 60);
+    let text = stdout(&crew(&dir, &["cap", "--usage", &usage]));
+    assert!(
+        !text.contains("usage:") && !text.contains("slowing"),
+        "{text}"
+    );
+    // At 100%, 31 minutes old, four hours before its reset: paused.
+    write(100, 31 * 60);
+    let text = stdout(&crew(&dir, &["cap", "--usage", &usage]));
+    assert!(text.contains("cap:      0: paused: "), "{text}");
+    // A file named that isn't there is an error.
+    let out = crew(&dir, &["cap", "--usage", "missing.json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}

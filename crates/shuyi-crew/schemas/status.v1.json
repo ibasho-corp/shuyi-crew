@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/status.v1.json",
   "title": "shuyi-crew/status/v1: the answer of `shuyi-crew status --json`",
-  "description": "A chat's working memory in one answer (ticket 3705, docs/status.md). `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and `clock`: two calls on the same state give the same digest. With `--since <digest>` and nothing changed, the answer is only `schema`, `digest`, `unchanged` and `clock`. A test checks real answers against this file.",
+  "description": "A chat's working memory in one answer (ticket 3705, docs/status.md). `digest` is SHA-256 of the answer's JSON without `schema`, `digest`, `clock` and the `usage` and `why` of `cap`: two calls on the same state give the same digest. With `--since <digest>` and nothing changed, the answer is only `schema`, `digest`, `unchanged` and `clock`. A test checks real answers against this file.",
   "oneOf": [
     { "$ref": "#/$defs/answer" },
     { "$ref": "#/$defs/unchanged" }
@@ -125,8 +125,28 @@
                 "cap": { "type": "integer", "minimum": 0 },
                 "agents": { "type": ["integer", "null"], "minimum": 1 },
                 "sessions": { "type": "integer", "minimum": 0 },
-                "bound": { "enum": ["agents", "machine"] },
-                "sessions_bound": { "enum": ["cores", "memory", "disk"] }
+                "bound": { "enum": ["agents", "machine", "usage"] },
+                "sessions_bound": { "enum": ["cores", "memory", "disk"] },
+                "usage": {
+                  "description": "The harness's usage windows in force (ticket 0050): present only when a reading counts. Outside the digest, like the clock.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["window", "used", "resets_at", "resets_in", "age"],
+                    "properties": {
+                      "window": { "enum": ["five_hour", "seven_day"] },
+                      "used": { "type": "integer", "minimum": 0, "maximum": 100, "description": "The percentage used, rounded up." },
+                      "resets_at": { "type": "integer", "minimum": 0, "description": "When it resets, seconds since the Unix epoch." },
+                      "resets_in": { "type": "integer", "minimum": 0, "description": "The seconds until then." },
+                      "age": { "type": "integer", "minimum": 0, "description": "The reading's age, in seconds." }
+                    }
+                  }
+                },
+                "why": {
+                  "description": "Why the cap is what it is, in plain words with no id, path or code (`slowing down: 80% of this week's usage used, resets in 2 days`): present only with `usage`. Outside the digest.",
+                  "type": "string"
+                }
               }
             }
           ]

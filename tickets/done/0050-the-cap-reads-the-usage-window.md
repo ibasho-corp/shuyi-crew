@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0050 — The cap reads the usage window
@@ -138,21 +138,21 @@ it from here.
 
 ## Acceptance criteria
 
-- [ ] With no reading, `cap`, `plan --json` and `status --json` print
+- [x] With no reading, `cap`, `plan --json` and `status --json` print
       exactly what they print today (tested).
-- [ ] At a fit of 10, used 49, 50, 60, 80, 90, 99 and 100 give 10, 10,
+- [x] At a fit of 10, used 49, 50, 60, 80, 90, 99 and 100 give 10, 10,
       8, 4, 2, 1 and 0, with the plain line for each (tested).
-- [ ] A reading under 100% that is over 30 minutes old, or any reading
+- [x] A reading under 100% that is over 30 minutes old, or any reading
       past its `resets_at`, gives no bound. A 100% reading 31 minutes
       old with `resets_at` four hours away keeps the window's share at 0
       (tested).
-- [ ] `usage record` reads Claude Code's status line input, records
+- [x] `usage record` reads Claude Code's status line input, records
       nothing for input without `rate_limits`, and refuses input over
       64 KiB (tested).
-- [ ] No float in the new code; `79.2` reads as 80 (tested).
-- [ ] The `conduct` skill's description and text name no count the user
+- [x] No float in the new code; `79.2` reads as 80 (tested).
+- [x] The `conduct` skill's description and text name no count the user
       must give (tested by a check on its `SKILL.md`).
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -173,6 +173,59 @@ it from here.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+The cap now reads the harness's usage window. `cap.rs` gains
+`WindowKind`, `Window`, `UsageReading`, `Usage`, `window_share`,
+`with_usage`, `why` and the float-free `percent` reader, with golden
+tables over fit, both windows and `--agents`, the ties, and a reading's
+age against its reset. `Bound` gains `Usage(Window)`; `Cap` gains
+`usage`, the reading in force. `run_cap` is unchanged and `with_usage`
+bounds its result, so every call without a reading gives what it gave.
+
+`shuyi-crew usage record --harness claude-code|codex` (`usage.rs`, the
+format, and `usage_cmd.rs`, the command) reads at most 64 KiB of stdin,
+keeps the windows in `<git common dir>/shuyi-crew/usage-window.json`
+(written beside, then renamed over), and keeps nothing for input with no
+window. `cap`, `plan` and `status` take `--usage <file>`. `status
+--json`'s `cap` gains `usage` and `why`, and its text a `usage` line.
+
+Checked on the day (2026-12-15):
+
+- Claude Code's status line docs: `rate_limits.five_hour` and
+  `.seven_day`, each `used_percentage` (a number such as `41.2`) and
+  `resets_at` in **epoch seconds**; on Pro, Max **and Ultra** (the
+  ticket said Pro and Max), and only after the session's first response.
+  `harnesses.ron`'s cell is `Known`.
+- `$.session.usage()`: its answer's shape is in no doc the check could
+  reach. `usage record` also reads the windows at the top of the JSON,
+  in snake or camel case, `resets_at` as epoch seconds or an RFC 3339
+  string, so the mod can pass it as is; 0046 checks its real shape when
+  it adds the call, and adds a case here if it differs.
+- Codex's hooks docs: `PostModelRequest` gives `token_usage` only, and
+  no hook input carries a window. `usage record --harness codex` reads
+  nothing, and `harnesses.ron`'s cell is `No`, naming why.
+
+Deviations:
+
+- `status`'s `cap.usage` and `cap.why` are outside the digest, like the
+  clock: their reset and age move every minute, and a digest that moved
+  with them would defeat `--since`. The cap number and its `bound` stay
+  in the digest. `docs/status.md` and the schema say so.
+- `status --json`'s test is in `tests/status.rs` (its fixture checks
+  the answer against the schema), not `tests/project.rs`, which has the
+  `usage record` and `cap` tests.
+- A window whose `resets_at` is more than eight days away is skipped
+  with a warning: a 100% reading with a reset in milliseconds would
+  otherwise pause the run for ever.
+- `why` is also printed, with a reading in force, when the machine or
+  the user's count binds ("what this machine fits; its memory binds",
+  "the count you gave"), so the pane always has a line; with no reading,
+  it is absent.
+- Either-order clauses: 3732, 0045, 0042, 0046 and 0048 are not done,
+  so the count words are dropped from the `conduct` skill here (no
+  plugin copy of it exists yet), and 0045 carries `usage` and `why` into
+  its snapshot, 0042 reads the reading from here, 0046 adds the mod's
+  call and 0048 has no window to add.
+
+Follow-ups: none (0046 adds the mod's call and checks
+`$.session.usage()`'s shape; 0045 and 0042 read what this ticket
+records, each by its own either-order clause).
