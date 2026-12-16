@@ -7,8 +7,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::charter;
 use crate::claim;
-use crate::config::Commands;
+use crate::config::{Commands, Config};
 use crate::git;
+use crate::report;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{FinishBy, Kind, Outcome, StartWith, Store, WHY_BYTES, Writer};
 use crate::watch;
@@ -70,15 +71,21 @@ pub const HELP: &str = "\
                                   the user's, for a run they say is
                                   abandoned: frees it live or not, <reason>
                                   journaled; never an agent's to pass
-  shuyi-crew watch [--every <seconds>] [--base <ref>]
+  shuyi-crew watch [--every <seconds>] [--base <ref>] [--fetch]
                                   merge every pair of live branches, and each
-                                  with <ref> (origin/main), every <seconds>
-                                  (60), until stopped; journal each new
-                                  conflict: the conductor's background loop
-  shuyi-crew watch --once [--base <ref>]
+                                  with <ref> (the main `land` lands on: the
+                                  local <main>, or origin/<main> for a pull
+                                  request), every <seconds> (60), until
+                                  stopped; journal each new conflict, its
+                                  paths in a `regenerated` resource marked
+                                  mechanical: the conductor's background loop;
+                                  --fetch: fetch origin's <main> first, each
+                                  pass
+  shuyi-crew watch --once [--base <ref>] [--fetch]
                                   one pass, then exit 0: to check now, from
                                   a script or between waves
   shuyi-crew watch --until-event --after E<n> [--every <seconds>] [--base <ref>]
+            [--fetch]
                                   the loop, until the first pass after which
                                   the journal holds an event the conduct
                                   skill acts on with an id after E<n>,
@@ -108,8 +115,11 @@ pub enum Live {
         every: u64,
         /// One pass only.
         once: bool,
-        /// What each branch is merged with too.
-        base: String,
+        /// What each branch is merged with too; `None` is the `main`
+        /// `land` lands on.
+        base: Option<String>,
+        /// Fetch `origin`'s `main` before each pass.
+        fetch: bool,
         /// Until an event the conductor acts on comes after `E<n>`.
         until: Option<u64>,
     },
@@ -442,7 +452,7 @@ fn release_flags(mut flags: &[&str]) -> Result<Live, String> {
 }
 
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
-    let (mut every, mut once, mut base) = (60, false, "origin/main".to_owned());
+    let (mut every, mut once, mut base, mut fetch) = (60, false, None, false);
     let (mut until, mut after) = (false, None);
     loop {
         flags = match flags {
@@ -460,6 +470,7 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
                     every,
                     once,
                     base,
+                    fetch,
                     until,
                 });
             }
@@ -487,7 +498,11 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
                 rest
             }
             ["--base", r, rest @ ..] => {
-                (*r).clone_into(&mut base);
+                base = Some((*r).to_owned());
+                rest
+            }
+            ["--fetch", rest @ ..] => {
+                fetch = true;
                 rest
             }
             [other, ..] => return Err(format!("`watch` doesn't take `{other}`")),
@@ -495,8 +510,9 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
     }
 }
 
-/// Runs `live` in the worktree `root`, the project's `commands` at hand.
-pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, String> {
+/// Runs `live` in the worktree `root`, the project's `config` at hand.
+pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String> {
+    let commands = &config.commands;
     let store = Store::open(root)?;
     let writer = Writer::here(root);
     match live {
@@ -554,11 +570,20 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
             every,
             once,
             base,
+            fetch,
             until,
         } => loop {
+            // The `main` an item lands on, as `land` rebases on it.
+            let base = base.clone().unwrap_or_else(|| report::target(config));
+            let mut notes = Vec::new();
+            if fetch {
+                notes.extend(fetch_main(root, &config.land.main));
+            }
             // Only the store's errors end the watcher (ticket 0017): a pair
             // git can't merge is one of the pass's notes.
-            let (events, notes) = watch::pass(&store, root, &writer, &base)?;
+            let (events, more) =
+                watch::pass(&store, root, &writer, &base, commands.resources.as_deref())?;
+            notes.extend(more);
             store.passed(
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -592,6 +617,22 @@ pub fn run(root: &Path, commands: &Commands, live: Live) -> Result<ExitCode, Str
         },
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `--fetch`: `origin`'s `main` fetched into `origin/<main>`, and nothing
+/// else ([`git::fetch_main`]). A clone without `origin`, or a fetch that
+/// fails, is a note: the pass compares against what was last fetched.
+fn fetch_main(root: &Path, main: &str) -> Option<String> {
+    match git::has_remote(root, crate::refs::REMOTE) {
+        Ok(true) => git::fetch_main(root, crate::refs::REMOTE, main)
+            .err()
+            .map(|e| format!("{e}: compared with `origin/{main}` as last fetched")),
+        Ok(false) => Some(format!(
+            "no `{}` here: nothing fetched",
+            crate::refs::REMOTE
+        )),
+        Err(e) => Some(format!("{e}: nothing fetched")),
+    }
 }
 
 /// `release`: this branch's claims, or `holder`'s once this clone sees

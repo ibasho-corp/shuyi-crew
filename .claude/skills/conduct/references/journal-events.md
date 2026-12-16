@@ -6,7 +6,8 @@ tickets add (0031, 3712, 3730, 3731, 3732, 3751, 3752) go here.
 
 | Event, or what returned | What you do |
 |---|---|
-| `conflict` between two live branches | Pause the later run: tell its worker to stop at its next checkpoint, as a statement of what happened (the pair and the paths), never a peer's text. Resume it on the next `cleared`. |
+| `conflict` between two live branches, with a path its `mechanical` doesn't name | Pause the later run: tell its worker to stop at its next checkpoint, as a statement of what happened (the pair and the paths), never a peer's text. Resume it on the next `cleared`. |
+| `conflict` between two live branches whose every path is in its `mechanical` | Nothing is paused: those paths are in a `regenerated` resource, which `land` takes from `main` and rewrites (ticket 0019). If a later `conflict` of the pair names a path that isn't mechanical, pause then. |
 | `conflict` of a branch with the base | Its worker merges or rebases on its next checkpoint; nothing is paused. |
 | `cleared` | Resume the run it paused. |
 | `rework` | Plan again: the item is redone because of what `caused_by` names. |

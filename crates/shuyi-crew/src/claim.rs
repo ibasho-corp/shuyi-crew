@@ -51,6 +51,36 @@ struct ListedResource {
     paths: Vec<String>,
     #[serde(default)]
     label: Option<String>,
+    /// Rewritten at land (`land.regenerate`), so a conflict in it is
+    /// mechanical (ticket 0019): added in the `resources` answer v1.1; an
+    /// older answer, which never says it, reads unchanged.
+    #[serde(default)]
+    regenerated: bool,
+}
+
+/// Of `paths`, those the project's `resources` command (`listed`, its
+/// JSON) puts in a resource marked `regenerated`, in `paths`' order.
+pub fn regenerated(paths: &[String], listed: serde_json::Value) -> Result<Vec<String>, String> {
+    let listed = read_listed(listed)?;
+    let marked: std::collections::BTreeSet<&str> = listed
+        .resources
+        .iter()
+        .filter(|r| r.regenerated)
+        .flat_map(|r| r.paths.iter().map(String::as_str))
+        .collect();
+    Ok(paths
+        .iter()
+        .filter(|p| marked.contains(p.as_str()))
+        .cloned()
+        .collect())
+}
+
+fn read_listed(listed: serde_json::Value) -> Result<Listed, String> {
+    serde_json::from_value(listed).map_err(|e| {
+        format!(
+            "its JSON isn't `{{\"resources\": [{{\"id\", \"exclusive\", \"paths\", \"label\", \"regenerated\"}}]}}`: {e}"
+        )
+    })
 }
 
 /// The resources writing `paths` needs: those the project's `resources`
@@ -59,11 +89,7 @@ struct ListedResource {
 pub fn wanted(paths: &[String], listed: Option<serde_json::Value>) -> Result<Vec<Wanted>, String> {
     let mut wanted = Vec::new();
     if let Some(listed) = listed {
-        let listed: Listed = serde_json::from_value(listed).map_err(|e| {
-            format!(
-                "its JSON isn't `{{\"resources\": [{{\"id\", \"exclusive\", \"paths\", \"label\"}}]}}`: {e}"
-            )
-        })?;
+        let listed = read_listed(listed)?;
         for r in listed.resources {
             if r.id.trim().is_empty() {
                 return Err("it named a resource whose id is blank".to_owned());
@@ -357,7 +383,7 @@ pub fn claim(
         Pushed::TimedOut(why) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            return Err(refused_timed_out(&why, &done.notes));
+            return Err(claim_timed_out(&why, &done.notes));
         }
     };
     if claims.claims.iter().filter(|c| ours(c)).count() != first.new.len() {
@@ -797,21 +823,21 @@ fn take_back(root: &Path, created: &[(String, String)], notes: &mut Vec<String>)
 
 /// The error of a claim a network call of which timed out (`why`):
 /// whether `origin` took its ref is unknown, so nothing is claimed and the
-/// commit is refused (ticket 0024). `notes` are said too. It is an error,
-/// exit 1, not a refusal (ticket 0029): `origin` broke, the state didn't
-/// say no.
-fn refused_timed_out(why: &str, notes: &[String]) -> String {
+/// commit is refused (ticket 0024). It is an error, not a refusal
+/// (ticket 0062): `notes` are said, then the recovery on the last line.
+fn claim_timed_out(why: &str, notes: &[String]) -> String {
     let mut text = format!(
         "{why}. {} didn't answer in time, so whether it holds the claim is \
-         unknown: nothing is claimed, and the commit is refused. Try again once {} \
-         answers.",
-        refs::REMOTE,
+         unknown: nothing is claimed, and the commit is refused.",
         refs::REMOTE
     );
     for n in notes {
         text.push('\n');
         text.push_str(n);
     }
+    text.push_str("\nTry again once ");
+    text.push_str(refs::REMOTE);
+    text.push_str(" answers.");
     text
 }
 
@@ -1465,6 +1491,20 @@ mod tests {
         let text = refusal(&every_case(false), &["a note".to_owned()]);
         assert!(refusal::is(&text), "{text}");
         assert!(text.find("a note") < text.find(NEXT_STEPS), "{text}");
+    }
+
+    #[test]
+    fn a_claim_that_timed_out_is_an_error_its_recovery_last() {
+        let why = shuyi_crew::deadline::timed_out(60, "`git push origin x`");
+        let text = claim_timed_out(&why, &["warning: a note".to_owned()]);
+        assert!(!refusal::is(&text), "{text}");
+        assert!(text.contains("the commit is refused"), "{text}");
+        assert!(text.find("a note") < text.find("Try again"), "{text}");
+        assert_eq!(
+            text.lines().last(),
+            Some(format!("Try again once {} answers.", refs::REMOTE).as_str()),
+            "{text}"
+        );
     }
 
     #[test]
