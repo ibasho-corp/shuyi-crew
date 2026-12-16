@@ -1,8 +1,10 @@
 name: Engine profile
 
 # Every night, Shuyi Crew reads Shuyi Engine's profile and runs its
-# commands on the engine's `main` (ticket 0002), then `plan` (ticket
-# 0010), which reads their JSON, and `context` on the first ready item
+# commands on the engine's `main` (ticket 0002), checks each JSON answer
+# against the schema version it names (ticket 0006, `engine#3770`), then
+# `plan` (ticket 0010), which reads their JSON, and `context` on the first
+# ready item
 # (ticket 3706), so a change to the
 # engine's commands or their output shows here first, as a red job in
 # Shuyi Crew's CI and nowhere in the engine's: the engine never waits on
@@ -23,6 +25,8 @@ on:
       - crates/shuyi-crew/src/answers.rs
       - crates/shuyi-crew/src/plan.rs
       - crates/shuyi-crew/src/context.rs
+      # What checks each answer against its schema (ticket 0006).
+      - xtask/src/answer_schema.rs
 
 permissions:
   contents: read
@@ -60,7 +64,7 @@ jobs:
             engine -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build shuyi-crew
-        run: cargo build -p shuyi-crew --locked
+        run: cargo build -p shuyi-crew -p xtask --locked
       - name: Write the engine's shuyi-crew.ron
         run: |
           cp docs/profiles/shuyi-engine.ron engine/shuyi-crew.ron
@@ -73,6 +77,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           crew="$GITHUB_WORKSPACE/target/debug/shuyi-crew"
+          answers="$RUNNER_TEMP/answers"
+          mkdir -p "$answers"
           "$crew" items | tee "$RUNNER_TEMP/items.txt"
           mapfile -t ids < <(awk '{ print $1 }' "$RUNNER_TEMP/items.txt" | head -n 3)
           # No ready item (the profile's `items_none`) is a day like any
@@ -83,16 +89,29 @@ jobs:
           fi
           for id in "${ids[@]}"; do
             echo "::group::footprint $id"
-            "$crew" footprint "$id"
+            "$crew" footprint "$id" | tee "$answers/footprint-$id.json"
             echo "::endgroup::"
           done
           if [ "${#ids[@]}" -ge 2 ]; then
             echo "::group::conflicts ${ids[*]}"
-            "$crew" conflicts "${ids[@]}"
+            "$crew" conflicts "${ids[@]}" | tee "$answers/conflicts.json"
             echo "::endgroup::"
           else
             echo "::notice::only one item is ready: conflicts needs two, not run"
           fi
+      # Each JSON answer the engine's commands gave, and its doubts
+      # (`commands.doubts`), against the schema its `schema` field names,
+      # from the engine's `tools/ticket-commands/` (`engine#3770`): an
+      # answer that drifts from the version it claims fails here.
+      - name: Each answer against the schema it names
+        working-directory: engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          answers="$RUNNER_TEMP/answers"
+          mkdir -p "$answers"
+          cargo xtask tickets doubt --json > "$answers/doubt.json"
+          "$GITHUB_WORKSPACE/target/debug/xtask" answer-schema tools/ticket-commands "$answers"/*.json
       # `plan` reads what `footprint` and `conflicts` answer as Shuyi Crew's
       # v1 contract (docs/shuyi-crew-ron.md): a change to the engine's JSON
       # fails here. No ready item is `nothing is ready`, exit 0.

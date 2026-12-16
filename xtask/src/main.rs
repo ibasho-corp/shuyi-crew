@@ -26,6 +26,10 @@ usage:
       tickets/); engine# blockers are checked on GitHub with `gh`. Each
       ticket a PR adds whose id is new to the base needs that id reserved
       for the PR's head: with --base (CI) an error, else a warning
+  cargo xtask answer-schema <schemas dir> <answer.json>...
+      check each JSON answer against the schema its `schema` field names
+      (`<prefix>/<command>/v<N>` is <schemas dir>/<command>.v<N>.schema.json):
+      the nightly run's check of the engine's answers; exit 1 when one fails
 ";
 
 fn main() -> ExitCode {
@@ -45,11 +49,36 @@ fn main() -> ExitCode {
             Some((count, dry_run)) => next_id(count, dry_run),
             None => usage(&args),
         },
+        ["answer-schema", dir, files @ ..] if !files.is_empty() => answer_schema(dir, files),
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
         _ => usage(&args),
+    }
+}
+
+/// Checks each answer in `files` against the schema it names in `dir`.
+fn answer_schema(dir: &str, files: &[&str]) -> ExitCode {
+    let mut passed = true;
+    for file in files {
+        let result = std::fs::read_to_string(file)
+            .map_err(|e| vec![format!("can't be read: {e}")])
+            .and_then(|text| xtask::answer_schema::check(Path::new(dir), &text));
+        match result {
+            Ok(schema) => println!("ok    {file}: {schema}"),
+            Err(errors) => {
+                passed = false;
+                for e in errors {
+                    println!("fail  {file}: {e}");
+                }
+            }
+        }
+    }
+    if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

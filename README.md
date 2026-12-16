@@ -45,7 +45,9 @@ quotes a fresh read of the project's standing rules, `shuyi-crew
 charter`, or is refused ([`docs/charter.md`](docs/charter.md)).
 `shuyi-crew context <item>` gives a worker what its item needs in one
 budgeted pack, says what it cut, and issues its read id
-([`docs/context.md`](docs/context.md)). The work is in
+([`docs/context.md`](docs/context.md)). `shuyi-crew pinned-by` says
+which releases each project that pins Shuyi Crew is green on, and
+[`docs/releasing.md`](docs/releasing.md) the order of a release. The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License
