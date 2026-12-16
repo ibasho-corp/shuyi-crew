@@ -25,6 +25,7 @@ use shuyi_crew_plan::{
 
 use crate::config::Config;
 use crate::git;
+use crate::process;
 use crate::refs::{self, NotCreated};
 use crate::run::{self, ProjectCommand, check_id};
 use crate::store::{Kind, LandLock, Store, Writer};
@@ -565,7 +566,7 @@ impl Lander<'_> {
                 let here = record.host == me.host;
                 LockHeld::Taken {
                     here,
-                    alive: !here || alive(record.pid, record.started),
+                    alive: !here || process::alive(record.pid, record.started),
                 }
             }
             Some(pushed) => {
@@ -593,7 +594,7 @@ impl Lander<'_> {
                 let adopting = record
                     .adopter
                     .as_ref()
-                    .is_some_and(|a| a.host != me.host || alive(a.pid, a.started));
+                    .is_some_and(|a| a.host != me.host || process::alive(a.pid, a.started));
                 LockHeld::Pushed {
                     merged,
                     closed,
@@ -1809,26 +1810,7 @@ fn me() -> Me {
     Me {
         host: sysinfo::System::host_name().unwrap_or_default(),
         pid,
-        started: started(pid).unwrap_or(0),
-    }
-}
-
-/// When the process `pid` started, if it runs.
-fn started(pid: u32) -> Option<u64> {
-    let mut system = sysinfo::System::new().ok()?;
-    let pid = sysinfo::Pid::from_u32(pid);
-    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
-    system.process(pid).map(sysinfo::Process::start_time)
-}
-
-/// Whether the process `pid`, started at `at`, still runs: one that
-/// started at another time is another process with its id.
-fn alive(pid: u32, at: u64) -> bool {
-    match sysinfo::System::new() {
-        // Unable to look: taken as alive, so the lock is never freed on a
-        // guess.
-        Err(_) => true,
-        Ok(_) => started(pid) == Some(at),
+        started: process::started(pid).unwrap_or(0),
     }
 }
 
@@ -2423,7 +2405,7 @@ mod tests {
     #[test]
     fn this_process_is_alive_and_another_start_time_is_not() {
         let me = me();
-        assert!(alive(me.pid, me.started), "{}", me.started);
-        assert!(!alive(me.pid, me.started + 1));
+        assert!(process::alive(me.pid, me.started), "{}", me.started);
+        assert!(!process::alive(me.pid, me.started + 1));
     }
 }
