@@ -137,6 +137,7 @@ fn main() -> ExitCode {
         }
         Err(e) => return error(&e),
     };
+    shuyi_crew::deadline::set(config.deadlines.get());
     if let Some(gate) = &gate {
         let call = match &subcommand {
             Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),

@@ -111,6 +111,15 @@ on standard error and exits 0, doing nothing.
         outlines: Option<String>,   // its files' outlines (items, line ranges), as text
         docs: Option<String>,       // the docs hits at the pinned revision, as text
     )>,
+    // How long a call that may never return is waited for, in whole
+    // seconds (below, *Deadlines*); left out, or any field left out, is
+    // its default.
+    deadlines: (
+        network_git_secs: u64,  // a `push`, `fetch` or `ls-remote`, default 60
+        command_secs: u64,      // a command that answers a question, default 600
+        checks_secs: u64,       // a command that builds, default 3600
+        lock_wait_secs: u64,    // the wait for the store's lock, default 120
+    ),
 )
 ```
 
@@ -126,7 +135,7 @@ What the program checks when it reads the file:
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
   is below `below` and below what `digits` writes, and `below` at most
   that.
-- `session`'s fields, when given, are at least 1.
+- `session`'s fields, when given, are at least 1; so are `deadlines`'.
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
@@ -134,7 +143,8 @@ What the program checks when it reads the file:
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
   memory_mib: 8192))`. So are `land`'s commands; `land` itself is written
-  `(...)`: `land: (to: PullRequest, bless: Some("cargo xtask bless"))`.
+  `(...)`: `land: (to: PullRequest, bless: Some("cargo xtask bless"))`,
+  and so is `deadlines`: `deadlines: (network_git_secs: 120)`.
 - `land.main` is a branch name: letters, digits, `.`, `_`, `-` and `/`,
   not starting with `-` or `/`.
 
@@ -154,7 +164,9 @@ Each command is run in the project's root by the platform's shell
 (`sh -c` on Linux and macOS, `cmd /D /S /C` on Windows), with its
 placeholders replaced. Shuyi Crew reads only its exit code and its
 standard output; standard error is shown, never parsed. An exit other
-than 0 is an error naming the command's field and line.
+than 0 is an error naming the command's field and line. A command that
+runs past its deadline is stopped, with all it started, and is an error
+naming it ([*Deadlines*](#deadlines)).
 
 An id is letters, digits, `.`, `_` and `-`, so a placeholder never needs
 quoting in a shell. An id given to `shuyi-crew` that isn't one is bad
@@ -384,6 +396,63 @@ as `{jobs}` in its `checks` commands: a Rust project writes `cargo build
 --jobs {jobs}` so ten builds don't each claim every core. Until a run
 exists, `shuyi-crew checks` is one session's: `{jobs}` is all the
 cores. A command without `{jobs}` runs as written.
+
+## Deadlines
+
+A call that never returns times out (ticket 0024). Each of these runs
+under a wall-clock deadline; past it the call's process, and every
+process it started, is stopped, and the call is an error:
+
+```text
+timed out after 60s: `git push --porcelain --no-verify --force-with-lease=refs/shuyi-crew/claims/res/<h>: origin <commit>:refs/shuyi-crew/claims/res/<h>`
+timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
+```
+
+| What | Deadline |
+|---|---|
+| A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s push and fetches, `id`'s reservations) | `network_git_secs` |
+| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `ids.*`, `context.*`, `land.mechanical` | `command_secs` |
+| A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
+| The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
+
+`land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md)).
+A git call that doesn't reach a remote has no deadline.
+
+**What the error means.** A call that timed out didn't answer: what it
+would have said is unknown. It is in ticket 0013's "git can't answer"
+class, so it is never read as "absent" or "gone", and never frees
+anything:
+
+- A `claim` a push or a read of which timed out refuses (exit 1), and
+  the commit with it: nothing is claimed, and each ref this claim pushed,
+  the one whose push timed out too, is taken back
+  ([`live-state.md`](live-state.md)).
+- A `release`, or the sweep's release of a run that is gone, a delete of
+  which timed out releases nothing; the sweep keeps that run whole, its
+  claims and its open starts, with a warning.
+- `land`'s push that timed out is one that may or may not have reached
+  `origin` ([`land.md`](land.md)).
+- In `plan`, an `items` or `conflicts` command that times out fails the
+  plan. So does a `footprint` command until ticket 0018 holds such an
+  item; then it is a footprint command that failed, which holds only its
+  own item.
+- `checks` that times out is an error (exit 1).
+
+A watcher pass runs no project command; its network calls are the
+sweep's releases, above.
+
+### The defaults and where they come from
+
+Each default is sized from measured durations of these calls. None is
+a model assumption; each is a margin over what was measured, and a
+project sets its own when its calls are slower.
+
+| Field | Default | Measured | Who, on what, when |
+|---|---|---|---|
+| `network_git_secs` | 60 | `ls-remote` 0.20–0.27 s, `fetch` of `main` 0.29–0.53 s, `push --dry-run` 0.90–1.47 s, a whole clone (the largest fetch, an `--unshallow`'s worst) 1.1 s (this repository) and 1.9 s (Shuyi Engine, 28 MiB); about 30 times the slowest | ticket 0024's agent, Nick's machine (Windows 11) to GitHub, this repository at 77aaaa0 and Shuyi Engine at 54df538, 2026-12-15 |
+| `command_secs` | 600 | Shuyi Engine's `tickets ready` 2.7 s warm, 15.8 s with xtask's build; `tickets footprint` 0.7–0.9 s; `tickets conflicts` of two 0.7–1.0 s; `tickets doubt` 15.4–18.4 s; about 30 times the slowest | ticket 0024's agent, Nick's machine, Shuyi Engine at 54df538, 2026-12-15 |
+| `checks_secs` | 3600 | Shuyi Engine's `gates --fast` 9 s on a clean `main` (it runs what a diff needs); its CI's slowest test job 20 min 32 s (macOS) and its Windows test shards 10.5 min each; about 3 times the slowest | ticket 0024's agent: the gates on Nick's machine, the CI times from Shuyi Engine's run 49693236741 on `main`, 2026-12-15 |
+| `lock_wait_secs` | 120 | the lock's longest holder is a `claim`: 0.38–0.54 s whole with a local `origin`, plus a push to GitHub (0.90–1.47 s, above) for each exclusive resource; 120 s is two network deadlines, about what a claim whose push stalls holds it for (the push, then the leased take-back of its ref) | ticket 0024's agent, Nick's machine, this repository's release build on a scratch clone, 2026-12-15 |
 
 ## Example: Shuyi Engine's profile
 

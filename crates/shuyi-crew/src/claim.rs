@@ -18,6 +18,7 @@ use crate::refs::{self, NotCreated};
 use crate::store::{
     Claim, Kind, Locked, SharedRef, Writer, open_starts, parent_holder, start_item,
 };
+use shuyi_crew::deadline;
 
 /// A resource a write needs, and the paths that need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,7 +442,9 @@ const PATH: &str = "path:";
 /// Pushes a ref for each exclusive resource of `new`: `Ok` with each
 /// resource's ref, or, when another clone holds one, `Err` with it, the
 /// refs this call made taken back, so a refusal claims nothing. A push
-/// that can't reach the remote leaves the ref local only, with a note.
+/// that can't reach the remote leaves the ref local only, with a note; one
+/// that timed out is an error, the refs taken back too, its own with them
+/// (ticket 0024).
 fn push_refs<'w>(
     root: &Path,
     new: &[&'w Wanted],
@@ -451,6 +454,7 @@ fn push_refs<'w>(
     let mut shared = BTreeMap::new();
     let mut created: Vec<(String, String)> = Vec::new();
     let mut lost = None;
+    let mut timed_out = None;
     for w in new.iter().filter(|w| w.exclusive) {
         let name = refs::name(&w.resource);
         let commit = refs::commit_for(root, &name, &w.resource, branch)?;
@@ -484,6 +488,15 @@ fn push_refs<'w>(
                     }
                 }
             }
+            // A push that timed out may have reached the remote or not:
+            // git can't answer, so nothing is claimed (ticket 0024), and
+            // its ref is taken back too, leased on our own commit, in case
+            // it did.
+            Err(NotCreated::Refused(why)) if deadline::is_timed_out(&why) => {
+                created.push((name, commit));
+                timed_out = Some(why);
+                break;
+            }
             Err(NotCreated::Refused(why)) => {
                 notes.push(format!(
                     "warning: {} is claimed in this clone only: {name} couldn't be pushed to {} ({why}); the next claim tries again",
@@ -502,20 +515,43 @@ fn push_refs<'w>(
             },
         );
     }
-    let Some(lost) = lost else {
+    if lost.is_none() && timed_out.is_none() {
         return Ok(Ok(shared));
-    };
+    }
     for (name, commit) in &created {
         if let Err(e) = refs::delete(root, name, commit) {
             notes.push(format!("warning: {e}"));
         }
     }
-    Ok(Err(vec![lost]))
+    match (lost, timed_out) {
+        (_, Some(why)) => Err(refused_timed_out(&why, notes)),
+        (Some(lost), None) => Ok(Err(vec![lost])),
+        (None, None) => Ok(Ok(shared)),
+    }
+}
+
+/// The refusal of a claim a network call of which timed out (`why`):
+/// whether `origin` took its ref is unknown, so nothing is claimed and the
+/// commit is refused (ticket 0024). `notes` are said too.
+fn refused_timed_out(why: &str, notes: &[String]) -> String {
+    let mut text = format!(
+        "refused: {why}. {} didn't answer in time, so whether it holds the claim is \
+         unknown: nothing is claimed, and the commit is refused. Try again once {} \
+         answers.",
+        refs::REMOTE,
+        refs::REMOTE
+    );
+    for n in notes {
+        text.push('\n');
+        text.push_str(n);
+    }
+    text
 }
 
 /// Pushes again each ref of `branch`'s claims that is local only, and
 /// makes one for each exclusive claim taken while the clone had no
-/// `origin`. A push that fails again is noted.
+/// `origin`. A push that fails again is noted; one that timed out is an
+/// error, so the claim is refused (ticket 0024).
 fn repush(
     root: &Path,
     claims: &mut [Claim],
@@ -545,6 +581,9 @@ fn repush(
                 ));
                 // Not ours on origin: nothing of it to delete there.
                 c.shared = None;
+            }
+            Err(NotCreated::Refused(why)) if deadline::is_timed_out(&why) => {
+                return Err(refused_timed_out(&why, notes));
             }
             Err(NotCreated::Refused(why)) => notes.push(format!(
                 "warning: {} is still claimed in this clone only: {} couldn't be pushed to {} ({why}); the next claim tries again",
@@ -599,7 +638,9 @@ pub struct Freed {
 /// pushed is deleted too when `origin` has it at our own commit (a push
 /// whose acknowledgement was lost): the lease on our commit makes that
 /// safe. Each of `on_origin` that names `holder`, for a holder in another
-/// clone, is deleted too.
+/// clone, is deleted too. A delete that timed out is an error, and nothing
+/// is released (ticket 0024); one deleted before it stays deleted, and the
+/// next release's lease on it says so in a warning.
 pub fn release(
     lock: &Locked<'_>,
     root: &Path,
@@ -621,6 +662,9 @@ pub fn release(
         }
         match refs::delete(root, &r.name, &r.commit) {
             Ok(()) => deleted.push(r.name.clone()),
+            // Whether `origin` still holds it is unknown: nothing is
+            // released, so the next release leases on it again.
+            Err(e) if deadline::is_timed_out(&e) => return Err(e),
             // A ref recorded as not pushed is usually not there at all.
             Err(e) if r.pushed => freed.notes.push(format!("warning: {e}")),
             Err(_) => {}
@@ -635,6 +679,7 @@ pub fn release(
                     resources.push(r.name.clone());
                     deleted.push(r.name.clone());
                 }
+                Err(e) if deadline::is_timed_out(&e) => return Err(e),
                 Err(e) => freed.notes.push(format!("warning: {e}")),
             }
         }
@@ -804,7 +849,8 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
 /// A run whose liveness can't be read (git can't answer, the worktree's
 /// path can't be checked) is kept, never released or closed, with a note
 /// naming it and the error (ticket 0013): only a run known to be gone is
-/// let go of.
+/// let go of. So is a gone run whose release timed out (ticket 0024): no
+/// claim of it is released and no `outcome-unknown` journaled.
 pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     for (branch, worktree) in runs(lock)? {
@@ -818,7 +864,19 @@ pub fn sweep(lock: &Locked<'_>, root: &Path, writer: &Writer) -> Result<Vec<Stri
                 continue;
             }
         };
-        notes.extend(release(lock, root, writer, &branch, &why, &[])?.notes);
+        let freed = match release(lock, root, writer, &branch, &why, &[]) {
+            Ok(freed) => freed,
+            // A call that timed out can't say what `origin` holds: the run
+            // is kept whole, its claims and its open starts (ticket 0024).
+            Err(e) if deadline::is_timed_out(&e) => {
+                notes.push(format!(
+                    "warning: kept the run on `{branch}` ({why}): its release timed out: {e}"
+                ));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        notes.extend(freed.notes);
         let events = lock.events()?;
         for s in open_starts(&events)
             .into_iter()

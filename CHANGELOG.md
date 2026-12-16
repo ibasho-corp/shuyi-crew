@@ -40,6 +40,10 @@ checks.
 - The conductor: one chat runs waves of tickets with fresh workers,
   reloads itself from `status` after a compaction, and lands what passes
   (3708).
+- A call that never returns times out: network git calls and project
+  commands run under deadlines set in `shuyi-crew.ron`'s `deadlines`,
+  a claim that times out refuses its commit, and the store's lock waits
+  up to a bound, then names its holder (0024).
 
 ### `shuyi-crew-plan`
 
