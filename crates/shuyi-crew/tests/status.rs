@@ -305,7 +305,7 @@ fn a_claim_quotes_a_fresh_read_id_or_is_refused_with_its_cause() {
         crew(&dir, &args)
     };
     let refused = |out: &Output, why: &str| {
-        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
         let err = text(&out.stderr);
         assert!(
             err.contains(&format!(
@@ -357,7 +357,7 @@ fn a_claim_quotes_a_fresh_read_id_or_is_refused_with_its_cause() {
     let fresh = read_id(&ok(&dir, &["charter"]));
     write(&dir, "charter.md", &rules(61));
     let out = claim(&["--ack", &fresh, "--json"]);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(3));
     let v: Value = serde_json::from_str(&text(&out.stdout)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(v["cause"], "charter-changed");
     assert!(
@@ -424,7 +424,7 @@ fn only_an_eval_arms_config_changes_a_read_ids_uses() {
         &["claim", "rules.txt", "--ack", &read, "--json"],
         &env,
     );
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(3));
     let v: Value = serde_json::from_str(&text(&out.stdout)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(v["cause"], "used-up");
     assert_eq!(
@@ -482,7 +482,7 @@ fn a_project_without_a_charter_command_still_guards_its_calls() {
         "{out:?}"
     );
     let read = read_id(&text(&out.stdout));
-    assert_eq!(crew(&dir, &["claim", "rules.txt"]).status.code(), Some(1));
+    assert_eq!(crew(&dir, &["claim", "rules.txt"]).status.code(), Some(3));
     assert!(
         crew(&dir, &["claim", "rules.txt", "--ack", &read])
             .status
@@ -658,7 +658,7 @@ fn a_blocking_problem_holds_its_item_once_its_session_ends_and_a_resolve_clears_
     assert!(text(&out.stderr).contains("question Q-7"), "{out:?}");
     // Without a read id, a resolve is refused.
     let out = crew(&dir, &["problem", "0001", "--resolve", &problem]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
     ok(
         &dir,
         &[
@@ -808,7 +808,7 @@ fn a_problem_without_its_read_id_over_the_limit_or_from_another_run_is_refused()
         "--blocking",
     ];
     let out = crew(&t1, &what);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
     assert!(text(&out.stderr).contains("--ack"), "{out:?}");
     let long = "x".repeat(2049);
     let out = crew(&t1, &["problem", "0001", "--kind", "env", "--what", &long]);

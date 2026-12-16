@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0015"]
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0029 — The help says when to use each subcommand
@@ -74,18 +74,18 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] The help names when to use `items` or `plan`, `claim --staged`,
+- [x] The help names when to use `items` or `plan`, `claim --staged`,
       `release --holder` and `watch --once`, and says what `finish`
       accepts: any id before 3708's closed set, the set once it exists.
-- [ ] A refused claim exits with the refusal code and its last line
+- [x] A refused claim exits with the refusal code and its last line
       names the recovery; a broken command exits with the error code.
-- [ ] With 0014 done, a refused `journal start` (another item's start
+- [x] With 0014 done, a refused `journal start` (another item's start
       open on the branch) exits with the refusal code.
-- [ ] Removing a subcommand's line from the help fails the coverage
+- [x] Removing a subcommand's line from the help fails the coverage
       test; so does the help saying "any id" while the parser refuses
       an unlisted outcome, and, once the set is closed, adding an
       outcome without listing it.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -93,3 +93,46 @@ A suggested plan.
   error.
 
 ## Completion notes
+
+The refusal code is **3**, apart from an error's 1 and bad usage's 2
+(`crates/shuyi-crew/src/refusal.rs`). A refusal's text starts
+`refused: ` and `main`'s error path exits 3 for it. The refused
+`claim` and `release --holder` now end on the next steps, the sweep's
+notes moved before them, so the last line is the recovery. The refused
+`journal start` and `journal finish` (0014 and 3708 were already done)
+exit 3 too, as does a refused `--ack`, which the help listed as an
+error before: it is a refusal with a one-line recovery. The help's
+`Exit:` paragraph and `docs/live-state.md`'s new *Exit codes* section
+list the codes and which refusals take 3; `docs/charter.md` says a
+refused `--ack` exits 3.
+
+The help now says when to use `items` (the project's own list) rather
+than `plan` (what to start, live runs and the cap taken in), `claim
+<path>` (before writing, an agent's, with `--ack`) rather than `claim
+--staged` (the pre-commit hook's, never an agent's), `release` rather
+than `release --holder` (only once this clone sees the run is gone) and
+`--force` (the user's), and `watch --once` (one pass) rather than the
+loop and `--until-event`. `journal finish` lists the closed outcome set
+whole, since 3708 had already closed it, and says any other word is bad
+usage; `journal usage` lists its `--effort` words.
+
+Coverage: `main.rs`'s `SUBCOMMANDS` lists every form the dispatcher
+takes, and the dispatcher refuses a first word not listed there, so a
+new subcommand can't be dispatched until it is listed. The test asks
+the help for each listed form and checks that each one parses with
+sample arguments. It also checks that the help lists only listed
+subcommands. A second test asks the help for every outcome in
+`Outcome::words()`, which is built from the parser's own tables, so an
+added cap or class fails it, and checks the help never says "any id"
+while the parser refuses an unlisted word. Removing the `watch --once`
+line was tried by hand, and the test failed as it should.
+
+Deviation: the check only goes as deep as the first word. A new second
+word under an existing subcommand (a new `journal <word>`) is caught
+only once it is added to `SUBCOMMANDS`. Catching it in the dispatcher
+would mean making each module's parser table-driven.
+
+`land`'s holds keep exit 1 until 0031 and 0052, which already plan exit
+3. `problem`'s refusals are ticket 0061.
+
+Follow-ups: 0061.

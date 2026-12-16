@@ -71,7 +71,8 @@ standard error how many are left:
 shuyi-crew: R12: 3 of 25 left
 ```
 
-A refused call does nothing else, exits 1, and says, on standard error,
+A refused call does nothing else, exits 3, a refusal's code apart
+from an error's 1 ([`live-state.md`](live-state.md#exit-codes)), and says, on standard error,
 the error code, the cause and its evidence, then the one next step:
 
 | Cause (`--json`'s `cause`) | Message |

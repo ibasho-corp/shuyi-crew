@@ -164,22 +164,23 @@ until its branch lets go of it, since the project may name that resource
 otherwise now. Without a `resources` command, the paths are the only
 resources, and nothing is refused, but for such an older claim.
 
-A claim is **refused**, exit 1, claiming nothing, when another run
+A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's
 branch and worktree, says whether the holder is live (its branch and
 worktree exist), a run in this clone whose liveness git can't read
 (ticket 0013), or in another clone, whose liveness can't be read here,
-and gives the safe next steps (ticket 0015), then the sweep's notes:
+then the sweep's notes, and last the safe next steps (ticket 0015), so
+its last line names the recovery (ticket 0029):
 
 ```text
 shuyi-crew: refused: this write needs what another run holds:
   rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a), a live run: its branch and its worktree exist
+`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 This is not a question for the user. Your next steps:
   1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
   2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
   3. or wait for that run to land, then commit again.
-`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 ```
 
 The line reads `held by branch `a` …; this write needs it exclusively`
@@ -198,7 +199,8 @@ command's JSON.
 ### Releasing another run's claims
 
 `release --holder <branch>` frees another run's claims only when this
-clone can see that run is gone. It is refused, freeing nothing, while
+clone can see that run is gone. It is refused (exit 3), freeing nothing,
+ending on the same next steps, while
 `<branch>`'s branch and worktree both exist, or when its liveness can't
 be read here: a probe of its branch or worktree that fails (ticket
 0013), a branch that holds refs on `origin` and no claim here (a run in
@@ -311,3 +313,25 @@ it starts ends it at its first pass; a pass that writes none doesn't.
 A harness that notifies on a background command's exit runs it so, and
 the conductor starts it again with its new cursor once it has handled
 them.
+
+## Exit codes
+
+Shuyi Crew exits with one of four codes (ticket 0029), so an agent tells
+"refused, here is the recovery" from "broken":
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | an error: a file, git, or a project command or its output broke |
+| 2 | bad usage: an unknown subcommand, flag or value (an outcome `finish` doesn't take), with the help |
+| 3 | refused: the call did nothing because the state says no, and the refusal's last line names what to do instead |
+
+The refusals are: a claim of what another run holds, a release of a
+live run (or one whose liveness can't be read), a `journal start` while
+the branch has another item's start open or the item's start is in
+another worktree, a `journal finish` with no such open start, whose
+run has its outcome already, or that ends a session of a run that isn't
+open, and a refused `--ack`
+([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
+refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
+still exit 1 until tickets 0031 and 0061 give them this code.

@@ -8,6 +8,12 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+/// A refusal's exit code, apart from an error's 1 (ticket 0029).
+const REFUSED: Option<i32> = Some(3);
+
+/// A claim or release refusal's last line: the recovery.
+const WAIT: &str = "  3. or wait for that run to land, then commit again.";
+
 /// The resource every write of these projects needs: `rules`, exclusive.
 const LISTING: &str = r#"{"resources":[{"id":"rules","exclusive":true,"paths":["rules.txt"]}]}"#;
 
@@ -163,7 +169,7 @@ fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
 
     stage_rules(&b, "two, by b");
     let out = crew(&b, &["claim", "--staged"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let e = stderr(&out);
     assert!(
         e.contains("rules (rules.txt) is held exclusively by branch `a`"),
@@ -188,6 +194,8 @@ fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
     );
     // What the pre-commit hook shows a worker never offers the override.
     assert!(!e.contains("--force"), "{e}");
+    // Its last line names the recovery (ticket 0029).
+    assert_eq!(e.trim_end().lines().last(), Some(WAIT), "{e}");
     assert_eq!(
         of_kind(&events(&b), "claim").len(),
         1,
@@ -196,13 +204,14 @@ fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
 
     // `a` is live: its release is refused, naming it, and frees nothing.
     let out = crew(&b, &["release", "--holder", "a"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let e = stderr(&out);
     assert!(e.contains("`a` is a live run"), "{e}");
     assert!(
         e.contains("`--force` is the user's flag, never an agent's"),
         "{e}"
     );
+    assert_eq!(e.trim_end().lines().last(), Some(WAIT), "{e}");
     assert_eq!(of_kind(&events(&main), "release").len(), 0);
     // `--force` without the user's reason is refused too.
     let out = crew(&b, &["release", "--holder", "a", "--force"]);
@@ -329,7 +338,7 @@ fn an_exclusive_claim_is_a_ref_on_origin_so_another_clone_is_refused() {
 
     stage_rules(&two, "two, by b");
     let out = crew(&two, &["claim", "--staged"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let e = stderr(&out);
     assert!(
         e.contains("held exclusively by branch `a` in another clone"),
@@ -359,7 +368,7 @@ fn offline_an_exclusive_claim_is_local_only_with_a_warning() {
     );
     let b = worktree(&main, "b");
     stage_rules(&b, "two, by b");
-    assert_eq!(crew(&b, &["claim", "--staged"]).status.code(), Some(1));
+    assert_eq!(crew(&b, &["claim", "--staged"]).status.code(), REFUSED);
 }
 
 #[test]
@@ -462,11 +471,15 @@ fn a_start_again_journals_nothing_and_another_items_is_refused() {
     assert_eq!(String::from_utf8_lossy(&again.stdout).trim(), "E1");
     assert!(stderr(&again).contains("already started"), "{again:?}");
     let other = crew(&a, &["journal", "start", "0002"]);
-    assert_eq!(other.status.code(), Some(1), "{other:?}");
+    assert_eq!(other.status.code(), REFUSED, "{other:?}");
     assert!(
         stderr(&other).contains("open start of `0001` (E1)"),
         "{other:?}"
     );
+    // Its last line names the recovery (ticket 0029).
+    let e = stderr(&other);
+    let last = e.trim_end().lines().last().unwrap_or_default();
+    assert!(last.starts_with("Finish it first"), "{e}");
     assert_eq!(events(&main).len(), 1);
 }
 
@@ -479,10 +492,10 @@ fn a_finish_from_another_branch_needs_its_flag_and_then_no_sweep_calls_it_lost()
 
     // From `main`, the conductor's worktree after a landing: refused.
     let out = crew(&main, &["journal", "finish", "0001", "landed"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     assert!(stderr(&out).contains("--branch a"), "{out:?}");
     let out = crew(&a, &["journal", "finish", "0002", "landed"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     assert_eq!(of_kind(&events(&main), "finish").len(), 0);
 
     // With the flag, it closes a's start.
@@ -725,7 +738,7 @@ fn a_holder_in_another_clone_is_freed_only_with_the_users_force() {
 
     // `a` has no branch, worktree or claim in `two`: unreadable, so live.
     let out = crew(&two, &["release", "--holder", "a"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let e = stderr(&out);
     assert!(e.contains("a run in another clone"), "{e}");
     assert!(e.contains("liveness can't be read here"), "{e}");
@@ -827,7 +840,7 @@ fn a_is_kept(main: &Path, out: &Output) -> String {
     let journal = events(main);
     assert_eq!(of_kind(&journal, "release").len(), 0, "{journal:?}");
     assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let err = stderr(out);
     assert!(err.contains("held exclusively by branch `a`"), "{out:?}");
     assert!(!err.contains("let go of"), "{out:?}");
@@ -945,6 +958,7 @@ fn a_git_that_cant_read_the_remote_makes_claim_fail_with_its_reason() {
     stage_rules(&a, "two, by a");
     let bin = fake_git("fake-remote", "remote");
     let out = crew_with(&bin, &a, &["claim", "--staged"]);
+    // A broken git is an error, exit 1, never a refusal (ticket 0029).
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("fake git refuses"), "{out:?}");
     assert_eq!(of_kind(&events(&main), "claim").len(), 0);

@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use crate::git;
 use crate::refs::{self, NotCreated};
+use crate::refusal;
 use crate::store::{
     Claim, Kind, Locked, SharedRef, Writer, open_starts, parent_holder, start_item,
 };
@@ -259,17 +260,20 @@ This is not a question for the user. Your next steps:
   2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
   3. or wait for that run to land, then commit again.";
 
-/// The agent's text of a claim refused on `held`: each line, the next
-/// steps, and `release --holder` only for a run the user says is
-/// abandoned. It never offers `--force`: the pre-commit hook shows it to
-/// unattended workers.
-pub fn refusal(held: &[Held]) -> String {
+/// The agent's text of a claim refused on `held`: each line, then
+/// `notes` (the sweep's), `release --holder` only for a run the user says
+/// is abandoned, and the next steps last, so its last line names the
+/// recovery (ticket 0029). It never offers `--force`: the pre-commit hook
+/// shows it to unattended workers.
+pub fn refusal(held: &[Held], notes: &[String]) -> String {
     let lines: Vec<String> = held.iter().map(Held::line).collect();
-    format!(
-        "refused: this write needs what another run holds:\n{}\n{NEXT_STEPS}\n\
-         `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.",
+    let notes: String = notes.iter().flat_map(|n| [n.as_str(), "\n"]).collect();
+    refusal::text(&format!(
+        "this write needs what another run holds:\n{}\n{notes}\
+         `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.\n\
+         {NEXT_STEPS}",
         lines.join("\n")
-    )
+    ))
 }
 
 /// Claims `wanted` for `branch`, whose worktree is `worktree`, after
@@ -325,18 +329,7 @@ pub fn claim(
     if !refusals.is_empty() {
         // The sweep's notes (a run kept because its liveness can't be
         // read) explain a refusal too: they are never dropped.
-        let notes: String = done
-            .notes
-            .iter()
-            .flat_map(|n| {
-                [
-                    "
-",
-                    n.as_str(),
-                ]
-            })
-            .collect();
-        return Err(format!("{}{notes}", refusal(&refusals)));
+        return Err(refusal(&refusals, &done.notes));
     }
     if remote {
         repush(root, &mut claims.claims, &branch, &mut done.notes)?;
@@ -664,18 +657,18 @@ pub fn release_holder(
             match gone(root, holder, &c.worktree) {
                 Ok(Some(_)) => None,
                 Ok(None) => Some(format!(
-                    "refused: `{holder}` is {LIVE} ({}), and a run at work looks the same \
+                    "`{holder}` is {LIVE} ({}), and a run at work looks the same \
                      as one whose chat crashed. Its claims are kept.",
                     c.worktree
                 )),
                 Err(e) => Some(format!(
-                    "refused: `{holder}`'s liveness can't be read here ({e}), so it counts \
+                    "`{holder}`'s liveness can't be read here ({e}), so it counts \
                      as live. Its claims are kept."
                 )),
             }
         } else if theirs_on_origin > 0 {
             Some(format!(
-                "refused: `{holder}` holds {} on {} and no claim here: a run in another \
+                "`{holder}` holds {} on {} and no claim here: a run in another \
                  clone, whose liveness can't be read here. Its refs on {} are kept.",
                 count(theirs_on_origin, "ref"),
                 refs::REMOTE,
@@ -683,7 +676,7 @@ pub fn release_holder(
             ))
         } else if on_origin.is_none() {
             Some(format!(
-                "refused: `{holder}` holds no claim here, and {} can't be read, so its \
+                "`{holder}` holds no claim here, and {} can't be read, so its \
                  liveness can't be read here. Nothing is released.",
                 refs::REMOTE
             ))
@@ -691,7 +684,7 @@ pub fn release_holder(
             None
         };
         if let Some(why) = unreadable {
-            return Err(format!("{why}\n{}", not_yours()));
+            return Err(refusal::text(&format!("{why}\n{}", not_yours())));
         }
     }
     let why = force.map_or_else(
@@ -731,8 +724,8 @@ pub fn release_holder(
 /// What a refusal to free a live run tells the agent to do instead.
 fn not_yours() -> String {
     format!(
-        "{NEXT_STEPS}\nFreeing it is the user's call, for a run they say is abandoned: \
-         `--force` is the user's flag, never an agent's."
+        "Freeing it is the user's call, for a run they say is abandoned: \
+         `--force` is the user's flag, never an agent's.\n{NEXT_STEPS}"
     )
 }
 
@@ -922,7 +915,7 @@ mod tests {
 
     #[test]
     fn the_refusal_gives_three_safe_steps_and_never_offers_force() {
-        let text = refusal(&every_case(false));
+        let text = refusal(&every_case(false), &["a note".to_owned()]);
         for step in [
             "This is not a question for the user",
             "1. commit what doesn't need it",
@@ -935,6 +928,15 @@ mod tests {
         // The pre-commit hook shows this to unattended workers.
         assert!(!text.contains("--force"), "{text}");
         assert!(!not_yours().contains("--force --why"), "{}", not_yours());
+        // A refusal, whose last line names the recovery (ticket 0029),
+        // the sweep's notes before the steps.
+        let last = NEXT_STEPS.lines().last().unwrap_or_default();
+        for text in [text, not_yours()] {
+            assert_eq!(text.lines().last(), Some(last), "{text}");
+        }
+        let text = refusal(&every_case(false), &["a note".to_owned()]);
+        assert!(refusal::is(&text), "{text}");
+        assert!(text.find("a note") < text.find(NEXT_STEPS), "{text}");
     }
 
     #[test]
