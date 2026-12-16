@@ -73,6 +73,11 @@ by hands-off. If 3751 is done, the MCP server offers its posted waiting
 questions as forms; if not, build the server with its status line
 only, and 3751 adds the forms here, posted ones only.
 
+**Either order with 0051:** each form shows the question's `context`,
+each option's `effect`, and every ticket id the question names drawn as
+its title, all from `questions --json`. If 0051 is done, build the forms
+with them; if not, 0051 adds them to the forms.
+
 ## Nick input
 
 None.
@@ -102,7 +107,9 @@ None.
     --json` marks `posted: true`; a held one (the limit of three,
     hands-off) is never offered. The tool returns the person's answer
     as its result; the chat, which holds the read id, runs `answer`
-    (`via: conductor-chat`). The server changes no state. A floor answer
+    (`via: conductor-chat`). Each form shows the question's context,
+    each option's effect, and named ids as their titles (the clause
+    with 0051). The server changes no state. A floor answer
     waits on 3712's decision.
   - in a repository without a `shuyi-crew.ron`, an empty status line and
     no tools (`AGENTS.md`, rule 6). It sends nothing off the machine.
@@ -153,6 +160,8 @@ None.
 - [ ] With 3751 done, a posted waiting question arrives as a form under
       `on-request`, a held one never does, and its answer is recorded
       `via: conductor-chat` by the chat's `answer`, not by the server.
+- [ ] With 0051 done, a form shows the question's context and each
+      option's effect, and draws a named id as its ticket's title.
 - [ ] No string the status line, a form or the panel draws holds an id,
       a branch, a path or a hold code.
 - [ ] The desktop panel is built, or the notes say why not.
