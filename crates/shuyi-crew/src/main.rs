@@ -137,6 +137,7 @@ fn main() -> ExitCode {
         }
         Err(e) => return error(&e),
     };
+    shuyi_crew::deadline::set(config.deadlines.get());
     // A credential in free text is refused before anything is written,
     // the read id's use included (ticket 0028). The work report is
     // checked as `report` reads it, before it writes anything.

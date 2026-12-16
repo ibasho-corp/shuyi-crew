@@ -1,8 +1,12 @@
 //! Running git in a worktree, for the few questions the live state asks
-//! it. A failure is an error naming the command and git's reason.
+//! it. A failure is an error naming the command and git's reason. A
+//! network call (`push`, `fetch`, `ls-remote`) runs under the network
+//! deadline (ticket 0024, [`crate::deadline`]).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use crate::deadline;
 
 /// A `git` to run in `dir`, the one way this crate starts git:
 ///
@@ -11,7 +15,8 @@ use std::process::{Command, Output, Stdio};
 ///   process's `git add` in the same worktree fail on the lock (ticket
 ///   0033). A git that writes still takes the locks it needs.
 /// - `GIT_TERMINAL_PROMPT=0` and no standard input: it never prompts for
-///   a password, so a push that needs one fails instead of waiting.
+///   a password, so a push that needs one fails instead of waiting. A
+///   stalled connection is no prompt: [`finish`] runs it under a deadline.
 pub fn command(dir: &Path) -> Command {
     let mut git = Command::new("git");
     git.current_dir(dir)
@@ -21,12 +26,35 @@ pub fn command(dir: &Path) -> Command {
     git
 }
 
-/// Runs `git args` in `dir` ([`command`]).
+/// Runs `git args` in `dir` ([`command`], [`finish`]).
 pub fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    command(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("`git` didn't run: {e}"))
+    finish(command(dir).args(args), args)
+}
+
+/// Runs `git`, a [`command`] given `args`, to its end: a network call
+/// ([`is_network`]) for at most the network deadline, then stopped with
+/// [`deadline::timed_out`]'s error naming it; any other call as it goes.
+/// Every git this crate starts ends here.
+pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
+    if is_network(args) {
+        let secs = deadline::get().network_git;
+        deadline::output(git, secs, &format!("`git {}`", args.join(" ")))
+    } else {
+        git.output().map_err(|e| format!("`git` didn't run: {e}"))
+    }
+}
+
+/// Whether `git args` reaches a remote: its subcommand, past any `-c
+/// <name>=<value>`, is one that talks to one.
+pub fn is_network(args: &[&str]) -> bool {
+    let mut rest = args;
+    while let ["-c", _, tail @ ..] = rest {
+        rest = tail;
+    }
+    matches!(
+        rest.first(),
+        Some(&("push" | "fetch" | "ls-remote" | "pull" | "clone"))
+    ) || matches!(rest, ["remote", "update" | "prune" | "show", ..])
 }
 
 /// `git args`'s standard output, trimmed; an exit other than 0 is an error.
@@ -274,6 +302,33 @@ mod tests {
         not_a_repo(head(&none).map(|h| format!("{h:?}")));
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&none);
+    }
+
+    // Ticket 0024: each call that reaches a remote runs under the network
+    // deadline; no local one does.
+    #[test]
+    fn only_a_call_that_reaches_a_remote_is_a_network_call() {
+        for args in [
+            &["push", "--porcelain", "origin", "a:b"][..],
+            &["fetch", "--no-tags", "origin", "main"],
+            &["ls-remote", "origin", "refs/x"],
+            &["-c", "protocol.version=2", "fetch", "origin"],
+            &["pull"],
+            &["clone", "x", "y"],
+            &["remote", "update"],
+        ] {
+            assert!(is_network(args), "{args:?}");
+        }
+        for args in [
+            &["show-ref", "--exists", "refs/heads/push"][..],
+            &["remote", "get-url", "origin"],
+            &["rev-parse", "HEAD"],
+            &["-c", "rebase.updateRefs=false", "rebase", "main"],
+            &["commit-tree", "t", "-m", "fetch"],
+            &[],
+        ] {
+            assert!(!is_network(args), "{args:?}");
+        }
     }
 
     // Guard of ticket 0033: a read that takes `index.lock` makes another
