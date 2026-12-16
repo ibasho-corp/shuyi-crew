@@ -79,4 +79,4 @@ doc and `tests/deadline.rs` say 1). Out of this ticket's scope, so
 ticket 0062 (PR 53) fixes it; 477 of 479 tests pass here, the two failures
 being those.
 
-Follow-ups: none (main's timeout fix is 0062, already in flight).
+Follow-ups: 0067 (`write-ticket` searches the work in flight) and 0068 (CI on `main` never cancels a run), found when this ticket's session ticketed 0062's bug a second time (as 0063, dropped). main's timeout fix itself is 0062.
