@@ -332,6 +332,8 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::OutcomeUnknown { item, .. }
         | Kind::Rework { item, .. }
         | Kind::LandLock { item, .. }
+        | Kind::LandQueued { item, .. }
+        | Kind::LandReleased { item, .. }
         | Kind::LandStep { item, .. } => Some(item),
         _ => None,
     }

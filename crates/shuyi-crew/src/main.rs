@@ -93,8 +93,9 @@ usage:
 {GATE}
 Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage,
 3 refused: the call did nothing because the state says no (a claim, a
-release, a journal start or finish, an --ack), and the refusal's last line
-says what to do instead (docs/live-state.md).
+release, a journal start or finish, an --ack, a landing queued or held,
+push-main), and the refusal's last line says what to do instead
+(docs/live-state.md).
 ";
 
 /// Every subcommand the dispatcher takes, by its leading words. A first

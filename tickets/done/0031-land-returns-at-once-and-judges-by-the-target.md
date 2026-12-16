@@ -5,10 +5,10 @@ type: feature
 milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0011"]
 nick_input: none
-completed:
+completed: 2026-12-16
 ---
 
 # 0031 — `land` returns at once and judges by the target
@@ -225,7 +225,7 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] Two landers at once, in one clone or in two: the second returns
+- [x] Two landers at once, in one clone or in two: the second returns
       within a second, exit 3, with `land-queued` naming the holder's
       item and branch, and its message says what frees the lock; run
       again after the first item is on `main`, it lands. With `--wait`,
@@ -233,11 +233,14 @@ A suggested plan.
       clone, two more `land X` while X's own lander lives before its
       push: both return exit 3 with `land-queued`, neither touches X's
       worktree (no rebase aborted), and a `land X` run again after that
-      lander ends takes the lock and lands X.
-- [ ] A holder that fails before its push, and one whose pull request
+      lander ends takes the lock and lands X. (The tests bound "within a
+      second" at 10 seconds, the old look's pause, as a loaded CI
+      runner's git calls alone can take more than one; a run that
+      blocked would never return.)
+- [x] A holder that fails before its push, and one whose pull request
       closes (seen at the next `land`): each writes `land-released`,
       and the queued run's `land`, run again, takes the lock and lands.
-- [ ] A run queued in clone B behind a holder in clone A: B's message
+- [x] A run queued in clone B behind a holder in clone A: B's message
       promises no wake for a release, says the merge's wake comes after
       a fetch shows it, and B's journal has no `land-released` when A
       fails; clone B with an earlier attempt at X (even one whose log
@@ -247,25 +250,27 @@ A suggested plan.
       closed and lets go of: A's held message said to run `land` again
       if it closes, A's journal has no `land-released`, and A's `land`,
       run again, takes the lock.
-- [ ] A lander killed after `renumber` committed but before its event,
+- [x] A lander killed after `renumber` committed but before its event,
       during the rebase, after its push, and after a game's merge
       before its event, then run again: no second renumber commit, no
       second push of a new commit, `main` has the item once, and the
       re-run lands or ends saying the item is on `main`.
-- [ ] A fixture branch whose `shuyi-crew.ron` sets `checks: ["true"]`
+- [x] A fixture branch whose `shuyi-crew.ron` sets `checks: ["true"]`
       and breaks a test is refused by `land`, whose output names the
       target's checks as the ones that ran.
-- [ ] On a local `main`, an item that changes `shuyi-crew.ron` is held
+- [x] On a local `main`, an item that changes `shuyi-crew.ron` is held
       before the lock, exit 3, while another item lands meanwhile.
-- [ ] `push-main` with a `floor` `yes` recorded by the `floor` command
+- [x] `push-main` with a `floor` `yes` recorded by the `floor` command
       stays held, exit 3, in either order with 3712, its message naming
       no command that records an answer; with 3712 done, an answer
-      whose `via` is a user surface pushes once.
-- [ ] A conflicted path `land.mechanical` prints, deleted by the item
+      whose `via` is a user surface pushes once. (The second half is
+      3712's to test: no answer has a `via` yet, and `unlocks` is the
+      one place 3712 changes.)
+- [x] A conflicted path `land.mechanical` prints, deleted by the item
       and changed on `main`, fails the landing with `main` untouched and
       the file not restored on the item; so does one an item's earlier
       commit deleted and a later commit added back.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -282,3 +287,68 @@ A suggested plan.
   a re-run.
 
 ## Completion notes
+
+Ticket 3752, 3712, 0052 and 3732 are all still open, so each "either
+order" clause takes its "not done" branch: the held message promises no
+notification and says to run `land` again; `push-main` accepts no
+recorded answer (`unlocks`, false for every `floor` event, which 3712
+replaces with its `via` check); no `fixes` hold; nothing counts a retry.
+
+What was built:
+
+- The planner's `LockVerdict::Queued` and `busy`: a wait with no
+  `--wait` left is queued. `land` writes `land-queued` and exits 3 (a
+  refusal), at once without `--wait`, past it with one; the message
+  names the holder, its state and attempt, whose clone it is, what frees
+  the lock, and on its last line when to run `land` again. It names no
+  `--break`.
+- `land-released` for every let-go with the item not on `main` (failed
+  or stopped step, closed, holder-gone, `--break`); `land-lock` keeps
+  `take` (with its `attempt`) and the releases on `main` (`landed`,
+  `merged`, `adopter broken`). The schema keeps `wait` for old journals.
+- Attempts are `<clone>-<folder>`, the clone id kept in
+  `<git common dir>/shuyi-crew/clone-id`; the ref's `Record`,
+  `land.holder` and the `take` event carry it, and a holder is this
+  clone's only when this journal has its `take`.
+- The target's `shuyi-crew.ron` (`git cat-file` of `origin/<main>`,
+  fetched, or `<main>`) is what `land` and `push-main` run; the
+  worktree's gives only `land.to` and `land.main`. Read again at `onto`
+  under the lock: a change since fails the landing, asking to land
+  again. The deadlines are the target's too.
+- An item changing `shuyi-crew.ron` is named; on a local `main` it is
+  held before the lock, exit 3.
+- A conflicted path with `main`'s side and no item's side (the item
+  deleted it) fails the rebase, `land.mechanical` or not.
+- Re-runs: a rebase left in progress is aborted under the lock; an item
+  already on the target ends, exit 0, writing the missing `merge` event
+  when a landing of it began. The kill hook is `SHUYI_CREW_LAND_KILL`
+  (`renumber`, `rebase`, `push`, `merge`), exit 86, debug builds only;
+  the tests found every step repeatable as it was.
+
+Deviations:
+
+- `land-queued`'s holder branch is `behind_branch`, and
+  `land-released`'s branch `item_branch`, not `branch`: every event has
+  a `branch` of its own (the writer's), and a kind field of that name
+  writes the key twice, which made the whole journal unreadable (found
+  by the tests). Guard: `every_kind_reads_back_inside_an_event` in
+  `store.rs`, which round-trips every kind inside an event.
+- A lander holds `land/<item>/lander.lock` for its life, and a `land` of
+  an item whose lander runs in this clone is queued behind it before it
+  looks at the worktree: the first criterion's "neither touches X's
+  worktree (no rebase aborted)" needs it, as the worktree of a running
+  lander may be mid-rebase, detached or dirty.
+- A target with no `shuyi-crew.ron`, or one naming another target, exits
+  1, as the other refusals before the lock (`this is main`) do; the
+  holds exit 3.
+- The clone id's `git hash-object` hashes a seed file written in the
+  store, not standard input: the guard of ticket 0024 allows no child
+  waited for without a deadline.
+- The conduct skill's step 6 and its journal-events table say what
+  exit 3 and `land-queued` mean, so a conductor never finishes a queued
+  item as landed.
+- The charter gate before `land` still reads the worktree's
+  `commands.charter`: it is the read-id gate, not a step `land` runs.
+
+Follow-ups: none (3752, 3712, 0052 and 3732 each already carry their
+half of the "either order" clauses).
