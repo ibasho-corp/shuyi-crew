@@ -91,8 +91,9 @@ pub fn unplannable(live: &[LiveRun]) -> Option<String> {
     let (branch, resource) = held.first()?;
     Some(format!(
         "branch `{branch}` holds {resource} exclusively, which an older shuyi-crew \
-         could claim and the plan can't weigh: free it with \
-         `shuyi-crew release --holder {branch}` once that run is over, then plan again"
+         could claim and the plan can't weigh: it is freed with \
+         `shuyi-crew release --holder {branch}` once that run has landed or the user \
+         says it is abandoned, then plan again"
     ))
 }
 

@@ -58,6 +58,9 @@ pub enum NotCreated {
 }
 
 /// Pushes `commit`, made by [`commit_for`], as `name` with an empty lease.
+/// `Ok` too when `name` is found at `commit` already: the commit is made
+/// for one ref and carries a nonce, so only an earlier push of ours put it
+/// there.
 pub fn create(root: &Path, name: &str, commit: &str) -> Result<(), NotCreated> {
     match push(
         root,
@@ -67,8 +70,11 @@ pub fn create(root: &Path, name: &str, commit: &str) -> Result<(), NotCreated> {
     ) {
         Ok(()) => Ok(()),
         Err(Pushed::Lost) => match listed(root, name) {
-            Ok(Some(found)) if found != commit => Err(NotCreated::Lost { commit: found }),
-            Ok(_) => Err(NotCreated::Refused(format!("{name} was not created"))),
+            // Our own commit, made for this one push: an earlier push
+            // reached the remote and its acknowledgement was lost.
+            Ok(Some(found)) if found == commit => Ok(()),
+            Ok(Some(found)) => Err(NotCreated::Lost { commit: found }),
+            Ok(None) => Err(NotCreated::Refused(format!("{name} was not created"))),
             Err(why) => Err(NotCreated::Refused(why)),
         },
         Err(Pushed::Refused(why)) => Err(NotCreated::Refused(why)),

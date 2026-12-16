@@ -169,19 +169,94 @@ fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
         e.contains("rules (rules.txt) is held exclusively by branch `a`"),
         "{e}"
     );
-    assert!(e.contains("shuyi-crew release --holder <branch>"), "{e}");
+    assert!(
+        e.contains("a live run: its branch and its worktree exist"),
+        "{e}"
+    );
+    for step in [
+        "1. commit what doesn't need it",
+        "2. if your item",
+        "3. or wait",
+    ] {
+        assert!(e.contains(step), "{step}: {e}");
+    }
+    assert!(
+        e.contains(
+            "`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned"
+        ),
+        "{e}"
+    );
+    // What the pre-commit hook shows a worker never offers the override.
+    assert!(!e.contains("--force"), "{e}");
     assert_eq!(
         of_kind(&events(&b), "claim").len(),
         1,
         "the refusal claimed nothing"
     );
 
-    ok(&b, &["release", "--holder", "a"]);
+    // `a` is live: its release is refused, naming it, and frees nothing.
+    let out = crew(&b, &["release", "--holder", "a"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = stderr(&out);
+    assert!(e.contains("`a` is a live run"), "{e}");
+    assert!(
+        e.contains("`--force` is the user's flag, never an agent's"),
+        "{e}"
+    );
+    assert_eq!(of_kind(&events(&main), "release").len(), 0);
+    // `--force` without the user's reason is refused too.
+    let out = crew(&b, &["release", "--holder", "a", "--force"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(of_kind(&events(&main), "release").len(), 0);
+
+    let out = ok(
+        &b,
+        &[
+            "release",
+            "--holder",
+            "a",
+            "--force",
+            "--why",
+            "its chat crashed",
+        ],
+    );
+    assert_eq!(
+        out.trim(),
+        "released 2 claims of `a`; deleted 0 refs on origin"
+    );
     assert!(ok(&b, &["claim", "--staged"]).contains("claimed  rules"));
     let journal = events(&main);
     let release = of_kind(&journal, "release");
     assert_eq!(release.len(), 1);
     assert_eq!(release[0]["holder"], "a");
+    assert_eq!(release[0]["why"], "forced by the user: its chat crashed");
+}
+
+#[test]
+fn a_release_of_nothing_says_so_and_lists_the_holders() {
+    let main = folder("release-nothing/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    stage_rules(&a, "two, by a");
+    ok(&a, &["claim", "--staged"]);
+    let out = ok(&b, &["release", "--holder", "nosuch"]);
+    assert_eq!(
+        out.trim(),
+        "`nosuch` holds no claim here or on origin; the holders are `a`"
+    );
+    assert!(ok(&b, &["release"]).contains("`b` holds no claim here"));
+    assert_eq!(of_kind(&events(&main), "release").len(), 0);
+
+    // A run whose worktree is gone is freed without `--force`.
+    git(
+        &main,
+        &["worktree", "remove", "--force", &a.to_string_lossy()],
+    );
+    assert_eq!(
+        ok(&b, &["release", "--holder", "a"]).trim(),
+        "released 2 claims of `a`; deleted 0 refs on origin"
+    );
 }
 
 #[test]
@@ -198,9 +273,10 @@ fn nothing_staged_claims_nothing_and_without_the_file_it_does_nothing() {
     assert_eq!(events(&main), Vec::<Value>::new());
 }
 
-#[test]
-fn an_exclusive_claim_is_a_ref_on_origin_so_another_clone_is_refused() {
-    let root = folder("clones");
+/// A bare `origin` and two clones of it, `one` on branch `a` and `two` on
+/// branch `b`, under `name`.
+fn clones(name: &str) -> (PathBuf, PathBuf) {
+    let root = folder(name);
     let origin = root.join("origin.git");
     let one = root.join("one");
     fs::create_dir_all(&one).unwrap_or_else(|e| panic!("{e}"));
@@ -228,7 +304,19 @@ fn an_exclusive_claim_is_a_ref_on_origin_so_another_clone_is_refused() {
     identity(&two);
     git(&one, &["switch", "--quiet", "-c", "a"]);
     git(&two, &["switch", "--quiet", "-c", "b"]);
+    (one, two)
+}
 
+fn claim_refs(dir: &Path) -> String {
+    git(
+        dir,
+        &["ls-remote", "origin", "refs/shuyi-crew/claims/res/*"],
+    )
+}
+
+#[test]
+fn an_exclusive_claim_is_a_ref_on_origin_so_another_clone_is_refused() {
+    let (one, two) = clones("clones");
     stage_rules(&one, "two, by a");
     let out = crew(&one, &["claim", "--staged"]);
     assert!(out.status.success(), "{out:?}");
@@ -247,6 +335,8 @@ fn an_exclusive_claim_is_a_ref_on_origin_so_another_clone_is_refused() {
         e.contains("held exclusively by branch `a` in another clone"),
         "{e}"
     );
+    assert!(e.contains("its liveness can't be read here"), "{e}");
+    assert!(!e.contains("--force"), "{e}");
 
     ok(&one, &["release"]);
     assert_eq!(git(&one, &["ls-remote", "origin", "refs/shuyi-crew/*"]), "");
@@ -623,4 +713,94 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
     git(&b, &["reset", "--quiet", "--hard", "main"]);
     let printed = ended(child, 15);
     assert!(printed.contains("\"kind\":\"cleared\""), "{printed}");
+}
+
+#[test]
+fn a_holder_in_another_clone_is_freed_only_with_the_users_force() {
+    let (one, two) = clones("other-clone");
+    stage_rules(&one, "two, by a");
+    ok(&one, &["claim", "--staged"]);
+    let before = claim_refs(&one);
+    assert_eq!(before.lines().count(), 1, "{before}");
+
+    // `a` has no branch, worktree or claim in `two`: unreadable, so live.
+    let out = crew(&two, &["release", "--holder", "a"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = stderr(&out);
+    assert!(e.contains("a run in another clone"), "{e}");
+    assert!(e.contains("liveness can't be read here"), "{e}");
+    assert!(e.contains("are kept"), "{e}");
+    assert_eq!(claim_refs(&two), before, "nothing deleted on origin");
+
+    let out = ok(
+        &two,
+        &[
+            "release",
+            "--holder",
+            "a",
+            "--force",
+            "--why",
+            "the user says so",
+        ],
+    );
+    assert_eq!(
+        out.trim(),
+        "released 0 claims of `a`; deleted 1 ref on origin"
+    );
+    assert_eq!(claim_refs(&two), "");
+    let journal = events(&two);
+    assert_eq!(
+        of_kind(&journal, "release")[0]["why"],
+        "forced by the user: the user says so"
+    );
+}
+
+#[test]
+fn a_push_whose_acknowledgement_was_lost_leaves_no_ref_after_release() {
+    let (one, _two) = clones("lost-ack");
+    stage_rules(&one, "two, by a");
+    ok(&one, &["claim", "--staged"]);
+    let found = claim_refs(&one);
+    let (commit, name) = found.split_once('\t').unwrap_or_else(|| panic!("{found}"));
+    // `origin` holds our own commit already: that is ours, not lost.
+    assert_eq!(
+        shuyi_crew::refs::create(&one, name.trim(), commit.trim()),
+        Ok(())
+    );
+
+    // The push reached origin but reported failure: recorded as not pushed.
+    let common = git(
+        &one,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let path = Path::new(&common).join("shuyi-crew/claims.ron");
+    let claims = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(claims.contains("pushed: true"), "{claims}");
+    fs::write(&path, claims.replace("pushed: true", "pushed: false"))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    assert_eq!(
+        ok(&one, &["release"]).trim(),
+        "released 2 claims of `a`; deleted 1 ref on origin"
+    );
+    assert_eq!(claim_refs(&one), "");
+}
+
+#[test]
+fn an_exclusive_claim_taken_without_origin_is_pushed_once_origin_exists() {
+    let (one, _two) = clones("no-origin-then");
+    let url = git(&one, &["remote", "get-url", "origin"]);
+    git(&one, &["remote", "remove", "origin"]);
+    stage_rules(&one, "two, by a");
+    ok(&one, &["claim", "--staged"]);
+    git(&one, &["remote", "add", "origin", &url]);
+    assert_eq!(claim_refs(&one), "");
+
+    fs::write(one.join("other.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
+    git(&one, &["add", "other.txt"]);
+    let out = crew(&one, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(claim_refs(&one).lines().count(), 1, "{out:?}");
+    ok(&one, &["release"]);
+    assert_eq!(claim_refs(&one), "");
 }
