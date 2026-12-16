@@ -23,7 +23,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -1159,25 +1159,32 @@ fn said(out: &Output, what: &str) -> usize {
 
 /// A `--wait`, in seconds, room for several looks at a pushed lock (the
 /// land ref read, `main` fetched, then `land.pr_state`) on an idle machine.
-const READ_WAIT: &str = "5";
+const READ_WAIT: u64 = 5;
 
 /// [`READ_WAIT`] and `land`'s 5-second grace for a command's output: for a
 /// look whose command ends at once but leaves its output held, which is
 /// read until the grace ends.
-const GRACE_READ_WAIT: &str = "10";
+const GRACE_READ_WAIT: u64 = 10;
 
 /// [`kept`], until a look read the answer and said `what`: a run whose
 /// every look was stopped by its time (a loaded machine's slow git) never
-/// read it, and is run again, five runs at most (ticket 0037).
-fn kept_saying(clone: &Path, item: &str, wait: &str, what: &str) -> Output {
+/// read it, and is run again with twice the `--wait`, from `wait` seconds,
+/// five runs at most. A rerun with the same window loses to the same slow
+/// git each time (ticket 0057, whose fix of ticket 0037's reruns this is).
+fn kept_saying(clone: &Path, item: &str, wait: u64, what: &str) -> Output {
+    let mut wait = wait;
     for _ in 0..5 {
-        let out = kept(clone, item, wait);
+        let out = kept(clone, item, &wait.to_string());
         let cut = said(&out, "took too long") + said(&out, "answered after its time was up");
         if said(&out, what) > 0 || cut == 0 {
             return out;
         }
+        wait *= 2;
     }
-    panic!("in five runs, no look said {what:?} before its time was up");
+    panic!(
+        "in five runs, the last with a --wait of {}s, no look said {what:?} before its time was up",
+        wait / 2
+    );
 }
 
 /// `land` of `item` in `clone`, looking every second for at most `wait`
@@ -1272,63 +1279,6 @@ fn pr_script(script: &Path) -> String {
     )
 }
 
-/// `land` in `clone`, its `--wait` (2 seconds) shorter than the 5-second
-/// grace, whose `land.pr_state` (`script`) ends at once while something it
-/// started holds its output: the look ends at `--wait`, not after the grace.
-///
-/// Timed from the script's end (the time of a file it writes last) to the
-/// program's exit, never by the whole run, whose start and git calls take
-/// what a loaded machine makes them take (ticket 0037). No look starts
-/// after `--wait`, so the exit follows the look that was cut, whichever
-/// look it was. A look that waited the grace out ends more than 5 seconds
-/// after the script; one cut at `--wait` ends at most 2 seconds after it
-/// began, which leaves 3 seconds for the program to exit. A run whose script
-/// didn't end before `--wait` never reached the grace: it is run again.
-fn look_ends_at_wait_not_after_the_grace(root: &Path, script: &Path, clone: &Path) {
-    let ended = root.join("script-ended");
-    let log = root.join("short-wait.log");
-    fs::write(
-        script,
-        format!(
-            "(sleep 8; echo more) &\n: > '{}'\necho closed\n",
-            ended.to_string_lossy().replace('\\', "/")
-        ),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    for _ in 0..5 {
-        let _ = fs::remove_file(&ended);
-        let mut child = crew_command(clone, &["land", "0003", "--every", "1", "--wait", "2"])
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(&log).unwrap_or_else(|e| panic!("{e}")))
-            .spawn()
-            .unwrap_or_else(|e| panic!("{e}"));
-        // Read by the process's exit, not its pipes, which what the script
-        // left may hold.
-        let (status, exited) = loop {
-            if let Some(status) = child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
-                break (status, SystemTime::now());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        let said = fs::read_to_string(&log).unwrap_or_default();
-        assert_eq!(status.code(), Some(1), "{said}");
-        assert!(said.contains("gave up waiting"), "{said}");
-        assert!(land_ref(clone).contains("refs/shuyi-crew/land"));
-        // Its answer was cut by the end of `--wait`, in the grace: anything
-        // else (stopped while running) never reached it.
-        if !said.contains("answered after its time was up") {
-            continue;
-        }
-        let ended = fs::metadata(&ended)
-            .and_then(|m| m.modified())
-            .unwrap_or_else(|e| panic!("the script ended, but: {e}: {said}"));
-        let took = exited.duration_since(ended).unwrap_or_default();
-        assert!(took < Duration::from_secs(5), "{took:?}: {said}");
-        return;
-    }
-    panic!("in five runs, no look's script ended before `--wait`");
-}
-
 #[test]
 fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     let root = folder("pr-slow");
@@ -1388,9 +1338,17 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     let out = kept_saying(&two, "0003", GRACE_READ_WAIT, what);
     assert!(stderr(&out).contains(what), "{out:?}");
 
-    // The same, `--wait` shorter than the grace: the look ends at it, not
-    // after the whole grace.
-    look_ends_at_wait_not_after_the_grace(&root, &script, &two);
+    // (The same with a `--wait` that ends in the grace, the look ending at
+    // it and not after the whole grace, is `capture`'s unit test
+    // `a_bounded_looks_grace_ends_at_its_limit`: there the limit is set
+    // where the grace is, whatever a loaded machine's git takes.)
+
+    // An answer slower than the first `--wait`: read on a rerun with a
+    // wider one (the guard of ticket 0057).
+    fs::write(&script, "sleep 6; echo draft\n").unwrap_or_else(|e| panic!("{e}"));
+    let what = "printed `draft`";
+    let out = kept_saying(&two, "0003", READ_WAIT, what);
+    assert_eq!(said(&out, what), 1, "{out:?}");
 
     // `closed`, then more than a lookup's answer may be: unread, and not
     // kept (a waiter's memory is never the command's).
