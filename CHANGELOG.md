@@ -11,6 +11,9 @@ version. Each entry names the tickets it comes from (`tickets/done/`).
   commands run under deadlines set in `shuyi-crew.ron`'s `deadlines`,
   a claim that times out refuses its commit, and the store's lock waits
   up to a bound, then names its holder (0024).
+- The watcher compares against the `main` `land` lands on, fetched
+  with `--fetch`, and marks a conflict in a `regenerated` resource
+  mechanical, on which the conductor pauses nothing (0019).
 
 ## 0.1.0 — the first release
 
@@ -27,10 +30,7 @@ checks.
 - Live state shared by every worktree of a clone, under
   `<git common dir>/shuyi-crew/`: a journal, claims that grow on first
   write, and a watcher that merges the live branches against each other
-  (3703). `journal start` is safe to repeat (0014). The watcher
-  compares against the `main` `land` lands on, fetched with `--fetch`,
-  and marks a conflict in a `regenerated` resource mechanical, on which
-  the conductor pauses nothing (0019).
+  (3703). `journal start` is safe to repeat (0014).
 - `plan`: what can run now, from the ready items, their footprints, the
   project's conflict verdicts and the runs in flight, with a reason for
   each item held (0010).
