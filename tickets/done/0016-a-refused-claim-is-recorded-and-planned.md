@@ -188,6 +188,11 @@ table (3708 is done: its `blocked_on` is this event), and `watch
   `Discovered` gains an optional `why` for it (a golden case). 0052 is
   open, so it gives this edge its `Cause::Resource`, as the amendment's
   "either order" says.
+- *0059 landed while this PR was open* (a claim's network calls run
+  outside the store's lock). A refusal by a holder in this clone is
+  journaled in the claim's first step under the lock; one by another
+  clone's ref, in its last step under the lock again, with the refs its
+  rollback left. The run's item rides with the refs to push.
 - The event keeps `refs` (each ref and its commit) beside the ticket's
   three fields, so a closed other-clone holder is told from a new one.
 - *0015 landed while this PR was open.* Its `Held` refusal lines carry
