@@ -6,7 +6,7 @@ milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0016", "0017", "0019", "0020", "0024", "0026", "0028", "0029", "0031", "0041"]
+blocked_by: ["0016", "0017", "0019", "0020", "0024", "0026", "0028", "0029", "0031", "0041", "0061"]
 nick_input: setup
 completed:
 ---
