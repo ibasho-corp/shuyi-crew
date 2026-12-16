@@ -345,7 +345,8 @@ pub fn check(root: &Path, config: &Config, gate: &Gate, call: &str) -> Result<()
                     refusal.message_as(gate.worker.as_deref())
                 );
             }
-            Err(ExitCode::FAILURE)
+            // A refused --ack is a refusal (ticket 0029): its own code.
+            Err(ExitCode::from(crate::refusal::CODE))
         }
         Err(e) => {
             eprintln!("shuyi-crew: {e}");
