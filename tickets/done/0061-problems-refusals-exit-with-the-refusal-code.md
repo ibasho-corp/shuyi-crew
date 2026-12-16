@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-15
 ---
 
 # 0061 — A refused problem or resolve exits with the refusal code
@@ -52,10 +52,10 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A problem from another item's run, and a resolve whose question
+- [x] A problem from another item's run, and a resolve whose question
       has no answer, exit 3, and their last line names the recovery.
-- [ ] A broken journal still exits 1.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] A broken journal still exits 1.
+- [ ] ~~`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.~~ (not done: all pass but `cargo nextest`, whose two `tests/deadline.rs` stalled-claim tests fail on `main` too; fixed by 0062)
 
 ## Tests required
 
@@ -63,3 +63,20 @@ None.
   line.
 
 ## Completion notes
+
+`problem`'s two refusals (a problem from another item's run, a resolve
+whose `--ref` question has no answer) are written with `refusal::text`,
+so they exit 3, each ending on its recovery line: "Report it from
+`<item>`'s own run, or tell the conductor." and "Answer Q-… first".
+The help names exit 3 for both, and `docs/live-state.md` lists them
+among the refusals. `tests/status.rs` checks both refusals' code and
+last line (a `refused_with` helper, which also keeps clippy's
+line-count lint), and that a broken journal still exits 1.
+
+Verification found `main` red: 0024's timed-out claim writes a literal
+`refused: ` prefix, which 0029 now reads as a refusal (exit 3, where the
+doc and `tests/deadline.rs` say 1). Out of this ticket's scope, so
+ticket 0062 (PR 53) fixes it; 477 of 479 tests pass here, the two failures
+being those.
+
+Follow-ups: 0067 (`write-ticket` searches the work in flight) and 0068 (CI on `main` never cancels a run), found when this ticket's session ticketed 0062's bug a second time (as 0063, dropped). main's timeout fix itself is 0062.

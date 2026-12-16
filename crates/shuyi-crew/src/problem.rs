@@ -15,6 +15,7 @@ use std::process::ExitCode;
 
 use shuyi_crew::secret;
 
+use crate::refusal;
 use crate::run::check_id;
 use crate::store::{Event, Kind, Store, WHY_BYTES, Writer, open_starts, start_item};
 
@@ -24,15 +25,16 @@ pub const HELP: &str = "\
             [--ref <ref>] [--blocking --ack R<n>]
                                   report a problem with <item>'s task or
                                   environment (at most 2048 bytes): only its
-                                  own run or the conductor; --blocking holds
-                                  the item until it is resolved; <text>
-                                  names what is broken, never a secret value
-                                  or a file's contents
-  shuyi-crew problem <item> --resolve E<n> --ack R<n> [--why <text>]
-                                  resolve it: the hold clears; refused while
-                                  its --ref question has no answer; <text>
-                                  says how, never a secret value or a file's
+                                  own run or the conductor (another item's run
+                                  is refused, exit 3); --blocking holds the
+                                  item until it is resolved; <text> names what
+                                  is broken, never a secret value or a file's
                                   contents
+  shuyi-crew problem <item> --resolve E<n> --ack R<n> [--why <text>]
+                                  resolve it: the hold clears; refused (exit
+                                  3) while its --ref question has no answer;
+                                  <text> says how, never a secret value or a
+                                  file's contents
 ";
 
 /// The kinds of a problem.
@@ -214,10 +216,10 @@ pub fn run(root: &Path, args: Args) -> Result<ExitCode, String> {
             } = &open.kind
                 && r.starts_with("Q-")
             {
-                return Err(format!(
-                    "{problem} is about question {r}, which has no recorded answer: it is \
-                     resolved once {r} is answered (3712's `ask`)"
-                ));
+                return Err(refusal::text(&format!(
+                    "{problem} is about question {r}, which has no recorded answer.\n\
+                     Answer {r} first (3712's `ask`): {problem} is resolved once it is."
+                )));
             }
             Kind::Resolved { item, problem, why }
         }
@@ -247,11 +249,12 @@ fn may_write(events: &[Event], item: &str, writer: &Writer) -> Result<(), String
         {
             Ok(())
         }
-        Some(s) => Err(format!(
+        Some(s) => Err(refusal::text(&format!(
             "branch `{branch}` runs `{}`: a problem of `{item}` is written by its own run or the \
-             conductor",
+             conductor.\n\
+             Report it from `{item}`'s own run, or tell the conductor.",
             start_item(s).map_or("", String::as_str)
-        )),
+        ))),
     }
 }
 
