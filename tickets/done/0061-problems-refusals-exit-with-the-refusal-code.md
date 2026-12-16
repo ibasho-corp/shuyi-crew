@@ -55,7 +55,7 @@ None.
 - [x] A problem from another item's run, and a resolve whose question
       has no answer, exit 3, and their last line names the recovery.
 - [x] A broken journal still exits 1.
-- [ ] ~~`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.~~ (not done: all pass but `cargo nextest`, whose two `tests/deadline.rs` stalled-claim tests fail on `main` too; moved to 0063)
+- [ ] ~~`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.~~ (not done: all pass but `cargo nextest`, whose two `tests/deadline.rs` stalled-claim tests fail on `main` too; fixed by 0062)
 
 ## Tests required
 
@@ -76,7 +76,7 @@ line-count lint), and that a broken journal still exits 1.
 Verification found `main` red: 0024's timed-out claim writes a literal
 `refused: ` prefix, which 0029 now reads as a refusal (exit 3, where the
 doc and `tests/deadline.rs` say 1). Out of this ticket's scope, so
-ticket 0063 fixes it; 477 of 479 tests pass here, the two failures
+ticket 0062 (PR 53) fixes it; 477 of 479 tests pass here, the two failures
 being those.
 
-Follow-ups: 0063.
+Follow-ups: none (main's timeout fix is 0062, already in flight).
