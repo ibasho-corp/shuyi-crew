@@ -357,7 +357,7 @@ pub fn claim(
         Pushed::TimedOut(why) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            return Err(refused_timed_out(&why, &done.notes));
+            return Err(claim_timed_out(&why, &done.notes));
         }
     };
     if claims.claims.iter().filter(|c| ours(c)).count() != first.new.len() {
@@ -797,21 +797,21 @@ fn take_back(root: &Path, created: &[(String, String)], notes: &mut Vec<String>)
 
 /// The error of a claim a network call of which timed out (`why`):
 /// whether `origin` took its ref is unknown, so nothing is claimed and the
-/// commit is refused (ticket 0024). `notes` are said too. It is an error,
-/// exit 1, not a refusal (ticket 0029): `origin` broke, the state didn't
-/// say no.
-fn refused_timed_out(why: &str, notes: &[String]) -> String {
+/// commit is refused (ticket 0024). It is an error, not a refusal
+/// (ticket 0062): `notes` are said, then the recovery on the last line.
+fn claim_timed_out(why: &str, notes: &[String]) -> String {
     let mut text = format!(
         "{why}. {} didn't answer in time, so whether it holds the claim is \
-         unknown: nothing is claimed, and the commit is refused. Try again once {} \
-         answers.",
-        refs::REMOTE,
+         unknown: nothing is claimed, and the commit is refused.",
         refs::REMOTE
     );
     for n in notes {
         text.push('\n');
         text.push_str(n);
     }
+    text.push_str("\nTry again once ");
+    text.push_str(refs::REMOTE);
+    text.push_str(" answers.");
     text
 }
 
@@ -1465,6 +1465,20 @@ mod tests {
         let text = refusal(&every_case(false), &["a note".to_owned()]);
         assert!(refusal::is(&text), "{text}");
         assert!(text.find("a note") < text.find(NEXT_STEPS), "{text}");
+    }
+
+    #[test]
+    fn a_claim_that_timed_out_is_an_error_its_recovery_last() {
+        let why = shuyi_crew::deadline::timed_out(60, "`git push origin x`");
+        let text = claim_timed_out(&why, &["warning: a note".to_owned()]);
+        assert!(!refusal::is(&text), "{text}");
+        assert!(text.contains("the commit is refused"), "{text}");
+        assert!(text.find("a note") < text.find("Try again"), "{text}");
+        assert_eq!(
+            text.lines().last(),
+            Some(format!("Try again once {} answers.", refs::REMOTE).as_str()),
+            "{text}"
+        );
     }
 
     #[test]
