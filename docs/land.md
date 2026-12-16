@@ -21,19 +21,57 @@ uncommitted. It knows none of the project's files (`AGENTS.md`, rule
 4): every fix is a command the project's `shuyi-crew.ron` names
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md), `land`).
 
+## The target's `shuyi-crew.ron` judges the item
+
+The worktree's `shuyi-crew.ron` is the item's own, on its branch, so
+`land` reads only where the item lands from it (`land.to`, `land.main`).
+Everything it runs (`land`'s commands, the checks, `land.mechanical`,
+`land.pr_state`, the `ids` guard, the deadlines) comes from
+`git show <target>:shuyi-crew.ron`, the commit it lands onto:
+`origin/<main>`, fetched first, for a project landing by pull request,
+or the local `<main>`. Its output says so (ticket 0031). A branch that
+sets `checks: ["true"]` runs the target's checks all the same.
+
+Before the lock, a target with no `shuyi-crew.ron`, or one that names
+another target (`to` or `main`), is refused, exit 1: the item that adds
+the file, or moves where items land, is landed by hand. Under the lock,
+the rebase reads it again at `{onto}`; if `main` moved and changed it
+meanwhile, the landing fails and lands again, so what runs is always
+`onto`'s.
+
+When the item's diff from `{fork}` changes `shuyi-crew.ron`, `land`
+says so. Landing on a local `main`, which has no pull request's review
+to see the change, such an item is held before the lock, exit 3: the
+user merges it by hand, and the queue goes on without it. No recorded
+answer unlocks it here; the sign-off that will is a `SignOff` item's
+(ticket 3732). By pull request, the review sees it, and it lands.
+
+A limit: a command of the target's config that runs a file of the
+item's own tree (a script the item changed) runs the item's version of
+that file. A project that wants its checks out of an item's reach names
+commands that don't read its tree's scripts.
+
 ## The steps
 
 The planner's `land_steps` (`shuyi-crew-plan`, pure) lists them; the
 program runs them in order and journals each:
 
-1. **Take the land lock**, waiting while another landing holds it,
-   looking every `--every` seconds (10), for at most `--wait` seconds
-   (no limit). While it waits it says who holds the lock.
+1. **Take the land lock.** While another landing holds it, `land`
+   returns at once, exit 3, queued ([*Queued*](#queued), ticket 0031):
+   a lock is held through a pull request's CI and review, hours, longer
+   than any harness lets a call run, and a call that blocked on it would
+   be killed and run again, a poll loop. `--wait <seconds>` waits that
+   long at most, looking every `--every` seconds (10), for a person at a
+   terminal; past it, it is queued the same way.
 2. **Rebase** on `origin/main`, fetched (a project landing by pull
    request), or on the local `main` (a project landing on it, with or
    without a remote). A conflict in a path the project's
    `land.mechanical` names is taken from `main`, for the steps below to
    write again; any other conflict fails the landing, naming the paths.
+   So does a conflicted path the item's commit deleted and `main`
+   changed, even one `land.mechanical` names: taking `main`'s side would
+   bring it back on the item, and no later step need remove it (ticket
+   0031). A path `main` deleted stays deleted.
    A project's `land.mechanical` prints the paths of its `regenerated`
    resources (its `resources` command's answer), so the watcher marks
    mechanical the conflicts this step resolves, and pauses no run on
@@ -99,6 +137,64 @@ renumber tells whether the item took a number from `{fork}` to
 A project that names no `land` step rebases, runs `commands.checks` and
 lands.
 
+### Queued
+
+A `land` that finds the lock held changes nothing, writes `land-queued`
+(the item queued, and the holder's item, branch and attempt), and exits
+3, a refusal ([`live-state.md`](live-state.md), *Exit codes*), never a
+failure: ticket 3732's retry bound doesn't count it. Its message says,
+a line each, what frees the lock, and on its last line when to run
+`land` again. It names no way to take the lock but the stale-lock rule
+below (`land --break` is for a person):
+
+- the holder's item and branch, its state (landing, or pushed: held
+  until its pull request merges or closes), its attempt, and whether it
+  is this clone's;
+- a landing: its failure or stop lets go of it at once; one on a local
+  `main`, its merge;
+- by pull request: its merge is seen only after a fetch, and the next
+  `land` fetches `origin` before it looks; a closed pull request frees
+  the lock at the next `land` that looks (`land.pr_state`, or its branch
+  gone from `origin`), and nothing before one, since nothing of Shuyi
+  Crew's watches the host;
+- this clone's holder: a `land-released` this clone writes is in its
+  journal, but one another clone's `land` makes (it saw the pull request
+  closed) is not; another clone's holder: none of its releases reaches
+  this clone;
+- no notification reaches the queued run (ticket 3752 isn't done): run
+  `land` again once the holder's landing ends, or its pull request
+  merges or closes.
+
+A `land` of an item whose lander still runs in this clone is queued
+behind it before it looks at the worktree: each lander holds
+`land/<item>/lander.lock` in the store for its life, so a second never
+aborts the first one's rebase nor reads its half-made state.
+
+**An attempt** is `<clone>-<folder>`: `<folder>`, the attempt's log
+folder's name (`<secs>-<pid>`), is unique only in its own folder, and
+`<clone>` is the clone's id, written once at its first use in
+`<git common dir>/shuyi-crew/clone-id` (the `git hash-object` of the
+host's name, that folder's absolute path and the clock in nanoseconds),
+so two clones' attempts never share a name. The lock names its holder's
+attempt (the ref's record, `land.holder`), and so does the `land-lock`
+`take`. A holder is this clone's only when this clone's journal has a
+`take` with its attempt: an earlier attempt here at the same item
+doesn't make another clone's lock this clone's.
+
+### Running a landing again
+
+A re-run starts from the beginning, on the branch a crash left: that is
+the resume. The steps get `{fork}`, `{before}` and `{onto}`, commit only
+what they change, and a branch already on `{onto}` isn't rebased, so a
+renumber that committed is not committed again, and a push that reached
+`origin` pushes no new commit (its own pushed lock is taken over). A
+rebase an earlier landing left in progress (it was killed) is aborted
+once the re-run holds the lock, putting the branch back; a re-run that
+finds the item on the target already (a merge whose event never reached
+the journal) writes the missing `merge` event and ends, exit 0. The
+tests kill a lander at each of these points (`SHUYI_CREW_LAND_KILL`, a
+debug build's hook) and run it again.
+
 ### A failure
 
 A step that fails (a command's exit other than 0, a conflict that isn't
@@ -115,8 +211,10 @@ commit made while it waited stops the landing instead; ignored files are
 never touched). If the branch can't be put back, the error says so. Once the
 item is out (pushed, or merged into `main`), nothing puts the branch
 back, a stop then included. Before a push, the lock is let
-go of at once, so the next item lands. Ctrl-C stops a landing the same
-way. A landing that never took the lock (it gave up waiting) changes
+go of at once, so the next item lands: a `land-released` (`failed at
+<step>`, or `stopped at <step>`), and the error's last line says to run
+`land` again once what failed is fixed. Ctrl-C stops a landing the same
+way. A landing that never took the lock (it was queued) changes
 nothing. A command's output is read for 5 seconds at most after it
 ends, so a background process it left holding the pipes never holds the
 lock.
@@ -215,6 +313,10 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   Without `land.pr_state`, `origin` is all it reads: a pull request
   closed with its branch kept holds the lock until the branch is
   deleted.
+Each freeing with the item not on `main` (`closed`, `holder-gone`,
+`broken`) is a `land-released`; a merge's is a `land-lock` `release`
+(`merged`).
+
 - **The ref, taken before its push**, is let go of by a lander on the
   same machine as its holder, once the holder's process is gone (no
   process with its id and start time). A lander on another machine can't
@@ -237,32 +339,46 @@ this rule, unit-tested case by case.
 
 Pushing leaves the machine, which is on the floor at every control
 level: `land` never pushes a game's `main`. `shuyi-crew push-main` does,
-once the user's answer is in the journal; a project that lands by pull
-request is refused, its `main` moving only by a merge:
+once an answer it accepts is in the journal; a project that lands by
+pull request is refused, its `main` moving only by a merge. It reads
+the target's `shuyi-crew.ron` (the local `main`'s), as `land` does.
 
-```text
-shuyi-crew floor push-main yes     the user's answer, a `floor` event
-shuyi-crew push-main               pushes main to origin, once
-```
+**No recorded answer unlocks it yet** (ticket 0031). `shuyi-crew floor
+push-main yes` records an answer, but any session can run it, so an
+answer counts only once it comes through a user's own surface, its
+`via` one of those ticket 3712 names. Until then `push-main` holds,
+exit 3, saying that pushing leaves the machine and needs the user, that
+what landed is on the local `main` (go on with the next item), and that
+the user pushes by hand, `git push origin <commit>:<main>`. It names no
+command that records an answer, and `floor`'s own output says it
+unlocks no push yet.
 
-Each push needs its own `yes`, for the profile's `main` (the answer
-names it), recorded after the last push of that branch began. Under the
+Once an answer counts, each push needs its own, for the profile's
+`main` (the answer names it), recorded after the last push of that
+branch began. Under the
 journal's lock, `push-main` first reserves the yes, a `push-main` event
 `started` naming the commit; only then does git push that commit (not
 the branch, which a landing may move meanwhile), and a second event says
 `pushed` or `failed`. So one yes is one push, even for two at once, or
 for one whose outcome never reached the journal. A push that fails
-leaves the local `main` as it is: the queue goes on from it. Only the
-answer's giving is checked: who may run `floor` is the harness's to
-restrict (Shuyi Studio's).
+leaves the local `main` as it is: the queue goes on from it.
 
 ## The journal
 
 Every step is an event ([`live-state.md`](live-state.md)):
 
 - `land-lock`: the lock taken (`taken`, or `adopted`, its own pushed
-  lock taken over), waited for (who holds it), or let go of (`landed`,
-  `failed at <step>`, `merged`, `closed`, `holder-gone`, `broken`);
+  lock taken over; its `attempt`), or let go of with the item on `main`
+  (`landed`, `merged`), or a takeover cleared (`adopter broken`). A
+  journal written before ticket 0031 also has `wait` and the releases
+  below;
+- `land-queued`: a `land` queued (ticket 0031): the item, and the
+  holder's item (`behind`), branch (`behind_branch`) and attempt, each
+  `null` when its record can't be read;
+- `land-released`: a lock let go of with its item not on `main`
+  (`failed at <step>`, `stopped at <step>`, `closed`, `holder-gone`,
+  `broken`): the item, its branch (`item_branch`) and attempt. A run
+  queued behind it runs `land` again;
 - `land-step`: `rebase` (`paths`, the conflicts taken from `main`),
   `renumber`, `regenerate`, `bless`, `ids` (the guard, and again its
   re-check right before the push or merge), `checks`, `push`, `merge`,
@@ -272,7 +388,11 @@ Every step is an event ([`live-state.md`](live-state.md)):
 - `floor`, and `push-main` (`started`, then `pushed` or `failed`).
 
 When ticket 3752 is done, `land` writes its `landed` event when the
-item is on `main`.
+item is on `main`, an open `land-queued` is one of its waits on the item
+it names as `behind`, and its wake carries `land-released` to the runs
+of this clone queued behind that item. Events stay per clone: a
+release written in one clone never reaches a run queued in another,
+which runs `land` again, as its message says.
 
 ## Shuyi Engine's half
 

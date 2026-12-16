@@ -34,8 +34,20 @@ const GO: &str = "SHUYI_CREW_FIXTURE_GO";
 /// When set, the fixture's checks fail, after doing to `origin` what it
 /// says (ticket 0038): `fail`, nothing; `push`, pushes to it fail (its push
 /// URL a missing path); `offline`, it can't be reached at all; `moved:<commit>`,
-/// its land ref is moved to `<commit>`, as another landing would.
+/// its land ref is moved to `<commit>`, as another landing would. With
+/// [`GO`] set too, they wait for it first.
 const ORIGIN: &str = "SHUYI_CREW_FIXTURE_ORIGIN";
+/// `land`'s hook (ticket 0031, debug builds only): the point it exits at,
+/// as a crash would.
+const KILL: &str = "SHUYI_CREW_LAND_KILL";
+/// `land`'s hook (ticket 0031, debug builds only): its attempt's log
+/// folder's name.
+const ATTEMPT: &str = "SHUYI_CREW_LAND_ATTEMPT";
+/// The exit code of a lander killed by [`KILL`].
+const KILLED: i32 = 86;
+/// A file whose presence the fixture's checks fail on: the test an item
+/// breaks, which only the checks see.
+const BROKEN: &str = "BROKEN";
 
 // ---- The fixture's steps ------------------------------------------------
 
@@ -172,6 +184,14 @@ fn fixture_checks() {
         return;
     }
     let here = Path::new(".");
+    if let Some(go) = std::env::var_os(GO) {
+        let end = Instant::now() + Duration::from_secs(120);
+        while !Path::new(&go).exists() {
+            assert!(Instant::now() < end, "no go file: {}", go.display());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert!(!here.join(BROKEN).exists(), "the item broke a test");
     if let Ok(how) = std::env::var(ORIGIN) {
         let missing = std::env::current_dir()
             .unwrap_or_else(|e| panic!("{e}"))
@@ -200,13 +220,6 @@ fn fixture_checks() {
             _ => panic!("{ORIGIN}: {how}"),
         }
         panic!("the checks failed, as {ORIGIN} asks");
-    }
-    if let Some(go) = std::env::var_os(GO) {
-        let end = Instant::now() + Duration::from_secs(120);
-        while !Path::new(&go).exists() {
-            assert!(Instant::now() < end, "no go file: {}", go.display());
-            std::thread::sleep(Duration::from_millis(50));
-        }
     }
     if here.join("golden.txt").exists() {
         assert_eq!(read(here, "golden.txt"), golden_of(here), "golden.txt");
@@ -270,10 +283,16 @@ fn crew(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn spawn(dir: &Path, args: &[&str], go: Option<&Path>) -> Child {
+    spawn_with(dir, args, go, &[])
+}
+
+/// [`spawn`], with `env` set too.
+fn spawn_with(dir: &Path, args: &[&str], go: Option<&Path>, env: &[(&str, &str)]) -> Child {
     let mut command = crew_command(dir, args);
     if let Some(go) = go {
         command.env(GO, go);
     }
+    command.envs(env.iter().copied());
     command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -321,6 +340,66 @@ fn wait_for(dir: &Path, f: impl Fn(&Value) -> bool) {
 
 fn finish(child: Child) -> Output {
     child.wait_with_output().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `shuyi-crew args` in `dir`, `env` set: its output.
+fn crew_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    crew_command(dir, args)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+/// `land item` in `dir` is queued (ticket 0031): it returns at once, exit
+/// 3, saying what frees the lock, the way to take it it names only the
+/// stale-lock rule. Its standard error.
+fn queued(dir: &Path, item: &str, flags: &[&str]) -> String {
+    let mut args = vec!["land", item];
+    args.extend_from_slice(flags);
+    let started = Instant::now();
+    let out = crew(dir, &args);
+    let took = started.elapsed();
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains(&format!("{item} is queued")), "{err}");
+    assert!(err.contains("what frees it"), "{err}");
+    assert!(!err.contains("--break"), "{err}");
+    let last = err.trim_end().lines().last().unwrap_or_default();
+    assert!(
+        last.contains(&format!("run `shuyi-crew land {item}` again")),
+        "{err}"
+    );
+    // Without `--wait`, it never waits: its git calls alone (well under
+    // the 10 seconds a look took before ticket 0031, on a loaded machine).
+    if !flags.contains(&"--wait") {
+        assert!(took < Duration::from_secs(10), "{took:?}: {err}");
+    }
+    err
+}
+
+/// The `land-queued` events of `item` in `dir`'s journal.
+fn queued_events(dir: &Path, item: &str) -> Vec<Value> {
+    events(dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "land-queued" && e["item"] == item)
+        .collect()
+}
+
+/// The attempt of `item`'s last `take` in `dir`'s journal.
+fn take_attempt(dir: &Path, item: &str) -> String {
+    events(dir)
+        .iter()
+        .rev()
+        .find(|e| is(e, "land-lock", item, "action", "take"))
+        .and_then(|e| e["attempt"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| panic!("no take of {item}"))
+}
+
+/// Whether `dir`'s journal has a `land-released` of `item`.
+fn has_released(dir: &Path, item: &str) -> bool {
+    events(dir)
+        .iter()
+        .any(|e| e["kind"] == "land-released" && e["item"] == item)
 }
 
 // ---- The fixture project --------------------------------------------------
@@ -603,9 +682,15 @@ fn a_moved_replay_fails_with_its_diff_lets_go_and_the_next_item_lands() {
     let log = journal[bless]["log"].as_str().unwrap_or_default();
     let kept = fs::read_to_string(log).unwrap_or_else(|e| panic!("{log}: {e}"));
     assert!(kept.contains("the replay moved"), "{kept}");
-    find(&journal, |e| {
-        is(e, "land-lock", "0002", "why", "failed at bless")
+    let released = find(&journal, |e| {
+        is(e, "land-released", "0002", "why", "failed at bless")
     });
+    assert_eq!(journal[released]["item_branch"], "b", "{journal:#?}");
+    assert!(
+        e.trim_end()
+            .ends_with("run `shuyi-crew land 0002` again once what failed is fixed"),
+        "{e}"
+    );
 
     landed(&c, "0003");
     assert!(main.join("notes/c").exists());
@@ -613,7 +698,7 @@ fn a_moved_replay_fails_with_its_diff_lets_go_and_the_next_item_lands() {
 }
 
 #[test]
-fn two_landers_in_one_clone_take_turns() {
+fn a_second_lander_in_one_clone_is_queued_at_once_or_waits_with_wait() {
     let main = folder("turns/repo");
     repo(&main, "LocalMain");
     let a = item(
@@ -640,16 +725,43 @@ fn two_landers_in_one_clone_take_turns() {
     let _ = fs::remove_file(&go);
     let first = spawn(&a, &["land", "0001"], Some(&go));
     wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
-    let second = spawn(&b, &["land", "0002", "--every", "1"], None);
-    wait_for(&main, |e| is(e, "land-lock", "0002", "action", "wait"));
+    let holder = take_attempt(&main, "0001");
+
+    // Without `--wait`: queued at once, behind 0001 on `a`, this clone's.
+    let err = queued(&b, "0002", &[]);
+    assert!(err.contains("held by 0001 on `a` (landing)"), "{err}");
+    assert!(
+        err.contains(&format!("attempt {holder}, this clone's")),
+        "{err}"
+    );
+    assert!(
+        err.contains("merged into `main`, or failed or stopped"),
+        "{err}"
+    );
+    let queued_0002 = queued_events(&main, "0002");
+    assert_eq!(queued_0002.len(), 1, "{queued_0002:#?}");
+    assert_eq!(queued_0002[0]["behind"], "0001");
+    assert_eq!(queued_0002[0]["behind_branch"], "a");
+    assert_eq!(queued_0002[0]["attempt"], holder.as_str());
+    // Nothing was taken, nor touched.
+    assert_eq!(git(&b, &["status", "--porcelain"]), "");
+    // With a `--wait` that ends first: queued too, never a failure.
+    let err = queued(&b, "0002", &["--every", "1", "--wait", "1"]);
+    assert!(err.contains("waited 1s"), "{err}");
+
+    // With a `--wait` long enough, it waits, as before ticket 0031.
+    let second = spawn(&b, &["land", "0002", "--every", "1", "--wait", "120"], None);
+    let end = Instant::now() + Duration::from_secs(120);
+    while queued_events(&main, "0002").len() < 3 {
+        assert!(Instant::now() < end, "{:#?}", events(&main));
+        std::thread::sleep(Duration::from_millis(100));
+    }
     fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
     let (first, second) = (finish(first), finish(second));
     assert!(first.status.success(), "{first:?}");
     assert!(second.status.success(), "{second:?}");
 
     let journal = events(&main);
-    let waited = find(&journal, |e| is(e, "land-lock", "0002", "action", "wait"));
-    assert_eq!(journal[waited]["why"], "0001 on a", "{journal:#?}");
     let merged = find(&journal, |e| is(e, "land-step", "0001", "step", "merge"));
     let took = find(&journal, |e| is(e, "land-lock", "0002", "action", "take"));
     let rebased = find(&journal, |e| is(e, "land-step", "0002", "step", "rebase"));
@@ -658,84 +770,73 @@ fn two_landers_in_one_clone_take_turns() {
 }
 
 #[test]
-fn a_game_pushes_main_only_after_a_floor_answer_and_a_failed_push_stops_nothing() {
-    let root = folder("game");
-    let main = root.join("repo");
-    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+fn a_holder_that_fails_lets_go_and_the_queued_item_lands_when_run_again() {
+    let main = folder("fails/repo");
     repo(&main, "LocalMain");
-    let nowhere = root.join("no-such-origin.git");
-    git(
+    let a = item(
         &main,
-        &["remote", "add", "origin", &nowhere.to_string_lossy()],
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
     );
-    let bump = |note| Change {
-        bump: true,
-        note: Some(note),
-        ..Change::default()
-    };
-    let a = item(&main, "a", &bump("a"));
-    let b = item(&main, "b", &bump("b"));
-    landed(&a, "0001");
-
-    let out = crew(&main, &["push-main"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        stderr(&out).contains("waits for the user's floor answer"),
-        "{out:?}"
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            note: Some("b"),
+            ..Change::default()
+        },
     );
-    ok(&main, &["floor", "push-main", "yes"]);
-    let out = crew(&main, &["push-main"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        stderr(&out).contains("the local main is as it was"),
-        "{out:?}"
-    );
+    let go = main.with_file_name("fails-go");
+    let _ = fs::remove_file(&go);
+    let first = spawn_with(&a, &["land", "0001"], Some(&go), &[(ORIGIN, "fail")]);
+    wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
+    queued(&b, "0002", &[]);
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let first = finish(first);
+    assert_eq!(first.status.code(), Some(1), "{first:?}");
     let journal = events(&main);
-    let pushes: Vec<&Value> = journal
-        .iter()
-        .filter(|e| e["kind"] == "push-main")
-        .collect();
-    assert_eq!(pushes.len(), 2, "{journal:#?}");
-    assert_eq!(pushes[0]["state"], "started");
-    assert_eq!(pushes[1]["state"], "failed");
-    assert_eq!(pushes[0]["commit"], git(&main, &["rev-parse", "main"]));
-
-    // The queue goes on from the local main.
-    landed(&b, "0002");
-    assert_eq!(version_on(&main, "main"), "3");
-
-    // With an origin there, a yes pushes once; the next push asks again.
-    let origin = root.join("origin.git");
-    git(
-        &root,
-        &[
-            "init",
-            "--quiet",
-            "--bare",
-            "--initial-branch=main",
-            &origin.to_string_lossy(),
-        ],
-    );
-    git(
-        &main,
-        &["remote", "set-url", "origin", &origin.to_string_lossy()],
-    );
-    assert_eq!(crew(&main, &["push-main"]).status.code(), Some(1));
-    ok(&main, &["floor", "push-main", "yes"]);
-    assert!(ok(&main, &["push-main"]).starts_with("pushed main at "));
+    let released = find(&journal, |e| {
+        is(e, "land-released", "0001", "why", "failed at checks")
+    });
+    assert_eq!(journal[released]["item_branch"], "a");
     assert_eq!(
-        git(&origin, &["rev-parse", "main"]),
-        git(&main, &["rev-parse", "main"])
+        journal[released]["attempt"],
+        take_attempt(&main, "0001").as_str()
     );
-    assert_eq!(crew(&main, &["push-main"]).status.code(), Some(1));
-    ok(&main, &["floor", "push-main", "no"]);
-    let out = crew(&main, &["push-main"]);
-    assert!(stderr(&out).contains("is no"), "{out:?}");
+    // The `land-lock` `release` is a landing's that ended on `main`: none.
+    assert!(
+        !journal
+            .iter()
+            .any(|e| is(e, "land-lock", "0001", "action", "release")),
+        "{journal:#?}"
+    );
+    landed(&b, "0002");
+}
+
+/// `push-main`, held: exit 3, naming no command that records an answer.
+/// Its standard error.
+fn push_held(dir: &Path, main: &str) -> String {
+    let out = crew(dir, &["push-main"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("needs the user"), "{err}");
+    assert!(err.contains("carry on with the next item"), "{err}");
+    let commit = git(dir, &["rev-parse", main]);
+    assert!(
+        err.trim_end()
+            .ends_with(&format!("`git push origin {commit}:{main}`")),
+        "{err}"
+    );
+    assert!(!err.contains("floor"), "{err}");
+    err
 }
 
 #[test]
-fn a_push_of_one_branch_uses_only_that_branchs_answers() {
-    let root = folder("answers");
+fn push_main_holds_on_every_recorded_answer_and_the_queue_goes_on() {
+    let root = folder("game");
     let main = root.join("repo");
     fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
     repo(&main, "LocalMain");
@@ -754,34 +855,48 @@ fn a_push_of_one_branch_uses_only_that_branchs_answers() {
         &main,
         &["remote", "add", "origin", &origin.to_string_lossy()],
     );
-    // A worktree whose profile lands on `trunk`.
+    let bump = |note| Change {
+        bump: true,
+        note: Some(note),
+        ..Change::default()
+    };
+    let a = item(&main, "a", &bump("a"));
+    let b = item(&main, "b", &bump("b"));
+    landed(&a, "0001");
+
+    // No answer: held, saying the user pushes by hand.
+    push_held(&main, "main");
+    // An answer the `floor` command records, which any session can run,
+    // unlocks nothing; the command says so.
+    let out = crew(&main, &["floor", "push-main", "yes"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        stderr(&out).contains("it doesn't unlock a push yet"),
+        "{out:?}"
+    );
+    push_held(&main, "main");
+    // The queue goes on from the local main.
+    landed(&b, "0002");
+    assert_eq!(version_on(&main, "main"), "3");
+    push_held(&main, "main");
+
+    // A profile landing on `trunk` (its `shuyi-crew.ron` on `trunk` says
+    // so): held the same, its own branch named.
     let trunk = worktree(&main, "trunk");
     let ron = read(&trunk, "shuyi-crew.ron")
         .replace("to: LocalMain,", "to: LocalMain,\n        main: \"trunk\",");
     fs::write(trunk.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
-
-    ok(&main, &["floor", "push-main", "yes"]);
+    git(&trunk, &["commit", "--quiet", "--all", "-m", "trunk"]);
     ok(&trunk, &["floor", "push-main", "yes"]);
-    assert!(ok(&trunk, &["push-main"]).starts_with("pushed trunk at "));
-    // Pushing trunk used trunk's yes only: main's is still there, once.
-    assert!(ok(&main, &["push-main"]).starts_with("pushed main at "));
-    let out = crew(&main, &["push-main"]);
-    assert!(
-        stderr(&out).contains("waits for the user's floor answer"),
-        "{out:?}"
-    );
-    let out = crew(&trunk, &["push-main"]);
-    assert!(
-        stderr(&out).contains("waits for the user's floor answer"),
-        "{out:?}"
-    );
+    push_held(&trunk, "trunk");
+
+    // Nothing was pushed, nor reserved.
     let journal = events(&main);
-    let targets: Vec<&Value> = journal
-        .iter()
-        .filter(|e| e["kind"] == "push-main" && e["state"] == "pushed")
-        .map(|e| &e["target"])
-        .collect();
-    assert_eq!(targets, [&Value::from("trunk"), &Value::from("main")]);
+    assert!(
+        !journal.iter().any(|e| e["kind"] == "push-main"),
+        "{journal:#?}"
+    );
+    assert_eq!(git(&origin, &["branch", "--list"]), "");
 }
 
 // ---- A project landing by pull request ------------------------------------
@@ -826,9 +941,18 @@ fn clones_with(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, PathBuf
         &["remote", "add", "origin", &origin.to_string_lossy()],
     );
     git(&one, &["push", "--quiet", "origin", "main"]);
+    // Checked out as committed, whatever the user's `core.autocrlf`: a
+    // `shuyi-crew.ron` written back with other line ends is a change of it.
     git(
         &root,
-        &["clone", "--quiet", &origin.to_string_lossy(), "two"],
+        &[
+            "clone",
+            "--quiet",
+            "--config",
+            "core.autocrlf=false",
+            &origin.to_string_lossy(),
+            "two",
+        ],
     );
     let two = root.join("two");
     identity(&two);
@@ -892,7 +1016,7 @@ fn land_ref(clone: &Path) -> String {
 }
 
 #[test]
-fn two_landers_in_two_clones_wait_for_the_first_pull_request_to_merge() {
+fn a_lander_in_another_clone_is_queued_until_the_first_pull_request_merges() {
     let (origin, one, two) = clones("prs");
     branch(
         &one,
@@ -917,11 +1041,32 @@ fn two_landers_in_two_clones_wait_for_the_first_pull_request_to_merge() {
     assert_eq!(git(&origin, &["show", "a:VERSION"]), "2");
     assert!(land_ref(&one).contains("refs/shuyi-crew/land"));
 
-    let second = spawn(&two, &["land", "0002", "--every", "1"], None);
-    wait_for(&two, |e| is(e, "land-lock", "0002", "action", "wait"));
+    // Queued at once, behind 0001's push, another clone's: its merge is
+    // seen after a fetch, and no release of that clone's reaches this one.
+    let err = queued(&two, "0002", &[]);
+    assert!(err.contains("0001 on `a` (pushed"), "{err}");
+    assert!(err.contains("another clone's"), "{err}");
+    assert!(err.contains("only after a fetch"), "{err}");
+    assert!(
+        err.contains("nothing of Shuyi Crew's watches the host"),
+        "{err}"
+    );
+    assert!(err.contains("no notification reaches this run"), "{err}");
+    assert!(
+        err.trim_end()
+            .ends_with("again once 0001's pull request merges or closes"),
+        "{err}"
+    );
+    let queued_0002 = queued_events(&two, "0002");
+    assert_eq!(queued_0002[0]["behind"], "0001");
+    assert_eq!(queued_0002[0]["behind_branch"], "a");
+    assert_eq!(
+        queued_0002[0]["attempt"],
+        take_attempt(&one, "0001").as_str()
+    );
+    // Run again once the first is merged, it lands.
     merge_pr(&one, "a");
-    let second = finish(second);
-    assert!(second.status.success(), "{second:?}");
+    ok(&two, &["land", "0002"]);
 
     let journal = events(&two);
     let freed = find(&journal, |e| is(e, "land-lock", "0001", "why", "merged"));
@@ -957,10 +1102,9 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
 
     // Its lander is gone and its checks may be red on the pull request:
     // the lock holds, for any clone.
-    let out = crew(&two, &["land", "0003", "--every", "1", "--wait", "2"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
-    assert!(stderr(&out).contains("0001 on `a` (pushed"), "{out:?}");
+    let err = queued(&two, "0003", &["--every", "1", "--wait", "2"]);
+    assert!(err.contains("waited 2s"), "{err}");
+    assert!(err.contains("0001 on `a` (pushed"), "{err}");
     let out = crew(&two, &["land", "--break"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(land_ref(&two).contains("refs/shuyi-crew/land"));
@@ -981,13 +1125,11 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     // can't take it over again until a person clears that landing, which
     // leaves the push holding the lock.
     adopted_elsewhere(&one);
-    let out = crew(&one, &["land", "0001", "--every", "1", "--wait", "1"]);
-    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    queued(&one, "0001", &["--every", "1", "--wait", "1"]);
     // Its pull request closes (its branch gone) while that landing may
     // still run: the lock holds all the same.
     git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
-    let out = crew(&two, &["land", "0003", "--every", "1", "--wait", "1"]);
-    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    queued(&two, "0003", &["--every", "1", "--wait", "1"]);
     assert!(land_message(&two).contains("Adopter-Host"));
     // A pull request's project never pushes main itself.
     let out = crew(&two, &["push-main"]);
@@ -1002,7 +1144,11 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     find(&journal, |e| {
         is(e, "land-lock", "0001", "why", "adopter broken")
     });
-    find(&journal, |e| is(e, "land-lock", "0001", "why", "closed"));
+    // Let go of with its item not on main: a `land-released`.
+    let closed = find(&journal, |e| {
+        is(e, "land-released", "0001", "why", "closed")
+    });
+    assert_eq!(journal[closed]["item_branch"], "a");
 
     // A landing that fails before its push lets go at once.
     merge_pr(&two, "c");
@@ -1020,6 +1166,9 @@ fn a_pushed_landing_keeps_the_lock_until_its_pull_request_closes() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("failed at bless"), "{out:?}");
     assert_eq!(land_ref(&one), "");
+    find(&events(&one), |e| {
+        is(e, "land-released", "0004", "why", "failed at bless")
+    });
 }
 
 /// The commit `origin`'s land ref is at, if any.
@@ -1188,11 +1337,14 @@ fn kept_saying(clone: &Path, item: &str, wait: u64, what: &str) -> Output {
 }
 
 /// `land` of `item` in `clone`, looking every second for at most `wait`
-/// seconds, gives up: the lock is kept.
+/// seconds, is queued past it: the lock is kept.
 fn kept(clone: &Path, item: &str, wait: &str) -> Output {
     let out = crew(clone, &["land", item, "--every", "1", "--wait", wait]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(stderr(&out).contains("gave up waiting"), "{out:?}");
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        stderr(&out).contains(&format!("{item} is queued")),
+        "{out:?}"
+    );
     assert!(land_ref(clone).contains("refs/shuyi-crew/land"));
     out
 }
@@ -1243,7 +1395,9 @@ fn a_projects_pr_state_says_whether_a_pushed_lock_is_merged_or_closed() {
     assert!(git(&one, &["ls-remote", "origin", "refs/heads/a"]).contains("refs/heads/a"));
     ok(&two, &["land", "0003"]);
     let journal = events(&two);
-    let freed = find(&journal, |e| is(e, "land-lock", "0001", "why", "closed"));
+    let freed = find(&journal, |e| {
+        is(e, "land-released", "0001", "why", "closed")
+    });
     let took = find(&journal, |e| is(e, "land-lock", "0003", "action", "take"));
     assert!(freed < took, "{journal:#?}");
 
@@ -1361,12 +1515,12 @@ fn a_pr_state_too_slow_or_cut_short_keeps_the_lock() {
     fs::write(&script, "echo closed\n").unwrap_or_else(|e| panic!("{e}"));
     ok(&two, &["land", "0003"]);
     find(&events(&two), |e| {
-        is(e, "land-lock", "0001", "why", "closed")
+        is(e, "land-released", "0001", "why", "closed")
     });
 }
 
 #[test]
-fn a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree() {
+fn a_second_landing_of_a_running_item_is_queued_and_never_touches_its_worktree() {
     let main = folder("deadline/repo");
     repo(&main, "LocalMain");
     let a = item(
@@ -1381,13 +1535,15 @@ fn a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree() {
     let _ = fs::remove_file(&go);
     let first = spawn(&a, &["land", "0001"], Some(&go));
     wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
-    // A second landing of the same worktree: it waits, gives up, and
-    // leaves the first one's work alone.
-    let out = crew(&a, &["land", "0001", "--every", "1", "--wait", "1"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    let e = stderr(&out);
-    assert!(e.contains("gave up waiting"), "{e}");
-    assert!(e.contains("nothing was changed"), "{e}");
+    // A second landing of the same worktree, `--wait` or not: queued
+    // behind its own item's lander, leaving its work alone.
+    for flags in [&[][..], &["--every", "1", "--wait", "1"]] {
+        let err = queued(&a, "0001", flags);
+        assert!(
+            err.contains("a lander of 0001 runs in this clone already"),
+            "{err}"
+        );
+    }
     fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
     let first = finish(first);
     assert!(first.status.success(), "{first:?}");
@@ -1398,6 +1554,7 @@ fn a_waiter_past_its_deadline_never_lands_nor_touches_the_worktree() {
         .filter(|e| is(e, "land-lock", "0001", "action", "take"))
         .count();
     assert_eq!(takes, 1, "{journal:#?}");
+    assert_eq!(queued_events(&main, "0001").len(), 2, "{journal:#?}");
 }
 
 #[test]
@@ -1424,8 +1581,8 @@ fn a_commit_made_while_waiting_stops_the_landing_and_is_kept() {
     let _ = fs::remove_file(&go);
     let first = spawn(&a, &["land", "0001"], Some(&go));
     wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
-    let second = spawn(&b, &["land", "0002", "--every", "1"], None);
-    wait_for(&main, |e| is(e, "land-lock", "0002", "action", "wait"));
+    let second = spawn(&b, &["land", "0002", "--every", "1", "--wait", "120"], None);
+    wait_for(&main, |e| e["kind"] == "land-queued" && e["item"] == "0002");
     // The user commits on the waiting item's branch.
     commit(
         &b,
@@ -1605,4 +1762,469 @@ fn bad_landings_are_refused_before_the_lock() {
         .filter(|e| e["kind"] != "charter-read" && e["kind"] != "ack")
         .collect();
     assert_eq!(landing, Vec::<Value>::new());
+}
+
+// ---- Ticket 0031: queued, judged by the target, safe to run again ----------
+
+#[test]
+fn landings_of_an_item_whose_lander_lives_are_queued_and_one_run_after_it_lands() {
+    let (origin, one, _two) = clones("self");
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let go = one.with_file_name("self-go");
+    let _ = fs::remove_file(&go);
+    let first = spawn(&one, &["land", "0001"], Some(&go));
+    wait_for(&one, |e| is(e, "land-lock", "0001", "action", "take"));
+    let before = git(&one, &["rev-parse", "HEAD"]);
+    // Two more, while it lives before its push: queued, its worktree left
+    // as it is (no rebase aborted, nothing reset).
+    for _ in 0..2 {
+        let err = queued(&one, "0001", &[]);
+        assert!(
+            err.contains("a lander of 0001 runs in this clone already"),
+            "{err}"
+        );
+        assert_eq!(git(&one, &["rev-parse", "HEAD"]), before);
+    }
+    assert_eq!(queued_events(&one, "0001").len(), 2);
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let first = finish(first);
+    assert!(first.status.success(), "{first:?}");
+    let pushed = git(&origin, &["rev-parse", "a"]);
+    // Run again once it has ended: it takes the lock (its own push's) and
+    // lands, with nothing new to push.
+    let out = ok(&one, &["land", "0001"]);
+    assert!(out.starts_with("pushed 0001"), "{out}");
+    find(&events(&one), |e| {
+        is(e, "land-lock", "0001", "why", "adopted")
+    });
+    assert_eq!(git(&origin, &["rev-parse", "a"]), pushed);
+}
+
+#[test]
+fn a_run_queued_in_another_clone_is_told_what_reaches_it_and_what_does_not() {
+    let (origin, one, two) = clones("two-clones");
+    let note = |n| Change {
+        note: Some(n),
+        ..Change::default()
+    };
+    let go = one.with_file_name("two-clones-go");
+
+    // Clone two tried 0001 before, its attempt's folder named as clone
+    // one's will be: one's lock for 0001 is still not two's.
+    branch(&two, "x", &note("x"));
+    let out = crew_env(
+        &two,
+        &["land", "0001"],
+        &[(ORIGIN, "fail"), (ATTEMPT, "same")],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    branch(&one, "a", &note("a"));
+    let _ = fs::remove_file(&go);
+    let first = spawn_with(&one, &["land", "0001"], Some(&go), &[(ATTEMPT, "same")]);
+    wait_for(&one, |e| is(e, "land-lock", "0001", "action", "take"));
+    let (mine, theirs) = (take_attempt(&two, "0001"), take_attempt(&one, "0001"));
+    assert!(
+        mine.ends_with("-same") && theirs.ends_with("-same"),
+        "{mine} {theirs}"
+    );
+    assert_ne!(mine, theirs);
+    let err = queued(&two, "0001", &[]);
+    assert!(
+        err.contains(&format!("attempt {theirs}, another clone's")),
+        "{err}"
+    );
+    assert!(err.contains("held by 0001 on `a` (landing"), "{err}");
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let first = finish(first);
+    assert!(first.status.success(), "{first:?}");
+
+    // A run queued in one behind one's own pushed 0001: told that a
+    // release another clone makes doesn't reach it.
+    git(&one, &["switch", "--quiet", "-c", "d", "origin/main"]);
+    commit(&one, &note("d"));
+    let err = queued(&one, "0004", &[]);
+    assert!(err.contains("this clone's"), "{err}");
+    assert!(
+        err.contains(
+            "a release another clone's `land` makes (it saw the pull request closed) is not"
+        ),
+        "{err}"
+    );
+    assert!(
+        err.trim_end()
+            .ends_with("again once 0001's pull request merges or closes"),
+        "{err}"
+    );
+    // Its pull request closes; clone two's `land` sees it, lets go of the
+    // lock (and fails at its own checks, letting go of its own).
+    git(&one, &["push", "--quiet", "origin", "--delete", "a"]);
+    branch(&two, "c", &note("c"));
+    let out = crew_env(&two, &["land", "0003"], &[(ORIGIN, "fail")]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    find(&events(&two), |e| {
+        is(e, "land-released", "0001", "why", "closed")
+    });
+    assert!(!has_released(&one, "0001"), "{:#?}", events(&one));
+    // Run again, one's 0004 takes the lock and lands.
+    let out = ok(&one, &["land", "0004"]);
+    assert!(out.starts_with("pushed 0004"), "{out}");
+
+    // A run queued in two behind one's landing, which fails before its
+    // push: two's journal never has its release; run again, it lands.
+    merge_pr(&one, "d");
+    git(&one, &["switch", "--quiet", "-c", "e", "origin/main"]);
+    commit(&one, &note("e"));
+    let _ = fs::remove_file(&go);
+    let first = spawn_with(&one, &["land", "0005"], Some(&go), &[(ORIGIN, "fail")]);
+    wait_for(&one, |e| is(e, "land-lock", "0005", "action", "take"));
+    let err = queued(&two, "0003", &[]);
+    assert!(err.contains("held by 0005 on `e` (landing"), "{err}");
+    assert!(err.contains("another clone's"), "{err}");
+    assert!(err.contains("never this one's"), "{err}");
+    assert!(err.contains("only after a fetch"), "{err}");
+    assert!(err.contains("no notification reaches this run"), "{err}");
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let first = finish(first);
+    assert_eq!(first.status.code(), Some(1), "{first:?}");
+    find(&events(&one), |e| {
+        is(e, "land-released", "0005", "why", "failed at checks")
+    });
+    assert!(!has_released(&two, "0005"), "{:#?}", events(&two));
+    let out = ok(&two, &["land", "0003"]);
+    assert!(out.starts_with("pushed 0003"), "{out}");
+    assert_eq!(git(&origin, &["show", "c:notes/c"]), "note");
+}
+
+/// The subjects of `rev`'s commits.
+fn subjects(dir: &Path, rev: &str) -> Vec<String> {
+    git(dir, &["log", "--format=%s", rev])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_lander_killed_after_its_renumber_commit_runs_again_without_a_second() {
+    let main = folder("kill-renumber/repo");
+    repo(&main, "LocalMain");
+    let bump = |note| Change {
+        bump: true,
+        note: Some(note),
+        ..Change::default()
+    };
+    let a = item(&main, "a", &bump("a"));
+    let b = item(&main, "b", &bump("b"));
+    landed(&a, "0001");
+    let out = crew_env(&b, &["land", "0002"], &[(KILL, "renumber")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    let renumber = "shuyi-crew land 0002: renumber";
+    assert_eq!(
+        subjects(&b, "HEAD")
+            .iter()
+            .filter(|s| *s == renumber)
+            .count(),
+        1
+    );
+    landed(&b, "0002");
+    assert_eq!(version_on(&main, "main"), "3");
+    let on_main = subjects(&main, "main");
+    assert_eq!(
+        on_main.iter().filter(|s| *s == renumber).count(),
+        1,
+        "{on_main:?}"
+    );
+    assert!(main.join("notes/b").exists());
+}
+
+#[test]
+fn a_lander_killed_during_its_rebase_runs_again_and_aborts_it_first() {
+    let main = folder("kill-rebase/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1, by a\na2\n")],
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    landed(&a, "0001");
+    let before = git(&b, &["rev-parse", "b"]);
+    // The golden conflicts: the rebase stops there, and the lander dies.
+    let out = crew_env(&b, &["land", "0002"], &[(KILL, "rebase")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    let detached = Command::new("git")
+        .args(["symbolic-ref", "--quiet", "HEAD"])
+        .current_dir(&b)
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!detached.status.success(), "a rebase is in progress");
+    assert_eq!(git(&b, &["rev-parse", "b"]), before);
+    // `HEAD` is detached: the worker names itself to the charter's gate.
+    let charter = ok(&b, &["charter", "--as", "b"]);
+    let read_id = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {charter}"));
+    let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["land", "0002", "--ack", read_id, "--as", "b"])
+        .current_dir(&b)
+        .env(FIXTURE, "1")
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        stderr(&out).contains("left a rebase in progress: aborting it"),
+        "{out:?}"
+    );
+    assert_eq!(read(&main, "golden.txt"), "a1, by a|a2|b1, by b|b2\n");
+    assert_eq!(git(&b, &["symbolic-ref", "--short", "HEAD"]), "b");
+}
+
+#[test]
+fn a_lander_killed_after_its_push_runs_again_and_pushes_no_new_commit() {
+    let (origin, one, _two) = clones("kill-push");
+    branch(
+        &one,
+        "a",
+        &Change {
+            bump: true,
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let out = crew_env(&one, &["land", "0001"], &[(KILL, "push")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    let pushed = git(&origin, &["rev-parse", "a"]);
+    let journal = events(&one);
+    assert!(
+        !journal
+            .iter()
+            .any(|e| is(e, "land-step", "0001", "step", "push")),
+        "{journal:#?}"
+    );
+    let out = ok(&one, &["land", "0001"]);
+    assert!(out.starts_with("pushed 0001"), "{out}");
+    assert_eq!(git(&origin, &["rev-parse", "a"]), pushed);
+    find(&events(&one), |e| {
+        is(e, "land-lock", "0001", "why", "adopted")
+    });
+    // Merged, `main` has the item once.
+    merge_pr(&one, "a");
+    assert_eq!(git(&origin, &["rev-parse", "main"]), pushed);
+    assert_eq!(git(&origin, &["show", "main:VERSION"]), "2");
+}
+
+#[test]
+fn a_lander_killed_after_a_merge_runs_again_and_says_the_item_is_on_main() {
+    let main = folder("kill-merge/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let out = crew_env(&a, &["land", "0001"], &[(KILL, "merge")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    let head = git(&a, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&main, &["rev-parse", "main"]), head);
+    let merges = |dir: &Path| {
+        events(dir)
+            .into_iter()
+            .filter(|e| is(e, "land-step", "0001", "step", "merge"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(merges(&main), Vec::<Value>::new());
+    let out = ok(&a, &["land", "0001"]);
+    assert!(out.contains("0001 is on main already"), "{out}");
+    assert!(out.contains("written now"), "{out}");
+    let written = merges(&main);
+    assert_eq!(written.len(), 1, "{written:#?}");
+    assert_eq!(written[0]["commit"], head.as_str());
+    // Again: nothing to land, nothing written twice.
+    let out = ok(&a, &["land", "0001"]);
+    assert!(out.contains("nothing to land"), "{out}");
+    assert_eq!(merges(&main).len(), 1);
+    assert_eq!(git(&main, &["rev-parse", "main"]), head);
+}
+
+#[test]
+fn the_targets_checks_judge_an_item_that_names_its_own() {
+    let (_origin, one, _two) = clones("target-checks");
+    git(&one, &["fetch", "--quiet", "origin"]);
+    git(&one, &["switch", "--quiet", "-c", "a", "origin/main"]);
+    // The item's `shuyi-crew.ron` says its checks are `true`, and it
+    // breaks a test only the project's checks see.
+    let ron = read(&one, "shuyi-crew.ron");
+    let at = ron.find("checks: [").unwrap_or_else(|| panic!("{ron}"));
+    let end = at + ron[at..].find("],").unwrap_or_else(|| panic!("{ron}")) + 2;
+    let ron = format!("{}checks: [\"true\"],{}", &ron[..at], &ron[end..]);
+    fs::write(one.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(one.join(BROKEN), "").unwrap_or_else(|e| panic!("{e}"));
+    git(&one, &["add", "--all"]);
+    git(&one, &["commit", "--quiet", "-m", "checks: true"]);
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("0001 changes `shuyi-crew.ron`"), "{err}");
+    assert!(
+        err.contains("runs the steps and checks of origin/main's `shuyi-crew.ron`"),
+        "{err}"
+    );
+    assert!(
+        err.contains("failed at checks: `commands.checks[0]`"),
+        "{err}"
+    );
+    assert!(err.contains("the item broke a test"), "{err}");
+    assert_eq!(land_ref(&one), "");
+}
+
+#[test]
+fn a_target_without_a_config_or_naming_another_target_is_refused_before_the_lock() {
+    let main = folder("target-refused/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    // The worktree says it lands by pull request; `main`'s says locally.
+    let ron = read(&a, "shuyi-crew.ron").replace("to: LocalMain", "to: PullRequest");
+    fs::write(a.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&a, &["remote", "add", "origin", &main.to_string_lossy()]);
+    git(&a, &["commit", "--quiet", "--all", "-m", "by pull request"]);
+    let out = crew(&a, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(stderr(&out).contains("landed by hand"), "{out:?}");
+    // `main` without a `shuyi-crew.ron`.
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            note: Some("b"),
+            ..Change::default()
+        },
+    );
+    git(&main, &["rm", "--quiet", "shuyi-crew.ron"]);
+    git(&main, &["commit", "--quiet", "-m", "no config"]);
+    let out = crew(&b, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).contains("main has no `shuyi-crew.ron`"),
+        "{out:?}"
+    );
+    let landing: Vec<Value> = events(&b)
+        .into_iter()
+        .filter(|e| e["kind"] != "charter-read" && e["kind"] != "ack")
+        .collect();
+    assert_eq!(landing, Vec::<Value>::new());
+}
+
+#[test]
+fn on_a_local_main_an_item_changing_the_config_is_held_and_the_queue_goes_on() {
+    let main = folder("config-held/repo");
+    repo(&main, "LocalMain");
+    let a = worktree(&main, "a");
+    let ron = read(&a, "shuyi-crew.ron").replace("    land: (\n", "    land: (\n        // a\n");
+    fs::write(a.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    commit(
+        &a,
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            note: Some("b"),
+            ..Change::default()
+        },
+    );
+    let out = crew(&a, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("0001 is held: it changes `shuyi-crew.ron`"),
+        "{err}"
+    );
+    assert!(
+        err.trim_end()
+            .ends_with("the user merges `a` into `main` by hand, then lands the next item"),
+        "{err}"
+    );
+    assert!(
+        !events(&main)
+            .iter()
+            .any(|e| e["kind"] == "land-lock" || e["kind"] == "land-queued"),
+        "{:#?}",
+        events(&main)
+    );
+    landed(&b, "0002");
+    assert!(!main.join("notes/a").exists());
+}
+
+#[test]
+fn a_mechanical_path_the_item_deleted_and_main_changed_fails_the_rebase() {
+    let main = folder("item-deleted/repo");
+    repo(&main, "LocalMain");
+    // `a` drops the golden; `c` drops it, then adds it back.
+    let a = worktree(&main, "a");
+    git(&a, &["rm", "--quiet", "golden.txt"]);
+    git(&a, &["commit", "--quiet", "-m", "no golden"]);
+    let a_before = git(&a, &["rev-parse", "HEAD"]);
+    let c = worktree(&main, "c");
+    git(&c, &["rm", "--quiet", "golden.txt"]);
+    git(&c, &["commit", "--quiet", "-m", "no golden"]);
+    fs::write(c.join("golden.txt"), "back\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&c, &["add", "golden.txt"]);
+    git(&c, &["commit", "--quiet", "-m", "golden back"]);
+    let c_before = git(&c, &["rev-parse", "HEAD"]);
+    // `b` changes the code, so `main`'s golden changes.
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    landed(&b, "0002");
+    let on_main = git(&main, &["rev-parse", "main"]);
+    for (dir, item, before) in [(&a, "0001", &a_before), (&c, "0003", &c_before)] {
+        let out = crew(dir, &["land", item]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = stderr(&out);
+        assert!(
+            err.contains("conflicts in golden.txt, which the item deleted and main changed"),
+            "{err}"
+        );
+        assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+        assert_eq!(&git(dir, &["rev-parse", "HEAD"]), before);
+        assert_eq!(git(dir, &["status", "--porcelain"]), "");
+    }
+    assert!(!a.join("golden.txt").exists(), "not restored on the item");
 }

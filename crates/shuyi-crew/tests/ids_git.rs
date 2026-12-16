@@ -309,9 +309,19 @@ fn with_origin(root: &Path, ron: Option<&str>) -> (PathBuf, PathBuf) {
         &["remote", "add", "origin", &origin.to_string_lossy()],
     );
     git(&seed_dir, &["push", "--quiet", "origin", "main"]);
+    // Checked out as committed, whatever the user's `core.autocrlf`: a
+    // `shuyi-crew.ron` written back with other line ends is a change of
+    // it, which `land` holds on a local main (ticket 0031).
     git(
         root,
-        &["clone", "--quiet", &origin.to_string_lossy(), "one"],
+        &[
+            "clone",
+            "--quiet",
+            "--config",
+            "core.autocrlf=false",
+            &origin.to_string_lossy(),
+            "one",
+        ],
     );
     let one = root.join("one");
     identity(&one);

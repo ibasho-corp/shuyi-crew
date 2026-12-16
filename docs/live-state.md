@@ -18,8 +18,10 @@ tracks and `cargo clean` doesn't touch:
 | `lock.holder` | who holds `lock`: `pid <pid> at <seconds since the Unix epoch>`, written by the holder once it holds it, emptied when it lets go |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
-| `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it ([`land.md`](land.md)) |
-| `land/<item>/<step>.log` | each landing step's output |
+| `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it: its item, branch and attempt ([`land.md`](land.md)) |
+| `land/<item>/<attempt>/<step>.log` | each landing step's output, a folder an attempt |
+| `land/<item>/lander.lock`, `lander.holder` | held while a lander of the item runs in this clone, so a second `land` of it is queued before it touches the worktree (ticket 0031) |
+| `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is
@@ -75,7 +77,8 @@ Each line is a JSON object, its schema
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
   `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`, and `land-lock`,
-  `land-step`, `floor` and `push-main`, a landing's
+  `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
+  and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
   `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
@@ -548,8 +551,11 @@ run has its outcome already, or that ends a session of a run that isn't
 open, a `problem` written from another item's run, a `problem
 --resolve` while its `--ref` question has no answer, and a refused
 `--ack` ([`charter.md`](charter.md)). Their text starts `refused:` (an
-`--ack` refusal's `ack-refused:`). `land`'s holds still exit 1 until
-ticket 0031 gives them this code.
+`--ack` refusal's `ack-refused:`). So are `land`'s holds (ticket
+0031): a landing queued while another holds the land lock (with or
+past its `--wait`), an item that changes `shuyi-crew.ron` landing on a
+local `main`, and `push-main` with no answer it accepts. None of them
+changed anything.
 
 A call that timed out (ticket 0024) is an error, exit 1, never a
 refusal, whatever its text (ticket 0062): what the state says is

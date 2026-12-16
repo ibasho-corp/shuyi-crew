@@ -17,8 +17,13 @@
 //!   ([`Pending`], ticket 0059).
 //! - `land.lock`: the land lock of a project that lands on its local
 //!   `main`, held by the system while its lander runs ([`LandLock`]), and
-//!   `land.holder`, which landing holds it; `land/`, each landing step's
-//!   output (ticket 3704).
+//!   `land.holder`, which landing holds it ([`LandHolder`]); `land/`, each
+//!   landing step's output (ticket 3704), and `land/<item>/lander.lock`
+//!   and `lander.holder`, held while a lander of the item runs in this
+//!   clone, so a second never touches its worktree (ticket 0031).
+//! - `clone-id`: this clone's id, written once at its first use
+//!   ([`Store::clone_id`]): a landing's attempt is `<clone>-<folder>`, so
+//!   two clones' attempts never share a name (ticket 0031).
 //! - `watch.pass`: when a watcher's pass last ended, for `status`'s clock
 //!   (ticket 0017).
 //!
@@ -55,6 +60,9 @@ const JOURNAL: &str = "journal.jsonl";
 const CLAIMS: &str = "claims.ron";
 const LAND_LOCK: &str = "land.lock";
 const LAND_HOLDER: &str = "land.holder";
+const LANDER_LOCK: &str = "lander.lock";
+const LANDER_HOLDER: &str = "lander.holder";
+const CLONE_ID: &str = "clone-id";
 const WATCH_PASS: &str = "watch.pass";
 
 /// One line of the journal.
@@ -193,7 +201,10 @@ pub enum Kind {
         why: Option<String>,
     },
     /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
-    /// `action` is `take`, `wait` or `release`.
+    /// `action` is `take` or `release` (`landed`, `merged`, `adopter
+    /// broken`); `wait`, and a `release` with the item not on `main`, only
+    /// in a journal written before ticket 0031, which writes
+    /// [`Kind::LandQueued`] and [`Kind::LandReleased`] for them.
     LandLock {
         /// The item whose landing holds it, or waits for it.
         item: String,
@@ -203,6 +214,43 @@ pub enum Kind {
         /// `take`, `wait` or `release`.
         action: String,
         /// Why: `taken`, `adopted`, who holds it, or why it is let go of.
+        why: String,
+        /// A `take`'s attempt, `<clone>-<folder>` (ticket 0031): the lock
+        /// names it, and a holder is this clone's only when this journal
+        /// has its `take`. None before ticket 0031.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<String>,
+    },
+    /// `item`'s landing is queued (ticket 0031): another landing holds the
+    /// land lock, and `land` returned at once, exit 3 (or past its
+    /// `--wait`). Each holder field is `null` when its record can't be
+    /// read.
+    LandQueued {
+        /// The item queued.
+        item: String,
+        /// The holder's item.
+        behind: Option<String>,
+        /// The holder's branch (the event's own `branch` is the writer's).
+        behind_branch: Option<String>,
+        /// The holder's attempt, `<clone>-<folder>`; `null` for a lock
+        /// taken before ticket 0031.
+        attempt: Option<String>,
+    },
+    /// The land lock of `item`'s landing was let go of with the item not
+    /// on `main` (ticket 0031): a failed step, a stop, its pull request
+    /// closed, its lander gone, or `land --break`. A run queued behind it
+    /// runs `land` again.
+    LandReleased {
+        /// The item whose lock it was.
+        item: String,
+        /// Its branch (the event's own `branch` is the writer's, which may
+        /// be another landing's).
+        item_branch: String,
+        /// Its landing's attempt; `null` for a lock taken before ticket
+        /// 0031.
+        attempt: Option<String>,
+        /// Why: `failed at <step>`, `stopped at <step>`, `closed`,
+        /// `holder-gone` or `broken`.
         why: String,
     },
     /// A step of `item`'s landing ran: `rebase`, a project command
@@ -750,8 +798,57 @@ pub struct Store {
     dir: PathBuf,
 }
 
-/// The land lock of a project landing on its local `main`, held until
-/// this is dropped or its process ends.
+/// Who holds a land lock in this clone: `land.holder`, or a lander's own
+/// `land/<item>/lander.holder` (ticket 0031), as its holder wrote it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LandHolder {
+    /// The item landing.
+    pub item: String,
+    /// Its branch.
+    pub branch: String,
+    /// Its attempt, `<clone>-<folder>`; none in a record written before
+    /// ticket 0031.
+    pub attempt: Option<String>,
+}
+
+impl LandHolder {
+    /// Its record: one `key: value` line each.
+    pub fn text(&self) -> String {
+        let attempt = self
+            .attempt
+            .as_ref()
+            .map_or_else(String::new, |a| format!("attempt: {a}\n"));
+        format!("item: {}\nbranch: {}\n{attempt}", self.item, self.branch)
+    }
+
+    /// The holder a record's `text` names, if it names one; a record
+    /// written before ticket 0031, `<item> on <branch>`, too.
+    pub fn read(text: &str) -> Option<Self> {
+        let field = |key: &str| {
+            text.lines().find_map(|l| {
+                l.strip_prefix(key)
+                    .and_then(|r| r.strip_prefix(": "))
+                    .map(|v| v.trim().to_owned())
+            })
+        };
+        if let (Some(item), Some(branch)) = (field("item"), field("branch")) {
+            return Some(Self {
+                item,
+                branch,
+                attempt: field("attempt"),
+            });
+        }
+        let (item, branch) = text.trim().split_once(" on ")?;
+        Some(Self {
+            item: item.to_owned(),
+            branch: branch.to_owned(),
+            attempt: None,
+        })
+    }
+}
+
+/// The land lock of a project landing on its local `main`, or a lander's
+/// own lock of its item, held until this is dropped or its process ends.
 pub struct LandLock {
     holder: PathBuf,
     _lock: File,
@@ -810,6 +907,47 @@ impl LockHolder {
             at: at.parse().ok()?,
         })
     }
+}
+
+/// Takes the file lock `path` for `holder`, written to `holder_path` once
+/// held; `Ok(None)` while another process holds it.
+fn try_file_lock(
+    path: &Path,
+    holder_path: &Path,
+    holder: &LandHolder,
+) -> Result<Option<LandLock>, String> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => {
+            fs::write(holder_path, holder.text())
+                .map_err(|e| format!("{}: {e}", holder_path.display()))?;
+            Ok(Some(LandLock {
+                holder: holder_path.to_path_buf(),
+                _lock: file,
+            }))
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: can't lock: {e}", path.display())),
+    }
+}
+
+/// `git hash-object` of `text`, written to a file of its own in `dir`
+/// first (git, run by [`git::text`], is waited for under its deadline).
+fn hash_object(dir: &Path, text: &str) -> Result<String, String> {
+    let seed = dir.join(format!("{CLONE_ID}.{}.seed", std::process::id()));
+    fs::write(&seed, text).map_err(|e| format!("{}: {e}", seed.display()))?;
+    let id = git::text(dir, &["hash-object", "--", &seed.to_string_lossy()]);
+    let _ = fs::remove_file(&seed);
+    let id = id?;
+    if id.is_empty() {
+        return Err("`git hash-object` printed nothing".to_owned());
+    }
+    Ok(id)
 }
 
 /// The error of a wait for the lock that ended at `secs` seconds, while
@@ -903,28 +1041,71 @@ impl Store {
     /// Takes the land lock for `holder` (who lands what), or `Ok(None)`
     /// while another lander holds it. The system lets go of it when its
     /// process ends, a crash too.
-    pub fn try_land(&self, holder: &str) -> Result<Option<LandLock>, String> {
-        let path = self.dir.join(LAND_LOCK);
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        match file.try_lock() {
-            Ok(()) => {
-                let holder_path = self.dir.join(LAND_HOLDER);
-                fs::write(&holder_path, holder)
-                    .map_err(|e| format!("{}: {e}", holder_path.display()))?;
-                Ok(Some(LandLock {
-                    holder: holder_path,
-                    _lock: file,
-                }))
+    pub fn try_land(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
+        try_file_lock(
+            &self.dir.join(LAND_LOCK),
+            &self.dir.join(LAND_HOLDER),
+            holder,
+        )
+    }
+
+    /// Takes the lock of `holder.item`'s lander in this clone (ticket
+    /// 0031), or `Ok(None)` while another lander of the item runs here:
+    /// held for the lander's whole life, so a second `land` of the item
+    /// never touches the worktree the first one works in. The system lets
+    /// go of it when its process ends, a crash too.
+    pub fn try_lander(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
+        let dir = self.dir.join("land").join(&holder.item);
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        try_file_lock(&dir.join(LANDER_LOCK), &dir.join(LANDER_HOLDER), holder)
+    }
+
+    /// Who runs a lander of `item` in this clone, as it wrote it; `None`
+    /// when none does, or its record is empty.
+    pub fn lander_holder(&self, item: &str) -> Option<LandHolder> {
+        let path = self.dir.join("land").join(item).join(LANDER_HOLDER);
+        LandHolder::read(&fs::read_to_string(path).unwrap_or_default())
+    }
+
+    /// This clone's id, `<git common dir>/shuyi-crew/clone-id`: written once,
+    /// at its first use, as the `git hash-object` of the host's name, this
+    /// folder's absolute path and the clock in nanoseconds (ticket 0031).
+    /// Two clones, on one machine or two, never share one.
+    pub fn clone_id(&self) -> Result<String, String> {
+        let path = self.dir.join(CLONE_ID);
+        let read = || {
+            fs::read_to_string(&path)
+                .ok()
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty())
+        };
+        if let Some(id) = read() {
+            return Ok(id);
+        }
+        let dir = fs::canonicalize(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seed = format!(
+            "{}\n{}\n{nanos}\n",
+            sysinfo::System::host_name().unwrap_or_default(),
+            dir.display()
+        );
+        let id = hash_object(&self.dir, &seed)?;
+        // Written whole beside it, then linked into place, which fails when
+        // another writer got there first: its id is the clone's then.
+        let new = self
+            .dir
+            .join(format!("{CLONE_ID}.{}.new", std::process::id()));
+        fs::write(&new, format!("{id}\n")).map_err(|e| format!("{}: {e}", new.display()))?;
+        let linked = fs::hard_link(&new, &path);
+        let _ = fs::remove_file(&new);
+        match linked {
+            Ok(()) => Ok(id),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                read().ok_or_else(|| format!("{}: written by another, but empty", path.display()))
             }
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(e)) => {
-                Err(format!("{}: can't lock: {e}", path.display()))
-            }
+            Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
 
@@ -964,9 +1145,10 @@ impl Store {
             .ok()
     }
 
-    /// Who holds the land lock, as its holder wrote it; empty when none.
-    pub fn land_holder(&self) -> String {
-        fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default()
+    /// Who holds the land lock, as its holder wrote it; `None` when none
+    /// does, or its record is empty.
+    pub fn land_holder(&self) -> Option<LandHolder> {
+        LandHolder::read(&fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default())
     }
 
     /// Every whole event in the journal, in order; a last line without its
@@ -1841,26 +2023,90 @@ mod tests {
     #[test]
     fn the_land_lock_is_one_holders_until_dropped() {
         let store = temp("land");
+        let holder = |item: &str, branch: &str| LandHolder {
+            item: item.to_owned(),
+            branch: branch.to_owned(),
+            attempt: Some(format!("c-{item}")),
+        };
         let held = store
-            .try_land("0001 on a")
+            .try_land(&holder("0001", "a"))
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("not taken"));
-        assert_eq!(store.land_holder(), "0001 on a");
+        // The holder reads back, its attempt too.
+        assert_eq!(store.land_holder(), Some(holder("0001", "a")));
         assert!(
             store
-                .try_land("0002 on b")
+                .try_land(&holder("0002", "b"))
                 .unwrap_or_else(|e| panic!("{e}"))
                 .is_none()
         );
         drop(held);
-        assert_eq!(store.land_holder(), "");
+        assert_eq!(store.land_holder(), None);
         assert!(
             store
-                .try_land("0002 on b")
+                .try_land(&holder("0002", "b"))
                 .unwrap_or_else(|e| panic!("{e}"))
                 .is_some()
         );
+        // A lander's own lock is its item's: another item's lander runs.
+        let lander = store
+            .try_lander(&holder("0003", "c"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("not taken"));
+        assert_eq!(store.lander_holder("0003"), Some(holder("0003", "c")));
+        assert!(
+            store
+                .try_lander(&holder("0003", "c"))
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_none()
+        );
+        assert!(
+            store
+                .try_lander(&holder("0004", "d"))
+                .unwrap_or_else(|e| panic!("{e}"))
+                .is_some()
+        );
+        drop(lander);
+        assert_eq!(store.lander_holder("0003"), None);
         let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn a_land_holder_reads_back_and_an_old_one_reads() {
+        let new = LandHolder {
+            item: "0001".to_owned(),
+            branch: "t0001-x/y".to_owned(),
+            attempt: Some("ab12-1765500000-42".to_owned()),
+        };
+        assert_eq!(LandHolder::read(&new.text()), Some(new.clone()));
+        let none = LandHolder {
+            attempt: None,
+            ..new
+        };
+        assert_eq!(LandHolder::read(&none.text()), Some(none.clone()));
+        // Written before ticket 0031: `<item> on <branch>`.
+        assert_eq!(LandHolder::read("0001 on t0001-x/y"), Some(none));
+        assert_eq!(LandHolder::read(""), None);
+    }
+
+    /// Two clones get two ids, each kept once written; so two attempts
+    /// whose log folders have the same name name two attempts.
+    #[test]
+    fn two_clones_have_two_ids_and_keep_them() {
+        let one = temp("clone-one");
+        let two = temp("clone-two");
+        let a = one.clone_id().unwrap_or_else(|e| panic!("{e}"));
+        let b = two.clone_id().unwrap_or_else(|e| panic!("{e}"));
+        assert_ne!(a, b);
+        assert!(
+            a.len() >= 40 && a.chars().all(|c| c.is_ascii_hexdigit()),
+            "{a}"
+        );
+        assert_eq!(one.clone_id().as_deref(), Ok(a.as_str()));
+        let folder = "1765500000-42";
+        assert_ne!(format!("{a}-{folder}"), format!("{b}-{folder}"));
+        let _ = fs::remove_dir_all(&one.dir);
+        let _ = fs::remove_dir_all(&two.dir);
     }
 
     #[test]
@@ -2072,6 +2318,19 @@ mod tests {
                 lock: w(),
                 action: w(),
                 why: w(),
+                attempt: None,
+            },
+            Kind::LandQueued {
+                item: w(),
+                behind: None,
+                behind_branch: None,
+                attempt: None,
+            },
+            Kind::LandReleased {
+                item: w(),
+                item_branch: w(),
+                attempt: None,
+                why: w(),
             },
             Kind::LandStep {
                 item: w(),
@@ -2155,6 +2414,27 @@ mod tests {
                 reported: Box::default(),
             },
         ]
+    }
+
+    /// Guard of ticket 0031: every kind, in an event, reads back as it
+    /// was written. A kind's field named as one of the event's own
+    /// (`branch`, `head`, `at`, `id`, `v`) writes that key twice, and makes
+    /// the whole journal unreadable.
+    #[test]
+    fn every_kind_reads_back_inside_an_event() {
+        for kind in samples() {
+            let event = Event {
+                v: VERSION,
+                id: "E1".to_owned(),
+                at: 1,
+                branch: Some("writer".to_owned()),
+                head: Some("h".to_owned()),
+                kind,
+            };
+            let line = serde_json::to_string(&event).unwrap_or_else(|e| panic!("{e}"));
+            let back: Event = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            assert_eq!(back, event, "{line}");
+        }
     }
 
     /// The schema file names every kind, and each kind's fields, as the
