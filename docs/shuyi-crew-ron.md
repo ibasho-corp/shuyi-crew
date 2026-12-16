@@ -164,13 +164,13 @@ usage (exit 2); a line of `items` whose id isn't one is an error.
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table"}]}`; `exclusive`, `paths` and `label` may be left out (`false`, none, none); `label` is the resource's plain name in the user's text of a refusal | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
-| `shuyi-crew plan [--agents <n>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
+| `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is |
 | `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), then `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
 | `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
 | `shuyi-crew charter [--as <worker>]` | `charter` | text, verbatim | the rules in their canonical text, `---`, their digest and a read id; [`charter.md`](charter.md) |
-| `shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>]` | `brief`, `charter`, then what `plan` runs | text; `charter`'s rules are its list lines led by a code span | the state in one budgeted answer; [`status.md`](status.md) |
+| `shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>] [--usage <file>]` | `brief`, `charter`, then what `plan` runs | text; `charter`'s rules are its list lines led by a code span | the state in one budgeted answer; [`status.md`](status.md) |
 | `shuyi-crew context <item> [--budget <bytes>] [--since <digest>] [--as <worker>] [--json]` | `footprint`, `context.item`, `charter`, then `context.decisions`, `context.outlines` and `context.docs`, the item's paths on their standard input, one a line, and in `{paths}` | `footprint`: JSON; `context.item`: JSON ([`schemas/item.v1.json`](schemas/item.v1.json)); the rest: text, taken as given | what the item needs in one pack within the budget, and a read id; [`context.md`](context.md) |
 | `shuyi-crew report <item> --file <json> [--agents <n>] [--branch <b>]` | `footprint`, `{id}` the item; `resources`, each changed path on its standard input | JSON | the paths the branch changed against the `main` it lands on (`land.main`, `origin/` before it for a pull request) and how many fall outside the item's footprint, journaled as a `report` event (ticket 3708) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
@@ -264,8 +264,9 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   only an older version could claim, stops `plan` (exit 1) until its
   branch lets go of it. The cap in a why's `cap: n of m running`
   counts these branches on both sides.
-- The cap is `cap`'s: the lower of `--agents` and the building sessions
-  the machine fits.
+- The cap is `cap`'s: the lowest of the building sessions the machine
+  fits, the usage window's share and `--agents` when the user gave one
+  (below).
 - The planner's weights and thresholds are its defaults: nothing
   learned yet.
 - The planner's `check` runs on the graph first; an item a problem names
@@ -293,10 +294,57 @@ reads:
 A run starts at most as many building sessions at once as the machine
 fits: its logical cores, its free memory and the free disk on the
 worktrees' volume, each divided by what `session` says one session needs
-(each at least 1), and the lowest of the three. The user's agent count
-caps it again (`shuyi-crew cap --agents <n>` prints both and why, and
-whose need it used: the `shuyi-crew.ron` in the current folder's, or the
-default when there is no file or it sets no `session`). With more than
+(each at least 1), and the lowest of the three. The cap is automatic:
+the user names a goal, never a count. An agent count the user
+volunteers caps it again (`shuyi-crew cap --agents <n>` prints both and
+why, and whose need it used: the `shuyi-crew.ron` in the current
+folder's, or the default when there is no file or it sets no
+`session`).
+
+### The usage window
+
+Where the harness reports its subscription's usage window, the cap
+slows before the harness refuses (ticket 0050). `shuyi-crew usage record
+--harness <name>` reads the harness's JSON on its standard input (64 KiB
+at most; more is refused) and keeps the latest reading in `<git common
+dir>/shuyi-crew/usage-window.json` ([`live-state.md`](live-state.md)),
+with the time it was recorded; input with no window keeps nothing and
+exits 0, so a hook that calls it never stalls. It reads:
+
+- **Claude Code** (`claude-code`): the status line's input,
+  `rate_limits.five_hour` and `rate_limits.seven_day`, each a
+  `used_percentage` and a `resets_at` in epoch seconds; or the same
+  windows at the top of the JSON, as the mod passes `$.session.usage()`'s
+  answer (snake or camel case, `resets_at` an RFC 3339 string too). The
+  mod calls it on its refresh (0046).
+- **Codex** (`codex`): nothing. No hook input carries a window, only
+  `token_usage`; its cap is the machine's.
+
+A percentage is a whole number, rounded up, read from the JSON number's
+text without a float (`79.2` is 80), and clamped to 0..=100. A window
+whose reset is more than eight days away is skipped, with a warning.
+
+A reading counts only before its window's `resets_at`. At 100% it stays
+in force until then, whatever its age; under 100% it counts while it is
+also under 30 minutes old. For each window that counts, with `fit` the
+machine's fit and `u` the percentage used, the window's share is:
+
+| `u` | share |
+|---|---|
+| under 50 | no bound |
+| 50 to 99 | `max(1, fit * (100 - u) / 50)`, rounded down |
+| 100 | 0: paused until `resets_at` |
+
+At a fit of 10, 50% used leaves 10, 60% 8, 80% 4, 90% 2, 99% 1. The
+cap is the lowest of the fit, each window's share and the user's count.
+The lower window binds, the weekly one on a tie; on a tie with the
+machine or the user's count, those bind. `cap`, `plan` and `status` read
+the kept reading, or the file `--usage <file>` names. `cap` prints each
+window that counts on a `usage:` line, and the bound in plain words on
+its `cap:` line: `slowing down: 80% of this week's usage used, resets in
+2 days`, or at 0, `paused: this week's usage is used up, resets in
+4h10m`. `plan` says it on its standard error. With no reading, all three
+print what they did before. With more than
 one session building, each gets the machine's cores divided among them,
 as `{jobs}` in its `checks` commands: a Rust project writes `cargo build
 --jobs {jobs}` so ten builds don't each claim every core. Until a run

@@ -9,13 +9,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
-use shuyi_crew::cap::Bound;
+use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{BUDGET, CapLine, CheckIn, ProblemIn, RunningIn, Status, StatusInput};
 
 use crate::charter;
@@ -27,6 +27,7 @@ use crate::store::{Event, Kind, open_starts};
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
 \x20 shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>]
+            [--usage <file>]
                                   the work's state in one answer of at most
                                   <bytes> (6144): the brief, the charter's
                                   digest, the runs, the next wave with each
@@ -52,6 +53,8 @@ pub struct Args {
     pub since: Option<String>,
     /// The user's agent count.
     pub agents: Option<u32>,
+    /// A usage reading's file, read instead of the one kept.
+    pub usage: Option<PathBuf>,
 }
 
 /// `words`, after `status`, as its arguments.
@@ -61,6 +64,7 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
         budget: BUDGET,
         since: None,
         agents: None,
+        usage: None,
     };
     loop {
         words = match words {
@@ -86,6 +90,10 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
                     })?);
                 rest
             }
+            ["--usage", f, rest @ ..] => {
+                args.usage = Some(PathBuf::from(f));
+                rest
+            }
             [other, ..] => return Err(format!("`status` doesn't take `{other}`")),
         };
     }
@@ -103,7 +111,11 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let now = charter::read(root, &config.commands)?;
     // One snapshot of the store: the plan, the running rows and the ages
     // all come from what `wave` read under one lock.
-    let planned = plan::wave(root, config, args.agents)?;
+    let planned = plan::wave(root, config, args.agents, args.usage.as_deref())?;
+    let (note, widest_note) = (
+        planned.cap.as_ref().and_then(|c| UsageNote::of(c, false)),
+        planned.cap.as_ref().and_then(|c| UsageNote::of(c, true)),
+    );
     let (live, events) = (planned.live, planned.events);
 
     let mut by_item: BTreeMap<String, u64> = BTreeMap::new();
@@ -120,16 +132,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         brief,
         rules: charter::rule_ids(&now.text),
         charter: now.digest,
-        cap: planned.cap.map(|c| CapLine {
-            cap: c.cap,
-            agents: c.agents,
-            sessions: c.fit.sessions,
-            bound: match c.bound {
-                Bound::Agents => "agents".to_owned(),
-                Bound::Machine(_) => "machine".to_owned(),
-            },
-            sessions_bound: c.fit.bound.name().to_owned(),
-        }),
+        cap: planned.cap.map(cap_line),
         running: live
             .iter()
             .map(|r| RunningIn {
@@ -167,7 +170,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let whole = shuyi_crew_plan::status(&input, args.budget);
     let measure = |s: &Status| {
         let widest = Clock::widest(s, run_began.is_some());
-        render(s, &digest_of(s), &widest, args.json).len()
+        render(s, &digest_of(s), &widest, widest_note.as_ref(), args.json).len()
     };
     let status = shuyi_crew_plan::fit(whole, args.budget, measure);
     let digest = digest_of(&status);
@@ -190,14 +193,108 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         }
         return Ok(ExitCode::SUCCESS);
     }
-    print!("{}", render(&status, &digest, &clock, args.json));
+    print!(
+        "{}",
+        render(&status, &digest, &clock, note.as_ref(), args.json)
+    );
     Ok(ExitCode::SUCCESS)
 }
 
-/// The answer as printed: text, or JSON and a newline.
-fn render(status: &Status, digest: &str, clock: &Clock, json: bool) -> String {
+/// The usage window in force under the cap, beside the answer like the
+/// clock: outside its digest, since its ages move (ticket 0050).
+#[derive(Debug, Clone, Serialize)]
+struct UsageNote {
+    /// Each window that counts.
+    usage: Vec<WindowRow>,
+    /// Why the cap is what it is, in plain words.
+    why: String,
+}
+
+/// One window of the reading in force.
+#[derive(Debug, Clone, Serialize)]
+struct WindowRow {
+    /// `five_hour` or `seven_day`.
+    window: &'static str,
+    /// The percentage used, 0 to 100.
+    used: u32,
+    /// When it resets, seconds since the Unix epoch.
+    resets_at: u64,
+    /// The seconds until then.
+    resets_in: u64,
+    /// The reading's age, in seconds.
+    age: u64,
+}
+
+impl UsageNote {
+    /// The note of `cap`, `None` without a reading in force; `widest`, its
+    /// times at their widest, for the budget's reserve.
+    fn of(cap: &Cap, widest: bool) -> Option<Self> {
+        let mut cap = *cap;
+        let usage = cap.usage.as_mut()?;
+        if widest {
+            usage.now = 0;
+            usage.recorded_at = 0;
+            for w in usage.windows.iter_mut().flatten() {
+                w.resets_at = WIDEST;
+            }
+            if let Bound::Usage(w) = &mut cap.bound {
+                w.resets_at = WIDEST;
+            }
+        }
+        let usage = cap.usage?;
+        let why = shuyi_crew::cap::why(&cap)?;
+        let age = if widest { WIDEST } else { usage.age() };
+        Some(Self {
+            usage: usage
+                .windows
+                .iter()
+                .flatten()
+                .map(|w| WindowRow {
+                    window: w.kind.key(),
+                    used: w.used,
+                    resets_at: w.resets_at,
+                    resets_in: usage.resets_in(w),
+                    age,
+                })
+                .collect(),
+            why,
+        })
+    }
+}
+
+/// The cap as the planner's status shows it.
+fn cap_line(c: Cap) -> CapLine {
+    CapLine {
+        cap: c.cap,
+        agents: c.agents,
+        sessions: c.fit.sessions,
+        bound: match c.bound {
+            Bound::Agents => "agents".to_owned(),
+            Bound::Machine(_) => "machine".to_owned(),
+            Bound::Usage(_) => "usage".to_owned(),
+        },
+        sessions_bound: c.fit.bound.name().to_owned(),
+    }
+}
+
+/// The answer as printed: text, or JSON and a newline; `note`, the usage
+/// window in force, goes into the cap's object, or on its own line.
+fn render(
+    status: &Status,
+    digest: &str,
+    clock: &Clock,
+    note: Option<&UsageNote>,
+    json: bool,
+) -> String {
     if json {
         let mut value = serde_json::to_value(status).unwrap_or(Value::Null);
+        if let (Some(note), Some(Value::Object(cap))) = (note, value.get_mut("cap")) {
+            cap.insert(
+                "usage".to_owned(),
+                serde_json::to_value(&note.usage).unwrap_or(Value::Null),
+            );
+            cap.insert("why".to_owned(), Value::from(note.why.clone()));
+        }
         if let Value::Object(map) = &mut value {
             map.insert("schema".to_owned(), Value::from(SCHEMA));
             map.insert("digest".to_owned(), Value::from(digest));
@@ -210,7 +307,8 @@ fn render(status: &Status, digest: &str, clock: &Clock, json: bool) -> String {
         text.push('\n');
         text
     } else {
-        shuyi_crew_plan::status_text(status, digest) + &clock.text()
+        let usage = note.map_or_else(String::new, |n| format!("usage        {}\n", n.why));
+        shuyi_crew_plan::status_text(status, digest) + &usage + &clock.text()
     }
 }
 
@@ -630,7 +728,8 @@ mod tests {
                 json: true,
                 budget: 100,
                 since: Some("sha256:x".to_owned()),
-                agents: None
+                agents: None,
+                usage: None,
             }
         );
         assert!(parse(&["--budget", "0"]).is_err());
