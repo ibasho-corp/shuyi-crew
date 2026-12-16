@@ -200,7 +200,9 @@ The event's `branch` is the refused one.
 - `plan` reads each open one as a **discovered edge** from the holder's
   item to the refused run's (the item of the open start of the event's
   branch): the holder's goes first, the refused one waits, code
-  `discovered`. An end that `items` doesn't list but that runs is drawn
+  `discovered`, its why `<item> waits: <resources> held exclusively by
+  <holder's item>`. A holder that refused one run on two resources is
+  one edge, its why naming both. An end that `items` doesn't list but that runs is drawn
   as an item of its own, never planned. A holder in another clone whose
   item is known is a run of `plan`'s that takes no slot, holding those
   resources exclusively. With no `holder_item` (or one that is neither

@@ -390,6 +390,7 @@ fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
             on: holder_item.clone(),
             holder: holder_branch.clone(),
             worker,
+            resources: resources.clone(),
         });
     }
     (found, elsewhere)

@@ -528,6 +528,41 @@
         )),
     ),
     (
+        name: "a discovered blocker with its own why says it",
+        graph: (
+            items: [(id: "1"), (id: "2")],
+            discovered: [(item: "2", on: "1", worker: "w2", why: Some("x, y held exclusively by 1"))],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: discovered,
+                        line: "2 waits: x, y held exclusively by 1",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Discovered,
+                    why: (
+                        code: discovered,
+                        line: "2 waits: x, y held exclusively by 1",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
         name: "an item blocked on a branch whose item is unknown is held naming it, with no edge",
         graph: (items: [(id: "1"), (id: "2")]),
         params: (cap: 3, blocked_on_branch: [("t-a", "2")]),

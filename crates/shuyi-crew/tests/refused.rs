@@ -244,6 +244,15 @@ fn a_refusal_is_one_event_and_an_edge_until_its_holder_releases() {
     assert_eq!(of_kind(&journal, "claim").len(), 1, "it claimed nothing");
     // From the holder's item to the refused run's: 0002 waits.
     assert_eq!(discovered(&main), ["0001 → 0002"]);
+    let plan = plan_json(&main);
+    let edge = plan["edges"]
+        .as_array()
+        .and_then(|e| e.iter().find(|e| e["kind"] == "Discovered"))
+        .unwrap_or_else(|| panic!("no discovered edge: {plan}"));
+    assert_eq!(
+        edge["why"]["line"], "0002 waits: x held exclusively by 0001",
+        "its why names the resource and its holder"
+    );
 
     // Again: no new event, and the refusal names the one there.
     let e = refused(&b);

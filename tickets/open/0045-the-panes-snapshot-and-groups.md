@@ -50,6 +50,15 @@ if not, `cap` has the machine's bound only, and 0050 adds them.
 **Either order with 3710:** if 3710 is done, `level` reads its
 `direction:`'s `control`; if not, `level` is `null`, and 3710 fills it.
 
+**Amended on 2026-12-15** after Nick's merge-order note ("if the CI is
+green, I merge what I want", Nick, 2026-12-15): the pane also shows the
+pull requests waiting for the user's review, which 0054's review level
+decides. **Either order with 0054:** if 0054 is done, `reviews` counts
+the items its last `review` event holds for a sign-off and the course's
+landed items in its end review, and each run's `review` reads that
+event; if not, `reviews` is `{waiting: 0, batch: 0}` and each run's
+`review` is `null`, and 0054 fills them.
+
 ## Nick input
 
 None. Nick signed off the pane's look; what feeds it is technical.
@@ -67,9 +76,12 @@ None. Nick signed off the pane's look; what feeds it is technical.
   goes to stderr).
 - The answer: `cap` and what bound it; `goal`; `level`; `runs`, each
   with its item, title, group, state (`working`, `needs-you`,
-  `waiting`, `snag`, `landed`, `queued`) and `reason`, the conductor's
-  line for the item, else its group's, else `null`; `threads`, each a
-  pair of runs and its unread count; `questions`, a count; `groups`;
+  `waiting`, `snag`, `landed`, `queued`), `reason`, the conductor's
+  line for the item, else its group's, else `null`, and `review`
+  (`sign-off`, `batch` or `null`, 0054's); `threads`, each a
+  pair of runs and its unread count; `questions`, a count; `reviews`,
+  `{waiting, batch}`: the pull requests waiting for the user's review
+  and the landed changes in the course's end review (0054); `groups`;
   `plan_age` in journal events; `digest`. No clock: ages are event
   counts, as in `status`. `--since <digest>` answers
   `{"unchanged":"<digest>"}` when nothing changed.
@@ -151,6 +163,9 @@ None. Nick signed off the pane's look; what feeds it is technical.
       group under `null`; a later call changing one line leaves the
       other groups and lines as they were; `groups` without a fresh
       `--ack` is refused.
+- [ ] Without 0054's `review` events, `reviews` is `{waiting: 0,
+      batch: 0}` and every run's `review` is `null`, and the schema
+      requires both fields.
 - [ ] Two calls on one store give the same bytes; `--since` with that
       digest answers `unchanged`, and after one more journal event it
       doesn't.

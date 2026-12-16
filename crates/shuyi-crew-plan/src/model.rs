@@ -4,6 +4,7 @@
 //! `with_<field>` setters (ADR-0039, ADR-0151); a plain value (an id,
 //! [`Permille`], [`Lift`]) stays exhaustive and says why.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -377,6 +378,11 @@ pub struct Discovered {
     pub on: ItemId,
     /// The worker that found it.
     pub worker: String,
+    /// What blocks it, when the finder says (ticket 0016: `x held
+    /// exclusively by 0001`): the why's text after `<item> waits: `, in
+    /// place of `blocked on <on> (found by <worker>)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 impl Discovered {
@@ -386,6 +392,22 @@ impl Discovered {
             item: item.into(),
             on: on.into(),
             worker: worker.into(),
+            why: None,
+        }
+    }
+
+    /// With this why: what blocks it.
+    #[must_use]
+    pub fn with_why(mut self, why: impl Into<String>) -> Self {
+        self.why = Some(why.into());
+        self
+    }
+
+    /// The why's text after `<item> waits: `.
+    pub(crate) fn reason(&self) -> String {
+        match &self.why {
+            Some(why) => why.clone(),
+            None => format!("blocked on {} (found by {})", self.on, self.worker),
         }
     }
 }

@@ -172,10 +172,7 @@ impl<'x> Live<'x> {
             ));
         }
         for found in self.discovered.iter().filter(|d| d.item == item.id) {
-            reasons.push((
-                Code::Discovered,
-                format!("blocked on {} (found by {})", found.on, found.worker),
-            ));
+            reasons.push((Code::Discovered, found.reason()));
         }
         let mut branches: Vec<&String> = params
             .blocked_on_branch
@@ -582,10 +579,7 @@ fn hard_edges(graph: &Graph, live: &Live<'_>) -> Vec<Edge> {
         if live.ids.binary_search(&&found.item).is_err() {
             continue;
         }
-        let text = format!(
-            "{} waits: blocked on {} (found by {})",
-            found.item, found.on, found.worker
-        );
+        let text = format!("{} waits: {}", found.item, found.reason());
         edges.push(Edge::new(
             found.on.clone(),
             found.item.clone(),

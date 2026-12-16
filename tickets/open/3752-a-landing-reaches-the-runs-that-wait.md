@@ -45,8 +45,9 @@ What exists, and what it lacks:
   comments, not for a merge (checked 2026-12-03, on #809: no event and
   no notification when it merged).
 - 3730 gives `intent`, `reply` (`overlap`, `tell_me`, `concern`, `ack`),
-  `choice` and `agree`. An `agree`'s `Discovered` edge is met when the
-  owner's item is done on `main`, silently: nothing tells the non-owner.
+  `choice` and `agree`. An `agree` is met when the owner's item is done
+  on `main` (it wrote a `Discovered` edge until 3730's amendment of
+  2026-12-15), silently: nothing tells the non-owner.
   No reply kind says "waits".
 - 3751 sends "the landing event of an item on the course (3704)" to the
   runs on that course. 3704's `land` writes it only for an item that
@@ -123,6 +124,26 @@ reads this ticket's `landed` event (so an item merged on GitHub reaches
 the course too) instead of the one from 3704 alone; if not, nothing to
 do (3751 reads `landed`).
 
+**Amended on 2026-12-15** after Nick's merge-order note ("features -->
+why should this matter? if the CI is green, I merge what I want", Nick,
+2026-12-15). Order is kept only where one item fixes another's failure
+(0052); a run that only wants to see another's code before its own
+merges keeps its pull request a draft until that one lands (0053). So a
+`waits` event now carries `reason`, `fixes` or `builds-on`, and the
+`landed` line's next step depends on it: after a `fixes` wait, merge
+`main` and run the checks (the fix should turn them green); after a
+`builds-on` wait, merge `main`, run the checks, and mark the draft
+ready, which 0053 makes `land`'s step. A `Waits on: #N` line is a
+`builds-on` wait. The default reason is `builds-on`, so a wait said
+with no reason never holds another item's landing.
+
+**To 0052 and 0053 (both blocked by this ticket):** this ticket adds
+`reason` to `waits` and `--reason fixes|builds-on` to `wait-for` and
+`reply --kind waits`, with no planner meaning, and words each `landed`
+line by it. 0052 adds a `fixes` wait's `failure` and its refusal
+without one, the reason of each implied wait, and the hold on landing;
+0053 adds the draft and the step that marks it ready.
+
 ## Nick input
 
 None.
@@ -131,17 +152,29 @@ None.
 
 **In:**
 - **A run says what it waits on.** 3730's `reply` gains the kind
-  `waits` (`shuyi work reply E<n> --kind waits --why <text>`), and
-  `shuyi work wait-for <item|PR> --why <text> [--as <run>]` says it with
-  no thread to answer: a journal `waits { run, on, why }` event. `on` is
+  `waits` (`shuyi work reply E<n> --kind waits --why <text> [--reason
+  fixes|builds-on]`), and `shuyi work wait-for <item|PR> --why <text>
+  [--reason fixes|builds-on] [--as <run>]` says it with no thread to
+  answer: a journal `waits { run, on, why, reason }` event. `reason` is
+  `fixes` (the waiter needs `on` to fix a failure it names in `why`) or
+  `builds-on` (the waiter reads or reuses `on`'s code), `builds-on` when
+  left out; the schema reads a `waits` written without it as
+  `builds-on`. `on` is
   an item id, or a PR number that the run resolves to its item from the
   PR's title or branch (`tickets/README.md`, *Pull requests*). A run's
   `waits` is closed by the matching `landed` event, or by the run's own
   `release`.
 - **Implied waits.** A run also waits, without saying so, on each item
-  its own item's `blocked_by` names that is live, on the owner of
-  each of its `Discovered` edges (3730's `agree`), and on the item its
-  open `land-queued` (0031's) names as `behind`.
+  its own item's `blocked_by` names that is live, on the owner of each
+  of its open `agree`s (3730's; an agreement writes no planner edge
+  since 3730's amendment of 2026-12-15), on the holder's item of each
+  of its `Discovered` edges (0016's refused claim, where done), and on
+  the item its open `land-queued` (0031's) names as `behind`. Here an
+  implied wait's line is a `fixes` wait's (below), except a
+  `land-queued`'s, which is 0031's (run `land` again), and an
+  `agree`'s and a `Waits on: #N` line's, which are `builds-on`'s; 0052
+  then makes an `agree --fixes` a `fixes` wait, and the line follows
+  it.
 - **`landed { item, pr, commit, base, title }`**, written once per item, by
   the first writer that sees the item done on `origin/main` (the
   done-on-`main` rule of 3572 and ADR-0187 §2). `base` is `main` just
@@ -159,11 +192,18 @@ None.
 - **Addressing:** a `landed` event reaches every live run with an open
   `waits` on that item (said or implied), and the runs 3730 already
   addresses by shared resources. The line names the item, its title,
-  its PR and the merge's commit, and says what the waiter does next:
-  merge `main` into its branch (the `work-ticket` skill's §6) and carry
-  on. A line that reaches a run by a shared resource (not by a wait)
+  its PR and the merge's commit, and says what the waiter does next,
+  by the wait's `reason`:
+  - `fixes`: merge `main` into its branch (the `work-ticket` skill's
+    §6), run the project's `checks` now, and carry on;
+  - `builds-on`: merge `main`, run the `checks`, then mark its pull
+    request ready: `shuyi work land <item>` again, the step 0053 adds,
+    which marks the draft ready only after the checks pass on the
+    rebased branch; before 0053 is done, the line says to mark it ready
+    by the project's own means once the checks pass.
+  A line that reaches a run by a shared resource (not by a wait)
   also says to run the project's `checks` after that merge, now. A check
-  that fails there is run again in two fresh scratch worktrees, one at
+  that fails at any of these steps is run again in two fresh scratch worktrees, one at
   the merge commit and one at its first parent (the branch before the
   merge), never in the run's own worktree, so neither side has the
   run's uncommitted or ignored files (an edit git kept through the
@@ -192,8 +232,12 @@ None.
   `work-ticket` skill does, `engine#3760`, after a `waits` reply,
   `engine#3769`). `shuyi work` reads those lines of the open PRs as
   implied waits too, so a lost journal can rebuild the waits from the
-  open PRs. The step after a `landed` line, in Shuyi Crew's own
-  `conduct` skill (3708), is: merge `main` into the branch.
+  open PRs; such a wait is `builds-on` (a `fixes` wait rebuilt from a
+  PR body loses its reason, a documented limit: it still holds the
+  waiter's own pull request as a draft, 0053). The step after a
+  `landed` line, in Shuyi Crew's own `conduct` skill (3708), is: merge
+  `main` into the branch and run the checks; after a `builds-on` wait,
+  then `land` the item again, which marks its draft ready (0053).
 - **Who wakes an idle waiter.** 3731's push is a step of the session
   that writes a message, and a `landed` event written by a `shuyi work` call
   from a terminal has no session behind it. So a *pending wake* is
@@ -309,16 +353,17 @@ skills 150).
 
 ## Implementation steps
 
-1. The `waits` and `landed` events in the journal's schema (3703's),
-   a new minor version.
-2. `reply --kind waits` and `wait-for`, with the PR-to-item resolution.
+1. The `waits` (with `reason`) and `landed` events in the journal's
+   schema (3703's), a new minor version.
+2. `reply --kind waits` and `wait-for`, with `--reason` and the
+   PR-to-item resolution.
 3. `shuyi work landed --since <old> <new>`: the done items between two
    commits, the events, the addressing; pure where it can be, with unit
    tests.
 4. The check on every `shuyi work` answer.
 5. `land`'s event.
-6. The open PRs' `Waits on: #N` lines read as implied waits; the
-   `conduct` skill's step after a `landed` line.
+6. The open PRs' `Waits on: #N` lines read as implied `builds-on`
+   waits; the `conduct` skill's step after a `landed` line, by reason.
 7. A trial: two sessions, one waiting on the other's PR, merged on
    GitHub; the waiting one hears it at the next `shuyi work` call of any
    session of the clone after a fetch, with no message from the user.
@@ -361,6 +406,14 @@ skills 150).
       naming B's worktree.
 - [ ] A `waits` reply is closed by its `landed` event, and `inbox` no
       longer lists it open.
+- [ ] `wait-for A --reason fixes` and `wait-for A` (no reason) write
+      `waits` with `fixes` and `builds-on`; a `waits` read from a
+      journal written before `reason` existed reads as `builds-on`.
+      When A lands, the `fixes` waiter's line says to merge `main` and
+      run the checks, and the `builds-on` waiter's line says that and
+      to mark its pull request ready (`land` again, with 0053 done). A
+      run waiting through an open PR's `Waits on: #N` line gets the
+      `builds-on` line.
 - [ ] The trial's waiting session hears the merge with no message from
       the user; the completion notes give the journal's events.
 - [ ] N concurrent senders (N = 10, 0003's cap on Nick's machine) on one
@@ -414,7 +467,8 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 ## Tests required
 
 - Unit: the done items between two commits; addressing by `waits`,
-  `blocked_by` and `Discovered` edges; PR-to-item resolution; the
+  `blocked_by`, `agree`s and `Discovered` edges; the line's next step by
+  `reason` and by kind of implied wait; PR-to-item resolution; the
   derived pending wakes (pending until `woke` or the waiter's read;
   `land-released` lines too; a withdrawn `woke` re-arms every
   session's pointer, the sender's and the others');

@@ -76,8 +76,8 @@ pub fn graph(items: &[(String, Footprint)], live: &[LiveRun]) -> Graph {
 }
 
 /// An open refused claim (ticket 0016), as `plan` reads it: the refused
-/// run's item, the holder's item when known, the holder's branch, and the
-/// branch the refusal was journaled on.
+/// run's item, the holder's item when known, the holder's branch, the
+/// branch the refusal was journaled on, and the resources refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {
     /// The refused run's item.
@@ -88,10 +88,13 @@ pub struct Refused {
     pub holder: String,
     /// The branch that was refused.
     pub worker: String,
+    /// The resources the holder holds exclusively that were refused.
+    pub resources: Vec<String>,
 }
 
 /// `graph` with each of `refused` read in: a `Discovered` edge from the
-/// holder's item to the refused run's (`from` goes first, `to` waits).
+/// holder's item to the refused run's (`from` goes first, `to` waits),
+/// one a pair, its why `<resources> held exclusively by <holder's item>`.
 /// An end that the project's `items` doesn't list but that is `running`
 /// is added as an item of its own, never planned (it runs), so the edge
 /// is drawn. A refusal whose holder's item isn't known, is the refused
@@ -105,7 +108,9 @@ pub fn refusals(
 ) -> (Graph, Vec<(String, String)>) {
     let running: BTreeSet<&str> = running.iter().map(|r| r.item.as_str()).collect();
     let mut known: BTreeSet<String> = graph.items.iter().map(|i| i.id.to_string()).collect();
-    let mut found = Vec::new();
+    // Each pair once, with every resource its refusals name, and the
+    // first refusal's branch as the finder.
+    let mut found: BTreeMap<(&str, &str), (&str, BTreeSet<&str>)> = BTreeMap::new();
     let mut by_branch = Vec::new();
     for r in refused {
         let edge =
@@ -120,16 +125,22 @@ pub fn refusals(
                         graph.items.push(Item::new(end.as_str()));
                     }
                 }
-                found.push(Discovered::new(
-                    r.item.as_str(),
-                    on.as_str(),
-                    r.worker.as_str(),
-                ));
+                found
+                    .entry((r.item.as_str(), on.as_str()))
+                    .or_insert_with(|| (r.worker.as_str(), BTreeSet::new()))
+                    .1
+                    .extend(r.resources.iter().map(String::as_str));
             }
             None => by_branch.push((r.holder.clone(), r.item.clone())),
         }
     }
-    graph.discovered.extend(found);
+    graph
+        .discovered
+        .extend(found.into_iter().map(|((item, on), (worker, resources))| {
+            let resources: Vec<&str> = resources.into_iter().collect();
+            Discovered::new(item, on, worker)
+                .with_why(format!("{} held exclusively by {on}", resources.join(", ")))
+        }));
     (graph, by_branch)
 }
 
@@ -727,6 +738,7 @@ mod tests {
             on: on.map(str::to_owned),
             holder: holder.to_owned(),
             worker: format!("t{item}"),
+            resources: vec![format!("r{}", on.unwrap_or("?"))],
         }
     }
 
@@ -756,7 +768,7 @@ mod tests {
         assert_eq!(by_branch, Vec::<(String, String)>::new());
         let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
         assert_eq!(edges_of(&p), ["1 → 2 Discovered Discovered"], "{p:?}");
-        assert_eq!(p.edges[0].why.line, "2 waits: blocked on 1 (found by t2)");
+        assert_eq!(p.edges[0].why.line, "2 waits: r1 held exclusively by 1");
         // The added ends run: neither is planned again.
         assert_eq!(p.run, [ItemId::from("3")], "{p:?}");
 
@@ -774,7 +786,19 @@ mod tests {
         let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
         assert_eq!(p.held.len(), 1, "{p:?}");
         assert_eq!(p.held[0].why.code, Code::Discovered);
-        assert_eq!(p.held[0].why.line, "2 waits: blocked on 1 (found by t2)");
+        assert_eq!(p.held[0].why.line, "2 waits: r1 held exclusively by 1");
+
+        // Two refusals by one holder, on two resources: one edge naming both.
+        let mut other = refusal("2", Some("1"), "t1");
+        other.resources = vec!["r0".to_owned()];
+        let (g, by_branch) = refusals(
+            graph(&items, &live[..1]),
+            &[refusal("2", Some("1"), "t1"), other],
+            &r,
+        );
+        let p = plan(&g, &r, &params(4, vec![], vec![], by_branch));
+        assert_eq!(edges_of(&p), ["1 → 2 Discovered Discovered"]);
+        assert_eq!(p.edges[0].why.line, "2 waits: r0, r1 held exclusively by 1");
         assert_eq!(p.run, [ItemId::from("3")], "{p:?}");
     }
 
