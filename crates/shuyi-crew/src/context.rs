@@ -573,8 +573,13 @@ impl<'a> On<'a> {
             {
                 Some(format!("{id}  conflict {a} / {b}: {}", paths.join(", ")))
             }
-            Kind::Cleared { a, b } if side(a) || side(b) || self.pairs.contains(&pair(a, b)) => {
-                Some(format!("{id}  cleared {a} / {b}"))
+            Kind::Cleared { a, b, why }
+                if side(a) || side(b) || self.pairs.contains(&pair(a, b)) =>
+            {
+                Some(match why {
+                    Some(why) => format!("{id}  cleared {a} / {b} ({why})"),
+                    None => format!("{id}  cleared {a} / {b}"),
+                })
             }
             _ => None,
         }
@@ -691,6 +696,7 @@ mod tests {
                 Kind::Cleared {
                     a: "t1".to_owned(),
                     b: "main".to_owned(),
+                    why: None,
                 },
             ),
             event(
@@ -721,6 +727,7 @@ mod tests {
                 Kind::Cleared {
                     a: "y".to_owned(),
                     b: "x".to_owned(),
+                    why: None,
                 },
             ),
             event(
@@ -729,6 +736,7 @@ mod tests {
                 Kind::Cleared {
                     a: "x".to_owned(),
                     b: "z".to_owned(),
+                    why: None,
                 },
             ),
         ];

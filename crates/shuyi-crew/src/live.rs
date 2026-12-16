@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::charter;
 use crate::claim;
@@ -22,52 +22,74 @@ pub const HELP: &str = "\
                                   harness session <handle>; again, it prints
                                   the open start's id and journals nothing;
                                   --parent: a sub-agent's branch, one holder
-                                  and one run with <branch>
+                                  and one run with <branch>; refused (exit 3)
+                                  while this branch has another item's start
+                                  open, or <item>'s in another worktree
   shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
             [--why <text>]
-                                  ... and ends it: landed or abandoned close
-                                  <item>'s open start on this branch, on <b>,
-                                  or E<n>; capped:<cap>, errored:<class> and
-                                  ended-unfinished end the session only, the
-                                  start kept open; refused when there is none
-                                  or the word isn't one; --start names one
-                                  run, --branch whichever is open there now
+                                  ... and ends it. <outcome> is one of:
+                                  landed, abandoned (they close <item>'s
+                                  open start on this branch, on <b>, or
+                                  E<n>); capped:tool-calls, capped:bytes,
+                                  capped:context, capped:time, errored:api,
+                                  errored:usage-limit, errored:harness-crash,
+                                  errored:model-mismatch, errored:tool,
+                                  ended-unfinished (they end the session
+                                  only, the start kept open); any other
+                                  word is bad usage. Refused (exit 3) when
+                                  there is no such start. --start names one
+                                  run: use it to finish a run you saw
+                                  earlier; --branch whichever is open there
+                                  now
   shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e>
             --file <json> [--branch <b> | --start E<n>]
                                   journal one session's usage, keyed to
                                   <item>'s start: <r> is worker, successor,
-                                  sub-agent or validator; <json> holds what
-                                  the harness reported, and a field its
+                                  sub-agent or validator; <e> is low,
+                                  medium, high, xhigh or max; <json> holds
+                                  what the harness reported, and a field its
                                   harnesses.ron row doesn't report is refused
   shuyi-crew journal rework <item> --caused-by <id>
                                   <item> is redone because of <id>
-  shuyi-crew claim --staged       claim the resources the staged paths write,
-                                  or refuse (exit 1) when another live run
+  shuyi-crew claim <path>...      claim the resources these paths write,
+                                  before you write them: an agent's choice,
+                                  so it quotes --ack; refused (exit 3),
+                                  claiming nothing, when another live run
                                   holds one exclusively
-  shuyi-crew claim <path>...      the same, for these paths
-  shuyi-crew release [--holder <branch>]
-                                  let go of this branch's claims, or
-                                  <branch>'s, on origin too: refused while
+  shuyi-crew claim --staged       the same for the staged paths, with no
+                                  --ack: the pre-commit hook's, run before
+                                  every commit, never an agent's to call
+  shuyi-crew release              let go of this branch's claims, on origin
+                                  too: when your run is done with them;
+                                  prints what it freed
+  shuyi-crew release --holder <branch>
+                                  let go of <branch>'s, once this clone sees
+                                  that run is gone: refused (exit 3) while
                                   <branch> is live, or its liveness can't be
-                                  read here; prints what it freed
+                                  read here
   shuyi-crew release --holder <branch> --force --why <reason>
                                   the user's, for a run they say is
                                   abandoned: frees it live or not, <reason>
                                   journaled; never an agent's to pass
-  shuyi-crew watch [--every <seconds>] [--once] [--base <ref>] [--fetch]
-            [--until-event --after E<n>]
+  shuyi-crew watch [--every <seconds>] [--base <ref>] [--fetch]
                                   merge every pair of live branches, and each
                                   with <ref> (the main `land` lands on: the
                                   local <main>, or origin/<main> for a pull
-                                  request), every <seconds> (60); journal
-                                  each new conflict, its paths that a
-                                  `regenerated` resource holds marked
-                                  mechanical; --fetch: fetch origin's <main>
-                                  first, each pass; --until-event: exit 0,
-                                  printing them, at the first pass after
-                                  which the journal holds an event the
-                                  conduct skill acts on with an id after
-                                  E<n>, whoever wrote it
+                                  request), every <seconds> (60), until
+                                  stopped; journal each new conflict, its
+                                  paths in a `regenerated` resource marked
+                                  mechanical: the conductor's background loop;
+                                  --fetch: fetch origin's <main> first, each
+                                  pass
+  shuyi-crew watch --once [--base <ref>] [--fetch]
+                                  one pass, then exit 0: to check now, from
+                                  a script or between waves
+  shuyi-crew watch --until-event --after E<n> [--every <seconds>] [--base <ref>]
+            [--fetch]
+                                  the loop, until the first pass after which
+                                  the journal holds an event the conduct
+                                  skill acts on with an id after E<n>,
+                                  whoever wrote it: exit 0, printing them
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -557,11 +579,18 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             if fetch {
                 notes.extend(fetch_main(root, &config.land.main));
             }
+            // Only the store's errors end the watcher (ticket 0017): a pair
+            // git can't merge is one of the pass's notes.
             let (events, more) = {
                 let lock = store.lock()?;
                 watch::pass(&lock, root, &writer, &base, commands.resources.as_deref())?
             };
             notes.extend(more);
+            store.passed(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()),
+            )?;
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
