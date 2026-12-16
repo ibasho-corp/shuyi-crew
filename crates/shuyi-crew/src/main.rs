@@ -9,7 +9,9 @@
 //! `status` rebuilds a chat's working memory in one answer, `charter`
 //! prints the standing rules with a read id, and each state-changing call
 //! quotes a fresh one or is refused (ticket 3705). `context` packs what
-//! one item needs within a byte budget (ticket 3706).
+//! one item needs within a byte budget (ticket 3706). `pinned-by` says
+//! which releases the projects that pin Shuyi Crew are green on (ticket
+//! 0006).
 
 mod charter;
 mod claim;
@@ -70,6 +72,13 @@ usage:
                                   choose what to start
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
+  shuyi-crew pinned-by [--repo <owner/repo>]
+                                  per project that pins Shuyi Crew, the
+                                  newest release its commit status is
+                                  `success` on, and how many releases behind
+                                  the newest that is (docs/releasing.md).
+                                  Needs no shuyi-crew.ron; exit 0 whatever
+                                  it finds, 1 only when GitHub can't answer
 {STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
@@ -90,6 +99,7 @@ const SUBCOMMANDS: &[&str] = &[
     "conflicts",
     "plan",
     "checks",
+    "pinned-by",
     "status",
     "context",
     "charter",
@@ -260,6 +270,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
                 Err(e) => usage(&e),
             });
         }
+        ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
         _ if let Some(parsed) = harness_cmd::parse(words) => {
             return Err(match parsed {
                 Ok(args) => match harness_cmd::run(args) {
@@ -460,6 +471,26 @@ fn cap_flags(mut flags: &[&str]) -> Result<(Option<u32>, Option<PathBuf>), Strin
             }
             [other, ..] => return Err(format!("`cap` doesn't take `{other}`")),
         };
+    }
+}
+
+/// Prints which releases each project that pins Shuyi Crew is green on;
+/// `flags` may name another repository with `--repo <owner/repo>`.
+fn pinned_by(flags: &[&str]) -> ExitCode {
+    let repo = match flags {
+        [] => shuyi_crew::pinned::REPO,
+        ["--repo", repo] if shuyi_crew::pinned::is_repo(repo) => repo,
+        _ => return usage("`pinned-by` takes nothing, or `--repo <owner/repo>`"),
+    };
+    let gh = shuyi_crew::pinned::Gh {
+        repo: repo.to_owned(),
+    };
+    match shuyi_crew::pinned::report(&gh) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => error(&e),
     }
 }
 

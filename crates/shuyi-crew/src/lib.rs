@@ -10,6 +10,7 @@ pub mod git;
 pub mod harness;
 pub mod ids;
 pub mod machine;
+pub mod pinned;
 pub mod refs;
 pub mod roles;
 pub mod secret;
