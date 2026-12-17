@@ -5,8 +5,21 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
 
 # Write a ticket
 
-1. **Search first.** `grep -ril "<words>" tickets/` — a ticket that
-   already covers it is amended, not duplicated.
+1. **Search first**, this checkout and the work in flight: a ticket
+   that already covers it is amended, or left to its PR, never
+   duplicated. This checkout's `tickets/` holds only `main` and this
+   branch, so a ticket another session is writing or fixing right now
+   isn't in it (ticket 0067):
+   - this checkout: `grep -ril "<words>" tickets/`;
+   - the open PRs: their titles and their ticket files,
+     `gh pr list --state open --json number,title,headRefName,files`;
+   - the ids `next-id` skipped: `cargo xtask next-id ticket --dry-run`
+     names on standard error each id it skipped that isn't on
+     `origin/main` yet, with the branch that reserved it and its open
+     PR, if any. A branch's name says what it is about; read its ticket
+     with `git show origin/<branch>:tickets/open/<NNNN>-<slug>.md`;
+   - the `[shuyi-intent]` messages this session received: another
+     session's start names its ticket and the files it works on.
 2. **Number it** with `cargo xtask next-id ticket` (`--count <n>` for
    several), run from the branch that will open the PR: it prints the
    next id no open PR, `main` or reservation has taken and reserves it

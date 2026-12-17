@@ -1,0 +1,371 @@
+//! `shuyi-crew announce` (ticket 0066): reads the harness's session list,
+//! the worktrees and the journal of this repository and of each one
+//! listed in `shuyi-crew.peers.repository`, asks each one's project which
+//! item its sessions work (`commands.sessions`), and prints who to tell
+//! what, by `shuyi_crew::announce`'s rule. `announce --step` prints the
+//! step a project's `work-ticket` follows; `main` answers it at once, as
+//! it needs no `shuyi-crew.ron`.
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use shuyi_crew::announce::{
+    self, Answers, CONFIG_KEY, Failed, Intent, Named, Repository, SESSIONS_SCHEMA, Session,
+    SessionQuery, SessionsV1, Started,
+};
+use shuyi_crew::{git, secret};
+
+use crate::config::{self, Config};
+use crate::run::{ProjectCommand, check_id};
+use crate::store::{self, Kind, Store, open_starts};
+
+/// The help lines of this subcommand.
+pub const HELP: &str = "\
+\x20 shuyi-crew announce <item> --me <session> --sessions <file>|- [--json]
+            [--file <path>[:<what>]]... [--new <path>[:<what>]]...
+            [--failed <address>:<words>]...
+                                  tell the other sessions what this one starts
+                                  on: of the harness's session list (JSON, in
+                                  <file> or on stdin), the ones to tell, each
+                                  with its `[shuyi-intent]` message (the files
+                                  of <item>'s footprint, --file and --new),
+                                  and why each other one is left out (another
+                                  repository, no item, done, itself); the
+                                  `Coordinated:` lines for the pull request,
+                                  --failed a send the harness refused twice.
+                                  Which item a session works is its project's
+                                  `commands.sessions`, or its journal's start.
+                                  Without --sessions, the message alone. Its
+                                  words name what changes, never a secret
+                                  value or a file's contents
+  shuyi-crew announce --step      print the step a project's work-ticket
+                                  follows to announce: when, how to send,
+                                  answer and record. Needs no shuyi-crew.ron
+";
+
+/// `announce`'s arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Args {
+    /// The item announced.
+    pub item: String,
+    /// `--me`: the session asking, never told.
+    pub me: Option<String>,
+    /// `--sessions`: the list's file, `-` for standard input; none read
+    /// when left out.
+    pub sessions: Option<String>,
+    /// `--file`: a file it changes, and what changes.
+    pub files: Vec<Named>,
+    /// `--new`: a file it adds.
+    pub new: Vec<Named>,
+    /// `--failed`: a send the harness refused twice.
+    pub failed: Vec<Failed>,
+    /// `--json`: the report as JSON.
+    pub json: bool,
+}
+
+impl Args {
+    /// Refuses a credential in its free text: the words of `--file`,
+    /// `--new` and `--failed`, which go to other sessions or a pull
+    /// request's body (ticket 0028).
+    pub fn no_credential(&self) -> Result<(), String> {
+        for (flag, named) in self
+            .files
+            .iter()
+            .map(|n| ("--file", n))
+            .chain(self.new.iter().map(|n| ("--new", n)))
+        {
+            secret::refuse(flag, &named.path)?;
+            if let Some(what) = &named.what {
+                secret::refuse(flag, what)?;
+            }
+        }
+        for failed in &self.failed {
+            secret::refuse("--failed", &failed.words)?;
+        }
+        Ok(())
+    }
+}
+
+/// `words` as `announce`'s arguments: `None` when they are another
+/// subcommand's. `--step` is `main`'s.
+pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
+    let ["announce", rest @ ..] = words else {
+        return None;
+    };
+    Some(parse_rest(rest))
+}
+
+fn parse_rest(rest: &[&str]) -> Result<Args, String> {
+    let shape = "`announce` takes `<item> --me <session> --sessions <file>|-`, or `--step`";
+    let Some((item, flags)) = rest
+        .split_first()
+        .filter(|(item, _)| !item.starts_with('-'))
+    else {
+        return Err(shape.to_owned());
+    };
+    check_id(item)?;
+    let mut args = Args {
+        item: (*item).to_owned(),
+        me: None,
+        sessions: None,
+        files: Vec::new(),
+        new: Vec::new(),
+        failed: Vec::new(),
+        json: false,
+    };
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        let mut value = || {
+            flags
+                .next()
+                .map(|v| (*v).to_owned())
+                .ok_or_else(|| format!("`{flag}` needs a value"))
+        };
+        match *flag {
+            "--json" => args.json = true,
+            "--me" => args.me = Some(value()?),
+            "--sessions" => args.sessions = Some(value()?),
+            "--file" => args.files.push(Named::parse(&value()?)?),
+            "--new" => args.new.push(Named::parse(&value()?)?),
+            "--failed" => args.failed.push(Failed::parse(&value()?)?),
+            other => return Err(format!("`announce` doesn't take `{other}`: {shape}")),
+        }
+    }
+    if args.sessions.is_some() && args.me.is_none() {
+        return Err(
+            "`--sessions` needs `--me <your address>`: the session asking is never told".to_owned(),
+        );
+    }
+    if args.sessions.is_none() && !args.failed.is_empty() {
+        return Err("`--failed` needs the `--sessions` list it was told from".to_owned());
+    }
+    Ok(args)
+}
+
+/// A repository read for the rule: what it holds, where it is, and its
+/// `commands.sessions` line, if its `shuyi-crew.ron` names one.
+struct Read {
+    repository: Repository,
+    root: PathBuf,
+    sessions: Option<String>,
+}
+
+/// Runs `announce` in `root`, its project's `config`.
+pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    let footprint = crate::plan::footprint(root, &config.commands.footprint, &args.item)?;
+    let branch = git::branch(root)?;
+    let intent = Intent::new(&args.item, &branch, &footprint, &args.files, &args.new)?;
+    let mut warnings = Vec::new();
+    let (sessions, read) = if let Some(from) = &args.sessions {
+        (
+            read_sessions(from)?,
+            repositories(root, config, &mut warnings)?,
+        )
+    } else {
+        warnings.push("no --sessions: no session list was read, so no session is told".to_owned());
+        (Vec::new(), Vec::new())
+    };
+    let repositories: Vec<Repository> = read.iter().map(|r| r.repository.clone()).collect();
+    let me = args.me.as_deref();
+    let asked = announce::queries(&sessions, &repositories, me);
+    let answers: Answers = read
+        .iter()
+        .zip(&asked)
+        .map(|(r, queries)| answer(r, queries, &mut warnings))
+        .collect();
+    let verdicts = announce::eligible(&sessions, &repositories, me, &answers);
+    if !verdicts.unknown.is_empty() {
+        warnings.push(format!(
+            "{} session(s) could not be placed: listed under `unknown`, not told",
+            verdicts.unknown.len()
+        ));
+    }
+    let report = announce::report(
+        &intent,
+        args.sessions.is_some(),
+        &repositories,
+        verdicts,
+        &args.failed,
+    )?;
+    if args.json {
+        let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        println!("{text}");
+    } else {
+        print!("{}", announce::render(&report));
+    }
+    for warning in warnings {
+        eprintln!("shuyi-crew: warning: {warning}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The harness's session list, from the file `from` or, for `-`, standard
+/// input.
+fn read_sessions(from: &str) -> Result<Vec<Session>, String> {
+    let text = if from == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| format!("standard input can't be read: {e}"))?;
+        text
+    } else {
+        std::fs::read_to_string(from).map_err(|e| format!("--sessions {from}: {e}"))?
+    };
+    serde_json::from_str(&text).map_err(|e| {
+        format!(
+            "--sessions {from} is not a JSON array of sessions ({e}): give the harness's session \
+             list"
+        )
+    })
+}
+
+/// This repository and each one listed in [`CONFIG_KEY`]. A listed one
+/// that can't be read is left out with a warning; this one is an error.
+fn repositories(
+    root: &Path,
+    config: &Config,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Read>, String> {
+    let mut read = vec![Read {
+        repository: repository(root, false)?,
+        root: root.to_path_buf(),
+        sessions: config.commands.sessions.clone(),
+    }];
+    for listed in listed(root, warnings) {
+        let path = PathBuf::from(&listed);
+        let sessions = match config::load(&path) {
+            Ok(Some(config)) => config.commands.sessions,
+            Ok(None) => None,
+            Err(e) => {
+                warnings.push(format!("{CONFIG_KEY} {listed} is left out: {e}"));
+                continue;
+            }
+        };
+        match repository(&path, true) {
+            Ok(repository) => read.push(Read {
+                repository,
+                root: path,
+                sessions,
+            }),
+            Err(e) => warnings.push(format!("{CONFIG_KEY} {listed} is left out: {e}")),
+        }
+    }
+    Ok(read)
+}
+
+/// The roots git's config lists in [`CONFIG_KEY`], in this clone's own
+/// config: none when it lists none.
+fn listed(root: &Path, warnings: &mut Vec<String>) -> Vec<String> {
+    let args = ["config", "--local", "--get-all", CONFIG_KEY];
+    match git::run(root, &args) {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        // Exit 1: the key isn't set.
+        Ok(out) if out.status.code() == Some(1) => Vec::new(),
+        Ok(out) => {
+            warnings.push(format!(
+                "`git {}` failed ({}): no other repository is read",
+                args.join(" "),
+                git::reason(&out)
+            ));
+            Vec::new()
+        }
+        Err(e) => {
+            warnings.push(format!("{e}: no other repository is read"));
+            Vec::new()
+        }
+    }
+}
+
+/// The repository whose worktree `root` is in: its worktrees and their
+/// branches, its name, and its journal's open starts.
+fn repository(root: &Path, listed: bool) -> Result<Repository, String> {
+    let (worktrees, branches) =
+        announce::parse_worktrees(&git::text(root, &["worktree", "list", "--porcelain"])?);
+    if worktrees.is_empty() {
+        return Err(format!("{} lists no worktree", root.display()));
+    }
+    let name = git::text(root, &["remote", "get-url", "origin"]).map_or_else(
+        |_| worktrees[0].clone(),
+        |url| shuyi_crew::ids::repo_of(&url),
+    );
+    Ok(Repository {
+        name,
+        worktrees,
+        branches,
+        listed,
+        started: started(root)?,
+    })
+}
+
+/// The open starts of the journal of the clone `root` is in; none when it
+/// has no store. Read, never made: another repository's git folder gets
+/// nothing written to it here.
+fn started(root: &Path) -> Result<Vec<Started>, String> {
+    let dir = git::common_dir(root)?.join(store::DIR);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let events = Store::at(dir)?.events()?;
+    Ok(open_starts(&events)
+        .into_iter()
+        .filter_map(|start| {
+            let Kind::Start { item, session, .. } = &start.kind else {
+                return None;
+            };
+            Some(Started {
+                item: item.clone(),
+                branch: start.branch.clone(),
+                session: session.clone(),
+            })
+        })
+        .collect())
+}
+
+/// What `read`'s project answers about `queries`: nothing is asked when
+/// there are none; without its `commands.sessions`, or when that fails,
+/// why, with a warning.
+fn answer(
+    read: &Read,
+    queries: &[SessionQuery],
+    warnings: &mut Vec<String>,
+) -> Result<std::collections::BTreeMap<String, announce::SessionItem>, String> {
+    let name = &read.repository.name;
+    if queries.is_empty() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let Some(line) = &read.sessions else {
+        warnings.push(format!(
+            "{name}'s shuyi-crew.ron names no `commands.sessions`: its sessions are told only by \
+             its journal's open starts (docs/announce.md)"
+        ));
+        return Err(format!(
+            "{name}'s shuyi-crew.ron names no `commands.sessions`"
+        ));
+    };
+    let input = serde_json::to_string(&SessionsV1 {
+        schema: SESSIONS_SCHEMA.to_owned(),
+        sessions: queries.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
+    let command = ProjectCommand::new("commands.sessions", line, &[]);
+    let rows = command
+        .json_with(&read.root, Some(&input))
+        .and_then(|value| {
+            announce::read_answer(&value).map_err(|e| {
+                format!(
+                    "{} printed an answer that isn't session-items v1 (docs/announce.md): {e}",
+                    command.name()
+                )
+            })
+        });
+    rows.map_err(|e| {
+        warnings.push(e);
+        format!("{name}'s `commands.sessions` failed: see its warning")
+    })
+}

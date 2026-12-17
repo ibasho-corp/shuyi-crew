@@ -13,8 +13,8 @@ repository.workspace = true
 # nightly run (ticket 0006); without its default features it fetches
 # nothing over the network.
 jsonschema = { version = "0.66.0", default-features = false }
-# `tickets peers` reads the harness's session list and writes its report
-# (ticket 0065).
+# `tickets sessions` reads `shuyi-crew announce`'s question and writes its
+# answer (ticket 0066).
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Its `refs` create, list and delete the reservations' refs (ticket 0032).

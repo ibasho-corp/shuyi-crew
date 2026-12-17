@@ -1,9 +1,10 @@
-//! `shuyi-crew stop-hook`: the conductor's `Stop` hook (ticket 3732),
-//! which Shuyi Studio's mod registers on the harness (never a project's
-//! tracked settings, ADR-0210). It reads the hook's JSON on its standard
-//! input (Claude Code's and Codex's shape: `session_id`, `cwd`,
-//! `stop_hook_active`) and continues the conductor's turn with its next
-//! action only when there is one:
+//! The conductor's `Stop` hook (ticket 3732), `shuyi-crew hook <harness>
+//! Stop`'s case (ticket 0044; `shuyi-crew stop-hook` is its old name),
+//! which Shuyi Studio's plugin registers on the harness (never a project's
+//! tracked settings, ADR-0210). `hook` reads its JSON (Claude Code's and
+//! Codex's shape: `session_id`, `cwd`, `stop_hook_active`) and finds the
+//! root; this continues the conductor's turn with its next action only
+//! when there is one:
 //!
 //! - `plan` admits an item into a free slot now (ready items a full cap
 //!   holds are no reason: the turn ends, and the harness's notification of
@@ -22,12 +23,11 @@
 //!
 //! It acts only on the chat of the conductor that set the course (its
 //! worktree), and only while a course is set. It fails open (`AGENTS.md`
-//! rule 6): without a `shuyi-crew.ron`, or on any error, it exits 0 and
-//! prints nothing, and the turn ends.
+//! rule 6): without a `shuyi-crew.ron` it prints nothing, and on an error
+//! `hook` says its failure line once a session; either way it exits 0,
+//! and the turn ends.
 
-use std::io::Read as _;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -40,24 +40,10 @@ use crate::watch;
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew stop-hook             the conductor's `Stop` hook, for Shuyi
-                                  Studio's mod: reads the hook's JSON on
-                                  standard input and continues the turn
-                                  only while a course is set and `plan`
-                                  admits an item into a free slot or an
-                                  event waits unhandled; exit 0 always
+\x20 shuyi-crew stop-hook             the old name of `hook claude-code Stop`,
+                                  kept until the mod's hooks file names
+                                  the new one
 ";
-
-/// What the hook reads of its input.
-#[derive(Debug, Default, Deserialize)]
-struct Input {
-    #[serde(default)]
-    session_id: String,
-    #[serde(default)]
-    cwd: Option<PathBuf>,
-    #[serde(default)]
-    stop_hook_active: bool,
-}
 
 /// One reason to continue the turn: its key in the record, and the next
 /// action it gives the conductor.
@@ -76,46 +62,16 @@ struct Record {
     continued: Vec<String>,
 }
 
-/// What the hook answers Claude Code and Codex to continue the turn.
-#[derive(Serialize)]
-struct Block<'a> {
-    decision: &'static str,
-    reason: &'a str,
-}
-
-/// Runs the hook: reads its input, and prints a decision to continue, or
-/// nothing. Exit 0 always.
-pub fn main() -> ExitCode {
-    let mut text = String::new();
-    let _ = std::io::stdin().read_to_string(&mut text);
-    match answer(&text) {
-        Ok(Some(reason)) => {
-            let block = Block {
-                decision: "block",
-                reason: &reason,
-            };
-            if let Ok(json) = serde_json::to_string(&block) {
-                println!("{json}");
-            }
-        }
-        Ok(None) => {}
-        Err(e) => eprintln!("shuyi-crew: stop hook: {e}; the turn ends (the hook fails open)"),
-    }
-    ExitCode::SUCCESS
-}
-
-/// The next action to continue with, if any, for the hook's input `text`.
-fn answer(text: &str) -> Result<Option<String>, String> {
-    let input: Input = if text.trim().is_empty() {
-        Input::default()
-    } else {
-        serde_json::from_str(text).map_err(|e| format!("its input isn't the hook's JSON: {e}"))?
-    };
-    let root: PathBuf = input
-        .cwd
-        .clone()
-        .filter(|p| p.is_dir())
-        .unwrap_or_else(|| PathBuf::from("."));
+/// The next action to continue with, if any, for the conductor's chat in
+/// the worktree `root`, the hook's `session_id` and `stop_hook_active`.
+/// `shuyi-crew hook`'s `Stop` case (ticket 0044) found the root, read the
+/// input and answers in the harness's JSON; an error is its failure line.
+pub fn answer_in(
+    root: &Path,
+    session_id: &str,
+    stop_hook_active: bool,
+) -> Result<Option<String>, String> {
+    let root = root.to_path_buf();
     let Some(config) = config::load(&root)? else {
         return Ok(None);
     };
@@ -138,14 +94,14 @@ fn answer(text: &str) -> Result<Option<String>, String> {
     let planned = plan::wave(&root, &config, None, None)?;
     reasons.extend(admitted(&planned.plan));
     let record: Record = serde_json::from_str(&store.stop_hook_record()).unwrap_or_default();
-    let had = if record.session == input.session_id {
+    let had = if record.session == session_id {
         record.continued
     } else {
         Vec::new()
     };
-    let (pick, continued) = decide(&reasons, input.stop_hook_active, had);
+    let (pick, continued) = decide(&reasons, stop_hook_active, had);
     let record = Record {
-        session: input.session_id,
+        session: session_id.to_owned(),
         continued,
     };
     let text = serde_json::to_string(&record).map_err(|e| e.to_string())?;

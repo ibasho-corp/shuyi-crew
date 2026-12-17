@@ -47,7 +47,10 @@ charter`, or is refused ([`docs/charter.md`](docs/charter.md)).
 budgeted pack, says what it cut, and issues its read id
 ([`docs/context.md`](docs/context.md)). `shuyi-crew pinned-by` says
 which releases each project that pins Shuyi Crew is green on, and
-[`docs/releasing.md`](docs/releasing.md) the order of a release. The work is in
+[`docs/releasing.md`](docs/releasing.md) the order of a release.
+`shuyi-crew announce` tells the other sessions what an item starts on,
+and prints the step a project's skill follows to do it
+([`docs/announce.md`](docs/announce.md)). The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License

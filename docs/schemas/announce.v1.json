@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/announce/v1",
+  "description": "`announce --json`: the message, who to tell, who is left out and why,\nand the `Coordinated:` lines.",
+  "type": "object",
+  "properties": {
+    "branch": {
+      "description": "The branch it is worked on.",
+      "type": "string"
+    },
+    "coordinated": {
+      "description": "The lines for the pull request's body and the completion notes.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "item": {
+      "description": "The item announced.",
+      "type": "string"
+    },
+    "left_out": {
+      "description": "The sessions left out, each with its reason.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Left"
+      }
+    },
+    "listed": {
+      "description": "A session list was read. Without one (`--sessions` left out, as in a\nharness that lists none) no session is told.",
+      "type": "boolean"
+    },
+    "message": {
+      "description": "The `[shuyi-intent]` message, whole: what each told session gets,\nand what a session sends by hand where no list is read.",
+      "type": "string"
+    },
+    "repositories": {
+      "description": "The other repositories whose sessions are judged\n(`shuyi-crew.peers.repository`).",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "schema": {
+      "description": "`shuyi-crew/announce/v1`.",
+      "type": "string"
+    },
+    "tell": {
+      "description": "The sessions to message, each with its message.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Told"
+      }
+    },
+    "unknown": {
+      "description": "The sessions it could not place: never told.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Line"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "item",
+    "branch",
+    "message",
+    "listed",
+    "repositories",
+    "tell",
+    "left_out",
+    "unknown",
+    "coordinated"
+  ],
+  "$defs": {
+    "Left": {
+      "description": "A session left out, and why.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where to message it.",
+          "type": "string"
+        },
+        "item": {
+          "description": "The item it works, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its title, else its name.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why.",
+          "$ref": "#/$defs/Reason"
+        },
+        "repository": {
+          "description": "The repository it works in, when placed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "Why it is told, left out or unknown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "address",
+        "name",
+        "why"
+      ]
+    },
+    "Line": {
+      "description": "One session's line of the report. Its `name` and `why` may hold anything\na harness or a project wrote: data, escaped wherever text is printed.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where to message it.",
+          "type": "string"
+        },
+        "item": {
+          "description": "The item it works, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its title, else its name.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository it works in, when placed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "Why it is told, left out or unknown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "address",
+        "name",
+        "why"
+      ]
+    },
+    "Reason": {
+      "description": "Why a session is left out.",
+      "oneOf": [
+        {
+          "description": "Its folder is in no worktree of this repository or a listed one.",
+          "type": "string",
+          "const": "another-repository"
+        },
+        {
+          "description": "Its project says it works no item.",
+          "type": "string",
+          "const": "no-item"
+        },
+        {
+          "description": "Its project says its item is done, or its pull request merged or\nclosed.",
+          "type": "string",
+          "const": "done"
+        },
+        {
+          "description": "The session `--me` names.",
+          "type": "string",
+          "const": "itself"
+        }
+      ]
+    },
+    "Told": {
+      "description": "A session to tell, and what to send it.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "Where to message it.",
+          "type": "string"
+        },
+        "item": {
+          "description": "The item it works, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "The `[shuyi-intent]` message to send it, whole.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its title, else its name.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The repository it works in, when placed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "description": "Why it is told, left out or unknown.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "address",
+        "name",
+        "why",
+        "message"
+      ]
+    }
+  }
+}

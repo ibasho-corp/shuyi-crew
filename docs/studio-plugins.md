@@ -59,14 +59,15 @@ after each edit (engine#3486). The plugin doesn't run them a second
 time.
 
 **Writes inside `Bash`** escape every edit hook, and the commit's claim
-holds only where its hook runs. `land` doesn't look at claims today, so
-with hooks off, a Codex hook awaiting re-trust, or a `Bash` write
-committed by a command the hook doesn't read as `git commit` (a script
-that commits), nothing stops a run committing and landing a path whose
-exclusive resource another run holds. The guard that holds with
-every hook off comes with 0044: `land` runs the same claim check on
-the branch's changed paths before it lands, and refuses a path whose
-exclusive resource another live run holds.
+holds only where its hook runs. With hooks off, a Codex hook awaiting
+re-trust, or a `Bash` write committed by a command the hook doesn't
+read as `git commit` (a script that commits), the guard that holds is
+`land`'s (0044): it runs the same claim check on the branch's changed
+paths before it lands, and refuses a path whose exclusive resource
+another live run holds ([`land.md`](land.md), *The claim check*).
+
+What each hook reads and answers, per harness, is
+[`studio-hooks.md`](studio-hooks.md).
 
 ## The pane (Claude Code)
 

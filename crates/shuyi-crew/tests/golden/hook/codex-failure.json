@@ -1,0 +1,7 @@
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "additionalContext": "Shuyi Crew's checks are off in this session (WHY): edits and commits here aren't checked against other runs' claims, and the conductor's loop check doesn't run, until it can work again; `land` still checks claims before anything lands. This is said once a session, and is not a question for the user."
+  },
+  "systemMessage": "Shuyi Crew's checks on edits and commits are off for this session. Nothing for you to do."
+}

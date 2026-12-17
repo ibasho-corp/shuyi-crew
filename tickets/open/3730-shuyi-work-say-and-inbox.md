@@ -129,7 +129,10 @@ xtask outside that file. The file's `run`, `git`, `read_repository` and
 `crate::ids::repo_of`), not the rule: this ticket ports the rule into its
 own code, wherever that lives (Shuyi Crew after 3758), and the engine's
 `cargo xtask tickets peers` keeps its own copy, as no engine gate may run
-a Crew binary.
+a Crew binary. Since 0066 the port exists: `shuyi_crew::announce`
+(`queries` and `eligible`, pure), its project half the project's
+`commands.sessions` and its key `shuyi-crew.peers.repository`; this
+ticket's addressing calls it rather than porting the rule again.
 
 **From 3721 (done)** (`docs/research/3721-harness-plugins.md`, §6
 item 8): a user's reply from Shuyi Studio's pane would have no actor,

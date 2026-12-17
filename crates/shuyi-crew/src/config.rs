@@ -376,6 +376,13 @@ pub struct Commands {
     /// the user and no course can be set.
     #[serde(default)]
     pub graph: Option<String>,
+    /// Which item each of the harness's sessions works, and whether it is
+    /// done, as JSON (`shuyi-crew/session-items/v1`, ticket 0066): the
+    /// sessions come on its standard input (`shuyi-crew/sessions/v1`).
+    /// `announce` tells only those whose item is open; without it, only a
+    /// session its journal's open start names (`docs/announce.md`).
+    #[serde(default)]
+    pub sessions: Option<String>,
 }
 
 impl Context {
@@ -580,6 +587,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(graph) = &c.graph {
         fields.push(("commands.graph".to_owned(), graph, None));
     }
+    if let Some(sessions) = &c.sessions {
+        fields.push(("commands.sessions".to_owned(), sessions, None));
+    }
     for (i, check) in c.checks.iter().enumerate() {
         let mut field = "commands.checks".to_owned();
         let _ = write!(field, "[{i}]");
@@ -756,6 +766,7 @@ mod tests {
                     charter: None,
                     brief: None,
                     graph: None,
+                    sessions: None,
                 },
                 session: None,
                 land: Land::default(),
@@ -902,6 +913,42 @@ mod tests {
             1,
         );
         assert_names(&blank, "commands.graph");
+    }
+
+    /// `commands.sessions` (ticket 0066) is additive in version 1: a file
+    /// without it reads as before, and one with it names a command.
+    #[test]
+    fn the_sessions_command_is_read_may_be_left_out_and_isnt_blank() {
+        assert_eq!(
+            parse(GOOD)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .commands
+                .sessions,
+            None
+        );
+        let set = with(
+            "        checks:",
+            "        sessions: Some(\"tickets sessions\"),\n        checks:",
+        );
+        let config = parse(&set).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            config.commands.sessions.as_deref(),
+            Some("tickets sessions")
+        );
+        assert_names(
+            &with(
+                "        checks:",
+                "        sessions: Some(\" \"),\n        checks:",
+            ),
+            "commands.sessions",
+        );
+        assert_names(
+            &with(
+                "        checks:",
+                "        sessions: \"s\",\n        checks:",
+            ),
+            "commands.sessions",
+        );
     }
 
     #[test]

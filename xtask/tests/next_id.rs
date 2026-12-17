@@ -145,7 +145,7 @@ fn owners_compare_the_repository_without_case_and_the_branch_exactly() {
 
 #[test]
 fn gh_pr_lists_answer_is_read_with_each_head_and_whether_it_listed_every_file() {
-    let json = r#"[{"number":15,"changedFiles":3,
+    let json = r#"[{"number":15,"title":"[3704] X","changedFiles":3,
         "files":[{"path":"tickets/open/0011-a.md"},{"path":"x.rs"}],
         "headRefName":"t3704-x","headRepository":{"name":"shuyi-crew"},
         "headRepositoryOwner":{"login":"ibasho-corp"}}]"#;
@@ -155,7 +155,7 @@ fn gh_pr_lists_answer_is_read_with_each_head_and_whether_it_listed_every_file() 
         list.changes,
         vec![OpenChange {
             head: "ibasho-corp/shuyi-crew:t3704-x".to_owned(),
-            name: Some("open PR #15".to_owned()),
+            name: Some("open PR #15 \"[3704] X\"".to_owned()),
             paths: paths(&["tickets/open/0011-a.md", "x.rs"]),
             complete: false,
         }]
@@ -249,5 +249,96 @@ fn xtask_holds_no_allocator_of_its_own() {
     assert!(
         !lint.contains("fn judge"),
         "the ticket lint has its own guard"
+    );
+}
+
+const THEIRS: &str = "ibasho-corp/shuyi-crew:t0011-a-timeout-is-an-error";
+
+/// `main` has 0001 to 0010; 0011 is reserved by another branch, which has
+/// no PR yet.
+fn with_another_branchs_id() -> FakeOrigin {
+    FakeOrigin {
+        main: paths(&[
+            "tickets/done/0001-a.md",
+            "tickets/open/0010-c.md",
+            "tickets/README.md",
+        ])
+        .into(),
+        of: Some(Box::new(ids::ticket_of())),
+        ..FakeOrigin::default()
+    }
+    .with_ref(&ref_name(11), Some(THEIRS))
+}
+
+#[test]
+fn next_id_names_the_id_it_skipped_with_its_branch() {
+    // Guard of ticket 0067: the ticket another branch reserved shows,
+    // with that branch, so a session writing the same ticket finds it.
+    let fake = with_another_branchs_id();
+    let out = next(&fake, 1, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0012"], "standard output is the ids alone");
+    let skipped = ids::skipped(&fake, &out.lines);
+    assert_eq!(
+        skipped,
+        vec![format!("skipped 0011: reserved by {THEIRS}")],
+        "{skipped:?}"
+    );
+}
+
+#[test]
+fn a_skipped_id_names_its_open_pr_with_its_title() {
+    let mut fake = with_another_branchs_id();
+    let json = r#"[{"number":53,"title":"[0011] A timeout is an error","changedFiles":1,
+        "files":[{"path":"xtask/src/main.rs"}],
+        "headRefName":"t0011-a-timeout-is-an-error","headRepository":{"name":"shuyi-crew"},
+        "headRepositoryOwner":{"login":"ibasho-corp"}},
+        {"number":54,"title":"[0012] Another","changedFiles":1,
+        "files":[{"path":"tickets/open/0012-another.md"}],
+        "headRefName":"t0012-another","headRepository":{"name":"shuyi-crew"},
+        "headRepositoryOwner":{"login":"ibasho-corp"}}]"#;
+    fake.open = Some(Ok(ids::open_prs(json)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .changes));
+    let out = next(&fake, 1, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0013"], "{out:?}");
+    let skipped = ids::skipped(&fake, &out.lines);
+    assert_eq!(
+        skipped,
+        vec![
+            format!(
+                "skipped 0011: reserved by {THEIRS}, open PR #53 \"[0011] A timeout is an error\""
+            ),
+            "skipped 0012: not reserved, open PR #54 \"[0012] Another\"".to_owned(),
+        ],
+        "{skipped:?}"
+    );
+}
+
+#[test]
+fn an_id_on_main_or_printed_is_not_skipped() {
+    // 0011's reservation is left over: its ticket is on `main` now.
+    let mut fake = with_another_branchs_id();
+    fake.main
+        .borrow_mut()
+        .push("tickets/open/0011-landed.md".to_owned());
+    fake.local = paths(&["tickets/open/0013-mine.md"]);
+    let out = next(&fake, 2, true, Ok(OWNER.to_owned()));
+    assert_eq!(out.lines, vec!["0014", "0015"], "{out:?}");
+    assert_eq!(
+        ids::skipped(&fake, &out.lines),
+        vec!["skipped 0013: not reserved, in this checkout".to_owned()]
+    );
+    assert_eq!(ids::skipped(&fake, &[]), Vec::<String>::new());
+}
+
+#[test]
+fn what_cant_be_read_is_said_and_the_rest_is_listed() {
+    let mut fake = with_another_branchs_id();
+    fake.open = Some(Err("gh is offline".to_owned()));
+    let skipped = ids::skipped(&fake, &["0012".to_owned()]);
+    assert_eq!(skipped[0], format!("skipped 0011: reserved by {THEIRS}"));
+    assert!(
+        skipped[1].starts_with("skipped ids: the open changes were not read (gh is offline)"),
+        "{skipped:?}"
     );
 }

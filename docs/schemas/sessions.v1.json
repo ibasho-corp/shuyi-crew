@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/sessions/v1",
+  "description": "What Shuyi Crew asks a project about its sessions, on the standard input\nof its `commands.sessions`: one row a session in one of its worktrees.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "description": "`shuyi-crew/sessions/v1`.",
+      "type": "string"
+    },
+    "sessions": {
+      "description": "The sessions, each once.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SessionQuery"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "sessions"
+  ],
+  "$defs": {
+    "SessionQuery": {
+      "description": "One session the project is asked about.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "The branch it works on: its worktree's, read from git, when no other\nlisted session works in that worktree; else the harness's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pr": {
+          "description": "The pull request the harness ties to it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "session": {
+          "description": "Its address, which the answer's row gives back.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its title, as the harness gives it: free text, data.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "worktree_branch": {
+          "description": "`branch` is its worktree's own. The harness keeps a session's first\nbranch name after a rename, and the pull request it ties to it may\nbe an earlier item's: with its own branch, `pr` counts only for a\npull request whose head is that branch (Shuyi Engine's 3767).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "worktree_branch"
+      ]
+    }
+  }
+}
