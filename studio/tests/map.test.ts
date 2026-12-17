@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { SVG_LIMIT, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
-import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
+import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot, threadLabel } from '../hooks/model'
 import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
@@ -94,4 +94,21 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
   const chip = chipSvg(SKETCH.groups[1]!, 1)
   expect(chip.source).toContain('textLength=')
   expect(chip.width).toBeLessThan(240)
+})
+
+test('an emote never covers its room\'s name', async () => {
+  // The sketch's Tests room: its one worker has a snag, whose cloud would rise into the name row.
+  const source = mapSvg(SKETCH)
+  const room = /<text x="([\d.]+)" y="([\d.]+)"[^>]*>Tests<\/text>/.exec(source)
+  const cloud = /<use class="chibi-drift" href="#chibi-em-snag" x="([\d.]+)" y="([\d.]+)"/.exec(source)
+  expect(room).not.toBe(null)
+  expect(cloud).not.toBe(null)
+  const [nameX, nameY] = [Number(room![1]), Number(room![2])]
+  const [cloudX, cloudY] = [Number(cloud![1]), Number(cloud![2])]
+  expect(cloudY >= nameY + 4 || cloudX > nameX + 30).toBe(true)
+})
+
+test('a thread button says who talks and what a press does', async () => {
+  const [a, b] = [SKETCH.runs[3], SKETCH.runs[2]]
+  expect(threadLabel(a, b)).toBe("Shadows is talking with Lighting: ask the chat to open Lighting's session")
 })

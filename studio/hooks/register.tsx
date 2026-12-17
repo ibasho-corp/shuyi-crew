@@ -34,6 +34,7 @@ import {
   needsYou,
   parseSnapshot,
   threadAsk,
+  threadLabel,
 } from './model'
 
 /** The pane's id, and the command that opens it. */
@@ -354,11 +355,10 @@ export const register: Register = on => {
             </Box>
           </Box>
           {now.threads.map((t, i) => {
+            const one = now.runs.find(run => run.item === t.runs[0])
             const other = now.runs.find(run => run.item === t.runs[1])
             const ask = threadAsk(other)
-            return (
-              <Button key={`thread-${i}`} label={`Open the session of ${groupName(other?.group ?? null)}`} onPress={() => say($, ask, 'a thread')} />
-            )
+            return <Button key={`thread-${i}`} label={threadLabel(one, other)} onPress={() => say($, ask, 'a thread')} />
           })}
           <Box flexDirection="column">
             <Text dimColor>Up next</Text>

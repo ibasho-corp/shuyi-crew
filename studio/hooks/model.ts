@@ -116,6 +116,16 @@ export function threadAsk(run: Run | undefined): string {
   return `open the session of ${groupName(run?.group ?? null)}`
 }
 
+/**
+ * A thread button's label: who is talking, and what a press does. The
+ * snapshot names runs, not sessions, so the press asks the chat to open
+ * the other run's session (the spike, 2026-12-17).
+ */
+export function threadLabel(a: Run | undefined, b: Run | undefined): string {
+  const [one, other] = [groupName(a?.group ?? null), groupName(b?.group ?? null)]
+  return `${one} is talking with ${other}: ask the chat to open ${other}'s session`
+}
+
 /** A group's counts in words, the zero ones left out. */
 export function groupCounts(group: Group): string {
   const parts: string[] = []

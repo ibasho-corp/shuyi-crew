@@ -92,11 +92,16 @@ function workerWords(run: Run): string {
 type Box = { x: number; y: number; w: number; h: number }
 
 /** One worker at its desk, in its state's pose and colour. */
-function worker(run: Run, slot: number, x: number, y: number, w: number): string {
+function worker(run: Run, slot: number, x: number, y: number, w: number, name: Label): string {
   const s = w / 68
   const h = 56 * s
   const title = `<title>${esc(workerWords(run))}</title>`
-  const at = (dx: number, dy: number): [number, number] => [x + dx * s, y + dy * s]
+  // An emote that would rise into the room's name row moves right of the
+  // name, so it never covers it (Nick's review, 2026-12-17).
+  const at = (dx: number, dy: number): [number, number] => {
+    const [ex, ey] = [x + dx * s, y + dy * s]
+    return ey < name.bottom ? [Math.max(ex, name.right + 4), ey] : [ex, ey]
+  }
   switch (run.state) {
     case 'working': {
       const pose = TYPISTS[slot % TYPISTS.length]
@@ -136,6 +141,14 @@ function worker(run: Run, slot: number, x: number, y: number, w: number): string
   }
 }
 
+/** Where a room's name is drawn: its right end and the foot of its row. */
+type Label = { right: number; bottom: number }
+
+/** About how wide a room's name draws at 11 px, medium. */
+function nameWidth(name: string): number {
+  return [...name].reduce((sum, c) => sum + (/[A-Z]/.test(c) ? 7.6 : /[iljtf.,' ]/.test(c) ? 3.6 : 6.4), 0)
+}
+
 /** A room, its workers and its landed crates. */
 function room(r: Room, box: Box): string {
   const style = roomStyle(r.index)
@@ -150,6 +163,7 @@ function room(r: Room, box: Box): string {
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${h}" rx="8" fill="none" stroke="${style.edge}"/>` +
     `<use href="#${style.icon}" x="${n(x + 7)}" y="${n(y + 6)}" width="12" height="12"/>` +
     `<text x="${n(x + 23)}" y="${n(y + 16)}" font-size="11" font-weight="500" fill="${style.text}">${esc(r.name)}</text></g>`
+  const label: Label = { right: x + 23 + nameWidth(r.name), bottom: y + 20 }
   const desk = r.runs.filter(atDesk)
   const landed = r.runs.filter(run => run.state === 'landed')
   const crates = Math.min(landed.length, 4)
@@ -157,7 +171,7 @@ function room(r: Room, box: Box): string {
   const room = w - 8 - crates * (crateW + 1)
   const ww = desk.length === 0 ? 0 : Math.min(68, room / desk.length)
   desk.forEach((run, slot) => {
-    out += worker(run, slot, x + 4 + slot * ww, y + 38 + (68 - ww) * (56 / 68), ww)
+    out += worker(run, slot, x + 4 + slot * ww, y + 38 + (68 - ww) * (56 / 68), ww, label)
   })
   landed.slice(0, crates).forEach((run, i) => {
     const cx = x + w - 4 - (crates - i) * (crateW + 1)
