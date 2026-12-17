@@ -112,6 +112,10 @@ Run on this repository it named 0063, the duplicate dropped from PR 52,
 whose reservation is still held by `t0061-problem-refusal-exit`.
 
 Coordinated: told 0066, 0025, 0045, 0056, 0044, 0023 and 0027 of the
-files; no overlap answered.
+files.
+Coordinated: 0066 (both touch `xtask/src/main.rs` and the `work-ticket`
+skill, in parts apart: its `tickets sessions` arm and steps 2, 3 and 6,
+this ticket's `next-id` and step 4; no shared piece, whoever lands
+second rebases).
 
 Follow-ups: none.
