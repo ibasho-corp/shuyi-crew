@@ -5,7 +5,7 @@ type: infra
 milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["0016", "0017", "0019", "0020", "0024", "0026", "0028", "0029", "0031", "0041", "0061"]
 nick_input: setup
 completed:
@@ -85,7 +85,13 @@ woken.
 ## Implementation steps
 
 1. When `blocked_by` is done, bump the versions, write the changelog
-   entry and dry-run both crates.
+   entry and dry-run both crates. *(Done 2026-12-16, in the PR
+   `[0060] Prepare …`: `cargo publish --dry-run -p shuyi-crew-plan -p
+   shuyi-crew` packaged the planner in 23 files, 264.1 KiB (66.2 KiB
+   compressed), and `shuyi-crew` in 65 files, 1.4 MiB (342.7 KiB
+   compressed); both verified and stopped at "aborting upload due to dry
+   run". `shuyi-crew` alone can't be dry-run before the planner's 0.2.0
+   is on crates.io: its requirement `^0.2.0` finds only 0.1.0 there.)*
 2. Once it merges, run `engine-profile.yml` on its merge commit
    (*Run workflow*) and wait for it and `ci.yml` to pass there.
 3. Hand Nick the publish commands. As for 0.1.0, the ticket stays open
