@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- Shuyi Studio for Claude Code ships beside it, in `studio/`: the
+  plugin `shuyi-studio`, whose settings hooks call `shuyi-crew hook
+  claude-code` before an edit, a `git` command and the conductor's
+  stop, and whose mod docks the studio pane, the band and a refused
+  edit's row from `status --pane --json`; this repository's
+  `.claude-plugin/marketplace.json` lists it. `harness claude-code`
+  says it can list and stop its sessions (0046).
 - `status --json` validates against `schemas/status.v1.json` whatever
   holds an item: a held row's `code` takes every code the planner
   writes, `no-footprint`, `human`, `hands-off`, `parked`, `failed` and

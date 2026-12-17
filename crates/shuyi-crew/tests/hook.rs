@@ -789,8 +789,11 @@ fn repo_file(path: &str) -> String {
     fs::read_to_string(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display()))
 }
 
-/// The plugin's hooks file: `(event, matcher, if, args, timeout)` per hook.
-fn plugin_hooks() -> Vec<(String, String, Option<String>, Vec<String>, u64)> {
+/// One hook of the plugin's hooks file: `(event, matcher, if, args, timeout)`.
+type PluginHook = (String, String, Option<String>, Vec<String>, u64);
+
+/// The plugin's hooks file, a hook at a time.
+fn plugin_hooks() -> Vec<PluginHook> {
     let file: Value = serde_json::from_str(&repo_file("studio/hooks/claude-code.json"))
         .unwrap_or_else(|e| panic!("{e}"));
     let mut found = Vec::new();
