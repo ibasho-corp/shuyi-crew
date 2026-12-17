@@ -44,6 +44,11 @@ usage:
   cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
       each in-flight ticket whose `**Touches:**` overlap <NNNN>'s, and why;
       exit 1 when one does (the work-ticket skill's step 1)
+  cargo xtask crew [--run <args>...]
+      build this checkout's own `shuyi-crew` (`cargo build --locked`) and
+      print its absolute path, one line; --run runs it with <args> instead
+      and exits with its code. Run Crew's commands this way, never a
+      global install, so each worktree uses its own build
 ";
 
 fn main() -> ExitCode {
@@ -64,12 +69,50 @@ fn main() -> ExitCode {
             None => usage(&args),
         },
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
+        ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
+            Some(crew) => crew_command(&crew),
+            None => usage(&args),
+        },
         ["answer-schema", dir, files @ ..] if !files.is_empty() => answer_schema(dir, files),
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
         _ => usage(&args),
+    }
+}
+
+/// `cargo xtask crew`: builds this checkout's `shuyi-crew`, then prints
+/// its path or runs it.
+fn crew_command(crew: &xtask::crew::Crew) -> ExitCode {
+    use xtask::crew::{self, Crew};
+    let path = match crew::build(&crew::cargo(), &repository_root()) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match crew {
+        Crew::Path => {
+            if let Some(line) = crew::path_line(&path) {
+                print!("{line}");
+                ExitCode::SUCCESS
+            } else {
+                eprintln!(
+                    "error: the path {} can't be printed as one line",
+                    path.display()
+                );
+                ExitCode::FAILURE
+            }
+        }
+        Crew::Run(args) => match crew::run(&path, args) {
+            Ok(code) => ExitCode::from(code),
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 

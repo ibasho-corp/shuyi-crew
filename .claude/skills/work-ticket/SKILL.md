@@ -8,6 +8,10 @@ description: Pick up, implement, verify, archive and open a PR for exactly one t
 One ticket = one branch = one PR. Do only what the ticket says; CI and
 this page are the review.
 
+`shuyi-crew <args>` below is run as `cargo xtask crew --run <args>`:
+this worktree's own build, never a global install (`AGENTS.md`,
+*Environment*).
+
 1. **Choose.** First `git fetch --prune origin`: a clone's `origin/t*`
    refs are only as fresh as its last full fetch, and step 2's fetch
    refreshes only `main`.

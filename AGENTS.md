@@ -121,3 +121,7 @@ ADRs, tickets and decisions are the engine's
 - The pinned Rust (`rust-toolchain.toml`) is Shuyi Engine's, and moves
   when the engine's does.
 - Git remote: `https://github.com/ibasho-corp/shuyi-crew` (public).
+- Shuyi Crew runs on this repository from the checkout's own build: run
+  its commands as `cargo xtask crew --run <args>` (or the path `cargo
+  xtask crew` prints), never a global install, so each worktree runs
+  the code it is changing.

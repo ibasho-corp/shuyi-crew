@@ -5,10 +5,10 @@ type: infra
 milestone: First release
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0064 — Crew builds and runs its own `shuyi-crew`
@@ -57,10 +57,10 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask crew` prints one path, and `<path> --help` runs.
-- [ ] `cargo xtask crew --run status` runs `shuyi-crew status` here and exits with its code.
-- [ ] `AGENTS.md` and the skills say to run Crew's commands this way.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `cargo xtask crew` prints one path, and `<path> --help` runs.
+- [x] `cargo xtask crew --run status` runs `shuyi-crew status` here and exits with its code.
+- [x] `AGENTS.md` and the skills say to run Crew's commands this way.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -68,3 +68,22 @@ A suggested plan.
 - Integration: build in a temp workspace and run `--help`.
 
 ## Completion notes
+
+`cargo xtask crew [--run <args>...]` (`xtask/src/crew.rs`) runs `cargo
+build --locked -p shuyi-crew --bin shuyi-crew` in this checkout with the
+cargo that runs xtask, and prints the program's absolute path, one line;
+`--run` runs it instead and exits with its code (1 for a code no exit
+status carries). Cargo's progress and diagnostics go to standard error.
+The path is read from cargo's `--message-format=json-render-diagnostics`
+messages rather than built from `target/debug`, so a `CARGO_TARGET_DIR`
+or `build.target-dir` is followed. `AGENTS.md` (*Environment*), `work-ticket`
+and `conduct` each say in one line that `shuyi-crew <args>` is run this
+way. Checked by hand here: the printed path's `--help` runs, and `--run
+status` and `--run` of an unknown command exit with the program's own
+code (0 and 2). The tests build a fixture workspace (a `shuyi-crew`
+package of a few lines), not this repository's, so they stay fast.
+On the full run here, three `shuyi-crew` timing tests (`deadline`,
+`land`) failed on a machine loaded by other sessions and passed when
+rerun alone; this change doesn't touch that crate (0070's subject).
+
+Follow-ups: none.

@@ -9,8 +9,11 @@
 //! `answer-schema` ([`answer_schema`]) checks a project's JSON answer
 //! against the schema version it names (ticket 0006). `tickets` ([`tickets`])
 //! answers Shuyi Crew for this repository's own tickets (ticket 0022).
+//! `crew` ([`crew`]) builds this checkout's own `shuyi-crew` and prints
+//! its path or runs it (ticket 0064).
 
 pub mod answer_schema;
+pub mod crew;
 pub mod ids;
 pub mod ticket_lint;
 pub mod tickets;
