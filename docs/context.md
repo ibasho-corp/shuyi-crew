@@ -62,6 +62,10 @@ returns dropped).
   yourself, and the goal says the same.
 - The item section shows the goal under the title when it isn't the
   title, so a change to the goal alone is a change to the section.
+- The item's own headings print two levels down, capped at `######`
+  (`## Context` prints as `#### Context`; a line in a fenced code block
+  is kept), so they can't read as the pack's sections; the section's
+  digest is still of the item as gathered.
 - Without `commands.charter`, the rules section says the project names
   no charter; a read id is still issued, as `charter` issues one.
 
