@@ -59,6 +59,32 @@ item's own tree (a script the item changed) runs the item's version of
 that file. A project that wants its checks out of an item's reach names
 commands that don't read its tree's scripts.
 
+## The claim check
+
+Before the lock, `land` checks claims (ticket 0044): the rail that holds
+with every hook off (no hook at all, a Codex hook awaiting re-trust, a
+script that commits, a write inside `Bash` that no edit hook sees).
+
+1. The branch's changed paths since it forked from the target (`git diff
+   --name-only <fork> <branch>`) are mapped to resources by the target's
+   `resources` command.
+2. `origin`'s claim refs are fetched, as `claim --check` fetches them
+   ([`live-state.md`](live-state.md), *A check that claims nothing*), so
+   a claim another clone made after this clone's last fetch is seen.
+3. A path whose resource another live run holds in a way a claim would
+   be refused refuses the landing, exit 3, in the claim's agent text: each
+   held resource, its holder, and the next steps (a blocking problem, or
+   waiting for that run to land, then landing again). It never names
+   `--force`. Nothing lands: `main` and `origin` are unchanged.
+4. When the claim refs can't be fetched, nothing lands either, rather than
+   land on stale refs: an error, exit 1 (a call that timed out is an
+   error, not a refusal, ticket 0062), its last line "Try again once
+   origin answers."
+
+The check claims nothing, and journals nothing. A clone with no `origin`
+reads its own claims only. The branch's own claims, and those of its
+sub-agents' branches, never refuse it.
+
 ## The steps
 
 The planner's `land_steps` (`shuyi-crew-plan`, pure) lists them; the

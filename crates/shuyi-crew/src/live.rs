@@ -60,9 +60,20 @@ pub const HELP: &str = "\
                                   so it quotes --ack; refused (exit 3),
                                   claiming nothing, when another live run
                                   holds one exclusively
-  shuyi-crew claim --staged       the same for the staged paths, with no
+  shuyi-crew claim --staged [--json]
+                                  the same for the staged paths, with no
                                   --ack: the pre-commit hook's, run before
-                                  every commit, never an agent's to call
+                                  every commit, never an agent's to call;
+                                  --json: as `claim --check --json`
+  shuyi-crew claim --check <path>... [--json]
+                                  whether a claim of these paths would be
+                                  granted, claiming nothing: no --ack, no
+                                  journal event, nothing pushed; it fetches
+                                  origin's claim refs first, and when it
+                                  can't, says unknown (stale refs never
+                                  grant). Exit 0 granted, 1 refused, 3
+                                  unknown. --json: {ok, unknown,
+                                  last_fetch_secs, refused, agent, user}
   shuyi-crew release              let go of this branch's claims, on origin
                                   too: when your run is done with them;
                                   prints what it freed
@@ -110,7 +121,20 @@ pub enum Live {
     /// Journal an event of this kind.
     Note(Note),
     /// Claim what these paths write; `None` is the staged ones.
-    Claim(Option<Vec<String>>),
+    Claim {
+        /// The paths; `None` is the staged ones.
+        paths: Option<Vec<String>>,
+        /// Answer in JSON (`--staged --json`).
+        json: bool,
+    },
+    /// Check, claiming nothing, whether a claim of these paths would be
+    /// granted (ticket 0044).
+    Check {
+        /// The paths.
+        paths: Vec<String>,
+        /// Answer in JSON.
+        json: bool,
+    },
     /// Let go of a holder's claims.
     Release {
         /// The holder; `None` is this branch.
@@ -364,12 +388,20 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", ..] => Err(
             "`journal` takes nothing, or start, finish, usage, rework or --compacted".to_owned(),
         ),
-        ["claim", "--staged"] => Ok(Live::Claim(None)),
+        ["claim", "--staged"] => Ok(Live::Claim {
+            paths: None,
+            json: false,
+        }),
+        ["claim", "--staged", "--json"] => Ok(Live::Claim {
+            paths: None,
+            json: true,
+        }),
         ["claim", "--staged", ..] => Err(
-            "`claim --staged` takes nothing more: it is git's guard, run for any commit, \
-             and takes no --ack"
+            "`claim --staged` takes nothing more but `--json`: it is git's guard, run for \
+             any commit, and takes no --ack"
                 .to_owned(),
         ),
+        ["claim", "--check", rest @ ..] => check_flags(rest),
         ["claim", paths @ ..] if let Some(flag) = paths.iter().find(|p| p.starts_with("--")) => {
             Err(format!(
                 "`claim` takes `--staged` or paths, not `{flag}`: a path that starts with \
@@ -380,12 +412,34 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
             .iter()
             .map(|p| repo_path(p))
             .collect::<Result<Vec<String>, String>>()
-            .map(|paths| Live::Claim(Some(paths))),
-        ["claim", ..] => Err("`claim` takes `--staged` or paths".to_owned()),
+            .map(|paths| Live::Claim {
+                paths: Some(paths),
+                json: false,
+            }),
+        ["claim", ..] => Err("`claim` takes `--staged`, `--check` or paths".to_owned()),
         ["release", flags @ ..] => release_flags(flags),
         ["watch", flags @ ..] => watch_flags(flags),
         _ => return None,
     })
+}
+
+/// `claim --check`'s paths and `--json`: no `--ack`, no other flag.
+fn check_flags(words: &[&str]) -> Result<Live, String> {
+    let json = words.contains(&"--json");
+    let mut paths = Vec::new();
+    for w in words.iter().filter(|w| **w != "--json") {
+        if w.starts_with("--") {
+            return Err(format!(
+                "`claim --check` takes paths and `--json`, not `{w}`: it claims nothing, so \
+                 it takes no --ack; a path that starts with `--` is written `./{w}`"
+            ));
+        }
+        paths.push(repo_path(w)?);
+    }
+    if paths.is_empty() {
+        return Err("`claim --check` takes the paths to check".to_owned());
+    }
+    Ok(Live::Check { paths, json })
 }
 
 /// A claim's path as git writes it, relative to the repository: each
@@ -587,7 +641,8 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             println!("{}", event.id);
         }
         Live::Compacted(worker) => return charter::compacted(root, worker.as_deref()),
-        Live::Claim(paths) => return claim(root, commands, &store, &writer, paths),
+        Live::Claim { paths, json } => return claim(root, commands, &store, &writer, paths, json),
+        Live::Check { paths, json } => return check(root, commands, &store, &writer, &paths, json),
         Live::Release { holder, force } => {
             release(root, &store, &writer, holder, force.as_deref())?;
         }
@@ -727,23 +782,13 @@ fn release(
     Ok(())
 }
 
-/// `claim`: maps the paths to resources through the project's `resources`
-/// command, then claims them.
-fn claim(
+/// The resources writing `paths` needs, through the project's `resources`
+/// command when `commands` names one.
+pub fn wanted_for(
     root: &Path,
     commands: &Commands,
-    store: &Store,
-    writer: &Writer,
-    paths: Option<Vec<String>>,
-) -> Result<ExitCode, String> {
-    let paths = match paths {
-        Some(paths) => paths,
-        None => git::staged(root)?,
-    };
-    if paths.is_empty() {
-        println!("nothing staged: nothing to claim");
-        return Ok(ExitCode::SUCCESS);
-    }
+    paths: &[String],
+) -> Result<Vec<claim::Wanted>, String> {
     let listed = match &commands.resources {
         Some(line) => {
             let command = ProjectCommand::new("commands.resources", line, &[]);
@@ -754,12 +799,84 @@ fn claim(
         None => None,
     };
     let name = listed.as_ref().map(|(c, _)| c.name());
-    let wanted = claim::wanted(&paths, listed.map(|(_, json)| json))
-        .map_err(|e| format!("{} printed {e}", name.unwrap_or_default()))?;
+    claim::wanted(paths, listed.map(|(_, json)| json))
+        .map_err(|e| format!("{} printed {e}", name.unwrap_or_default()))
+}
+
+/// Claims what `paths` write for this worktree's branch: `claim`'s work,
+/// which the commit hook runs in process too (ticket 0044).
+pub fn claim_paths(
+    root: &Path,
+    commands: &Commands,
+    store: &Store,
+    writer: &Writer,
+    paths: &[String],
+) -> Result<claim::Claimed, claim::ClaimError> {
+    let wanted = wanted_for(root, commands, paths)?;
     let worktree = git::toplevel(root)?;
-    let done = claim::claim(store, root, writer, &worktree, &wanted)?;
+    claim::claim(store, root, writer, &worktree, &wanted)
+}
+
+/// Checks, claiming nothing, what `paths` write for this worktree's
+/// branch: `claim --check`'s work, which the edit hook runs in process
+/// too (ticket 0044).
+pub fn check_paths(
+    root: &Path,
+    commands: &Commands,
+    store: &Store,
+    writer: &Writer,
+    paths: &[String],
+) -> Result<claim::Checked, String> {
+    let wanted = wanted_for(root, commands, paths)?;
+    claim::check(store, root, writer.read_branch()?, &wanted)
+}
+
+/// `claim`: maps the paths to resources through the project's `resources`
+/// command, then claims them; with `json`, answers as `claim --check
+/// --json` does (ticket 0044).
+fn claim(
+    root: &Path,
+    commands: &Commands,
+    store: &Store,
+    writer: &Writer,
+    paths: Option<Vec<String>>,
+    json: bool,
+) -> Result<ExitCode, String> {
+    let paths = match paths {
+        Some(paths) => paths,
+        None => git::staged(root)?,
+    };
+    if paths.is_empty() {
+        if json {
+            let said = "nothing staged: nothing to claim";
+            println!("{}", claim::check_json(&[], false, None, said, ""));
+        } else {
+            println!("nothing staged: nothing to claim");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let done = match claim_paths(root, commands, store, writer, &paths) {
+        Ok(done) => done,
+        Err(claim::ClaimError::Refused { held, text }) if json => {
+            let user = held
+                .first()
+                .map_or_else(String::new, |h| h.user_text(None, None));
+            println!("{}", claim::check_json(&held, false, None, &text, &user));
+            return Ok(crate::refusal::exit_of(&text));
+        }
+        Err(e) => return Err(e.text()),
+    };
     for note in &done.notes {
         eprintln!("shuyi-crew: {note}");
+    }
+    if json {
+        let said = if done.new.is_empty() {
+            "this branch holds them already".to_owned()
+        } else {
+            format!("claimed {}", done.new.join(", "))
+        };
+        println!("{}", claim::check_json(&[], false, None, &said, ""));
+        return Ok(ExitCode::SUCCESS);
     }
     if done.new.is_empty() {
         println!("this branch holds them already");
@@ -768,6 +885,35 @@ fn claim(
         println!("claimed  {resource}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `claim --check`: exit 0 when a claim would be granted, 1 when refused,
+/// 3 when unknown (ticket 0044).
+fn check(
+    root: &Path,
+    commands: &Commands,
+    store: &Store,
+    writer: &Writer,
+    paths: &[String],
+    json: bool,
+) -> Result<ExitCode, String> {
+    let checked = check_paths(root, commands, store, writer, paths)?;
+    let agent = claim::check_agent(&checked);
+    let (held, unknown, code): (&[claim::Held], bool, u8) = match &checked.verdict {
+        claim::Verdict::Granted => (&[], false, 0),
+        claim::Verdict::Refused(held) => (held, false, 1),
+        claim::Verdict::Unknown(_) => (&[], true, 3),
+    };
+    if json {
+        let user = claim::check_user(&checked);
+        let value = claim::check_json(held, unknown, checked.last_fetch_secs, &agent, &user);
+        println!("{value}");
+    } else if code == 0 {
+        println!("{agent}");
+    } else {
+        eprintln!("shuyi-crew: {agent}");
+    }
+    Ok(ExitCode::from(code))
 }
 
 #[cfg(test)]
@@ -784,10 +930,40 @@ mod tests {
         for root in ["./", ".", "./.", ".//"] {
             assert!(repo_path(root).is_err(), "{root}");
         }
-        let Some(Ok(Live::Claim(Some(paths)))) = parse(&["claim", "./--json", "a.rs"]) else {
+        let Some(Ok(Live::Claim {
+            paths: Some(paths),
+            json: false,
+        })) = parse(&["claim", "./--json", "a.rs"])
+        else {
             panic!("not a claim of paths");
         };
         assert_eq!(paths, ["--json", "a.rs"]);
+    }
+
+    #[test]
+    fn a_check_takes_paths_and_json_and_never_an_ack() {
+        let Some(Ok(Live::Check { paths, json: true })) =
+            parse(&["claim", "--check", "./a.rs", "--json", "b/c.rs"])
+        else {
+            panic!("not a check");
+        };
+        assert_eq!(paths, ["a.rs", "b/c.rs"]);
+        for bad in [
+            &["claim", "--check"][..],
+            &["claim", "--check", "--json"],
+            &["claim", "--check", "a.rs", "--ack", "R1"],
+            &["claim", "--check", "a.rs", "--staged"],
+        ] {
+            assert!(matches!(parse(bad), Some(Err(_))), "{bad:?}");
+        }
+        assert!(matches!(
+            parse(&["claim", "--staged", "--json"]),
+            Some(Ok(Live::Claim {
+                paths: None,
+                json: true
+            }))
+        ));
+        assert!(!charter::gated(&["claim", "--check", "a.rs"]));
     }
 
     #[test]

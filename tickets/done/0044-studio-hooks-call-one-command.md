@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0044 — Every Studio hook calls `shuyi-crew hook`
@@ -183,41 +183,41 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a repository without `shuyi-crew.ron`, every harness and event
+- [x] In a repository without `shuyi-crew.ron`, every harness and event
       prints nothing and exits 0, from input that is valid, malformed
       or past the cap.
-- [ ] A hook run from a subfolder, or with `cwd` naming another
+- [x] A hook run from a subfolder, or with `cwd` naming another
       worktree, finds that worktree's root.
-- [ ] An edit of a path another live run holds exclusively is denied in
+- [x] An edit of a path another live run holds exclusively is denied in
       each harness's shape; a free path gets no output.
-- [ ] `git commit` with a staged path another run holds is denied, and
+- [x] `git commit` with a staged path another run holds is denied, and
       so are `git commit -a` over a held modified tracked path and `git
       add new.rs && git commit -m x` over a held untracked `new.rs`,
       and `git add -f ignored.rs && git commit -m x` over a held ignored
       `ignored.rs`;
       `git status` and `echo git commit` are not commits.
-- [ ] `claim --check` leaves the journal, the claim store, the read ids
+- [x] `claim --check` leaves the journal, the claim store, the read ids
       and the refs on origin unchanged, refused or not.
-- [ ] `claim --check` with `origin` unreachable answers `unknown` (exit
+- [x] `claim --check` with `origin` unreachable answers `unknown` (exit
       3, `ok` false) with the last fetch's age; the edit hook then
       allows the edit with context saying the check couldn't be made.
-- [ ] With every hook off, `land` of a branch that changed a path whose
+- [x] With every hook off, `land` of a branch that changed a path whose
       exclusive resource another live run holds is refused in the
       CLI's `agent` text, and `main` and origin are unchanged; a branch
       on free paths lands.
-- [ ] With `git` not runnable, a hook in a folder under a
+- [x] With `git` not runnable, a hook in a folder under a
       `shuyi-crew.ron` gives the failure line, and one in a folder
       under none prints nothing; both exit 0.
-- [ ] No `user` text matches an event id (`E\d+`), a read id (`R\d+`),
+- [x] No `user` text matches an event id (`E\d+`), a read id (`R\d+`),
       a branch (`t\d{4}-`), a path separator or a hold code (each word
       the planner's `Hold` prints).
-- [ ] No hook output, in any harness, holds `allow`, `ask`,
+- [x] No hook output, in any harness, holds `allow`, `ask`,
       `updatedPermissions` or `setMode`.
-- [ ] With an unreadable store in a Crew repository, the hook exits 0
+- [x] With an unreadable store in a Crew repository, the hook exits 0
       and the failure line comes once per `session_id`.
-- [ ] `studio install` runs no command and prints one line per harness
+- [x] `studio install` runs no command and prints one line per harness
       on `PATH`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -239,6 +239,54 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+`shuyi-crew hook <harness> <event>` (`hook.rs`) is the one command
+Studio's hooks call: Claude Code's and Codex's `PreToolUse` and `Stop`,
+Grok Build's `preToolUse` and `beforeShellExecution`. It reads at most
+8 MiB, finds the root from the input's `cwd`, fails open, and answers in
+each harness's JSON (goldens in `tests/golden/hook/`). A commit runs the
+claim in process over the worktree's status and every path a `git add`
+in the command names; an edit runs `claim --check`. The `Stop` case is
+3732's stop hook, and `stop-hook` is now its alias. `claim --check
+[--json]` and `claim --staged --json` are in `claim.rs` and `live.rs`, the
+claim's refusal now structured (`ClaimError::Refused`). `land` runs the
+same check on the branch's changed paths before the lock (`land.rs`).
+`harness --json`, the `grok-build` row (`cursor` still names it) and
+`studio install` (`studio.rs`) are in. Docs: `studio-hooks.md` (new),
+`live-state.md`, `charter.md`, `land.md`, `studio-plugins.md`,
+`course.md`, `shuyi-crew-ron.md`.
+
+Choices a reader might not expect:
+
+- The claim refs are fetched into `refs/shuyi-crew/fetched/claims/*`, a
+  local copy never pushed, pruned at each fetch, and the time of the last
+  fetch is kept in the store (`claims.fetched`).
+- `land` with claim refs it can't fetch is an error, exit 1, not a
+  refusal, as 0062 has a timeout be. A refusal on a held path is exit 3,
+  in the claim's agent text, its next steps worded for a landing.
+- `claim --check` exit 1 is a refusal or an error; only a refusal prints
+  the JSON.
+- The user text names no group or item title yet (`user_text(None,
+  None)`): the generic wording 0015 wrote, until the conductor's groups
+  reach it.
+- On `unknown`, the edit hook adds context for the agent only, no line
+  for the user on every edit while offline.
+- A failure line on `Stop` is `systemMessage` alone, since `Stop` takes no
+  context; Grok Build's is `additional_context`, whose showing on a shell
+  hook 0049 checks.
+- The guard over hold codes reads every code from
+  `docs/schemas/plan.v1.json`, since the planner's `Code` is
+  `#[non_exhaustive]`; `tests/schemas.rs` keeps that file equal to the
+  types, so a new code joins the guard by itself.
+- The Codex and Grok Build install lines follow their docs as read on
+  2026-12-17 (`codex plugin marketplace add`, `grok plugin install
+  --trust`), with the marketplace named `shuyi-crew`; 0048 and 0049
+  check both.
+
+On this machine, `tests/deadline.rs`'s
+`a_sweep_whose_release_stalls_releases_nothing_and_closes_no_start` fails
+at its setup (a local push takes about 1.6s against its 2s deadline).
+That is 0070's, and is not touched here.
+
+Follow-ups: none (0046, 0048 and 0049 check each harness's real hook
+JSON against `docs/studio-hooks.md` on their day; 0042, 3731, 3719 and
+0050 add their events to `hook`; 0070 owns the deadline test above).

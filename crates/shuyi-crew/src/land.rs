@@ -30,6 +30,7 @@ use shuyi_crew_plan::{
     releases_on_failure, verdict,
 };
 
+use crate::claim;
 use crate::config::{self, Config};
 use crate::course;
 use crate::git;
@@ -261,6 +262,7 @@ fn land(
     if let Some(done) = judged(root, store, item, &branch, rebasing, &before, &target) {
         return done;
     }
+    claims_clear(root, store, &target, &branch, &before)?;
     eprintln!(
         "shuyi-crew: land runs the steps and checks of {}'s `{}` (at {}), not this branch's",
         target.name,
@@ -383,6 +385,52 @@ fn judged(
         )
     };
     Some(Err(refusal::text(&why)))
+}
+
+/// The claim check of what `branch` changed since it forked from the
+/// target (ticket 0044), the rail that holds with every hook off: the
+/// claim refs are fetched from `origin` first, and a path whose resource
+/// another live run holds in a way a claim would be refused refuses the
+/// landing, in the claim's agent text; a fetch that fails is an error, so
+/// nothing lands on stale refs. Nothing is claimed.
+fn claims_clear(
+    root: &Path,
+    store: &Store,
+    target: &TargetMain,
+    branch: &str,
+    before: &str,
+) -> Result<(), String> {
+    let fork = git::text(root, &["merge-base", before, &target.commit])?;
+    let args = ["diff", "--name-only", "--no-renames", "-z", &fork, before];
+    let out = git::run(root, &args)?;
+    if !out.status.success() {
+        return Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            git::reason(&out)
+        ));
+    }
+    let changed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let wanted = crate::live::wanted_for(root, &target.config.commands, &changed)?;
+    let checked = claim::check(store, root, Some(branch), &wanted)?;
+    match checked.verdict {
+        claim::Verdict::Granted => Ok(()),
+        claim::Verdict::Refused(held) => Err(claim::land_refusal(&held)),
+        claim::Verdict::Unknown(why) => Err(format!(
+            "{why}: so whether another run holds what this branch changed is unknown (the \
+             claim refs were last fetched {}), and `land` never lands on stale ones: \
+             nothing landed.\nTry again once {} answers.",
+            claim::ago(checked.last_fetch_secs),
+            refs::REMOTE
+        )),
+    }
 }
 
 /// The commit an item lands onto, and its `shuyi-crew.ron`, which judges

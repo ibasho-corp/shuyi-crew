@@ -29,7 +29,7 @@ the conductor's brief nor a peer can widen the Scope or grant a floor action (mo
 publishing, licenses, anything that leaves the machine), which only the user can.";
 
 /// The whole matrix.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Harnesses {
     /// [`VERSION`].
@@ -42,7 +42,7 @@ pub struct Harnesses {
 
 /// A model word (`opus-5.5`) and its argument in each harness that has
 /// one checked.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelWord {
     /// The word, as a ticket's `model:` line writes it.
@@ -55,7 +55,7 @@ pub struct ModelWord {
 
 /// A model word's argument in one harness, and when and where it was
 /// checked.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mapping {
     /// The harness's name.
@@ -69,7 +69,7 @@ pub struct Mapping {
 }
 
 /// One harness's capabilities.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Harness {
     /// Its name, as `--harness` takes it.
@@ -87,7 +87,7 @@ pub struct Harness {
 }
 
 /// A row and its cell.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RowCell {
     /// The row.
@@ -97,7 +97,7 @@ pub struct RowCell {
 }
 
 /// A capability a conductor may lean on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum Row {
     /// Runs several workers at once.
     ParallelWorkers,
@@ -170,7 +170,7 @@ impl Row {
 }
 
 /// What a harness offers in a row.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Cell {
     /// Checked, with what was checked.
     Known(String),
@@ -188,7 +188,7 @@ impl Cell {
 }
 
 /// A field of a `usage` event a harness may report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub enum UsageField {
     /// The harness's version.
     HarnessVersion,
@@ -229,7 +229,7 @@ impl UsageField {
 
 /// A backstop a worker session ends at, with where it comes from (ticket
 /// 3768's provenance rule): a model change marks it stale.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Budget {
     /// Tool calls, if they are counted.
@@ -242,6 +242,12 @@ pub struct Budget {
     pub harness_version: String,
     /// The 3717 or 3768 round that set it.
     pub round: String,
+}
+
+/// A harness's name as the matrix writes it: `cursor`, Grok Build's old
+/// name, is `grok-build`.
+pub fn canonical(name: &str) -> &str {
+    if name == "cursor" { "grok-build" } else { name }
 }
 
 /// The matrix the crate ships.
@@ -257,8 +263,10 @@ pub fn load() -> Result<Harnesses, String> {
 }
 
 impl Harnesses {
-    /// The harness `name`, or an error naming the known ones.
+    /// The harness `name`, or an error naming the known ones. `cursor`
+    /// names `grok-build`, its name since 2026-11-30 (ticket 0044).
     pub fn harness(&self, name: &str) -> Result<&Harness, String> {
+        let name = canonical(name);
         self.harnesses
             .iter()
             .find(|h| h.name == name)
@@ -280,6 +288,7 @@ impl Harnesses {
     /// ticket and the known words when the word is unknown, or has no
     /// checked argument there. Never a guess, never the harness's default.
     pub fn model_arg(&self, harness: &str, ticket: &str, word: &str) -> Result<&Mapping, String> {
+        let harness = canonical(harness);
         let Some(model) = self.models.iter().find(|m| m.word == word) else {
             return Err(format!(
                 "ticket {ticket}'s model word `{word}` isn't in harnesses.ron: the known words \
@@ -450,6 +459,7 @@ pub fn launch(
     agents: Option<u32>,
     role: Role,
 ) -> Result<Launch, String> {
+    let harness = canonical(harness);
     let h = harnesses.harness(harness)?;
     let pair = ModelPair::parse(pair).ok_or_else(|| {
         format!(

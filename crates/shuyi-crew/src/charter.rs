@@ -286,7 +286,9 @@ pub struct Gate {
 /// `--staged` or `--break` after a path or an item is still gated.
 pub fn gated(words: &[&str]) -> bool {
     match words {
-        ["land", "--break", ..] | ["claim", "--staged", ..] => false,
+        // `claim --check` claims nothing, so it quotes no read id (ticket
+        // 0044).
+        ["land", "--break", ..] | ["claim", "--staged" | "--check", ..] => false,
         ["land" | "claim", rest @ ..] => !rest.is_empty(),
         _ => false,
     }

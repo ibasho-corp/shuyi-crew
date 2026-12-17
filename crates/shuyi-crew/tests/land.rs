@@ -1059,6 +1059,8 @@ fn clones_with(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, PathBuf
         &[
             "clone",
             "--quiet",
+            "--branch",
+            "main",
             "--config",
             "core.autocrlf=false",
             &origin.to_string_lossy(),
@@ -2338,4 +2340,120 @@ fn a_mechanical_path_the_item_deleted_and_main_changed_fails_the_rebase() {
         assert_eq!(git(dir, &["status", "--porcelain"]), "");
     }
     assert!(!a.join("golden.txt").exists(), "not restored on the item");
+}
+
+// ---- The claim check (ticket 0044) ----------------------------------------
+
+/// The `resources` command's script, a git alias run by git's own `sh`:
+/// `rules.txt` is its own exclusive resource `own:rules.txt`; any other
+/// path needs none.
+const RESOURCES: &str = "!f() { out=; while IFS= read -r p; do p=$(printf '%s' \"$p\" | tr -d '\\r'); case \"$p\" in rules.txt) out=\"{\\\"id\\\":\\\"own:rules.txt\\\",\\\"exclusive\\\":true,\\\"paths\\\":[\\\"rules.txt\\\"]}\";; esac; done; printf '{\"resources\":[%s]}\\n' \"$out\"; }; f";
+
+/// A project landing on the local `main` in `dir`, its `resources`
+/// command [`RESOURCES`], with a bare `origin` beside it: the origin.
+fn claims_project(dir: &Path) -> PathBuf {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    identity(dir);
+    git(dir, &["config", "alias.res", RESOURCES]);
+    let ron = "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
+               footprint: \"x {id}\",\n        conflicts: \"x {ids}\",\n        \
+               resources: Some(\"git res\"),\n        checks: [],\n    ),\n    \
+               land: (to: LocalMain),\n)\n";
+    fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("rules.txt"), "one\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("free.txt"), "free\n").unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+    let bare = dir.with_file_name("origin.git");
+    let _ = fs::remove_dir_all(&bare);
+    git(dir, &["init", "--quiet", "--bare", &bare.to_string_lossy()]);
+    git(dir, &["remote", "add", "origin", &bare.to_string_lossy()]);
+    git(dir, &["push", "--quiet", "origin", "main"]);
+    bare
+}
+
+/// Commits `text` as `file` in `dir`, with plain git: no hook runs.
+fn commit_file(dir: &Path, file: &str, text: &str) {
+    fs::write(dir.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["add", file]);
+    git(dir, &["commit", "--quiet", "-m", file]);
+}
+
+/// Stages `rules.txt` in `dir` and claims it, as the pre-commit hook would.
+fn hold_rules(dir: &Path) {
+    fs::write(dir.join("rules.txt"), "one, held\n").unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["add", "rules.txt"]);
+    let out = ok(dir, &["claim", "--staged"]);
+    assert!(out.contains("claimed  own:rules.txt"), "{out}");
+}
+
+#[test]
+fn with_every_hook_off_land_refuses_a_branch_over_a_held_path_and_lands_a_free_one() {
+    let main = folder("claims/repo");
+    let bare = claims_project(&main);
+    // A branch on free paths lands.
+    let free = worktree(&main, "free");
+    commit_file(&free, "free.txt", "free, changed\n");
+    landed(&free, "0001");
+
+    // `a` holds `rules.txt`; `b` changed it with every hook off.
+    let a = worktree(&main, "a");
+    hold_rules(&a);
+    let b = worktree(&main, "b");
+    commit_file(&b, "rules.txt", "one, by b\n");
+    let on_main = git(&main, &["rev-parse", "main"]);
+    let on_origin = git(&main, &["ls-remote", "origin", "refs/heads/*"]);
+    let out = crew(&b, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("own:rules.txt (rules.txt) is held exclusively by branch `a`"),
+        "{err}"
+    );
+    assert!(err.contains("This is not a question for the user"), "{err}");
+    assert!(!err.contains("--force"), "{err}");
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+    assert_eq!(
+        git(&main, &["ls-remote", "origin", "refs/heads/*"]),
+        on_origin
+    );
+
+    // `a` lets go; another clone then claims it, after this clone last
+    // fetched the claim refs: `land` fetches them again, and refuses.
+    ok(&a, &["release"]);
+    let two = main.with_file_name("two");
+    let _ = fs::remove_dir_all(&two);
+    git(
+        &main,
+        &[
+            "clone",
+            "--quiet",
+            "--branch",
+            "main",
+            &bare.to_string_lossy(),
+            &two.to_string_lossy(),
+        ],
+    );
+    identity(&two);
+    git(&two, &["config", "alias.res", RESOURCES]);
+    git(&two, &["switch", "--quiet", "-c", "c"]);
+    hold_rules(&two);
+    let out = crew(&b, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("held exclusively by branch `c` in another clone"),
+        "{err}"
+    );
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+
+    // `origin` gone: the claim refs can't be fetched, and nothing lands.
+    fs::remove_dir_all(&bare).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&b, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).contains("never lands on stale ones"),
+        "{out:?}"
+    );
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
 }

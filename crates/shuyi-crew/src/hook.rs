@@ -1,0 +1,1033 @@
+//! `shuyi-crew hook <harness> <event>`: the one command every Shuyi
+//! Studio hook calls (ticket 0044, `docs/studio-hooks.md`). It reads the
+//! harness's hook JSON on standard input, finds the project's root from
+//! the input's `cwd`, and answers in that harness's own JSON, or not at
+//! all.
+//!
+//! - It fails open (`AGENTS.md` rule 6): with no `shuyi-crew.ron` at the
+//!   root, or no root, it prints nothing and exits 0, before reading
+//!   anything else. It exits 0 always.
+//! - Where it can't do its own work in a Crew repository (an unreadable
+//!   store, a failing `resources` command, git missing), it adds one line
+//!   per session naming the checks that are off (3731's clause).
+//! - It only refuses (`deny`) or adds context: it never answers `allow` or
+//!   `ask`, and never prints `updatedPermissions` or `setMode`.
+//! - Its output is valid JSON or empty: Grok Build's permission hooks block
+//!   on malformed JSON, even with exit 0.
+//! - It sends nothing anywhere but git's own calls: the commit's claim,
+//!   and the claim refs' fetch of an edit's check.
+
+use std::fmt::Write as _;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
+
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+
+use crate::claim;
+use crate::config;
+use crate::git;
+use crate::live;
+use crate::stophook;
+use crate::store::{Store, Writer};
+
+/// The help lines of this subcommand.
+pub const HELP: &str = "\
+\x20 shuyi-crew hook <harness> <event>
+                                  the one command Shuyi Studio's hooks call:
+                                  reads the harness's hook JSON on standard
+                                  input (8 MiB at most) and answers in its
+                                  JSON, or nothing; <harness> is claude-code,
+                                  codex or grok-build, <event> the harness's
+                                  own name for it (docs/studio-hooks.md).
+                                  Without a shuyi-crew.ron at the root of
+                                  the input's cwd it prints nothing; exit 0
+                                  always
+";
+
+/// The most bytes of hook input it reads (2925 row 63, as 3731 cites it).
+pub const CAP: usize = 8 * 1024 * 1024;
+
+/// A harness whose hook JSON it speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Harness {
+    /// Claude Code.
+    ClaudeCode,
+    /// Codex, whose hook JSON is Claude Code's.
+    Codex,
+    /// Grok Build (Cursor until 2026-11-30).
+    GrokBuild,
+}
+
+impl Harness {
+    /// Every harness.
+    pub const ALL: [Harness; 3] = [Harness::ClaudeCode, Harness::Codex, Harness::GrokBuild];
+
+    /// Its word on the command line.
+    pub fn word(self) -> &'static str {
+        match self {
+            Harness::ClaudeCode => "claude-code",
+            Harness::Codex => "codex",
+            Harness::GrokBuild => "grok-build",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|h| h.word() == word)
+    }
+
+    /// The events it takes, by the harness's own names.
+    pub fn events(self) -> &'static [(&'static str, Event)] {
+        match self {
+            Harness::ClaudeCode | Harness::Codex => {
+                &[("PreToolUse", Event::PreToolUse), ("Stop", Event::Stop)]
+            }
+            Harness::GrokBuild => &[
+                ("preToolUse", Event::PreToolUse),
+                ("beforeShellExecution", Event::BeforeShell),
+            ],
+        }
+    }
+}
+
+/// A hook event it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    /// Before a tool runs: an edit's check, or a shell command's.
+    PreToolUse,
+    /// Before a shell command runs (Grok Build's).
+    BeforeShell,
+    /// The conductor's turn ends (3732's stop hook).
+    Stop,
+}
+
+impl Event {
+    /// Whether it may refuse the call it runs before: unreadable input
+    /// then refuses it, rather than let it through unchecked.
+    fn refuses(self) -> bool {
+        matches!(self, Event::PreToolUse | Event::BeforeShell)
+    }
+}
+
+/// What the hook answers, before it is put in the harness's JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Nothing: the call goes on as the harness's own rules say.
+    Nothing,
+    /// Refuse the call: the agent's text and the user's.
+    Deny {
+        /// What happened and the next step, for the agent.
+        agent: String,
+        /// One calm line for the user.
+        user: String,
+    },
+    /// Add context for the agent, and maybe a line for the user.
+    Context {
+        /// For the agent.
+        agent: String,
+        /// For the user, where the harness shows it.
+        user: Option<String>,
+    },
+    /// Continue the conductor's turn with this next action (`Stop`).
+    Continue(String),
+}
+
+/// The agent's text when the hook's input can't be read in a Crew
+/// repository.
+fn unreadable(why: &str) -> Answer {
+    Answer::Deny {
+        agent: format!(
+            "the hook couldn't read its input ({why}), so this call is refused rather than let \
+             through unchecked: Shuyi Crew checks claims here. This is not a question for the \
+             user. Try the call again; if it is refused again, report it: `shuyi-crew problem \
+             <item> --kind tool --what <text>`."
+        ),
+        user: UNREADABLE_USER.to_owned(),
+    }
+}
+
+/// The user's text when the hook's input can't be read.
+pub const UNREADABLE_USER: &str =
+    "Shuyi Crew couldn't read this step, so it held it back. Nothing for you to do.";
+
+/// The user's text of the failure line.
+pub const FAILURE_USER: &str =
+    "Shuyi Crew's checks on edits and commits are off for this session. Nothing for you to do.";
+
+/// The failure line: Shuyi Crew can't do its work here, and which checks
+/// are off.
+fn failure_line(why: &str) -> Answer {
+    Answer::Context {
+        agent: format!(
+            "Shuyi Crew's checks are off in this session ({why}): edits and commits here aren't \
+             checked against other runs' claims, and the conductor's loop check doesn't run, \
+             until it can work again; `land` still checks claims before anything lands. This \
+             is said once a session, and is not a question for the user."
+        ),
+        user: Some(FAILURE_USER.to_owned()),
+    }
+}
+
+/// Every user text a hook can write, for the guard that keeps ids,
+/// branches, paths and hold codes out of them (ticket 0044): its own,
+/// and every one a claim refusal or a check writes.
+#[cfg(test)]
+pub fn every_user_text() -> Vec<String> {
+    let mut texts = claim::every_user_text();
+    for answer in [unreadable("x"), failure_line("x")] {
+        match answer {
+            Answer::Deny { user, .. } => texts.push(user),
+            Answer::Context { user, .. } => texts.extend(user),
+            Answer::Nothing | Answer::Continue(_) => {}
+        }
+    }
+    texts
+}
+
+/// Runs the hook with `args`, `<harness> <event>`. Exit 0 always.
+pub fn main(args: &[&str]) -> ExitCode {
+    let [h, e] = args else {
+        eprintln!("shuyi-crew: hook takes <harness> <event>: nothing done (the hook fails open)");
+        return ExitCode::SUCCESS;
+    };
+    let Some(harness) = Harness::parse(h) else {
+        eprintln!(
+            "shuyi-crew: hook: no harness `{h}` (claude-code, codex, grok-build): nothing done (the hook fails open)"
+        );
+        return ExitCode::SUCCESS;
+    };
+    let Some(&(name, event)) = harness.events().iter().find(|(w, _)| w == e) else {
+        eprintln!(
+            "shuyi-crew: hook: `{h}` has no event `{e}` here: nothing done (the hook fails open)"
+        );
+        return ExitCode::SUCCESS;
+    };
+    let input = read_capped(std::io::stdin().lock(), CAP);
+    let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let answer = run(harness, event, input, &here);
+    if let Some(json) = render(harness, name, &answer) {
+        println!("{json}");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Reads at most `cap` bytes of `input`: more is an error, as is one that
+/// can't be read.
+pub fn read_capped(input: impl Read, cap: usize) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    input
+        .take(u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("its input can't be read: {e}"))?;
+    if bytes.len() > cap {
+        return Err(format!("its input passes the {cap}-byte cap"));
+    }
+    Ok(bytes)
+}
+
+/// Where the hook stands.
+enum Root {
+    /// The root of the worktree the folder is in.
+    Found(PathBuf),
+    /// The folder is in no repository.
+    None,
+    /// `git` can't run.
+    NoGit,
+}
+
+/// The root of the worktree `dir` is in, by `git rev-parse
+/// --show-toplevel`.
+fn find_root(dir: &Path) -> Root {
+    // `git::run` fails only when `git` doesn't start.
+    match git::run(dir, &["rev-parse", "--show-toplevel"]) {
+        Err(_) => Root::NoGit,
+        Ok(out) if out.status.success() => {
+            let top = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if top.is_empty() {
+                Root::None
+            } else {
+                Root::Found(PathBuf::from(top))
+            }
+        }
+        Ok(_) => Root::None,
+    }
+}
+
+/// The answer of `harness`'s `event` hook to `input` (its bytes, or why
+/// they can't be read), `here` the process's folder.
+pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here: &Path) -> Answer {
+    let parsed: Result<Value, String> = input.and_then(|bytes| {
+        serde_json::from_slice::<Value>(&bytes)
+            .map_err(|e| format!("its input isn't the hook's JSON: {e}"))
+            .and_then(|v| {
+                if v.is_object() {
+                    Ok(v)
+                } else {
+                    Err("its input isn't a JSON object".to_owned())
+                }
+            })
+    });
+    let cwd = parsed
+        .as_ref()
+        .ok()
+        .and_then(input_cwd)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| here.to_path_buf());
+    let root = match find_root(&cwd) {
+        Root::Found(root) if root.join(config::FILE).is_file() => root,
+        Root::Found(_) | Root::None => return Answer::Nothing,
+        Root::NoGit => {
+            // No git to find the root: a `shuyi-crew.ron` in the folder or
+            // a parent says this is a Crew project, whose checks are off.
+            return if cwd.ancestors().any(|d| d.join(config::FILE).is_file()) {
+                failure_line("`git` can't run, so the claim checks are off")
+            } else {
+                Answer::Nothing
+            };
+        }
+    };
+    let input = match parsed {
+        Ok(input) => input,
+        Err(why) if event.refuses() => return unreadable(&why),
+        Err(_) => return Answer::Nothing,
+    };
+    let session = input["session_id"]
+        .as_str()
+        .or_else(|| input["conversation_id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let once = |why: String| failure(&root, &session, &why);
+    let config = match config::load(&root) {
+        Ok(Some(config)) => config,
+        Ok(None) => return Answer::Nothing,
+        Err(e) => return once(e),
+    };
+    shuyi_crew::deadline::set(config.deadlines.get());
+    let call = Call {
+        root: &root,
+        cwd: &cwd,
+        commands: &config.commands,
+    };
+    let done = match event {
+        Event::Stop => {
+            let active = input["stop_hook_active"].as_bool().unwrap_or(false);
+            stophook::answer_in(&root, &session, active)
+                .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
+        }
+        Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
+        Event::PreToolUse => {
+            let tool = input["tool_name"].as_str().unwrap_or_default();
+            let tool_input = &input["tool_input"];
+            match (harness, tool) {
+                (Harness::ClaudeCode | Harness::Codex, "Bash") | (Harness::GrokBuild, "Shell") => {
+                    call.shell(tool_input["command"].as_str().unwrap_or_default())
+                }
+                (Harness::Codex, "apply_patch") => call.edit(&patch_paths(tool_input)),
+                (
+                    Harness::ClaudeCode | Harness::Codex,
+                    "Edit" | "Write" | "MultiEdit" | "NotebookEdit",
+                )
+                | (Harness::GrokBuild, "Write") => call.edit(&edit_paths(tool_input)),
+                _ => Ok(Answer::Nothing),
+            }
+        }
+    };
+    done.unwrap_or_else(once)
+}
+
+/// The folder the hook's input names: its `cwd`, else Grok Build's first
+/// workspace root.
+fn input_cwd(input: &Value) -> Option<PathBuf> {
+    input["cwd"]
+        .as_str()
+        .or_else(|| input["workspace_roots"][0].as_str())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The failure line for `session` in the worktree `root`, once: recorded
+/// under `<git common dir>/shuyi-crew/hooks/`; a record that can't be
+/// written leaves it said each time.
+fn failure(root: &Path, session: &str, why: &str) -> Answer {
+    if said_before(root, session) {
+        Answer::Nothing
+    } else {
+        failure_line(why)
+    }
+}
+
+/// Whether the failure line was said to `session` already; records it
+/// when not.
+fn said_before(root: &Path, session: &str) -> bool {
+    let Ok(common) = git::common_dir(root) else {
+        return false;
+    };
+    let dir = common.join(crate::store::DIR).join("hooks");
+    let digest = Sha256::digest(session.as_bytes());
+    let name = digest[..8].iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    });
+    let path = dir.join(format!("failed-{name}"));
+    if path.is_file() {
+        return true;
+    }
+    let _ =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, format!("{session}\n")));
+    false
+}
+
+/// One hook call in a Crew repository.
+struct Call<'a> {
+    /// The worktree's root.
+    root: &'a Path,
+    /// The folder the call runs in.
+    cwd: &'a Path,
+    /// The project's commands.
+    commands: &'a config::Commands,
+}
+
+impl Call<'_> {
+    /// A shell command: a `git commit` in it claims, in process, every
+    /// path the worktree would commit, and a refusal denies it.
+    fn shell(&self, command: &str) -> Result<Answer, String> {
+        let calls = git_calls(command);
+        if !calls.iter().any(|c| c.sub == "commit") {
+            // A push serves nothing yet (3719's).
+            return Ok(Answer::Nothing);
+        }
+        let mut paths = worktree_paths(self.root)?;
+        for c in calls.iter().filter(|c| c.sub == "add") {
+            let base = c.dirs.iter().fold(self.cwd.to_path_buf(), |b, d| b.join(d));
+            for p in added(&c.args) {
+                if let Some(p) = repo_relative(self.root, &base, &p) {
+                    paths.push(p);
+                }
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
+            return Ok(Answer::Nothing);
+        }
+        let store = Store::open(self.root)?;
+        let writer = Writer::here(self.root);
+        match live::claim_paths(self.root, self.commands, &store, &writer, &paths) {
+            Ok(_) => Ok(Answer::Nothing),
+            Err(claim::ClaimError::Refused { held, text }) => Ok(Answer::Deny {
+                user: held
+                    .first()
+                    .map_or_else(String::new, |h| h.user_text(None, None)),
+                agent: text,
+            }),
+            Err(claim::ClaimError::Other(e)) => Err(e),
+        }
+    }
+
+    /// An edit of `paths`: denied only where a claim would be refused;
+    /// context when the check can't be made.
+    fn edit(&self, paths: &[String]) -> Result<Answer, String> {
+        let mut paths: Vec<String> = paths
+            .iter()
+            .filter_map(|p| repo_relative(self.root, self.cwd, p))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
+            return Ok(Answer::Nothing);
+        }
+        let store = Store::open(self.root)?;
+        let writer = Writer::here(self.root);
+        let checked = live::check_paths(self.root, self.commands, &store, &writer, &paths)?;
+        Ok(match &checked.verdict {
+            claim::Verdict::Granted => Answer::Nothing,
+            claim::Verdict::Refused(_) => Answer::Deny {
+                agent: claim::check_agent(&checked),
+                user: claim::check_user(&checked),
+            },
+            claim::Verdict::Unknown(_) => Answer::Context {
+                agent: claim::check_agent(&checked),
+                user: None,
+            },
+        })
+    }
+}
+
+/// `answer` in `harness`'s JSON for the event it calls `event`; `None`
+/// when it says nothing. It never holds `allow`, `ask`,
+/// `updatedPermissions` or `setMode`.
+pub fn render(harness: Harness, event: &str, answer: &Answer) -> Option<String> {
+    let value = match (harness, answer) {
+        // Grok Build has no `Stop` here: nothing to continue.
+        (_, Answer::Nothing) | (Harness::GrokBuild, Answer::Continue(_)) => return None,
+        (Harness::ClaudeCode | Harness::Codex, Answer::Deny { agent, user }) => json!({
+            "hookSpecificOutput": {
+                "hookEventName": event,
+                "permissionDecision": "deny",
+                "permissionDecisionReason": agent,
+            },
+            "systemMessage": user,
+        }),
+        (Harness::ClaudeCode | Harness::Codex, Answer::Context { agent, user }) => {
+            let mut v = if event == "Stop" {
+                // `Stop` takes no context: the user's line only.
+                json!({})
+            } else {
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": event,
+                        "additionalContext": agent,
+                    },
+                })
+            };
+            if let Some(user) = user {
+                v["systemMessage"] = json!(user);
+            }
+            v
+        }
+        (Harness::ClaudeCode | Harness::Codex, Answer::Continue(reason)) => json!({
+            "decision": "block",
+            "reason": reason,
+        }),
+        (Harness::GrokBuild, Answer::Deny { agent, user }) => json!({
+            "permission": "deny",
+            "user_message": user,
+            "agent_message": agent,
+        }),
+        (Harness::GrokBuild, Answer::Context { agent, .. }) => json!({
+            "additional_context": agent,
+        }),
+    };
+    serde_json::to_string(&value).ok()
+}
+
+/// A `git` call in a shell command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCall {
+    /// Each `-C <dir>`, in order.
+    pub dirs: Vec<String>,
+    /// The subcommand: `commit`, `push`, `add`...
+    pub sub: String,
+    /// The words after it.
+    pub args: Vec<String>,
+}
+
+/// The `git` calls of a shell `command`: each segment split on `&&`,
+/// `||`, `;`, `|` and newlines, outside quotes; past the segment's env
+/// assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c <k=v>`,
+/// `--no-pager`). A segment whose first word isn't `git` is no call, so
+/// `echo git commit` isn't one.
+pub fn git_calls(command: &str) -> Vec<GitCall> {
+    segments(command)
+        .into_iter()
+        .filter_map(|words| git_call(&words))
+        .collect()
+}
+
+fn git_call(words: &[String]) -> Option<GitCall> {
+    let mut rest = words
+        .iter()
+        .skip_while(|w| is_assignment(w))
+        .map(String::as_str);
+    let first = rest.next()?;
+    let exe = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    if !matches!(exe, "git" | "git.exe") {
+        return None;
+    }
+    let mut dirs = Vec::new();
+    loop {
+        match rest.next()? {
+            "-C" => dirs.push(rest.next()?.to_owned()),
+            "-c" => {
+                rest.next()?;
+            }
+            w if w.starts_with('-') => {}
+            sub => {
+                return Some(GitCall {
+                    dirs,
+                    sub: sub.to_owned(),
+                    args: rest.map(str::to_owned).collect(),
+                });
+            }
+        }
+    }
+}
+
+/// Whether `word` is an env assignment, `NAME=value`.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        let mut chars = name.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// `command`'s segments, each its words, quotes taken off.
+fn segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = command.chars().peekable();
+    let end_word = |words: &mut Vec<String>, word: &mut String, in_word: &mut bool| {
+        if *in_word {
+            words.push(std::mem::take(word));
+            *in_word = false;
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' => {
+                            if let Some(n) = chars.next() {
+                                word.push(n);
+                            }
+                        }
+                        _ => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                // A `\` and a newline is a line continuation.
+                if let Some(n) = chars.next().filter(|n| *n != '\n') {
+                    word.push(n);
+                }
+            }
+            '&' | '|' | ';' | '\n' => {
+                end_word(&mut words, &mut word, &mut in_word);
+                if (c == '&' || c == '|') && chars.peek() == Some(&c) {
+                    chars.next();
+                }
+                if !words.is_empty() {
+                    segments.push(std::mem::take(&mut words));
+                }
+            }
+            c if c.is_whitespace() => end_word(&mut words, &mut word, &mut in_word),
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    end_word(&mut words, &mut word, &mut in_word);
+    if !words.is_empty() {
+        segments.push(words);
+    }
+    segments
+}
+
+/// The paths a `git add`'s `args` name: the words that aren't options,
+/// every word after `--`; no glob, no `.`-only pathspec (the worktree's
+/// own status lists those).
+fn added(args: &[String]) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut options = true;
+    for a in args {
+        if options && a == "--" {
+            options = false;
+        } else if options && a.starts_with('-') {
+        } else if !a.contains(['*', '?', '[']) && !a.starts_with(':') {
+            paths.push(a.clone());
+        }
+    }
+    paths
+}
+
+/// Every path the worktree `root` would commit: staged, modified tracked,
+/// and untracked but not ignored, both sides of a rename (`git status
+/// --porcelain --untracked-files=all`).
+pub fn worktree_paths(root: &Path) -> Result<Vec<String>, String> {
+    let args = [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--no-renames",
+    ];
+    let out = git::run(root, &args)?;
+    if !out.status.success() {
+        return Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            git::reason(&out)
+        ));
+    }
+    Ok(porcelain_paths(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// The paths of `git status --porcelain=v1 -z`'s entries: `XY path`, a
+/// rename's or a copy's original path in the next field.
+fn porcelain_paths(text: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut fields = text.split('\0').filter(|f| !f.is_empty());
+    while let Some(entry) = fields.next() {
+        let (xy, path) = (entry.get(..2).unwrap_or_default(), entry.get(3..));
+        if let Some(path) = path {
+            paths.push(path.to_owned());
+        }
+        if xy.contains(['R', 'C'])
+            && let Some(from) = fields.next()
+        {
+            paths.push(from.to_owned());
+        }
+    }
+    paths
+}
+
+/// The paths an edit's tool input names.
+fn edit_paths(tool_input: &Value) -> Vec<String> {
+    [
+        "file_path",
+        "notebook_path",
+        "path",
+        "filePath",
+        "target_file",
+    ]
+    .iter()
+    .filter_map(|k| tool_input[*k].as_str())
+    .map(str::to_owned)
+    .collect()
+}
+
+/// The paths Codex's `apply_patch` names in its patch's file headers.
+fn patch_paths(tool_input: &Value) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    match tool_input {
+        Value::String(s) => texts.push(s.clone()),
+        Value::Object(_) => {
+            for k in ["patch", "input", "command"] {
+                match &tool_input[k] {
+                    Value::String(s) => texts.push(s.clone()),
+                    Value::Array(a) => {
+                        texts.extend(a.iter().filter_map(Value::as_str).map(str::to_owned));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    texts.iter().flat_map(|t| patch_headers(t)).collect()
+}
+
+/// The paths a patch's `*** Add File:`, `*** Update File:`, `*** Delete
+/// File:` and `*** Move to:` headers name.
+pub fn patch_headers(patch: &str) -> Vec<String> {
+    patch
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim_end_matches('\r');
+            [
+                "*** Add File: ",
+                "*** Update File: ",
+                "*** Delete File: ",
+                "*** Move to: ",
+            ]
+            .iter()
+            .find_map(|h| l.strip_prefix(h))
+        })
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// `path` (absolute, or relative to `base`) relative to the worktree
+/// `root`, with `/` between its parts; `None` outside it, or the root
+/// itself.
+pub fn repo_relative(root: &Path, base: &Path, path: &str) -> Option<String> {
+    let full = {
+        let p = Path::new(path);
+        if p.is_absolute() || p.has_root() {
+            p.to_path_buf()
+        } else {
+            base.join(p)
+        }
+    };
+    let parts = |p: &Path| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::Prefix(x) => out.push(x.as_os_str().to_string_lossy().to_lowercase()),
+                Component::RootDir | Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::Normal(n) => out.push(n.to_string_lossy().into_owned()),
+            }
+        }
+        out
+    };
+    let (root, full) = (parts(root), parts(&full));
+    let same = |a: &String, b: &String| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    if full.len() <= root.len() || !root.iter().zip(&full).all(|(a, b)| same(a, b)) {
+        return None;
+    }
+    Some(full[root.len()..].join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn subs(command: &str) -> Vec<String> {
+        git_calls(command).into_iter().map(|c| c.sub).collect()
+    }
+
+    #[test]
+    fn the_shell_reader_finds_git_calls_and_only_them() {
+        assert_eq!(subs("git commit -m x"), ["commit"]);
+        assert_eq!(subs("git add new.rs && git commit -m x"), ["add", "commit"]);
+        assert_eq!(subs("cargo fmt; git commit -am 'a; b'"), ["commit"]);
+        assert_eq!(subs("cargo test || git commit -a"), ["commit"]);
+        assert_eq!(
+            subs("git status | cat\ngit push origin x"),
+            ["status", "push"]
+        );
+        assert_eq!(subs("GIT_AUTHOR_NAME=a FOO=b git commit"), ["commit"]);
+        assert_eq!(
+            git_calls("git -C ../w -c user.name=x --no-pager commit")[0],
+            GitCall {
+                dirs: vec!["../w".to_owned()],
+                sub: "commit".to_owned(),
+                args: Vec::new(),
+            }
+        );
+        assert_eq!(subs("/usr/bin/git commit"), ["commit"]);
+        // Not commits.
+        assert_eq!(subs("echo git commit"), Vec::<String>::new());
+        assert_eq!(subs("git status"), ["status"]);
+        assert_eq!(subs("echo 'git commit && x'"), Vec::<String>::new());
+        assert_eq!(subs("\"git commit\""), Vec::<String>::new());
+        assert_eq!(subs(""), Vec::<String>::new());
+        // A quoted message keeps its separators.
+        assert_eq!(
+            git_calls("git commit -m \"a && b\"")[0].args,
+            ["-m", "a && b"]
+        );
+    }
+
+    #[test]
+    fn a_git_add_names_its_paths_ignored_or_not() {
+        let call = &git_calls("git add -f ignored.rs src/a.rs -- -odd.rs && git commit")[0];
+        assert_eq!(added(&call.args), ["ignored.rs", "src/a.rs", "-odd.rs"]);
+        assert_eq!(
+            added(&["-A".to_owned(), "*.rs".to_owned()]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn the_cap_holds_at_its_edge() {
+        assert_eq!(read_capped(&b"abcd"[..], 4).map(|b| b.len()), Ok(4));
+        assert!(read_capped(&b"abcde"[..], 4).is_err());
+        assert_eq!(read_capped(&b""[..], 4).map(|b| b.len()), Ok(0));
+    }
+
+    #[test]
+    fn codex_patch_headers_name_every_path() {
+        let patch = "*** Begin Patch\n*** Add File: a/new.rs\n+x\n*** Update File: b.rs\r\n\
+                     @@\n-x\n+y\n*** Move to: c.rs\n*** Delete File: d.rs\n*** End Patch\n";
+        assert_eq!(patch_headers(patch), ["a/new.rs", "b.rs", "c.rs", "d.rs"]);
+        let input = json!({"command": ["apply_patch", patch]});
+        assert_eq!(patch_paths(&input).len(), 4);
+        assert_eq!(patch_paths(&json!(patch)).len(), 4);
+        assert_eq!(patch_paths(&json!({"input": patch})).len(), 4);
+    }
+
+    #[test]
+    fn porcelain_entries_give_every_path_a_commit_would_take() {
+        let text = "M  staged.rs\0 M modified.rs\0?? new/u.rs\0R  to.rs\0from.rs\0";
+        assert_eq!(
+            porcelain_paths(text),
+            ["staged.rs", "modified.rs", "new/u.rs", "to.rs", "from.rs"]
+        );
+    }
+
+    #[test]
+    fn a_path_is_made_relative_to_the_root_or_dropped() {
+        let root = if cfg!(windows) {
+            PathBuf::from("D:/w/repo")
+        } else {
+            PathBuf::from("/w/repo")
+        };
+        let sub = root.join("src");
+        assert_eq!(
+            repo_relative(&root, &sub, "a.rs"),
+            Some("src/a.rs".to_owned())
+        );
+        assert_eq!(
+            repo_relative(&root, &sub, "../b.rs"),
+            Some("b.rs".to_owned())
+        );
+        let abs = root.join("c").join("d.rs");
+        assert_eq!(
+            repo_relative(&root, &sub, &abs.to_string_lossy()),
+            Some("c/d.rs".to_owned())
+        );
+        assert_eq!(repo_relative(&root, &root, "."), None);
+        assert_eq!(repo_relative(&root, &root, "../other/x.rs"), None);
+        if cfg!(windows) {
+            assert_eq!(
+                repo_relative(&root, &root, "d:\\W\\Repo\\e.rs"),
+                Some("e.rs".to_owned())
+            );
+        }
+    }
+
+    /// The golden of `name` under `tests/golden/hook/`.
+    fn golden(name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden/hook")
+            .join(name);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .trim_end()
+            .to_owned()
+    }
+
+    #[test]
+    fn each_harness_answers_in_its_own_shape() {
+        let deny = Answer::Deny {
+            agent: "AGENT".to_owned(),
+            user: "USER".to_owned(),
+        };
+        let context = Answer::Context {
+            agent: "AGENT".to_owned(),
+            user: None,
+        };
+        let failed = failure_line("WHY");
+        for harness in Harness::ALL {
+            let pre = harness.events()[0].0;
+            for (kind, answer) in [("deny", &deny), ("context", &context), ("failure", &failed)] {
+                let said = render(harness, pre, answer).unwrap_or_default();
+                let file = format!("{}-{kind}.json", harness.word());
+                let want = golden(&file);
+                let (got, want): (Value, Value) = (
+                    serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}")),
+                    serde_json::from_str(&want).unwrap_or_else(|e| panic!("{file}: {e}")),
+                );
+                assert_eq!(got, want, "{file}: {said}");
+            }
+            assert_eq!(render(harness, pre, &Answer::Nothing), None);
+        }
+        let stop = render(
+            Harness::ClaudeCode,
+            "Stop",
+            &Answer::Continue("next".to_owned()),
+        );
+        assert_eq!(
+            stop.as_deref(),
+            Some(r#"{"decision":"block","reason":"next"}"#)
+        );
+    }
+
+    #[test]
+    fn no_answer_allows_asks_or_loosens_anything() {
+        let answers = [
+            Answer::Deny {
+                agent: "a".to_owned(),
+                user: "u".to_owned(),
+            },
+            Answer::Context {
+                agent: "a".to_owned(),
+                user: Some("u".to_owned()),
+            },
+            Answer::Continue("c".to_owned()),
+            failure_line("w"),
+            unreadable("w"),
+        ];
+        for harness in Harness::ALL {
+            for (event, _) in harness.events() {
+                for answer in &answers {
+                    let Some(said) = render(harness, event, answer) else {
+                        continue;
+                    };
+                    let value: Value =
+                        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+                    for banned in ["\"allow\"", "\"ask\"", "updatedPermissions", "setMode"] {
+                        assert!(!said.contains(banned), "{banned} in {said}");
+                    }
+                    assert!(value.is_object(), "{said}");
+                }
+            }
+        }
+    }
+
+    /// The words the planner's holds print, each a hold code no user text
+    /// may hold: every `const` of the plan schema's code enum (the one
+    /// that names `exclusive`), which `tests/schemas.rs` keeps equal to the
+    /// planner's types, so a new code joins this guard on its own.
+    fn hold_codes() -> Vec<String> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas/plan.v1.json");
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let schema: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+        let consts = |def: &Value| -> Vec<String> {
+            def["oneOf"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["const"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let defs = schema["$defs"]
+            .as_object()
+            .or_else(|| schema["definitions"].as_object())
+            .unwrap_or_else(|| panic!("no definitions in {}", path.display()));
+        let codes = defs
+            .values()
+            .map(consts)
+            .find(|c| c.iter().any(|w| w == "exclusive") && c.iter().any(|w| w == "cap"))
+            .unwrap_or_else(|| panic!("no code enum in {}", path.display()));
+        assert!(codes.len() >= 15, "{codes:?}");
+        codes
+    }
+
+    #[test]
+    fn no_user_text_holds_an_id_a_branch_a_path_or_a_hold_code() {
+        let codes = hold_codes();
+        for text in every_user_text() {
+            let words: Vec<String> = text
+                .split(|c: char| !c.is_alphanumeric() && c != '-')
+                .map(str::to_lowercase)
+                .collect();
+            for w in &words {
+                let id = |p: char| {
+                    w.strip_prefix(p)
+                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                };
+                assert!(!id('e') && !id('r'), "an id `{w}` in {text}");
+                assert!(!codes.contains(w), "a hold code `{w}` in {text}");
+            }
+            let branch = text
+                .as_bytes()
+                .windows(6)
+                .any(|w| w[0] == b't' && w[1..5].iter().all(u8::is_ascii_digit) && w[5] == b'-');
+            assert!(!branch, "a branch in {text}");
+            assert!(!text.contains(['/', '\\']), "a path in {text}");
+        }
+    }
+}

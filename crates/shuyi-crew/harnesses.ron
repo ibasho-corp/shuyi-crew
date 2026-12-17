@@ -87,9 +87,11 @@
             usage: [],
             budget: None,
         ),
+        // Cursor until 2026-11-30; `cursor` still names this row (ticket
+        // 0044).
         (
-            name: "cursor",
-            title: "Cursor",
+            name: "grok-build",
+            title: "Grok Build",
             rows: [
                 (row: ParallelWorkers, cell: Known("subagents, worktrees, cloud agents (ADR-0187 §6, 2026-12-01)")),
                 (row: WavesAsAScript, cell: ToVerify("known in its terminal UI (`.grok/workflows/`); in the editor to verify")),

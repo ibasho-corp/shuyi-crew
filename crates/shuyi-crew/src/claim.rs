@@ -140,6 +140,8 @@ pub struct Held {
     pub label: Option<String>,
     /// The holder's branch, when it can be read.
     pub branch: Option<String>,
+    /// Whether the holder's claim is exclusive (ticket 0044's JSON).
+    pub exclusive: bool,
     /// How it is held: one wording case each.
     pub how: How,
     /// For a holder in this clone, why its liveness can't be read (a git
@@ -261,13 +263,6 @@ impl Held {
     /// branch, path or hold code in it. `me` names the refused work and
     /// `them` the holder's (the groups the conductor put them in, or
     /// their items' titles); the resource is named by its `label`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "0044's `claim --check --json` carries it as `user`"
-        )
-    )]
     pub fn user_text(&self, me: Option<&str>, them: Option<&str>) -> String {
         let me = me.map_or_else(|| "This piece of work".to_owned(), capitalized);
         let them = them.unwrap_or("another piece of work");
@@ -293,7 +288,6 @@ impl Held {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by `Held::user_text`"))]
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars
@@ -325,10 +319,40 @@ pub fn refusal(held: &[Held], notes: &[String]) -> String {
     ))
 }
 
+/// Why [`claim`] claimed nothing.
+#[derive(Debug)]
+pub enum ClaimError {
+    /// Another run holds what the write needs: each resource it holds, and
+    /// the agent's text ([`refusal`]'s).
+    Refused {
+        /// What another run holds.
+        held: Vec<Held>,
+        /// The agent's text, a refusal.
+        text: String,
+    },
+    /// Anything else: its text (a refusal of another kind keeps its code).
+    Other(String),
+}
+
+impl From<String> for ClaimError {
+    fn from(e: String) -> Self {
+        Self::Other(e)
+    }
+}
+
+impl ClaimError {
+    /// Its text, as the CLI prints it.
+    pub fn text(self) -> String {
+        match self {
+            Self::Refused { text, .. } | Self::Other(text) => text,
+        }
+    }
+}
+
 /// Claims `wanted` for `branch`, whose worktree is `worktree`, after
 /// letting go of runs that are gone. Refused, claiming nothing, when
 /// another run holds a wanted resource that is exclusive: the error is
-/// [`refusal`]'s text.
+/// [`ClaimError::Refused`], its text [`refusal`]'s.
 ///
 /// The store's lock is never held through a network call (ticket 0059).
 /// Under it, the claim checks the local claims and records each new
@@ -343,7 +367,7 @@ pub fn claim(
     writer: &Writer,
     worktree: &str,
     wanted: &[Wanted],
-) -> Result<Claimed, String> {
+) -> Result<Claimed, ClaimError> {
     writer.on_branch()?;
     let mut done = Claimed {
         notes: sweep(store, root, writer)?,
@@ -365,7 +389,8 @@ pub fn claim(
                         c.resource,
                         c.branch,
                         c.pending.map_or(0, |p| p.pid)
-                    )));
+                    ))
+                    .into());
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -384,13 +409,14 @@ pub fn claim(
         Pushed::Lost(lost, left) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            let why = refused_on_origin(&lock, writer, &first, lost, &left, &done)?;
-            return Err(why);
+            return Err(refused_on_origin(
+                &lock, writer, &first, lost, &left, &done,
+            )?);
         }
         Pushed::TimedOut(why) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            return Err(claim_timed_out(&why, &done.notes));
+            return Err(claim_timed_out(&why, &done.notes).into());
         }
     };
     if claims.claims.iter().filter(|c| ours(c)).count() != first.new.len() {
@@ -405,7 +431,8 @@ pub fn claim(
             "`{}`'s claims were released while this claim pushed its refs: nothing is \
              claimed.\n{notes}Try again.",
             first.holder
-        )));
+        ))
+        .into());
     }
     let mut shared = pushed.shared;
     if !first.new.is_empty() {
@@ -458,10 +485,11 @@ fn refused_on_origin(
     held: Held,
     left: &[Left],
     done: &Claimed,
-) -> Result<String, String> {
-    let held = [held];
+) -> Result<ClaimError, String> {
+    let held = vec![held];
     let journaled = journal_refusals(lock, writer, &lock.events()?, first.item.as_deref(), &held);
-    Ok(refused(&held, &journaled, left, &first.holder, &done.notes))
+    let text = refused(&held, &journaled, left, &first.holder, &done.notes);
+    Ok(ClaimError::Refused { held, text })
 }
 
 /// What a claim's first step under the lock left to do.
@@ -507,7 +535,7 @@ fn first_phase(
     remote: bool,
     me: Pending,
     done: &mut Claimed,
-) -> Result<First, String> {
+) -> Result<First, ClaimError> {
     let branch = writer.on_branch()?.to_owned();
     let events = lock.events()?;
     // A sub-agent's branch claims as its parent (ticket 3708): one holder.
@@ -535,7 +563,11 @@ fn first_phase(
     }
     if !refusals.is_empty() {
         let journaled = journal_refusals(lock, writer, &events, item.as_deref(), &refusals);
-        return Err(refused(&refusals, &journaled, &[], &holder, &done.notes));
+        let text = refused(&refusals, &journaled, &[], &holder, &done.notes);
+        return Err(ClaimError::Refused {
+            held: refusals,
+            text,
+        });
     }
     if let Some(c) = claims.claims.iter().find(|c| {
         c.branch == holder && c.pending.is_some() && wanted.iter().any(|w| w.resource == c.resource)
@@ -665,6 +697,7 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
             paths: Vec::new(),
             label: None,
             branch: Some(c.branch.clone()),
+            exclusive: true,
             how: How::OlderPathClaim {
                 worktree: c.worktree.clone(),
             },
@@ -682,6 +715,7 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
                     paths: w.paths.clone(),
                     label: w.label.clone(),
                     branch: Some(c.branch.clone()),
+                    exclusive: c.exclusive,
                     how: if c.pending.is_some_and(|p| p.op == Op::Claim) {
                         How::Pending { worktree }
                     } else if c.exclusive {
@@ -772,6 +806,7 @@ fn push_refs(root: &Path, first: &ToPush, notes: &mut Vec<String>) -> Pushed {
                                 paths: w.paths.clone(),
                                 label: w.label.clone(),
                                 branch: h,
+                                exclusive: true,
                                 how: How::OtherClone {
                                     name: r.name.clone(),
                                 },
@@ -1554,6 +1589,354 @@ pub fn sweep(store: &Store, root: &Path, writer: &Writer) -> Result<Vec<String>,
     Ok(notes)
 }
 
+/// Where `claim --check` and `land` keep the claim refs they fetched from
+/// `origin` (ticket 0044): a copy, never pushed, that only says what
+/// `origin` held at the last fetch.
+pub const FETCHED: &str = "refs/shuyi-crew/fetched/claims/";
+
+/// The store's file that holds when the claim refs were last fetched, in
+/// seconds since the epoch.
+const FETCHED_AT: &str = "claims.fetched";
+
+/// The longest a check waits for `origin` (ticket 0044): a hook runs it
+/// before an edit, so it is short; the network deadline caps it too.
+pub const CHECK_FETCH_SECS: u64 = 10;
+
+/// What a check that claims nothing found (ticket 0044).
+#[derive(Debug)]
+pub enum Verdict {
+    /// No other live run holds what the paths write: a claim would be
+    /// granted.
+    Granted,
+    /// Another run holds what the paths write: a claim would be refused.
+    Refused(Vec<Held>),
+    /// `origin`'s claim refs can't be fetched, so whether another clone
+    /// holds them is unknown: stale refs never grant. Why it can't.
+    Unknown(String),
+}
+
+/// A check's verdict, and how old the last fetch of the claim refs is.
+#[derive(Debug)]
+pub struct Checked {
+    /// The verdict.
+    pub verdict: Verdict,
+    /// Seconds since the claim refs were last fetched; `None` when they
+    /// never were here (or the clone has no `origin`).
+    pub last_fetch_secs: Option<u64>,
+}
+
+/// Whether a claim of `wanted` by `branch` (or its parent's, for a
+/// sub-agent) would be granted, refused or is unknown, writing no claim,
+/// no journal event and no read id, and pushing nothing (ticket 0044).
+/// `origin`'s claim refs are fetched first, at most
+/// [`CHECK_FETCH_SECS`]; a run of this clone known to be gone holds
+/// nothing, as the sweep would let go of it; one whose liveness can't be
+/// read holds. `branch` `None` (a detached `HEAD`) is no holder.
+pub fn check(
+    store: &Store,
+    root: &Path,
+    branch: Option<&str>,
+    wanted: &[Wanted],
+) -> Result<Checked, String> {
+    let events = store.events()?;
+    let holder = branch.map(|b| parent_holder(&events, b).map_or_else(|| b.to_owned(), |p| p.0));
+    let holder = holder.unwrap_or_default();
+    let fetched = fetch_claims(store, root);
+    let last_fetch_secs = last_fetch(store);
+    let (claims, runs) = {
+        let lock = store.lock()?;
+        (lock.claims()?.claims, runs(&lock)?)
+    };
+    let open = open_starts(&events);
+    let mut held = Vec::new();
+    for mut h in held_elsewhere(&claims, wanted, &holder) {
+        if let (Some(b), Some(worktree)) = (&h.branch, h.how.worktree()) {
+            match gone(root, b, worktree) {
+                Ok(Some(_)) => continue,
+                Ok(None) => {}
+                Err(why) => h.unread = Some(why),
+            }
+        }
+        h.holder_item = h
+            .branch
+            .as_deref()
+            .and_then(|b| open_item(&open, b))
+            .cloned();
+        held.push(h);
+    }
+    if let Fetch::Fetched = fetched {
+        held.extend(held_on_origin(root, &claims, &runs, wanted, &holder)?);
+    }
+    let verdict = match fetched {
+        _ if !held.is_empty() => Verdict::Refused(held),
+        Fetch::Failed(why) => Verdict::Unknown(why),
+        Fetch::Fetched | Fetch::NoRemote => Verdict::Granted,
+    };
+    Ok(Checked {
+        verdict,
+        last_fetch_secs,
+    })
+}
+
+/// How the fetch of `origin`'s claim refs went.
+enum Fetch {
+    /// The copy under [`FETCHED`] is `origin`'s now.
+    Fetched,
+    /// The clone has no `origin`: no other clone's claim to read.
+    NoRemote,
+    /// It failed: why.
+    Failed(String),
+}
+
+/// Fetches `origin`'s claim refs, and only them, into [`FETCHED`],
+/// pruning those `origin` no longer has, at most [`CHECK_FETCH_SECS`];
+/// the time of a fetch that worked is kept in the store.
+fn fetch_claims(store: &Store, root: &Path) -> Fetch {
+    match git::has_remote(root, refs::REMOTE) {
+        Ok(true) => {}
+        Ok(false) => return Fetch::NoRemote,
+        Err(e) => return Fetch::Failed(e),
+    }
+    let spec = format!("+refs/shuyi-crew/claims/*:{FETCHED}*");
+    let args = [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--prune",
+        refs::REMOTE,
+        spec.as_str(),
+    ];
+    let secs = CHECK_FETCH_SECS.min(deadline::get().network_git);
+    let name = format!("`git fetch {} refs/shuyi-crew/claims/*`", refs::REMOTE);
+    match deadline::output(git::command(root).args(args), secs, &name) {
+        Ok(out) if out.status.success() => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            // A time not kept only makes the next `unknown`'s age older.
+            let _ = std::fs::write(store.dir().join(FETCHED_AT), format!("{now}\n"));
+            Fetch::Fetched
+        }
+        Ok(out) => Fetch::Failed(format!("{name} failed: {}", git::reason(&out))),
+        Err(e) => Fetch::Failed(e),
+    }
+}
+
+/// Seconds since the claim refs were last fetched here, if they were.
+fn last_fetch(store: &Store) -> Option<u64> {
+    let at: u64 = std::fs::read_to_string(store.dir().join(FETCHED_AT))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    Some(now.saturating_sub(at))
+}
+
+/// What another clone holds of `wanted`, as the fetched copy of `origin`'s
+/// claim refs says: each exclusive resource whose ref names a branch other
+/// than `holder`, unless this clone's own claims already speak for that
+/// branch (a claim of it here, or its run here, gone).
+fn held_on_origin(
+    root: &Path,
+    claims: &[Claim],
+    runs: &BTreeMap<String, String>,
+    wanted: &[Wanted],
+    holder: &str,
+) -> Result<Vec<Held>, String> {
+    let listed = git::text(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(refname)%09%(objectname)",
+            &format!("{FETCHED}res/"),
+        ],
+    )?;
+    let fetched: BTreeMap<&str, &str> = listed.lines().filter_map(|l| l.split_once('\t')).collect();
+    let mut held = Vec::new();
+    for w in wanted.iter().filter(|w| w.exclusive) {
+        let name = refs::name(&w.resource);
+        let copy = name.replacen(refs::PREFIX, &format!("{FETCHED}res/"), 1);
+        let Some(&commit) = fetched.get(copy.as_str()) else {
+            continue;
+        };
+        let (branch, item) = refs::claim_here(root, commit).unzip();
+        if let Some(b) = &branch {
+            let here = claims
+                .iter()
+                .any(|c| &c.branch == b && c.resource == w.resource);
+            let gone_here = runs
+                .get(b)
+                .is_some_and(|wt| matches!(gone(root, b, wt), Ok(Some(_))));
+            if b == holder || here || gone_here {
+                continue;
+            }
+        }
+        held.push(Held {
+            resource: w.resource.clone(),
+            paths: w.paths.clone(),
+            label: w.label.clone(),
+            branch,
+            exclusive: true,
+            how: How::OtherClone { name: name.clone() },
+            unread: None,
+            holder_item: item.flatten(),
+            on_origin: Some(RefAt {
+                name,
+                commit: commit.to_owned(),
+            }),
+        });
+    }
+    Ok(held)
+}
+
+/// "12s ago", "5 min ago", "3 h ago", or "never".
+pub fn ago(secs: Option<u64>) -> String {
+    match secs {
+        None => "never".to_owned(),
+        Some(s) if s < 120 => format!("{s}s ago"),
+        Some(s) if s < 7200 => format!("{} min ago", s / 60),
+        Some(s) => format!("{} h ago", s / 3600),
+    }
+}
+
+/// What a check says to the agent: the refusal a claim would get, or
+/// why it can't say.
+pub fn check_agent(checked: &Checked) -> String {
+    match &checked.verdict {
+        Verdict::Granted => {
+            "no other run holds what these paths write: a claim of them would be granted".to_owned()
+        }
+        Verdict::Refused(held) => refusal(held, &[]),
+        Verdict::Unknown(why) => format!(
+            "{why}: so whether another run holds what these paths write is unknown (the \
+             claim refs were last fetched {}), and stale refs never grant. This is not a \
+             question for the user. The write may go ahead: the commit's claim and `land`'s \
+             check are the ones that count, and both read {} again.",
+            ago(checked.last_fetch_secs),
+            refs::REMOTE
+        ),
+    }
+}
+
+/// The user's text of a check: empty when it would be granted.
+pub fn check_user(checked: &Checked) -> String {
+    match &checked.verdict {
+        Verdict::Granted => String::new(),
+        Verdict::Refused(held) => held
+            .first()
+            .map_or_else(String::new, |h| h.user_text(None, None)),
+        Verdict::Unknown(_) => UNKNOWN_USER.to_owned(),
+    }
+}
+
+/// The user's text when a check can't be made.
+pub const UNKNOWN_USER: &str = "Shuyi Crew can't reach the shared copy of the project right \
+now, so this change wasn't checked against the other work yet. Nothing for you to do.";
+
+/// The JSON of `claim --check --json` and `claim --staged --json`
+/// (ticket 0044): `ok` is false when `unknown` is.
+pub fn check_json(
+    held: &[Held],
+    unknown: bool,
+    last_fetch_secs: Option<u64>,
+    agent: &str,
+    user: &str,
+) -> serde_json::Value {
+    let refused: Vec<serde_json::Value> = held
+        .iter()
+        .map(|h| {
+            serde_json::json!({
+                "resource": h.resource,
+                "holder": h.branch,
+                "exclusive": h.exclusive,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "ok": held.is_empty() && !unknown,
+        "unknown": unknown,
+        "last_fetch_secs": last_fetch_secs,
+        "refused": refused,
+        "agent": agent,
+        "user": user,
+    })
+}
+
+/// The agent's text of a landing refused because another run holds what
+/// the branch changed (ticket 0044): each line, then what to do, never
+/// `--force`; the last line names the recovery.
+pub fn land_refusal(held: &[Held]) -> String {
+    let lines: Vec<String> = held.iter().map(Held::line).collect();
+    refusal::text(&format!(
+        "this branch changed what another run holds, so nothing lands:\n{}\n\
+         `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.\n\
+         This is not a question for the user. Your next steps:\n  \
+         1. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;\n  \
+         2. or wait for that run to land, then land again.",
+        lines.join("\n")
+    ))
+}
+
+/// Every user text a claim refusal or a check can write, for the guard
+/// that keeps ids, branches, paths and hold codes out of them (ticket
+/// 0044): each wording case of [`Held`], labelled and not, and the
+/// `unknown` text. A new case joins it through the match on [`How`].
+#[cfg(test)]
+pub fn every_user_text() -> Vec<String> {
+    let mut texts = vec![UNKNOWN_USER.to_owned()];
+    for label in [None, Some("the shared shader")] {
+        for how in [
+            How::Exclusive {
+                worktree: "D:/w/t0042-lighting".to_owned(),
+            },
+            How::ThisWriteNeedsIt {
+                worktree: "D:/w/t0042-lighting".to_owned(),
+            },
+            How::Pending {
+                worktree: "D:/w/t0042-lighting".to_owned(),
+            },
+            How::OlderPathClaim {
+                worktree: "D:/w/t0042-lighting".to_owned(),
+            },
+            How::OtherClone {
+                name: refs::name("rules"),
+            },
+        ] {
+            // Each case is listed above: a new one fails this match.
+            match &how {
+                How::Exclusive { .. }
+                | How::ThisWriteNeedsIt { .. }
+                | How::Pending { .. }
+                | How::OlderPathClaim { .. }
+                | How::OtherClone { .. } => {}
+            }
+            let held = Held {
+                resource: "rules".to_owned(),
+                paths: vec!["shaders/lit.wgsl".to_owned()],
+                label: label.map(str::to_owned),
+                branch: Some("t0042-lighting".to_owned()),
+                exclusive: true,
+                how,
+                unread: None,
+                holder_item: Some("0042".to_owned()),
+                on_origin: None,
+            };
+            texts.push(held.user_text(None, None));
+            let checked = Checked {
+                verdict: Verdict::Refused(vec![held]),
+                last_fetch_secs: Some(5),
+            };
+            texts.push(check_user(&checked));
+        }
+    }
+    texts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1587,6 +1970,7 @@ mod tests {
             paths: vec!["shaders/lit.wgsl".to_owned()],
             label: label.then(|| "the shared shader".to_owned()),
             branch: Some("t0042-lighting".to_owned()),
+            exclusive: true,
             how,
             unread: None,
             holder_item: None,
