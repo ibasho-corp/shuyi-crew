@@ -117,5 +117,11 @@ Coordinated: 0066 (both touch `xtask/src/main.rs` and the `work-ticket`
 skill, in parts apart: its `tickets sessions` arm and steps 2, 3 and 6,
 this ticket's `next-id` and step 4; no shared piece, whoever lands
 second rebases).
+Coordinated: 0056 (both add `xtask/tests/skills.rs`; whoever lands
+second folds the other's checks into the file on `main`, as rows of
+0056's `PHRASES` table).
+Coordinated: 0027 (both touch `xtask/src/main.rs` and the `work-ticket`
+skill, in parts apart: its `ticket` arm and steps 2 and 5; no shared
+piece, whoever lands second rebases).
 
 Follow-ups: none.
