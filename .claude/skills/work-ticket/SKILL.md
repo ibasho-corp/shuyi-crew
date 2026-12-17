@@ -28,13 +28,30 @@ this page are the review.
    a pushed branch or a checked-out one is all they can see of each
    other: `status: in-progress` lives on the branch, not on `main`.
 
-   Take a ticket the user named, or else the lowest id that is ready and
-   not taken; say which taken ones you skipped and why. Use this
-   selection until this repository has a `shuyi-crew.ron` that
-   `shuyi-crew plan` can read (0022); then take the wave `plan` prints,
-   and still skip a taken id in it the same way: `plan` reads only this
-   clone's journal and claims, and the ready command reads `status` on
-   `main`, so neither sees a start pushed on a branch by another clone.
+   Take a ticket the user named, or else the first of the wave
+   `shuyi-crew plan` prints (this repository's `shuyi-crew.ron` names
+   its commands, 0022) that isn't taken and doesn't overlap one in
+   flight; where `shuyi-crew` isn't built in this clone, the lowest id
+   that is ready (`cargo xtask tickets ready`), not taken and not
+   overlapping. Say which you skipped and why. Skip a taken id even in
+   `plan`'s wave: `plan` reads only this clone's journal and claims, and
+   the ready command reads `status` on `main`, so neither sees a start
+   pushed on a branch by another clone.
+
+   A ticket **overlaps one in flight** when its `**Touches:**` line and
+   that of a ticket on an `origin/t*` branch can name one file or one
+   exclusive resource: `cargo xtask tickets overlaps <NNNN> <in-flight
+   NNNN>...` (the ids of the `origin/t<NNNN>-*` branches, other than
+   its own) prints each, with why, and exits 1. Skip it, on `plan`'s
+   wave too: `plan` doesn't see another clone's pushed start, so this
+   check is the only one that does (0030's skip of a taken id covers
+   that ticket alone, not its overlaps). A ticket the user named isn't
+   skipped: say what it overlaps, and ask. `Touches:` is an estimate,
+   so the check is advisory, and it is only as fresh as this step's
+   fetch: two clones that fetch before either's claiming push lands can
+   start two overlapping tickets (different branches, so both claims
+   succeed). That window stays open; a missed overlap costs a conflict
+   at the PR or in `land`'s rebase.
 
    - **A named ticket with a branch on origin or an open PR** isn't
      skipped: it goes to step 2, which resumes it (this is how 3708's
@@ -48,8 +65,8 @@ this page are the review.
      ask.
    - **Never start a `Parked:` ticket**: starting one is Nick's call
      (`AGENTS.md` rule 3).
-   - **Nothing ready and not taken**: list each open ticket that is
-     blocked, taken or parked with its reason, and stop without creating
+   - **Nothing ready, not taken and not overlapping**: list each open
+     ticket that is blocked, taken, overlapping or parked with its reason, and stop without creating
      a branch, so an unattended session ends with an answer rather than
      an improvised task.
 2. **Start or resume.** A ticket's branch is `t<NNNN>-<slug>`, where

@@ -92,6 +92,8 @@ lists the exact steps once 3717 has settled where the runs execute.
 
 ## Scope
 
+**Touches:** `eval/`, `.github/workflows/eval-candidate.yml`, `docs/eval.md`, `tickets/README.md`
+
 **In:**
 - **A `candidate` arm** in 3717's arm config: the conductor and skills
   at a named Shuyi Crew commit, against the same at `main`'s commit, on

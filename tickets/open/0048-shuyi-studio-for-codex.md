@@ -84,6 +84,8 @@ None.
 
 ## Scope
 
+**Touches:** `studio/plugin.json`, `studio/hooks/codex.json`, `studio/codex/`, `studio/README.md`, `crates/shuyi-crew/src/mcp.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/harnesses.ron`, `docs/studio-plugins.md`, `crates/shuyi-crew/tests/mcp.rs`
+
 **In:**
 - **The manifest**, in `studio/` beside the others: a root `plugin.json`
   in the Agent Plugins format naming `hooks/codex.json` and the MCP

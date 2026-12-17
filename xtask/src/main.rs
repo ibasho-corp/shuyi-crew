@@ -30,6 +30,20 @@ usage:
       check each JSON answer against the schema its `schema` field names
       (`<prefix>/<command>/v<N>` is <schemas dir>/<command>.v<N>.schema.json):
       the nightly run's check of the engine's answers; exit 1 when one fails
+  cargo xtask tickets ready [--dir <tickets dir>]
+      the ready tickets, one a line, its id first (tickets/README.md,
+      Blockers), or `No ticket is ready.`: this repository's `items`
+  cargo xtask tickets footprint <NNNN> [--dir <tickets dir>]
+      the ticket's `**Touches:**` paths and the exclusive resources they
+      write, as footprint v1 JSON: this repository's `footprint`
+  cargo xtask tickets resources
+      which exclusive resources the paths on standard input (one a line)
+      write, as JSON: this repository's `resources`
+  cargo xtask tickets conflicts <NNNN>...
+      an answer with no pair: plan judges every pair by its footprints
+  cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
+      each in-flight ticket whose `**Touches:**` overlap <NNNN>'s, and why;
+      exit 1 when one does (the work-ticket skill's step 1)
 ";
 
 fn main() -> ExitCode {
@@ -49,6 +63,7 @@ fn main() -> ExitCode {
             Some((count, dry_run)) => next_id(count, dry_run),
             None => usage(&args),
         },
+        ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
         ["answer-schema", dir, files @ ..] if !files.is_empty() => answer_schema(dir, files),
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
@@ -80,6 +95,98 @@ fn answer_schema(dir: &str, files: &[&str]) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// `cargo xtask tickets ...`; `None` on bad usage.
+fn tickets(rest: &[&str]) -> Option<ExitCode> {
+    use xtask::tickets;
+    // `--dir <tickets dir>` anywhere; the rest are the words.
+    let mut dir = None;
+    let mut words = Vec::new();
+    let mut it = rest.iter();
+    while let Some(word) = it.next() {
+        if *word == "--dir" {
+            dir = Some(PathBuf::from(it.next()?));
+        } else if word.starts_with("--") {
+            return None;
+        } else {
+            words.push(*word);
+        }
+    }
+    let dir = dir.unwrap_or_else(|| repository_root().join("tickets"));
+    let root = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let is_id = |w: &str| ids::parse_id(w).is_some();
+    let result: Result<(Vec<String>, Vec<String>, bool), String> = match words.as_slice() {
+        ["ready"] => tickets::ready(&dir, &GhEngineTickets::default()).map(|a| {
+            let lines = if a.value.is_empty() {
+                vec![tickets::NONE_READY.to_owned()]
+            } else {
+                a.value
+                    .iter()
+                    .map(|(id, title)| format!("{id} {title}"))
+                    .collect()
+            };
+            (lines, a.warnings, true)
+        }),
+        ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
+            .map(|a| (vec![a.value.to_string()], a.warnings, true)),
+        ["resources"] => {
+            let mut input = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)
+                .map_err(|e| format!("standard input can't be read: {e}"))
+                .map(|_| {
+                    let paths: Vec<String> = input
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    (
+                        vec![tickets::resources(&paths).to_string()],
+                        Vec::new(),
+                        true,
+                    )
+                })
+        }
+        ["conflicts", ids @ ..] if ids.iter().all(|i| is_id(i)) => {
+            Ok((vec![r#"{"pairs":[]}"#.to_owned()], Vec::new(), true))
+        }
+        ["overlaps", id, others @ ..] if is_id(id) && others.iter().all(|i| is_id(i)) => {
+            let others: Vec<String> = others.iter().map(|o| (*o).to_owned()).collect();
+            tickets::overlaps(&dir, id, &others).map(|found| {
+                let lines = found
+                    .iter()
+                    .map(|(other, why)| format!("{other}  {why}"))
+                    .collect::<Vec<_>>();
+                let none = lines.is_empty();
+                (lines, Vec::new(), none)
+            })
+        }
+        _ => return None,
+    };
+    Some(match result {
+        Ok((lines, warnings, passed)) => {
+            for line in lines {
+                println!("{line}");
+            }
+            for warning in warnings {
+                eprintln!("warning: {warning}");
+            }
+            if passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    })
 }
 
 fn usage(args: &[String]) -> ExitCode {

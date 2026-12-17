@@ -86,6 +86,8 @@ official toolchain from its own sources.
 
 ## Scope
 
+**Touches:** `docs/studio-app.md`
+
 **In:**
 - **First, the billing question,** against Anthropic's terms and help
   centre as they stand that day (and OpenAI's, for a Codex arm): can a

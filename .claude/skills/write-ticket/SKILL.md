@@ -26,6 +26,18 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
      Shuyi Engine's, `game#NNNN` for the game's);
    - **Scope**: In and Out, concrete enough that a fresh session does
      only this;
+   - **Touches**: the `**Touches:**` line at the top of Scope, the files,
+     folders (`a/`) or globs (`a/*.rs`) the ticket expects to change,
+     each in backticks, or `none`. It is how parallel sessions see an
+     overlap that isn't a blocker: `shuyi-crew plan` reads it as the
+     ticket's footprint (`cargo xtask tickets footprint`) and holds two
+     tickets apart on the journal's or the planner's schema, and
+     `work-ticket` skips a ticket whose line overlaps one in flight.
+     Without it, an overlap can only be a `blocked_by`, which serializes
+     the tickets, or nothing, which leaves the collision for the PR. Name
+     specific files: a broad glob collides with everything. It is an
+     estimate; the worker's report (3708) compares the actual footprint
+     with it;
    - **Implementation steps**: a suggested plan, not a contract. The
      implementer meets the acceptance criteria within Scope by whatever
      path works, since the steps are written before the code exists. A

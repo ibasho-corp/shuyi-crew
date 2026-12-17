@@ -150,6 +150,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/address.rs`, `crates/shuyi-crew/src/landed.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/git.rs`, `crates/shuyi-crew/src/status.rs`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/journal-events.md`, `docs/messages.md`, `docs/live-state.md`, `crates/shuyi-crew/tests/work.rs`
+
 **In:**
 - **A run says what it waits on.** 3730's `reply` gains the kind
   `waits` (`shuyi work reply E<n> --kind waits --why <text> [--reason

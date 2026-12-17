@@ -172,6 +172,8 @@ into the chat as your own words.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/route.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `docs/questions.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/questions.rs`
+
 **In:**
 - In `shuyi-crew-plan`, pure: `route(level, overrides, class, divergence) ->
   AskBlocking | AskBatched | AssumeAndTell | DecideSilently`, a golden

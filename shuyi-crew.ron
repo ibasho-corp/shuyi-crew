@@ -1,0 +1,27 @@
+// How Shuyi Crew reaches this repository (docs/shuyi-crew-ron.md, ticket
+// 0022): its own tickets, through `cargo xtask tickets`, so `shuyi-crew
+// plan` plans them. A ticket's footprint is its `**Touches:**` line; the
+// journal's event kinds and the planner's why codes, each with its schema,
+// are exclusive resources (xtask/src/tickets.rs).
+(
+    version: 1,
+    commands: (
+        items: "cargo xtask tickets ready",
+        items_none: Some("No ticket is ready."),
+        footprint: "cargo xtask tickets footprint {id}",
+        conflicts: "cargo xtask tickets conflicts {ids}",
+        resources: Some("cargo xtask tickets resources"),
+        // `AGENTS.md` rule 9.
+        checks: [
+            "cargo fmt --all --check",
+            "cargo clippy --workspace --all-targets -- -D warnings",
+            "cargo nextest run --workspace",
+            "cargo test --workspace --doc",
+            "cargo deny check",
+            "cargo xtask ticket-lint",
+        ],
+    ),
+    land: (
+        to: PullRequest,
+    ),
+)

@@ -202,7 +202,18 @@ fn footprints(root: &Path, template: &str, ids: &[String]) -> Result<Footprints,
     let mut no_footprint: Vec<(String, String)> = Vec::new();
     for id in ids {
         match footprint(root, template, id) {
-            Ok(footprint) => items.push((id.clone(), footprint)),
+            Ok(footprint) => {
+                // An empty footprint shares nothing, so nothing holds its
+                // item apart: said, so a missing estimate isn't silent
+                // (ticket 0022).
+                if footprint.paths.is_empty() && footprint.resources.is_empty() {
+                    eprintln!(
+                        "shuyi-crew: note: {id}'s footprint names no path and no resource: \
+                         it is planned as writing nothing"
+                    );
+                }
+                items.push((id.clone(), footprint));
+            }
             Err(e) => {
                 // A held line is one line: a failure's stderr tail, the
                 // lines after its first, is said here only (ticket 0026).

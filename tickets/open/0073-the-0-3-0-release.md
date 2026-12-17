@@ -59,6 +59,8 @@ that ticket's, not this one's.
 
 ## Scope
 
+**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`
+
 **In:**
 - The steps of `docs/releasing.md`, *The order of a release*, for
   0.3.0: the workspace version and `shuyi-crew`'s requirement on

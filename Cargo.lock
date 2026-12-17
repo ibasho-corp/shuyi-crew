@@ -1041,6 +1041,7 @@ dependencies = [
  "jsonschema",
  "serde_json",
  "shuyi-crew",
+ "shuyi-crew-plan",
 ]
 
 [[package]]

@@ -145,6 +145,8 @@ settles the spend. How often a round runs is a technical choice.
 
 ## Scope
 
+**Touches:** `eval/`, `xtask/src/eval.rs`, `.github/workflows/eval.yml`, `docs/eval.md`
+
 **In:**
 - The long brief as a run of `engine#2525`'s code, through the engine's
   own commands, each arm, k runs. The arms
