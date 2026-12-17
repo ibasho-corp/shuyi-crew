@@ -8,6 +8,10 @@ description: Conduct waves of ready tickets from one chat — plan, start one fr
 **Goal:** land every ready item the plan offers, each by a fresh worker
 of its own, without the chat holding anything the journal doesn't.
 
+`shuyi-crew <args>` below is run as `cargo xtask crew --run <args>`, in
+the worktree it acts for: that worktree's own build, never a global
+install (`AGENTS.md`, *Environment*).
+
 **Stop condition:** nothing is ready and nothing is running (`shuyi-crew
 status` lists no `run`, no `speculative` and no `running` row). Then
 write the end report (below) and stop. A held item doesn't keep you
