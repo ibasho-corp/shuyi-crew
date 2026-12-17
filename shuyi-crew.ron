@@ -11,6 +11,9 @@
         footprint: "cargo xtask tickets footprint {id}",
         conflicts: "cargo xtask tickets conflicts {ids}",
         resources: Some("cargo xtask tickets resources"),
+        // Every open ticket, ready or not: what it waits for, what it
+        // needs of Nick (`nick_input`), whether it is parked (ticket 0075).
+        graph: Some("cargo xtask tickets graph"),
         // `AGENTS.md` rule 9.
         checks: [
             "cargo fmt --all --check",

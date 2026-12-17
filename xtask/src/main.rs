@@ -33,6 +33,10 @@ usage:
   cargo xtask tickets ready [--dir <tickets dir>]
       the ready tickets, one a line, its id first (tickets/README.md,
       Blockers), or `No ticket is ready.`: this repository's `items`
+  cargo xtask tickets graph [--dir <tickets dir>]
+      every open ticket, ready or not, as graph v1 JSON: what it waits
+      for, what it needs of Nick, whether it is parked: this repository's
+      `graph`
   cargo xtask tickets footprint <NNNN> [--dir <tickets dir>]
       the ticket's `**Touches:**` paths and the exclusive resources they
       write, as footprint v1 JSON: this repository's `footprint`
@@ -211,6 +215,8 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             };
             (lines, a.warnings, true)
         }),
+        ["graph"] => tickets::graph(&dir, &GhEngineTickets::default())
+            .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["resources"] => {
