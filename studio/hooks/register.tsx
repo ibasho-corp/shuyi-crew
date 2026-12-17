@@ -18,7 +18,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Cli, Run, Snapshot } from '../types'
-import { levelStopSvg, mapAlt, mapSvg, upNextAlt, upNextSvg } from './map'
+import { WIDTH as UP_NEXT_WIDTH, levelStopSvg, mapAlt, mapSvg, upNextAlt, upNextSvg } from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -342,12 +342,13 @@ export const register: Register = on => {
             )
           })}
           <Text dimColor>Up next</Text>
-          <Svg source={upNextSvg(now)} alt={upNextAlt(now)} />
+          {/* A still Svg grows to the pane's width unless it is given one: the chips stay small. */}
+          <Svg source={upNextSvg(now)} alt={upNextAlt(now)} width={UP_NEXT_WIDTH} />
           <Text dimColor>How much I ask you</Text>
           <Box flexDirection="row">
             {LEVELS.map((stop, i) => (
               <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
-                <Svg source={levelStopSvg(i, i === level)} alt={stop.label} />
+                <Svg source={levelStopSvg(i, i === level)} alt={stop.label} width={64} />
               </Button>
             ))}
           </Box>

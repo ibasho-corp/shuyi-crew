@@ -12,9 +12,6 @@ import { SPRITE_CSS, SYMBOLS } from './sprites'
 /** The map's width, in its own units. */
 export const WIDTH = 336
 
-/** How many times its own size the map asks to be drawn at, the slot's width capping it. */
-export const DRAWN = 4
-
 /** The most characters one `Svg` takes. */
 export const SVG_LIMIT = 131072
 
@@ -300,10 +297,10 @@ export function mapSvg(snapshot: Snapshot): string {
     })
     .join('')
   return (
-    // Drawn wide, so the pane draws it at the whole width it has: an
-    // `Svg` takes its markup's own width up to its slot (Nick's review,
-    // 2026-12-17: the map was too small at its own 336).
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH * DRAWN}" height="${n(height * DRAWN)}">` +
+    // `width="100%"`: the pane draws it at the whole width it has, and
+    // keeps up as the pane is resized (Nick's review and the size probes,
+    // 2026-12-17: at its own 336 the map was too small).
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="100%">` +
     `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}</defs>` +
     `<g stroke="#5F5E5A" stroke-linecap="round">${spokes}</g>` +
     placed.map(([r, box]) => room(r, box)).join('') +
