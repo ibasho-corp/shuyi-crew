@@ -17,14 +17,15 @@ use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{
-    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, ProblemIn, RunningIn, Status, StatusInput,
+    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, ItemLine, PaneInput, PaneItem, ProblemIn,
+    RunningIn, Signals, Status, StatusInput,
 };
 
 use crate::charter;
 use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, open_starts};
+use crate::store::{Event, Kind, Store, open_item, open_refusals, open_starts};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -34,12 +35,22 @@ pub const HELP: &str = "\
                                   <bytes> (6144): the brief, the charter's
                                   digest, the runs, the next wave with each
                                   why, the blocked items, the failing
-                                  checks and the next action; --since: one
+                                  checks and the next action, the
+                                  conductor's groups and lines; --since: one
                                   line when the digest is that one still
+  shuyi-crew status --pane --json [--since <digest>] [--agents <n>]
+                                  everything Shuyi Studio's pane draws, from
+                                  the store alone (no project command): each
+                                  run's state, the conductor's groups and
+                                  their counts, the cap; --since:
+                                  {\"unchanged\":<digest>} when nothing changed
 ";
 
 /// The tag of `status --json`'s answer.
 pub const SCHEMA: &str = "shuyi-crew/status/v1";
+
+/// The tag of `status --pane --json`'s answer (ticket 0045).
+pub const PANE_SCHEMA: &str = "shuyi-crew/status-pane/v1";
 
 /// Where the clock's watcher age is read from.
 const WATCH_PASS: &str = "store:watch.pass";
@@ -60,6 +71,8 @@ pub struct Args {
     pub agents: Option<u32>,
     /// A usage reading's file, read instead of the one kept.
     pub usage: Option<PathBuf>,
+    /// The pane's snapshot, from the store alone (ticket 0045).
+    pub pane: bool,
 }
 
 /// `words`, after `status`, as its arguments.
@@ -70,10 +83,21 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
         since: None,
         agents: None,
         usage: None,
+        pane: false,
     };
     loop {
         words = match words {
+            [] if args.pane && !args.json => {
+                return Err("`status --pane` is JSON only: give `--json` too".to_owned());
+            }
+            [] if args.pane && args.budget != BUDGET => {
+                return Err("`status --pane` takes no `--budget`".to_owned());
+            }
             [] => return Ok(args),
+            ["--pane", rest @ ..] => {
+                args.pane = true;
+                rest
+            }
             ["--json", rest @ ..] => {
                 args.json = true;
                 rest
@@ -106,6 +130,9 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
 
 /// Runs `status` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    if args.pane {
+        return pane(root, config, args);
+    }
     let brief = match &config.commands.brief {
         Some(line) => {
             let text = ProjectCommand::new("commands.brief", line, &[]).output(root)?;
@@ -117,6 +144,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     // One snapshot of the store: the plan, the running rows and the ages
     // all come from what `wave` read under one lock.
     let planned = plan::wave(root, config, args.agents, args.usage.as_deref())?;
+    plan::write_pane(root, &planned);
     let (note, widest_note) = (
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, false)),
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, true)),
@@ -151,26 +179,13 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         last: by_item,
         checks: failing_checks(&events),
         events: events.last().map_or(0, number),
-        problems: crate::problem::open_problems(&events)
-            .into_iter()
-            .filter_map(|e| match &e.kind {
-                Kind::Problem {
-                    item,
-                    class,
-                    blocking,
-                    ..
-                } => Some(ProblemIn {
-                    event: number(e),
-                    item: item.clone(),
-                    kind: class.clone(),
-                    blocking: *blocking,
-                }),
-                _ => None,
-            })
-            .collect(),
+        problems: problems_in(&events),
         course: course_line(&events),
         mode: crate::course::attention_word(crate::course::attention(&events)).to_owned(),
+        groups: Vec::new(),
+        lines: Vec::new(),
     };
+    let input = with_groups(input, &events);
 
     let at: BTreeMap<u64, u64> = events.iter().map(|e| (number(e), e.at)).collect();
     let run_began = open_starts(&events).into_iter().map(number).min();
@@ -206,6 +221,49 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         render(&status, &digest, &clock, note.as_ref(), args.json)
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// The open problems, as the planner's status takes them.
+fn problems_in(events: &[Event]) -> Vec<ProblemIn> {
+    crate::problem::open_problems(events)
+        .into_iter()
+        .filter_map(|e| match &e.kind {
+            Kind::Problem {
+                item,
+                class,
+                blocking,
+                ..
+            } => Some(ProblemIn {
+                event: number(e),
+                item: item.clone(),
+                kind: class.clone(),
+                blocking: *blocking,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `input` with the conductor's groups and lines in force (ticket 0045).
+fn with_groups(input: StatusInput, events: &[Event]) -> StatusInput {
+    let grouping = crate::groups::in_force(events);
+    StatusInput {
+        groups: grouping
+            .groups
+            .into_iter()
+            .map(|g| GroupLine {
+                name: g.name,
+                items: g.items,
+                line: g.line,
+            })
+            .collect(),
+        lines: grouping
+            .lines
+            .into_iter()
+            .map(|(item, line)| ItemLine { item, line })
+            .collect(),
+        ..input
+    }
 }
 
 /// The usage window in force under the cap, beside the answer like the
@@ -721,15 +779,218 @@ fn course_line(events: &[crate::store::Event]) -> Option<CourseLine> {
         goal: c.goal,
         items: u32::try_from(c.items.len()).unwrap_or(u32::MAX),
         fill: c.fill,
-        groups: c
-            .groups
-            .into_iter()
-            .map(|g| GroupLine {
-                name: g.name,
-                items: g.items,
-            })
-            .collect(),
     })
+}
+
+/// `status --pane --json` (ticket 0045): the pane's snapshot from the
+/// store alone, the journal and the last plan written, and the machine
+/// for the cap. It runs no project command.
+fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    let store = Store::open(root)?;
+    let events = store.events()?;
+    let last = plan::last_plan(&store);
+    let now = events.last().map_or(0, number);
+    let course = crate::course::now(&events);
+    let board = Board::read(&events, last.as_ref(), course.as_ref(), now);
+    let items = board.items();
+    let planned: Vec<String> = board.rows.keys().map(|k| (*k).to_owned()).collect();
+    let (mut ids, branches) = crate::groups::known(&events, &planned);
+    ids.extend(items.iter().map(|i| i.id.clone()));
+    ids.sort();
+    ids.dedup();
+
+    let cap = match plan::measure_cap(root, config, args.agents, args.usage.as_deref()) {
+        Ok(cap) => Some(cap),
+        Err(e) => {
+            eprintln!("shuyi-crew: warning: the pane's cap is left out: {e}");
+            None
+        }
+    };
+    let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
+    let input = PaneInput {
+        cap: cap.map(cap_line),
+        goal: course.as_ref().and_then(|c| c.title.clone()),
+        items,
+        grouping: crate::groups::in_force(&events),
+        plan_age: last.as_ref().map(|p| now.saturating_sub(p.events)),
+        ids,
+        branches,
+    };
+    let snapshot = shuyi_crew_plan::pane(&input);
+    let mut value = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
+    // The digest covers the snapshot, not the usage window's moving ages.
+    let digest = charter::digest(&serde_json::to_string(&value).map_err(|e| e.to_string())?);
+    if args.since.as_deref() == Some(digest.as_str()) {
+        println!("{}", serde_json::json!({ "unchanged": digest }));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let (Some(note), Some(Value::Object(cap))) = (&note, value.get_mut("cap")) {
+        cap.insert(
+            "usage".to_owned(),
+            serde_json::to_value(&note.usage).unwrap_or(Value::Null),
+        );
+        cap.insert("why".to_owned(), Value::from(note.why.clone()));
+    }
+    if let Value::Object(map) = &mut value {
+        map.insert("schema".to_owned(), Value::from(PANE_SCHEMA));
+        map.insert("digest".to_owned(), Value::from(digest));
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&value).map_err(|e| e.to_string())?
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// What the store says of the pane's items (ticket 0045).
+struct Board<'a> {
+    /// The items, in the board's order: the course's, or the last plan's,
+    /// then the open runs' and (with no course) the landed ones', each once.
+    order: Vec<String>,
+    /// Each item's row in the last plan.
+    rows: BTreeMap<&'a str, &'a plan::PlanRow>,
+    /// The items with a run open.
+    open: BTreeSet<&'a str>,
+    /// The items landed in this stretch of work.
+    landed: BTreeSet<&'a str>,
+    /// The items whose last checks failed.
+    failing: BTreeSet<String>,
+    /// The items a blocking problem holds.
+    problems: BTreeSet<String>,
+    /// The items whose run's claim was refused, the refusal open.
+    refused: BTreeSet<&'a String>,
+    /// Every title the last plan saw.
+    titles: BTreeMap<String, String>,
+}
+
+impl<'a> Board<'a> {
+    /// Reads the board from `events`, the last plan `last`, the course
+    /// `course`, the journal's last event `now`.
+    fn read(
+        events: &'a [Event],
+        last: Option<&'a plan::PanePlan>,
+        course: Option<&crate::course::Now>,
+        now: u64,
+    ) -> Self {
+        // This stretch of work's landings: the course's, else since the
+        // last plan's window; with no plan written, none.
+        let window = match (course, last) {
+            (Some(c), _) => number_of(&c.id),
+            (None, Some(p)) => p.window,
+            (None, None) => now,
+        };
+        let landed: BTreeSet<&str> = events
+            .iter()
+            .filter(|e| number(e) > window)
+            .filter_map(|e| match &e.kind {
+                Kind::Finish { item, outcome, .. } if outcome == "landed" => Some(item.as_str()),
+                Kind::LandLock {
+                    item, action, why, ..
+                } if action == "release" && (why == "landed" || why == "merged") => {
+                    Some(item.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        let starts = open_starts(events);
+        let open: BTreeSet<&str> = starts
+            .iter()
+            .filter_map(|s| match &s.kind {
+                Kind::Start {
+                    item, parent: None, ..
+                } => Some(item.as_str()),
+                _ => None,
+            })
+            .collect();
+        let rows: BTreeMap<&str, &plan::PlanRow> = last
+            .iter()
+            .flat_map(|p| &p.items)
+            .map(|r| (r.id.as_str(), r))
+            .collect();
+        let mut order: Vec<String> = match course {
+            Some(c) => c.items.clone(),
+            None => last
+                .iter()
+                .flat_map(|p| &p.items)
+                .map(|r| r.id.clone())
+                .collect(),
+        };
+        let more: Vec<&str> = if course.is_some() {
+            open.iter().copied().collect()
+        } else {
+            open.iter().chain(&landed).copied().collect()
+        };
+        for item in more {
+            if !order.iter().any(|i| i == item) {
+                order.push(item.to_owned());
+            }
+        }
+        Self {
+            order,
+            rows,
+            open,
+            landed,
+            failing: failing_checks(events).into_iter().map(|c| c.item).collect(),
+            problems: crate::problem::open_problems(events)
+                .into_iter()
+                .filter_map(|e| match &e.kind {
+                    Kind::Problem {
+                        item,
+                        blocking: true,
+                        ..
+                    } => Some(item.clone()),
+                    _ => None,
+                })
+                .collect(),
+            refused: open_refusals(events)
+                .into_iter()
+                .filter_map(|e| open_item(&starts, e.branch.as_deref()?))
+                .collect(),
+            titles: last.map_or_else(BTreeMap::new, |p| p.titles.clone()),
+        }
+    }
+
+    /// The board's items, each with what the store says of it.
+    fn items(&self) -> Vec<PaneItem> {
+        self.order
+            .iter()
+            .map(|id| {
+                let row = self.rows.get(id.as_str());
+                PaneItem {
+                    id: id.clone(),
+                    title: row
+                        .and_then(|r| r.title.clone())
+                        .or_else(|| self.titles.get(id).cloned()),
+                    signals: Signals {
+                        row: row.and_then(|r| plan_row(r)),
+                        open: self.open.contains(id.as_str()),
+                        landed: self.landed.contains(id.as_str()),
+                        failing_check: self.failing.contains(id),
+                        blocking_problem: self.problems.contains(id),
+                        refused_claim: self.refused.contains(id),
+                        question: false,
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+/// The planner's row of a last plan's item.
+fn plan_row(row: &plan::PlanRow) -> Option<shuyi_crew_plan::Row> {
+    match row.row.as_str() {
+        "run" => Some(shuyi_crew_plan::Row::Run),
+        "speculative" => Some(shuyi_crew_plan::Row::Speculative),
+        "held" => Some(shuyi_crew_plan::Row::Held(shuyi_crew_plan::plain::code_of(
+            row.code.as_deref()?,
+        )?)),
+        _ => None,
+    }
+}
+
+/// `E<n>`'s `n`.
+fn number_of(id: &str) -> u64 {
+    id.trim_start_matches('E').parse().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -815,9 +1076,13 @@ mod tests {
                 since: Some("sha256:x".to_owned()),
                 agents: None,
                 usage: None,
+                pane: false,
             }
         );
         assert!(parse(&["--budget", "0"]).is_err());
+        assert!(parse(&["--pane"]).is_err());
+        assert!(parse(&["--pane", "--json", "--budget", "9"]).is_err());
+        assert!(parse(&["--pane", "--json", "--since", "d"]).is_ok_and(|a| a.pane));
         assert!(parse(&["--frob"]).is_err());
     }
 

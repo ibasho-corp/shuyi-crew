@@ -906,3 +906,499 @@ fn status_shows_the_usage_window_under_its_cap_and_nothing_without_one() {
         "{text}"
     );
 }
+
+// Ticket 0045: `status --pane --json`, the pane's store-only snapshot, and
+// `groups`, the conductor's groups and lines.
+
+/// The journal of the repository in `dir`.
+fn journal(dir: &Path) -> PathBuf {
+    dir.join(".git").join("shuyi-crew").join("journal.jsonl")
+}
+
+/// Appends an event of `kind` written on `branch` to `dir`'s journal, as
+/// the store writes one: what a run in another worktree would have
+/// journaled. Returns its id.
+fn append(dir: &Path, branch: &str, kind: &Value) -> String {
+    let path = journal(dir);
+    let have = fs::read_to_string(&path).unwrap_or_default();
+    let id = format!("E{}", have.lines().count() + 1);
+    let mut event = json!({"v": 1, "id": id, "at": 1, "branch": branch, "head": null});
+    if let (Value::Object(e), Value::Object(k)) = (&mut event, kind) {
+        e.extend(k.clone());
+    }
+    fs::create_dir_all(path.parent().unwrap_or(dir)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&path, format!("{have}{event}\n")).unwrap_or_else(|e| panic!("{e}"));
+    id
+}
+
+/// A start of `item` on `branch`.
+fn start(dir: &Path, item: &str, branch: &str) -> String {
+    append(
+        dir,
+        branch,
+        &json!({"kind": "start", "item": item, "worktree": "elsewhere"}),
+    )
+}
+
+/// `args` with a fresh read id.
+fn acked(dir: &Path, args: &[&str]) -> Output {
+    let read = read_id(&ok(dir, &["charter"]));
+    let mut all: Vec<&str> = args.to_vec();
+    all.extend(["--ack", &read]);
+    crew(dir, &all)
+}
+
+/// The command that writes `marker` and fails.
+fn failing(marker: &str) -> String {
+    if cfg!(windows) {
+        format!("echo ran> {marker} & exit 1")
+    } else {
+        format!("echo ran > {marker}; exit 1")
+    }
+}
+
+/// A project whose every command writes `ran.txt` and exits 1.
+fn failing_ron() -> String {
+    let f = failing("ran.txt");
+    let (fp, cf) = (ignoring(&f, "{id}"), ignoring(&f, "{ids}"));
+    format!(
+        "(\n    version: 1,\n    commands: (\n        items: {f:?},\n        \
+         footprint: {fp:?},\n        conflicts: {cf:?},\n        graph: Some({f:?}),\n        \
+         resources: Some({f:?}),\n        checks: [{f:?}],\n        charter: Some({f:?}),\n        \
+         brief: Some({f:?}),\n    ),\n    session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n)\n"
+    )
+}
+
+/// The pane's board on `dir`: a course of eight items whose titles name
+/// an id, a path, a hold code and a branch, its runs in every state, the
+/// conductor's lines, and the plan `plan` wrote.
+///
+/// - 0001 runs (working); 0002 needs the user's decision (needs-you);
+///   0003 waits on 0001 (waiting); 0004 runs, its claim refused (waiting);
+///   0005 runs, a blocking problem (snag); 0006 runs, its checks failed
+///   (snag); 0007 landed; 0008 is ready (queued).
+/// - lighting is 0001, 0002 and 0003, its line "after your answer";
+///   shadows is 0004 and 0005; 0004's own line is "after the sky is lit".
+fn board(dir: &Path) {
+    let ron = format!(
+        "(\n    version: 1,\n    commands: (\n        items: {:?},\n        \
+         items_none: Some(\"No ticket is ready.\"),\n        footprint: {:?},\n        \
+         conflicts: {:?},\n        graph: Some({:?}),\n        checks: [],\n        \
+         charter: Some({:?}),\n    ),\n    \
+         session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n)\n",
+        print_file("items.txt"),
+        print_file("fp/{id}.json"),
+        ignoring(&print_file("conflicts.json"), "{ids}"),
+        print_file("graph.json"),
+        print_file("charter.md"),
+    );
+    write(dir, "shuyi-crew.ron", &ron);
+    let graph = json!({"items": [
+        {"id": "0001", "title": "The sky's light"},
+        {"id": "0002", "title": "Pick the shadow look", "human": "decision"},
+        {"id": "0003", "title": "Soft shadows after 0001", "waits_for": ["0001"]},
+        {"id": "0004", "title": "Bake the light maps"},
+        {"id": "0005", "title": "Fix src/light.rs"},
+        {"id": "0006", "title": "`blocked` tests"},
+        {"id": "0007", "title": "Tone mapping"},
+        {"id": "0008", "title": "Merge t0001-a"},
+    ]});
+    write(dir, "graph.json", &graph.to_string());
+    let ready = ["0001", "0002", "0004", "0005", "0006", "0007", "0008"];
+    write(dir, "items.txt", &(ready.join("\n") + "\n"));
+    for id in [
+        "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008",
+    ] {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+    write(dir, "conflicts.json", &json!({"pairs": []}).to_string());
+    write(dir, "charter.md", &rules(3));
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+
+    let out = acked(
+        dir,
+        &[
+            "course",
+            "0001-0008",
+            "--title",
+            "3D rendering",
+            "--group",
+            "lighting=0001,0002,0003",
+            "--group",
+            "shadows=0004,0005",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    start(dir, "0001", "t0001-a");
+    start(dir, "0004", "t0004-a");
+    append(
+        dir,
+        "t0004-a",
+        &json!({"kind": "refused", "resources": ["rules"], "holder_branch": "t0001-a",
+                "holder_item": "0001"}),
+    );
+    start(dir, "0005", "t0005-a");
+    append(
+        dir,
+        "t0005-a",
+        &json!({"kind": "problem", "item": "0005", "class": "env",
+                "what": "the disk is full", "blocking": true}),
+    );
+    start(dir, "0006", "t0006-a");
+    append(
+        dir,
+        "t0006-a",
+        &json!({"kind": "land-step", "item": "0006", "step": "checks", "ok": false,
+                "code": 1, "log": null, "commit": null, "paths": []}),
+    );
+    let landed = start(dir, "0007", "t0007-a");
+    append(
+        dir,
+        "main",
+        &json!({"kind": "finish", "item": "0007", "outcome": "landed", "start": landed}),
+    );
+    let out = acked(
+        dir,
+        &[
+            "groups",
+            "--line",
+            "lighting=after your answer",
+            "--line",
+            "0004=after the sky is lit",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    ok(dir, &["plan", "--agents", "8"]);
+}
+
+/// `status --pane --json`'s answer, checked against its schema.
+fn pane(dir: &Path, args: &[&str]) -> (Value, String) {
+    let mut all = vec!["status", "--pane", "--json", "--agents", "1"];
+    all.extend(args);
+    let out = ok(dir, &all);
+    let value: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/status-pane.v1.json");
+    let schema: Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator
+        .iter_errors(&value)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?} in {value}");
+    (value, out)
+}
+
+/// The run of `item` in a snapshot.
+fn run_of(snapshot: &Value, item: &str) -> Value {
+    snapshot["runs"]
+        .as_array()
+        .and_then(|r| r.iter().find(|r| r["item"] == item).cloned())
+        .unwrap_or_else(|| panic!("no run of {item} in {snapshot}"))
+}
+
+#[test]
+fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
+    let dir = folder("pane-store-only");
+    board(&dir);
+    write(&dir, "shuyi-crew.ron", &failing_ron());
+    let _ = fs::remove_file(dir.join("ran.txt"));
+    let (snapshot, _) = pane(&dir, &[]);
+    assert!(
+        !dir.join("ran.txt").exists(),
+        "a project command ran: {snapshot}"
+    );
+    assert_eq!(snapshot["schema"], "shuyi-crew/status-pane/v1");
+    assert_eq!(snapshot["goal"], "3D rendering");
+    assert_eq!(snapshot["cap"]["cap"], 1);
+    // Not done yet: 3710's level, 3730's threads, 3751's and 0039's
+    // questions, 0054's reviews.
+    assert_eq!(snapshot["level"], Value::Null);
+    assert_eq!(snapshot["threads"], json!([]));
+    assert_eq!(snapshot["questions"], 0);
+    assert_eq!(snapshot["reviews"], json!({"waiting": 0, "batch": 0}));
+    assert_eq!(snapshot["plan_age"], 0);
+
+    // Every state, each hold its own; the reason is the conductor's line
+    // where it wrote one, else `null`.
+    for (item, state, reason) in [
+        ("0001", "working", Some("after your answer")),
+        ("0002", "needs-you", Some("after your answer")),
+        ("0003", "waiting", Some("after your answer")),
+        ("0004", "waiting", Some("after the sky is lit")),
+        ("0005", "snag", None),
+        ("0006", "snag", None),
+        ("0007", "landed", None),
+        ("0008", "queued", None),
+    ] {
+        let run = run_of(&snapshot, item);
+        assert_eq!(run["state"], state, "{run}");
+        assert_eq!(run["reason"], json!(reason), "{run}");
+        assert_eq!(run["review"], Value::Null, "{run}");
+    }
+
+    // Every user string passes `plain::check`: the titles naming an id, a
+    // path, a hold code or a branch are `null`.
+    let ids: Vec<String> = (1..=8).map(|i| format!("{i:04}")).collect();
+    let branches: Vec<String> = ["t0001-a", "t0004-a", "t0005-a", "t0006-a", "t0007-a"]
+        .map(str::to_owned)
+        .to_vec();
+    let known = shuyi_crew_plan::plain::Known {
+        ids: &ids,
+        branches: &branches,
+    };
+    let mut strings: Vec<&Value> = vec![&snapshot["goal"]];
+    for run in snapshot["runs"].as_array().into_iter().flatten() {
+        strings.extend([&run["title"], &run["group"], &run["reason"]]);
+    }
+    for group in snapshot["groups"].as_array().into_iter().flatten() {
+        strings.extend([&group["name"], &group["line"]]);
+    }
+    for s in strings.into_iter().filter_map(Value::as_str) {
+        assert!(
+            shuyi_crew_plan::plain::check(s, known).is_ok(),
+            "{s:?} isn't plain"
+        );
+    }
+    assert_eq!(run_of(&snapshot, "0001")["title"], "The sky's light");
+    for item in ["0003", "0005", "0006", "0008"] {
+        assert_eq!(run_of(&snapshot, item)["title"], Value::Null, "{item}");
+    }
+}
+
+#[test]
+fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
+    let dir = folder("pane-groups");
+    board(&dir);
+    // A third group, and 0003 moved from lighting to shadows.
+    let out = acked(
+        &dir,
+        &[
+            "groups",
+            "--group",
+            "shadows=0004,0005,0003",
+            "--group",
+            "tests=0006,0007",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        text(&out.stdout).contains("group        shadows (0004, 0005, 0003)\n"),
+        "{out:?}"
+    );
+    let (snapshot, _) = pane(&dir, &[]);
+    let count = |name: Option<&str>, ready, running, waiting, landed, line: Option<&str>| {
+        json!({"name": name, "ready": ready, "running": running, "waiting": waiting,
+               "landed": landed, "line": line})
+    };
+    assert_eq!(
+        snapshot["groups"],
+        json!([
+            count(Some("lighting"), 0, 1, 1, 0, Some("after your answer")),
+            count(Some("shadows"), 0, 2, 1, 0, None),
+            count(Some("tests"), 0, 1, 0, 1, None),
+            count(None, 1, 0, 0, 0, None),
+        ])
+    );
+    assert_eq!(run_of(&snapshot, "0003")["group"], "shadows");
+    assert_eq!(run_of(&snapshot, "0003")["reason"], Value::Null);
+    assert_eq!(run_of(&snapshot, "0008")["group"], Value::Null);
+
+    // A later call changing one line leaves the other groups and lines.
+    let out = acked(&dir, &["groups", "--line", "tests=after the checks pass"]);
+    assert!(out.status.success(), "{out:?}");
+    let (later, _) = pane(&dir, &[]);
+    assert_eq!(later["groups"][0], snapshot["groups"][0]);
+    assert_eq!(later["groups"][1], snapshot["groups"][1]);
+    assert_eq!(later["groups"][2]["line"], "after the checks pass");
+    assert_eq!(run_of(&later, "0004")["reason"], "after the sky is lit");
+    // `status` gives them back, and the held item no line words.
+    let status = ok(&dir, &["status", "--agents", "8"]);
+    assert!(
+        status.contains(
+            "groups       lighting (0001, 0002): after your answer; shadows (0004, 0005, 0003); \
+             tests (0006, 0007): after the checks pass\n"
+        ),
+        "{status}"
+    );
+    assert!(
+        status.contains("line         0004: after the sky is lit\n"),
+        "{status}"
+    );
+    assert!(status.contains("unworded     0003: "), "{status}");
+
+    // Without a fresh read id, refused.
+    let out = crew(&dir, &["groups", "--line", "tests=soon"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let read = read_id(&ok(&dir, &["charter"]));
+    ok(&dir, &["journal", "--compacted"]);
+    let out = crew(&dir, &["groups", "--line", "tests=soon", "--ack", &read]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+}
+
+#[test]
+fn groups_refuses_a_name_or_a_line_that_names_an_id_a_branch_a_path_or_a_code() {
+    let dir = folder("pane-refusals");
+    board(&dir);
+    let events = || fs::read_to_string(journal(&dir)).unwrap_or_default();
+    let before = events();
+    let refused = |args: &[&str], what: &str| {
+        let mut all = vec!["groups"];
+        all.extend(args);
+        all.extend(["--ack", "R1"]);
+        let out = crew(&dir, &all);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(text(&out.stderr).contains(what), "{args:?}: {out:?}");
+    };
+    refused(&["--group", "0004 work=0004"], "names the item id `0004`");
+    refused(&["--group", "src/light.rs=0004"], "names the file path");
+    refused(
+        &["--line", "lighting=edit the .github folder"],
+        "names the file path",
+    );
+    for code in [
+        "blocked",
+        "exclusive",
+        "lift",
+        "score",
+        "cap",
+        "question",
+        "discovered",
+        "cycle",
+        "problem",
+        "no-footprint",
+        "human",
+        "hands-off",
+        "parked",
+        "failed",
+        "off-course",
+    ] {
+        refused(
+            &["--line", &format!("lighting=held: `{code}`")],
+            &format!("names the hold code `{code}`"),
+        );
+    }
+    assert_eq!(events(), before, "a refused call wrote nothing");
+    // A run's branch that no pattern names is known to the store: refused
+    // once read.
+    start(&dir, "0008", "light-work");
+    let out = acked(&dir, &["groups", "--line", "lighting=on light-work"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        text(&out.stderr).contains("names the branch `light-work`"),
+        "{out:?}"
+    );
+    // A course's title and its groups' names are held to it too.
+    let out = crew(
+        &dir,
+        &["course", "0001", "--title", "after 0045", "--ack", "R1"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+#[test]
+fn two_pane_calls_on_one_store_are_the_same_bytes_and_since_says_unchanged() {
+    let dir = folder("pane-digest");
+    board(&dir);
+    let (a, first) = pane(&dir, &[]);
+    let (_, second) = pane(&dir, &[]);
+    assert_eq!(first, second);
+    let digest = a["digest"].as_str().unwrap_or_default();
+    // A client recomputes it: the answer without `schema` and `digest`.
+    let mut rest = a.clone();
+    if let Value::Object(map) = &mut rest {
+        map.remove("schema");
+        map.remove("digest");
+    }
+    let hash = Sha256::digest(serde_json::to_string(&rest).unwrap_or_default().as_bytes());
+    let hex: String = hash.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    });
+    assert_eq!(digest, format!("sha256:{hex}"));
+    let (same, _) = pane(&dir, &["--since", digest]);
+    assert_eq!(same, json!({ "unchanged": digest }));
+    ok(&dir, &["journal", "--compacted"]);
+    let (changed, _) = pane(&dir, &["--since", digest]);
+    assert_eq!(changed["plan_age"], 1, "{changed}");
+    assert_ne!(changed["digest"], a["digest"]);
+
+    // `--pane` is JSON only: bad usage, exit 2.
+    assert_eq!(crew(&dir, &["status", "--pane"]).status.code(), Some(2));
+    // Without a shuyi-crew.ron, nothing on stdout, exit 0.
+    let bare = folder("pane-bare");
+    git(&bare, &["init", "--quiet"]);
+    let out = crew(&bare, &["status", "--pane", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
+/// The landed window of the last plan `dir`'s store holds.
+fn window(dir: &Path) -> u64 {
+    let path = dir
+        .join(".git")
+        .join("shuyi-crew")
+        .join("pane")
+        .join("plan.json");
+    let plan: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    plan["window"].as_u64().unwrap_or_else(|| panic!("{plan}"))
+}
+
+#[test]
+fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
+    let dir = folder("pane-window");
+    project(&dir, 3);
+    let ready = |ids: &[&str]| {
+        let listed = if ids.is_empty() {
+            "No ticket is ready.\n".to_owned()
+        } else {
+            ids.join("\n") + "\n"
+        };
+        write(&dir, "items.txt", &listed);
+    };
+    ready(&["0001"]);
+    ok(&dir, &["plan", "--agents", "1"]);
+    assert_eq!(window(&dir), 0);
+    let first = start(&dir, "0001", "t0001-a");
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "finish", "item": "0001", "outcome": "landed", "start": first}),
+    );
+    // The stretch ends: nothing ready, and 0001 still counts as landed.
+    ready(&[]);
+    ok(&dir, &["plan", "--agents", "1"]);
+    assert_eq!(window(&dir), 0);
+    let (snapshot, _) = pane(&dir, &[]);
+    assert_eq!(run_of(&snapshot, "0001")["state"], "landed");
+    // A plan from idle that queues work starts a new stretch.
+    ready(&["0002"]);
+    ok(&dir, &["plan", "--agents", "1"]);
+    assert_eq!(window(&dir), 2);
+    let (snapshot, _) = pane(&dir, &[]);
+    assert!(
+        !snapshot["runs"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|r| r["item"] == "0001")),
+        "{snapshot}"
+    );
+    // One written while a run is open keeps it, after a plan that queued
+    // nothing too.
+    start(&dir, "0002", "t0002-a");
+    ready(&[]);
+    ok(&dir, &["plan", "--agents", "1"]);
+    ready(&["0003"]);
+    ok(&dir, &["plan", "--agents", "2"]);
+    assert_eq!(window(&dir), 2);
+}
