@@ -1,95 +1,89 @@
 ---
 id: "0081"
-title: "Click a worker on the studio map to open its session, in place of the thread buttons under the map"
-type: feature
+title: "Research: how a click on a worker on the studio map can open that run's session"
+type: research
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["0046"]
-nick_input: sign-off
+nick_input: decision
 completed:
 ---
 
-# 0081 — Click a worker on the studio map to open its session
+# 0081 — Research: click a worker on the studio map to open its session
 
 ## Context
 
 From Nick's review of 0046's pane (2026-12-17): "better UI/UX would be
 to click any of the little agents themselves to open that session
-rather than a random button at the bottom". 0046 draws the studio map
-as one interactive `Svg`, which takes no press, so it puts one button
-per open thread under the map, and a press puts `open the session of
-<group>` in the chat (the spike found a mod can call the app's
-`open_session_in`, but the snapshot names runs, not sessions).
+rather than a random button at the bottom". He dropped 0046's thread
+buttons and asked for research on how to make the clickable map work.
 
-Two pieces are missing:
-- **A map that takes a click on a worker.** A mod's `Client` (a surface
-  module of the plugin's own, on the desktop; the terminal draws one
-  too, VS Code and mobile don't) gets pointer events with their
-  position, so it can tell which worker was pressed. Whether a `Client`
-  can draw the map's SVG at the screen's rate, as the `Svg` does, is
-  this ticket's first check.
-- **Which session is a run's.** `status --pane --json` (0045) names each
-  run by its `item`, a key. To open a session directly the snapshot
-  needs each run's session (the harness's id, as `journal start
-  --session` records it, 3730's work). Without it, a click puts `open the
-  session of <the run's title or group>` in the chat, as the thread
-  buttons do.
+What 0046 found and built: the studio map is one interactive `Svg`
+(CSS and SMIL animation at the screen's rate, hover titles), and an
+`Svg` takes no press. A mod can call the desktop app's
+`open_session_in`, but the pane's snapshot (`status --pane --json`,
+0045) names each run by its `item`, a key, not by its session. The
+spike's results are in `docs/research/3721-harness-plugins.md` §4a.
 
-Refinement beyond `pane-v4.html` is a new ticket (0046's *Nick input*):
-this is that ticket. It touches the same drawing as 0080 (the amber
-worker after a refused edit); whichever lands second keeps the other's.
+The questions:
+- **A press on a worker.** A mod's `Client` (a surface module of the
+  plugin's own; the desktop and the terminal draw one, VS Code and
+  mobile don't) gets pointer events with their position. Can a `Client`
+  draw the map's SVG with its animation at the screen's rate, and tell
+  which worker a click lands on? Or do buttons laid over the map
+  (`position: "absolute"` Boxes, card `Button`s with a still `Svg`)
+  line up with the workers on every pane width? What else does the
+  mods API offer?
+- **Which session is a run's.** Where does the session's id come from
+  (`journal start --session`, 3730's session handles), and what may the
+  snapshot carry of it (a key, never drawn)?
+- **What a click does.** Open the session (`open_session_in`, and when
+  the app asks the user first), else put `open the session of <its title
+  or group>` in the chat; and on the terminal, which has no map.
 
 ## Nick input
 
-**Sign-off:** Nick clicks workers on the map beside a fixture run and
-says whether it opens what he expects.
+**Decision:** once the research reports, which way the map takes a
+click, and whether the build ticket it writes starts.
 
 ## Scope
 
-**Touches:** `studio/hooks/register.tsx`, `studio/hooks/map.ts`, `studio/hooks/`, `studio/tests/`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `docs/status.md`, `docs/studio-plugins.md`
+**Touches:** `docs/research/0081-clickable-map.md`, `docs/studio-plugins.md`, `tickets/open/`
 
 **In:**
-- A spike: a `Client` that draws the map and reports which worker a
-  click lands on, and its frame rate beside the interactive `Svg`'s.
-- The map drawn so a click on a worker (and a hover, its title) works on
-  the desktop; the terminal keeps its text form.
-- A click on a worker opens that run's session where the snapshot names
-  it and the harness lets a mod do so (`open_session_in`), and otherwise
-  puts `open the session of <the run's title or group>` in the chat. The
-  thread buttons under the map go once a click on either talking
-  worker does the same.
-- The snapshot names each run's session where the journal knows it (a
-  key, never drawn).
+- A throwaway mod (never committed) in the desktop app that tries each
+  way, on a fixture: frame rate, hit accuracy at several pane widths,
+  hover, what the terminal draws.
+- `docs/research/0081-clickable-map.md`: each way, what it costs, a
+  recommendation; the design page's *The pane* names it.
+- The build ticket for the recommended way, with the snapshot's session
+  field if it needs one.
 
 **Out (do not do):**
-- Answering a question or changing the level from the map: those stay in
-  the chat (0046's rule).
-- The amber worker after a refused edit (0080).
+- Building it, or changing the snapshot: the build ticket does.
+- Answering a question or changing the level from the map: those stay
+  in the chat (0046's rule).
 
 ## Implementation steps
 
-1. The `Client` spike, recorded in `docs/research/3721-harness-plugins.md`
-   §4a.
-2. Each run's session in the snapshot.
-3. The clickable map, its tests, and the thread buttons' removal.
+1. The throwaway mod: a `Client` map, and buttons over a still map.
+2. Where a run's session id can come from.
+3. The report, the recommendation, the build ticket.
 
 ## Acceptance criteria
 
-- [ ] A click on a worker opens its session, or puts `open the session of
-      <its title or group>` in the chat; nothing else changes in the store.
-- [ ] The map still plays at the screen's rate and stays within its size
-      limit at the largest fixture.
-- [ ] Nick signs off the click on a fixture run.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
-      studio`.
+- [ ] The report says, for each way tried, the frame rate, whether a click
+      lands on the right worker at three pane widths, and what the
+      terminal and VS Code draw, each with its date.
+- [ ] It recommends one way, and the build ticket for it is written.
+- [ ] Nick decides which way.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- A plugin test: a click at a worker's place sends its session's open, or
-  its words to the chat.
-- The snapshot's session per run, with and without a known session.
+- None: research. The build ticket names its tests.
 
 ## Completion notes
 

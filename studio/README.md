@@ -45,8 +45,8 @@ checks before an edit and a commit are off.
 - **The mod**, `hooks/register.tsx` and the drawings beside it: the pane
   (`/studio`, or on its own in a wide window), the band, a toast when a
   question arrives, and a refused edit's row in the CLI's plain words. A
-  press that would change the studio's state (the level, a thread) puts
-  your words in the chat and does nothing else.
+  press that would change the studio's state (the level) puts your words
+  in the chat and does nothing else.
 - **The `conduct` skill**, the same as this repository's
   `.claude/skills/conduct/` (a test keeps them equal).
 

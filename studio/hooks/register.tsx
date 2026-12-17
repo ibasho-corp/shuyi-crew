@@ -10,7 +10,9 @@
 //   command.
 // - A press that would change the studio's state (the level) puts the
 //   person's words in the chat and does nothing else. The viewing
-//   controls change only what the person sees.
+//   controls change only what the person sees. The map takes no press,
+//   and the pane draws no thread button (Nick, 2026-12-17): opening a
+//   worker's session from the map is ticket 0081's research.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
 //   answers no tool call itself, and never allows one or sets a mode.
 
@@ -33,8 +35,6 @@ import {
   levelIndex,
   needsYou,
   parseSnapshot,
-  threadAsk,
-  threadLabel,
 } from './model'
 
 /** The pane's id, and the command that opens it. */
@@ -354,12 +354,6 @@ export const register: Register = on => {
               ))}
             </Box>
           </Box>
-          {now.threads.map((t, i) => {
-            const one = now.runs.find(run => run.item === t.runs[0])
-            const other = now.runs.find(run => run.item === t.runs[1])
-            const ask = threadAsk(other)
-            return <Button key={`thread-${i}`} label={threadLabel(one, other)} onPress={() => say($, ask, 'a thread')} />
-          })}
           <Box flexDirection="column">
             <Text dimColor>Up next</Text>
             <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />

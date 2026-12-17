@@ -111,7 +111,7 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
     expect(svgs[0]?.props.isInteractive).toBe(true)
     expect((await ui.find({ type: 'Text', text: /feel and direction/ }))?.text).toBe('I ask only about feel and direction.')
     expect(await ui.find({ type: 'Button', key: 'level-director' })).not.toBe(undefined)
-    expect(await ui.find({ type: 'Button', key: 'thread-0' })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'thread-0' })).toBe(undefined)
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()
   }
@@ -177,16 +177,6 @@ test('a level press puts the person\'s words in the chat and runs nothing', asyn
   await ui.press({ key: 'level-designer' })
   expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
   expect(m.ran.slice(before).filter(argv => argv[0] === 'shuyi-crew' && argv[1] !== 'status' && argv[1] !== 'usage')).toEqual([])
-  await ui.unmount()
-})
-
-test('a thread button puts "open the session of" its group in the chat', async ($, on) => {
-  const m: Machine = { board: SKETCH, ran: [], said: [] }
-  machine(on, m)
-  await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
-  await ui.press({ key: 'thread-0' })
-  expect(m.said).toEqual([{ text: 'open the session of Lighting', asUser: true }])
   await ui.unmount()
 })
 

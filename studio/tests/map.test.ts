@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { SVG_LIMIT, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
-import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot, threadLabel } from '../hooks/model'
+import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
 import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
@@ -106,9 +106,4 @@ test('an emote never covers its room\'s name', async () => {
   const [nameX, nameY] = [Number(room![1]), Number(room![2])]
   const [cloudX, cloudY] = [Number(cloud![1]), Number(cloud![2])]
   expect(cloudY >= nameY + 4 || cloudX > nameX + 30).toBe(true)
-})
-
-test('a thread button says who talks and what a press does', async () => {
-  const [a, b] = [SKETCH.runs[3], SKETCH.runs[2]]
-  expect(threadLabel(a, b)).toBe("Shadows is talking with Lighting: ask the chat to open Lighting's session")
 })

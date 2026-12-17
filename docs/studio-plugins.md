@@ -96,9 +96,9 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; a legend of every emote | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | nothing (hovering a room or a thread says what it is) |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | nothing (hovering a room, a worker or a thread says what it is; a click on a worker is 0081's) |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
-| Up next, by group: a bar and chips, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("after your answer") | nothing |
+| Up next, by group: a bar as wide as the pane, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider of four labelled, colour-coded stops | `status` (3710's `direction`) | puts "set the level to …" in the chat |
 
 States and their colours, everywhere: working blue, needs you coral,
@@ -138,10 +138,12 @@ a hold code: a test checks every string the pane draws.
 - **Fails open.** `register` hooks only `session.start`, which checks
   for `shuyi-crew.ron` and only then opens the rest. A hook that throws
   is skipped alone.
-- **A thread button** (under the map, one per open thread) puts `open the
-  session of <the other run's group>` in the chat. A mod can reach the
-  app's `open_session_in` (the spike, 2026-12-17), but the snapshot names
-  runs, not sessions, so the chat finds the session.
+- **No thread button.** The map draws the talking thread; the pane draws
+  no button under it (Nick's review, 2026-12-17, in place of 0046's
+  thread buttons). Opening a worker's session by clicking it on the map
+  is ticket 0081's research: the map is an `Svg`, which takes no press,
+  and the snapshot names runs, not sessions, though a mod can reach the
+  app's `open_session_in` (the spike).
 - **A refused edit's row.** The edit's hook denies with the CLI's agent
   text; the mod then asks `claim --check <path> --json` for the user's
   text and draws the row with it, display-only, in amber. Turning the
