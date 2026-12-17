@@ -171,6 +171,7 @@ made known or no:
 | `shuyi-crew` not on `PATH` | **known**: `$.process.run` rejects with `ENOENT` | the mod's `session.start` |
 | The rate an `isInteractive` `Svg` plays CSS and SMIL at | **known: the screen's rate**, 240 a second on this machine's display; a linear CSS move, a SMIL move and a 240-step CSS move all ran smooth in the pane, with a rare micro-stutter under load | the frame is script-less, so the rate was measured with `requestAnimationFrame` in the same app's Chromium (240.3 over 3 s), and the pane's three moves were watched on screen (Nick) |
 | Raster frames (`<image>`, `data:`) in a pane `Svg` | **known: no in an `isInteractive` `Svg`, yes in a still one.** A `data:` PNG draws in a still pane `Svg` and not in an interactive one; in the app's browser a script-less sandboxed frame draws it, so it is the pane's own frame that refuses it | the spike's pane, on screen (Nick) |
+| How a pane `Svg` is sized | **known**: an interactive `Svg` whose markup says `width="100%"` (or any width past the pane's) spans the pane and follows a resize at once; one given a `width` prop follows it a beat late. A still `Svg` grows to the pane's width unless given a `width` prop, which it keeps | five labelled bars in the spike's pane, watched on screen while the pane was resized (Nick) |
 
 So a clip's frames in the pane are vector shapes moved by CSS or SMIL
 (the plan above), never raster frames in an interactive `Svg`; a still
