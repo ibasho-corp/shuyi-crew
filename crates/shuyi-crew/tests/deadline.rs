@@ -76,20 +76,27 @@ fn crew_command(dir: &Path, args: &[&str]) -> Command {
     c
 }
 
+/// How long a test waits for a `shuyi-crew` it started before calling it
+/// hung: a guard against a hang, never a time the test means to check.
+/// A deadline under test is the project's (`deadlines`), set only for the
+/// call it bounds (ticket 0070), and the test reads its error.
+const HANG_SECS: u64 = 120;
+
 /// Runs `shuyi-crew args` in `dir`, failing the test if it hasn't ended
-/// within `secs` seconds: nothing here may hang.
-fn crew_within(dir: &Path, args: &[&str], secs: u64) -> Output {
+/// within [`HANG_SECS`]: nothing here may hang.
+fn crew_within(dir: &Path, args: &[&str]) -> Output {
     let child = crew_command(dir, args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
-    ended_within(child, secs, args)
+    ended_within(child, args)
 }
 
 /// `child`'s output once it ends, or a failed test, it stopped, when it
-/// hasn't ended within `secs` seconds.
-fn ended_within(mut child: Child, secs: u64, what: &[&str]) -> Output {
+/// hasn't ended within [`HANG_SECS`].
+fn ended_within(mut child: Child, what: &[&str]) -> Output {
+    let secs = HANG_SECS;
     let end = Instant::now() + Duration::from_secs(secs);
     while child.try_wait().ok().flatten().is_none() {
         if Instant::now() >= end {
@@ -161,26 +168,12 @@ fn crash(child: &mut Child) {
 // finish the step it was to be killed in.
 #[test]
 fn no_test_simulates_a_crash_with_deadline_stop() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap_or_else(|| panic!("crates/"));
     let needle = ["deadline", "::stop("].concat();
     let mut found = Vec::new();
-    for krate in fs::read_dir(crates).unwrap_or_else(|e| panic!("{e}")) {
-        let tests = krate.unwrap_or_else(|e| panic!("{e}")).path().join("tests");
-        let Ok(files) = fs::read_dir(&tests) else {
-            continue;
-        };
-        for file in files {
-            let path = file.unwrap_or_else(|e| panic!("{e}")).path();
-            if path.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
-            for (n, line) in text.lines().enumerate() {
-                if line.contains(&needle) {
-                    found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
-                }
+    for (path, text) in test_files() {
+        for (n, line) in text.lines().enumerate() {
+            if line.contains(&needle) {
+                found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
             }
         }
     }
@@ -191,8 +184,84 @@ fn no_test_simulates_a_crash_with_deadline_stop() {
     );
 }
 
+/// Every test file of the workspace (`crates/*/tests/*.rs`,
+/// `xtask/tests/*.rs`), with its text.
+fn test_files() -> Vec<(PathBuf, String)> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or_else(|| panic!("crates/"));
+    let mut dirs: Vec<PathBuf> = fs::read_dir(crates)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|k| k.unwrap_or_else(|e| panic!("{e}")).path().join("tests"))
+        .collect();
+    if let Some(root) = crates.parent() {
+        dirs.push(root.join("xtask").join("tests"));
+    }
+    let mut all = Vec::new();
+    for tests in dirs {
+        let Ok(files) = fs::read_dir(&tests) else {
+            continue;
+        };
+        for file in files {
+            let path = file.unwrap_or_else(|e| panic!("{e}")).path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+            all.push((path, text));
+        }
+    }
+    assert!(all.len() > 5, "the test files weren't found: {all:?}");
+    all
+}
+
+/// The whole-number literal opening `rest` (`12`, `2_500`), `None` for a
+/// name or an expression.
+fn literal(rest: &str) -> Option<u64> {
+    let end = rest.find(')')?;
+    let arg = rest[..end].replace('_', "");
+    arg.parse().ok()
+}
+
+// Guard of ticket 0070: a test's window on what it doesn't mean to time
+// is a hang guard, not a short wait a loaded machine outlasts. A literal
+// `Duration` under a minute that isn't a sleep is a time the test checks,
+// and says so, on its line or one of the three above: `// timed: <what>`.
+#[test]
+fn every_short_window_in_a_test_says_what_it_times() {
+    let (secs, millis) = (["from_", "secs("].concat(), ["from_", "millis("].concat());
+    let marker = ["// ", "timed:"].concat();
+    let mut found = Vec::new();
+    for (path, text) in test_files() {
+        let lines: Vec<&str> = text.lines().collect();
+        for (n, line) in lines.iter().enumerate() {
+            let short = |needle: &str, under: u64, from: u64| {
+                line.match_indices(needle).any(|(i, _)| {
+                    literal(&line[i + needle.len()..]).is_some_and(|v| v >= from && v < under)
+                })
+            };
+            if !(short(&secs, 60, 0) || short(&millis, 60_000, 1_000)) {
+                continue;
+            }
+            let said = lines[n.saturating_sub(3)..=n]
+                .iter()
+                .any(|l| l.contains(&marker));
+            if line.contains("sleep(") || said {
+                continue;
+            }
+            found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a test bounds a wait by under a minute: wait as long as a hang takes (`HANG_SECS`), \
+         read the outcome rather than the clock, or, for a time the test checks, say so with \
+         `// timed: <what>` (ticket 0070): {found:#?}"
+    );
+}
+
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let out = crew_within(dir, args, 120);
+    let out = crew_within(dir, args);
     assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
     String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
 }
@@ -254,6 +323,21 @@ fn repo(dir: &Path, project: &Project<'_>) {
     fs::write(dir.join("rules.txt"), "one\ntwo\nthree\n").unwrap_or_else(|e| panic!("{e}"));
     git(dir, &["add", "."]);
     git(dir, &["commit", "--quiet", "-m", "start"]);
+}
+
+/// Sets `dir`'s `deadlines` to `deadlines`, committed: a test whose short
+/// deadline is for one call sets it just before that call, so the setup
+/// before it runs under the defaults (ticket 0070).
+fn set_deadlines(dir: &Path, deadlines: &str) {
+    let path = dir.join("shuyi-crew.ron");
+    let ron = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let line = ron
+        .lines()
+        .find(|l| l.trim_start().starts_with("deadlines:"))
+        .unwrap_or_else(|| panic!("no deadlines in {ron}"));
+    let ron = ron.replace(line, &format!("    deadlines: {deadlines},"));
+    fs::write(&path, ron).unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["commit", "--quiet", "-am", "deadlines"]);
 }
 
 /// A worktree of `main_dir` beside it, on a new branch `branch`.
@@ -328,7 +412,7 @@ fn a_claim_whose_push_stalls_times_out_and_refuses_the_commit() {
     let a = worktree(&main, "a");
     stage_rules(&a, "two, by a");
 
-    let out = crew_within(&a, &["claim", "--staged"], 60);
+    let out = crew_within(&a, &["claim", "--staged"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains("timed out after 2s: `git push"), "{err}");
@@ -344,7 +428,7 @@ fn a_claim_whose_push_stalls_times_out_and_refuses_the_commit() {
 /// (ticket 0059). Returns `claims.ron` then.
 fn pending_in(main: &Path, claim: &mut Child) -> String {
     let path = store(main).join("claims.ron");
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + Duration::from_secs(HANG_SECS);
     loop {
         let claims = fs::read_to_string(&path).unwrap_or_default();
         if claims.contains("pending: Some(") {
@@ -357,6 +441,25 @@ fn pending_in(main: &Path, claim: &mut Child) -> String {
         assert!(Instant::now() < end, "no pending claim: {claims}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Waits until the store's lock is free, `claim` still running: it has let
+/// go of the lock after its first step (ticket 0070).
+fn lock_let_go(main: &Path, claim: &mut Child) {
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(store(main).join("lock"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = Instant::now() + Duration::from_secs(HANG_SECS);
+    while lock.try_lock().is_err() {
+        assert!(
+            claim.try_wait().ok().flatten().is_none(),
+            "the claim ended holding the lock"
+        );
+        assert!(Instant::now() < end, "the claim kept the lock");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    lock.unlock().unwrap_or_else(|e| panic!("{e}"));
 }
 
 // Ticket 0059: a claim's push runs outside the store's lock, so another
@@ -387,24 +490,18 @@ fn a_journal_call_while_a_claims_push_stalls_succeeds_at_once() {
     assert!(claims.contains("op: Claim"), "{claims}");
     assert!(claims.contains(&format!("pid: {}", claim.id())), "{claims}");
 
-    // The lock is free while the push stalls: the journal, which waits 1s
-    // at most for it, succeeds at once.
-    let asked = Instant::now();
-    let out = crew_within(
-        &b,
-        &["journal", "rework", "0001", "--caused-by", "0002"],
-        30,
-    );
+    // The lock is free while the push stalls: once the claim has let go of
+    // it after writing its pending claim, the journal, which waits 1s at
+    // most for it, succeeds. (Its success is the proof: a lock held
+    // through the 8-second push fails it at 1s. No clock is read, which a
+    // loaded machine's slow start would fail, ticket 0070.)
+    lock_let_go(&main, &mut claim);
+    let out = crew_within(&b, &["journal", "rework", "0001", "--caused-by", "0002"]);
     assert!(out.status.success(), "{out:?}");
-    assert!(
-        asked.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        asked.elapsed()
-    );
 
     // The pending claim holds: `b`'s claim of `rules` is refused, naming it.
     stage_rules(&b, "two, by b");
-    let out = crew_within(&b, &["claim", "--staged"], 30);
+    let out = crew_within(&b, &["claim", "--staged"]);
     // A refusal (ticket 0029).
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     let err = stderr(&out);
@@ -415,7 +512,7 @@ fn a_journal_call_while_a_claims_push_stalls_succeeds_at_once() {
     assert!(err.contains("its push to origin in flight"), "{err}");
 
     // The push times out: the claim is refused, and nothing is held, pending or not.
-    let out = ended_within(claim, 60, &["claim", "--staged"]);
+    let out = ended_within(claim, &["claim", "--staged"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("timed out after 8s"), "{out:?}");
     let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
@@ -446,11 +543,7 @@ fn a_journal_call_while_another_process_holds_the_lock_gives_up_naming_it() {
     fs::write(store(&main).join("lock.holder"), "pid 4242 at 1765843200\n")
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let out = crew_within(
-        &a,
-        &["journal", "rework", "0001", "--caused-by", "0003"],
-        30,
-    );
+    let out = crew_within(&a, &["journal", "rework", "0001", "--caused-by", "0003"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains("waited 1s for the store's lock"), "{err}");
@@ -503,7 +596,7 @@ fn a_claim_killed_between_its_steps_is_let_go_of_once_its_process_is_gone() {
     let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
     assert!(claims.contains("op: Claim"), "still pending: {claims}");
 
-    let out = crew_within(&main, &["watch", "--once", "--base", "main"], 60);
+    let out = crew_within(&main, &["watch", "--once", "--base", "main"]);
     assert!(out.status.success(), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains("pending for `a`"), "{err}");
@@ -527,9 +620,9 @@ fn a_claim_killed_between_its_steps_is_let_go_of_once_its_process_is_gone() {
     assert!(ok(&b, &["claim", "--staged"]).contains("claimed  rules"));
 }
 
-/// A bare `origin` beside `main` whose every push takes a while: its
-/// `pre-receive` hook sleeps.
-fn slow_origin(main: &Path) -> PathBuf {
+/// A bare `origin` beside `main` whose every push takes `secs` seconds at
+/// least: its `pre-receive` hook sleeps.
+fn slow_origin(main: &Path, secs: &str) -> PathBuf {
     let bare = main.with_file_name("origin.git");
     let _ = fs::remove_dir_all(&bare);
     git(
@@ -537,7 +630,7 @@ fn slow_origin(main: &Path) -> PathBuf {
         &["init", "--quiet", "--bare", &bare.to_string_lossy()],
     );
     let hook = bare.join("hooks").join("pre-receive");
-    fs::write(&hook, "#!/bin/sh\nsleep 0.3\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&hook, format!("#!/bin/sh\nsleep {secs}\n")).unwrap_or_else(|e| panic!("{e}"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -554,7 +647,7 @@ fn slow_origin(main: &Path) -> PathBuf {
 fn two_claims_of_one_resource_started_together_hold_it_once_over_20_runs() {
     let main = folder("claim-race/repo");
     repo(&main, &Project::default());
-    let bare = slow_origin(&main);
+    let bare = slow_origin(&main, "0.3");
     let a = worktree(&main, "a");
     let b = worktree(&main, "b");
     stage_rules(&a, "two, by a");
@@ -571,8 +664,8 @@ fn two_claims_of_one_resource_started_together_hold_it_once_over_20_runs() {
         };
         let (one, two) = (spawn(&a), spawn(&b));
         let outs = [
-            ("a", &a, ended_within(one, 120, &["claim", "--staged"])),
-            ("b", &b, ended_within(two, 120, &["claim", "--staged"])),
+            ("a", &a, ended_within(one, &["claim", "--staged"])),
+            ("b", &b, ended_within(two, &["claim", "--staged"])),
         ];
         let won: Vec<_> = outs.iter().filter(|(_, _, o)| o.status.success()).collect();
         assert_eq!(won.len(), 1, "run {run}: one claim holds: {outs:?}");
@@ -604,24 +697,17 @@ fn two_claims_of_one_resource_started_together_hold_it_once_over_20_runs() {
     }
 }
 
+// Its claim's push, to an `origin` that answers, runs under the default
+// deadline: the 2 seconds are for the stalled release alone (ticket 0070,
+// where a loaded machine's local push took longer). Guard: that `origin`
+// takes 3 seconds to take a push, so a 2-second deadline set before the
+// setup fails it every time, on an idle machine too.
 #[test]
 fn a_sweep_whose_release_stalls_releases_nothing_and_closes_no_start() {
     let main = folder("stalled-sweep/repo");
-    repo(
-        &main,
-        &Project {
-            deadlines: "(network_git_secs: 2)",
-            ..Project::default()
-        },
-    );
+    repo(&main, &Project::default());
     // A real `origin` first, so `a`'s claim is a ref there.
-    let bare = main.with_file_name("origin.git");
-    let _ = fs::remove_dir_all(&bare);
-    git(
-        &main,
-        &["init", "--quiet", "--bare", &bare.to_string_lossy()],
-    );
-    git(&main, &["remote", "add", "origin", &bare.to_string_lossy()]);
+    slow_origin(&main, "3");
     let a = worktree(&main, "a");
     ok(&a, &["journal", "start", "0001"]);
     stage_rules(&a, "two, by a");
@@ -635,8 +721,9 @@ fn a_sweep_whose_release_stalls_releases_nothing_and_closes_no_start() {
         &["worktree", "remove", "--force", &a.to_string_lossy()],
     );
     git(&main, &["branch", "--quiet", "-D", "a"]);
+    set_deadlines(&main, "(network_git_secs: 2)");
 
-    let out = crew_within(&main, &["watch", "--once", "--base", "main"], 60);
+    let out = crew_within(&main, &["watch", "--once", "--base", "main"]);
     assert!(out.status.success(), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains("kept the run on `a`"), "{err}");
@@ -660,7 +747,7 @@ fn an_items_command_that_never_ends_fails_the_plan_naming_it() {
             ..Project::default()
         },
     );
-    let out = crew_within(&main, &["plan"], 60);
+    let out = crew_within(&main, &["plan"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(
@@ -684,7 +771,7 @@ fn a_command_stopped_at_its_deadline_keeps_its_stderr() {
             ..Project::default()
         },
     );
-    let out = crew_within(&main, &["plan"], 60);
+    let out = crew_within(&main, &["plan"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(
@@ -696,7 +783,9 @@ fn a_command_stopped_at_its_deadline_keeps_its_stderr() {
 }
 
 // Until ticket 0018 holds such an item (`no-footprint`), a footprint
-// command that times out fails the plan.
+// command that times out fails the plan. `command_secs` bounds the quick
+// `items` before it too, so it leaves that a loaded machine's shell start
+// (ticket 0070).
 #[test]
 fn a_footprint_command_that_never_ends_fails_the_plan_naming_it() {
     let main = folder("footprint-sleeps/repo");
@@ -706,15 +795,15 @@ fn a_footprint_command_that_never_ends_fails_the_plan_naming_it() {
         &Project {
             items: "echo 0001",
             footprint: &footprint,
-            deadlines: "(command_secs: 1)",
+            deadlines: "(command_secs: 15)",
             ..Project::default()
         },
     );
-    let out = crew_within(&main, &["plan"], 60);
+    let out = crew_within(&main, &["plan"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(
-        err.contains("timed out after 1s: `commands.footprint`"),
+        err.contains("timed out after 15s: `commands.footprint`"),
         "{err}"
     );
 }
@@ -732,7 +821,7 @@ fn a_check_that_never_ends_times_out_under_the_checks_deadline() {
             ..Project::default()
         },
     );
-    let out = crew_within(&main, &["checks"], 60);
+    let out = crew_within(&main, &["checks"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(
