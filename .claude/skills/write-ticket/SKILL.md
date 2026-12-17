@@ -26,8 +26,24 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
      Shuyi Engine's, `game#NNNN` for the game's);
    - **Scope**: In and Out, concrete enough that a fresh session does
      only this;
-   - **Implementation steps**, **Acceptance criteria** that can be
-     checked, **Tests required**;
+   - **Implementation steps**: a suggested plan, not a contract. The
+     implementer meets the acceptance criteria within Scope by whatever
+     path works, since the steps are written before the code exists. A
+     step whose order is a real constraint says why (as 3719's step 6
+     and 3710's step 4 file the engine request only once the format is
+     settled);
+   - **Acceptance criteria** that can be checked, ending with the
+     template's line that points at `AGENTS.md` rule 9 rather than a
+     copy of the gates, which goes stale; **Tests required**;
+   - **Size**: an `**Estimated size:**` line is information. Don't
+     write a split rule into the ticket: `tickets/README.md`'s
+     *Splitting* holds for every ticket, and the implementer chooses the
+     cut;
+   - `model` and `effort`: the template's pair and effort are the
+     default for a worker. A cheaper pair or a higher effort is set per
+     ticket only with its reason in Context (a prose-only change, a
+     hard design), because 3708 starts each worker with its ticket's
+     model;
    - `blocked_by`: only what truly must land first. An `engine#` id is
      allowed; this repository is never a blocker in Shuyi Engine.
 4. **A product question** (a name, a license, what goes public, what

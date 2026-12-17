@@ -177,9 +177,6 @@ None.
 
 **Estimated size:** about 1,250 lines (code 450, skills 400, tests 400).
 
-**Split:** past 1,000 lines, split off the engine's validator into a new
-ticket.
-
 ## Implementation steps
 
 1. `done` over the acceptance runner.

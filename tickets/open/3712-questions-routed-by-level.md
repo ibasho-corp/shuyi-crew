@@ -237,9 +237,6 @@ into the chat as your own words.
 
 **Estimated size:** about 1,300 lines (code 550, tests 550, docs 200).
 
-**Split:** past 1,000 lines, split off the rework filing into a new
-ticket.
-
 ## Implementation steps
 
 1. `route` and its golden table.
