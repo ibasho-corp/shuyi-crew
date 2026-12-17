@@ -39,11 +39,6 @@ usage:
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
-  cargo xtask tickets conflicts <NNNN>...
-      an answer with no pair: plan judges every pair by its footprints
-  cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
-      each in-flight ticket whose `**Touches:**` overlap <NNNN>'s, and why;
-      exit 1 when one does (the work-ticket skill's step 1)
   cargo xtask tickets peers [--me <session>] [--json] [--all-repositories]
       which of the sessions on standard input (the harness's session list,
       a JSON array) to tell what this one starts on, and why each other one
@@ -51,6 +46,11 @@ usage:
       The work-ticket skill's step 2 (ticket 0065; 0066 replaces it);
       `git config --add shuyi-crew.peers.repository <root>` adds another
       repository's sessions
+  cargo xtask tickets conflicts <NNNN>...
+      an answer with no pair: plan judges every pair by its footprints
+  cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
+      each in-flight ticket whose `**Touches:**` overlap <NNNN>'s, and why;
+      exit 1 when one does (the work-ticket skill's step 1)
 ";
 
 fn main() -> ExitCode {

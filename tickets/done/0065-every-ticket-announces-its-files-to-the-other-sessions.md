@@ -105,8 +105,17 @@ each says it is the interim copy 0066 replaces.
   same session list, picked those three and no other.
 
 Coordinated: told 0064 (`local_a573b248…`), 3732 (`local_eeca8297…`,
-queued while it was busy) and 0071 (`local_a7a41e8d…`); no answer before
-the PR.
+queued while it was busy) and 0071 (`local_a7a41e8d…`) before the first
+edit.
+Coordinated: 0064 (me too on `xtask/src/main.rs`: both appended HELP
+lines after `tickets overlaps`; this ticket moved its `tickets peers`
+lines up, after `tickets resources`, so the two merge in either order;
+0064's skill paragraph is above step 1, apart from steps 2, 3 and 6).
+Coordinated: 0071 (me too on `xtask/src/main.rs` and `work-ticket`: its
+lines are in `ticket_lint()`, the `ticket-lint` help and step 5, apart
+from this ticket's; whoever lands second rebases).
+Coordinated: 3732 (no overlap: it touches no xtask file and only the
+`conduct` skill).
 
 Follow-ups: 0066 replaces this copy. At this ticket's claim, five
 `land.rs` tests (`a_holder_that_fails_lets_go…`,
