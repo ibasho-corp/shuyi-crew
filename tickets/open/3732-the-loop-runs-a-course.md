@@ -2,7 +2,7 @@
 id: "3732"
 title: "The conductor's loop runs a course until nothing is ready: a goal unfolds into its tickets and their blockers, a ticket that needs the user asks and waits while the rest runs, and hands-off mode holds those and does the rest"
 type: feature
-milestone: "Engine: studio"
+milestone: "0.3.0"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
@@ -101,6 +101,12 @@ report. 0054 also makes `land`, under `land.to: PullRequest`, push a
 `SignOff` item for its pull request and hold only the merge, the
 user's merge on the host being the sign-off; this ticket's refusal
 stands as written until then.
+
+**Moved to `0.3.0` on 2026-12-16** (the agent's call, 0073): Nick's
+priority after 0.2.0 is to conduct a track on the engine from a single
+session, and the course is the part of that only this ticket builds.
+Both its blockers are done, and it waits on no Studio ticket, so it
+runs beside 0044 and 0045.
 
 ## Nick input
 

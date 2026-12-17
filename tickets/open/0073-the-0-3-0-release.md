@@ -1,0 +1,114 @@
+---
+id: "0073"
+title: "Release 0.3.0 of shuyi-crew and shuyi-crew-plan: one session conducts a course on the engine, with Shuyi Studio beside the chat"
+type: infra
+milestone: "0.3.0"
+model: sonnet-5 / gpt-6.1-terra
+effort: medium
+status: todo
+blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049"]
+nick_input: setup
+completed:
+---
+
+# 0073 — Release 0.3.0
+
+## Context
+
+0.2.0 (0060) shipped the 0.1.0 loop fixed and hardened, and the engine
+pins it. What Nick wants next (2026-12-16) is to conduct a track on the
+engine from a single session that runs Crew: set a course, and one chat
+runs its tickets and their blockers in waves until nothing is ready,
+stopping only for what needs him.
+
+On Crew's side that needs:
+
+- **The course (3732)**: a goal unfolds into its tickets and their
+  blockers, and the loop runs until nothing is ready, with the hands-off
+  mode. It moves here from `Engine: studio` (the agent's call,
+  2026-12-16): both its blockers (3708, `engine#3758`) are done, and
+  without it the conductor runs whatever is ready, not a track.
+- **The `conduct` skill in another project's session (0044, 0045,
+  then 0046)**: the skill lives only in this repository today. 0046's
+  Claude Code plugin carries it, with the claim rail and the pane, to
+  any project, the engine included. 0046 waits on Nick's sign-off.
+- **A long run that survives (0042)**: the compaction hooks, fresh
+  workers after a compaction, detached long calls, and the recorded run
+  on the engine, a cap of 3 over at least six tickets.
+- **The other harnesses (0048, 0049)**: Codex and Grok Build get the
+  same rails.
+
+On the engine's side, `engine#3777` (hard rule 1 holds per worker) is
+the engine's to do, and its pin moves to 0.3.0 as the engine moves its
+pins; neither is a blocker here, since a `crew#` release never waits on
+the engine (`AGENTS.md`, rule 8).
+
+3737 (a goal becomes tickets) stays in `Engine: studio`: a course over
+tickets that already exist needs only 3732.
+
+The repository-process tickets in this milestone (0022, 0023, 0025,
+0027, 0030, 0056, 0067, 0068, 0070, 0071) change neither published
+crate, so they land whenever they are ready and don't hold the release.
+
+## Nick input
+
+**Setup:** publish the two crates with a crates.io token of your own,
+scoped to them and short-lived, when the agent says they are ready, as
+for 0.2.0 (the agent never handles the token). **Sign-off** for 0046 is
+that ticket's, not this one's.
+
+## Scope
+
+**In:**
+- The steps of `docs/releasing.md`, *The order of a release*, for
+  0.3.0: the workspace version and `shuyi-crew`'s requirement on
+  `shuyi-crew-plan` at `0.3.0`; the changelog's `Unreleased` section
+  becomes `0.3.0`, and each ticket since 0.2.0 that changes either
+  crate and landed without a line gets one.
+- `cargo publish --dry-run` of both, in one command as 0060 found.
+- `ci.yml` and `engine-profile.yml` (run by hand) green on the version
+  PR's merge commit.
+- The tag `v0.3.0` on the released commit, and a GitHub release
+  carrying the changelog's section, whose publishing runs
+  `notify-dependents.yml`.
+
+**Out (do not do):**
+- Moving the engine's pin, or `engine#3777`: the engine's.
+- Waiting on the process tickets or on 3737.
+- A release workflow that publishes on its own (0005's *Out* holds).
+
+## Implementation steps
+
+1. When `blocked_by` is done, bump the versions, write the changelog
+   entry and dry-run both crates.
+2. Once that PR merges, run `engine-profile.yml` on its merge commit
+   (*Run workflow*) and wait for it and `ci.yml` to pass there.
+3. Hand Nick the publish commands. As for 0.2.0, the ticket stays open
+   while that PR merges; the crates are published from its merged commit
+   on `main`, which the tag names.
+4. A second PR fills in the completion notes and moves the ticket to
+   `done/` once the publish, the tag and the release exist.
+
+## Acceptance criteria
+
+- [ ] Both crates are on crates.io at `0.3.0`, and `cargo install
+      shuyi-crew --version 0.3.0 --locked` installs a `shuyi-crew` whose
+      `--version` prints `0.3.0`.
+- [ ] `CHANGELOG.md` has a `0.3.0` section naming its tickets.
+- [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
+- [ ] The tag `v0.3.0` and its GitHub release exist, and the release's
+      `notify-dependents.yml` run passed.
+- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+
+## Tests required
+
+- The dry runs, in the completion notes.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket: what was done,
+deviations, notes for Nick, and always a `Follow-ups:` line naming the
+tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
+line: what now fails if the problem comes back, or `Guard: none, <why>`.
+A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
+moved to NNNN)` or `(not done: dropped, <why>)`.)*

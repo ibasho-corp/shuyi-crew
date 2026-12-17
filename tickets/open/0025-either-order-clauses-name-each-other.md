@@ -2,7 +2,7 @@
 id: "0025"
 title: "Either-order clauses name each other: the ticket lint refuses an open ticket's \"Either order with B\" when open ticket B doesn't name it, and the one-sided pairs are fixed"
 type: infra
-milestone: "0.2.0"
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo

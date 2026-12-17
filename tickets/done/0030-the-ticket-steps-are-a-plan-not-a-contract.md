@@ -2,7 +2,7 @@
 id: "0030"
 title: "A ticket's steps are the writer's suggested plan, not a contract: the work-ticket and write-ticket skills and the template say so, the per-ticket Split lines give way to one rule with its reason, and the stale selection clause says when it holds"
 type: infra
-milestone: "0.2.0"
+milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
 status: done
