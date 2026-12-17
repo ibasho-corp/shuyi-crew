@@ -51,7 +51,9 @@ function machine(on: any, m: Machine) {
   on('session.usage', () => ({ value: {} }))
   on('fs.read', () => ({ value: '{"version":"0.2.0"}' }))
   on('fs.stat', (_: unknown, e: { path: string }) => {
-    if (m.hasRon !== false && e.path.replace(/\\/g, "/") === `${ROOT}/shuyi-crew.ron`) {
+    // The engine resolves the path for this system (on Linux, `D:/game` is a
+    // relative folder), so the stub matches its end.
+    if (m.hasRon !== false && e.path.replace(/\\/g, "/").endsWith("/game/shuyi-crew.ron")) {
       return { value: { kind: 'file', size: 10, mtimeMs: 0, isLink: false } }
     }
     throw new Error('fs.stat failed: ENOENT')
