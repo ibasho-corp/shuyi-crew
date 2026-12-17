@@ -5,13 +5,17 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: blocked
 blocked_by: ["3732"]
 nick_input: none
 completed:
 ---
 
 # 0074 — A recorded course on an engine milestone
+
+**Blocked** (2026-12-17): until the engine's `shuyi-crew.ron` names a
+`graph` command, which no engine ticket covers yet. 0079 replaces this
+line with a blocker in `blocked_by`.
 
 ## Context
 
