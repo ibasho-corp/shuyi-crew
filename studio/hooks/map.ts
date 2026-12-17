@@ -297,10 +297,9 @@ export function mapSvg(snapshot: Snapshot): string {
     })
     .join('')
   return (
-    // `width="100%"`: the pane draws it at the whole width it has, and
-    // keeps up as the pane is resized (Nick's review and the size probes,
-    // 2026-12-17: at its own 336 the map was too small).
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="100%">` +
+    // Its own size, which the pane scales to the `width` the mod gives it,
+    // the height following (the size probes, 2026-12-17).
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
     `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}</defs>` +
     `<g stroke="#5F5E5A" stroke-linecap="round">${spokes}</g>` +
     placed.map(([r, box]) => room(r, box)).join('') +
@@ -317,84 +316,66 @@ export function chipWords(group: Group): string {
   return `${groupName(group.name)} · ${group.ready + group.waiting} next${line}`
 }
 
-/** About how wide a chip's words draw at the chips' size. */
-function chipWidth(words: string): number {
-  return 20 + words.length * 5.3
+/** The groups with work to come, each with its room's index: one chip each. */
+export function chips(snapshot: Snapshot): { group: Group; index: number }[] {
+  return snapshot.groups
+    .map((group, index) => ({ group, index }))
+    .filter(({ group }) => group.ready + group.waiting > 0)
 }
 
 /**
- * "Up next": a bar of the next work by group, and a small chip per group
- * with work to come, flowing in rows as pane-v4 draws them.
+ * The "Up next" bar: one segment per group with work to come, as wide as
+ * its share. Laid out in percentages at a fixed height, so it stretches
+ * with the pane while it stays as thick.
  */
-export function upNextSvg(snapshot: Snapshot): string {
-  const groups = snapshot.groups
-  const next = groups.map(g => g.ready + g.waiting)
+export function nextBarSvg(snapshot: Snapshot): string {
+  const next = snapshot.groups.map(g => g.ready + g.waiting)
   const total = next.reduce((a, b) => a + b, 0)
-  let bar = `<rect x="0" y="0" width="${WIDTH}" height="6" rx="3" fill="#D3D1C7" opacity=".4"/>`
+  let bar = '<rect x="0" y="0" width="100%" height="8" rx="4" fill="#D3D1C7" opacity=".4"/>'
   if (total > 0) {
-    let x = 0
-    const visible = next.filter(v => v > 0).length
-    const room = WIDTH - 2 * (visible - 1)
-    groups.forEach((g, i) => {
+    let at = 0
+    snapshot.groups.forEach((g, i) => {
       const count = next[i] ?? 0
       if (count === 0) return
-      const w = (room * count) / total
-      bar += `<rect x="${n(x)}" y="0" width="${n(w)}" height="6" rx="3" fill="${roomStyle(i).edge}"><title>${esc(groupName(g.name))}</title></rect>`
-      x += w + 2
+      const share = (100 * count) / total
+      bar += `<svg x="${n(at)}%" y="0" width="${n(share)}%" height="8"><rect x="0" y="0" width="100%" height="8" rx="3" fill="${roomStyle(i).edge}" stroke="#fff" stroke-width="1"><title>${esc(chipWords(g))}</title></rect></svg>`
+      at += share
     })
   }
-  let [x, y] = [0, 12]
-  const chips = groups
-    .map((g, i) => {
-      if ((next[i] ?? 0) === 0) return ''
-      const style = roomStyle(i)
-      const words = chipWords(g)
-      const w = Math.min(WIDTH, chipWidth(words))
-      if (x > 0 && x + w > WIDTH) [x, y] = [0, y + 18]
-      const chip =
-        `<rect x="${n(x)}" y="${y}" width="${n(w)}" height="14" rx="5" fill="${style.chip}"/>` +
-        `<use href="#${style.icon}" x="${n(x + 4)}" y="${y + 2}" width="10" height="10"/>` +
-        `<text x="${n(x + 17)}" y="${y + 10.5}" font-size="9.5" fill="${style.ink}">${esc(words)}</text>`
-      x += w + 4
-      return chip
-    })
-    .join('')
-  const height = total > 0 ? y + 16 : 8
-  const icons = SYMBOLS.match(/<symbol id="chibi-ic-[^]*?<\/symbol>/g)?.join('') ?? ''
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}">` +
-    `<style>text{font-family:system-ui,sans-serif}</style><defs>${icons}</defs>${bar}${chips}</svg>`
-  )
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="8">${bar}</svg>`
+}
+
+/** A room's pixel icon, alone, for a chip. */
+export function iconSvg(index: number): string {
+  const icon = roomStyle(index).icon
+  const symbol = SYMBOLS.match(new RegExp(`<symbol id="${icon}"[^]*?</symbol>`))?.[0] ?? ''
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><defs>${symbol}</defs><use href="#${icon}" width="12" height="12"/></svg>`
+}
+
+/**
+ * The level slider's track: four colour-coded stops spread evenly, the
+ * chosen one lit and the track coloured up to it. Laid out in
+ * percentages at a fixed height, so it stretches with the pane; each
+ * stop's label is the Button under it.
+ */
+export function sliderSvg(chosen: number): string {
+  const at = (i: number) => 12.5 + 25 * i
+  let out = `<line x1="12.5%" y1="10" x2="87.5%" y2="10" stroke="#B4B2A9" stroke-width="2" stroke-linecap="round" opacity=".6"/>`
+  if (chosen > 0) {
+    const stop = LEVELS[chosen]!
+    out += `<line x1="12.5%" y1="10" x2="${at(chosen)}%" y2="10" stroke="${stop.color}" stroke-width="3" stroke-linecap="round"/>`
+  }
+  LEVELS.forEach((stop, i) => {
+    out +=
+      i === chosen
+        ? `<circle cx="${at(i)}%" cy="10" r="9" fill="${stop.color}" opacity=".18"/><circle cx="${at(i)}%" cy="10" r="6" fill="${stop.color}"><title>${esc(stop.label)}</title></circle>`
+        : `<circle cx="${at(i)}%" cy="10" r="4" fill="#ffffff" stroke="${stop.color}" stroke-width="1.5"><title>${esc(stop.label)}</title></circle>`
+  })
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="20">${out}</svg>`
 }
 
 /** The words "Up next" draws, for a reader that can't see it. */
 export function upNextAlt(snapshot: Snapshot): string {
   if (snapshot.groups.length === 0) return 'Up next: no groups yet'
   return `Up next: ${snapshot.groups.map(chipWords).join('; ')}`
-}
-
-/** One stop of the level slider: its dot and its label, lit when chosen. */
-export function levelStopSvg(index: number, isOn: boolean): string {
-  const stop = LEVELS[index]!
-  const dot = isOn
-    ? `<circle cx="32" cy="10" r="9" fill="${stop.color}" opacity=".18"/><circle cx="32" cy="10" r="6" fill="${stop.color}"/>`
-    : `<circle cx="32" cy="10" r="4" fill="#ffffff" stroke="${stop.color}" stroke-width="1.5" stroke-opacity=".75"/>`
-  const left = index === 0 ? '' : `<line x1="0" y1="10" x2="22" y2="10" stroke="${stop.color}" stroke-width="2" stroke-opacity=".5"/>`
-  const right = index === LEVELS.length - 1 ? '' : `<line x1="42" y1="10" x2="64" y2="10" stroke="${stop.color}" stroke-width="2" stroke-opacity=".5"/>`
-  const weight = isOn ? ' font-weight="500"' : ''
-  const fill = isOn ? stop.color : '#6b6a66'
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36" width="64" height="36">` +
-    `<style>text{font-family:system-ui,sans-serif}</style>${left}${right}${dot}` +
-    `<text x="32" y="31" font-size="11" text-anchor="middle" fill="${fill}"${weight}>${esc(stop.label)}</text></svg>`
-  )
-}
-
-/** The band's dots: one per piece, in its state's colour, as SVG. */
-export function dotsSvg(runs: readonly Run[]): string {
-  const w = Math.max(6, runs.length * 7)
-  const dots = runs
-    .map((run, i) => `<circle cx="${3 + i * 7}" cy="3" r="2.5" fill="${COLOR[run.state]}"/>`)
-    .join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} 6" width="${w}" height="6">${dots}</svg>`
 }

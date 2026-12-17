@@ -18,7 +18,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Cli, Run, Snapshot } from '../types'
-import { WIDTH as UP_NEXT_WIDTH, levelStopSvg, mapAlt, mapSvg, upNextAlt, upNextSvg } from './map'
+import { chipWords, chips, iconSvg, mapAlt, mapSvg, nextBarSvg, roomStyle, sliderSvg, upNextAlt } from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -44,6 +44,12 @@ const EVERY_MS = 5000
 
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
+
+/** About how many CSS pixels one of the pane's columns is on the desktop (the size probes). */
+const PX_PER_COLUMN = 8
+
+/** The narrowest the map is drawn. */
+const MAP_MIN = 240
 
 /** A window this many cells wide or more opens the pane on its own. */
 const WIDE = 140
@@ -330,10 +336,13 @@ export const register: Register = on => {
       }
       const { Svg, Button } = $.ui.resolve(e)
       const level = levelIndex(now.level)
+      // The map's width, from the pane's own: an Svg given a width draws
+      // its markup scaled to it, the height following (the size probes).
+      const mapWidth = Math.max(MAP_MIN, Math.round((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" gap={1}>
           {head}
-          <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive />
+          <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} />
           {now.threads.map((t, i) => {
             const other = now.runs.find(run => run.item === t.runs[1])
             const ask = threadAsk(other)
@@ -341,18 +350,34 @@ export const register: Register = on => {
               <Button key={`thread-${i}`} label={`Open the session of ${groupName(other?.group ?? null)}`} onPress={() => say($, ask, 'a thread')} />
             )
           })}
-          <Text dimColor>Up next</Text>
-          {/* A still Svg grows to the pane's width unless it is given one: the chips stay small. */}
-          <Svg source={upNextSvg(now)} alt={upNextAlt(now)} width={UP_NEXT_WIDTH} />
-          <Text dimColor>How much I ask you</Text>
-          <Box flexDirection="row">
-            {LEVELS.map((stop, i) => (
-              <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
-                <Svg source={levelStopSvg(i, i === level)} alt={stop.label} width={64} />
-              </Button>
-            ))}
+          <Box flexDirection="column">
+            <Text dimColor>Up next</Text>
+            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive />
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              {chips(now).map(({ group, index }) => (
+                <Box key={`chip-${index}`} flexDirection="row" alignItems="center" backgroundColor={roomStyle(index).chip} paddingX={1}>
+                  <Svg source={iconSvg(index)} alt={groupName(group.name)} width={12} />
+                  <Text color={roomStyle(index).ink}> {chipWords(group)}</Text>
+                </Box>
+              ))}
+            </Box>
           </Box>
-          <Text dimColor>{level === -1 ? 'No level is set yet.' : LEVELS[level]!.means}</Text>
+          <Box flexDirection="column">
+            <Text dimColor>How much I ask you</Text>
+            <Svg source={sliderSvg(level)} alt="How much I ask you" isInteractive />
+            <Box flexDirection="row">
+              {LEVELS.map((stop, i) => (
+                <Box key={`stop-${stop.word}`} width="25%" alignItems="center">
+                  <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
+                    <Text color={i === level ? stop.color : 'text-secondary'} bold={i === level}>
+                      {stop.label}
+                    </Text>
+                  </Button>
+                </Box>
+              ))}
+            </Box>
+            <Text dimColor>{level === -1 ? 'No level is set yet.' : LEVELS[level]!.means}</Text>
+          </Box>
         </Box>
       )
     })

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, mapSvg, upNextSvg, levelStopSvg, mapAlt } from '../hooks/map'
+import { SVG_LIMIT, chipWords, chips, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
 import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
@@ -28,8 +28,9 @@ test('no word the drawings show leaks an id, a branch, a path or a hold code', a
   for (const board of [SKETCH, LARGEST, NO_GOAL]) {
     const words = [
       ...svgWords(mapSvg(board)),
-      ...svgWords(upNextSvg(board)),
-      ...LEVELS.flatMap((_, i) => svgWords(levelStopSvg(i, true))),
+      ...svgWords(nextBarSvg(board)),
+      ...chips(board).map(({ group }) => chipWords(group)),
+      ...LEVELS.flatMap((_, i) => svgWords(sliderSvg(i))),
       mapAlt(board),
     ]
     expect(leaks(words)).toEqual([])
@@ -37,7 +38,7 @@ test('no word the drawings show leaks an id, a branch, a path or a hold code', a
 })
 
 test('the guard fails a board that would leak', async () => {
-  const words = [...svgWords(mapSvg(LEAKY)), ...svgWords(upNextSvg(LEAKY)), LEAKY.goal ?? '']
+  const words = [...svgWords(mapSvg(LEAKY)), ...chips(LEAKY).map(({ group }) => chipWords(group)), LEAKY.goal ?? '']
   expect(leaks(words).length).toBeGreaterThan(0)
   expect(leak('Finish 0046')).not.toBe(null)
   expect(leak('on t0046-shuyi-studio')).not.toBe(null)
@@ -75,9 +76,14 @@ test('the band names a plugin older than its shuyi-crew', async () => {
   expect(isOlder('0.10.0', '0.9.1')).toBe(false)
 })
 
-test('up next draws a small chip only for a group with work to come', async () => {
-  const source = upNextSvg(SKETCH)
-  expect(source.match(/<rect[^>]*height="14"/g)?.length).toBe(3)
-  expect(svgWords(source)).toContain('Shadows · 3 next · after your answer')
-  expect(svgWords(source)).not.toContain('Materials · 0 next')
+test('up next: a chip only for a group with work to come, and a bar that stretches', async () => {
+  expect(chips(SKETCH).map(({ group }) => chipWords(group))).toEqual([
+    'Lighting · 1 next',
+    'Shadows · 3 next · after your answer',
+    'Tests · 1 next · after your answer',
+  ])
+  const bar = nextBarSvg(SKETCH)
+  expect(bar).toContain('width="100%" height="8"')
+  expect(bar.includes('viewBox')).toBe(false)
+  expect(sliderSvg(2)).toContain('width="100%" height="20"')
 })

@@ -253,15 +253,16 @@ test('an edit the CLI let through keeps its own row', async ($, on) => {
   expect(m.ran.some(argv => argv[1] === 'claim')).toBe(false)
 })
 
-test('the map fills the pane\'s width; the chips and the level stops keep a fixed small size', async ($, on) => {
+test('the map takes the pane\'s width; the bar and the slider stretch; the chips are text that wraps', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)
   await start($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
-  const [map, upNext, ...stops] = await ui.findAll({ type: 'Svg' })
-  expect(String(map?.props.source)).toContain('width="100%"')
-  expect(map?.props.width).toBe(undefined)
-  expect(upNext?.props.width).toBe(336)
-  expect(stops.map(stop => stop.props.width)).toEqual([64, 64, 64, 64])
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(svgs[0]?.props.width).toBe(60 * 8)
+  expect(String(svgs[1]?.props.source)).toContain('width="100%"')
+  expect(svgs.filter(svg => svg.props.width === 12)).toHaveLength(3)
+  expect(await ui.find({ type: 'Text', text: /^ Shadows · 3 next · after your answer$/ })).not.toBe(undefined)
+  expect(await ui.find({ key: 'chip-1' })).not.toBe(undefined)
   await ui.unmount()
 })
