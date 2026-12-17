@@ -321,9 +321,6 @@ in the decision; he may rename it, which changes only the words.
 **Estimated size:** about 1,300 lines (code 550, tests 450, skills and
 docs 300).
 
-**Split:** past 1,000 lines, split off hands-off mode and its end report
-into a new ticket.
-
 ## Implementation steps
 
 1. `Human` and the course in `shuyi-crew-plan`'s types; `plan` takes

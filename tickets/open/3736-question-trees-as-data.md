@@ -99,9 +99,6 @@ None.
 **Estimated size:** about 1,100 lines (code 450, tests 450, skills and
 docs 200).
 
-**Split:** past 1,000 lines, split off the game's question-file fields
-and the validator's `carried_by` report into a new ticket.
-
 ## Implementation steps
 
 1. The `Question` type, `askable` and `closed`; golden tables.

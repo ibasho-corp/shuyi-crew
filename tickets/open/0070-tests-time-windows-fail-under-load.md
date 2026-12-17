@@ -30,6 +30,10 @@ failed, each passing when rerun alone:
   (`crates/shuyi-crew/tests/live.rs`) panicked "the watcher didn't end
   within 15s" once in the full suite. Not diagnosed: the watcher's
   `--every 1` passes may each take several seconds under load.
+- `landings_of_an_item_whose_lander_lives_are_queued_and_one_run_after_it_lands`
+  (`crates/shuyi-crew/tests/land.rs`) failed once in 0030's full suite on
+  a machine with many worktrees building (6.6s), and passed in the full
+  rerun. Not diagnosed.
 
 The class: a test whose deadline or wait bounds work it does not mean
 to time, which a loaded runner (CI's Windows ones) can exceed.

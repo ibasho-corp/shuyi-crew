@@ -367,9 +367,6 @@ None.
 **Estimated size:** about 1,300 lines (code 600, tests 450, docs, the
 design page and skills 250).
 
-**Split:** past 1,000 lines, split off `agree`'s hand-over and the learning
-into a new ticket.
-
 ## Implementation steps
 
 1. The five events in the journal schema; their version bump.

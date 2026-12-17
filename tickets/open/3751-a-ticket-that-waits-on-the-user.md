@@ -304,10 +304,6 @@ technical.
 **Estimated size:** about 1,200 lines (code 500, tests 450, skills, the
 ADR and docs 250).
 
-**Split:** past 1,000 lines, split off the wake and the revisions (the
-`--revise` flag, the `revised` event, the idle refresh) into a new
-ticket.
-
 ## Implementation steps
 
 1. In `crates/work`: the prepare and waiting phases of a `Human` item,
