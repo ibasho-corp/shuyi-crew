@@ -19,7 +19,11 @@ project to move its pin**, and a project moves its pin when it chooses.
 1. **The version and the changelog.** One PR sets the shared version in
    the workspace's `Cargo.toml`, the `shuyi-crew-plan` requirement in
    `crates/shuyi-crew/Cargo.toml` to the same version (it doesn't follow
-   the workspace's), and adds its section to `CHANGELOG.md`.
+   the workspace's), and moves the lines of `CHANGELOG.md`'s
+   `## Unreleased` into a new section `## <version>` under it, leaving
+   `## Unreleased` empty at the top. Once tagged (step 4), that section
+   reads as it did at its tag: the ticket lint fails any change to it,
+   and asks for `## Unreleased` first (ticket 0071).
 2. **That merged commit is green.** This repository's CI (`ci.yml`)
    passes on the version PR's merge commit on `main`, and so does the run
    of Shuyi Engine's commands at the engine's `main`

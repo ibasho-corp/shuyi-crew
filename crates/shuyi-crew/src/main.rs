@@ -19,6 +19,7 @@ mod config;
 mod context;
 mod course;
 mod endreport;
+mod groups;
 mod harness_cmd;
 mod hook;
 mod id;
@@ -87,7 +88,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}{COURSE}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}{COURSE}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -152,6 +153,7 @@ const SUBCOMMANDS: &[&str] = &[
     "retry",
     "clear-failed",
     "sign-off",
+    "groups",
     "hook",
     "studio install",
     "stop-hook",
@@ -183,6 +185,7 @@ fn help() -> String {
         .replace("{REPORT}", report::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
+        .replace("{GROUPS}", groups::HELP)
         .replace("{HOOK}", hook::HELP)
         .replace("{STUDIO}", studio::HELP)
         .replace("{STOPHOOK}", stophook::HELP)
@@ -205,6 +208,7 @@ enum Subcommand {
     Report(report::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
+    Groups(groups::Args),
 }
 
 fn main() -> ExitCode {
@@ -221,6 +225,7 @@ fn main() -> ExitCode {
     // A blocking problem and a resolve change the plan (ticket 3708).
     let gated = charter::gated(&words)
         || course::gated(&words)
+        || groups::gated(&words)
         || (words.first() == Some(&"problem")
             && (words.contains(&"--blocking") || words.contains(&"--resolve")));
     let (words, gate) = if gated {
@@ -253,6 +258,7 @@ fn main() -> ExitCode {
         Subcommand::Problem(args) => args.no_credential(),
         Subcommand::Live(live) => live.no_credential(),
         Subcommand::Course(args) => args.no_credential(),
+        Subcommand::Groups(args) => args.no_credential(),
         _ => Ok(()),
     };
     if let Err(e) = texts {
@@ -263,6 +269,7 @@ fn main() -> ExitCode {
             Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
             Subcommand::Problem(args) => format!("problem {}", args.item()),
             Subcommand::Course(args) => args.call(),
+            Subcommand::Groups(_) => "groups".to_owned(),
             _ => "claim".to_owned(),
         };
         if let Err(code) = charter::check(root, &config, gate, &call) {
@@ -281,6 +288,7 @@ fn main() -> ExitCode {
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
+        Subcommand::Groups(args) => groups::run(root, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     // Before the error, so a refusal's recovery stays the last line.
@@ -376,7 +384,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
         | Subcommand::Usage(_)
-        | Subcommand::Course(_) => &[],
+        | Subcommand::Course(_)
+        | Subcommand::Groups(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -402,6 +411,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = course::parse(words) {
         return Some(parsed.map(Subcommand::Course));
+    }
+    if let Some(parsed) = groups::parse(words) {
+        return Some(parsed.map(Subcommand::Groups));
     }
     if let Some(parsed) = id::parse(words) {
         return Some(parsed.map(Subcommand::Id));
@@ -447,7 +459,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
         | Subcommand::Usage(_)
-        | Subcommand::Course(_) => {
+        | Subcommand::Course(_)
+        | Subcommand::Groups(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -632,6 +645,7 @@ mod tests {
             usage_cmd::HELP,
             harness_cmd::HELP,
             course::HELP,
+            groups::HELP,
             hook::HELP,
             studio::HELP,
             stophook::HELP,
@@ -764,6 +778,8 @@ mod tests {
             &["retry", "0001"],
             &["clear-failed", "0001"],
             &["sign-off", "0001"],
+            &["groups", "--group", "lighting=0001"],
+            &["groups", "--line", "lighting=after your answer"],
         ] {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             assert!(subcommand(words, &args).is_ok(), "{words:?}");

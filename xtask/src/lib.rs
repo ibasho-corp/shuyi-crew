@@ -6,6 +6,8 @@
 //! (ticket 0032). `next-id` ([`ids`]) gives and reserves the next ticket
 //! id. Both run on Shuyi Crew's own allocator and guard,
 //! `shuyi_crew::ids` (ticket 0034), with this repository's kind.
+//! The lint also checks `CHANGELOG.md` ([`changelog`]): a released
+//! section stays as it was released (ticket 0071).
 //! `answer-schema` ([`answer_schema`]) checks a project's JSON answer
 //! against the schema version it names (ticket 0006). `tickets` ([`tickets`])
 //! answers Shuyi Crew for this repository's own tickets (ticket 0022).
@@ -13,6 +15,7 @@
 //! its path or runs it (ticket 0064).
 
 pub mod answer_schema;
+pub mod changelog;
 pub mod crew;
 pub mod ids;
 pub mod ticket_lint;

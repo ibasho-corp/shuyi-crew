@@ -25,7 +25,10 @@ usage:
       lint tickets/open/ and tickets/done/ (default: this repository's
       tickets/); engine# blockers are checked on GitHub with `gh`. Each
       ticket a PR adds whose id is new to the base needs that id reserved
-      for the PR's head: with --base (CI) an error, else a warning
+      for the PR's head: with --base (CI) an error, else a warning. In the
+      repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
+      vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
+      first while the newest section is tagged
   cargo xtask answer-schema <schemas dir> <answer.json>...
       check each JSON answer against the schema its `schema` field names
       (`<prefix>/<command>/v<N>` is <schemas dir>/<command>.v<N>.schema.json):
@@ -33,6 +36,10 @@ usage:
   cargo xtask tickets ready [--dir <tickets dir>]
       the ready tickets, one a line, its id first (tickets/README.md,
       Blockers), or `No ticket is ready.`: this repository's `items`
+  cargo xtask tickets graph [--dir <tickets dir>]
+      every open ticket, ready or not, as graph v1 JSON: what it waits
+      for, what it needs of Nick, whether it is parked: this repository's
+      `graph`
   cargo xtask tickets footprint <NNNN> [--dir <tickets dir>]
       the ticket's `**Touches:**` paths and the exclusive resources they
       write, as footprint v1 JSON: this repository's `footprint`
@@ -211,6 +218,8 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             };
             (lines, a.warnings, true)
         }),
+        ["graph"] => tickets::graph(&dir, &GhEngineTickets::default())
+            .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["resources"] => {
@@ -434,6 +443,10 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 .errors
                 .push(format!("the id reservations can't be read: {e}")),
         }
+        // A released changelog section stays as released (ticket 0071).
+        report
+            .errors
+            .extend(xtask::changelog::check_repository(root));
     }
     for warning in &report.warnings {
         eprintln!("warning: {warning}");

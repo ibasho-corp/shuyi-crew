@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use xtask::tickets::{
-    EngineDone, NONE_READY, RESOURCES, footprint, overlap, overlaps, ready, resources, touches,
+    EngineDone, NONE_READY, RESOURCES, footprint, graph, overlap, overlaps, ready, resources,
+    touches,
 };
 
 /// Shuyi Engine with these done tickets.
@@ -40,8 +41,12 @@ fn ids(answer: &[(String, String)]) -> Vec<&str> {
 fn ready_is_todo_unparked_and_every_blocker_done() {
     let answer = ready(&fixture(), &Engine(&["3757"])).unwrap_or_else(|e| panic!("{e}"));
     // 0003's blocker 0004 is done; 0006's 0001 is open; 0007 is parked;
-    // 0009 is in progress; 0010's game# can't be checked here.
-    assert_eq!(ids(&answer.value), ["0001", "0002", "0003", "0005", "0008"]);
+    // 0009 is in progress; 0010's game# can't be checked here; 0011 needs
+    // a decision, which `graph` says and `plan` holds; 0012 is blocked.
+    assert_eq!(
+        ids(&answer.value),
+        ["0001", "0002", "0003", "0005", "0008", "0011"]
+    );
     assert_eq!(answer.value[0].1, "Add a journal kind");
     assert!(
         answer
@@ -199,4 +204,98 @@ fn overlaps_names_the_in_flight_tickets_and_why() {
     // A ticket with no line overlaps nothing.
     let none = overlaps(&root, "0005", &others).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(none, Vec::<(String, String)>::new());
+}
+
+fn repository() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// `answer` checked against `docs/schemas/graph.v1.json`.
+fn assert_graph_v1(answer: &serde_json::Value) {
+    let text = std::fs::read_to_string(repository().join("docs/schemas/graph.v1.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let schema: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator
+        .iter_errors(answer)
+        .map(|e| format!("at `{}`: {e}", e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}\n{answer}");
+}
+
+#[test]
+fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
+    let answer = graph(&fixture(), &Engine(&[])).unwrap_or_else(|e| panic!("{e}"));
+    assert_graph_v1(&answer.value);
+    assert_eq!(
+        answer.value,
+        json!({"items": [
+            {"id": "0001", "title": "Add a journal kind", "milestone": "0.2.0"},
+            {"id": "0002", "title": "Change the journal schema", "milestone": "0.2.0"},
+            // Its blocker 0004 is done: it waits for nothing.
+            {"id": "0003", "title": "Add a planner code", "milestone": "0.2.0"},
+            {"id": "0005", "title": "A ticket with no Touches line", "milestone": "0.2.0"},
+            {"id": "0006", "title": "Blocked on an open ticket", "milestone": "0.2.0",
+             "waits_for": ["0001"]},
+            // Parked: held as parked, its `status: blocked` no reason of its own.
+            {"id": "0007", "title": "Parked: Not yet", "milestone": "0.2.0", "parked": true},
+            // An `engine#` id as written, not done on the engine.
+            {"id": "0008", "title": "Waits on the engine", "milestone": "0.2.0",
+             "waits_for": ["engine#3757"]},
+            {"id": "0009", "title": "Already started", "milestone": "0.2.0",
+             "reason": "in progress"},
+            {"id": "0010", "title": "Waits on the game", "milestone": "0.2.0",
+             "waits_for": ["game#0001"]},
+            {"id": "0011", "title": "Needs a decision", "milestone": "0.3.0",
+             "human": "decision"},
+            // No milestone; one of its blockers done, one open.
+            {"id": "0012", "title": "Blocked by its status", "waits_for": ["0001"],
+             "human": "sign-off", "reason": "status: blocked"},
+        ]})
+    );
+    assert!(
+        answer.warnings.iter().any(|w| w.contains("game#0001")),
+        "{answer:?}"
+    );
+}
+
+#[test]
+fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
+    let done = graph(&fixture(), &Engine(&["3757"])).unwrap_or_else(|e| panic!("{e}"));
+    let item = |answer: &serde_json::Value| {
+        answer["items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|i| i["id"] == "0008").cloned())
+            .unwrap_or_else(|| panic!("no 0008 in {answer}"))
+    };
+    assert_eq!(item(&done.value).get("waits_for"), None);
+    let unreadable = graph(&fixture(), &Unreachable).unwrap_or_else(|e| panic!("{e}"));
+    assert_graph_v1(&unreadable.value);
+    assert_eq!(item(&unreadable.value)["waits_for"], json!(["engine#3757"]));
+    assert!(
+        unreadable
+            .warnings
+            .iter()
+            .any(|w| w.contains("engine#3757") && w.contains("injected")),
+        "{unreadable:?}"
+    );
+}
+
+#[test]
+fn graph_answers_for_this_repositorys_own_tickets() {
+    // Engine blockers read as not done: no network in a test.
+    let answer =
+        graph(&repository().join("tickets"), &Unreachable).unwrap_or_else(|e| panic!("{e}"));
+    assert_graph_v1(&answer.value);
+    assert!(
+        !answer.value["items"].as_array().is_none_or(Vec::is_empty),
+        "{answer:?}"
+    );
+}
+
+#[test]
+fn the_ron_file_names_the_graph_command() {
+    let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ron.contains(r#"graph: Some("cargo xtask tickets graph")"#));
 }

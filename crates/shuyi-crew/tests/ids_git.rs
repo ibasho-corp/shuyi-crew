@@ -918,6 +918,7 @@ fn an_ids_command_that_leaves_its_output_open_is_an_error_after_the_grace() {
         .and_then(|m| m.modified())
         .unwrap_or_else(|e| panic!("the fixture ended, but: {e}: {err}"));
     let took = exited.duration_since(ended).unwrap_or_default();
+    // timed: the exit after the fixture's, against the child's 12 seconds.
     assert!(
         took < Duration::from_secs(10),
         "it waited for the child: {took:?}"

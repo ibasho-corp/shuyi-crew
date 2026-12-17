@@ -70,6 +70,15 @@
 //!   [`Code::Failed`], and, on a course that doesn't fill, an item off it
 //!   with [`Code::OffCourse`].
 //!
+//! # The pane (ticket 0045)
+//!
+//! - [`pane()`] builds `shuyi-crew status --pane --json`'s snapshot from
+//!   what the store says: each run's [`run_state`], the conductor's groups
+//!   and lines in force ([`merge`]) and each group's [`counts`]; [`window`]
+//!   is where a stretch of work's landed items start.
+//! - [`plain::check`](check_plain) refuses a string a user reads that holds
+//!   an item id, a branch, a path or a hold code.
+//!
 //! A resource id that starts `path:` names a file (`path:a/b.rs`), a folder
 //! (`path:a/b/`) or a glob (`path:a/*/c.rs`) the item writes, scored as
 //! 3568 scores paths; any other id names a declared [`Resource`].
@@ -86,6 +95,8 @@ mod glob;
 mod land;
 mod model;
 mod pack;
+mod pane;
+pub mod plain;
 mod plan;
 mod score;
 mod status;
@@ -107,12 +118,17 @@ pub use pack::{
     Cut, JOURNAL_EVENTS, PACK_BUDGET, Pack, PackInput, Part, ReadId, SHORT, Section, Shown,
     item_text, pack, pack_digest, read_since, short,
 };
+pub use pane::{
+    Change, Group, GroupCount, Grouping, LastPlan, LineFor, Pane, PaneInput, PaneItem, PaneRun,
+    Reviews, Row, RunState, Signals, Tally, Thread, counts, merge, pane, run_state, tally, window,
+};
+pub use plain::check as check_plain;
 pub use plan::{WHY_BYTES, no_footprint, plan};
 pub use score::{
     CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
 };
 pub use status::{
-    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, Limits, ProblemIn,
-    ProblemRow, RunningIn, RunningRow, Status, StatusInput, Wave, WaveRow, code_word, fit, status,
-    text as status_text,
+    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, ItemLine, Limits,
+    ProblemIn, ProblemRow, RunningIn, RunningRow, Status, StatusInput, Wave, WaveRow, code_word,
+    fit, status, text as status_text,
 };

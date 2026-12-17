@@ -2,6 +2,11 @@
 
 The releases of `shuyi-crew` and `shuyi-crew-plan`, which share a
 version. Each entry names the tickets it comes from (`tickets/done/`).
+A released section stays as it was released: a change's line goes
+under `## Unreleased`, which the release turns into its version's
+section (`docs/releasing.md`).
+
+## Unreleased
 
 ## 0.2.0 — the loop, fixed and hardened
 

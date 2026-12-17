@@ -358,9 +358,7 @@ fn crew_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
 fn queued(dir: &Path, item: &str, flags: &[&str]) -> String {
     let mut args = vec!["land", item];
     args.extend_from_slice(flags);
-    let started = Instant::now();
     let out = crew(dir, &args);
-    let took = started.elapsed();
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains(&format!("{item} is queued")), "{err}");
@@ -371,10 +369,12 @@ fn queued(dir: &Path, item: &str, flags: &[&str]) -> String {
         last.contains(&format!("run `shuyi-crew land {item}` again")),
         "{err}"
     );
-    // Without `--wait`, it never waits: its git calls alone (well under
-    // the 10 seconds a look took before ticket 0031, on a loaded machine).
+    // Without `--wait`, it never waits: a `land` that waits for the lock
+    // says so, and its refusal names its `--wait`. Read from what it says,
+    // not a clock, which a loaded machine's slow git fails (ticket 0070).
     if !flags.contains(&"--wait") {
-        assert!(took < Duration::from_secs(10), "{took:?}: {err}");
+        assert!(!err.contains("waiting for the land lock"), "{err}");
+        assert!(!err.contains("its `--wait`"), "{err}");
     }
     err
 }

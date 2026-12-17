@@ -66,6 +66,8 @@ const CLONE_ID: &str = "clone-id";
 const WATCH_PASS: &str = "watch.pass";
 const HANDLED: &str = "handled";
 const STOP_HOOK: &str = "stop-hook.json";
+/// The last plan `plan` or `status` wrote, for the pane (ticket 0045).
+const PANE_PLAN: &str = "pane/plan.json";
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -488,6 +490,18 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
+    /// The conductor named or revised its groups, or wrote lines for a
+    /// group or an item (ticket 0045). A call names only what it changes:
+    /// a group given replaces that group's items (an item is in one group,
+    /// so naming it in another moves it), a group with no items is removed,
+    /// and a line replaces that group's or item's line, `null` clearing
+    /// it. The first set is the course's groups.
+    Groups {
+        /// The groups it gives.
+        groups: Vec<Group>,
+        /// The lines it writes.
+        lines: Vec<Wording>,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
@@ -504,6 +518,20 @@ pub struct Group {
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+}
+
+/// A line the conductor wrote for a group or an item (ticket 0045): one
+/// of `group` and `item`, and the words, `None` clearing it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wording {
+    /// The group, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The item, by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The words, in the user's terms; `None` clears the line.
+    pub line: Option<String>,
 }
 
 /// A ref on `origin` and the commit it pointed at.
@@ -1257,6 +1285,20 @@ impl Store {
         let new = self.dir.join(format!("{name}.new"));
         fs::write(&new, text).map_err(|e| format!("{}: {e}", new.display()))?;
         fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The last plan `plan` or `status` wrote (ticket 0045), as written;
+    /// `None` when none was, or it can't be read.
+    pub fn pane_plan(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(PANE_PLAN)).ok()
+    }
+
+    /// Writes the last plan, whole: written beside, then renamed over, so
+    /// the pane reads the old or the new, never half.
+    pub fn set_pane_plan(&self, text: &str) -> Result<(), String> {
+        let dir = self.dir.join("pane");
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        self.write_small(PANE_PLAN, text)
     }
 
     /// When a watcher's pass last ended, `None` when none has here, or
@@ -2526,6 +2568,17 @@ mod tests {
             Kind::DoneRefused {
                 item: w(),
                 why: None,
+            },
+            Kind::Groups {
+                groups: vec![Group {
+                    name: w(),
+                    items: vec![w()],
+                }],
+                lines: vec![Wording {
+                    group: None,
+                    item: Some(w()),
+                    line: None,
+                }],
             },
         ]
     }

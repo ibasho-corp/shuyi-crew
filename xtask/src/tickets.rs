@@ -2,6 +2,8 @@
 //! its `shuyi-crew.ron` names, so `shuyi-crew plan` plans its own tickets.
 //!
 //! - [`ready`]: the ready tickets, by `tickets/README.md`'s *Blockers*.
+//! - [`graph`]: every open ticket, ready or not, as `graph` v1 (ticket
+//!   0075): what it waits for, what it needs of Nick, whether it is parked.
 //! - [`footprint`]: a ticket's `**Touches:**` paths, each mapped through
 //!   [`RESOURCES`].
 //! - [`resources`]: which of [`RESOURCES`] some paths write.
@@ -115,6 +117,60 @@ fn read_all(tickets: &Path) -> Result<BTreeMap<String, Ticket>, String> {
     Ok(all)
 }
 
+/// Shuyi Engine's done tickets, read once and only when a blocker asks.
+struct EngineCache<'a> {
+    engine: &'a dyn EngineDone,
+    done: Option<Result<BTreeSet<String>, String>>,
+}
+
+impl<'a> EngineCache<'a> {
+    fn new(engine: &'a dyn EngineDone) -> Self {
+        Self { engine, done: None }
+    }
+
+    /// Whether `blocker` of ticket `id` is done, by `tickets/README.md`'s
+    /// *Blockers*: this repository's id in `done/`, an `engine#` in Shuyi
+    /// Engine's `tickets/done/`. A blocker that can't be checked (Shuyi
+    /// Engine unreadable, a private `game#`) isn't done, with a warning.
+    fn is_done(
+        &mut self,
+        all: &BTreeMap<String, Ticket>,
+        id: &str,
+        blocker: &str,
+        warnings: &mut Vec<String>,
+    ) -> bool {
+        if let Some(number) = blocker.strip_prefix("engine#") {
+            let engine = self.engine;
+            match self.done.get_or_insert_with(|| engine.done()) {
+                Ok(done) => done.contains(number),
+                Err(why) => {
+                    warnings.push(format!(
+                        "{id} isn't ready: its blocker {blocker} can't be checked \
+                         (Shuyi Engine's tickets couldn't be read: {why})"
+                    ));
+                    false
+                }
+            }
+        } else if ticket_lint::is_number(blocker) {
+            all.get(blocker).is_some_and(|b| b.done)
+        } else {
+            warnings.push(format!(
+                "{id} isn't ready: its blocker {blocker} can't be checked here"
+            ));
+            false
+        }
+    }
+}
+
+/// A ticket's title as it reads, its frontmatter's `\"` unescaped.
+fn title_of(ticket: &Ticket) -> String {
+    ticket
+        .fields
+        .get("title")
+        .map_or("", String::as_str)
+        .replace("\\\"", "\"")
+}
+
 /// The ready tickets under `tickets`, each `(id, title)`, by id: `status:
 /// todo`, not `Parked:`, and every blocker done (this repository's in
 /// `done/`, an `engine#` in Shuyi Engine's `tickets/done/`, read from
@@ -127,7 +183,7 @@ pub fn ready(
 ) -> Result<Answer<Vec<(String, String)>>, String> {
     let all = read_all(tickets)?;
     let mut warnings = Vec::new();
-    let mut engine_done: Option<Result<BTreeSet<String>, String>> = None;
+    let mut engine = EngineCache::new(engine);
     let mut value = Vec::new();
     for (id, ticket) in &all {
         let field = |key: &str| ticket.fields.get(key).map_or("", String::as_str);
@@ -143,33 +199,81 @@ pub fn ready(
         };
         let mut is_ready = true;
         for blocker in blockers {
-            let done = if let Some(number) = blocker.strip_prefix("engine#") {
-                let known = engine_done.get_or_insert_with(|| engine.done());
-                match known {
-                    Ok(done) => done.contains(number),
-                    Err(why) => {
-                        warnings.push(format!(
-                            "{id} isn't ready: its blocker {blocker} can't be checked \
-                             (Shuyi Engine's tickets couldn't be read: {why})"
-                        ));
-                        false
-                    }
-                }
-            } else if ticket_lint::is_number(blocker) {
-                all.get(blocker).is_some_and(|b| b.done)
-            } else {
-                warnings.push(format!(
-                    "{id} isn't ready: its blocker {blocker} can't be checked here"
-                ));
-                false
-            };
-            is_ready &= done;
+            is_ready &= engine.is_done(&all, id, blocker, &mut warnings);
         }
         if is_ready {
-            value.push((id.clone(), field("title").replace("\\\"", "\"")));
+            value.push((id.clone(), title_of(ticket)));
         }
     }
     Ok(Answer { value, warnings })
+}
+
+/// Every open ticket under `tickets`, ready or not, as `graph` v1
+/// (`docs/shuyi-crew-ron.md`, *The graph JSON*), by id: its `title` and
+/// `milestone`; `waits_for`, its `blocked_by` ids not done (as [`ready`]
+/// reads them: an `engine#` id is checked on Shuyi Engine, one that can't
+/// be checked waits, with a warning); `human`, its `nick_input` when not
+/// `none`; `parked`, a `Parked:` title; and `reason` for a ticket `in
+/// progress` or `status: blocked` and not parked.
+pub fn graph(tickets: &Path, engine: &dyn EngineDone) -> Result<Answer<Value>, String> {
+    let all = read_all(tickets)?;
+    let mut warnings = Vec::new();
+    let mut engine = EngineCache::new(engine);
+    let mut items = Vec::new();
+    for (id, ticket) in all.iter().filter(|(_, t)| !t.done) {
+        let field = |key: &str| ticket.fields.get(key).map_or("", String::as_str);
+        let title = title_of(ticket);
+        let mut item = serde_json::Map::new();
+        item.insert("id".into(), json!(id));
+        item.insert("title".into(), json!(title));
+        if !field("milestone").is_empty() {
+            item.insert("milestone".into(), json!(field("milestone")));
+        }
+        let waits_for: Vec<&str> =
+            if let Some(blockers) = ticket_lint::list_items(field("blocked_by")) {
+                blockers
+                    .into_iter()
+                    .filter(|b| !engine.is_done(&all, id, b, &mut warnings))
+                    .collect()
+            } else {
+                warnings.push(format!(
+                    "{}: `blocked_by` isn't a list: it waits for nothing here",
+                    ticket.name
+                ));
+                Vec::new()
+            };
+        if !waits_for.is_empty() {
+            item.insert("waits_for".into(), json!(waits_for));
+        }
+        match field("nick_input") {
+            "" | "none" => {}
+            need @ ("decision" | "setup" | "sign-off") => {
+                item.insert("human".into(), json!(need));
+            }
+            other => warnings.push(format!(
+                "{}: `nick_input: {other}` isn't none, decision, setup or sign-off: \
+                 read as none",
+                ticket.name
+            )),
+        }
+        let parked = title.starts_with("Parked:");
+        if parked {
+            item.insert("parked".into(), json!(true));
+        }
+        let reason = match field("status") {
+            "in-progress" => Some("in progress"),
+            "blocked" if !parked => Some("status: blocked"),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            item.insert("reason".into(), json!(reason));
+        }
+        items.push(Value::Object(item));
+    }
+    Ok(Answer {
+        value: json!({ "items": items }),
+        warnings,
+    })
 }
 
 /// The paths of a ticket body's `**Touches:**` line, each in backticks,

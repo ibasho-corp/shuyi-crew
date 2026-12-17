@@ -85,7 +85,8 @@ Each line is a JSON object, its schema
   `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
   3708, below), and `course`, `course-ended`, `mode`, `sign-off`,
   `retry`, `failed-cleared` and `done-refused`, a course's and the
-  user's ([`course.md`](course.md), ticket 3732), each with its own
+  user's ([`course.md`](course.md), ticket 3732), and `groups`, the
+  conductor's groups and lines (below, ticket 0045), each with its own
   fields (the schema).
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
@@ -169,6 +170,48 @@ the lock is let go. A reader takes only lines that end in a newline, so
 it never reads a half-written one, and the next writer cuts off what a
 crash left half-written (it was never acknowledged). Every event a
 command printed the id of is in the file.
+
+### The conductor's groups and lines
+
+Which work goes in which group is judgment, and judgment is the
+conductor's (ticket 0045): when it starts a course it names a few groups
+("lighting", "shadows", "tests"), puts each of the course's items in one,
+may revise them, and writes a short plain line for a group or a waiting
+item ("after your answer", "after lighting"). Shuyi Crew records those
+choices and counts per group; it infers no group, parses no ticket file
+(`AGENTS.md`, rule 4) and asks the project for none.
+
+```text
+shuyi-crew groups [--group <name>=<id>,<id>...]... [--line <name or id>=<words>]... --ack R<n>
+```
+
+It writes one `groups` event, so it quotes a fresh read id like every
+state-changing call ([`charter.md`](charter.md)):
+
+```json
+{"v":1,"id":"E31","at":1765500000,"branch":"main","head":"23ba2b8…","kind":"groups","groups":[{"name":"shadows","items":["0004","0005","0003"]}],"lines":[{"group":"lighting","line":"after your answer"},{"item":"0004","line":null}]}
+```
+
+- **A call names only what it changes.** A group given replaces that
+  group's items; an item is in one group, so naming it in another moves
+  it; a group given with no ids is removed, with its line. A line
+  replaces that group's or that item's line, and `<target>=` clears it.
+  A `--line` target is a group in force after the call's own groups,
+  else an item the store knows; any other is refused.
+- **The groups in force** are the last `course` event's (its `--group`s)
+  revised by each `groups` event after it; a new course starts anew,
+  and with no course in force the `groups` events after the last
+  `course-ended` stand alone. With a course in force, a group naming an
+  item off it is refused.
+- **Plain words only.** A name or a line holding an item id, a branch, a
+  file path or a hold code (`shuyi_crew_plan::plain::check`, the rule
+  the pane's every string passes) is refused, naming the string and what
+  it holds, and nothing is written; so are a course's `--title` and its
+  `--group` names.
+- `status` prints the groups and lines in force and each held item that
+  has no line (`unworded`), so a compacted chat reads them back and sees
+  what it hasn't worded; `status --pane --json` counts each group's
+  items ([`status.md`](status.md#the-panes-snapshot)).
 
 ## Claims that grow on first write
 
