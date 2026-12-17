@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0045 — The pane's snapshot and its groups
@@ -148,32 +148,32 @@ None. Nick signed off the pane's look; what feeds it is technical.
 
 ## Acceptance criteria
 
-- [ ] On a fixture whose every `shuyi-crew.ron` command writes a marker
+- [x] On a fixture whose every `shuyi-crew.ron` command writes a marker
       file and exits 1, `status --pane --json` exits 0, validates
       against its schema, and the marker file doesn't exist.
-- [ ] The fixture's runs cover all six states; a run held by a blocker,
+- [x] The fixture's runs cover all six states; a run held by a blocker,
       a claim, a problem, a failing check and a waiting question each
       gets the right state, and its `reason` is the conductor's line
       where the fixture wrote one and `null` where it didn't.
-- [ ] Every user string in the answer (reasons, group names and lines,
+- [x] Every user string in the answer (reasons, group names and lines,
       titles) passes `plain::check` on a fixture whose titles, branches
       and holds name ids, paths and every hold code; `groups` refuses a
       name or a line holding an id, a branch, a path or a hold code.
-- [ ] After `groups` names three groups and moves one item between
+- [x] After `groups` names three groups and moves one item between
       them, the snapshot counts each group's ready, running, waiting and
       landed items, the moved item in its new group, and an item in no
       group under `null`; a later call changing one line leaves the
       other groups and lines as they were; `groups` without a fresh
       `--ack` is refused.
-- [ ] Without 0054's `review` events, `reviews` is `{waiting: 0,
+- [x] Without 0054's `review` events, `reviews` is `{waiting: 0,
       batch: 0}` and every run's `review` is `null`, and the schema
       requires both fields.
-- [ ] Two calls on one store give the same bytes; `--since` with that
+- [x] Two calls on one store give the same bytes; `--since` with that
       digest answers `unchanged`, and after one more journal event it
       doesn't.
-- [ ] A plan written from idle starts a new landed window; one written
+- [x] A plan written from idle starts a new landed window; one written
       while a run is open keeps the old one.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -187,6 +187,64 @@ None. Nick signed off the pane's look; what feeds it is technical.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+What was done:
+
+- **`shuyi-crew-plan`** gains `plain` (`plain::check` and the list of
+  every hold code) and `pane` (the run-state rule, the merge of `groups`
+  events, the per-group counts, the landed-window rule and the snapshot
+  itself), each with a golden table; it still builds without `std`, and
+  `no_floats` passes. Its `status` gives back the groups and lines in
+  force and the held items no line words (`unworded`, cut after the
+  rule ids).
+- **`shuyi-crew groups`** writes one `groups` event under a fresh read
+  id; `plan` and `status` write `<git common dir>/shuyi-crew/pane/plan.json`;
+  `status --pane --json` (schema `status-pane` v1) reads the journal,
+  that file, `shuyi-crew.ron` and the machine, and nothing else.
+- Docs: `docs/status.md` (*The pane's snapshot*), `docs/live-state.md`
+  (*The conductor's groups and lines*); the `conduct` skill names the
+  groups at a course's start, words each hold, and revises groups.
+- 3732 and 0050 were done, so `goal` is the course's title, a course is
+  the landed window, the course's groups are the first set `groups`
+  revises, and `cap` carries 0050's `usage` and `why` (outside the
+  digest, as in `status`). 3730, 3751, 0039, 3710 and 0054 weren't:
+  `threads` is `[]`, `questions` 0, `level` `null`, `reviews` `{0, 0}`
+  and every run's `review` `null`.
+
+Choices a reader wouldn't expect:
+
+- **`status`'s JSON moved the groups.** `course.groups` is gone; the
+  groups in force are top-level `groups` (each with its `line`), beside
+  `lines` and `unworded`, since groups stand without a course too (the
+  conduct skill runs "the ready tickets" with none). 3732's
+  `course.groups` was never released. This touched
+  `crates/shuyi-crew/schemas/status.v1.json`, outside Scope's list.
+- **`course` holds its `--title` and `--group` names to
+  `plain::check`** too (`crates/shuyi-crew/src/course.rs`, outside
+  Scope's list): the title is the pane's goal.
+- **`plain::check` is a rule of tokens, without a dictionary.** A
+  one-word hold code (`blocked`, `cap`, `question`, …) is refused only
+  where it reads as a code (the whole string, in backticks or brackets,
+  before a `:`, after `code:`), so "after your question" passes; a code
+  with a `-` and the planner's `<item> waits:` line are refused anywhere.
+  A known id or branch counts only when it holds a digit or a mark (a
+  one-word branch reads as a word); four digits in a row read as an id,
+  so a year does too.
+- **The landed window** starts at the first plan written, and anew only
+  at a plan written from idle (no run open, the last plan queued nothing)
+  that itself queues work. A plan from idle that queues nothing keeps
+  it, so a stretch's landings stay counted while it ends instead of
+  dropping to none at its last plan.
+- **The plan file keeps every title the plan saw**, not only its rows'
+  titles: a running item is in no plan row, and the pane names it by its
+  title.
+- **"A waiting question"** in the fixture is an item held for the user's
+  decision (code `human`): the program feeds the plan no blocking
+  question yet; 3751's posted items set the snapshot's `question`.
+
+Coordinated: told 0076, 0066, 0071, 0075, 0044 and 0070 of the files at
+the start and of `status.v1.json` and `course.rs` later; none answered
+before the PR.
+
+Follow-ups: 0077 (status v1's held rows refuse the codes 3732 and 0018
+added: `status --json` on a course with a `human` hold fails its own
+schema).
