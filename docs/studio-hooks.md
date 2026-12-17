@@ -64,7 +64,8 @@ in the same command names, ignored or not. The hook runs before the
 whole command, so in `git add new.rs && git commit -m x` the new file
 isn't staged yet; the superset means a compound command can't slip it
 past, and `git add -f ignored.rs && git commit` is checked too: a forced
-add of a folder takes the ignored files under it (`git ls-files --others
+add takes the ignored files its pathspecs match (a folder, `.`, a glob, or
+the whole tree for `-fA`), as git matches them (`git ls-files --others
 --ignored`, which only reads). A commit whose `-C` names another
 worktree is checked in that worktree, with its `shuyi-crew.ron`; one
 that names no Crew worktree is not checked. The claim is made, as the

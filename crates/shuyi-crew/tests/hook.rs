@@ -380,7 +380,14 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
     fs::create_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(b.join("gen/held.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
     denied("git add -f gen && git commit -m x");
+    // A forced glob, quoted as a shell passes it to git.
+    denied("git add -f 'gen/*' && git commit -m x");
     fs::remove_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    // A forced add of the whole tree, from its root.
+    fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    denied("git add -f . && git commit -m x");
+    denied("git add -fA && git commit -m x");
+    fs::remove_file(b.join("ignored.rs")).unwrap_or_else(|e| panic!("{e}"));
     // A commit whose `-C` names `b`, from `a`, whose own claims refuse
     // nothing: `b`'s status is what is checked.
     fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
@@ -565,6 +572,18 @@ fn an_unreadable_store_gives_the_failure_line_once_a_session() {
     let mut other = input.clone();
     other["session_id"] = json!("s2");
     assert!(hook(&b, "claude-code", event, &other).contains("checks are off"));
+    // A commit whose claim fails on the store fails open too: the line,
+    // never a deny.
+    fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    let commit = json!({
+        "session_id": "s3",
+        "cwd": b.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -am x"},
+    });
+    let said = hook(&b, "claude-code", "PreToolUse", &commit);
+    assert!(said.contains("checks are off"), "{said}");
+    assert!(!is_deny("claude-code", &said), "{said}");
 }
 
 #[test]
@@ -691,4 +710,70 @@ fn a_claim_pending_whose_process_is_gone_refuses_no_check() {
     fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
     let out = crew(&b, &["claim", "--check", "rules.txt"]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+/// An `origin` that never answers: a listener, kept open while the test
+/// runs, that never accepts. Returns it and its URL.
+fn stalled_origin() -> (std::net::TcpListener, String) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+    let port = listener
+        .local_addr()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .port();
+    (listener, format!("git://127.0.0.1:{port}/stalled.git"))
+}
+
+#[test]
+fn a_commit_whose_claim_times_out_is_denied_and_its_json_says_so() {
+    let main = folder("stalled-commit/repo");
+    project(&main);
+    // A short network deadline, on `main`, so the worktrees have it.
+    let ron = fs::read_to_string(main.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron.replacen(
+        "    land:",
+        "    deadlines: (network_git_secs: 2),\n    land:",
+        1,
+    );
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "-am", "deadline"]);
+    let (_listener, url) = stalled_origin();
+    git(&main, &["remote", "set-url", "origin", &url]);
+    let b = worktree(&main, "b");
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+
+    let commit = json!({
+        "session_id": "s",
+        "cwd": b.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m x"},
+    });
+    let said = hook(&b, "claude-code", "PreToolUse", &commit);
+    assert!(is_deny("claude-code", &said), "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}"));
+    let reason = v["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(reason.contains("didn't answer in time"), "{said}");
+    assert!(
+        v["systemMessage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("held the commit back"),
+        "{said}"
+    );
+
+    let out = crew(&b, &["claim", "--staged", "--json"]);
+    // A timeout is an error, not a refusal (ticket 0062).
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    assert_eq!(v["ok"], false, "{v}");
+    assert_eq!(v["refused"], json!([]), "{v}");
+    assert!(
+        v["agent"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Try again"),
+        "{v}"
+    );
 }

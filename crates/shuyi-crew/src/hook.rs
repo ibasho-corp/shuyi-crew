@@ -447,15 +447,20 @@ impl Call<'_> {
         for c in calls.iter().filter(|c| c.sub == "add") {
             let base = c.dirs.iter().fold(self.cwd.to_path_buf(), |b, d| b.join(d));
             for p in added(&c.args) {
-                let Some(p) = repo_relative(root, &base, &p) else {
-                    continue;
-                };
-                // A forced add of a folder stages the ignored files under
-                // it, which the status doesn't list.
-                if forced(&c.args) {
-                    paths.extend(ignored_under(root, &p)?);
+                if let Some(p) = repo_relative(root, &base, &p) {
+                    paths.push(p);
                 }
-                paths.push(p);
+            }
+            // A forced add stages the ignored files its pathspecs match,
+            // which the status doesn't list: a folder, `.`, a glob. Git
+            // matches them itself, from the folder the add runs in.
+            if forced(&c.args) && base.is_dir() {
+                let mut specs = pathspecs(&c.args);
+                // `-A` with no pathspec is the whole tree.
+                if specs.is_empty() && short_or_long(&c.args, 'A', "--all") {
+                    specs.push(":/".to_owned());
+                }
+                paths.extend(ignored_matching(&base, &specs)?);
             }
         }
         paths.sort();
@@ -690,44 +695,64 @@ fn segments(command: &str) -> Vec<Vec<String>> {
     segments
 }
 
-/// The paths a `git add`'s `args` name: the words that aren't options,
-/// every word after `--`; no glob, no `.`-only pathspec (the worktree's
-/// own status lists those).
-fn added(args: &[String]) -> Vec<String> {
-    let mut paths = Vec::new();
+/// A `git add`'s pathspecs: the words of `args` that aren't options, and
+/// every word after `--`.
+fn pathspecs(args: &[String]) -> Vec<String> {
+    let mut specs = Vec::new();
     let mut options = true;
     for a in args {
         if options && a == "--" {
             options = false;
-        } else if options && a.starts_with('-') {
-        } else if !a.contains(['*', '?', '[']) && !a.starts_with(':') {
-            paths.push(a.clone());
+        } else if !(options && a.starts_with('-')) {
+            specs.push(a.clone());
         }
     }
-    paths
+    specs
+}
+
+/// The paths a `git add`'s `args` name as they are: its pathspecs but
+/// globs and magic (`:`), which [`ignored_matching`] and the worktree's
+/// status cover.
+fn added(args: &[String]) -> Vec<String> {
+    pathspecs(args)
+        .into_iter()
+        .filter(|a| !a.contains(['*', '?', '[']) && !a.starts_with(':'))
+        .collect()
 }
 
 /// Whether a `git add`'s `args` force it (`-f`, `--force`, or `f` in a
 /// cluster of short options).
 fn forced(args: &[String]) -> bool {
+    short_or_long(args, 'f', "--force")
+}
+
+/// Whether `args`, before any `--`, give the option `long`, or `short` alone
+/// or in a cluster of short options.
+fn short_or_long(args: &[String], short: char, long: &str) -> bool {
     args.iter().take_while(|a| *a != "--").any(|a| {
-        a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('f'))
+        a == long || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains(short))
     })
 }
 
-/// The ignored, untracked files under `path` (repository-relative) in the
-/// worktree `root`: what a forced add of it stages. The index is only read.
-fn ignored_under(root: &Path, path: &str) -> Result<Vec<String>, String> {
-    let args = [
+/// The ignored, untracked files that `specs`, pathspecs given in the
+/// folder `dir`, match, relative to its worktree's root: what a forced add
+/// of them stages. Git matches them (a folder, `.`, a glob, magic); the
+/// index is only read. No pathspec matches nothing.
+fn ignored_matching(dir: &Path, specs: &[String]) -> Result<Vec<String>, String> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec![
         "ls-files",
         "-z",
         "--others",
         "--ignored",
         "--exclude-standard",
+        "--full-name",
         "--",
-        path,
     ];
-    let out = git::run(root, &args)?;
+    args.extend(specs.iter().map(String::as_str));
+    let out = git::run(dir, &args)?;
     if !out.status.success() {
         return Err(format!(
             "`git {}` failed: {}",
