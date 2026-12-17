@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/status-pane.v1.json",
+  "title": "shuyi-crew/status-pane/v1: the answer of `shuyi-crew status --pane --json`",
+  "description": "Everything Shuyi Studio's pane draws, in one answer read from the store alone: the journal, the last plan `plan` or `status` wrote (`<git common dir>/shuyi-crew/pane/plan.json`), `shuyi-crew.ron` and the machine for the cap. It runs no project command and fetches nothing (ticket 0045, docs/status.md). No clock: an age is a count of journal events. Every user string (`goal`, a run's `title` and `reason`, a group's `name` and `line`) passes `plain::check`: no item id, branch, file path or hold code; a title that doesn't is null. `item` is a key, never drawn. `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and the `usage` and `why` of `cap`: two calls on one store give the same digest. With `--since <digest>` and nothing changed, the answer is `{\"unchanged\": <digest>}` alone. A test checks real answers against this file.",
+  "oneOf": [
+    { "$ref": "#/$defs/answer" },
+    { "$ref": "#/$defs/unchanged" }
+  ],
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "words": {
+      "description": "The conductor's words or the project's, for the user; null when there are none.",
+      "type": ["string", "null"]
+    },
+    "unchanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unchanged"],
+      "properties": {
+        "unchanged": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "digest", "cap", "goal", "level", "runs", "threads", "questions", "reviews", "groups", "plan_age"],
+      "properties": {
+        "schema": { "const": "shuyi-crew/status-pane/v1" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "cap": {
+          "description": "The run's cap and what bound it, as `status` gives it (tickets 0003, 0050); null when the machine can't be measured.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cap", "agents", "sessions", "bound", "sessions_bound"],
+              "properties": {
+                "cap": { "type": "integer", "minimum": 0 },
+                "agents": { "type": ["integer", "null"], "minimum": 1 },
+                "sessions": { "type": "integer", "minimum": 0 },
+                "bound": { "enum": ["agents", "machine", "usage"] },
+                "sessions_bound": { "enum": ["cores", "memory", "disk"] },
+                "usage": {
+                  "description": "The harness's usage windows in force (ticket 0050): present only when a reading counts. Outside the digest.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["window", "used", "resets_at", "resets_in", "age"],
+                    "properties": {
+                      "window": { "enum": ["five_hour", "seven_day"] },
+                      "used": { "type": "integer", "minimum": 0, "maximum": 100 },
+                      "resets_at": { "type": "integer", "minimum": 0 },
+                      "resets_in": { "type": "integer", "minimum": 0 },
+                      "age": { "type": "integer", "minimum": 0 }
+                    }
+                  }
+                },
+                "why": {
+                  "description": "Why the cap is what it is, in plain words: present only with `usage`. Outside the digest.",
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "goal": {
+          "description": "The course's title in the user's words (ticket 3732); null with no course, or a course with no title.",
+          "$ref": "#/$defs/words"
+        },
+        "level": {
+          "description": "How much the user is asked (3710's `direction`): null until 3710.",
+          "type": ["string", "null"]
+        },
+        "runs": {
+          "description": "Each piece on the board: the course's items, or the last plan's, then the open runs' and (with no course) those landed in this stretch of work.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "title", "group", "state", "reason", "review"],
+            "properties": {
+              "item": { "type": "string", "description": "A key, never drawn." },
+              "title": { "$ref": "#/$defs/words" },
+              "group": { "$ref": "#/$defs/words" },
+              "state": {
+                "description": "needs-you before snag before waiting before working before queued; landed when it landed in this stretch and no run of it is open.",
+                "enum": ["working", "needs-you", "waiting", "snag", "landed", "queued"]
+              },
+              "reason": {
+                "description": "The conductor's line for the item, else its group's, else null: never a word of the CLI's own.",
+                "$ref": "#/$defs/words"
+              },
+              "review": {
+                "description": "The review it waits for (0054's `review` event): null until 0054.",
+                "enum": ["sign-off", "batch", null]
+              }
+            }
+          }
+        },
+        "threads": {
+          "description": "Each pair of runs that talk, and its unread messages (3730's read marks): empty until 3730.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["runs", "unread"],
+            "properties": {
+              "runs": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2 },
+              "unread": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "questions": {
+          "description": "The questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "reviews": {
+          "description": "The pull requests waiting for the user's review (0054): held for a sign-off, and landed in the course's end review.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["waiting", "batch"],
+          "properties": {
+            "waiting": { "type": "integer", "minimum": 0 },
+            "batch": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "groups": {
+          "description": "One per group the conductor named, in its order, then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a run open), waiting (held in the last plan) and landed (in this stretch).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "ready", "running", "waiting", "landed", "line"],
+            "properties": {
+              "name": { "$ref": "#/$defs/words" },
+              "ready": { "type": "integer", "minimum": 0 },
+              "running": { "type": "integer", "minimum": 0 },
+              "waiting": { "type": "integer", "minimum": 0 },
+              "landed": { "type": "integer", "minimum": 0 },
+              "line": { "$ref": "#/$defs/words" }
+            }
+          }
+        },
+        "plan_age": {
+          "description": "The journal events since the last plan was written; null when none was.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

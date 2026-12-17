@@ -1,0 +1,846 @@
+//! Shuyi Studio's pane (ticket 0045): `shuyi-crew status --pane --json`,
+//! everything the pane draws in one store-only answer.
+//!
+//! The program reads the journal and the last plan written; this module
+//! decides, with no I/O and no clock:
+//!
+//! - [`run_state`]: a run's state from what the store says of its item,
+//!   needs-you before snag before waiting before working before queued,
+//!   a landed item with no run open landed;
+//! - [`merge`]: the conductor's groups and lines in force, from the
+//!   course's groups and each `groups` event after it;
+//! - [`counts`]: each group's ready, running, waiting and landed items;
+//! - [`window`]: where this stretch of work's landed items start;
+//! - [`pane`]: the snapshot, every user string through
+//!   [`check`](crate::plain::check) or left out.
+//!
+//! It adds no word of its own: a user reads the conductor's line, an
+//! item's title, or nothing.
+
+use alloc::borrow::ToOwned;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use serde::Serialize;
+
+use crate::model::Code;
+use crate::plain::{Known, check};
+use crate::status::CapLine;
+
+/// A run's state, as the pane colours it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunState {
+    /// Its worker is at it.
+    Working,
+    /// It waits on the user: a decision, a setup, a sign-off, a question.
+    NeedsYou,
+    /// It waits on other work: a blocker, a claim, the cap, a score.
+    Waiting,
+    /// Something went wrong: a failing check, a blocking problem, too many
+    /// failed attempts.
+    Snag,
+    /// It landed in this stretch of work.
+    Landed,
+    /// It is ready and the plan starts it.
+    Queued,
+}
+
+/// An item's row in the last plan written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// To run.
+    Run,
+    /// To run as speculative.
+    Speculative,
+    /// Held, with its code.
+    Held(Code),
+}
+
+/// What the store says of one item, for [`run_state`] and [`tally`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact the store reads; the state rule weighs them all"
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Signals {
+    /// Its row in the last plan written, if it has one.
+    pub row: Option<Row>,
+    /// A run of it is open.
+    pub open: bool,
+    /// It landed in this stretch of work.
+    pub landed: bool,
+    /// Its last landing's checks failed, and its run hasn't ended since.
+    pub failing_check: bool,
+    /// A blocking problem holds it.
+    pub blocking_problem: bool,
+    /// A claim its run made was refused, and the refusal is open.
+    pub refused_claim: bool,
+    /// A question it waits on is posted for the user (3751's).
+    pub question: bool,
+}
+
+/// The state of the item `s` says, `None` when nothing places it.
+///
+/// Landed when it landed in this stretch and no run of it is open; else
+/// the first of needs-you (a question, a hold for the user), snag (a
+/// failing check, a blocking problem, a `failed` or `problem` hold),
+/// waiting (a refused claim, any other hold), working (a run open) and
+/// queued (to run, or to run as speculative).
+pub fn run_state(s: &Signals) -> Option<RunState> {
+    if s.landed && !s.open {
+        return Some(RunState::Landed);
+    }
+    let held = match s.row {
+        Some(Row::Held(code)) => Some(code),
+        _ => None,
+    };
+    let needs_you = s.question || matches!(held, Some(Code::Human | Code::Question));
+    let snag =
+        s.failing_check || s.blocking_problem || matches!(held, Some(Code::Failed | Code::Problem));
+    let waiting = s.refused_claim || held.is_some();
+    let queued = matches!(s.row, Some(Row::Run | Row::Speculative));
+    [
+        (needs_you, RunState::NeedsYou),
+        (snag, RunState::Snag),
+        (waiting, RunState::Waiting),
+        (s.open, RunState::Working),
+        (queued, RunState::Queued),
+    ]
+    .into_iter()
+    .find_map(|(yes, state)| yes.then_some(state))
+}
+
+/// Where an item counts in its group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tally {
+    /// Queued in the last plan.
+    Ready,
+    /// A run of it is open.
+    Running,
+    /// Held in the last plan.
+    Waiting,
+    /// Landed in this stretch.
+    Landed,
+}
+
+/// Where the item `s` says counts: landed with no run open, running,
+/// queued in the last plan, or held there; `None` when none.
+pub fn tally(s: &Signals) -> Option<Tally> {
+    if s.landed && !s.open {
+        return Some(Tally::Landed);
+    }
+    if s.open {
+        return Some(Tally::Running);
+    }
+    match s.row? {
+        Row::Run | Row::Speculative => Some(Tally::Ready),
+        Row::Held(_) => Some(Tally::Waiting),
+    }
+}
+
+/// A group in force: its name, its items, and the conductor's line for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    /// Its name, in the user's words.
+    pub name: String,
+    /// Its items.
+    pub items: Vec<String>,
+    /// The conductor's line for it, if any.
+    pub line: Option<String>,
+}
+
+/// What a line is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineFor {
+    /// A group, by name.
+    Group(String),
+    /// An item, by id.
+    Item(String),
+}
+
+/// One `groups` event: the groups it gives and the lines it writes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    /// Each group it gives, with its items: none removes the group.
+    pub groups: Vec<(String, Vec<String>)>,
+    /// Each line it writes: `None` clears it.
+    pub lines: Vec<(LineFor, Option<String>)>,
+}
+
+/// The groups and lines in force.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grouping {
+    /// The groups, in the order they were first named.
+    pub groups: Vec<Group>,
+    /// Each item's line.
+    pub lines: BTreeMap<String, String>,
+}
+
+impl Grouping {
+    /// The group `item` is in, if any.
+    pub fn group_of(&self, item: &str) -> Option<&Group> {
+        self.groups
+            .iter()
+            .find(|g| g.items.iter().any(|i| i == item))
+    }
+
+    /// The conductor's line for `item`: its own, else its group's.
+    pub fn line_of(&self, item: &str) -> Option<&str> {
+        self.lines
+            .get(item)
+            .map(String::as_str)
+            .or_else(|| self.group_of(item).and_then(|g| g.line.as_deref()))
+    }
+
+    /// Applies `change`: a group given replaces that group's items (an
+    /// item is in one group, so naming it in another moves it), a group
+    /// given with no items is removed with its line, and a line replaces
+    /// that group's or item's line, `None` clearing it. A line for a group
+    /// not in force is passed over.
+    pub fn apply(&mut self, change: &Change) {
+        for (name, items) in &change.groups {
+            let mut seen = BTreeSet::new();
+            let items: Vec<String> = items
+                .iter()
+                .filter(|i| seen.insert(i.as_str()))
+                .cloned()
+                .collect();
+            for g in self.groups.iter_mut().filter(|g| g.name != *name) {
+                g.items.retain(|i| !items.contains(i));
+            }
+            let at = self.groups.iter().position(|g| g.name == *name);
+            match (at, items.is_empty()) {
+                (Some(at), true) => {
+                    self.groups.remove(at);
+                }
+                (Some(at), false) => self.groups[at].items = items,
+                (None, true) => {}
+                (None, false) => self.groups.push(Group {
+                    name: name.clone(),
+                    items,
+                    line: None,
+                }),
+            }
+        }
+        for (target, line) in &change.lines {
+            match target {
+                LineFor::Group(name) => {
+                    if let Some(g) = self.groups.iter_mut().find(|g| g.name == *name) {
+                        g.line.clone_from(line);
+                    }
+                }
+                LineFor::Item(item) => match line {
+                    Some(line) => {
+                        self.lines.insert(item.clone(), line.clone());
+                    }
+                    None => {
+                        self.lines.remove(item);
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// The groups and lines in force: the course's groups (`start`, with no
+/// lines), then each change in order.
+pub fn merge(start: &[(String, Vec<String>)], changes: &[Change]) -> Grouping {
+    let mut grouping = Grouping::default();
+    grouping.apply(&Change {
+        groups: start.to_vec(),
+        lines: Vec::new(),
+    });
+    for change in changes {
+        grouping.apply(change);
+    }
+    grouping
+}
+
+/// A group's counts, as the pane's "up next" draws them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct GroupCount {
+    /// Its name: `null` for the items in no group.
+    pub name: Option<String>,
+    /// Its items queued in the last plan.
+    pub ready: u32,
+    /// Its items with a run open.
+    pub running: u32,
+    /// Its items held in the last plan.
+    pub waiting: u32,
+    /// Its items landed in this stretch.
+    pub landed: u32,
+    /// The conductor's line for it, or `null`.
+    pub line: Option<String>,
+}
+
+impl GroupCount {
+    fn add(&mut self, tally: Option<Tally>) {
+        let slot = match tally {
+            Some(Tally::Ready) => &mut self.ready,
+            Some(Tally::Running) => &mut self.running,
+            Some(Tally::Waiting) => &mut self.waiting,
+            Some(Tally::Landed) => &mut self.landed,
+            None => return,
+        };
+        *slot = slot.saturating_add(1);
+    }
+}
+
+/// Each group's counts of `items` (the course's, each with its tally), in
+/// the groups' order, then the items in no group under `name: null`,
+/// when one of `items` is in none.
+pub fn counts(grouping: &Grouping, items: &[(String, Option<Tally>)]) -> Vec<GroupCount> {
+    let mut out: Vec<GroupCount> = grouping
+        .groups
+        .iter()
+        .map(|g| GroupCount {
+            name: Some(g.name.clone()),
+            line: g.line.clone(),
+            ..GroupCount::default()
+        })
+        .collect();
+    let mut none: Option<GroupCount> = None;
+    for (item, tally) in items {
+        let at = grouping
+            .groups
+            .iter()
+            .position(|g| g.items.iter().any(|i| i == item));
+        match at {
+            Some(at) => out[at].add(*tally),
+            None => none.get_or_insert_with(GroupCount::default).add(*tally),
+        }
+    }
+    out.extend(none);
+    out
+}
+
+/// The last plan written, as [`window`] reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastPlan {
+    /// Its landed window's first event: items landed after it count.
+    pub window: u64,
+    /// Whether it queued an item (to run, or to run as speculative).
+    pub queued: bool,
+}
+
+/// The landed window of a plan written now, `events` the journal's last
+/// event's number: it starts a new one (at `events`) when it is the first
+/// written, or when it is written from idle (no run open, and the last
+/// plan queued nothing) and queues work; else it keeps the last one's.
+/// So a stretch of work's landed items stay counted while it ends, and
+/// the next stretch starts from none.
+pub fn window(last: Option<LastPlan>, open: bool, queues: bool, events: u64) -> u64 {
+    match last {
+        None => events,
+        Some(last) if !open && !last.queued && queues => events,
+        Some(last) => last.window,
+    }
+}
+
+/// One item on the pane's board, as the program read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PaneItem {
+    /// Its id.
+    pub id: String,
+    /// Its title, as the project lists it.
+    pub title: Option<String>,
+    /// What the store says of it.
+    pub signals: Signals,
+}
+
+/// What the program read, for [`pane`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PaneInput {
+    /// The run's cap, if measured.
+    pub cap: Option<CapLine>,
+    /// The course's title in the user's words, if a course is in force.
+    pub goal: Option<String>,
+    /// The board's items: the course's, or the last plan's, then the open
+    /// runs' and the landed ones', each once.
+    pub items: Vec<PaneItem>,
+    /// The groups and lines in force.
+    pub grouping: Grouping,
+    /// The journal events since the last plan written, if one was.
+    pub plan_age: Option<u64>,
+    /// The ids and branches a user string is checked against.
+    pub ids: Vec<String>,
+    /// The run branches.
+    pub branches: Vec<String>,
+}
+
+/// One run on the board.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PaneRun {
+    /// Its item: a key, never drawn.
+    pub item: String,
+    /// Its title, `null` when the project gives none or it isn't plain.
+    pub title: Option<String>,
+    /// Its group, `null` when it is in none.
+    pub group: Option<String>,
+    /// Its state.
+    pub state: RunState,
+    /// The conductor's line for it, else its group's, else `null`.
+    pub reason: Option<String>,
+    /// The review it waits for (0054's): `null` until 0054.
+    pub review: Option<String>,
+}
+
+/// Two runs that talk, and the unread messages between them (3730's):
+/// none until 3730.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Thread {
+    /// The two runs' items.
+    pub runs: [String; 2],
+    /// The unread messages.
+    pub unread: u32,
+}
+
+/// The pull requests waiting for the user's review (0054's).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Reviews {
+    /// Held for a sign-off.
+    pub waiting: u32,
+    /// Landed, in the course's end review.
+    pub batch: u32,
+}
+
+/// The snapshot, before its schema, digest and usage window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Pane {
+    /// The run's cap and what bound it.
+    pub cap: Option<CapLine>,
+    /// The course's title in the user's words, `null` without one.
+    pub goal: Option<String>,
+    /// How much the user is asked (3710's `direction`): `null` until 3710.
+    pub level: Option<String>,
+    /// The board's runs.
+    pub runs: Vec<PaneRun>,
+    /// The threads (3730's).
+    pub threads: Vec<Thread>,
+    /// The questions waiting for the user (3751's, 0039's).
+    pub questions: u32,
+    /// The reviews waiting (0054's).
+    pub reviews: Reviews,
+    /// Each group's counts.
+    pub groups: Vec<GroupCount>,
+    /// The journal events since the last plan written, `null` when none was.
+    pub plan_age: Option<u64>,
+}
+
+/// The snapshot of `input`. Every user string (the goal, a title, a
+/// group's name or line, a reason) passes [`check`] against the input's
+/// ids and branches, or is `null`.
+pub fn pane(input: &PaneInput) -> Pane {
+    let known = Known {
+        ids: &input.ids,
+        branches: &input.branches,
+    };
+    let plain = |text: Option<&str>| -> Option<String> {
+        text.filter(|t| !t.trim().is_empty() && check(t, known).is_ok())
+            .map(ToOwned::to_owned)
+    };
+    let grouping = &input.grouping;
+    let runs = input
+        .items
+        .iter()
+        .filter_map(|item| {
+            Some(PaneRun {
+                state: run_state(&item.signals)?,
+                item: item.id.clone(),
+                title: plain(item.title.as_deref()),
+                group: plain(grouping.group_of(&item.id).map(|g| g.name.as_str())),
+                reason: plain(grouping.line_of(&item.id)),
+                review: None,
+            })
+        })
+        .collect();
+    let tallies: Vec<(String, Option<Tally>)> = input
+        .items
+        .iter()
+        .map(|i| (i.id.clone(), tally(&i.signals)))
+        .collect();
+    let groups = counts(grouping, &tallies)
+        .into_iter()
+        .map(|mut g| {
+            g.line = plain(g.line.as_deref());
+            g
+        })
+        .filter(|g| g.name.is_none() || plain(g.name.as_deref()).is_some())
+        .collect();
+    Pane {
+        cap: input.cap.clone(),
+        goal: plain(input.goal.as_deref()),
+        level: None,
+        runs,
+        threads: Vec::new(),
+        questions: 0,
+        reviews: Reviews::default(),
+        groups,
+        plan_age: input.plan_age,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    use alloc::vec;
+
+    const fn signals(row: Option<Row>) -> Signals {
+        Signals {
+            row,
+            open: false,
+            landed: false,
+            failing_check: false,
+            blocking_problem: false,
+            refused_claim: false,
+            question: false,
+        }
+    }
+
+    /// `row` and the facts `facts` names: `o` a run open, `l` landed, `c` a
+    /// failing check, `p` a blocking problem, `r` a refused claim, `q` a
+    /// posted question.
+    fn with(row: Option<Row>, facts: &str) -> Signals {
+        Signals {
+            row,
+            open: facts.contains('o'),
+            landed: facts.contains('l'),
+            failing_check: facts.contains('c'),
+            blocking_problem: facts.contains('p'),
+            refused_claim: facts.contains('r'),
+            question: facts.contains('q'),
+        }
+    }
+
+    /// The state rule's golden table: what the store says, and the state.
+    fn state_table() -> Vec<(&'static str, Signals, Option<RunState>)> {
+        use RunState::*;
+        let held = |c| Some(Row::Held(c));
+        vec![
+            ("nothing", with(None, ""), None),
+            ("to run", with(Some(Row::Run), ""), Some(Queued)),
+            (
+                "speculative",
+                with(Some(Row::Speculative), ""),
+                Some(Queued),
+            ),
+            ("a run open", with(None, "o"), Some(Working)),
+            ("a blocker", with(held(Code::Blocked), ""), Some(Waiting)),
+            ("the cap", with(held(Code::Cap), ""), Some(Waiting)),
+            ("hands-off", with(held(Code::HandsOff), ""), Some(Waiting)),
+            ("parked", with(held(Code::Parked), ""), Some(Waiting)),
+            ("a refused claim", with(None, "or"), Some(Waiting)),
+            ("a decision", with(held(Code::Human), ""), Some(NeedsYou)),
+            (
+                "a blocking question",
+                with(held(Code::Question), ""),
+                Some(NeedsYou),
+            ),
+            ("a posted question", with(None, "oq"), Some(NeedsYou)),
+            ("a failing check", with(None, "oc"), Some(Snag)),
+            (
+                "a blocking problem",
+                with(held(Code::Problem), "p"),
+                Some(Snag),
+            ),
+            (
+                "failed past its bound",
+                with(held(Code::Failed), ""),
+                Some(Snag),
+            ),
+            (
+                "needs-you before snag",
+                with(held(Code::Human), "c"),
+                Some(NeedsYou),
+            ),
+            ("snag before waiting", with(None, "orc"), Some(Snag)),
+            (
+                "waiting before working",
+                with(held(Code::Discovered), "o"),
+                Some(Waiting),
+            ),
+            (
+                "working before queued",
+                with(Some(Row::Run), "o"),
+                Some(Working),
+            ),
+            ("landed", with(None, "l"), Some(Landed)),
+            (
+                "landed, then started again",
+                with(None, "lo"),
+                Some(Working),
+            ),
+        ]
+    }
+
+    #[test]
+    fn each_run_takes_the_state_the_table_says() {
+        let mut wrong = Vec::new();
+        for (name, s, want) in &state_table() {
+            if run_state(s) != *want {
+                wrong.push(format!("{name}: want {want:?}, got {:?}", run_state(s)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn each_item_counts_where_the_table_says() {
+        let table: &[(Signals, Option<Tally>)] = &[
+            (signals(None), None),
+            (signals(Some(Row::Run)), Some(Tally::Ready)),
+            (signals(Some(Row::Speculative)), Some(Tally::Ready)),
+            (signals(Some(Row::Held(Code::Cap))), Some(Tally::Waiting)),
+            (
+                Signals {
+                    open: true,
+                    ..signals(Some(Row::Held(Code::Human)))
+                },
+                Some(Tally::Running),
+            ),
+            (
+                Signals {
+                    landed: true,
+                    ..signals(None)
+                },
+                Some(Tally::Landed),
+            ),
+        ];
+        for (s, want) in table {
+            assert_eq!(tally(s), *want, "{s:?}");
+        }
+    }
+
+    fn group(name: &str, items: &[&str]) -> (String, Vec<String>) {
+        (
+            name.to_owned(),
+            items.iter().map(|i| (*i).to_owned()).collect(),
+        )
+    }
+
+    fn line(target: LineFor, words: Option<&str>) -> (LineFor, Option<String>) {
+        (target, words.map(ToOwned::to_owned))
+    }
+
+    fn names(g: &Grouping) -> Vec<(String, Vec<String>, Option<String>)> {
+        g.groups
+            .iter()
+            .map(|g| (g.name.clone(), g.items.clone(), g.line.clone()))
+            .collect()
+    }
+
+    /// The merge's golden table: the course's groups, the changes after
+    /// it, and the groups and lines in force.
+    #[test]
+    fn the_groups_in_force_merge_as_the_table_says() {
+        let start = [group("lighting", &["1", "2"]), group("shadows", &["3"])];
+        let s = |t: &str| Some(t.to_owned());
+        // A group given replaces its items; naming an item in another
+        // group moves it; a new group goes last.
+        let moved = merge(
+            &start,
+            &[Change {
+                groups: vec![group("shadows", &["3", "2"]), group("tests", &["4"])],
+                lines: vec![],
+            }],
+        );
+        assert_eq!(
+            names(&moved),
+            vec![
+                ("lighting".to_owned(), vec!["1".to_owned()], None),
+                (
+                    "shadows".to_owned(),
+                    vec!["3".to_owned(), "2".to_owned()],
+                    None
+                ),
+                ("tests".to_owned(), vec!["4".to_owned()], None),
+            ]
+        );
+        // Lines: a group's and an item's; a later call changing one line
+        // leaves the rest as they were.
+        let worded = merge(
+            &start,
+            &[
+                Change {
+                    groups: vec![],
+                    lines: vec![
+                        line(LineFor::Group("shadows".to_owned()), Some("after lighting")),
+                        line(LineFor::Item("1".to_owned()), Some("after your answer")),
+                        line(LineFor::Group("nowhere".to_owned()), Some("lost")),
+                    ],
+                },
+                Change {
+                    groups: vec![],
+                    lines: vec![line(
+                        LineFor::Group("shadows".to_owned()),
+                        Some("after the sky"),
+                    )],
+                },
+            ],
+        );
+        assert_eq!(worded.groups[1].line, s("after the sky"));
+        assert_eq!(worded.groups[0].line, None);
+        assert_eq!(worded.line_of("1"), Some("after your answer"));
+        assert_eq!(worded.line_of("3"), Some("after the sky"));
+        assert_eq!(worded.line_of("2"), None);
+        assert_eq!(worded.line_of("9"), None);
+        // `<target>=` clears; a group given no items is removed with its
+        // line, and its items are in none.
+        let cleared = merge(
+            &start,
+            &[
+                Change {
+                    groups: vec![],
+                    lines: vec![
+                        line(LineFor::Group("shadows".to_owned()), Some("after lighting")),
+                        line(LineFor::Item("1".to_owned()), Some("after your answer")),
+                    ],
+                },
+                Change {
+                    groups: vec![group("shadows", &[])],
+                    lines: vec![line(LineFor::Item("1".to_owned()), None)],
+                },
+            ],
+        );
+        assert_eq!(names(&cleared).len(), 1);
+        assert_eq!(cleared.group_of("3"), None);
+        assert_eq!(cleared.line_of("1"), None);
+        // Named again, a removed group starts with no line.
+        let again = merge(
+            &start,
+            &[
+                Change {
+                    groups: vec![],
+                    lines: vec![line(LineFor::Group("shadows".to_owned()), Some("x"))],
+                },
+                Change {
+                    groups: vec![group("shadows", &[])],
+                    lines: vec![],
+                },
+                Change {
+                    groups: vec![group("shadows", &["3"])],
+                    lines: vec![],
+                },
+            ],
+        );
+        assert_eq!(again.groups[1].line, None);
+        // An item named twice in one group is in it once.
+        let twice = merge(&[group("a", &["1", "1"])], &[]);
+        assert_eq!(twice.groups[0].items, vec!["1".to_owned()]);
+    }
+
+    /// The counts' golden table.
+    #[test]
+    fn each_group_counts_its_items() {
+        let mut grouping = merge(
+            &[
+                group("lighting", &["1", "2", "3"]),
+                group("shadows", &["4"]),
+            ],
+            &[],
+        );
+        grouping.groups[1].line = Some("after lighting".to_owned());
+        let items = [
+            ("1", Some(Tally::Ready)),
+            ("2", Some(Tally::Running)),
+            ("3", Some(Tally::Landed)),
+            ("4", Some(Tally::Waiting)),
+            ("5", Some(Tally::Ready)),
+            ("6", None),
+        ]
+        .map(|(i, t)| (i.to_owned(), t));
+        let got = counts(&grouping, &items);
+        let row = |name: Option<&str>, r, n, w, l, line: Option<&str>| GroupCount {
+            name: name.map(ToOwned::to_owned),
+            ready: r,
+            running: n,
+            waiting: w,
+            landed: l,
+            line: line.map(ToOwned::to_owned),
+        };
+        assert_eq!(
+            got,
+            vec![
+                row(Some("lighting"), 1, 1, 0, 1, None),
+                row(Some("shadows"), 0, 0, 1, 0, Some("after lighting")),
+                row(None, 1, 0, 0, 0, None),
+            ]
+        );
+        // Every item in a group: no `null` row.
+        assert_eq!(counts(&grouping, &items[..4]).len(), 2);
+    }
+
+    /// The window rule's golden table.
+    #[test]
+    fn a_plan_from_idle_starts_a_new_window_and_one_beside_a_run_keeps_it() {
+        let last = |window, queued| Some(LastPlan { window, queued });
+        let table: &[(&str, Option<LastPlan>, bool, bool, u64)] = &[
+            ("the first plan", None, false, false, 9),
+            ("from idle, queuing work", last(3, false), false, true, 9),
+            (
+                "from idle, queuing nothing",
+                last(3, false),
+                false,
+                false,
+                3,
+            ),
+            ("a run open", last(3, false), true, true, 3),
+            ("the last plan queued work", last(3, true), false, true, 3),
+        ];
+        for (name, last, open, queues, want) in table {
+            assert_eq!(window(*last, *open, *queues, 9), *want, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_snapshot_says_no_id_path_or_code_to_the_user() {
+        let grouping = merge(
+            &[group("lighting", &["0001"]), group("src/a.rs", &["0002"])],
+            &[Change {
+                groups: vec![],
+                lines: vec![
+                    line(LineFor::Item("0001".to_owned()), Some("after your answer")),
+                    line(LineFor::Group("lighting".to_owned()), Some("waits on 0002")),
+                ],
+            }],
+        );
+        let item = |id: &str, title: &str, row| PaneItem {
+            id: id.to_owned(),
+            title: Some(title.to_owned()),
+            signals: signals(Some(row)),
+        };
+        let input = PaneInput {
+            goal: Some("3D rendering".to_owned()),
+            items: vec![
+                item("0001", "The sky's light", Row::Held(Code::Human)),
+                item("0002", "Fix t0002-x's build", Row::Run),
+                item("0003", "`blocked`", Row::Held(Code::Blocked)),
+            ],
+            grouping,
+            plan_age: Some(2),
+            ids: vec!["0001".to_owned(), "0002".to_owned(), "0003".to_owned()],
+            branches: vec!["t0002-x".to_owned()],
+            ..PaneInput::default()
+        };
+        let p = pane(&input);
+        assert_eq!(p.goal.as_deref(), Some("3D rendering"));
+        assert_eq!(p.runs.len(), 3);
+        assert_eq!(p.runs[0].state, RunState::NeedsYou);
+        assert_eq!(p.runs[0].title.as_deref(), Some("The sky's light"));
+        assert_eq!(p.runs[0].reason.as_deref(), Some("after your answer"));
+        assert_eq!(p.runs[0].group.as_deref(), Some("lighting"));
+        assert_eq!(p.runs[1].title, None);
+        assert_eq!(p.runs[1].group, None);
+        assert_eq!(p.runs[2].title, None);
+        // The group whose name is a path is left out; the line naming an
+        // id is `null`.
+        assert_eq!(p.groups.len(), 2);
+        assert_eq!(p.groups[0].line, None);
+        assert_eq!(p.groups[1].name, None);
+        assert_eq!((p.questions, p.reviews), (0, Reviews::default()));
+        assert!(p.runs.iter().all(|r| r.review.is_none()));
+    }
+}
