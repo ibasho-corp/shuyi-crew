@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0077 — status v1's held rows take every hold code
@@ -58,12 +58,12 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `status --json` on a course whose items are held `human`,
+- [x] `status --json` on a course whose items are held `human`,
       `hands-off`, `parked`, `no-footprint` and `off-course` validates
       against `status.v1.json`.
-- [ ] A test fails when a code `code_word` gives is missing from the
+- [x] A test fails when a code `code_word` gives is missing from the
       schema's enum.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -71,10 +71,27 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`status.v1.json`'s `held` row takes the six codes it lacked
+(`no-footprint`, `human`, `hands-off`, `parked`, `failed`, `off-course`),
+so it now lists all fifteen `code_word` gives. Two tests in
+`crates/shuyi-crew/tests/status.rs`:
+
+- `the_status_schema_takes_every_hold_code_the_planner_writes` compares
+  the enum with `CODES` mapped through `code_word`, both ways: a code
+  missing from the schema fails it, and so does one the planner no
+  longer writes.
+- `status_json_validates_with_every_hold_the_program_writes` builds a
+  course whose items are held `human`, `parked`, `no-footprint`,
+  `off-course` and `failed` (a `retry.bound` of 0 and one failed landing
+  step), validates `status --json` against the schema, then switches to
+  hands-off and validates again with the item held `hands-off`. Against
+  the old schema it fails at the validation.
+
+Also a `CHANGELOG.md` line under `## Unreleased`.
+
+Follow-ups: none
+
+Guard: `the_status_schema_takes_every_hold_code_the_planner_writes`
+fails when a code the planner writes is missing from the schema, and
+`status_json_validates_with_every_hold_the_program_writes` fails when
+`status --json` with any of the six holds stops validating.

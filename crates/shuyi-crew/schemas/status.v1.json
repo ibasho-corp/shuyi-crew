@@ -25,7 +25,7 @@
       "required": ["item", "code", "why", "last", "age"],
       "properties": {
         "item": { "type": "string" },
-        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem"] },
+        "code": { "enum": ["blocked", "exclusive", "lift", "score", "cap", "question", "discovered", "cycle", "problem", "no-footprint", "human", "hands-off", "parked", "failed", "off-course"] },
         "why": { "type": "string", "maxLength": 160 },
         "last": { "$ref": "#/$defs/last" },
         "age": { "$ref": "#/$defs/age" }

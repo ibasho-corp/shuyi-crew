@@ -8,6 +8,13 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+### `shuyi-crew`
+
+- `status --json` validates against `schemas/status.v1.json` whatever
+  holds an item: a held row's `code` takes every code the planner
+  writes, `no-footprint`, `human`, `hands-off`, `parked`, `failed` and
+  `off-course` included (0077).
+
 ## 0.2.0 — the loop, fixed and hardened
 
 The 0.1.0 loop with its bugs fixed, and its claims, watcher, `plan`,
