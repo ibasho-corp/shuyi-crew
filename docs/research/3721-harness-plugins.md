@@ -169,8 +169,12 @@ made known or no:
 | Which codecs play | **known**: WebM VP8, VP9 and AV1, MP4 H.264, HEVC and AV1 answer `probably`; Ogg Theora `no` | `canPlayType` in that page |
 | A mod can open another session | **known, yes, by id**: `mcp__ccd_window__open_session_in` is on a mod's `$.tool.list()` and answers its call (its rules: `split` for another session, which the app may ask the user about first) | the mod's call; the snapshot names runs, not sessions, so the pane's thread button puts `open the session of <group>` in the chat |
 | `shuyi-crew` not on `PATH` | **known**: `$.process.run` rejects with `ENOENT` | the mod's `session.start` |
-| The rate an `isInteractive` `Svg` plays CSS and SMIL at | *pending*: the frame is script-less, so it is read from the screen | the spike's pane, on screen |
-| Raster frames (`<image>`, `data:`) in a pane `Svg` | *pending*, as above | the same |
+| The rate an `isInteractive` `Svg` plays CSS and SMIL at | **known: the screen's rate**, 240 a second on this machine's display; a linear CSS move, a SMIL move and a 240-step CSS move all ran smooth in the pane, with a rare micro-stutter under load | the frame is script-less, so the rate was measured with `requestAnimationFrame` in the same app's Chromium (240.3 over 3 s), and the pane's three moves were watched on screen (Nick) |
+| Raster frames (`<image>`, `data:`) in a pane `Svg` | **known: no in an `isInteractive` `Svg`, yes in a still one.** A `data:` PNG draws in a still pane `Svg` and not in an interactive one; in the app's browser a script-less sandboxed frame draws it, so it is the pane's own frame that refuses it | the spike's pane, on screen (Nick) |
+
+So a clip's frames in the pane are vector shapes moved by CSS or SMIL
+(the plan above), never raster frames in an interactive `Svg`; a still
+picture may be a raster in a still `Svg`.
 
 **Mobile draws nothing.** No mod pane or band draws on mobile, and under
 Remote Control from a phone the mod draws only in the host's terminal

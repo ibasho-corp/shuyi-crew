@@ -5,12 +5,15 @@
 // workers sit at desks in each room, each state in its pose; a dashed
 // thread joins two runs that talk; a legend names every emote.
 
-import { COLOR, LEGEND, LEVELS, TALK, countStates, groupCounts, groupName, runName } from './model'
+import { COLOR, LEGEND, LEVELS, TALK, countStates, groupName, runName } from './model'
 import type { Group, Run, RunState, Snapshot, Thread } from './model'
 import { SPRITE_CSS, SYMBOLS } from './sprites'
 
 /** The map's width, in its own units. */
 export const WIDTH = 336
+
+/** How many times its own size the map asks to be drawn at, the slot's width capping it. */
+export const DRAWN = 4
 
 /** The most characters one `Svg` takes. */
 export const SVG_LIMIT = 131072
@@ -258,7 +261,8 @@ function layout(snapshot: Snapshot) {
 /** The boxes of one row of rooms, each as wide as the work it holds. */
 function row(list: Room[], y: number): [Room, Box][] {
   const gap = 8
-  const weights = list.map(r => Math.max(1, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
+  // A room is never so narrow that a worker's emote covers its name.
+  const weights = list.map(r => Math.max(1.4, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
   const sum = weights.reduce((a, b) => a + b, 0)
   const room = WIDTH - gap * Math.max(0, list.length - 1)
   let x = 0
@@ -296,7 +300,10 @@ export function mapSvg(snapshot: Snapshot): string {
     })
     .join('')
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
+    // Drawn wide, so the pane draws it at the whole width it has: an
+    // `Svg` takes its markup's own width up to its slot (Nick's review,
+    // 2026-12-17: the map was too small at its own 336).
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH * DRAWN}" height="${n(height * DRAWN)}">` +
     `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}</defs>` +
     `<g stroke="#5F5E5A" stroke-linecap="round">${spokes}</g>` +
     placed.map(([r, box]) => room(r, box)).join('') +
@@ -307,13 +314,26 @@ export function mapSvg(snapshot: Snapshot): string {
   )
 }
 
-/** "Up next": a bar of the next work by group, and a chip per group. */
+/** A chip's words: the group, how many of its pieces come next, and the conductor's line. */
+export function chipWords(group: Group): string {
+  const line = group.line === null ? '' : ` · ${group.line}`
+  return `${groupName(group.name)} · ${group.ready + group.waiting} next${line}`
+}
+
+/** About how wide a chip's words draw at the chips' size. */
+function chipWidth(words: string): number {
+  return 20 + words.length * 5.3
+}
+
+/**
+ * "Up next": a bar of the next work by group, and a small chip per group
+ * with work to come, flowing in rows as pane-v4 draws them.
+ */
 export function upNextSvg(snapshot: Snapshot): string {
   const groups = snapshot.groups
   const next = groups.map(g => g.ready + g.waiting)
   const total = next.reduce((a, b) => a + b, 0)
-  const height = 16 + 20 * groups.length
-  let bar = `<rect x="0" y="0" width="${WIDTH}" height="8" rx="4" fill="#D3D1C7" opacity=".4"/>`
+  let bar = `<rect x="0" y="0" width="${WIDTH}" height="6" rx="3" fill="#D3D1C7" opacity=".4"/>`
   if (total > 0) {
     let x = 0
     const visible = next.filter(v => v > 0).length
@@ -322,23 +342,27 @@ export function upNextSvg(snapshot: Snapshot): string {
       const count = next[i] ?? 0
       if (count === 0) return
       const w = (room * count) / total
-      bar += `<rect x="${n(x)}" y="0" width="${n(w)}" height="8" rx="3" fill="${roomStyle(i).edge}"><title>${esc(groupName(g.name))}</title></rect>`
+      bar += `<rect x="${n(x)}" y="0" width="${n(w)}" height="6" rx="3" fill="${roomStyle(i).edge}"><title>${esc(groupName(g.name))}</title></rect>`
       x += w + 2
     })
   }
+  let [x, y] = [0, 12]
   const chips = groups
     .map((g, i) => {
+      if ((next[i] ?? 0) === 0) return ''
       const style = roomStyle(i)
-      const y = 16 + 20 * i
-      const line = g.line === null ? '' : ` · ${g.line}`
-      const words = `${groupName(g.name)} · ${groupCounts(g)}${line}`
-      return (
-        `<rect x="0" y="${y}" width="${WIDTH}" height="16" rx="6" fill="${style.chip}"/>` +
-        `<use href="#${style.icon}" x="4" y="${y + 2}" width="12" height="12"/>` +
-        `<text x="20" y="${y + 12}" font-size="11" fill="${style.ink}">${esc(words)}</text>`
-      )
+      const words = chipWords(g)
+      const w = Math.min(WIDTH, chipWidth(words))
+      if (x > 0 && x + w > WIDTH) [x, y] = [0, y + 18]
+      const chip =
+        `<rect x="${n(x)}" y="${y}" width="${n(w)}" height="14" rx="5" fill="${style.chip}"/>` +
+        `<use href="#${style.icon}" x="${n(x + 4)}" y="${y + 2}" width="10" height="10"/>` +
+        `<text x="${n(x + 17)}" y="${y + 10.5}" font-size="9.5" fill="${style.ink}">${esc(words)}</text>`
+      x += w + 4
+      return chip
     })
     .join('')
+  const height = total > 0 ? y + 16 : 8
   const icons = SYMBOLS.match(/<symbol id="chibi-ic-[^]*?<\/symbol>/g)?.join('') ?? ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}">` +
@@ -349,7 +373,7 @@ export function upNextSvg(snapshot: Snapshot): string {
 /** The words "Up next" draws, for a reader that can't see it. */
 export function upNextAlt(snapshot: Snapshot): string {
   if (snapshot.groups.length === 0) return 'Up next: no groups yet'
-  return `Up next: ${snapshot.groups.map(g => `${groupName(g.name)}, ${groupCounts(g)}${g.line === null ? '' : `, ${g.line}`}`).join('; ')}`
+  return `Up next: ${snapshot.groups.map(chipWords).join('; ')}`
 }
 
 /** One stop of the level slider: its dot and its label, lit when chosen. */

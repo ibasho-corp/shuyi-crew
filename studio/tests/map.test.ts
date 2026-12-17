@@ -74,3 +74,10 @@ test('the band names a plugin older than its shuyi-crew', async () => {
   expect(isOlder('0.3.0', '0.3.0')).toBe(false)
   expect(isOlder('0.10.0', '0.9.1')).toBe(false)
 })
+
+test('up next draws a small chip only for a group with work to come', async () => {
+  const source = upNextSvg(SKETCH)
+  expect(source.match(/<rect[^>]*height="14"/g)?.length).toBe(3)
+  expect(svgWords(source)).toContain('Shadows · 3 next · after your answer')
+  expect(svgWords(source)).not.toContain('Materials · 0 next')
+})
