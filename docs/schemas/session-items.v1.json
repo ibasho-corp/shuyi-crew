@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/session-items/v1",
+  "description": "A project's answer to `commands.sessions`: which item each session\nworks, and whether it is done. A field it doesn't name is ignored.",
+  "type": "object",
+  "properties": {
+    "sessions": {
+      "description": "A row a session asked about; one it leaves out is unknown.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SessionItem"
+      }
+    }
+  },
+  "required": [
+    "sessions"
+  ],
+  "$defs": {
+    "ItemState": {
+      "description": "A session's item, as its project says.",
+      "oneOf": [
+        {
+          "description": "It works an item not done: told.",
+          "type": "string",
+          "const": "open"
+        },
+        {
+          "description": "Its item is done (or its pull request merged or closed): left out.",
+          "type": "string",
+          "const": "done"
+        },
+        {
+          "description": "It works no item of the project: left out.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "The project can't tell (a call it needs failed): never told.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "SessionItem": {
+      "description": "Which item one session works.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "The item: needed when `state` is `open` or `done`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "description": "The session's address, as it was asked.",
+          "type": "string"
+        },
+        "state": {
+          "description": "Whether it is told.",
+          "$ref": "#/$defs/ItemState"
+        },
+        "why": {
+          "description": "Why, in a line: what the project read.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "state",
+        "why"
+      ]
+    }
+  }
+}

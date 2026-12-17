@@ -118,9 +118,10 @@ or `studio/hooks/codex.json` in that form, and 0046 or 0048 names the
 file in its manifest.
 
 **From 3754 (done):** the push through a harness's messaging
-(`SendMessage`) reaches only the sessions 3730's port of the engine's
-`peers::eligible` keeps (the engine's `cargo xtask tickets peers` keeps
-its own copy, and no engine command runs Shuyi Crew).
+(`SendMessage`) reaches only the sessions the port of the engine's
+`peers::eligible` keeps, `shuyi_crew::announce::eligible` since 0066
+(the engine's `cargo xtask tickets peers` keeps its own copy until it
+pins a Shuyi Crew with `announce`).
 
 **Either order with 3751:** if 3751 is done, move the `conduct`
 skill's own pointer that wakes a waiting session into this push; if

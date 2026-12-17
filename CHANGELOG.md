@@ -8,6 +8,18 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+### `shuyi-crew`
+
+- `announce` tells the other sessions what an item starts on: of the
+  harness's session list, it picks the ones to tell, each with its
+  `[shuyi-intent]` message from the item's footprint, says why each
+  other one is left out (another repository, no item, done, itself),
+  and prints the pull request's `Coordinated:` lines; which item a
+  session works is the project's new optional `commands.sessions`, or
+  its journal's open start. `announce --step` prints the step a
+  project's `work-ticket` follows, so the prose is the pinned
+  release's (0066).
+
 ## 0.2.0 — the loop, fixed and hardened
 
 The 0.1.0 loop with its bugs fixed, and its claims, watcher, `plan`,

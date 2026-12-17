@@ -2,6 +2,7 @@
 //! `shuyi-crew` binary is its command line; the planner, which only
 //! decides, is `shuyi-crew-plan`.
 
+pub mod announce;
 pub mod answers;
 pub mod cap;
 pub mod conduct;

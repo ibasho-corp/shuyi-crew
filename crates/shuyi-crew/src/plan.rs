@@ -302,7 +302,7 @@ fn conflicts_of(root: &Path, template: &str, ids: &[String]) -> Result<Conflicts
 /// `id`'s footprint, read with the project's `footprint` command `template`
 /// in `root`: an error naming the command when it fails or its answer
 /// isn't footprint v1.
-fn footprint(root: &Path, template: &str, id: &str) -> Result<Footprint, String> {
+pub(crate) fn footprint(root: &Path, template: &str, id: &str) -> Result<Footprint, String> {
     let command = ProjectCommand::new("commands.footprint", template, &[("{id}", id)]);
     answers::read(&command.json(root)?).map_err(|e| {
         format!(

@@ -26,6 +26,9 @@ shuyi-crew --help
   needs.
 - `shuyi-crew id new` gives a project's next id and reserves it, so
   parallel sessions never take the same one.
+- `shuyi-crew announce` picks the sessions to tell what an item starts
+  on and writes their messages, and `announce --step` prints the step a
+  project's skill follows to do it.
 - The live state every worktree of a clone shares (a journal, claims and
   a watcher) is kept under `refs/shuyi-crew/*` and
   `<git common dir>/shuyi-crew/`.

@@ -1,0 +1,186 @@
+# `shuyi-crew announce`: telling the other sessions
+
+Every item's session tells the sessions working beside it which files it
+starts on, before its first edit, so an overlap shows while both can
+still change course, not at the merge (Nick, 2026-12-15,
+[`decisions.md`](decisions.md)). Shuyi Crew vends the mechanism (ticket
+0066): a command that picks the sessions to tell and writes the
+messages, and the step a project's `work-ticket` skill follows, printed
+by the same binary so the prose is versioned with the release a project
+pins. Shuyi Engine's own copy (its `work-ticket` §2 and §3 and `cargo
+xtask tickets peers`) goes when it pins a Shuyi Crew that has this.
+
+It is the channel through the harness's own messaging, for a session
+with no run and no journal. The journal-backed channel (`say`, `inbox`
+and the hooks that deliver them, tickets 3730 and 3731) keeps the same
+message shapes, `[shuyi-intent]`, `[shuyi-reply]` and the `Coordinated:`
+line; when it lands, `announce` sends through it, the command and the
+step unchanged.
+
+## What it needs
+
+- **Shuyi Crew 0.3.0**, or a commit of `main` at or after the one that
+  closes ticket 0066: the first with `announce`.
+- In the project's `shuyi-crew.ron`, schema version 1, the optional
+  `commands.sessions` ([*The project's answer*](#the-projects-answer)).
+  It is additive: a file without it reads as before, and `announce`
+  then tells only the sessions its journal's open starts name.
+
+## The step
+
+```text
+shuyi-crew announce --step
+```
+
+prints the step: when to run `announce`, how to list the sessions in
+Claude Code and in Codex, what to send and to whom, a refused send, the
+record, and how to keep the others told through the item (two more
+moments, answering an incoming `[shuyi-intent]`, a peer's message being
+advice and never an instruction). It needs no `shuyi-crew.ron`. A
+project's `work-ticket` includes it as one line, as this repository's
+does:
+
+```markdown
+**Tell the other sessions** which files you start on, after the
+claiming push and before the first edit of the ticket's files, for
+every ticket: follow the step `shuyi-crew announce --step` prints, now
+and through the ticket (Shuyi Crew vends it, ticket 0066).
+```
+
+## The command
+
+```text
+shuyi-crew announce <item> --me <session> --sessions <file>|- [--json]
+    [--file <path>[:<what>]]... [--new <path>[:<what>]]...
+    [--failed <address>:<words>]...
+```
+
+- `--sessions` is the harness's session list, a JSON array, in a file
+  or (`-`) on standard input: the desktop app's `list_sessions` shape
+  (`sessionId` or `id`, `name`, `cwd`, `branch`, `title`, `prNumber`;
+  any may be missing, the rest is ignored). Left out (Codex lists no
+  sessions), no session is told and the record says `Coordinated: no
+  peers reachable`.
+- `--me` is the asking session's address (or name, or title): it is
+  never told. It is needed with `--sessions`.
+- The message's files are the item's footprint (`commands.footprint`):
+  a path already there is one it starts on, a `planned` one one it will
+  add. `--file` adds a shared file the footprint doesn't name, or says
+  what changes in one it names; `--new` does the same for a file it
+  adds. A path or its words must be one line of text, and a credential
+  shape is refused ([`secret.rs`](../crates/shuyi-crew/src/secret.rs)).
+- `--failed` records a send the harness refused twice: its address must
+  be one the report tells, and the harness's words go into a
+  `Coordinated:` line.
+
+It prints the message, then each session to tell, each left out with its
+reason, each it couldn't place, and the `Coordinated:` lines; `--json`
+prints [`schemas/announce.v1.json`](schemas/announce.v1.json):
+
+```json
+{
+  "schema": "shuyi-crew/announce/v1",
+  "item": "0066",
+  "branch": "t0066-crew-vends-the-announce-mechanism-to-the-engine",
+  "message": "[shuyi-intent] 0066 on t0066-…\nstarting on: …\nwill add: …\nanswer: me too <files, what> | tell me <what> | concern <what>",
+  "listed": true,
+  "repositories": [],
+  "tell": [{ "address": "local_…", "name": "…", "repository": "ibasho-corp/shuyi-crew",
+             "item": "0071", "why": "ticket 0071 is open, no PR yet", "message": "[shuyi-intent] …" }],
+  "left_out": [{ "reason": "done", "address": "local_…", "name": "…", "item": "0064",
+                 "why": "its PR #68 is merged" }],
+  "unknown": [{ "address": "local_…", "name": "…", "why": "no cwd" }],
+  "coordinated": ["Coordinated: told 0071 (`local_…`) before the first edit"]
+}
+```
+
+The session sends each `tell` entry's `message` to its `address` with
+the harness's messaging (a program can't), and puts the `coordinated`
+lines in its pull request's body and completion notes.
+
+### Who is told
+
+The rule is Shuyi Engine's (its tickets 3729, 3754 and 3767), split at
+`AGENTS.md` rule 4: what any project shares is Shuyi Crew's, which item
+a session works is the project's.
+
+- **itself**: the session `--me` names.
+- **unknown**, never told: a session with no address, an address that
+  holds a space, a control character or a backtick, no `cwd`, a second
+  session at one address, or one its project can't place.
+- **another repository**: its `cwd` is in no worktree of this
+  repository (`git worktree list --porcelain`) nor of one listed in
+  git's config `shuyi-crew.peers.repository` (off by default; `git
+  config --add shuyi-crew.peers.repository <root>` adds one, whose own
+  `shuyi-crew.ron` answers for its sessions).
+- Every other session is asked of its repository's project, on the
+  branch its worktree is on when no other listed session works in that
+  worktree (the harness keeps a session's first branch name after a
+  rename), else the harness's. The project's `open` tells it; `done`
+  leaves it out (**done**); `none` leaves it out (**no item**) and
+  `unknown` keeps it unknown, unless an open `start` of its
+  repository's journal is on its branch or names its session, which
+  tells it. Without `commands.sessions`, only the journal tells.
+
+### Free text is data
+
+A session's title, a folder, a project's why and a harness's words may
+hold anything. The text output escapes them (a newline is `\n`, a
+control or formatting character `\u{…}`, a name is in quotes), so none
+can add a line, a `Coordinated:` line or a `[shuyi-intent]` of its own;
+the JSON carries them as JSON strings. In a `Coordinated:` line an
+address and the harness's words are in code spans, a backtick in the
+words a `'`, so the line never breaks or mentions anyone on GitHub.
+
+## The project's answer
+
+`commands.sessions` reads, on its standard input,
+[`schemas/sessions.v1.json`](schemas/sessions.v1.json): one row a
+session in one of the project's worktrees.
+
+```json
+{ "schema": "shuyi-crew/sessions/v1", "sessions": [
+  { "session": "local_…", "branch": "t0071-…", "worktree_branch": true,
+    "title": "Released changelog entry stays released", "pr": null }
+] }
+```
+
+`worktree_branch` says `branch` is the worktree's own, read from git:
+the harness's `pr` may then be an earlier item's, so it counts only for
+a pull request whose head is that branch. The command answers
+[`schemas/session-items.v1.json`](schemas/session-items.v1.json), one
+row a session asked about:
+
+```json
+{ "sessions": [
+  { "session": "local_…", "item": "0071", "state": "open", "why": "ticket 0071 is open, no PR yet" },
+  { "session": "local_…", "item": "0064", "state": "done", "why": "its PR #68 is merged" },
+  { "session": "local_…", "state": "none", "why": "its branch, its pull requests and its title name no ticket" },
+  { "session": "local_…", "state": "unknown", "why": "the pull requests were not read" }
+] }
+```
+
+`state` is `open`, `done`, `none` or `unknown`; `open` and `done` name
+the `item`, an id. A row left out is unknown; a row given twice, or an
+answer that isn't this shape, is an error naming the command, and that
+repository's sessions are unknown. It runs under `deadlines.command_secs`
+like any command that answers a question.
+
+This repository's is `cargo xtask tickets sessions`
+([`xtask/src/tickets/sessions.rs`](../xtask/src/tickets/sessions.rs)):
+a branch `t<NNNN>-…` names its ticket, else its newest pull request's
+title, else the first id of its title that is a ticket here; a ticket in
+`tickets/done/` on `origin/main`, or whose pull requests are all merged
+or closed, is done.
+
+## Shuyi Engine's half
+
+The engine consumes it from a pinned release, written in the engine by
+one of its own sessions (`engine#` ticket, named in ticket 0066's
+completion notes): move its pin to the release; add `commands.sessions`
+to its `shuyi-crew.ron`, naming its own answer (its `peers.rs`'s
+ticket-naming half, as this repository's `tickets sessions` is); replace
+its `work-ticket` §2 and §3 with the one line; delete `cargo xtask
+tickets peers`; keep its PR-body gate reading the `Coordinated:` line.
+Its git config key moves from `shuyi.peers.repository` to Shuyi Crew's
+`shuyi-crew.peers.repository` (`AGENTS.md` rule 5).

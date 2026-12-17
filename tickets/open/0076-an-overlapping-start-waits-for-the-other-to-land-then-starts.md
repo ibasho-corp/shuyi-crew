@@ -51,8 +51,8 @@ What exists and what is missing:
 - 3752 is the full channel, a `landed` event in the journal written by
   whatever first sees the merge, with a wake per waiter, but it waits on
   3730 and the journal, and a single-ticket session here has neither.
-  This ticket is the interim over the harness's messaging, as 0065 is
-  the interim announce; it keeps 3752's words (`waits`, `landed`) so
+  This ticket is the interim over the harness's messaging, as 0065 was
+  the interim announce (0066 vends it); it keeps 3752's words (`waits`, `landed`) so
   3752 replaces it without a new protocol.
 - **A false start** is a session that announced, or edited, before it
   learned it has to wait. Its peers were told it starts now; after the
@@ -68,7 +68,7 @@ None.
 
 **In:**
 - **Subscribe**: a session that must wait sends the waited ticket's
-  session (the `address` `cargo xtask tickets peers` gives for it)
+  session (the `address` `shuyi-crew announce` gives for it)
   `[shuyi-reply] <me> → <them>: waits for yours to land`, and the PR
   body's line `Waited on by:` is how the publisher keeps it: the
   publisher adds the subscriber's ticket and address to its own PR body
@@ -89,7 +89,8 @@ None.
   `origin/main`, or its PR merged), **dropped** (its PR closed unmerged
   and no other open PR on its branch), or **unknown** (`gh` or `git
   fetch` failed three times in a row). It reuses the PR and
-  `origin/main` reading `peers` already has (its `Runner`), so tests
+  `origin/main` reading `tickets sessions` already has (its `Runner`,
+  `xtask/src/tickets/sessions.rs`), so tests
   drive it with a fake runner and no network. Interval default 120 s,
   never below 30 s. Exit 0 when all landed or dropped, 3 on unknown, 4
   on `--timeout`; with `--json`, each id, its state, its PR and merge
@@ -128,7 +129,7 @@ None.
   counted as running work to babysit; the conductor reads its wait in
   the report and doesn't start a second worker on that ticket.
 - The skill text says this is the interim that 3752 replaces, as
-  0065's step names 0066.
+  0065's step named 0066.
 
 **Out (do not do):**
 - A `shuyi-crew` command, the journal's `landed` event, or hooks (3752,
@@ -157,7 +158,7 @@ A suggested plan.
 - [ ] `--interval` below 30 s is refused; `--timeout` exits 4.
 - [ ] `work-ticket` step 1 no longer asks on a named overlap: it subscribes and waits idle, and on `[shuyi-landed]` checks again, starts from the new `origin/main`, and announces again; it watches GitHub itself only when no publisher acks, and asks only on exit 3 or 4.
 - [ ] A session whose PR has subscribers keeps them in its `Waited on by:` line, watches its own PR, and messages each one when it lands or is dropped.
-- [ ] A false start re-announces: the skill says so, and a test over the skill text (as `xtask/tests/peers.rs` checks 0065's steps) keeps the wait and the second announce in it.
+- [ ] A false start re-announces: the skill says so, and a test over the skill text (as `xtask/tests/sessions.rs` checks the announce step) keeps the wait and the second announce in it.
 - [ ] Shown on a real overlap: a session started on a ticket overlapping one in flight subscribed, was told by the other's session when that landed, started on its own, and told its peers again (on this ticket's PR or the first one after it).
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
