@@ -131,4 +131,6 @@ bounds anything but a sleep by a literal `Duration` under a minute without
 a `// timed: <what>` line; and the stalled-sweep test's 3-second `origin`
 fails it whenever its short deadline covers its setup again.
 
+Coordinated: 0044 (both touch `crates/shuyi-crew/tests/land.rs`: this ticket only `queued()`, 0044 appends a section at the file's end; whoever lands second rebases)
+
 Follow-ups: none
