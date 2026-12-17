@@ -1,0 +1,528 @@
+//! `cargo xtask ticket start|claim|done`: the exact git steps of starting,
+//! claiming and archiving one of this repository's tickets (ticket 0027),
+//! which the `work-ticket` skill's steps 2 and 5 call. The judgement
+//! (which ticket, what to do when one is taken) stays in the skill.
+//!
+//! - [`start`]: fetch, then report the ticket taken by a branch checked
+//!   out in another worktree, an `origin/t<NNNN>-*` branch or an open PR
+//!   `[NNNN] …`; otherwise resume its branch here, or create
+//!   `t<NNNN>-<slug>` from `origin/main` and commit `status: in-progress`
+//!   with a claim token. `named` (a ticket the user named) skips the
+//!   origin-branch and PR checks and resumes on the pushed branch.
+//! - [`claim`]: the leased push that creates the branch on origin only if
+//!   origin has none of that name.
+//! - [`done`]: `status: done`, `completed:`, `git mv` into
+//!   `tickets/done/`, and the ticket lint.
+//!
+//! Each works on the worktree it is run in, not on this checkout: a
+//! session runs it from its own worktree.
+
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use shuyi_crew::git;
+
+use crate::ids::{parse_id, repo_of};
+use crate::ticket_lint::{self, EngineTickets, Report};
+
+/// The exit code of a ticket another session has taken: distinct from an
+/// error's 1 and bad usage's 2.
+pub const TAKEN_EXIT: u8 = 3;
+
+/// What [`start`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    /// It created this branch and committed the claim token on it.
+    Started(String),
+    /// It switched to this branch (or was on it), and committed nothing.
+    Resumed(String),
+    /// Another session has the ticket: what holds it.
+    Taken(String),
+}
+
+impl Start {
+    /// The line `ticket start` prints.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Started(branch) => format!("started {branch}"),
+            Self::Resumed(branch) => format!("resumed {branch}"),
+            Self::Taken(what) => format!("taken by {what}"),
+        }
+    }
+}
+
+/// What [`claim`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Claim {
+    /// Origin has this branch at this worktree's commit.
+    Claimed(String),
+    /// Origin has the branch at another commit: what it is at.
+    Taken(String),
+}
+
+impl Claim {
+    /// The line `ticket claim` prints.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Claimed(branch) => format!("claimed {branch}"),
+            Self::Taken(what) => format!("taken by {what}"),
+        }
+    }
+}
+
+/// `git args` in `dir`, its output trimmed.
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    git::text(dir, args)
+}
+
+/// The branch prefix of ticket `id`: `t<NNNN>-`.
+fn prefix(id: &str) -> String {
+    format!("t{id}-")
+}
+
+/// The refs under `pattern`, short names with `strip` taken off.
+fn refs(dir: &Path, pattern: &str, strip: &str) -> Result<Vec<String>, String> {
+    let out = git(
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "--sort=refname",
+            pattern,
+        ],
+    )?;
+    Ok(out
+        .lines()
+        .filter_map(|r| r.strip_prefix(strip))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Each worktree of the clone: its path, and the branch checked out there.
+fn worktrees(dir: &Path) -> Result<Vec<(String, Option<String>)>, String> {
+    let out = git(dir, &["worktree", "list", "--porcelain"])?;
+    let mut list = Vec::new();
+    for block in out.split("\n\n") {
+        let mut path = None;
+        let mut branch = None;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                path = Some(p.to_owned());
+            } else if let Some(b) = line.strip_prefix("branch refs/heads/") {
+                branch = Some(b.to_owned());
+            }
+        }
+        if let Some(path) = path {
+            list.push((path, branch));
+        }
+    }
+    Ok(list)
+}
+
+/// Whether two worktree paths as git prints them name one folder.
+fn same_path(a: &str, b: &str) -> bool {
+    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_owned();
+    if cfg!(windows) {
+        norm(a).eq_ignore_ascii_case(&norm(b))
+    } else {
+        norm(a) == norm(b)
+    }
+}
+
+/// The open PRs titled `[<id>] …`, each `open PR #N (<head branch>)`,
+/// read with the program `gh` on origin's repository.
+fn open_prs(dir: &Path, id: &str, gh: &str) -> Result<Vec<String>, String> {
+    let repo = repo_of(&git(dir, &["remote", "get-url", "origin"])?);
+    let search = format!("[{id}] in:title");
+    let out = Command::new(gh)
+        .args([
+            "pr",
+            "list",
+            "--repo",
+            &repo,
+            "--state",
+            "open",
+            "--search",
+            &search,
+            "--json",
+            "number,title,headRefName",
+        ])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| format!("`{gh}` didn't run: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`{gh} pr list` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let prs: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("`{gh} pr list` answered no JSON: {e}"))?;
+    let title = format!("[{id}]");
+    Ok(prs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|pr| {
+            pr.get("title")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|t| t.starts_with(&title))
+        })
+        .map(|pr| {
+            let number = pr
+                .get("number")
+                .map_or_else(String::new, ToString::to_string);
+            let head = pr
+                .get("headRefName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            format!("open PR #{number} ({head})")
+        })
+        .collect())
+}
+
+/// The ticket's file name in `tickets/open/` on `origin/main`.
+fn file_on_main(dir: &Path, id: &str) -> Result<String, String> {
+    let names = git(
+        dir,
+        &["ls-tree", "--name-only", "origin/main", "tickets/open/"],
+    )?;
+    let start = format!("{id}-");
+    names
+        .lines()
+        .filter_map(|n| n.strip_prefix("tickets/open/"))
+        .find(|n| n.starts_with(&start) && Path::new(n).extension().is_some_and(|e| e == "md"))
+        .map(str::to_owned)
+        .ok_or_else(|| format!("ticket {id} isn't in tickets/open/ on origin/main"))
+}
+
+/// Sets the frontmatter field `key` to `value` in a ticket's text, keeping
+/// its line endings; `None` when the frontmatter has no such field.
+pub fn set_field(text: &str, key: &str, value: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len() + value.len());
+    let mut fences = 0;
+    let mut found = false;
+    let field = format!("{key}:");
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let ending = &line[body.len()..];
+        if body == "---" {
+            fences += 1;
+        }
+        if fences == 1 && !found && body.starts_with(&field) {
+            found = true;
+            out.push_str(&field);
+            if !value.is_empty() {
+                out.push(' ');
+                out.push_str(value);
+            }
+            out.push_str(ending);
+        } else {
+            out.push_str(line);
+        }
+    }
+    found.then_some(out)
+}
+
+/// The frontmatter field `key`'s value, trimmed.
+fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let field = format!("{key}:");
+    text.lines()
+        .skip_while(|l| l.trim_end() != "---")
+        .skip(1)
+        .take_while(|l| l.trim_end() != "---")
+        .find_map(|l| l.strip_prefix(&field))
+        .map(str::trim)
+}
+
+/// A claim token: 16 hex characters, random enough that two sessions of
+/// one author starting one ticket in one second make two commits.
+pub fn token() -> String {
+    let mut hasher = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    hasher.write_u128(nanos);
+    hasher.write_u32(std::process::id());
+    format!("{:016x}", hasher.finish())
+}
+
+/// `ticket start <id>`: see the module's docs. `gh` is the program that
+/// lists the open PRs; when it fails, the PR check is a warning.
+pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<String>), String> {
+    parse_id(id).ok_or_else(|| format!("`{id}` isn't a ticket id"))?;
+    let mut warnings = Vec::new();
+    git(dir, &["fetch", "--prune", "origin"])?;
+    let root = git::toplevel(dir)?;
+    let prefix = prefix(id);
+    let here = git::current_branch(dir)?;
+
+    for (path, branch) in worktrees(dir)? {
+        if let Some(branch) = branch
+            && branch.starts_with(&prefix)
+            && !same_path(&path, &root)
+        {
+            return Ok((
+                Start::Taken(format!("the worktree {path} (branch {branch})")),
+                warnings,
+            ));
+        }
+    }
+    let local = refs(dir, &format!("refs/heads/{prefix}*"), "refs/heads/")?;
+    let remote = refs(
+        dir,
+        &format!("refs/remotes/origin/{prefix}*"),
+        "refs/remotes/origin/",
+    )?;
+
+    // This worktree's own branch: a start made here, pushed or not.
+    if let Some(here) = here.filter(|b| b.starts_with(&prefix)) {
+        if named && remote.contains(&here) {
+            fast_forward(dir, &here)?;
+        }
+        return Ok((Start::Resumed(here), warnings));
+    }
+    if !named {
+        if let Some(branch) = remote.first() {
+            return Ok((Start::Taken(format!("origin/{branch}")), warnings));
+        }
+        match open_prs(dir, id, gh) {
+            Ok(prs) => {
+                if let Some(pr) = prs.into_iter().next() {
+                    return Ok((Start::Taken(pr), warnings));
+                }
+            }
+            Err(e) => warnings.push(format!("the open PRs weren't checked: {e}")),
+        }
+    }
+    clean(dir)?;
+    if let Some(branch) = local.first() {
+        git(dir, &["switch", "--quiet", branch])?;
+        if remote.contains(branch) {
+            fast_forward(dir, branch)?;
+        }
+        return Ok((Start::Resumed(branch.clone()), warnings));
+    }
+    if let Some(branch) = remote.first() {
+        let tracking = format!("origin/{branch}");
+        git(
+            dir,
+            &["switch", "--quiet", "--track", "-c", branch, &tracking],
+        )?;
+        return Ok((Start::Resumed(branch.clone()), warnings));
+    }
+
+    let file = file_on_main(dir, id)?;
+    let path = format!("tickets/open/{file}");
+    let on_main = git(dir, &["show", &format!("origin/main:{path}")])?;
+    if field(&on_main, "status") != Some("todo") {
+        return Err(format!(
+            "{path} on origin/main isn't `status: todo`, so it isn't started"
+        ));
+    }
+    let slug = file
+        .trim_end_matches(".md")
+        .trim_start_matches(&format!("{id}-"));
+    let branch = format!("{prefix}{slug}");
+    git(
+        dir,
+        &[
+            "switch",
+            "--quiet",
+            "--no-track",
+            "-c",
+            &branch,
+            "origin/main",
+        ],
+    )?;
+    let full = PathBuf::from(&root).join(&path);
+    let text = std::fs::read_to_string(&full)
+        .map_err(|e| format!("{} can't be read: {e}", full.display()))?;
+    let text = set_field(&text, "status", "in-progress")
+        .ok_or_else(|| format!("{path} has no `status:` field"))?;
+    std::fs::write(&full, text).map_err(|e| format!("{} can't be written: {e}", full.display()))?;
+    git(dir, &["add", "--", &path])?;
+    let message = format!("[{id}] Start (claim {})", token());
+    git(dir, &["commit", "--quiet", "-m", &message, "--", &path])?;
+    Ok((Start::Started(branch), warnings))
+}
+
+/// Refuses a worktree with changes to tracked files: a switch would carry
+/// them onto the ticket's branch.
+fn clean(dir: &Path) -> Result<(), String> {
+    let changed = git(dir, &["status", "--porcelain", "--untracked-files=no"])?;
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "this worktree has uncommitted changes; commit or set them aside first:\n{changed}"
+        ))
+    }
+}
+
+/// Moves the checked-out `branch` to origin's tip, fast-forward only: a
+/// branch that has diverged from origin's is left as it is, an error.
+fn fast_forward(dir: &Path, branch: &str) -> Result<(), String> {
+    let origin = format!("origin/{branch}");
+    git(dir, &["merge", "--quiet", "--ff-only", &origin]).map_err(|e| {
+        format!("{branch} and {origin} have diverged; left as they are, for the user: {e}")
+    })?;
+    Ok(())
+}
+
+/// `ticket claim <id>`: pushes this worktree's ticket branch to origin
+/// only if origin has no branch of its name. Run after `AGENTS.md` rule
+/// 9's checks.
+pub fn claim(dir: &Path, id: &str) -> Result<Claim, String> {
+    parse_id(id).ok_or_else(|| format!("`{id}` isn't a ticket id"))?;
+    let branch = git::branch(dir)?;
+    if !branch.starts_with(&prefix(id)) {
+        return Err(format!(
+            "this worktree is on {branch}, not ticket {id}'s branch: run `cargo xtask ticket start {id}` first"
+        ));
+    }
+    let lease = format!("--force-with-lease=refs/heads/{branch}:");
+    let args = [
+        "push",
+        "--quiet",
+        "--set-upstream",
+        &lease,
+        "origin",
+        &branch,
+    ];
+    let out = git::run(dir, &args)?;
+    if out.status.success() {
+        return Ok(Claim::Claimed(branch));
+    }
+    let refused = git::reason(&out);
+    let head = git(dir, &["rev-parse", "HEAD"])?;
+    let listed = git(
+        dir,
+        &["ls-remote", "origin", &format!("refs/heads/{branch}")],
+    )
+    .map_err(|e| format!("the push failed ({refused}), and origin can't say why: {e}"))?;
+    match listed.split_whitespace().next() {
+        Some(sha) if sha == head => Ok(Claim::Claimed(branch)),
+        Some(sha) => Ok(Claim::Taken(format!(
+            "origin/{branch} at {}",
+            sha.get(..12).unwrap_or(sha)
+        ))),
+        None => Err(format!("the push failed: {refused}")),
+    }
+}
+
+/// What [`done`] did: the ticket's new path and the ticket lint's report.
+#[derive(Debug)]
+pub struct Done {
+    /// `tickets/done/<file>`, from the worktree's root.
+    pub path: String,
+    /// The ticket lint on the worktree's `tickets/`.
+    pub lint: Report,
+}
+
+/// `ticket done <id>`: sets `status: done` and `completed: <date>`, moves
+/// the ticket with `git mv` into `tickets/done/` and runs the ticket lint
+/// on the worktree's `tickets/`.
+pub fn done(dir: &Path, id: &str, date: &str, engine: &dyn EngineTickets) -> Result<Done, String> {
+    parse_id(id).ok_or_else(|| format!("`{id}` isn't a ticket id"))?;
+    if !is_date(date) {
+        return Err(format!("`{date}` isn't a date YYYY-MM-DD"));
+    }
+    let root = PathBuf::from(git::toplevel(dir)?);
+    let open = root.join("tickets/open");
+    let start = format!("{id}-");
+    let file = std::fs::read_dir(&open)
+        .map_err(|e| format!("{} can't be read: {e}", open.display()))?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|n| n.starts_with(&start) && Path::new(n).extension().is_some_and(|e| e == "md"))
+        .ok_or_else(|| format!("ticket {id} isn't in tickets/open/"))?;
+    let full = open.join(&file);
+    let text = std::fs::read_to_string(&full)
+        .map_err(|e| format!("{} can't be read: {e}", full.display()))?;
+    let text = set_field(&text, "status", "done")
+        .ok_or_else(|| format!("tickets/open/{file} has no `status:` field"))?;
+    let text = set_field(&text, "completed", date)
+        .ok_or_else(|| format!("tickets/open/{file} has no `completed:` field"))?;
+    std::fs::write(&full, text).map_err(|e| format!("{} can't be written: {e}", full.display()))?;
+    let from = format!("tickets/open/{file}");
+    let to = format!("tickets/done/{file}");
+    std::fs::create_dir_all(root.join("tickets/done"))
+        .map_err(|e| format!("tickets/done/ can't be made: {e}"))?;
+    git(&root, &["mv", &from, &to])?;
+    git(&root, &["add", "--", &to])?;
+    let lint = ticket_lint::lint(&root.join("tickets"), engine);
+    Ok(Done { path: to, lint })
+}
+
+/// Whether `text` is `YYYY-MM-DD`.
+fn is_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Today's date, UTC, as `YYYY-MM-DD`.
+pub fn today() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    date_of_days(i64::try_from(secs / 86_400).unwrap_or(0))
+}
+
+/// The date `days` days after 1970-01-01, as `YYYY-MM-DD` (Howard
+/// Hinnant's `civil_from_days`).
+pub fn date_of_days(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_from_days() {
+        assert_eq!(date_of_days(0), "1970-01-01");
+        assert_eq!(date_of_days(59), "1970-03-01");
+        assert_eq!(date_of_days(11_016), "2000-02-29");
+        assert_eq!(date_of_days(20_804), "2026-12-17");
+        assert!(is_date(&today()));
+    }
+
+    #[test]
+    fn set_field_keeps_line_endings_and_the_body() {
+        let text = "---\r\nstatus: todo\r\ncompleted:\r\n---\r\n\r\nstatus: body\r\n";
+        let out = set_field(text, "status", "done").unwrap_or_default();
+        let out = set_field(&out, "completed", "2026-12-17").unwrap_or_default();
+        assert_eq!(
+            out,
+            "---\r\nstatus: done\r\ncompleted: 2026-12-17\r\n---\r\n\r\nstatus: body\r\n"
+        );
+        assert_eq!(set_field("---\nid: 1\n---\nx: y\n", "x", "z"), None);
+        assert_eq!(field(&out, "status"), Some("done"));
+    }
+
+    #[test]
+    fn tokens_are_sixteen_hex_and_differ() {
+        let (a, b) = (token(), token());
+        assert_eq!(a.len(), 16);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
+}
