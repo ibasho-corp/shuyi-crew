@@ -5,10 +5,10 @@ type: infra
 milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0056 — The skills say when merge order matters
@@ -147,22 +147,22 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Both skills carry the sentence "Merge order matters only when one
+- [x] Both skills carry the sentence "Merge order matters only when one
       PR fixes another's failure." word for word.
-- [ ] The `work-ticket` skill's §6 says: no ordering message for green
+- [x] The `work-ticket` skill's §6 says: no ordering message for green
       features; a `builds-on` PR opens with `gh pr create --draft` and
       `Waits on: #N (builds-on)`, then after #N merges runs `git merge
       origin/main`, §4's checks and `gh pr ready`; a `fixes` wait names
       the failing check and sends one message; a session that ends
       while waiting writes the step left in its final message and
       `## Progress`.
-- [ ] The `conduct` skill says the conductor sends no ordering message
+- [x] The `conduct` skill says the conductor sends no ordering message
       between green items, and its end report lists each draft PR with
       its `Waits on` line.
-- [ ] `xtask/tests/skills.rs` passes, and fails naming the file, the
+- [x] `xtask/tests/skills.rs` passes, and fails naming the file, the
       phrase and 0056 when any phrase of its table is removed.
-- [ ] No engine file is edited.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] No engine file is edited.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -174,6 +174,26 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+Both skills carry the sentence "Merge order matters only when one PR
+fixes another's failure." The `work-ticket` skill's step 6 gains a
+*Merge order* paragraph: no ordering message for green features; a
+`builds-on` PR opens with `gh pr create --draft` and `Waits on: #N
+(builds-on)`; a `fixes` wait names its failing check and sends one
+message; once #N merges, `git merge origin/main`, step 4's checks, a
+push and `gh pr ready`; a session that ends while it waits writes the
+step left in its final message and `## Progress`. The `conduct` skill
+gains the same rule beside *The floor stays the user's*, and its end
+report lists each draft PR with its `Waits on` line.
+
+`xtask/tests/skills.rs` holds the `(file, phrase)` table and its test.
+A phrase matches across line breaks (whitespace runs compare as one
+space), so rewrapping a paragraph doesn't fail it. A unit test checks the
+failure message on an in-memory text. I deleted the rule from the
+`conduct` skill by hand, saw the test fail naming the file, the phrase
+and 0056, then restored it.
+
+0052 and 0053 are not done, so the skills use the `gh` steps alone; each
+of them adds its commands to both skills and the table, as their
+*Either order* paragraphs say. No engine file is edited.
+
+Follow-ups: none
