@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0068 — CI on `main` never cancels a run
@@ -62,14 +62,40 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Two quick pushes to `main` each get a run that finishes; a PR's
+- [x] Two quick pushes to `main` each get a run that finishes; a PR's
       superseded run is still cancelled.
-- [ ] The guard fails on a workflow that sets `cancel-in-progress: true`
+- [x] The guard fails on a workflow that sets `cancel-in-progress: true`
       for pushes to `main`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
 - The guard's test: one workflow that passes, and one that fails it.
 
 ## Completion notes
+
+`ci.yml` and `engine-profile.yml` set `cancel-in-progress: ${{
+github.event_name == 'pull_request' }}`: a PR's superseded run is still
+cancelled, and a run on `main` queues behind the one before it and
+finishes. `engine-profile.yml` doesn't run on `push`, but its nightly and
+manual runs are on `main` too, so it takes the same line.
+
+The guard is `xtask/tests/workflows.rs`, a test that reads every file in
+`.github/workflows/` as text (xtask has no YAML parser; the top-level
+`on:` in its block, inline and list forms, and every `cancel-in-progress:`
+line, the workflow's and each job's). It covers the whole class, not only
+`push`: a workflow any event other than `pull_request` or
+`pull_request_target` starts (a push, a schedule, a manual run) may set
+`cancel-in-progress` only to `false` or that expression. Against
+`origin/main`'s `ci.yml` it fails on its line `cancel-in-progress: true`.
+
+Coordinated: told 0025 (`local_7cede036-33a9-427a-9097-ad29bbed6ada`) and 0046 (`local_c9bc03ef-bb15-471b-afc7-808111572af2`) before the first edit
+
+Follow-ups: none
+
+Guard: `no_workflow_of_this_repository_cancels_a_run_on_main` fails when
+a workflow that can run on `main` sets `cancel-in-progress` to anything
+but `false` or the pull-request-only expression;
+`a_run_cancelled_on_a_push_to_main_fails`,
+`a_job_cancelled_on_a_schedule_fails` and
+`a_run_cancelled_on_a_pull_request_alone_passes` test the check itself.

@@ -14,9 +14,13 @@ on:
 permissions:
   contents: read
 
+# A pull request's superseded run is cancelled: only its head matters.
+# `main`'s runs queue and each finishes, since each merge is its own
+# result, and a cancelled one hides which merge broke `main` (ticket
+# 0068; xtask/tests/workflows.rs fails on a workflow that cancels one).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

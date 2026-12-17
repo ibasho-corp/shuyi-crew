@@ -31,9 +31,11 @@ on:
 permissions:
   contents: read
 
+# Only a pull request's superseded run is cancelled: a night's run on
+# `main`, or one started by hand, always finishes (ticket 0068).
 concurrency:
   group: engine-profile-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
