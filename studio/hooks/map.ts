@@ -3,7 +3,8 @@
 // glows at the hub, ringed by one segment per piece in its state's colour;
 // a room per group sits on a spoke, thicker where more work went; pixel
 // workers sit at desks in each room, each state in its pose; a dashed
-// thread joins two runs that talk; a legend names every emote.
+// thread joins two runs that talk. The legend of every emote is drawn
+// under it, as fixed-size items like the chips (`legendItems`).
 
 import { COLOR, LEGEND, LEVELS, TALK, countStates, groupName, runName } from './model'
 import type { Group, Run, RunState, Snapshot, Thread } from './model'
@@ -210,43 +211,6 @@ function thread(t: Thread, runs: Run[], boxes: Map<string, Box>): string {
   )
 }
 
-/** The emote or swatch the legend shows for a state. */
-function legendMark(state: RunState, x: number, y: number): string {
-  const emote: Partial<Record<RunState, [string, number, number]>> = {
-    'needs-you': ['chibi-em-needs', 14, 16],
-    waiting: ['chibi-em-wait', 11, 14],
-    snag: ['chibi-em-snag', 19, 16],
-    landed: ['chibi-em-landed', 13, 16],
-  }
-  const mark = emote[state]
-  if (mark === undefined) {
-    return `<rect x="${x}" y="${y + 4}" width="8" height="8" rx="2" fill="${COLOR[state]}"/>`
-  }
-  return `<use href="#${mark[0]}" x="${x}" y="${y}" width="${mark[1]}" height="${mark[2]}"/>`
-}
-
-/** The legend: every emote, with how many pieces show it. */
-function legend(snapshot: Snapshot, y: number): string {
-  const counts = countStates(snapshot.runs)
-  const entries: string[] = LEGEND.map(([state, words], i) => {
-    const x = (i % 4) * 84
-    const row = y + Math.floor(i / 4) * 22
-    return (
-      legendMark(state, x, row) +
-      `<text x="${x + 22}" y="${row + 12}" font-size="11" fill="#B4B2A9"><tspan fill="${COLOR[state]}" font-weight="500">${counts[state]}</tspan> ${esc(words)}</text>`
-    )
-  })
-  const tx = 2 * 84
-  const ty = y + 22
-  entries.push(
-    `<use href="#chibi-em-talk" x="${tx}" y="${ty}" width="14" height="12"/>` +
-      `<path d="M${tx + 16} ${ty + 7}h12" stroke="${TALK}" stroke-width="1.5" stroke-dasharray="3 2"/>` +
-      `<text x="${tx + 32}" y="${ty + 12}" font-size="11" fill="#B4B2A9">talking</text>` +
-      `<text x="${3 * 84}" y="${ty + 12}" font-size="11" fill="#888780">colour = state</text>`,
-  )
-  return entries.join('')
-}
-
 /** The map's height for a snapshot. */
 function layout(snapshot: Snapshot) {
   const list = rooms(snapshot)
@@ -284,8 +248,7 @@ function heights(snapshot: Snapshot) {
   const hubY = topY + 100 + 38
   const bottomY = hubY + 38
   const roomsEnd = bottom.length > 0 ? bottomY + 100 : hubY + 40
-  const legendY = roomsEnd + 10
-  return { topY, hubY, bottomY, legendY, height: legendY + 44 }
+  return { topY, hubY, bottomY, height: roomsEnd + 2 }
 }
 
 /** How tall the map is for each unit of its width. */
@@ -297,7 +260,7 @@ export function mapAspect(snapshot: Snapshot): number {
 export function mapSvg(snapshot: Snapshot): string {
   const { top, bottom } = layout(snapshot)
   const cx = WIDTH / 2
-  const { topY, hubY, bottomY, legendY, height } = heights(snapshot)
+  const { topY, hubY, bottomY, height } = heights(snapshot)
   const placed = [...row(top, topY), ...row(bottom, bottomY)]
   const boxes = new Map(placed.map(([r, box]) => [r.name, box]))
   const spokes = placed
@@ -316,7 +279,6 @@ export function mapSvg(snapshot: Snapshot): string {
     placed.map(([r, box]) => room(r, box)).join('') +
     snapshot.threads.map(t => thread(t, snapshot.runs, boxes)).join('') +
     hub(snapshot, cx, hubY) +
-    legend(snapshot, legendY) +
     '</svg>'
   )
 }
@@ -333,6 +295,9 @@ export function chips(snapshot: Snapshot): { group: Group; index: number }[] {
     .map((group, index) => ({ group, index }))
     .filter(({ group }) => group.ready + group.waiting > 0)
 }
+
+/** The bar's drawing's height: the 8 px bar and a 4 px gap under it. */
+export const BAR_HEIGHT = 12
 
 /**
  * The "Up next" bar: one segment per group with work to come, as wide as
@@ -353,7 +318,8 @@ export function nextBarSvg(snapshot: Snapshot): string {
       at += share
     })
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="8">${bar}</svg>`
+  // 4 px under the bar, so the chips don't sit on it.
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${BAR_HEIGHT}">${bar}</svg>`
 }
 
 /** About how wide a character of the chips' 11 px text draws. */
@@ -386,6 +352,54 @@ export function chipSvg(group: Group, index: number): { source: string; width: n
     `<use href="#${style.icon}" x="5" y="3" width="12" height="12"/>` +
     `<text x="21" y="13" font-size="11" font-family="system-ui,sans-serif" fill="${style.ink}" textLength="${textWidth}" lengthAdjust="spacing">${esc(words)}</text></svg>`
   return { source, width }
+}
+
+/** The emote a state shows in the legend, with its size; a swatch where it has none. */
+const EMOTES: Partial<Record<RunState, [string, number, number]>> = {
+  'needs-you': ['chibi-em-needs', 9, 10],
+  waiting: ['chibi-em-wait', 7, 9],
+  snag: ['chibi-em-snag', 13, 11],
+  landed: ['chibi-em-landed', 10, 12],
+}
+
+/** One fixed-size legend item: an emote or a swatch, a count and its words. */
+function legendItem(mark: string, markWidth: number, count: string, countColor: string, words: string, defs: string) {
+  const countWidth = Math.round([...count].reduce((sum, c) => sum + charWidth(c), 0))
+  const wordsWidth = Math.round([...words].reduce((sum, c) => sum + charWidth(c), 0))
+  const x = markWidth + 5
+  const width = x + countWidth + (count === '' ? 0 : 4) + wordsWidth + 2
+  const countText =
+    count === '' ? '' : `<text x="${x}" y="13" font-size="11" font-weight="500" fill="${countColor}" textLength="${countWidth}" lengthAdjust="spacing">${esc(count)}</text>`
+  const wordsX = x + countWidth + (count === '' ? 0 : 4)
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${CHIP_HEIGHT}" width="${width}" height="${CHIP_HEIGHT}">` +
+    `<style>text{font-family:system-ui,sans-serif}</style><defs>${defs}</defs>${mark}${countText}` +
+    `<text x="${wordsX}" y="13" font-size="11" fill="#B4B2A9" textLength="${wordsWidth}" lengthAdjust="spacing">${esc(words)}</text></svg>`
+  return { source, width, alt: count === '' ? words : `${count} ${words}` }
+}
+
+/**
+ * The map's legend: every emote with how many pieces show it, then the
+ * talking thread, each a fixed-size item (Nick's review: the legend keeps
+ * its size as the map grows), which the pane wraps by its width.
+ */
+export function legendItems(snapshot: Snapshot): { source: string; width: number; alt: string }[] {
+  const counts = countStates(snapshot.runs)
+  const symbol = (id: string) => SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? ''
+  const items = LEGEND.map(([state, words]) => {
+    const emote = EMOTES[state]
+    const mark =
+      emote === undefined
+        ? `<rect x="2" y="5" width="8" height="8" rx="2" fill="${COLOR[state]}"/>`
+        : `<use href="#${emote[0]}" x="0" y="${n((CHIP_HEIGHT - emote[2] * 1.4) / 2)}" width="${n(emote[1] * 1.4)}" height="${n(emote[2] * 1.4)}"/>`
+    const markWidth = emote === undefined ? 10 : Math.ceil(emote[1] * 1.4)
+    return legendItem(mark, markWidth, String(counts[state]), COLOR[state], words, emote === undefined ? '' : symbol(emote[0]))
+  })
+  const talk =
+    `<use href="#chibi-em-talk" x="0" y="3" width="14" height="12"/>` +
+    `<path d="M16 9h12" stroke="${TALK}" stroke-width="1.5" stroke-dasharray="3 2"/>`
+  items.push(legendItem(talk, 28, '', TALK, 'talking', symbol('chibi-em-talk')))
+  return items
 }
 
 /**

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, chipSvg, chipWords, chips, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
+import { SVG_LIMIT, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
 import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
@@ -10,7 +10,11 @@ test('the map at the largest board stays under one Svg\'s limit', async () => {
   expect(source.length).toBeLessThan(SVG_LIMIT)
   for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'chibi-em-landed', 'chibi-em-talk']) {
     expect(source.includes(`href="#${emote}"`)).toBe(true)
+    expect(legendItems(LARGEST).some(item => item.source.includes(`href="#${emote}"`))).toBe(true)
   }
+  expect(legendItems(SKETCH).map(item => item.alt)).toEqual([
+    '3 at work', '1 needs you', '1 waiting', '1 snag', '3 landed', '4 queued', 'talking',
+  ])
 })
 
 test('the map draws one ring segment per piece, a room per group, a thread per pair', async () => {
@@ -32,6 +36,7 @@ test('no word the drawings show leaks an id, a branch, a path or a hold code', a
       ...chips(board).map(({ group }) => chipWords(group)),
       ...LEVELS.flatMap((_, i) => svgWords(sliderSvg(i))),
       mapAlt(board),
+      ...legendItems(board).flatMap(item => svgWords(item.source)),
     ]
     expect(leaks(words)).toEqual([])
   }

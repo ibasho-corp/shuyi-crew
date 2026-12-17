@@ -18,7 +18,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Cli, Run, Snapshot } from '../types'
-import { CHIP_HEIGHT, chipSvg, chipWords, chips, mapAlt, mapAspect, mapSvg, nextBarSvg, sliderSvg, upNextAlt } from './map'
+import { BAR_HEIGHT, CHIP_HEIGHT, chipSvg, chipWords, chips, legendItems, mapAlt, mapAspect, mapSvg, nextBarSvg, sliderSvg, upNextAlt } from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -345,7 +345,14 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" gap={1}>
           {head}
-          <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+          <Box flexDirection="column">
+            <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0}>
+              {legendItems(now).map((item, i) => (
+                <Svg key={`legend-${i}`} source={item.source} alt={item.alt} width={item.width} height={CHIP_HEIGHT} />
+              ))}
+            </Box>
+          </Box>
           {now.threads.map((t, i) => {
             const other = now.runs.find(run => run.item === t.runs[1])
             const ask = threadAsk(other)
@@ -355,7 +362,7 @@ export const register: Register = on => {
           })}
           <Box flexDirection="column">
             <Text dimColor>Up next</Text>
-            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={8} />
+            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
             <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
               {chips(now).map(({ group, index }) => {
                 // A still Svg keeps the width it is given: each chip stays
