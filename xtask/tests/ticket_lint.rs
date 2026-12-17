@@ -151,6 +151,60 @@ fn a_gh_that_cant_run_warns_and_passes() {
     assert!(report.warnings[0].contains("engine#3758"), "{report:?}");
 }
 
+/// Lints a fixture that must fail with exactly `expected`, one error each.
+fn fails_with_only(name: &str, expected: &[&str]) {
+    let report = lint(&fixture(name), &ENGINE);
+    assert_eq!(report.errors, expected, "{name}");
+}
+
+/// The error of an either-order clause of `a` whose half `b` lacks.
+fn no_other_half(a: &str, b: &str) -> String {
+    format!(
+        "open/{a}-t.md: its \"Either order with {b}\" has no other half: \
+         open/{b}-t.md doesn't name {a} below its frontmatter"
+    )
+}
+
+#[test]
+fn an_either_order_clause_whose_other_ticket_doesnt_name_it_fails() {
+    fails_with_only("either-order-missing", &[&no_other_half("0001", "0002")]);
+}
+
+#[test]
+fn an_either_order_clause_named_back_passes() {
+    let report = lint(&fixture("either-order-both"), &ENGINE);
+    assert!(report.passes(), "{report:?}");
+}
+
+#[test]
+fn an_either_order_clause_whose_other_ticket_is_done_passes() {
+    let report = lint(&fixture("either-order-done"), &ENGINE);
+    assert!(report.passes(), "{report:?}");
+}
+
+#[test]
+fn an_either_order_clause_split_across_lines_is_found() {
+    fails_with_only("either-order-split", &[&no_other_half("0001", "0002")]);
+}
+
+#[test]
+fn a_three_id_either_order_clause_names_only_the_missing_half() {
+    fails_with_only("either-order-three", &[&no_other_half("0001", "0004")]);
+}
+
+#[test]
+fn a_lower_case_either_order_clause_is_found() {
+    fails_with_only("either-order-lower-case", &[&no_other_half("0001", "0002")]);
+}
+
+#[test]
+fn a_blocked_by_entry_is_no_other_half() {
+    fails_with_only(
+        "either-order-frontmatter",
+        &[&no_other_half("0001", "0002")],
+    );
+}
+
 #[test]
 fn a_folder_with_no_tickets_folder_fails() {
     fails_with("no-such-fixture", "no tickets folder there");
