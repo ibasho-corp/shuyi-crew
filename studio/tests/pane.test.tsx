@@ -261,7 +261,7 @@ test('the map takes the pane\'s width; the bar and the slider stretch; the chips
   const svgs = await ui.findAll({ type: 'Svg' })
   expect(svgs[0]?.props.width).toBe(60 * 7.5)
   expect(svgs[0]?.props.height).toBeGreaterThan(350)
-  const bar = svgs.find(svg => String(svg.props.source).includes('height="12"') && svg.props.isInteractive === true)
+  const bar = svgs.find(svg => String(svg.props.alt).startsWith('Up next'))
   expect(bar?.props.height).toBe(12)
   expect(svgs.filter(svg => /^\d+ (at work|needs you|waiting|snag|landed|queued)$/.test(String(svg.props.alt)))).toHaveLength(6)
   expect(String(bar?.props.source)).toContain('width="100%"')
