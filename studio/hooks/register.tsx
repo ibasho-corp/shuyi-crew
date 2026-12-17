@@ -18,7 +18,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Cli, Run, Snapshot } from '../types'
-import { chipWords, chips, iconSvg, mapAlt, mapSvg, nextBarSvg, roomStyle, sliderSvg, upNextAlt } from './map'
+import { chipWords, chips, iconSvg, mapAlt, mapAspect, mapSvg, nextBarSvg, roomStyle, sliderSvg, upNextAlt } from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -45,8 +45,8 @@ const EVERY_MS = 5000
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
 
-/** About how many CSS pixels one of the pane's columns is on the desktop (the size probes). */
-const PX_PER_COLUMN = 8
+/** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
+const PX_PER_COLUMN = 7.5
 
 /** The narrowest the map is drawn. */
 const MAP_MIN = 240
@@ -336,13 +336,16 @@ export const register: Register = on => {
       }
       const { Svg, Button } = $.ui.resolve(e)
       const level = levelIndex(now.level)
-      // The map's width, from the pane's own: an Svg given a width draws
-      // its markup scaled to it, the height following (the size probes).
-      const mapWidth = Math.max(MAP_MIN, Math.round((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
+      // An interactive Svg's frame is as tall as its `height`, else a
+      // default the drawing shrinks into, so each is given one: the map
+      // the pane's width and its own proportion, the bar and the slider
+      // their fixed thickness (the size probes and Nick's review).
+      const mapWidth = Math.max(MAP_MIN, Math.floor((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
+      const mapHeight = Math.round(mapWidth * mapAspect(now))
       return (
         <Box flexDirection="column" gap={1}>
           {head}
-          <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} />
+          <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
           {now.threads.map((t, i) => {
             const other = now.runs.find(run => run.item === t.runs[1])
             const ask = threadAsk(other)
@@ -352,10 +355,10 @@ export const register: Register = on => {
           })}
           <Box flexDirection="column">
             <Text dimColor>Up next</Text>
-            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive />
+            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={8} />
             <Box flexDirection="row" flexWrap="wrap" gap={1}>
               {chips(now).map(({ group, index }) => (
-                <Box key={`chip-${index}`} flexDirection="row" alignItems="center" backgroundColor={roomStyle(index).chip} paddingX={1}>
+                <Box key={`chip-${index}`} flexDirection="row" alignItems="center" backgroundColor={roomStyle(index).chip} borderStyle="round" borderColor={roomStyle(index).chip} paddingX={1}>
                   <Svg source={iconSvg(index)} alt={groupName(group.name)} width={12} />
                   <Text color={roomStyle(index).ink}> {chipWords(group)}</Text>
                 </Box>
@@ -364,7 +367,7 @@ export const register: Register = on => {
           </Box>
           <Box flexDirection="column">
             <Text dimColor>How much I ask you</Text>
-            <Svg source={sliderSvg(level)} alt="How much I ask you" isInteractive />
+            <Svg source={sliderSvg(level)} alt="How much I ask you" isInteractive height={20} />
             <Box flexDirection="row">
               {LEVELS.map((stop, i) => (
                 <Box key={`stop-${stop.word}`} width="25%" alignItems="center">

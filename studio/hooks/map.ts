@@ -277,16 +277,27 @@ export function mapAlt(snapshot: Snapshot): string {
   return [head, ...rooms(snapshot).map(roomWords)].join('; ')
 }
 
-/** The studio map, as one SVG document. */
-export function mapSvg(snapshot: Snapshot): string {
-  const { top, bottom } = layout(snapshot)
-  const cx = WIDTH / 2
+/** Where the map's parts go down its height. */
+function heights(snapshot: Snapshot) {
+  const { bottom } = layout(snapshot)
   const topY = 20
   const hubY = topY + 100 + 38
   const bottomY = hubY + 38
   const roomsEnd = bottom.length > 0 ? bottomY + 100 : hubY + 40
   const legendY = roomsEnd + 10
-  const height = legendY + 44
+  return { topY, hubY, bottomY, legendY, height: legendY + 44 }
+}
+
+/** How tall the map is for each unit of its width. */
+export function mapAspect(snapshot: Snapshot): number {
+  return heights(snapshot).height / WIDTH
+}
+
+/** The studio map, as one SVG document. */
+export function mapSvg(snapshot: Snapshot): string {
+  const { top, bottom } = layout(snapshot)
+  const cx = WIDTH / 2
+  const { topY, hubY, bottomY, legendY, height } = heights(snapshot)
   const placed = [...row(top, topY), ...row(bottom, bottomY)]
   const boxes = new Map(placed.map(([r, box]) => [r.name, box]))
   const spokes = placed
@@ -338,7 +349,7 @@ export function nextBarSvg(snapshot: Snapshot): string {
       const count = next[i] ?? 0
       if (count === 0) return
       const share = (100 * count) / total
-      bar += `<svg x="${n(at)}%" y="0" width="${n(share)}%" height="8"><rect x="0" y="0" width="100%" height="8" rx="3" fill="${roomStyle(i).edge}" stroke="#fff" stroke-width="1"><title>${esc(chipWords(g))}</title></rect></svg>`
+      bar += `<svg x="${n(at)}%" y="0" width="${n(share)}%" height="8"><rect x="0" y="0" width="100%" height="8" rx="4" fill="${roomStyle(i).edge}"><title>${esc(chipWords(g))}</title></rect></svg>`
       at += share
     })
   }
