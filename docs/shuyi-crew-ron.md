@@ -625,6 +625,15 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   ordinary.
 - `tickets conflicts` answers no pair: each is planned on its
   footprints alone, with `plan`'s warning saying so.
+- `tickets graph` is every open ticket as graph v1 (ticket 0075), from
+  its frontmatter: `waits_for` is its `blocked_by` ids not done, read as
+  `tickets ready` reads them (an `engine#` id stays as written until
+  Shuyi Engine's `main` has it done; one that can't be checked waits,
+  with a warning); `human` is its `nick_input` other than `none`;
+  `parked` a `Parked:` title; and `reason` is `in progress` or `status:
+  blocked` for a ticket with that status and not parked. So `course`
+  sets a course on this repository's tickets, and `plan` holds one that
+  needs Nick.
 
 `cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
 `work-ticket` skill runs it to skip a ticket whose `**Touches:**`
