@@ -5,10 +5,10 @@ type: infra
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0025 — Either-order clauses name each other
@@ -86,17 +86,17 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] The lint fails on a fixture pair whose B doesn't name A, naming
+- [x] The lint fails on a fixture pair whose B doesn't name A, naming
       both, and passes once B names A.
-- [ ] A fixture clause whose B is in `done/` passes.
-- [ ] A fixture clause split across lines ("Either order" at a line's
+- [x] A fixture clause whose B is in `done/` passes.
+- [x] A fixture clause split across lines ("Either order" at a line's
       end, "with B" on the next) is found, and fails when B doesn't
       name A.
-- [ ] A fixture clause naming three ids ("with B, C and D") fails when
+- [x] A fixture clause naming three ids ("with B, C and D") fails when
       only D doesn't name A, naming A and D; a lower-case clause is
       found; a B that names A only in `blocked_by` fails.
-- [ ] `cargo xtask ticket-lint` passes over this repository's tickets.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `cargo xtask ticket-lint` passes over this repository's tickets.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -105,3 +105,21 @@ A suggested plan.
   lower-case clause, and a B that names A only in its frontmatter.
 
 ## Completion notes
+`cargo xtask ticket-lint` now refuses an open ticket's "Either order
+with B" clause when B is an open ticket of this repository whose text
+below its frontmatter doesn't name it; the error names both files. The
+clause is found in any case, across line breaks, with its list of ids
+(`B`, `B and C`, `B, C and D`, ids in backticks or emphasis); `engine#`
+and `game#` ids in the list are skipped, a done B passes, and a B whose
+only mention of A is a `blocked_by` entry fails. Seven fixtures in
+`xtask/tests/fixtures/either-order-*` cover the cases.
+
+The four one-sided pairs that Context lists needed no new half: by the
+time this ticket was worked, 0016, 0017, 0019, 3705 and 3708 had all
+landed, so each pair had a done side, and the check passes over every
+open ticket as they stand.
+
+Coordinated: 0023 (both add a check to `xtask/src/ticket_lint.rs`;
+0023 lands first, and this ticket rebases on it)
+
+Follow-ups: none

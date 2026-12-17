@@ -5,7 +5,8 @@
 //! `status: blocked`, a done ticket's completion notes have a
 //! `Follow-ups:` line, and a done bug's a `Guard:` line (`AGENTS.md`
 //! rule 14; `Guard: none, <why>` passes, as the lint doesn't read what
-//! the line says).
+//! the line says). An open ticket's "Either order with B" clause has
+//! its other half: an open B names it (ticket 0025).
 //!
 //! An `engine#NNNN` blocker is checked against Shuyi Engine's open and
 //! done tickets on GitHub ([`EngineTickets`]); when they can't be read
@@ -207,7 +208,99 @@ pub fn lint(tickets: &Path, engine: &dyn EngineTickets) -> Report {
         check_ticket(ticket, &by_id, &mut engine_ids, &mut report.errors);
     }
     check_engine_ids(&engine_ids, engine, &mut report);
+    check_either_order(&read, &mut report.errors);
     report
+}
+
+/// The words that open a hand-off between two tickets, lower-cased.
+const EITHER_ORDER: &str = "either order with ";
+
+/// Ticket 0025: each open ticket's "Either order with B" clause has its
+/// other half. Every id B of this repository that such a clause lists
+/// and that is an open ticket must name the clause's ticket below its
+/// frontmatter, so whichever of the two lands second knows what to do.
+/// A done B, an unknown B and an `engine#` or `game#` id aren't checked.
+/// What the two halves say isn't checked either: only that B names A.
+fn check_either_order(read: &[Ticket], errors: &mut Vec<String>) {
+    let by_id: BTreeMap<&str, &Ticket> = read
+        .iter()
+        .filter_map(|ticket| Some((ticket.fields.get("id")?.as_str(), ticket)))
+        .collect();
+    for ticket in read.iter().filter(|ticket| !ticket.done) {
+        let Some(id) = ticket.fields.get("id") else {
+            continue;
+        };
+        for other in either_order_ids(&ticket.body) {
+            if other == *id {
+                continue;
+            }
+            let Some(half) = by_id.get(other.as_str()) else {
+                continue;
+            };
+            if !half.done && !names(&half.body, id) {
+                errors.push(format!(
+                    "{}: its \"Either order with {other}\" has no other half: {} doesn't \
+                     name {id} below its frontmatter",
+                    ticket.name, half.name
+                ));
+            }
+        }
+    }
+}
+
+/// This repository's ids that the "Either order with …" clauses of
+/// `body` list, each once. The clause is found in any case, with each
+/// run of whitespace, line breaks included, read as one space, since a
+/// clause wraps; its list is `B`, `B and C` or `B, C and D`, each id
+/// maybe in backticks or emphasis.
+fn either_order_ids(body: &str) -> BTreeSet<String> {
+    let text = body
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    let mut found = BTreeSet::new();
+    for (at, _) in text.match_indices(EITHER_ORDER) {
+        let mut rest = &text[at + EITHER_ORDER.len()..];
+        loop {
+            let item = rest.trim_start_matches(['`', '*', '_']);
+            let len = item
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+                .unwrap_or(item.len());
+            let token = &item[..len];
+            let foreign = ["engine#", "game#"]
+                .iter()
+                .any(|prefix| token.strip_prefix(prefix).is_some_and(is_number));
+            if is_number(token) {
+                found.insert(token.to_owned());
+            } else if !foreign {
+                break;
+            }
+            let after = item[len..].trim_start_matches(['`', '*', '_']);
+            let Some(next) = [", and ", ", ", " and "]
+                .iter()
+                .find_map(|separator| after.strip_prefix(separator))
+            else {
+                break;
+            };
+            rest = next;
+        }
+    }
+    found
+}
+
+/// Whether `text` names this repository's ticket `id`: the id with no
+/// digit on either side, and not the number of an `engine#` or `game#`
+/// id.
+fn names(text: &str, id: &str) -> bool {
+    text.match_indices(id).any(|(at, _)| {
+        let before = &text[..at];
+        let after = &text[at + id.len()..];
+        !before.ends_with(|c: char| c.is_ascii_digit())
+            && !after.starts_with(|c: char| c.is_ascii_digit())
+            && !before.ends_with("engine#")
+            && !before.ends_with("game#")
+    })
 }
 
 /// The PR the guard of reserved ids judges: its base (`--base`, set in
