@@ -13,6 +13,9 @@ import { SPRITE_CSS, SYMBOLS } from './sprites'
 /** The map's width, in its own units. */
 export const WIDTH = 336
 
+/** A room's height: its name row, room over the heads for an emote, the desks. */
+const ROOM_HEIGHT = 114
+
 /** The most characters one `Svg` takes. */
 export const SVG_LIMIT = 131072
 
@@ -28,6 +31,17 @@ const ROOMS = [
 export function roomStyle(index: number) {
   return ROOMS[index % ROOMS.length]!
 }
+
+/**
+ * A landed piece: the sketch's crate with a check mark centred over it
+ * (Nick's review: the sketch's own landed emote has its check off centre).
+ */
+export const LANDED =
+  '<symbol id="shuyi-landed" viewBox="0 0 12 15">' +
+  '<use href="#chibi-crate" x="0" y="4" width="12" height="11"/>' +
+  '<path d="M3.5 2.5l2 2 3-3.5" fill="none" stroke="#2C2C2A" stroke-width="2.6" stroke-linecap="square"/>' +
+  '<path d="M3.5 2.5l2 2 3-3.5" fill="none" stroke="#97C459" stroke-width="1.2" stroke-linecap="square"/>' +
+  '</symbol>'
 
 /** Each working pose, by a worker's place in its room. */
 const TYPISTS = ['chibi-w1-type', 'chibi-w6-type', 'chibi-w2-type']
@@ -96,12 +110,12 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
   const s = w / 68
   const h = 56 * s
   const title = `<title>${esc(workerWords(run))}</title>`
-  // An emote that would rise into the room's name row moves right of the
-  // name, so it never covers it (Nick's review, 2026-12-17).
-  const at = (dx: number, dy: number): [number, number] => {
-    const [ex, ey] = [x + dx * s, y + dy * s]
-    return ey < name.bottom ? [Math.max(ex, name.right + 4), ey] : [ex, ey]
-  }
+  // An emote sits just over its worker's head (or raised hand), and never
+  // higher than the foot of the room's name row (Nick's review).
+  const over = (cx: number, ew: number, eh: number): [number, number] => [
+    x + cx * s - (ew * s) / 2,
+    Math.max(name.bottom + 1, y - eh * s - 1),
+  ]
   switch (run.state) {
     case 'working': {
       const pose = TYPISTS[slot % TYPISTS.length]
@@ -113,7 +127,7 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
       )
     }
     case 'needs-you': {
-      const [ex, ey] = at(25, -25)
+      const [ex, ey] = over(51, 18, 20)
       return (
         `<g style="color:${COLOR['needs-you']};--chibi-screen:${COLOR['needs-you']}">${title}` +
         `<use href="#chibi-w5-needs" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
@@ -121,7 +135,7 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
       )
     }
     case 'waiting': {
-      const [ex, ey] = at(28, -22)
+      const [ex, ey] = over(36, 14, 18)
       return (
         `<g style="color:${COLOR.waiting};--chibi-screen:#854F0B">${title}` +
         `<use href="#chibi-w3-wait" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
@@ -129,7 +143,7 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
       )
     }
     case 'snag': {
-      const [ex, ey] = at(22, -26)
+      const [ex, ey] = over(36, 26, 22)
       return (
         `<g style="color:${COLOR.snag};--chibi-screen:${COLOR.snag}">${title}` +
         `<use href="#chibi-w1-snag" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
@@ -141,13 +155,8 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
   }
 }
 
-/** Where a room's name is drawn: its right end and the foot of its row. */
-type Label = { right: number; bottom: number }
-
-/** About how wide a room's name draws at 11 px, medium. */
-function nameWidth(name: string): number {
-  return [...name].reduce((sum, c) => sum + (/[A-Z]/.test(c) ? 7.6 : /[iljtf.,' ]/.test(c) ? 3.6 : 6.4), 0)
-}
+/** Where a room's name is drawn: the foot of its row. */
+type Label = { bottom: number }
 
 /** A room, its workers and its landed crates. */
 function room(r: Room, box: Box): string {
@@ -163,7 +172,7 @@ function room(r: Room, box: Box): string {
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${h}" rx="8" fill="none" stroke="${style.edge}"/>` +
     `<use href="#${style.icon}" x="${n(x + 7)}" y="${n(y + 6)}" width="12" height="12"/>` +
     `<text x="${n(x + 23)}" y="${n(y + 16)}" font-size="11" font-weight="500" fill="${style.text}">${esc(r.name)}</text></g>`
-  const label: Label = { right: x + 23 + nameWidth(r.name), bottom: y + 20 }
+  const label: Label = { bottom: y + 20 }
   const desk = r.runs.filter(atDesk)
   const landed = r.runs.filter(run => run.state === 'landed')
   const crates = Math.min(landed.length, 4)
@@ -171,11 +180,11 @@ function room(r: Room, box: Box): string {
   const room = w - 8 - crates * (crateW + 1)
   const ww = desk.length === 0 ? 0 : Math.min(68, room / desk.length)
   desk.forEach((run, slot) => {
-    out += worker(run, slot, x + 4 + slot * ww, y + 38 + (68 - ww) * (56 / 68), ww, label)
+    out += worker(run, slot, x + 4 + slot * ww, y + h - 64 + (68 - ww) * (56 / 68), ww, label)
   })
   landed.slice(0, crates).forEach((run, i) => {
     const cx = x + w - 4 - (crates - i) * (crateW + 1)
-    out += `<use href="#chibi-em-landed" x="${n(cx)}" y="${n(y + h - 30)}" width="${n(crateW)}" height="${n(crateW * 1.2)}"><title>${esc(runName(run))}</title></use>`
+    out += `<use href="#shuyi-landed" x="${n(cx)}" y="${n(y + h - 6 - crateW * 1.25)}" width="${n(crateW)}" height="${n(crateW * 1.25)}"><title>${esc(runName(run))}</title></use>`
   })
   if (landed.length > crates) {
     out += `<text x="${n(x + w - 6)}" y="${n(y + 30)}" font-size="9" fill="${style.text}" text-anchor="end">+${landed.length - crates} landed</text>`
@@ -216,12 +225,14 @@ function thread(t: Thread, runs: Run[], boxes: Map<string, Box>): string {
   if (ba === undefined || bb === undefined) return ''
   const [x1, y1, x2, y2] = [ba.x + ba.w * 0.25, ba.y + 2, bb.x + bb.w * 0.75, bb.y + 2]
   const top = Math.min(y1, y2) - 20
+  // The curve's highest point; the bubble sits on it, not across it.
+  const apex = (y1 + y2 + 6 * top) / 8
   const unread = t.unread > 0 ? ` (${t.unread} unread)` : ''
   return (
     `<path class="th" d="M${n(x1)} ${n(y1)} C${n(x1)} ${n(top)} ${n(x2)} ${n(top)} ${n(x2)} ${n(y2)}" fill="none" ` +
     `stroke="${TALK}" stroke-width="1.5" stroke-dasharray="4 4"><title>${esc(`${runName(a)} is talking with ${runName(b)}${unread}`)}</title></path>` +
     `<circle cx="${n(x1)}" cy="${n(y1)}" r="2" fill="${TALK}"/><circle cx="${n(x2)}" cy="${n(y2)}" r="2" fill="${TALK}"/>` +
-    `<use class="chibi-bob" href="#chibi-em-talk" x="${n((x1 + x2) / 2 - 9)}" y="${n(top + 4)}" width="18" height="16"/>`
+    `<use class="chibi-bob" href="#chibi-em-talk" x="${n((x1 + x2) / 2 - 9)}" y="${n(apex - 17)}" width="18" height="16"/>`
   )
 }
 
@@ -243,7 +254,7 @@ function row(list: Room[], y: number): [Room, Box][] {
   let x = 0
   return list.map((r, i) => {
     const w = (room * weights[i]!) / sum
-    const box: Box = { x, y, w, h: 100 }
+    const box: Box = { x, y, w, h: ROOM_HEIGHT }
     x += w + gap
     return [r, box]
   })
@@ -258,10 +269,11 @@ export function mapAlt(snapshot: Snapshot): string {
 /** Where the map's parts go down its height. */
 function heights(snapshot: Snapshot) {
   const { bottom } = layout(snapshot)
-  const topY = 20
-  const hubY = topY + 100 + 38
+  // Room above the top rooms for a thread's arc and its bubble.
+  const topY = 38
+  const hubY = topY + ROOM_HEIGHT + 38
   const bottomY = hubY + 38
-  const roomsEnd = bottom.length > 0 ? bottomY + 100 : hubY + 40
+  const roomsEnd = bottom.length > 0 ? bottomY + ROOM_HEIGHT : hubY + 40
   return { topY, hubY, bottomY, height: roomsEnd + 2 }
 }
 
@@ -288,7 +300,7 @@ export function mapSvg(snapshot: Snapshot): string {
     // Its own size, which the pane scales to the `width` the mod gives it,
     // the height following (the size probes, 2026-12-17).
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
-    `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}</defs>` +
+    `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${LANDED}</defs>` +
     `<g stroke="#5F5E5A" stroke-linecap="round">${spokes}</g>` +
     placed.map(([r, box]) => room(r, box)).join('') +
     snapshot.threads.map(t => thread(t, snapshot.runs, boxes)).join('') +
@@ -373,7 +385,7 @@ const EMOTES: Partial<Record<RunState, [string, number, number]>> = {
   'needs-you': ['chibi-em-needs', 9, 10],
   waiting: ['chibi-em-wait', 7, 9],
   snag: ['chibi-em-snag', 13, 11],
-  landed: ['chibi-em-landed', 10, 12],
+  landed: ['shuyi-landed', 10, 12.5],
 }
 
 /** One fixed-size legend item: an emote or a swatch, a count and its words. */
@@ -399,7 +411,10 @@ function legendItem(mark: string, markWidth: number, count: string, countColor: 
  */
 export function legendItems(snapshot: Snapshot): { source: string; width: number; alt: string }[] {
   const counts = countStates(snapshot.runs)
-  const symbol = (id: string) => SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? ''
+  const symbol = (id: string) =>
+    id === 'shuyi-landed'
+      ? `${SYMBOLS.match(/<symbol id="chibi-crate"[^]*?<\/symbol>/)?.[0] ?? ''}${LANDED}`
+      : (SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? '')
   const items = LEGEND.map(([state, words]) => {
     const emote = EMOTES[state]
     const mark =

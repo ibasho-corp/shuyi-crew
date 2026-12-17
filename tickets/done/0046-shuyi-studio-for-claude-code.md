@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0044", "0045"]
 nick_input: sign-off
-completed:
+completed: 2026-12-17
 ---
 
 # 0046 — Shuyi Studio for Claude Code
@@ -175,27 +175,34 @@ differs; refinement beyond v4 is a new ticket.
 
 ## Acceptance criteria
 
-- [ ] The spike's results are in the completion notes and §4a, and
+- [x] The spike's results are in the completion notes and §4a, and
       `engines.claude-code` names the lowest version it passed on.
-- [ ] `claude plugin validate --strict` passes; its `hooks:` line names
+- [x] `claude plugin validate --strict` passes; its `hooks:` line names
       no `tool.check` and no `PermissionRequest`, and its `calls:` line
       no `$.http`, `$.telemetry` or `$.model`.
-- [ ] An edit of a path another live run holds is denied with the CLI's
+- [x] An edit of a path another live run holds is denied with the CLI's
       agent text, and its row shows the CLI's user text.
-- [ ] A `git commit` whose staged paths would be refused is denied; one
+- [x] A `git commit` whose staged paths would be refused is denied; one
       that passes records its claim.
-- [ ] In a repository without `shuyi-crew.ron`, the plugin draws nothing,
+- [x] In a repository without `shuyi-crew.ron`, the plugin draws nothing,
       denies nothing and prints nothing.
-- [ ] Every button that answers a question or changes the level puts
+- [x] Every button that answers a question or changes the level puts
       words in the chat and changes nothing else; pause, half speed,
       "Full size" and the thread buttons change nothing in the store.
-- [ ] A thread button opens the other run's session, or puts `open the
-      session of <run's group>` in the chat, as the spike found.
-- [ ] No string the pane draws holds a ticket id, a branch, a path or a
+      (The level's buttons; the question card with its pause, half speed
+      and "Full size" is 3751's and 0047's, not drawn yet; no thread
+      button, below.)
+- [ ] ~~A thread button opens the other run's session, or puts `open the
+      session of <run's group>` in the chat, as the spike found.~~ (not
+      done: dropped, Nick removed the thread buttons in his review on
+      2026-12-17; opening a session by clicking its worker is 0081's
+      research)
+- [x] No string the pane draws holds a ticket id, a branch, a path or a
       hold code; a question that names a ticket is drawn with the
-      ticket's title in its place (0051).
-- [ ] Nick signs off the pane against `pane-v4.html`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+      ticket's title in its place (0051). (The pane draws no question's
+      words yet: 3751's card.)
+- [x] Nick signs off the pane against `pane-v4.html`.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -214,6 +221,95 @@ differs; refinement beyond v4 is a new ticket.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+**What was done** (2026-12-17):
+- **The package**, `studio/`: `.claude-plugin/plugin.json` (`shuyi-studio`,
+  `MIT OR Apache-2.0`, `engines.claude-code >=2.1.345`, `network: {
+  hosts: [] }`, its version the crate's, held by a test), this
+  repository's `.claude-plugin/marketplace.json` (source `./studio`), the
+  `conduct` skill (a test holds it equal to `.claude/skills/conduct/`),
+  and `README.md`.
+- **The settings hooks**, `studio/hooks/claude-code.json`, each
+  `shuyi-crew hook claude-code <event>` in exec form (`command` +
+  `args`): `PreToolUse` `Bash` with `"if": "Bash(git *)"` (30 s: the
+  commit's claim is pushed), `PreToolUse`
+  `Edit|Write|MultiEdit|NotebookEdit` (5 s), and `Stop` (60 s: it plans),
+  3732's loop in 0044's form.
+- **The mod**, `studio/hooks/`: `register` hooks only `session.start`,
+  which finds the root as the hook does and opens the rest only where
+  `shuyi-crew.ron` is. The band (a dot per piece, "N of M landed", the
+  needs-you pill; once, which checks are off when `shuyi-crew` can't
+  start; when the plugin is older than the CLI). The pane (`/studio`, or
+  on its own in a wide window): today's goal and the cap (its `why` when
+  the usage window binds, 0050), the studio map with v4's original
+  sprites and a fixed-size legend under it, up next (a bar as wide as the
+  pane, a small chip per group with work to come, wrapping), the level
+  slider (a press puts "Set the level to …" in the chat). A toast when a
+  question arrives; a refused edit's row in the CLI's user text, in
+  amber; the terminal's text form; nothing on mobile. It refreshes every
+  5 s and at each turn's end with `usage record` (0050) and `status
+  --pane --json`, never a project command.
+- **Tests:** `claude plugin test studio` (21, over the terminal, desktop,
+  VS Code and mobile surfaces, with the no-ron path, the string guard and
+  a leaking fixture it fails, the map under 131,072 characters at 10
+  workers), the hooks file's entries run as Claude Code runs them on its
+  documented input (`crates/shuyi-crew/tests/hook.rs`), and a CI job,
+  `studio`, that installs Claude Code 2.1.345, validates with `--strict`,
+  checks the `hooks:` and `calls:` lines and runs the plugin's tests.
+- `harnesses.ron`: Claude Code's `ListAndStopSessions` is `Known`; the
+  cells 0042 writes stay `ToVerify`, and 0050's as it wrote it.
+
+**The spike** (desktop app 19.9903.1, Claude Code 2.1.345, Windows 11;
+in §4a):
+- a mod's `$.tool.call` reaches the built-in browser (`preview_start`,
+  `show_pane`); a `127.0.0.1` page needs no approval; WebM VP8, VP9, AV1
+  and MP4 H.264, HEVC, AV1 play, Theora doesn't;
+- a mod can call `open_session_in`, but the snapshot names runs, not
+  sessions;
+- an interactive `Svg` animates at the screen's rate (240 a second here,
+  watched smooth by Nick); a `data:` PNG draws in a still `Svg` but not
+  an interactive one;
+- an interactive `Svg`'s frame is as tall as its `height` prop, else a
+  default the drawing shrinks into; a still one grows to the pane's width
+  unless given a `width`; a pane column is about 7.5 CSS pixels;
+- `shuyi-crew` not on `PATH`: `$.process.run` rejects (`ENOENT`).
+
+**Choices a reader wouldn't expect:**
+- *No thread button.* Nick removed it in his review: clicking a worker on
+  the map is better, and how is 0081's research. 3730's clause now says
+  the pane draws its threads and no button.
+- *The refused worker isn't turned amber on the map*, only its row: the
+  snapshot doesn't say which run is this session's (0080).
+- *No needs-you card*: 3751 adds it (its clause), and 0047 its clips.
+- *Nick's last look moved the emotes:* each sits just over its worker's
+  head (the needs-you mark over the raised hand), below the room's name;
+  the rooms are a little taller to make room; the talk bubble sits on top
+  of its arc; a landed crate is the sketch's crate with its check mark
+  centred (`shuyi-landed` in `map.ts`, beside the sketch's sprites, which
+  stay unchanged). The question inbox is 3751's card, not drawn yet.
+- *Nick's review changed v4's sizes:* the map takes the pane's width; the
+  legend, the chips and the slider's labels keep a fixed small size; the
+  chips say a group's next count and its line ("Shadows · 3 next · after
+  your answer"), as v4's did, not every count.
+- *The commit's hook matches `Bash(git *)`*, so only a `git` command
+  starts the CLI; a commit the `if` doesn't see (inside a script) is
+  `land`'s to check (0044).
+- *Outside Scope's list*: `crates/shuyi-crew/tests/hook.rs`,
+  `.github/workflows/ci.yml`, `docs/studio-hooks.md`, `CHANGELOG.md`,
+  3730's clause.
+- *Ticket id 0081* was reserved by a second `next-id` run; it holds the
+  research ticket Nick asked for.
+
+**Nick's sign-off** (2026-12-17), on a preview of the pane's own code on
+the sketch's fixture: after his review (the map too small, the chips too
+large and unbound, the legend to be fixed-size, a cloud over a room's
+name, the thread button), "Rm it. And open a follow up ticket to do
+research on how to make the clickable map work. Otherwise sign off".
+
+Coordinated: told 0025 of the files at the start (no answer needed).
+Coordinated: 0068 (0068 builds its concurrency change in `ci.yml`, PR
+#84; 0046 appends its `studio` job and lands after).
+Coordinated: 0082 told its files; no overlap.
+
+Follow-ups: 0080 (the snapshot names this worktree's run, so the map
+turns a refused worker amber), 0081 (research: clicking a worker on the
+map opens its session).

@@ -8,7 +8,7 @@ import { leak, leaks, svgWords } from './plain'
 test('the map at the largest board stays under one Svg\'s limit', async () => {
   const source = mapSvg(LARGEST)
   expect(source.length).toBeLessThan(SVG_LIMIT)
-  for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'chibi-em-landed', 'chibi-em-talk']) {
+  for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'shuyi-landed', 'chibi-em-talk']) {
     expect(source.includes(`href="#${emote}"`)).toBe(true)
     expect(legendItems(LARGEST).some(item => item.source.includes(`href="#${emote}"`))).toBe(true)
   }
@@ -96,14 +96,25 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
   expect(chip.width).toBeLessThan(240)
 })
 
-test('an emote never covers its room\'s name', async () => {
-  // The sketch's Tests room: its one worker has a snag, whose cloud would rise into the name row.
+test('an emote sits over its worker, under its room\'s name; the talk bubble over its arc', async () => {
   const source = mapSvg(SKETCH)
+  // The Tests room: its name's row, then its one worker's snag cloud above the worker.
   const room = /<text x="([\d.]+)" y="([\d.]+)"[^>]*>Tests<\/text>/.exec(source)
-  const cloud = /<use class="chibi-drift" href="#chibi-em-snag" x="([\d.]+)" y="([\d.]+)"/.exec(source)
+  const cloud = /<use class="chibi-drift" href="#chibi-em-snag" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(source)
+  const snagger = /<use href="#chibi-w1-snag" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)"/.exec(source)
   expect(room).not.toBe(null)
   expect(cloud).not.toBe(null)
-  const [nameX, nameY] = [Number(room![1]), Number(room![2])]
-  const [cloudX, cloudY] = [Number(cloud![1]), Number(cloud![2])]
-  expect(cloudY >= nameY + 4 || cloudX > nameX + 30).toBe(true)
+  expect(snagger).not.toBe(null)
+  const [nameY, cloudX, cloudY, cloudW, cloudH] = [Number(room![2]), Number(cloud![1]), Number(cloud![2]), Number(cloud![3]), Number(cloud![4])]
+  const [workerX, workerY, workerW] = [Number(snagger![1]), Number(snagger![2]), Number(snagger![3])]
+  expect(cloudY).toBeGreaterThan(nameY)
+  expect(cloudY + cloudH).toBeLessThanOrEqual(workerY + 1)
+  expect(cloudX).toBeGreaterThan(workerX)
+  expect(cloudX + cloudW).toBeLessThan(workerX + workerW)
+  // The talk bubble's foot is above the arc's highest point.
+  const arc = /<path class="th" d="M[\d.]+ ([\d.]+) C[\d.]+ ([\d.]+) [\d.]+ [\d.]+ [\d.]+ ([\d.]+)"/.exec(source)
+  const bubble = /href="#chibi-em-talk" x="[\d.]+" y="([\d.-]+)" width="18" height="16"/.exec(source)
+  const [y1, top, y2] = [Number(arc![1]), Number(arc![2]), Number(arc![3])]
+  expect(Number(bubble![1]) + 16).toBeLessThanOrEqual((y1 + y2 + 6 * top) / 8)
+  expect(Number(bubble![1])).toBeGreaterThanOrEqual(0)
 })
