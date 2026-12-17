@@ -187,31 +187,65 @@ fn wait_until(
 /// a remote's connection after it: the processes whose parent chain leads
 /// to it, then the child itself, which is then reaped.
 pub fn stop(child: &mut Child) {
-    let root = sysinfo::Pid::from_u32(child.id());
     if let Ok(mut system) = sysinfo::System::new() {
         system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        let mut tree = vec![root];
-        let mut i = 0;
-        while i < tree.len() {
-            let parent = tree[i];
-            tree.extend(
-                system
-                    .processes()
-                    .iter()
-                    .filter(|(_, p)| p.parent() == Some(parent))
-                    .map(|(pid, _)| *pid),
-            );
-            i += 1;
-        }
+        let table: Vec<Proc> = system
+            .processes()
+            .iter()
+            .map(|(pid, p)| Proc {
+                pid: pid.as_u32(),
+                parent: p.parent().map(sysinfo::Pid::as_u32),
+                started: p.start_time(),
+            })
+            .collect();
         // The deepest first, so none is left to start another.
-        for pid in tree.iter().skip(1).rev() {
-            if let Some(p) = system.process(*pid) {
+        for pid in descendants(child.id(), std::process::id(), &table)
+            .iter()
+            .rev()
+        {
+            if let Some(p) = system.process(sysinfo::Pid::from_u32(*pid)) {
                 p.kill();
             }
         }
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// A process of a snapshot of the process table.
+#[derive(Debug, Clone, Copy)]
+struct Proc {
+    pid: u32,
+    /// Its parent's id, as the table records it: on Windows, the id its
+    /// parent had when it started, which another process may have now.
+    parent: Option<u32>,
+    /// When it started, in seconds since the Unix epoch.
+    started: u64,
+}
+
+/// The processes `root` started, and those they started, nearest first,
+/// read from `table`: never `root`, never `me` (the process stopping it),
+/// each at most once, so the walk ends whatever the table holds (ticket
+/// 0082). A process is taken as a child only if it started no earlier
+/// than its parent: one whose parent id was reused by a later process
+/// isn't that process's, and is never stopped for it. Without the rule
+/// and the once, a loop of reused ids made the walk grow until memory ran
+/// out.
+fn descendants(root: u32, me: u32, table: &[Proc]) -> Vec<u32> {
+    let started = |pid: u32| table.iter().find(|p| p.pid == pid).map_or(0, |p| p.started);
+    let mut taken = std::collections::HashSet::from([root, me]);
+    let mut tree = vec![(root, started(root))];
+    let mut i = 0;
+    while i < tree.len() {
+        let (parent, parent_started) = tree[i];
+        for p in table {
+            if p.parent == Some(parent) && p.started >= parent_started && taken.insert(p.pid) {
+                tree.push((p.pid, p.started));
+            }
+        }
+        i += 1;
+    }
+    tree.into_iter().skip(1).map(|(pid, _)| pid).collect()
 }
 
 #[cfg(test)]
@@ -284,6 +318,89 @@ mod tests {
             found.is_empty(),
             "a child waited for without a deadline (ticket 0024): use `git::finish` or \
              `deadline::output`/`collect`/`wait`: {found:#?}"
+        );
+    }
+
+    const fn proc(pid: u32, parent: u32, started: u64) -> Proc {
+        Proc {
+            pid,
+            parent: Some(parent),
+            started,
+        }
+    }
+
+    /// `descendants` of `root` stopped by `me`, on its own thread: a walk
+    /// that never ends fails the test at 10 s rather than hanging it.
+    fn walked(root: u32, me: u32, table: Vec<Proc>) -> Vec<u32> {
+        let (sent, got) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(descendants(root, me, &table));
+        });
+        got.recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("the walk of {root}'s processes didn't end (ticket 0082)"))
+    }
+
+    // Guard of ticket 0082: on Windows a parent id is reused once its
+    // process ends, so the table can loop; the walk ends on it, takes each
+    // process once and only real children, and never the stopper.
+    #[test]
+    fn the_walk_ends_on_a_loop_of_reused_ids_and_takes_only_real_children() {
+        // An ordinary tree: 10 started 20 and 21, 20 started 30.
+        let tree = vec![
+            proc(10, 1, 100),
+            proc(20, 10, 100),
+            proc(21, 10, 101),
+            proc(30, 20, 102),
+            proc(40, 1, 100),
+        ];
+        assert_eq!(walked(10, 1, tree), [20, 21, 30]);
+
+        // A loop: 10's recorded parent id is 30's, which is 10's child's
+        // child, all started in one second.
+        let looped = vec![proc(10, 30, 100), proc(20, 10, 100), proc(30, 20, 100)];
+        assert_eq!(walked(10, 1, looped), [20, 30]);
+
+        // 50 started before 20 did: its parent was an earlier process with
+        // 20's id, and it isn't stopped for 20 (nor 60, which 50 started).
+        let reused = vec![
+            proc(10, 1, 100),
+            proc(20, 10, 200),
+            proc(50, 20, 150),
+            proc(60, 50, 160),
+        ];
+        assert_eq!(walked(10, 1, reused), [20]);
+
+        // The stopper is never taken, even listed below the child (its own
+        // parent id reused there), nor anything below it.
+        let me_below = vec![proc(10, 1, 100), proc(20, 10, 100), proc(1, 20, 100)];
+        assert_eq!(walked(10, 1, me_below), [20]);
+    }
+
+    // Guard of ticket 0082: the process table is read in one place, the
+    // walk above, so no other loop over parent ids can grow without end.
+    #[test]
+    fn only_the_walk_reads_the_process_table() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if path.extension().is_none_or(|e| e != "rs") || name == "deadline.rs" {
+                continue;
+            }
+            let text =
+                std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("source reads: {e}"));
+            for (n, line) in text.lines().enumerate() {
+                if line.contains(".processes()") || line.contains("ProcessesToUpdate::All") {
+                    found.push(format!("{name}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "the process table read outside `deadline::descendants` (ticket 0082): {found:#?}"
         );
     }
 

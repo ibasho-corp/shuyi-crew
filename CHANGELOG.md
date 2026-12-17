@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- Stopping a command at its deadline (a `land.pr_state` look, a project
+  command, a network git) ends on any process table: on Windows a
+  reused process id could loop the walk for its descendants until memory
+  ran out, and a process whose parent id was reused was stopped though
+  it wasn't the command's. Each process is now taken once, only when it
+  started no earlier than its parent, and never the stopper itself
+  (0082).
 - `status --json` validates against `schemas/status.v1.json` whatever
   holds an item: a held row's `code` takes every code the planner
   writes, `no-footprint`, `human`, `hands-off`, `parked`, `failed` and

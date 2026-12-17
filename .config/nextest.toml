@@ -5,8 +5,13 @@
 
 # CI's `test` job: every test runs, so one leg names every failure. No
 # retry: a retried pass would hide a flaky test. A test past 60 seconds
-# is reported `SLOW`, and nothing is ended for it.
+# is reported `SLOW`, and one past 15 such periods (15 minutes) is ended
+# and fails (ticket 0082: a hung `land` ran three hours, until it ran out
+# of memory). The slowest honest test takes about 60 s on CI; the most
+# any can take is `land`'s `pr_state` test with every rerun widening its
+# `--wait` (about 10 minutes of waits). xtask's `ci_profile` test keeps
+# the bound.
 [profile.ci]
 fail-fast = false
 retries = 0
-slow-timeout = { period = "60s" }
+slow-timeout = { period = "60s", terminate-after = 15 }
