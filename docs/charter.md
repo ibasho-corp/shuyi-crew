@@ -59,8 +59,11 @@ issues one too, since its pack prints the rules
 
 A **state-changing call** takes `--ack R<n>`: `land <item>` and `claim
 <path>...`. `claim --staged` takes none: it is git's guard, run for any
-commit, a person's too. `land --break`, `floor` and `push-main` take
-none. The calls ADR-0187 §4 lists that aren't built yet take it in the
+commit, a person's too. `claim --check <path>...` takes none, and an
+`--ack` given to it is bad usage: it claims nothing and journals nothing,
+so it uses no read id (ticket 0044; before it, a refused `claim <path>
+--ack` was the only way to ask, and it spent a use of the id).
+`land --break`, `floor` and `push-main` take none. The calls ADR-0187 §4 lists that aren't built yet take it in the
 ticket that adds each: `answer` and `level` in 3712, `done` in 3714,
 `stack` in 3720, `problem --blocking` in 3708.
 
@@ -89,8 +92,8 @@ shuyi-crew: ack-refused: R12 is used: 25 of 25: read `shuyi-crew charter` for a 
 ```
 
 A call made `--as <worker>` is told to read `shuyi-crew charter --as
-<worker>`, so its new id is issued to the same worker. `claim --staged`
-and `land --break` are exempt only as written: a `--staged` after a
+<worker>`, so its new id is issued to the same worker. `claim --staged`,
+`claim --check` and `land --break` are exempt only as written: a `--staged` after a
 path, or a `--break` after an item, is still a gated call. `--ack`,
 `--as` and `--json` are taken wherever they are; a path that starts
 with `--` is refused (bad usage), never dropped: write it `./--x`.

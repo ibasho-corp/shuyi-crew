@@ -1,0 +1,779 @@
+//! `shuyi-crew hook` and `claim --check` on real repositories (ticket
+//! 0044): a bare `origin`, two worktrees of one clone, each harness's
+//! input, and a hook with `git` off `PATH`.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+/// The `resources` command's script, a git alias run by git's own `sh`
+/// on every platform: each held path (`rules.txt`, `new.rs`, `ignored.rs`)
+/// and `gen/held.rs`) is its own exclusive resource `own:<path>`; any other path needs none.
+const RESOURCES: &str = "!f() { out=; sep=; while IFS= read -r p; do p=$(printf '%s' \"$p\" | tr -d '\\r'); case \"$p\" in rules.txt|new.rs|ignored.rs|gen/held.rs) out=\"$out$sep{\\\"id\\\":\\\"own:$p\\\",\\\"exclusive\\\":true,\\\"paths\\\":[\\\"$p\\\"]}\"; sep=,;; esac; done; printf '{\"resources\":[%s]}\\n' \"$out\"; }; f";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {out:?}",
+        dir.display()
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// `shuyi-crew args` in `dir`, `input` on its standard input, `path` its
+/// `PATH` when given.
+fn crew_with(dir: &Path, args: &[&str], input: &[u8], path: Option<&str>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
+    command
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let mut child = command
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    let input = input.to_vec();
+    // A hook may stop reading at its cap: a write it refuses is fine.
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    let _ = writer.join();
+    out
+}
+
+fn crew(dir: &Path, args: &[&str]) -> Output {
+    crew_with(dir, args, b"", None)
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Runs `hook <harness> <event>` in `dir` with `input`; what it printed,
+/// after checking it exited 0 and printed JSON or nothing.
+fn hook(dir: &Path, harness: &str, event: &str, input: &Value) -> String {
+    hook_bytes(dir, harness, event, input.to_string().as_bytes(), None)
+}
+
+fn hook_bytes(dir: &Path, harness: &str, event: &str, input: &[u8], path: Option<&str>) -> String {
+    let out = crew_with(dir, &["hook", harness, event], input, path);
+    assert!(out.status.success(), "hook {harness} {event}: {out:?}");
+    let said = stdout(&out);
+    if !said.is_empty() {
+        let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+        assert!(v.is_object(), "{said}");
+        for banned in ["\"allow\"", "\"ask\"", "updatedPermissions", "setMode"] {
+            assert!(!said.contains(banned), "{banned}: {said}");
+        }
+    }
+    said
+}
+
+/// A fresh folder for `name` outside every repository and every
+/// `shuyi-crew.ron` (the target folder is inside this one's).
+fn outside(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("shuyi-crew-hook-{}", std::process::id()))
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+/// A fresh folder for `name`.
+fn folder(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("hook")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+fn identity(dir: &Path) {
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+}
+
+/// A Crew project on `main` in `dir`, its `resources` command
+/// [`RESOURCES`], `ignored.rs` ignored; with a bare `origin` beside it,
+/// pushed.
+fn project(dir: &Path) -> PathBuf {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    identity(dir);
+    git(dir, &["config", "alias.res", RESOURCES]);
+    let ron = "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
+               footprint: \"x {id}\",\n        conflicts: \"x {ids}\",\n        \
+               resources: Some(\"git res\"),\n        checks: [],\n    ),\n    \
+               land: (to: LocalMain),\n)\n";
+    fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("rules.txt"), "one\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("free.txt"), "free\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join(".gitignore"), "ignored.rs\ngen/\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(dir.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("sub/keep.txt"), "k\n").unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+    let bare = dir.with_file_name(format!(
+        "{}-origin.git",
+        dir.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    ));
+    let _ = fs::remove_dir_all(&bare);
+    git(dir, &["init", "--quiet", "--bare", &bare.to_string_lossy()]);
+    git(dir, &["remote", "add", "origin", &bare.to_string_lossy()]);
+    git(dir, &["push", "--quiet", "origin", "main"]);
+    bare
+}
+
+/// A worktree of `main_dir` beside it, on a new branch `branch`.
+fn worktree(main_dir: &Path, branch: &str) -> PathBuf {
+    let path = main_dir.with_file_name(format!(
+        "{}-{branch}",
+        main_dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    ));
+    let _ = fs::remove_dir_all(&path);
+    git(
+        main_dir,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            branch,
+            &path.to_string_lossy(),
+        ],
+    );
+    path
+}
+
+/// `a` holds `rules.txt`, `new.rs` and `ignored.rs` exclusively: staged
+/// there and claimed by `claim --staged`, as its pre-commit hook would.
+fn hold_all(a: &Path) {
+    fs::write(a.join("rules.txt"), "one, by a\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(a.join("new.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(a.join("ignored.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(a.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(a.join("gen/held.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    git(
+        a,
+        &[
+            "add",
+            "-f",
+            "rules.txt",
+            "new.rs",
+            "ignored.rs",
+            "gen/held.rs",
+        ],
+    );
+    let out = crew(a, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout(&out).contains("claimed  own:rules.txt"), "{out:?}");
+}
+
+fn store(dir: &Path) -> PathBuf {
+    PathBuf::from(git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ))
+    .join("shuyi-crew")
+}
+
+/// The input of an edit of `path` in each harness, from `cwd`.
+fn edit_input(harness: &str, cwd: &Path, path: &str) -> (&'static str, Value) {
+    let cwd = cwd.to_string_lossy();
+    match harness {
+        "claude-code" => (
+            "PreToolUse",
+            json!({
+                "session_id": "s1",
+                "hook_event_name": "PreToolUse",
+                "cwd": cwd,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": path, "old_string": "a", "new_string": "b"},
+            }),
+        ),
+        "codex" => (
+            "PreToolUse",
+            json!({
+                "session_id": "s1",
+                "hook_event_name": "PreToolUse",
+                "cwd": cwd,
+                "tool_name": "apply_patch",
+                "tool_input": {"command": ["apply_patch", format!("*** Begin Patch\n*** Update File: {path}\n@@\n-a\n+b\n*** End Patch\n")]},
+            }),
+        ),
+        _ => (
+            "preToolUse",
+            json!({
+                "conversation_id": "s1",
+                "hook_event_name": "preToolUse",
+                "cwd": cwd,
+                "tool_name": "Write",
+                "tool_input": {"file_path": path},
+            }),
+        ),
+    }
+}
+
+/// Whether `said` is `harness`'s deny.
+fn is_deny(harness: &str, said: &str) -> bool {
+    let v: Value = serde_json::from_str(said).unwrap_or(Value::Null);
+    if harness == "grok-build" {
+        v["permission"] == "deny" && v["agent_message"].is_string() && v["user_message"].is_string()
+    } else {
+        v["hookSpecificOutput"]["permissionDecision"] == "deny"
+            && v["hookSpecificOutput"]["permissionDecisionReason"].is_string()
+            && v["systemMessage"].is_string()
+    }
+}
+
+const HARNESSES: [&str; 3] = ["claude-code", "codex", "grok-build"];
+
+#[test]
+fn without_a_ron_every_hook_prints_nothing_whatever_its_input() {
+    let plain = folder("no-ron/repo");
+    git(&plain, &["init", "--quiet"]);
+    let outside = outside("no-ron");
+    let big = vec![b'x'; 8 * 1024 * 1024 + 1];
+    for dir in [&plain, &outside] {
+        for (harness, event) in [
+            ("claude-code", "PreToolUse"),
+            ("claude-code", "Stop"),
+            ("codex", "PreToolUse"),
+            ("codex", "Stop"),
+            ("grok-build", "preToolUse"),
+            ("grok-build", "beforeShellExecution"),
+        ] {
+            let valid = json!({"cwd": dir.to_string_lossy(), "tool_name": "Bash", "tool_input": {"command": "git commit"}, "command": "git commit"});
+            for input in [valid.to_string().as_bytes(), b"{not json", &big[..]] {
+                assert_eq!(
+                    hook_bytes(dir, harness, event, input, None),
+                    "",
+                    "{harness} {event}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_edit_of_a_held_path_is_denied_in_each_harness_and_a_free_one_says_nothing() {
+    let main = folder("edit/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    for harness in HARNESSES {
+        let (event, input) = edit_input(harness, &b, "rules.txt");
+        let said = hook(&b, harness, event, &input);
+        assert!(is_deny(harness, &said), "{harness}: {said}");
+        assert!(said.contains("own:rules.txt"), "{said}");
+        let (event, input) = edit_input(harness, &b, "free.txt");
+        assert_eq!(hook(&b, harness, event, &input), "", "{harness}");
+    }
+    // Claude Code's absolute path, and Grok Build's output parses.
+    let abs = b.join("rules.txt").to_string_lossy().into_owned();
+    let (event, input) = edit_input("claude-code", &b, &abs);
+    assert!(is_deny(
+        "claude-code",
+        &hook(&b, "claude-code", event, &input)
+    ));
+}
+
+#[test]
+fn a_hook_finds_the_root_of_the_worktree_its_cwd_names() {
+    let main = folder("root/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    // From a subfolder of `b`, no cwd in the input: `b`'s root.
+    let input = json!({"session_id": "s", "tool_name": "Edit", "tool_input": {"file_path": "../rules.txt"}});
+    let said = hook(&b.join("sub"), "claude-code", "PreToolUse", &input);
+    assert!(is_deny("claude-code", &said), "{said}");
+    // Standing in `b`, the input's cwd names `a`'s subfolder: `a`'s root,
+    // whose own claim refuses nothing.
+    let (event, input) = edit_input("claude-code", &a.join("sub"), "../rules.txt");
+    assert_eq!(hook(&b, "claude-code", event, &input), "");
+    // And the other way about.
+    let (event, input) = edit_input("claude-code", &b.join("sub"), "../rules.txt");
+    assert!(is_deny(
+        "claude-code",
+        &hook(&a, "claude-code", event, &input)
+    ));
+}
+
+#[test]
+fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
+    let main = folder("commit/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    let bash = |command: &str| {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "cwd": b.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    let denied = |command: &str| {
+        let said = hook(&b, "claude-code", "PreToolUse", &bash(command));
+        assert!(is_deny("claude-code", &said), "{command}: {said}");
+        // Grok Build's shell hook, the same command.
+        let grok = json!({"conversation_id": "s", "cwd": b.to_string_lossy(), "command": command});
+        let said = hook(&b, "grok-build", "beforeShellExecution", &grok);
+        assert!(is_deny("grok-build", &said), "{command}: {said}");
+    };
+    // What isn't a commit, before anything is changed.
+    for command in ["git status", "echo git commit", "git push origin b"] {
+        assert_eq!(
+            hook(&b, "claude-code", "PreToolUse", &bash(command)),
+            "",
+            "{command}"
+        );
+    }
+    // A staged held path.
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    denied("git commit -m x");
+    // A modified tracked one, not staged: `git commit -a`.
+    git(&b, &["restore", "--staged", "rules.txt"]);
+    denied("git commit -a -m x");
+    git(&b, &["checkout", "--", "rules.txt"]);
+    // An untracked one the command adds first.
+    fs::write(b.join("new.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    denied("git add new.rs && git commit -m x");
+    fs::remove_file(b.join("new.rs")).unwrap_or_else(|e| panic!("{e}"));
+    // An ignored one a forced add stages.
+    fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        git(&b, &["status", "--porcelain"]),
+        "",
+        "ignored.rs is ignored"
+    );
+    denied("git add -f ignored.rs && git commit -m x");
+    fs::remove_file(b.join("ignored.rs")).unwrap_or_else(|e| panic!("{e}"));
+    // A forced add of an ignored folder, whose held file the status
+    // doesn't list.
+    fs::create_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(b.join("gen/held.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    denied("git add -f gen && git commit -m x");
+    // A forced glob, quoted as a shell passes it to git.
+    denied("git add -f 'gen/*' && git commit -m x");
+    fs::remove_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    // A forced add of the whole tree, from its root.
+    fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    denied("git add -f . && git commit -m x");
+    denied("git add -fA && git commit -m x");
+    fs::remove_file(b.join("ignored.rs")).unwrap_or_else(|e| panic!("{e}"));
+    // A commit whose `-C` names `b`, from `a`, whose own claims refuse
+    // nothing: `b`'s status is what is checked.
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let from_a = json!({
+        "session_id": "s",
+        "cwd": a.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": format!("git -C {} commit -m x", b.to_string_lossy().replace('\\', "/"))},
+    });
+    let said = hook(&a, "claude-code", "PreToolUse", &from_a);
+    assert!(is_deny("claude-code", &said), "{said}");
+    git(&b, &["restore", "--staged", "rules.txt"]);
+    git(&b, &["checkout", "--", "rules.txt"]);
+    // A commit of a free path claims it and passes.
+    fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        hook(
+            &b,
+            "claude-code",
+            "PreToolUse",
+            &bash("git commit -am free")
+        ),
+        ""
+    );
+}
+
+/// The journal's lines, the claims, and the claim refs on `origin`: what
+/// a check never changes.
+fn state(dir: &Path) -> (String, String, String) {
+    let store = store(dir);
+    (
+        fs::read_to_string(store.join("journal.jsonl")).unwrap_or_default(),
+        fs::read_to_string(store.join("claims.ron")).unwrap_or_default(),
+        git(dir, &["ls-remote", "origin", "refs/shuyi-crew/*"]),
+    )
+}
+
+#[test]
+fn a_check_claims_nothing_refused_or_not_and_says_unknown_when_origin_is_gone() {
+    let main = folder("check/repo");
+    let bare = project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    let before = state(&b);
+    assert!(
+        before.2.contains("refs/shuyi-crew/claims/res/"),
+        "{before:?}"
+    );
+
+    let out = crew(&b, &["claim", "--check", "rules.txt", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["unknown"], false);
+    assert_eq!(v["refused"][0]["resource"], "own:rules.txt");
+    assert_eq!(v["refused"][0]["holder"], "a");
+    assert_eq!(v["refused"][0]["exclusive"], true);
+    assert!(
+        v["agent"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not a question for the user")
+    );
+    assert!(
+        v["user"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("Nothing for you to do.")
+    );
+    assert!(v["last_fetch_secs"].is_u64(), "{v}");
+
+    let out = crew(&b, &["claim", "--check", "free.txt", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(v["ok"], true);
+    // An `--ack` is bad usage: a check uses no read id.
+    assert_eq!(
+        crew(&b, &["claim", "--check", "free.txt", "--ack", "R1"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(state(&b), before);
+
+    // `origin` is gone: unknown, never clear, with the last fetch's age.
+    fs::remove_dir_all(&bare).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&b, &["claim", "--check", "free.txt", "--json"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (v["ok"].clone(), v["unknown"].clone()),
+        (json!(false), json!(true))
+    );
+    assert!(v["last_fetch_secs"].is_u64(), "{v}");
+    // The edit hook lets the edit go, saying the check couldn't be made.
+    let (event, input) = edit_input("claude-code", &b, "free.txt");
+    let said = hook(&b, "claude-code", event, &input);
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert!(
+        v["hookSpecificOutput"]["permissionDecision"].is_null(),
+        "{said}"
+    );
+    let context = v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(context.contains("unknown"), "{said}");
+    assert!(context.contains("last fetched"), "{said}");
+}
+
+#[test]
+fn the_staged_claims_json_has_the_checks_shape() {
+    let main = folder("staged-json/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let out = crew(&b, &["claim", "--staged", "--json"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    for key in [
+        "ok",
+        "unknown",
+        "last_fetch_secs",
+        "refused",
+        "agent",
+        "user",
+    ] {
+        assert!(v.get(key).is_some(), "{key}: {v}");
+    }
+    assert_eq!(v["refused"][0]["holder"], "a");
+}
+
+#[test]
+fn with_git_off_path_a_crew_folder_gets_the_failure_line_and_another_nothing() {
+    let crew_dir = folder("no-git/project");
+    fs::write(crew_dir.join("shuyi-crew.ron"), "(version: 1)\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(crew_dir.join("deep/er")).unwrap_or_else(|e| panic!("{e}"));
+    let other = outside("no-git");
+    let empty = folder("no-git/bin");
+    let path = empty.to_string_lossy().into_owned();
+    for harness in HARNESSES {
+        let (event, input) = edit_input(harness, &crew_dir.join("deep/er"), "a.rs");
+        let said = hook_bytes(
+            &crew_dir,
+            harness,
+            event,
+            input.to_string().as_bytes(),
+            Some(&path),
+        );
+        assert!(said.contains("checks are off"), "{harness}: {said}");
+        let (event, input) = edit_input(harness, &other, "a.rs");
+        let said = hook_bytes(
+            &other,
+            harness,
+            event,
+            input.to_string().as_bytes(),
+            Some(&path),
+        );
+        assert_eq!(said, "", "{harness}");
+    }
+}
+
+#[test]
+fn an_unreadable_store_gives_the_failure_line_once_a_session() {
+    let main = folder("bad-store/repo");
+    project(&main);
+    let b = worktree(&main, "b");
+    let store = store(&b);
+    fs::create_dir_all(&store).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(store.join("journal.jsonl"), "not json\n").unwrap_or_else(|e| panic!("{e}"));
+    let (event, input) = edit_input("claude-code", &b, "rules.txt");
+    let said = hook(&b, "claude-code", event, &input);
+    assert!(said.contains("checks are off"), "{said}");
+    assert!(said.contains("systemMessage"), "{said}");
+    // Once for this session.
+    assert_eq!(hook(&b, "claude-code", event, &input), "");
+    // Another session hears it once too.
+    let mut other = input.clone();
+    other["session_id"] = json!("s2");
+    assert!(hook(&b, "claude-code", event, &other).contains("checks are off"));
+    // A commit whose claim fails on the store fails open too: the line,
+    // never a deny.
+    fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    let commit = json!({
+        "session_id": "s3",
+        "cwd": b.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -am x"},
+    });
+    let said = hook(&b, "claude-code", "PreToolUse", &commit);
+    assert!(said.contains("checks are off"), "{said}");
+    assert!(!is_deny("claude-code", &said), "{said}");
+}
+
+#[test]
+fn input_past_the_cap_or_unreadable_in_a_crew_repository_denies_a_refusing_hook() {
+    let main = folder("bad-input/repo");
+    project(&main);
+    let big = vec![b' '; 8 * 1024 * 1024 + 1];
+    for input in [&big[..], b"{not json"] {
+        let said = hook_bytes(&main, "claude-code", "PreToolUse", input, None);
+        assert!(is_deny("claude-code", &said), "{said}");
+        let said = hook_bytes(&main, "grok-build", "beforeShellExecution", input, None);
+        assert!(is_deny("grok-build", &said), "{said}");
+        // A context hook adds nothing.
+        assert_eq!(hook_bytes(&main, "claude-code", "Stop", input, None), "");
+    }
+}
+
+#[test]
+fn studio_install_prints_a_line_per_harness_on_path_and_runs_nothing() {
+    let dir = folder("studio/bin");
+    let name = |p: &str| {
+        if cfg!(windows) {
+            format!("{p}.exe")
+        } else {
+            p.to_owned()
+        }
+    };
+    // A "harness" that would leave a mark if it ran: an empty file, which
+    // can't run anyway.
+    fs::write(dir.join(name("claude")), "").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join(name("grok")), "").unwrap_or_else(|e| panic!("{e}"));
+    let path = dir.to_string_lossy().into_owned();
+    let out = crew_with(&dir, &["studio", "install"], b"", Some(&path));
+    assert!(out.status.success(), "{out:?}");
+    let said = stdout(&out);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    assert!(
+        lines[0].starts_with("claude plugin install shuyi-studio"),
+        "{said}"
+    );
+    assert!(lines[1].starts_with("grok "), "{said}");
+}
+
+#[test]
+fn harness_json_is_the_matrix_and_cursor_names_grok_build() {
+    let dir = folder("harness-json");
+    let out = crew(&dir, &["harness", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    let names: Vec<&str> = v["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| h["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"grok-build") && !names.contains(&"cursor"),
+        "{names:?}"
+    );
+    let out = crew(&dir, &["harness", "cursor", "--json"]);
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    assert_eq!(v["harnesses"][0]["name"], "grok-build");
+    assert_eq!(v["harnesses"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn origins_exclusive_ref_refuses_a_write_that_wants_it_shared() {
+    let main = folder("shared-want/repo");
+    let bare = project(&main);
+    // Another clone, whose resources command says `own:rules.txt` is
+    // exclusive, claims it: its ref is on `origin`.
+    let two = main.with_file_name("two");
+    let _ = fs::remove_dir_all(&two);
+    git(
+        &main,
+        &[
+            "clone",
+            "--quiet",
+            "--branch",
+            "main",
+            &bare.to_string_lossy(),
+            &two.to_string_lossy(),
+        ],
+    );
+    identity(&two);
+    git(&two, &["config", "alias.res", RESOURCES]);
+    git(&two, &["switch", "--quiet", "-c", "c"]);
+    fs::write(two.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&two, &["add", "rules.txt"]);
+    assert!(crew(&two, &["claim", "--staged"]).status.success());
+    // Here the same resource is wanted shared.
+    git(
+        &main,
+        &["config", "alias.res", &RESOURCES.replace("true", "false")],
+    );
+    let b = worktree(&main, "b");
+    let out = crew(&b, &["claim", "--check", "rules.txt", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(v["refused"][0]["holder"], "c", "{v}");
+}
+
+#[test]
+fn a_claim_pending_whose_process_is_gone_refuses_no_check() {
+    let main = folder("dead-pending/repo");
+    project(&main);
+    // No `origin`: nothing of the claim was published.
+    git(&main, &["remote", "remove", "origin"]);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    assert_eq!(
+        crew(&b, &["claim", "--check", "rules.txt"]).status.code(),
+        Some(1)
+    );
+    // Its claims pending, as a claim that died before its push left them.
+    let path = store(&b).join("claims.ron");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let text = text.replace("version: 1", "version: 2").replace(
+        "event: \"",
+        "pending: Some((op: Claim, pid: 4000000, started: 1)), event: \"",
+    );
+    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&b, &["claim", "--check", "rules.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+/// An `origin` that never answers: a listener, kept open while the test
+/// runs, that never accepts. Returns it and its URL.
+fn stalled_origin() -> (std::net::TcpListener, String) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+    let port = listener
+        .local_addr()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .port();
+    (listener, format!("git://127.0.0.1:{port}/stalled.git"))
+}
+
+#[test]
+fn a_commit_whose_claim_times_out_is_denied_and_its_json_says_so() {
+    let main = folder("stalled-commit/repo");
+    project(&main);
+    // A short network deadline, on `main`, so the worktrees have it.
+    let ron = fs::read_to_string(main.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron.replacen(
+        "    land:",
+        "    deadlines: (network_git_secs: 2),\n    land:",
+        1,
+    );
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "-am", "deadline"]);
+    let (_listener, url) = stalled_origin();
+    git(&main, &["remote", "set-url", "origin", &url]);
+    let b = worktree(&main, "b");
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+
+    let commit = json!({
+        "session_id": "s",
+        "cwd": b.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m x"},
+    });
+    let said = hook(&b, "claude-code", "PreToolUse", &commit);
+    assert!(is_deny("claude-code", &said), "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}"));
+    let reason = v["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(reason.contains("didn't answer in time"), "{said}");
+    assert!(
+        v["systemMessage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("held the commit back"),
+        "{said}"
+    );
+
+    let out = crew(&b, &["claim", "--staged", "--json"]);
+    // A timeout is an error, not a refusal (ticket 0062).
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    assert_eq!(v["ok"], false, "{v}");
+    assert_eq!(v["refused"], json!([]), "{v}");
+    assert!(
+        v["agent"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Try again"),
+        "{v}"
+    );
+}

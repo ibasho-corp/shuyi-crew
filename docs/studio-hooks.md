@@ -1,0 +1,165 @@
+# Shuyi Studio's hooks: `shuyi-crew hook`
+
+Every hook of Shuyi Studio's plugin, in every harness, is one call
+(ticket 0044; the design is [`studio-plugins.md`](studio-plugins.md)):
+
+```text
+shuyi-crew hook <harness> <event>
+```
+
+It reads the harness's hook JSON on its standard input and answers in
+that harness's JSON, or prints nothing. The plugin holds no logic
+(ADR-0187 §6): the harness's I/O, finding the project's root, the
+fail-open rule and the input cap are here, written once, with tests.
+Later events join this command, not hooks of their own: 0042's
+(compaction, the sub-agent ceiling), 3731's (messages), 3719's (the
+floor before a `git push`) and 0050's (Codex's usage window).
+
+## Harnesses and events
+
+| `<harness>` | `<event>` | When | What it does |
+| --- | --- | --- | --- |
+| `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash`: the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
+| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)) |
+| `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
+| `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
+
+The event word is the harness's own name for it. A harness or an event
+it doesn't know prints nothing, exits 0, and says one line on standard
+error. `cursor` is Grok Build's old name (until 2026-11-30): `harness`
+and `harness launch` take it, `hook` takes `grok-build` only.
+`shuyi-crew stop-hook` is the old name of `hook claude-code Stop`, kept
+until the Claude Code plugin's hooks file names the new one (0046).
+
+## What it reads
+
+- **The input**, at most 8 MiB (2925 row 63, as 3731 cites it). Fields
+  it reads: `cwd` (Grok Build: `cwd`, else its first `workspace_roots`),
+  `session_id` (Grok Build: `conversation_id`), `tool_name`,
+  `tool_input`, `stop_hook_active`, and Grok Build's `command`.
+- **The root**: `git rev-parse --show-toplevel` from the input's `cwd`,
+  or the process's folder when the input names none. A hook run from a
+  subfolder, or whose `cwd` names another worktree, finds that
+  worktree's root.
+- **The shell command** (`tool_input.command`; Grok Build's `command`):
+  each segment split on `&&`, `||`, `;`, `|` and newlines outside quotes,
+  past env assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c
+  <k=v>`, `--no-pager`). A segment whose first word isn't `git` is no git
+  call: `echo git commit` isn't a commit. A `git push` serves nothing yet
+  (3719's).
+- **An edit's paths**: `tool_input.file_path` (Claude Code's `Edit`,
+  `Write`, `MultiEdit`; Grok Build's `Write`), `notebook_path`
+  (`NotebookEdit`), or the file headers of Codex's `apply_patch` patch
+  (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move
+  to:`), relative to the `cwd` when not absolute. A path outside the root
+  is not checked.
+
+## The rails
+
+**Before a commit.** A shell command with a `git commit` in it runs the
+work of `claim --staged` in process, over every path the worktree would
+commit: staged, modified tracked, and untracked but not ignored (`git
+status --porcelain --untracked-files=all`), and every path a `git add`
+in the same command names, ignored or not. The hook runs before the
+whole command, so in `git add new.rs && git commit -m x` the new file
+isn't staged yet; the superset means a compound command can't slip it
+past, and `git add -f ignored.rs && git commit` is checked too: a forced
+add takes the ignored files its pathspecs match (a folder, `.`, a glob, or
+the whole tree for `-fA`), as git matches them (`git ls-files --others
+--ignored`, which only reads). A commit whose `-C` names another
+worktree is checked in that worktree, with its `shuyi-crew.ron`; one
+that names no Crew worktree is not checked. The claim is made, as the
+commit would make it. A refusal denies the call, and so does a claim
+that made nothing (a push that timed out, a pending claim that never
+finished): `claim --staged` refuses the commit then too.
+
+**On an edit.** The work of `claim --check` ([`live-state.md`](live-state.md),
+*A check that claims nothing*): it denies only what a claim would
+refuse. On `unknown` (`origin` can't be reached) it lets the edit go and
+adds context saying the check couldn't be made and how old the last
+fetch is. It never denies offline work and never reports `unknown` as
+clear: the commit's claim and `land`'s check are the ones that count.
+
+**With every hook off**, `land` checks claims before it lands
+([`land.md`](land.md), *The claim check*).
+
+## What it answers
+
+A refusal has two texts: `agent` (what happened, the next step, that it
+is not the user's question) and `user` (one calm line, with no event id,
+read id, branch, path or hold code: a test checks every one the CLI can
+write).
+
+| Answer | Claude Code and Codex | Grok Build |
+| --- | --- | --- |
+| deny | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": <agent>}, "systemMessage": <user>}` | `{"permission": "deny", "user_message": <user>, "agent_message": <agent>}` |
+| context | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": <agent>}}`, with `"systemMessage": <user>` when there is a user line | `{"additional_context": <agent>}` |
+| continue (`Stop`) | `{"decision": "block", "reason": <next action>}` | none |
+| nothing | no output | no output |
+
+On `Stop`, which takes no context, a failure line is `systemMessage`
+alone. The goldens are `crates/shuyi-crew/tests/golden/hook/`.
+
+Its output is valid JSON or empty, never anything else: Grok Build's
+permission hooks block on malformed JSON, even with exit 0. It never
+answers `allow` or `ask`, and never prints `updatedPermissions` or
+`setMode`: it only refuses or adds context, and the harness's permission
+mode stays the user's. It exits 0 always.
+
+## Failing open
+
+- **No `shuyi-crew.ron`** at the root, or no root: it prints nothing,
+  exits 0 (`AGENTS.md`, rule 6), from input that is valid, malformed or
+  past the cap.
+- **`git` can't run**: it looks for `shuyi-crew.ron` in the folder and its
+  parents itself. Found, it gives the failure line below; not found, it
+  prints nothing.
+- **Input it can't read**, or past the cap, in a Crew repository: a
+  hook that refuses (`PreToolUse`, `beforeShellExecution`) denies the
+  call rather than let it through unchecked; `Stop` adds nothing.
+- **It can't do its own work** in a Crew repository (an unreadable store,
+  a failing `resources` command, a `shuyi-crew.ron` it can't read, git
+  missing): it adds one line per session naming the checks that are off,
+  and lets the call go. The session is the input's `session_id`,
+  recorded under `<git common dir>/shuyi-crew/hooks/`; with git missing,
+  or a record that can't be written, the line comes each time.
+- **The CLI can't start** (not on `PATH`): no line can be printed. In
+  Claude Code the mod's `session.start` runs `shuyi-crew --version` and
+  its band says which checks are off (0046); in Codex and Grok Build the
+  harness reports a hook that fails to start (Codex in its TUI, Grok
+  Build in its Hooks output channel).
+
+## It sends nothing
+
+No telemetry, and no network call but git's own: the commit's claim
+(its refs pushed to `origin`), and the claim refs' fetch of an edit's
+check.
+
+## For the plugin
+
+- `shuyi-crew harness --json` prints the capability matrix as JSON, and
+  `harness <name> --json` one harness's row with each model word's
+  argument there, so the plugin reads its own rows.
+- `shuyi-crew studio install [--harness <name>]` prints the one line that
+  installs Shuyi Studio for each harness found on `PATH` (`claude`,
+  `codex`, `grok`), by looking in `PATH`'s folders: it runs nothing.
+
+  ```text
+  claude plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
+  codex plugin marketplace add ibasho-corp/shuyi-crew && codex plugin add shuyi-studio@shuyi-crew
+  grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio --trust
+  ```
+
+  The Codex and Grok Build lines follow their docs as read on
+  2026-12-17; 0048 and 0049 check them, and the marketplace's name, on
+  the day they build their plugin.
+
+## What each build ticket checks on its day
+
+The hook JSON shapes above follow each harness's docs as read for 3721.
+Each harness's build ticket (0046 Claude Code, 0048 Codex, 0049 Grok
+Build) checks them again against a real hook run, and corrects this
+command, its goldens and this page where they differ: notably Grok
+Build's `preToolUse` path field (`tool_input.file_path` is read, with
+`path` and `filePath` too), whether it shows `additional_context` on a
+shell hook, and where Codex puts `apply_patch`'s patch in `tool_input`.

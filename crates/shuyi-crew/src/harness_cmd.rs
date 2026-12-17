@@ -11,8 +11,11 @@ use crate::run::check_id;
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew harness [<name>]     the harnesses' capability matrix
-                                  (harnesses.ron), or one harness's rows
+\x20 shuyi-crew harness [<name>] [--json]
+                                  the harnesses' capability matrix
+                                  (harnesses.ron), or one harness's rows;
+                                  --json: as JSON, for Shuyi Studio's
+                                  plugin (cursor names grok-build)
   shuyi-crew harness launch <harness> <item> --model <pair> --effort <word>
             [--agents <n>] [--role worker|validator|retro]
                                   how to start <role> on <item>: the model
@@ -24,8 +27,13 @@ pub const HELP: &str = "\
 
 /// `harness`'s arguments.
 pub enum Args {
-    /// Print the matrix, or one harness's rows.
-    Show(Option<String>),
+    /// Print the matrix, or one harness's rows; in JSON when json.
+    Show {
+        /// The harness; None is every one.
+        name: Option<String>,
+        /// As JSON (ticket 0044).
+        json: bool,
+    },
     /// How to start a session.
     Launch {
         harness: String,
@@ -41,12 +49,26 @@ pub enum Args {
 /// subcommand's.
 pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
     Some(match words {
-        ["harness"] => Ok(Args::Show(None)),
+        ["harness"] => Ok(Args::Show {
+            name: None,
+            json: false,
+        }),
+        ["harness", "--json"] => Ok(Args::Show {
+            name: None,
+            json: true,
+        }),
+        ["harness", name, "--json"] if *name != "launch" => Ok(Args::Show {
+            name: Some((*name).to_owned()),
+            json: true,
+        }),
         ["harness", "launch", harness, item, flags @ ..] => launch_flags(harness, item, flags),
         ["harness", "launch", ..] => {
             Err("`harness launch` takes <harness> <item> --model <pair> --effort <word>".to_owned())
         }
-        ["harness", name] => Ok(Args::Show(Some((*name).to_owned()))),
+        ["harness", name] => Ok(Args::Show {
+            name: Some((*name).to_owned()),
+            json: false,
+        }),
         ["harness", ..] => Err("`harness` takes nothing, a harness's name, or `launch`".to_owned()),
         _ => return None,
     })
@@ -97,12 +119,57 @@ fn launch_flags(harness: &str, item: &str, mut flags: &[&str]) -> Result<Args, S
     })
 }
 
+/// The matrix cut to the harness `name`: its row, and each model word
+/// with its argument there alone.
+fn one_harness(matrix: &harness::Harnesses, name: &str) -> Result<harness::Harnesses, String> {
+    let name = harness::canonical(name);
+    let one = matrix.harness(name)?.clone();
+    let models = matrix
+        .models
+        .iter()
+        .map(|m| harness::ModelWord {
+            args: m
+                .args
+                .iter()
+                .filter(|a| a.harness == name)
+                .cloned()
+                .collect(),
+            ..m.clone()
+        })
+        .collect();
+    Ok(harness::Harnesses {
+        version: matrix.version,
+        models,
+        harnesses: vec![one],
+    })
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    println!("{text}");
+    Ok(())
+}
+
 /// Runs `harness`.
 pub fn run(args: Args) -> Result<ExitCode, String> {
     let matrix = harness::load()?;
     match args {
-        Args::Show(None) => print!("{}", harness::text(&matrix)),
-        Args::Show(Some(name)) => {
+        Args::Show { name: None, json } => {
+            if json {
+                print_json(&matrix)?;
+            } else {
+                print!("{}", harness::text(&matrix));
+            }
+        }
+        Args::Show {
+            name: Some(name),
+            json: true,
+        } => print_json(&one_harness(&matrix, &name)?)?,
+        Args::Show {
+            name: Some(name),
+            json: false,
+        } => {
+            let name = harness::canonical(&name).to_owned();
             let one = matrix.harness(&name)?.clone();
             let only = harness::Harnesses {
                 version: matrix.version,
