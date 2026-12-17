@@ -250,6 +250,10 @@ this worktree's own build, never a global install (`AGENTS.md`,
    interface or a format that differs from what Scope names, a split);
    following another path than the steps is not one. Always a
    `Follow-ups:` line; a `bug` a `Guard:` line (`AGENTS.md` rule 14).
+   A ticket that changes what `shuyi-crew` or `shuyi-crew-plan` does
+   writes its `CHANGELOG.md` line, naming its id, under `## Unreleased`,
+   never under a version's section: a tagged section stays as it was
+   released, and the ticket lint fails a change to one (0071).
 6. **Commit and open the PR**: commits `[NNNN] imperative summary`, the
    PR titled `[NNNN] <ticket title>`, its body the summary, the ticked
    criteria, the `Follow-ups:` line, the files you announced, and the

@@ -25,7 +25,10 @@ usage:
       lint tickets/open/ and tickets/done/ (default: this repository's
       tickets/); engine# blockers are checked on GitHub with `gh`. Each
       ticket a PR adds whose id is new to the base needs that id reserved
-      for the PR's head: with --base (CI) an error, else a warning
+      for the PR's head: with --base (CI) an error, else a warning. In the
+      repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
+      vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
+      first while the newest section is tagged
   cargo xtask answer-schema <schemas dir> <answer.json>...
       check each JSON answer against the schema its `schema` field names
       (`<prefix>/<command>/v<N>` is <schemas dir>/<command>.v<N>.schema.json):
@@ -434,6 +437,10 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 .errors
                 .push(format!("the id reservations can't be read: {e}")),
         }
+        // A released changelog section stays as released (ticket 0071).
+        report
+            .errors
+            .extend(xtask::changelog::check_repository(root));
     }
     for warning in &report.warnings {
         eprintln!("warning: {warning}");
