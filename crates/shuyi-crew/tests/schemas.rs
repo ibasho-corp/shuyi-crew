@@ -7,6 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use schemars::{JsonSchema, schema_for};
+use shuyi_crew::announce::{AnnounceV1, SessionItemsV1, SessionsV1};
 use shuyi_crew::answers::{Conflicts, Footprint, GraphV1, ItemV1};
 use shuyi_crew::wave::PlanV1;
 
@@ -124,4 +125,22 @@ fn the_plan_schema_is_its_types() {
 #[test]
 fn the_item_schema_is_its_types() {
     same_as_file::<ItemV1>("item.v1.json");
+}
+
+/// `announce --json` (ticket 0066).
+#[test]
+fn the_announce_schema_is_its_types() {
+    same_as_file::<AnnounceV1>("announce.v1.json");
+}
+
+/// What `commands.sessions` reads on its standard input (ticket 0066).
+#[test]
+fn the_sessions_schema_is_its_types() {
+    same_as_file::<SessionsV1>("sessions.v1.json");
+}
+
+/// What `commands.sessions` answers (ticket 0066).
+#[test]
+fn the_session_items_schema_is_its_types() {
+    same_as_file::<SessionItemsV1>("session-items.v1.json");
 }

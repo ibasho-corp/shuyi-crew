@@ -49,6 +49,11 @@ on standard error and exits 0, doing nothing.
         // parked. `course` unfolds a goal through it, and `plan` reads
         // each item's need from it (ticket 3732, docs/course.md).
         graph: Option<String>,
+        // Which item each of the harness's sessions works, and whether it
+        // is done, as JSON (`session-items` v1); the sessions come on its
+        // standard input (`sessions` v1). `announce` tells a session only
+        // when its item is open (ticket 0066, docs/announce.md).
+        sessions: Option<String>,
     ),
     // What one building session needs; the default when absent. A
     // field left out is its default.
@@ -152,7 +157,7 @@ What the program checks when it reads the file:
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
-  `graph`,
+  `graph`, `sessions`,
   `session`, `ids` and `context` (and each of its commands)
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
@@ -207,6 +212,8 @@ line (ticket 0018).
 | `shuyi-crew course <goal>... [--fill] [--title <words>] [--group <name>=<ids>]... --ack R<n>` | `charter` (for `--ack`), `graph`, then what `plan` runs | JSON, graph v1 | the course: each item with its wave, or its hold and why; [`course.md`](course.md) |
 | `shuyi-crew course --report` | what `plan` runs, `graph` | as `plan` | the end report, for the user |
 | `shuyi-crew stop-hook` | what `plan` runs, while a course is set | as `plan` | the hook's decision to continue the conductor's turn, or nothing; exit 0 always |
+| `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
+| `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
@@ -508,7 +515,7 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 | What | Deadline |
 |---|---|
 | A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s push and fetches, `id`'s reservations) | `network_git_secs` |
-| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `ids.*`, `context.*`, `land.mechanical` | `command_secs` |
+| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical` | `command_secs` |
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
@@ -634,6 +641,11 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   blocked` for a ticket with that status and not parked. So `course`
   sets a course on this repository's tickets, and `plan` holds one that
   needs Nick.
+- `tickets sessions` names the ticket each session works for
+  `announce`: a branch `t<NNNN>-…`, else its pull request's title, else
+  an id in its title; done when it is in `tickets/done/` on
+  `origin/main` or its pull requests are all merged or closed
+  ([`announce.md`](announce.md)).
 
 `cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
 `work-ticket` skill runs it to skip a ticket whose `**Touches:**`

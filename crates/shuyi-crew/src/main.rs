@@ -11,8 +11,10 @@
 //! quotes a fresh one or is refused (ticket 3705). `context` packs what
 //! one item needs within a byte budget (ticket 3706). `pinned-by` says
 //! which releases the projects that pin Shuyi Crew are green on (ticket
-//! 0006).
+//! 0006). `announce` says which sessions to tell what an item starts on,
+//! and prints the step a project's `work-ticket` follows (ticket 0066).
 
+mod announce_cmd;
 mod charter;
 mod claim;
 mod config;
@@ -85,7 +87,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}{COURSE}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{USAGE}{HARNESS}{COURSE}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -141,6 +143,8 @@ const SUBCOMMANDS: &[&str] = &[
     "harness launch",
     "problem",
     "report",
+    "announce",
+    "announce --step",
     "usage record",
     "course",
     "course --end",
@@ -176,6 +180,7 @@ fn help() -> String {
         .replace("{HARNESS}", harness_cmd::HELP)
         .replace("{PROBLEM}", problem::HELP)
         .replace("{REPORT}", report::HELP)
+        .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{STOPHOOK}", stophook::HELP)
@@ -196,6 +201,7 @@ enum Subcommand {
     Id(id::Args),
     Problem(problem::Args),
     Report(report::Args),
+    Announce(announce_cmd::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
 }
@@ -246,6 +252,7 @@ fn main() -> ExitCode {
         Subcommand::Problem(args) => args.no_credential(),
         Subcommand::Live(live) => live.no_credential(),
         Subcommand::Course(args) => args.no_credential(),
+        Subcommand::Announce(args) => args.no_credential(),
         _ => Ok(()),
     };
     if let Err(e) = texts {
@@ -272,6 +279,7 @@ fn main() -> ExitCode {
         Subcommand::Id(args) => id::run(root, &config, args),
         Subcommand::Problem(args) => problem::run(root, args),
         Subcommand::Report(args) => report::run(root, &config, &args),
+        Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         subcommand => run(root, &config.commands, &subcommand),
@@ -309,6 +317,11 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         }
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
         ["stop-hook"] => return Err(stophook::main()),
+        // The step is the binary's text: it needs no project (ticket 0066).
+        ["announce", "--step"] => {
+            print!("{}", shuyi_crew::announce::STEP);
+            return Err(ExitCode::SUCCESS);
+        }
         _ if let Some(parsed) = harness_cmd::parse(words) => {
             return Err(match parsed {
                 Ok(args) => match harness_cmd::run(args) {
@@ -359,6 +372,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
+        | Subcommand::Announce(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_) => &[],
     };
@@ -377,6 +391,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = report::parse(words) {
         return Some(parsed.map(Subcommand::Report));
+    }
+    if let Some(parsed) = announce_cmd::parse(words) {
+        return Some(parsed.map(Subcommand::Announce));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
@@ -430,6 +447,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
+        | Subcommand::Announce(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_) => {
             unreachable!("run by their modules")
@@ -613,6 +631,7 @@ mod tests {
             id::HELP,
             problem::HELP,
             report::HELP,
+            announce_cmd::HELP,
             usage_cmd::HELP,
             harness_cmd::HELP,
             course::HELP,
@@ -736,6 +755,7 @@ mod tests {
             &["id", "check"],
             &["problem", "0001", "--kind", "env", "--what", "w"],
             &["report", "0001", "--file", "r.json"],
+            &["announce", "0001", "--me", "local_a", "--sessions", "-"],
             &["usage", "record", "--harness", "claude-code"],
             &["course", "3D", "--fill"],
             &["course", "--end"],

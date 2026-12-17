@@ -2,7 +2,8 @@
 // 0022): its own tickets, through `cargo xtask tickets`, so `shuyi-crew
 // plan` plans them. A ticket's footprint is its `**Touches:**` line; the
 // journal's event kinds and the planner's why codes, each with its schema,
-// are exclusive resources (xtask/src/tickets.rs).
+// are exclusive resources (xtask/src/tickets.rs). `sessions` names the
+// ticket each session works, for `shuyi-crew announce` (ticket 0066).
 (
     version: 1,
     commands: (
@@ -14,6 +15,7 @@
         // Every open ticket, ready or not: what it waits for, what it
         // needs of Nick (`nick_input`), whether it is parked (ticket 0075).
         graph: Some("cargo xtask tickets graph"),
+        sessions: Some("cargo xtask tickets sessions"),
         // `AGENTS.md` rule 9.
         checks: [
             "cargo fmt --all --check",
