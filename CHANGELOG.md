@@ -3,17 +3,73 @@
 The releases of `shuyi-crew` and `shuyi-crew-plan`, which share a
 version. Each entry names the tickets it comes from (`tickets/done/`).
 
-## Unreleased
+## 0.2.0 — the loop, fixed and hardened
+
+The 0.1.0 loop with its bugs fixed, and its claims, watcher, `plan`,
+`land` and help hardened. The first release that wakes Shuyi Engine's
+watcher (0006).
 
 ### `shuyi-crew`
 
 - A call that never returns times out: network git calls and project
   commands run under deadlines set in `shuyi-crew.ron`'s `deadlines`,
   a claim that times out refuses its commit, and the store's lock waits
-  up to a bound, then names its holder (0024).
+  up to a bound, then names its holder (0024). A call that timed out
+  exits 1, never with the refusal code (0062).
+- Network calls leave the store's lock: a claim pushes its refs, and a
+  release deletes them, without holding the clone-wide lock, and two
+  sessions still never claim one resource (0059).
+- Claims say true things: a refusal names the live holders and the safe
+  next steps, `release --holder` refuses a live run without `--force`
+  and says what it freed, and a claim ref whose push was lost is cleaned
+  up (0015).
+- A refused claim is journaled as a `refused` event, and `plan` reads it
+  as a discovered edge: the refused run waits on the holder's item
+  (0016).
+- The help says when to use each subcommand rather than its sibling and
+  lists every accepted value; a refusal exits 3, apart from an error's 1,
+  its last line the recovery (0029, 0061).
+- Free text refuses a credential: every writer of free text into the
+  journal or a committed file refuses known credential shapes, and never
+  repeats the value (0028).
+- Git probes say when git can't answer: a failed `show-ref`, `config`,
+  `symbolic-ref` or `rev-parse` is an error, never "absent" or
+  "detached", and the sweep never lets go of a run it couldn't check
+  (0013).
+- `plan` says when its inputs look wrong: an empty items output, a
+  conflicts answer with missing pairs, an item with no footprint, dead
+  runs and "all running" are each said (0018).
+- A footprint can say a resource conflicts semantically,
+  `{ "Semantic": <permille> }` (0021).
 - The watcher compares against the `main` `land` lands on, fetched
   with `--fetch`, and marks a conflict in a `regenerated` resource
   mechanical, on which the conductor pauses nothing (0019).
+- The watcher keeps watching past a pair it can't merge, and a run the
+  sweep lets go of has its conflicts cleared (0017).
+- `watch --fetch` sees other clones' runs, read-only: it merges each live
+  branch against `origin`'s branches that hold claim refs or open pull
+  requests (0020).
+- `land` returns at once when its lock is held and says what frees it,
+  judges an item by its target's config, and holds what no recorded
+  answer may unlock yet (0031).
+- A project command's standard error is kept in the store: one summary
+  line on success, its tail on failure, not the whole of it in every
+  answer (0026).
+- The cap reads the harness's usage window (`usage record`), so a run
+  slows before the subscription's limit and says why (0050).
+- An item's own headings nest under its section in a context pack, so
+  they can't read as the pack's sections (0072).
+- `pinned-by`: which releases each project that pins Shuyi Crew is green
+  on (0006).
+
+### `shuyi-crew-plan`
+
+- `Code::NoFootprint` and `no_footprint`, for an item held because its
+  footprint couldn't be read (0018).
+- An item may wait on another run's branch (`with_blocked_on_branch`),
+  the discovered edge of a refused claim (0016).
+- `LockVerdict::Queued` and `busy`: a held land lock with no wait left
+  is queued (0031).
 
 ## 0.1.0 — the first release
 
