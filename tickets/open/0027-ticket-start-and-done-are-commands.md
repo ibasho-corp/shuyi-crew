@@ -2,7 +2,7 @@
 id: "0027"
 title: "Starting, claiming and archiving a ticket are commands: `cargo xtask ticket start`, `claim` and `done` do the exact git steps and print what they did"
 type: infra
-milestone: "0.2.0"
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo

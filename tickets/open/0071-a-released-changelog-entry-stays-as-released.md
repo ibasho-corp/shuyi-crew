@@ -2,7 +2,7 @@
 id: "0071"
 title: "A released changelog entry stays as it was released: the ticket lint refuses a line added under a version that is already tagged"
 type: bug
-milestone: "0.2.0"
+milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
 status: todo

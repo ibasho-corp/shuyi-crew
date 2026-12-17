@@ -2,7 +2,7 @@
 id: "0070"
 title: "Keep tests' time windows from failing under load: the stalled-sweep and watcher tests"
 type: bug
-milestone: "0.2.0"
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
