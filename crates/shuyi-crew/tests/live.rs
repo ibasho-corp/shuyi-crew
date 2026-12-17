@@ -658,8 +658,10 @@ fn each_session_has_one_usage_event_its_unreported_fields_absent() {
     assert_eq!(of_kind(&journal, "finish")[0]["outcome"], "landed");
 }
 
-/// `watch --until-event --after <cursor> --every 1` in `dir`, running.
-fn watcher(dir: &Path, cursor: &str) -> std::process::Child {
+/// `watch --until-event --after <cursor> --every 1` in `dir`, running, its
+/// stderr kept in `log` (ticket 0070: a watcher that doesn't end says why).
+fn watcher(dir: &Path, cursor: &str, log: &Path) -> std::process::Child {
+    let err = fs::File::create(log).unwrap_or_else(|e| panic!("{}: {e}", log.display()));
     Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
         .args([
             "watch",
@@ -673,23 +675,37 @@ fn watcher(dir: &Path, cursor: &str) -> std::process::Child {
         ])
         .current_dir(dir)
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(err)
         .spawn()
         .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
 }
 
-/// What `child` printed once it exited 0 within `secs`, or a panic.
-fn ended(mut child: std::process::Child, secs: u64) -> String {
+/// How long [`ended`] waits for a watcher before calling it hung: a guard
+/// against a hang, never a time the test checks. Each of its waits covers
+/// the watcher's start and a pass or two, each pass some 30 git calls,
+/// which a loaded machine made take longer than the 15 seconds it was
+/// (ticket 0070).
+const HANG_SECS: u64 = 120;
+
+/// What `child` printed once it exited 0 within [`HANG_SECS`], or a panic
+/// with its stderr, kept in `log`.
+fn ended(mut child: std::process::Child, log: &Path) -> String {
+    let said = || fs::read_to_string(log).unwrap_or_default();
+    let secs = HANG_SECS;
     for _ in 0..secs * 10 {
         if let Some(status) = child.try_wait().unwrap_or_else(|e| panic!("{e}")) {
-            assert!(status.success(), "{status:?}");
+            assert!(status.success(), "{status:?}: {}", said());
             let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
             return String::from_utf8_lossy(&out.stdout).into_owned();
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let _ = child.kill();
-    panic!("the watcher didn't end within {secs}s");
+    let _ = child.wait();
+    panic!(
+        "the watcher didn't end within {secs}s; its stderr:\n{}",
+        said()
+    );
 }
 
 #[test]
@@ -700,9 +716,10 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
     let b = worktree(&main, "b");
     ok(&a, &["journal", "start", "0001"]);
     ok(&b, &["journal", "start", "0002"]);
+    let log = main.with_file_name("watcher.log");
 
     // Passes that write nothing don't end it.
-    let mut child = watcher(&main, "E2");
+    let mut child = watcher(&main, "E2", &log);
     std::thread::sleep(std::time::Duration::from_millis(2_500));
     assert!(
         child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none(),
@@ -715,19 +732,19 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
         git(dir, &["commit", "--quiet", "-m", item]);
     }
     ok(&main, &["watch", "--once", "--base", "main"]);
-    let printed = ended(child, 15);
+    let printed = ended(child, &log);
     assert!(printed.contains("\"kind\":\"conflict\""), "{printed}");
     assert_eq!(printed.lines().count(), 1, "printed once: {printed}");
 
     // An event already after the cursor ends it at its first pass.
-    let printed = ended(watcher(&main, "E2"), 15);
+    let printed = ended(watcher(&main, "E2", &log), &log);
     assert!(printed.contains("\"conflict\""), "{printed}");
 
     // Its own pass writing one ends it too: `b` goes back to main, and the
     // pass journals `cleared`.
-    let child = watcher(&main, "E3");
+    let child = watcher(&main, "E3", &log);
     git(&b, &["reset", "--quiet", "--hard", "main"]);
-    let printed = ended(child, 15);
+    let printed = ended(child, &log);
     assert!(printed.contains("\"kind\":\"cleared\""), "{printed}");
 }
 

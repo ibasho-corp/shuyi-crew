@@ -256,9 +256,25 @@ Coordinated: 0044 (me too on `crates/shuyi-crew/src/main.rs` and
 subcommand arms and rows; whoever of #72 and #74 lands second rebases,
 the help template's placeholder line and the table keeping both).
 Coordinated: 0045 (me too on `crates/shuyi-crew/src/main.rs` and
-`plan.rs`: no shared piece; whoever lands second rebases).
+`plan.rs`: no shared piece; whoever lands second rebases: its #75
+landed first, and the merge keeps its `{GROUPS}` and `Groups` beside
+this ticket's `{ANNOUNCE}` and `Announce`).
 Coordinated: 0070 (no overlap: its files are the `deadline`, `live`
 and `land` tests).
+Coordinated: 0067 (me too on `xtask/src/main.rs` and `work-ticket`: its
+`next-id` lines and step 4 are apart from this ticket's `tickets
+sessions` arm and steps 2, 3 and 6; whoever lands second rebases).
+Coordinated: 0027 (me too on `xtask/src/main.rs` and `work-ticket` step
+2: its step 2 rewrite ends before *Tell the other sessions* and keeps
+that paragraph whole, with none of the words `xtask/tests/sessions.rs`
+refuses; whoever lands second rebases).
+Coordinated: 0056 (me too on `work-ticket` step 6: its *Merge order*
+paragraph leaves the `Coordinated:` sentence as it is; whoever lands
+second rebases).
+Coordinated: 0025 (no overlap: its check passes on `main` and it edits
+no ticket but its own; 3731's "Either order with 3751" paragraph
+stays).
+Coordinated: 0023 (no overlap).
 
 Follow-ups: the engine's ticket above, written there by an Engine
 session. Once it names `commands.sessions`, Shuyi Crew's

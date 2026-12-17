@@ -3,7 +3,7 @@
 //! reads the live runs from the store, under its lock; and hands the
 //! planner the graph, the runs and the cap.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -11,6 +11,9 @@ use shuyi_crew::answers::{self, Conflicts, Footprint};
 use shuyi_crew::cap::{Bound, Cap, SessionNeed, building_sessions, run_cap, with_usage};
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
+use shuyi_crew_plan::{LastPlan, code_word};
+
+use serde::{Deserialize, Serialize};
 
 use crate::claim;
 use crate::config::Config;
@@ -78,11 +81,15 @@ pub struct Planned {
     pub events: Vec<Event>,
     /// The ready items `items` listed, in its order.
     pub ready: Vec<String>,
+    /// Each item's title, as the project's `graph` gives it, else the rest
+    /// of its `items` line (ticket 0045).
+    pub titles: BTreeMap<String, String>,
 }
 
 /// Runs `plan` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     let planned = wave(root, config, args.agents, args.usage.as_deref())?;
+    write_pane(root, &planned);
     if planned.cap.is_none() {
         if args.json {
             print_json(&planned.plan)?;
@@ -120,7 +127,11 @@ pub fn wave(
     let commands = &config.commands;
     let listing = ProjectCommand::new("commands.items", &commands.items, &[]);
     let mut ids: Vec<String> = Vec::new();
+    let mut titles: BTreeMap<String, String> = BTreeMap::new();
     for item in listing.items(root, commands.items_none.as_deref())? {
+        if !item.rest.is_empty() {
+            titles.entry(item.id.clone()).or_insert(item.rest.clone());
+        }
         if ids.contains(&item.id) {
             eprintln!(
                 "shuyi-crew: warning: {} lists {} twice: planned once",
@@ -134,6 +145,11 @@ pub fn wave(
     // The course, the user and the retries (ticket 3732): a course's items
     // that aren't ready are planned too, held with why.
     let listing = course::listing(root, config)?;
+    for item in listing.iter().flat_map(|l| &l.items) {
+        if let Some(title) = item.title.as_ref().filter(|t| !t.trim().is_empty()) {
+            titles.insert(item.id.clone(), title.clone());
+        }
+    }
     let on_course = |events: &[Event]| {
         course::now(events).is_some_and(|c| !c.items.is_empty())
             || !course::worked(events).is_empty()
@@ -147,6 +163,7 @@ pub fn wave(
                 live,
                 events,
                 ready: ids,
+                titles,
             });
         }
     }
@@ -210,6 +227,7 @@ pub fn wave(
         live,
         events,
         ready: ids,
+        titles,
     })
 }
 
@@ -320,9 +338,9 @@ fn gone_runs(root: &Path) -> Result<Vec<String>, String> {
 }
 
 /// The run's cap in `root`: `agents`, the machine at the project's need,
-/// and the usage window (`usage`'s file, or the one kept); a cap of 0 or
-/// one the usage window binds is said on stderr.
-fn cap_of(
+/// and the usage window (`usage`'s file, or the one kept). It runs no
+/// project command: the pane reads it (ticket 0045).
+pub fn measure_cap(
     root: &Path,
     config: &Config,
     agents: Option<u32>,
@@ -333,11 +351,22 @@ fn cap_of(
         .measure(root)
         .map_err(|e| format!("can't measure the machine: {e}"))?;
     let reading = usage_cmd::reading(root, usage)?;
-    let cap = with_usage(
+    Ok(with_usage(
         run_cap(agents, building_sessions(measures, need)),
         reading.as_ref(),
         usage_cmd::now(),
-    );
+    ))
+}
+
+/// [`measure_cap`], with a cap of 0 or one the usage window binds said on
+/// stderr.
+fn cap_of(
+    root: &Path,
+    config: &Config,
+    agents: Option<u32>,
+    usage: Option<&Path>,
+) -> Result<Cap, String> {
+    let cap = measure_cap(root, config, agents, usage)?;
     if let Bound::Usage(_) = cap.bound {
         eprintln!(
             "shuyi-crew: {}",
@@ -351,6 +380,113 @@ fn cap_of(
         );
     }
     Ok(cap)
+}
+
+/// The last plan `plan` or `status` wrote (ticket 0045), in the store's
+/// `pane/plan.json`: what the pane reads instead of planning, which would
+/// run the project's commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanePlan {
+    /// Its version, 1.
+    pub v: u32,
+    /// The journal's last event's number when it was written.
+    pub events: u64,
+    /// Its landed window's first event: items landed after it count.
+    pub window: u64,
+    /// Each item it planned: to run, to run as speculative, then held.
+    pub items: Vec<PlanRow>,
+    /// Every title the plan saw, a running item's too: the pane names a
+    /// run by it.
+    #[serde(default)]
+    pub titles: BTreeMap<String, String>,
+}
+
+/// One item of the last plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRow {
+    /// Its id.
+    pub id: String,
+    /// Its title, as the project lists it.
+    pub title: Option<String>,
+    /// `run`, `speculative` or `held`.
+    pub row: String,
+    /// A held item's code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+impl PanePlan {
+    /// Whether it queued an item.
+    pub fn queued(&self) -> bool {
+        self.items.iter().any(|r| r.row != "held")
+    }
+}
+
+/// The last plan written in `store`, `None` when none was or it can't be
+/// read.
+pub fn last_plan(store: &Store) -> Option<PanePlan> {
+    serde_json::from_str(&store.pane_plan()?).ok()
+}
+
+/// Writes what `planned` planned to the store's `pane/plan.json`, with
+/// the journal's length then and its landed window
+/// ([`shuyi_crew_plan::window`]). A write that fails is said on stderr,
+/// and the plan stands: the pane reads an older one.
+pub fn write_pane(root: &Path, planned: &Planned) {
+    if let Err(e) = try_write_pane(root, planned) {
+        eprintln!("shuyi-crew: warning: the pane's copy of the plan isn't written: {e}");
+    }
+}
+
+fn try_write_pane(root: &Path, planned: &Planned) -> Result<(), String> {
+    let title = |id: &str| planned.titles.get(id).cloned();
+    let row = |id: &str, row: &str, code: Option<String>| PlanRow {
+        id: id.to_owned(),
+        title: title(id),
+        row: row.to_owned(),
+        code,
+    };
+    let plan = &planned.plan;
+    let items: Vec<PlanRow> = plan
+        .run
+        .iter()
+        .map(|i| row(i.as_str(), "run", None))
+        .chain(
+            plan.speculative
+                .iter()
+                .map(|i| row(i.as_str(), "speculative", None)),
+        )
+        .chain(plan.held.iter().map(|h| {
+            row(
+                h.item.as_str(),
+                "held",
+                Some(code_word(h.why.code).to_owned()),
+            )
+        }))
+        .collect();
+    let events = planned
+        .events
+        .last()
+        .and_then(|e| e.id.trim_start_matches('E').parse().ok())
+        .unwrap_or(0);
+    let store = Store::open(root)?;
+    // Under the store's lock, so two writers read and replace it in turn.
+    let _lock = store.lock()?;
+    let last = last_plan(&store).map(|p| LastPlan {
+        window: p.window,
+        queued: p.queued(),
+    });
+    let open = planned.live.iter().any(|r| r.started);
+    let mut pane = PanePlan {
+        v: 1,
+        events,
+        window: 0,
+        items,
+        titles: planned.titles.clone(),
+    };
+    pane.window = shuyi_crew_plan::window(last, open, pane.queued(), events);
+    let text = serde_json::to_string(&pane).map_err(|e| e.to_string())?;
+    store.set_pane_plan(&format!("{text}\n"))
 }
 
 /// Prints `plan` as plan/v1's JSON.

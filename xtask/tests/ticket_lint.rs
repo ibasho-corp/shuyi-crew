@@ -99,6 +99,22 @@ fn a_done_ticket_without_follow_ups_fails() {
     fails_with("done-without-follow-ups", "need a `Follow-ups:` line");
 }
 
+/// `AGENTS.md` rule 14 (ticket 0023). The clean fixture holds the two
+/// that pass: a done bug with `Guard: none, <why>` (0004) and a done
+/// feature with no `Guard:` line (0003).
+#[test]
+fn a_done_bug_without_a_guard_fails() {
+    let report = fails_with("done-bug-without-guard", "need a `Guard:` line");
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.starts_with("done/0001-first.md:")),
+        "{:?}",
+        report.errors
+    );
+}
+
 #[test]
 fn an_engine_id_that_doesnt_exist_fails() {
     let report = lint(&fixture("clean"), &Engine(&["3757"]));

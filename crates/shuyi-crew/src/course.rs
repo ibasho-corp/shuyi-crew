@@ -118,18 +118,33 @@ impl Args {
         }
     }
 
-    /// Refuses a credential in the conductor's words (ticket 0028).
+    /// Refuses a credential in the conductor's words (ticket 0028), and
+    /// words the user can't read as theirs: an item id, a branch, a path
+    /// or a hold code (ticket 0045's `plain::check`).
     pub fn no_credential(&self) -> Result<(), String> {
         if let Args::Course { title, groups, .. } = self {
             if let Some(title) = title {
                 secret::refuse("`--title`", title)?;
+                plain("`--title`", title)?;
             }
             for group in groups {
                 secret::refuse("`--group`", &group.name)?;
+                plain("`--group`'s name", &group.name)?;
             }
         }
         Ok(())
     }
+}
+
+/// `<field>`'s `text`, refused unless the user can read it as their words.
+fn plain(field: &str, text: &str) -> Result<(), String> {
+    shuyi_crew_plan::plain::check(text, shuyi_crew_plan::plain::Known::default()).map_err(|u| {
+        format!(
+            "{field} `{text}` names {}: the pane shows it to the user, so write it in their \
+             words, with no item id, branch, file path or hold code; nothing is written",
+            u.what()
+        )
+    })
 }
 
 /// Whether `words` (with the gate's flags) are a call of these that

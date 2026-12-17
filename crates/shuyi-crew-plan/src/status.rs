@@ -51,6 +51,10 @@ pub struct StatusInput {
     pub course: Option<CourseLine>,
     /// The user's attention (ticket 3732): `attended` or `hands-off`.
     pub mode: String,
+    /// The conductor's groups in force, each with its line (ticket 0045).
+    pub groups: Vec<GroupLine>,
+    /// The conductor's line for each item that has one (ticket 0045).
+    pub lines: Vec<ItemLine>,
 }
 
 /// The course in force (ticket 3732), as `status` shows it: what the
@@ -68,17 +72,27 @@ pub struct CourseLine {
     pub items: u32,
     /// Whether idle slots take ready items off it.
     pub fill: bool,
-    /// The conductor's groups: each name and its items.
-    pub groups: Vec<GroupLine>,
 }
 
-/// A course's group.
+/// A group in force (tickets 3732, 0045): the course's, as `groups`
+/// revised it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct GroupLine {
     /// Its name.
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+    /// The conductor's line for it, if it wrote one.
+    pub line: Option<String>,
+}
+
+/// The conductor's line for an item (ticket 0045).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ItemLine {
+    /// The item.
+    pub item: String,
+    /// The line.
+    pub line: String,
 }
 
 /// An open problem, as the journal has it.
@@ -159,6 +173,13 @@ pub struct Status {
     pub course: Option<CourseLine>,
     /// The user's attention (ticket 3732): `attended` or `hands-off`.
     pub mode: String,
+    /// The conductor's groups in force, each with its line (ticket 0045).
+    pub groups: Vec<GroupLine>,
+    /// The conductor's line for each item that has one (ticket 0045).
+    pub lines: Vec<ItemLine>,
+    /// The held items with no line, their own or their group's: what the
+    /// conductor hasn't worded for the user yet (ticket 0045).
+    pub unworded: Vec<String>,
     /// The charter's digest and its rules' ids.
     pub charter: Charter,
     /// The run's cap.
@@ -313,23 +334,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
     // plan and the runs came from, the answer never tells a conductor to
     // start what it lists as running.
     let running_item = |item: &str| input.running.iter().any(|r| r.item == item);
-    let mut held = Vec::new();
-    let mut blocked = Vec::new();
-    for h in plan.held.iter().filter(|h| !running_item(h.item.as_str())) {
-        let last = of_item(h.item.as_str());
-        let row = HeldRow {
-            item: h.item.as_str().to_owned(),
-            code: code_word(h.why.code).to_owned(),
-            why: h.why.line.clone(),
-            last: reference(last),
-            age: age(last),
-        };
-        if h.why.code == Code::Blocked {
-            blocked.push(row);
-        } else {
-            held.push(row);
-        }
-    }
+    let (held, blocked) = held_rows(input, &running_item);
     let running: Vec<RunningRow> = input
         .running
         .iter()
@@ -376,10 +381,14 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
     };
     let problems = problem_rows(&input.problems);
     let next_action = next_action(&running, &next_wave, &blocked, &checks, &problems);
+    let unworded = unworded(input, &next_wave.held, &blocked);
     Status {
         brief: input.brief.clone(),
         course: input.course.clone(),
         mode: mode_word(&input.mode),
+        groups: input.groups.clone(),
+        lines: input.lines.clone(),
+        unworded,
         charter: Charter {
             digest: input.charter.clone(),
             rules: input.rules.clone(),
@@ -399,6 +408,45 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
             cut: Vec::new(),
         },
     }
+}
+
+/// The plan's held items no run works: those a blocker holds, and the
+/// rest, each with its why and age.
+fn held_rows(input: &StatusInput, running: &dyn Fn(&str) -> bool) -> (Vec<HeldRow>, Vec<HeldRow>) {
+    let (mut held, mut blocked) = (Vec::new(), Vec::new());
+    for h in input.plan.held.iter().filter(|h| !running(h.item.as_str())) {
+        let last = input.last.get(h.item.as_str()).copied();
+        let row = HeldRow {
+            item: h.item.as_str().to_owned(),
+            code: code_word(h.why.code).to_owned(),
+            why: h.why.line.clone(),
+            last: last.map(|n| format!("journal:E{n}")),
+            age: input.events.saturating_sub(last.unwrap_or(0)),
+        };
+        if h.why.code == Code::Blocked {
+            blocked.push(row);
+        } else {
+            held.push(row);
+        }
+    }
+    (held, blocked)
+}
+
+/// The held items, `held` and `blocked`, with no line of their own or
+/// their group's (ticket 0045).
+fn unworded(input: &StatusInput, held: &[HeldRow], blocked: &[HeldRow]) -> Vec<String> {
+    let worded = |item: &str| {
+        input.lines.iter().any(|l| l.item == item)
+            || input
+                .groups
+                .iter()
+                .any(|g| g.line.is_some() && g.items.iter().any(|i| i == item))
+    };
+    held.iter()
+        .chain(blocked)
+        .map(|h| h.item.clone())
+        .filter(|i| !worded(i))
+        .collect()
 }
 
 /// The open problems' rows.
@@ -473,6 +521,7 @@ fn next_action(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Rules,
+    Unworded,
     Blocked,
     Held,
     Problems,
@@ -481,8 +530,9 @@ enum Part {
     Brief,
 }
 
-const ORDER: [Part; 7] = [
+const ORDER: [Part; 8] = [
     Part::Rules,
+    Part::Unworded,
     Part::Blocked,
     Part::Held,
     Part::Problems,
@@ -495,7 +545,7 @@ const ORDER: [Part; 7] = [
 const BRIEF_CUT: usize = 160;
 
 /// `status` kept to `budget` bytes as `measure` counts them: the charter's
-/// rule ids are cut first, then the blocked rows, the held rows, the
+/// rule ids are cut first, then the unworded items, the blocked rows, the held rows, the
 /// failing checks, the running rows' claims, and last the brief, each
 /// from its end, one at a time, until the answer fits. `limits.cut` says
 /// what was cut and where the whole is. When nothing more can be cut, the
@@ -509,10 +559,11 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.next_wave.held.len(),
         status.checks.len(),
         status.problems.len(),
+        status.unworded.len(),
     );
-    let mut notes: [Option<String>; 7] = Default::default();
+    let mut notes: [Option<String>; 8] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 7]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 8]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -523,6 +574,10 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                     format!(
                         "charter.rules: {k} of {n} ids cut; `shuyi-crew charter` prints them all"
                     )
+                }),
+                Part::Unworded => status.unworded.pop().map(|_| {
+                    let (k, n) = (totals.5 - status.unworded.len(), totals.5);
+                    format!("unworded: {k} of {n} ids cut; `shuyi-crew plan` lists the held items")
                 }),
                 Part::Blocked => status.blocked.pop().map(|_| {
                     let (k, n) = (totals.1 - status.blocked.len(), totals.1);
@@ -625,14 +680,30 @@ fn course_text(status: &Status, out: &mut String) {
             "course       {named} ({}: goal `{}`, {} items; {fill})",
             course.reference, course.goal, course.items
         );
-        if !course.groups.is_empty() {
-            let groups: Vec<String> = course
-                .groups
-                .iter()
-                .map(|g| format!("{} ({})", g.name, g.items.join(", ")))
-                .collect();
-            let _ = writeln!(out, "groups       {}", groups.join("; "));
-        }
+    }
+    if !status.groups.is_empty() {
+        let groups: Vec<String> = status
+            .groups
+            .iter()
+            .map(|g| {
+                let line = g
+                    .line
+                    .as_deref()
+                    .map_or_else(String::new, |l| format!(": {l}"));
+                format!("{} ({}){line}", g.name, g.items.join(", "))
+            })
+            .collect();
+        let _ = writeln!(out, "groups       {}", groups.join("; "));
+    }
+    for l in &status.lines {
+        let _ = writeln!(out, "line         {}: {}", l.item, l.line);
+    }
+    if !status.unworded.is_empty() {
+        let _ = writeln!(
+            out,
+            "unworded     {}: held with no line for the user (`shuyi-crew groups --line`)",
+            status.unworded.join(" ")
+        );
     }
     if status.course.is_some() || status.mode != "attended" {
         let said = if status.mode == "hands-off" {
@@ -798,6 +869,8 @@ mod tests {
             problems: vec![],
             course: None,
             mode: String::new(),
+            groups: vec![],
+            lines: vec![],
         }
     }
 
@@ -856,7 +929,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cut_order_is_rules_then_blocked_then_held_then_claims_then_brief() {
+    fn the_cut_order_is_rules_then_unworded_then_blocked_then_held_then_claims_then_brief() {
         let whole = status(&input(40), BUDGET);
         let full = bytes(&whole);
         // Just under the whole: only rule ids go.
@@ -874,6 +947,7 @@ mod tests {
             let s = fit(whole.clone(), budget, bytes);
             let gone = [
                 s.charter.rules.is_empty(),
+                s.unworded.is_empty(),
                 s.blocked.is_empty(),
                 s.next_wave.held.is_empty(),
                 s.running[0].claimed.is_empty(),
@@ -881,6 +955,7 @@ mod tests {
             ];
             let touched = [
                 s.charter.rules.len() < 30,
+                s.unworded.len() < 40,
                 s.blocked.len() < 20,
                 s.next_wave.held.len() < 20,
                 s.running[0].claimed.is_empty(),
@@ -908,21 +983,45 @@ mod tests {
             .map(|c| c.split(':').next().unwrap_or(""))
             .collect();
         assert_eq!(
-            cuts[..5],
+            cuts[..6],
             [
                 "charter.rules",
+                "unworded",
                 "blocked",
                 "next_wave.held",
                 "running[].claimed",
                 "brief"
             ]
         );
-        assert!(cuts[5].starts_with("over the budget by "), "{cuts:?}");
+        assert!(cuts[6].starts_with("over the budget by "), "{cuts:?}");
         // The run list is never cut: a budget too small says it is over.
         let s = fit(whole, 50, bytes);
         assert_eq!(s.next_wave.run.len(), 1);
         let last = s.limits.cut.last().cloned().unwrap_or_default();
         assert!(last.starts_with("over the budget by "), "{last}");
+    }
+
+    #[test]
+    fn the_groups_and_lines_in_force_are_given_back_with_what_is_unworded() {
+        let mut i = input(4);
+        i.groups = vec![GroupLine {
+            name: "lighting".to_owned(),
+            items: vec!["0100".to_owned(), "0101".to_owned()],
+            line: Some("after your answer".to_owned()),
+        }];
+        i.lines = vec![ItemLine {
+            item: "0102".to_owned(),
+            line: "after lighting".to_owned(),
+        }];
+        let s = status(&i, BUDGET);
+        assert_eq!(s.unworded, ["0103"]);
+        let t = text(&s, "d");
+        assert!(
+            t.contains("groups       lighting (0100, 0101): after your answer\n"),
+            "{t}"
+        );
+        assert!(t.contains("line         0102: after lighting\n"), "{t}");
+        assert!(t.contains("unworded     0103: held with no line"), "{t}");
     }
 
     #[test]

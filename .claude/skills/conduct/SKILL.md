@@ -50,8 +50,19 @@ degrades to the CLI's own check, never to no check.
    code. Read the open tickets, pick the ones that belong to the goal,
    write a short title in the user's words and a few groups, then
    `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
-   --ack R<n>`; a milestone or ids the user named go as they are. Read
+   --ack R<n>`, every item of the course in one group; a milestone or
+   ids the user named go as they are. Read
    [`references/course.md`](references/course.md) now.
+   **The groups and their lines are yours, for the user's pane** (ticket
+   0045): the CLI counts per group and draws your words, never its own.
+   When a hold appears or changes (`status`'s `unworded` lists each held
+   item with no line), write one short line in the user's words:
+   `shuyi-crew groups --line "<group or id>=after your answer" --ack
+   R<n>`, a group's line for what its items wait on together, an item's
+   for its own. When the work shows a group is wrong, revise it: `--group
+   "<name>=<ids>"` replaces its items (an item named moves), and
+   `"<name>="` removes it. Names and lines carry no ticket id, branch,
+   file path or hold code: the call refuses one, naming it.
 2. **Plan.** `shuyi-crew plan --json`: start each item of `run` (and of
    `speculative`, which lands after its edges' items). The cap already
    reads the usage window where the harness reports it (`shuyi-crew
