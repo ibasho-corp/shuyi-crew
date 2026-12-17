@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-16
 ---
 
 # 0071 — A released changelog entry stays as released
@@ -57,11 +57,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Adding a line under `## 0.1.0` fails the lint, naming `0.1.0`,
+- [x] Adding a line under `## 0.1.0` fails the lint, naming `0.1.0`,
       `v0.1.0` and `## Unreleased`.
-- [ ] A line under `## Unreleased` passes.
-- [ ] Removing `## Unreleased` while the newest section is tagged fails.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] A line under `## Unreleased` passes.
+- [x] Removing `## Unreleased` while the newest section is tagged fails.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -70,9 +70,29 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`cargo xtask ticket-lint` now checks `CHANGELOG.md` (`xtask/src/changelog.rs`)
+whenever it lints the repository (no folder named, or with `--base`, as
+CI runs it): for each tag `vX.Y.Z` whose `CHANGELOG.md` has `## X.Y.Z`,
+the working copy's section must read the same line for line (line
+endings and trailing blank lines aside), and a section that is gone
+fails too. While the newest version section is tagged, the first
+section must be `## Unreleased`. The newest version section may be
+untagged (a release being prepared); an older one without its tag fails
+and asks for `git fetch --tags`, which covers a shallow clone without
+tags. A tag older than the changelog freezes nothing.
+
+`CHANGELOG.md` gets an empty `## Unreleased` at the top, as 0.2.0 is
+tagged. The `work-ticket` skill had no step that wrote the changelog
+line: step 5 now says a ticket that changes either crate writes its line
+under `## Unreleased`. `docs/releasing.md` step 1 says the release moves
+`## Unreleased`'s lines into the version's section and leaves an empty
+`## Unreleased` above it, so `main` never fails the new check after a
+tag.
+
+Tests: `xtask/tests/changelog.rs`, nine cases in scratch repositories
+tagged `v0.1.0`.
+
+Guard: `cargo xtask ticket-lint` (CI's ticket-lint job) fails a change
+to a tagged changelog section, and a missing `## Unreleased`.
+
+Follow-ups: none.
