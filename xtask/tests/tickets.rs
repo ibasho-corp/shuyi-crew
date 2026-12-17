@@ -288,9 +288,7 @@ fn graph_answers_for_this_repositorys_own_tickets() {
         graph(&repository().join("tickets"), &Unreachable).unwrap_or_else(|e| panic!("{e}"));
     assert_graph_v1(&answer.value);
     assert!(
-        !answer.value["items"]
-            .as_array()
-            .is_none_or(|items| items.is_empty()),
+        !answer.value["items"].as_array().is_none_or(Vec::is_empty),
         "{answer:?}"
     );
 }

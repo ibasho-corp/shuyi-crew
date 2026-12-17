@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["3732"]
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0075 — This repository's `graph` command
@@ -58,14 +58,14 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask tickets graph` prints every open ticket as `graph`
+- [x] `cargo xtask tickets graph` prints every open ticket as `graph`
       v1, and its answer validates against `docs/schemas/graph.v1.json`.
-- [ ] A fixture ticket with `nick_input: decision` reads `"human":
+- [x] A fixture ticket with `nick_input: decision` reads `"human":
       "decision"`, a `Parked:` one `"parked": true`, and one blocked by a
       done ticket waits for nothing.
-- [ ] `shuyi-crew course <id>` on this repository unfolds a ticket with
+- [x] `shuyi-crew course <id>` on this repository unfolds a ticket with
       its open blockers.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -73,3 +73,23 @@ None.
   included.
 
 ## Completion notes
+
+`cargo xtask tickets graph` (`xtask/src/tickets.rs`) prints every open
+ticket as `graph` v1, and `shuyi-crew.ron` names it as `commands.graph`.
+It shares `ready`'s blocker check, now one helper, so an `engine#` id is
+read the same way by both: it stays in `waits_for` as written until
+Shuyi Engine's `main` has it done, and a blocker that can't be checked
+(the engine unreadable, a `game#`) waits, with a warning. A
+`nick_input` other than `none`, `decision`, `setup` or `sign-off` is read
+as none, with a warning. `reason` is `in progress` for `status:
+in-progress` and `status: blocked` for a blocked ticket that isn't
+parked; a parked one says only `parked`.
+
+The tests check the answer on the fixtures (two new: `0011`, a
+`decision`; `0012`, `status: blocked` with one blocker done and one
+open) and on this repository's own tickets against
+`docs/schemas/graph.v1.json`. `shuyi-crew course 0042`, run in a scratch
+clone so no course was set in this clone's shared state, unfolded 0042
+with 0044 and 0045 in wave 1 and 0046 in wave 2.
+
+Follow-ups: none.

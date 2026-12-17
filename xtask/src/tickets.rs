@@ -229,19 +229,19 @@ pub fn graph(tickets: &Path, engine: &dyn EngineDone) -> Result<Answer<Value>, S
         if !field("milestone").is_empty() {
             item.insert("milestone".into(), json!(field("milestone")));
         }
-        let waits_for: Vec<&str> = match ticket_lint::list_items(field("blocked_by")) {
-            Some(blockers) => blockers
-                .into_iter()
-                .filter(|b| !engine.is_done(&all, id, b, &mut warnings))
-                .collect(),
-            None => {
+        let waits_for: Vec<&str> =
+            if let Some(blockers) = ticket_lint::list_items(field("blocked_by")) {
+                blockers
+                    .into_iter()
+                    .filter(|b| !engine.is_done(&all, id, b, &mut warnings))
+                    .collect()
+            } else {
                 warnings.push(format!(
                     "{}: `blocked_by` isn't a list: it waits for nothing here",
                     ticket.name
                 ));
                 Vec::new()
-            }
-        };
+            };
         if !waits_for.is_empty() {
             item.insert("waits_for".into(), json!(waits_for));
         }
