@@ -87,4 +87,8 @@ Coordinated: told 0066, 0025, 0045, 0056, 0044, 0067 and 0027 the files;
 started after 0071 (which also touches `xtask/src/ticket_lint.rs`)
 landed, at Nick's word.
 
+Coordinated: 0025 (both touch `xtask/src/ticket_lint.rs` and its tests;
+0023's PR was open first, so it lands first and 0025 rebases on it, the
+module doc's first paragraph being the one conflict).
+
 Follow-ups: none
