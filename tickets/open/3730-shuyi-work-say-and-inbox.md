@@ -7,7 +7,7 @@ tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3703", "engine#3758"]
+blocked_by: ["3703"]
 nick_input: none
 completed:
 ---
@@ -52,8 +52,11 @@ weights (3599, 3941).
 sessions* and §3 *Keep the other sessions told* carry the protocol
 through the harness's own messaging (`ListAgents` and `SendMessage` in
 Claude Code; `codex queue` to a known session in Codex, whose 0.173 has
-no session list without a terminal). That skill is the engine's and
-stays the protocol, unchanged by this ticket: its message kinds (me too,
+no session list without a terminal). Since 2026-12-15 (`docs/decisions.md`) that step is copied here
+(0065) and then vended by `shuyi-crew announce` (0066), which carries
+sessions that have no run or journal; this ticket is the
+journal-backed channel `announce` sends through once it exists. The
+protocol stays unchanged by this ticket: its message kinds (me too,
 tell me, concern) and the `Coordinated:` line stay the engine's, the
 `Waits on: #N` line and the wake are `engine#3760`'s, and the `waits`
 reply kind is `engine#3769`'s. `shuyi work say`, `reply` and `inbox`
