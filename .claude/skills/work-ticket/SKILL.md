@@ -1,6 +1,6 @@
 ---
 name: work-ticket
-description: Pick up, implement, verify, archive and open a PR for exactly one ticket from tickets/open/. Use whenever asked to "work ticket NNNN", "do the next ticket", or start any implementation work in this repository.
+description: Pick up, implement, verify, archive and open a PR for exactly one ticket from tickets/open/. Use whenever asked to "work ticket NNNN", "do the next ticket", or start any implementation work in this repository. Not for writing or amending tickets: that is `write-ticket`.
 ---
 
 # Work a ticket
@@ -8,57 +8,161 @@ description: Pick up, implement, verify, archive and open a PR for exactly one t
 One ticket = one branch = one PR. Do only what the ticket says; CI and
 this page are the review.
 
-1. **Choose.** A ticket the user named, or else the lowest id that is
-   ready. Ready (`tickets/README.md`, *Blockers*): `status: todo`, not
-   `Parked:`, and every `blocked_by` id done:
+1. **Choose.** First `git fetch --prune origin`: a clone's `origin/t*`
+   refs are only as fresh as its last full fetch, and step 2's fetch
+   refreshes only `main`.
+
+   A ticket is **ready** (`tickets/README.md`, *Blockers*) when it has
+   `status: todo`, isn't `Parked:`, and every `blocked_by` id is done:
    - this repository's id: its file is in `tickets/done/`;
    - an `engine#NNNN`: Shuyi Engine's `main` has it in `tickets/done/`,
      read with
      `gh api repos/ibasho-corp/shuyi-engine/contents/tickets/done --jq '.[].name'`
      (a name starting `NNNN-`).
 
-   **Unable to check an `engine#` id** (no `gh`, offline, an error):
-   don't start the ticket; say why, and take the next ready one. A
-   ticket the user named that isn't ready: say what it waits for, and
-   ask. Never start a `Parked:` ticket. This selection holds until 0001
-   and the planner exist.
-2. **Start.** `git switch main && git pull --ff-only`, then
-   `git switch -c t<NNNN>-<slug>`; set `status: in-progress`.
-3. **Implement** the steps in order. A step that turns out wrong: deviate
-   minimally and say so in the completion notes. Anything else worth
-   doing becomes a ticket (`write-ticket`), never code in this PR. Keep
-   `AGENTS.md`'s rules: no engine crate, no parsing of a project's files,
-   state only under `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`,
-   the mod fails open, the planner pure. When the environment or the
-   ticket, not the code, is what's wrong, report it (`shuyi-crew problem
-   <item> --kind env|tool|ticket|other --what <text>`) and carry on with
-   what doesn't depend on it, unless it is blocking, which stops you at
-   your next checkpoint. In a problem, a report or any `--why`, name
-   what is broken, never a secret value or a file's contents: a text
-   with a known credential shape is refused.
+   A ticket is **taken** when origin has a branch `t<NNNN>-*`, an open
+   PR is titled `[NNNN] …` (`gh pr list --state open --search "[NNNN]
+   in:title"`), or a local branch `t<NNNN>-*` is checked out in another
+   worktree of this clone (`git worktree list --porcelain`). Other
+   sessions of this clone, and other clones, work tickets at once, and
+   a pushed branch or a checked-out one is all they can see of each
+   other: `status: in-progress` lives on the branch, not on `main`.
+
+   Take a ticket the user named, or else the lowest id that is ready and
+   not taken; say which taken ones you skipped and why. Use this
+   selection until this repository has a `shuyi-crew.ron` that
+   `shuyi-crew plan` can read (0022); then take the wave `plan` prints,
+   and still skip a taken id in it the same way: `plan` reads only this
+   clone's journal and claims, and the ready command reads `status` on
+   `main`, so neither sees a start pushed on a branch by another clone.
+
+   - **A named ticket with a branch on origin or an open PR** isn't
+     skipped: it goes to step 2, which resumes it (this is how 3708's
+     replacement worker, started with `/work-ticket NNNN`, finds its
+     branch). One checked out in another worktree is: say it is taken,
+     name the worktree, and ask.
+   - **Unable to check an `engine#` id** (no `gh`, offline, an error):
+     don't start the ticket, because its blocker may not be done; say
+     why, and take the next ready one.
+   - **A named ticket that isn't ready**: say what it waits for, and
+     ask.
+   - **Never start a `Parked:` ticket**: starting one is Nick's call
+     (`AGENTS.md` rule 3).
+   - **Nothing ready and not taken**: list each open ticket that is
+     blocked, taken or parked with its reason, and stop without creating
+     a branch, so an unattended session ends with an answer rather than
+     an improvised task.
+2. **Start or resume.** A ticket's branch is `t<NNNN>-<slug>`, where
+   `<slug>` is the ticket file's name after `NNNN-`, so two sessions
+   starting one ticket name the same branch and its push decides
+   between them.
+
+   **Resume** when a branch `t<NNNN>-*` exists locally or on origin, or
+   a PR for the ticket is open (its head branch). Leave its `status` as
+   it is. A local branch is resumed only when it is checked out in no
+   worktree, or is the one checked out in this session's worktree.
+   - **Local, no origin branch of its name**: a start whose claim never
+     landed (its gates or its push failed). Switch to it, then run step
+     4's checks and the claiming push below before any other work.
+   - **Local and origin both**: find the local branch's status commit,
+     the one whose message holds its claim token. If origin's branch
+     doesn't contain it (`git merge-base --is-ancestor <commit>
+     origin/<branch>` fails), another session claimed the ticket after
+     this one's claim failed: take the refused-push path below at once,
+     with no checks and no push. If it does, it is this clone's pushed
+     claim; go on to the next point.
+   - **Origin's branch, with or without a local copy**: git can't tell
+     whether a session elsewhere still works it, so continue only when
+     (a) this clone's journal records that the start's last session
+     ended (a `finish`, or 3708's `ended-unfinished`) and none of that
+     start is open here since, and origin's branch is still at the head
+     that record names (a commit no record here names means a session
+     elsewhere took the branch up); or (b) this session is the
+     replacement 3708's conductor launched for that start. Where a
+     local branch points doesn't matter: fast-forwarding it first proves
+     nothing. Without a journal (no `shuyi-crew.ron`, or Crew not built
+     here) neither holds. Otherwise say the branch may still be in use
+     elsewhere and ask; continue only on the user's yes.
+   - **Continuing** means working from origin's tip: `git switch
+     <branch>` (the branch found above, whatever its slug), then `git
+     merge --ff-only origin/<branch>`, so the merge never moves the
+     branch the session was on, such as `main`. A local branch that has
+     diverged from origin's (commits of its own too) is kept as it is:
+     name it and origin's branch, and stop for the user. No automatic
+     rebase.
+
+   A session in another clone that resumed the branch and has pushed
+   nothing yet leaves no trace this clone can read. That is a known
+   limit: the two then diverge, and the next push's refusal shows it.
+
+   **Start** otherwise: `git fetch origin main`, then `git switch -c
+   t<NNNN>-<slug> origin/main` (unlike `git switch main`, this works in
+   a worktree while `main` is checked out in another). Set `status:
+   in-progress` and commit as `[NNNN] Start (claim <token>)`, with 16
+   random hex characters as the token: two sessions with one author can
+   otherwise make the same commit in the same second, git answers the
+   second push "Everything up-to-date" with exit 0, and both would
+   think they won.
+
+   **The claiming push.** Run step 4's checks (rule 9 holds before every
+   push, this one included), then
+   `git push --force-with-lease=refs/heads/<branch>: origin <branch>`,
+   which creates the branch only if origin has none of that name. That
+   push is the claim: step 1 of every other session sees it. Where
+   there is a journal, `shuyi-crew journal start <NNNN>` follows it.
+   If the push fails, `git ls-remote origin refs/heads/<branch>` says
+   why:
+   - **A branch there at a commit other than this session's**: another
+     session took the ticket first. If the local branch's tip is its
+     status commit, only the claim is lost: leave the branch (`git
+     switch --detach origin/main`), delete it, and go back to step 1 (a
+     ticket the user named: say it is taken, and ask). If it has commits
+     after the status commit (work made after a failed claim, or this
+     clone's claim that another clone rewrote), keep it as it is, name
+     it and origin's branch, and stop for the user.
+   - **Any other failure** (offline, no rights, a refusing hook, or
+     `ls-remote` itself failing): keep the local branch, report the
+     error and stop. The next run resumes it and pushes again.
+3. **Implement.** Done is every acceptance criterion met within Scope.
+   The Implementation steps are the writer's suggested plan, written
+   before the code existed: follow their order where the ticket says
+   order matters and why, and otherwise choose your own path. Anything
+   else worth doing becomes a ticket (`write-ticket`), never code in
+   this PR, so each PR stays one reviewable change. Keep `AGENTS.md`'s
+   rules: no engine crate, no parsing of a project's files, state only
+   under `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`, the mod
+   fails open, the planner pure. When the environment or the ticket, not
+   the code, is what's wrong, report it (`shuyi-crew problem <item>
+   --kind env|tool|ticket|other --what <text>`) and carry on with what
+   doesn't depend on it, unless it is blocking, which stops you at your
+   next checkpoint. In a problem, a report or any `--why`, name what is
+   broken, never a secret value or a file's contents: a text with a
+   known credential shape is refused.
    A commit refused because another run holds a resource it needs:
    follow the refusal's next steps. Never pass `--force` to `shuyi-crew
    release`: it is the user's, for a run they say is abandoned.
-4. **Verify** before each push:
-
-   ```sh
-   cargo fmt --all --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo nextest run --workspace
-   cargo test --workspace --doc
-   cargo deny check
-   cargo xtask ticket-lint
-   ```
-
-   Walk the acceptance criteria and tick each box honestly.
-5. **Archive** in the same PR: fill in the completion notes (always a
-   `Follow-ups:` line; a `bug` a `Guard:` line), set `status: done` and
-   `completed: YYYY-MM-DD`, then
-   `git mv tickets/open/<file>.md tickets/done/<file>.md`.
+   A part of the ticket may split off into a new ticket under
+   `tickets/README.md`'s *Splitting* rule; you choose the cut.
+4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
+   are the gates whatever an older ticket's last criterion lists (many
+   predate nextest and `ticket-lint`), and CI runs the same. Walk the
+   acceptance criteria and tick each box honestly.
+5. **Archive** in the same PR: fill in the completion notes, set
+   `status: done` and `completed: YYYY-MM-DD`, then
+   `git mv tickets/open/<file>.md tickets/done/<file>.md`. The notes say
+   what was done and name only the choices a reader wouldn't expect (an
+   interface or a format that differs from what Scope names, a split);
+   following another path than the steps is not one. Always a
+   `Follow-ups:` line; a `bug` a `Guard:` line (`AGENTS.md` rule 14).
 6. **Commit and open the PR**: commits `[NNNN] imperative summary`, the
    PR titled `[NNNN] <ticket title>`, its body the summary, the ticked
    criteria and the `Follow-ups:` line. No bare `@word` anywhere on
-   GitHub. If CI fails, fix the branch; never weaken a gate.
+   GitHub. If CI fails, fix the branch; never weaken a gate. Where
+   there is a journal, a session that ends (the PR open, or stopped on
+   a question or a failure) writes `shuyi-crew journal finish <NNNN>
+   ended-unfinished --branch <branch> --why "head <sha>: <why>"`, with
+   the branch's pushed head: that record is what lets the next session
+   resume the branch in step 2 without asking.
 7. **CodeRabbit**, only for a PR with 300 or more changed lines of
    shipping code, or 100 or more in the code that writes git state
    (`AGENTS.md` rule 10 says what counts): once the last planned push is in and the

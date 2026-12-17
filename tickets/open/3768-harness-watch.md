@@ -308,9 +308,6 @@ does no I/O):
 **Estimated size:** about 1,200 lines (code 550, tests 400, data and
 docs 250).
 
-**Split:** past 1,000 lines, split off the monthly full round, the
-weekly digest and the backfill (steps 6–7) into a new Crew ticket.
-
 ## Implementation steps
 
 1. Check each source in *Context*, and Cursor's changelog; for those

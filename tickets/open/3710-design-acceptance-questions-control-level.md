@@ -112,9 +112,6 @@ north star*): `engineer`, `designer`, `director` and `one-shot`.
 
 **Estimated size:** about 1,450 lines (code 670, tests 560, docs 220).
 
-**Split:** past 1,000 lines, split off `questions/` and `assumptions/`
-into a new ticket.
-
 ## Implementation steps
 
 1. The four formats and their schemas (the engine's format golden

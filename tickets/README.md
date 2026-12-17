@@ -40,7 +40,7 @@ id: "0001"
 title: Short imperative title
 type: feature        # feature | infra | decision | bug | research
 milestone: "0.2.0"
-model: sonnet-5 / gpt-6.1-terra   # the Claude / OpenAI pair, as Shuyi Engine's
+model: opus-5.5 / gpt-6.1-sol    # the Claude / OpenAI pair, as Shuyi Engine's
 effort: medium       # low | medium | high | xhigh | max
 status: todo         # todo | in-progress | blocked | done
 blocked_by: []       # "0002", "3701", "engine#3756"
@@ -67,6 +67,19 @@ in `blocked_by` is done:
 
 A `crew#` id is never a blocker in Shuyi Engine: the engine never waits
 on Shuyi Crew.
+
+## Splitting
+
+Split a part of a ticket off into a new ticket when it can land green
+and be useful on its own, and keeping it would make the PR hard to
+review or hold back work others wait on. Leave a part unsplit when its
+acceptance criteria are in this ticket: they say it belongs to this
+change, and a line count alone (tests and docs are most of a PR's
+lines and least of its review) is no reason to cut. The implementer
+chooses the cut. The split-off part is a new ticket (`write-ticket`)
+with this one in its `blocked_by` or the other way round, as the work
+needs, because one ticket = one branch = one PR. A ticket's
+`**Estimated size:**` line is information, not a trigger.
 
 ## Parked tickets
 

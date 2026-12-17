@@ -5,10 +5,10 @@ type: infra
 milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-16
 ---
 
 # 0030 — A ticket's steps are a plan, not a contract
@@ -265,50 +265,50 @@ A suggested plan; the order doesn't matter.
 
 ## Acceptance criteria
 
-- [ ] `work-ticket` no longer says "in order" or "deviate minimally";
+- [x] `work-ticket` no longer says "in order" or "deviate minimally";
       it says the steps are a suggested plan, when order binds, and
       what the completion notes name.
-- [ ] `tickets/TEMPLATE.md` keeps `## Implementation steps` with its
+- [x] `tickets/TEMPLATE.md` keeps `## Implementation steps` with its
       one line, and its completion-notes note no longer asks for
       deviations.
-- [ ] `grep -l '^\*\*Split:\*\*' tickets/open/*.md` finds nothing, and
+- [x] `grep -l '^\*\*Split:\*\*' tickets/open/*.md` finds nothing, and
       `tickets/README.md` has the split rule with its reason.
-- [ ] `work-ticket` step 1 says the hand selection holds until this
+- [x] `work-ticket` step 1 says the hand selection holds until this
       repository has a `shuyi-crew.ron`, and keeps the blocker and
       Parked rules.
-- [ ] `work-ticket` step 1 runs `git fetch --prune origin` first, skips
+- [x] `work-ticket` step 1 runs `git fetch --prune origin` first, skips
       a ticket with an `origin/t<NNNN>-*` branch or an open `[NNNN]` PR,
       says why, and keeps that check on `plan`'s wave; a ticket the
       user named with a pushed branch is resumed on it, not skipped.
-- [ ] Two worktrees of one clone start one ticket: while the first
+- [x] Two worktrees of one clone start one ticket: while the first
       runs its gates before its claiming push, the second skips the
       ticket and names the other worktree.
-- [ ] `work-ticket` step 1 says what to do when nothing is ready and
+- [x] `work-ticket` step 1 says what to do when nothing is ready and
       untaken (list each with its reason, stop, no branch), and its
       description says it is not for writing or amending tickets.
-- [ ] Running `work-ticket`'s start twice on one ticket, in a worktree
+- [x] Running `work-ticket`'s start twice on one ticket, in a worktree
       while `main` is checked out elsewhere, leaves one branch and one
       status commit, pushed.
-- [ ] Two sessions in two clones starting one ticket at once: one push
+- [x] Two sessions in two clones starting one ticket at once: one push
       creates the branch, the other is refused, and that session goes
       back to step 1, also when both commit as one author in the same
       second (the claim token makes the commits differ). Step 2 runs
       step 4's checks before its push.
-- [ ] A start whose gates fail leaves a local branch with no origin
+- [x] A start whose gates fail leaves a local branch with no origin
       branch; the next run resumes it and runs the checks and the
       claiming push before other work. A claiming push to an
       unreachable origin keeps the local branch and reports the error,
       not a lost claim.
-- [ ] A start whose gates failed, then another clone's claim of the
+- [x] A start whose gates failed, then another clone's claim of the
       same branch name: a run naming the ticket (`/work-ticket NNNN`)
       doesn't resume the local branch; it deletes it, says the ticket
       is taken, and asks. A local branch whose status commit origin's
       branch contains is resumed.
-- [ ] The refused-push path, with a local branch holding a commit after
+- [x] The refused-push path, with a local branch holding a commit after
       its status commit (origin's branch not containing it): the branch
       is not deleted; the session names it and origin's branch, and
       stops.
-- [ ] A named ticket whose branch is on origin, with no local branch
+- [x] A named ticket whose branch is on origin, with no local branch
       and no record in this clone's journal that the pushing session
       ended, is not resumed: the session says the branch may be in use
       elsewhere and asks. With a `finish` or `ended-unfinished` for that
@@ -321,21 +321,21 @@ A suggested plan; the order doesn't matter.
       the head that record names: it asks too, even when it first
       fast-forwards its local branch to origin's tip. Only 3708's
       replacement worker resumes without asking in that case.
-- [ ] A session resuming under a `finish`/`ended-unfinished` record or
+- [x] A session resuming under a `finish`/`ended-unfinished` record or
       as 3708's replacement, whose local branch lacks commits origin's
       branch has, fast-forwards to origin's tip before any work; one
       whose local branch has diverged from origin's keeps it, names
       both branches, and stops.
-- [ ] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
+- [x] `tickets/TEMPLATE.md`'s last criterion points at `AGENTS.md`
       rule 9, and `work-ticket` step 4 says rule 9's gates win.
-- [ ] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read
+- [x] `tickets/TEMPLATE.md` and `tickets/README.md`'s example read
       `opus-5.5 / gpt-6.1-sol` at `medium`, and `write-ticket` says when
       and why a ticket sets another pair or effort.
-- [ ] Validated by a before/after eval where one exists: if 0012's
+- [x] Validated by a before/after eval where one exists: if 0012's
       candidate arm runs, a round compares this commit with `main`
       (score and cost) and the PR records it; if not, the completion
       notes say so, and 0012's first round includes this change.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -343,3 +343,53 @@ A suggested plan; the order doesn't matter.
   the edited tickets.
 
 ## Completion notes
+
+Done. `work-ticket` step 1 now fetches with `--prune`, skips a taken
+ticket (an origin branch, an open `[NNNN]` PR, or a branch checked out
+in another worktree) and says why, keeps that skip on `plan`'s wave,
+holds the hand selection until a `shuyi-crew.ron` exists (0022), and
+stops with a list when nothing is ready; its description sends ticket
+writing to `write-ticket`. Step 2 is "Start or resume", with the
+create-only claiming push, the claim token, the ancestor check and the
+journal-or-ask rule for an origin branch. Step 3 makes the steps a
+suggested plan; step 4 names rule 9's gates; step 5 asks for the
+unexpected choices. `tickets/TEMPLATE.md`, `tickets/README.md` (a
+*Splitting* section, the model pair) and `write-ticket` follow.
+
+The git behaviour step 2 rests on was checked in a scratch repository:
+`git switch -c <b> origin/main` works in a worktree while `main` is
+checked out in another; switching to a branch checked out elsewhere
+fails ("already used by worktree"); of two clones pushing one branch
+name with `--force-with-lease=refs/heads/<b>:`, the second is refused
+and `merge-base --is-ancestor` then shows its status commit missing
+from origin's branch; without a token, two same-author same-second
+commits are identical and the second push prints "Everything
+up-to-date" with exit 0.
+
+Choices a reader wouldn't expect:
+- Ten `**Split:**` lines were removed, not fourteen: 3704, 3705, 3706
+  and 3708 were done before this ticket started.
+- Step 4 points at rule 9 instead of keeping its own copy of the gate
+  list, which would have been the third list the ticket set out to
+  remove.
+- `shuyi-crew journal start` records no head, so the head a resume
+  compares against is the one a session's `journal finish ...
+  ended-unfinished --why "head <sha>: ..."` names; step 6 now has every
+  session that ends write that record. A start with no such record is
+  one a session may still hold, so step 2 asks.
+- Step 3 points at the *Splitting* rule, and `write-ticket` says the
+  `**Estimated size:**` line is information and when a ticket sets
+  another model pair or effort.
+
+Eval: 0012's candidate arm isn't built (0012 is open), so no
+before/after round ran; 0012's first round includes this change.
+
+The gates passed, but the first `cargo nextest run` failed one test
+this change doesn't touch,
+`landings_of_an_item_whose_lander_lives_are_queued_and_one_run_after_it_lands`,
+on a machine with many worktrees building; the full rerun passed (565
+of 565). It is added to 0070, which covers tests whose time windows
+fail under load. (An earlier `cargo clippy` run crashed rustc itself
+compiling `syn`, STATUS_STACK_BUFFER_OVERRUN; it passed with `-j 4`.)
+
+Follow-ups: none (the flaky test is added to 0070).

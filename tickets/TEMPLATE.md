@@ -3,7 +3,7 @@ id: "NNNN"
 title: Short imperative title
 type: feature
 milestone: "0.2.0"
-model: sonnet-5 / gpt-6.1-terra
+model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: []
@@ -33,13 +33,15 @@ Engine (`engine#NNNN`) or in the game (`game#NNNN`).
 
 ## Implementation steps
 
+A suggested plan; say where order matters and why.
+
 1. …
 2. …
 
 ## Acceptance criteria
 
 - [ ] …
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -48,7 +50,8 @@ Engine (`engine#NNNN`) or in the game (`game#NNNN`).
 ## Completion notes
 
 *(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
+the choices a reader wouldn't expect (an interface or a format that
+differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
 tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
 line: what now fails if the problem comes back, or `Guard: none, <why>`.
 A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:

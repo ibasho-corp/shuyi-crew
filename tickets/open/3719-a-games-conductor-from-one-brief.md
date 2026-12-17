@@ -177,9 +177,6 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
 **Estimated size:** about 1,400 lines (skills 550, code 450, tests 300,
 docs 100).
 
-**Split:** past 1,000 lines, split off the mod's hooks and the spend
-cap into a new ticket.
-
 ## Implementation steps
 
 1. The plan-from-brief step and its checks.

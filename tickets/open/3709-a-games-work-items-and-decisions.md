@@ -87,8 +87,6 @@ None.
 
 **Estimated size:** about 1,200 lines (code 550, tests 450, docs 200).
 
-**Split:** past 1,000 lines, split off `decisions/` into a new ticket.
-
 ## Implementation steps
 
 1. Formats and their schemas (ADR-0007: text is the source of truth).
