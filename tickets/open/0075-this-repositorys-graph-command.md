@@ -5,7 +5,7 @@ type: feature
 milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["3732"]
 nick_input: none
 completed:
