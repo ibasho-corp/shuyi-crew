@@ -2,8 +2,10 @@
 //! has the frontmatter `tickets/README.md` lists, with a value from each
 //! field's list, an `id` that is its file name's number and no other
 //! file's, and `blocked_by` ids that exist. A `Parked:` title is
-//! `status: blocked`, and a done ticket's completion notes have a
-//! `Follow-ups:` line.
+//! `status: blocked`, a done ticket's completion notes have a
+//! `Follow-ups:` line, and a done bug's a `Guard:` line (`AGENTS.md`
+//! rule 14; `Guard: none, <why>` passes, as the lint doesn't read what
+//! the line says).
 //!
 //! An `engine#NNNN` blocker is checked against Shuyi Engine's open and
 //! done tickets on GitHub ([`EngineTickets`]); when they can't be read
@@ -393,9 +395,16 @@ fn check_ticket<'a>(
         check_blockers(name, blocked_by, by_id, engine_ids, errors);
     }
 
-    if ticket.done && !has_follow_ups(&ticket.body) {
+    if ticket.done && !has_notes_line(&ticket.body, "Follow-ups:") {
         errors.push(format!(
             "{name}: a done ticket's completion notes need a `Follow-ups:` line"
+        ));
+    }
+    // `AGENTS.md` rule 14: a fixed bug names its guard (ticket 0023).
+    if ticket.done && field("type") == Some("bug") && !has_notes_line(&ticket.body, "Guard:") {
+        errors.push(format!(
+            "{name}: a done bug's completion notes need a `Guard:` line \
+             (`Guard: none, <why>` when there is none)"
         ));
     }
 }
@@ -437,15 +446,15 @@ fn check_blockers<'a>(
 }
 
 /// Whether the body's `## Completion notes` section has a line starting
-/// `Follow-ups:` (after any list marker or emphasis).
-fn has_follow_ups(body: &str) -> bool {
+/// `prefix`, such as `Follow-ups:` (after any list marker or emphasis).
+fn has_notes_line(body: &str, prefix: &str) -> bool {
     body.lines()
         .skip_while(|line| line.trim() != "## Completion notes")
         .skip(1)
         .take_while(|line| !line.starts_with("## "))
         .any(|line| {
             line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '*' | '_'))
-                .starts_with("Follow-ups:")
+                .starts_with(prefix)
         })
 }
 
