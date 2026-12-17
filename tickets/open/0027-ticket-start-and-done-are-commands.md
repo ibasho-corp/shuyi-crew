@@ -2,7 +2,7 @@
 id: "0027"
 title: "Starting, claiming and archiving a ticket are commands: `cargo xtask ticket start`, `claim` and `done` do the exact git steps and print what they did"
 type: infra
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
@@ -36,6 +36,8 @@ own tooling, so rule 4 doesn't apply.
 None.
 
 ## Scope
+
+**Touches:** `xtask/src/ticket.rs`, `xtask/src/main.rs`, `xtask/src/lib.rs`, `xtask/tests/ticket.rs`, `.claude/skills/work-ticket/SKILL.md`
 
 **In:**
 - `cargo xtask ticket start NNNN`: `git fetch --prune origin`; reports

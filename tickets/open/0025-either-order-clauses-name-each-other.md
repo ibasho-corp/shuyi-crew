@@ -2,7 +2,7 @@
 id: "0025"
 title: "Either-order clauses name each other: the ticket lint refuses an open ticket's \"Either order with B\" when open ticket B doesn't name it, and the one-sided pairs are fixed"
 type: infra
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
@@ -45,6 +45,8 @@ Rule 14 asks for a guard, not care, so the lint checks it.
 None.
 
 ## Scope
+
+**Touches:** `xtask/src/ticket_lint.rs`, `xtask/tests/ticket_lint.rs`
 
 **In:**
 - Each pair above gets its other half in the ticket that lacks it, in

@@ -18,8 +18,11 @@ tracks and `cargo clean` doesn't touch:
 | `lock.holder` | who holds `lock`: `pid <pid> at <seconds since the Unix epoch>`, written by the holder once it holds it, emptied when it lets go |
 | `journal.jsonl` | append-only, one event a line |
 | `claims.ron` | the resources each live run holds |
-| `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it ([`land.md`](land.md)) |
-| `land/<item>/<step>.log` | each landing step's output |
+| `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it: its item, branch and attempt ([`land.md`](land.md)) |
+| `land/<item>/<attempt>/<step>.log` | each landing step's output, a folder an attempt |
+| `land/<item>/lander.lock`, `lander.holder` | held while a lander of the item runs in this clone, so a second `land` of it is queued before it touches the worktree (ticket 0031) |
+| `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
+| `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is
@@ -75,7 +78,8 @@ Each line is a JSON object, its schema
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
   `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`, and `land-lock`,
-  `land-step`, `floor` and `push-main`, a landing's
+  `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
+  and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
   `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
@@ -452,7 +456,7 @@ a landing moves it. `origin/<main>` is what this clone last fetched,
 and nothing else in Shuyi Crew fetches it but `land`. Without
 `--fetch`, a landing made from another clone or on the forge is not a
 conflict for the runs here until something fetches it. With `--fetch`,
-each pass first fetches `origin`'s `<main>`, and nothing else, into
+each pass first fetches `origin`'s `<main>` into
 `origin/<main>` (`git fetch --no-recurse-submodules
 --no-write-fetch-head --no-tags origin
 +refs/heads/<main>:refs/remotes/origin/<main>`): the destination is
@@ -496,6 +500,52 @@ reports a conflict, which the watcher journals as it is, not
 mechanical. `land`'s rebase, lacking the same commits, stops on it too,
 so the pause is not needless there; `--fetch` stays non-recursive, and
 the submodule is judged with the commits this clone has.
+
+**Other clones' runs** (ticket 0020). With `--fetch`, each pass also
+finds the runs of other clones (a cloud session, a second machine, a
+teammate) on `origin`, read-only:
+
+- the branches its claim refs (`refs/shuyi-crew/claims/res/*`) name,
+  each claim commit's `Branch:` line, and the heads of its open pull
+  requests where `gh` can list them (`gh pr list --state open`; a pull
+  request counts only when its head's repository is `origin`'s, since a
+  fork's branch isn't on `origin`);
+- of those, the ones that are branches on `origin` (`git ls-remote`), are
+  not `<main>`, and are not a branch that is or was a run of this clone
+  (its own claim refs and pull requests are on `origin` too), are fetched
+  into `refs/remotes/origin/<branch>` as `<main>` is (forced, no tag, no
+  submodule, no `FETCH_HEAD`), in one fetch;
+- each live branch of this clone is merged with each, as a pair whose
+  other side is `origin/<branch>`. A `conflict` with one names it so, and
+  its `pr` is the pull request's URL when one is known. Two other clones'
+  runs are not merged with each other, nor with the base: that is their
+  clones' watchers'.
+
+Nothing is pushed, and nothing crosses clones but what `origin` already
+holds: the journal, messaging and the `path:` claims stay per clone
+(3730). The conductor pauses nothing on such a conflict
+([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+
+A pass whose reads and fetch all succeed writes `cleared`, with `why`
+`remote run gone`, for each pair still in conflict with another clone's
+run it no longer finds, when it knows the run is gone: its branch is no
+longer on `origin`, or it is but has no claim ref and no open pull
+request, every one read. A pass that can't list `origin`'s refs, or
+fetch the claim refs or the branches, merges no other clone's run and
+clears none, and its note says why. A pass that can't read the open pull
+requests (no `gh`, not signed in, an `origin` on no forge `gh` knows)
+says so in a note, still watches the claim refs' branches, and clears
+only the pairs whose branch is gone from `origin`: one still there may
+be a pull request's head. Without `--fetch`, no other clone's run is
+read, merged or cleared.
+
+**What stays invisible.** Work in another clone that isn't pushed, or is
+pushed on a branch with no claim ref and no open pull request (an
+ordinary claim pushes no ref: only an exclusive one does), or a pull
+request from a fork, is not seen until it lands on `<main>`, or until it
+meets this clone's work in a pull request. A branch of another clone
+that has the name of one of this clone's runs is taken for this clone's
+own, and not watched.
 
 A run that ends by `finish` or `release` rather than by the sweep is no
 longer live either: the next pass clears each of its pairs still in
@@ -545,10 +595,14 @@ live run (or one whose liveness can't be read), a `journal start` while
 the branch has another item's start open or the item's start is in
 another worktree, a `journal finish` with no such open start, whose
 run has its outcome already, or that ends a session of a run that isn't
-open, and a refused `--ack`
-([`charter.md`](charter.md)). Their text starts `refused:` (an `--ack`
-refusal's `ack-refused:`). `land`'s holds and `problem`'s refusals
-still exit 1 until tickets 0031 and 0061 give them this code.
+open, a `problem` written from another item's run, a `problem
+--resolve` while its `--ref` question has no answer, and a refused
+`--ack` ([`charter.md`](charter.md)). Their text starts `refused:` (an
+`--ack` refusal's `ack-refused:`). So are `land`'s holds (ticket
+0031): a landing queued while another holds the land lock (with or
+past its `--wait`), an item that changes `shuyi-crew.ron` landing on a
+local `main`, and `push-main` with no answer it accepts. None of them
+changed anything.
 
 A call that timed out (ticket 0024) is an error, exit 1, never a
 refusal, whatever its text (ticket 0062): what the state says is

@@ -609,3 +609,172 @@ fn without_the_file_plan_does_nothing_and_bad_flags_are_usage() {
         assert_eq!(crew(&dir, bad).status.code(), Some(2), "{bad:?}");
     }
 }
+
+/// What the noisy `footprint` writes to stderr each call: 100 lines, in
+/// colour, like cargo's.
+fn noise() -> String {
+    (1..=100)
+        .map(|i| format!("\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m noise {i}\n"))
+        .collect::<Vec<_>>()
+        .concat()
+}
+
+/// A [`project`] whose `footprint` first writes [`noise`] to stderr.
+fn noisy_project(dir: &Path, items: &[&str]) {
+    project(dir, items);
+    write(dir, "noise.txt", &noise());
+    let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let old = format!("footprint: {:?}", print_file("fp/{id}.json"));
+    let noisy = if cfg!(windows) {
+        format!("type noise.txt 1>&2 & {}", print_file("fp/{id}.json"))
+    } else {
+        format!("cat noise.txt >&2; {}", print_file("fp/{id}.json"))
+    };
+    assert!(ron.contains(&old), "{ron}");
+    write(
+        dir,
+        "shuyi-crew.ron",
+        &ron.replace(&old, &format!("footprint: {noisy:?}")),
+    );
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "noisy"]);
+}
+
+/// The lines of `text` that say what `field` wrote to stderr.
+fn summaries<'a>(text: &'a str, field: &str) -> Vec<&'a str> {
+    let start = format!("shuyi-crew: {field} wrote ");
+    text.lines().filter(|l| l.starts_with(&start)).collect()
+}
+
+/// A noisy `footprint` that passes for every item is one summary line,
+/// its count of lines and calls and the store file that has it all; the
+/// answer carries none of it (ticket 0026).
+#[test]
+fn a_noisy_footprint_is_one_summary_line_and_kept_in_the_store() {
+    let dir = folder("noisy");
+    noisy_project(&dir, &["0001", "0002", "0003"]);
+    two_sessions_fit(&dir);
+    for id in ["0001", "0002", "0003"] {
+        footprint(&dir, id, &[&format!("{id}.rs")], &[]);
+    }
+    let out = crew(&dir, &["plan", "--agents", "2"]);
+    assert!(out.status.success(), "{out:?}");
+    let e = stderr(&out);
+    assert!(!e.contains("noise "), "{e}");
+    let lines = summaries(&e, "commands.footprint");
+    assert_eq!(lines.len(), 1, "{e}");
+    let (said, file) = lines[0]
+        .split_once(": ")
+        .and_then(|(_, rest)| rest.split_once(": "))
+        .unwrap_or_else(|| panic!("{e}"));
+    assert_eq!(said, "commands.footprint wrote 300 stderr lines in 3 calls");
+    let file = PathBuf::from(file);
+    assert!(
+        file.starts_with(dir.join(".git").join("shuyi-crew").join("stderr"))
+            || file
+                .to_string_lossy()
+                .replace('\\', "/")
+                .contains("/.git/shuyi-crew/stderr/"),
+        "{}",
+        file.display()
+    );
+    let kept = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert_eq!(
+        kept.matches("Compiling\u{1b}[0m noise").count(),
+        300,
+        "{kept}"
+    );
+    assert_eq!(kept.matches("== ").count(), 3, "{kept}");
+    // Kept whole: its colour codes too.
+    assert!(kept.contains('\u{1b}'), "{kept}");
+    // Nothing else wrote to stderr: no other summary line.
+    assert_eq!(
+        e.lines().filter(|l| l.contains(" stderr line")).count(),
+        1,
+        "{e}"
+    );
+}
+
+/// A failing noisy `footprint`'s error carries its last 20 stderr lines,
+/// no colour code, and the file; the held line stays one line.
+#[test]
+fn a_failing_noisy_footprint_carries_its_last_20_lines_and_the_file() {
+    let dir = folder("noisy-fails");
+    noisy_project(&dir, &["0001", "0002", "0003"]);
+    two_sessions_fit(&dir);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0003", &["c.rs"], &[]);
+    // No `fp/0002.json`: its command fails, after its noise.
+    let out = crew(&dir, &["plan", "--agents", "2"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    let held = text
+        .lines()
+        .find(|l| l.starts_with("held         0002"))
+        .unwrap_or_else(|| panic!("{text}"));
+    // The held line is the exit's: the stderr is said on ours.
+    assert!(held.ends_with("exited with 1"), "{held}");
+    assert!(!text.contains("noise "), "{text}");
+    let e = stderr(&out);
+    assert!(!e.contains('\u{1b}'), "{e}");
+    let header = e
+        .lines()
+        .find(|l| l.starts_with("its last 20 of "))
+        .unwrap_or_else(|| panic!("{e}"));
+    let tail: Vec<&str> = e.lines().filter(|l| l.starts_with("  ")).collect();
+    assert_eq!(tail.len(), 20, "{e}");
+    assert!(tail.contains(&"     Compiling noise 100"), "{e}");
+    assert!(!tail.contains(&"     Compiling noise 81"), "{e}");
+    // The file it names has all of it.
+    let file = PathBuf::from(
+        header
+            .split_once("all of it in ")
+            .and_then(|(_, rest)| rest.strip_suffix("):"))
+            .unwrap_or_else(|| panic!("{header}")),
+    );
+    let kept = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert_eq!(
+        kept.matches("Compiling\u{1b}[0m noise").count(),
+        300,
+        "{kept}"
+    );
+    // The two that passed are one summary line.
+    let lines = summaries(&e, "commands.footprint");
+    assert_eq!(lines.len(), 1, "{e}");
+    assert!(
+        lines[0].contains("wrote 200 stderr lines in 2 calls: "),
+        "{e}"
+    );
+}
+
+/// `--verbose` shows the commands' stderr as it comes, and keeps none.
+#[test]
+fn verbose_shows_the_stderr_inline() {
+    let dir = folder("noisy-verbose");
+    noisy_project(&dir, &["0001", "0002"]);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0002", &["b.rs"], &[]);
+    let out = crew(&dir, &["--verbose", "plan", "--agents", "1"]);
+    assert!(out.status.success(), "{out:?}");
+    let e = stderr(&out);
+    assert_eq!(e.matches("Compiling\u{1b}[0m noise").count(), 200, "{e}");
+    assert!(e.contains("\u{1b}[32m"), "{e}");
+    assert_eq!(summaries(&e, "commands.footprint"), Vec::<&str>::new());
+    assert!(!dir.join(".git").join("shuyi-crew").join("stderr").exists());
+    // After the subcommand it is no flag of `plan`'s.
+    assert_eq!(crew(&dir, &["plan", "--verbose"]).status.code(), Some(2));
+}
+
+/// A command that writes nothing to stderr adds no line.
+#[test]
+fn a_quiet_command_adds_no_line() {
+    let dir = folder("quiet");
+    project(&dir, &["0001", "0002"]);
+    footprint(&dir, "0001", &["a.rs"], &[]);
+    footprint(&dir, "0002", &["b.rs"], &[]);
+    let out = crew(&dir, &["plan", "--agents", "1"]);
+    assert!(out.status.success(), "{out:?}");
+    let e = stderr(&out);
+    assert!(!e.contains("stderr line"), "{e}");
+    assert!(!dir.join(".git").join("shuyi-crew").join("stderr").exists());
+}

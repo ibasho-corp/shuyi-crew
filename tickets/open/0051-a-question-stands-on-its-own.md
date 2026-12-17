@@ -2,7 +2,7 @@
 id: "0051"
 title: "A question stands on its own: it carries what led to it, what each answer does, when and where it was asked, and the needs-you card shows that and goes back to the turn that asked it"
 type: feature
-milestone: First release
+milestone: "Engine: studio"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
@@ -37,6 +37,8 @@ ticket reuses.
 None.
 
 ## Scope
+
+**Touches:** `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `studio/mod/`, `docs/waiting.md`, `crates/shuyi-crew/tests/questions.rs`
 
 **In:**
 - **The question file carries its context.** 3751's question file

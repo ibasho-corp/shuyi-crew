@@ -179,6 +179,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/address.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/lib.rs`, `docs/messages.md`, `docs/live-state.md`, `.claude/skills/work-ticket/SKILL.md`, `.claude/skills/conduct/references/worker-brief.md`, `crates/shuyi-crew/tests/work.rs`
+
 **In:**
 - **Journal events** (3703's schema, in `crates/shuyi-crew`, a new
   minor version):
@@ -369,9 +371,6 @@ None.
 
 **Estimated size:** about 1,300 lines (code 600, tests 450, docs, the
 design page and skills 250).
-
-**Split:** past 1,000 lines, split off `agree`'s hand-over and the learning
-into a new ticket.
 
 ## Implementation steps
 

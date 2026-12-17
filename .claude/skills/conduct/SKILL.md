@@ -68,7 +68,8 @@ degrades to the CLI's own check, never to no check.
 4. **Wait on the journal, not on a return.** Where the harness notifies
    on a background command's exit, run `shuyi-crew watch --until-event
    --after E<n>` in the background (`--fetch` too for a project landing
-   by pull request, so a landing made elsewhere is seen; the base is the
+   by pull request, so a landing made elsewhere and other clones' runs
+   are seen; the base is the
    `main` `land` lands on), `E<n>` your last handled event; handle what
    it prints, then start it again. Where it
    doesn't, run `shuyi-crew watch --once` at each step you take anyway,
@@ -80,9 +81,12 @@ degrades to the CLI's own check, never to no check.
 6. **Land what passes.** For a worker that wrote its report: `shuyi-crew
    report <item> --file <its report> --agents <slots> --branch <branch>`,
    then `shuyi-crew journal usage ...` for its session, then `shuyi-crew
-   land <item> --ack R<n>` (in the background where the harness
-   notifies on exit), then `shuyi-crew journal finish <item> landed
-   --branch <branch>`. Only after `landed`, remove its worktree with
+   land <item> --ack R<n>`; on exit 0 (landed, or pushed for its pull
+   request), `shuyi-crew journal finish <item> landed --branch
+   <branch>`. Exit 3 is queued or held, never a failure: it returns at
+   once, and its last line says when to land again (ticket 0031); go on
+   with the next item, and land this one again then. Only after
+   `landed`, remove its worktree with
    `git worktree remove <path>`, never `--force`: one with uncommitted
    changes stays. Keep its record and report.
 7. **Again** from 1, until the stop condition.

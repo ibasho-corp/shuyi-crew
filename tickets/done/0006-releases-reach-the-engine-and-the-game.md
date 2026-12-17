@@ -2,13 +2,13 @@
 id: "0006"
 title: "A Shuyi Crew release reaches the engine that pins it: it is tested against Shuyi Engine's main, wakes the engine's watcher, and lists which releases the engine is green on"
 type: infra
-milestone: First release
+milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: setup
-completed:
+completed: 2026-12-16
 ---
 
 # 0006 — A release reaches the projects that pin Shuyi Crew
@@ -117,15 +117,17 @@ Until the secret exists, the workflow prints a notice and passes.
 
 ## Acceptance criteria
 
-- [ ] A push to `main` with the secret set starts the engine's
+- [ ] ~~A push to `main` with the secret set starts the engine's
       `crew-watch.yml` with `crew_sha` (its run linked); without the
-      secret, the workflow passes with a notice.
-- [ ] `pinned-by` prints, per project, the newest release with its
+      secret, the workflow passes with a notice.~~ (not done: waits for
+      Nick's setup; the first push to `main` after it is the run, and the
+      merge's own push shows the notice, unsecreted)
+- [x] `pinned-by` prints, per project, the newest release with its
       `success` status and how far behind the head it is, and exits 0
       whatever it finds (tests with fed statuses).
-- [ ] `docs/releasing.md` gives the order of a release, and no step of
+- [x] `docs/releasing.md` gives the order of a release, and no step of
       it waits for a project to move its pin.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 ## Tests required
@@ -137,9 +139,49 @@ Until the secret exists, the workflow prints a notice and passes.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+What was done:
+
+- **`.github/workflows/notify-dependents.yml`**, copied from Shuyi
+  Engine's (its header says so): on a push to `main`, a published
+  release (its `v*` tag's commit) or by hand, it runs `gh workflow run
+  <file> --repo <repo> --ref main -f crew_sha=<sha>` for each
+  `DEPENDENT_WORKFLOWS` line, in the `dependents` environment, with
+  `permissions: {}`. A dependent that can't be started is a warning; no
+  secret or no list is a notice, and the run passes. It runs no action,
+  so there is nothing to pin by hash.
+- **`shuyi-crew pinned-by [--repo <owner/repo>]`**
+  (`crates/shuyi-crew/src/pinned.rs`): reads the release tags and each
+  one's commit statuses with `gh api` behind the `Statuses` trait, and
+  prints, per status context (project), the newest `vX.Y.Z` release
+  whose latest status is `success` and how many releases behind the
+  newest it is. Exit 0 whatever it finds, 1 only when GitHub can't
+  answer. It needs no `shuyi-crew.ron` (dispatched before the config is
+  read, as `cap` and `harness` are). Run on 2026-12-16:
+  `shuyi-engine: green on v0.1.0, the newest`.
+- **`docs/releasing.md`**: who pins whom, the order of a release (CI
+  and the engine run green, version and changelog, publish, tag and
+  GitHub release, the watchers woken), `pinned-by`, and the setup. No
+  step waits for a project to move its pin. The README links it.
+- **`engine#3770` is done**, so the ticket's "either order" clause
+  applied: the nightly `engine-profile.yml` now saves each JSON answer
+  (`footprint`, `conflicts`, and `commands.doubts`) and checks it with
+  the new `cargo xtask answer-schema`, which validates an answer against
+  `tools/ticket-commands/<command>.v<N>.schema.json` as its `schema`
+  field names (`xtask/src/answer_schema.rs`, unit-tested; `jsonschema`
+  is now an xtask dependency too, already in the lockfile, no default
+  features).
+
+Deviations:
+
+- `pinned-by` reports each project that has set a status on a release,
+  named by its status context, rather than a fixed list: a new project
+  pinning Shuyi Crew shows up with no change here.
+- The first criterion can't be met in this PR: it needs Nick's setup
+  (the PR body has the steps, checked against GitHub's docs on
+  2026-12-16). Note for Nick: the first run after the merge creates the
+  `dependents` environment itself, unprotected and with no secret, so
+  step 2 may find it there: open it and set its branches, tags and
+  secret.
+
+Follow-ups: none (the first criterion's run is the setup's, and the
+engine's watcher is `engine#3772`'s).

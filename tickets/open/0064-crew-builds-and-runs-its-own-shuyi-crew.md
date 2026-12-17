@@ -43,7 +43,7 @@ None.
 - Windows GNU toolchain: no MSVC.
 
 **Out (do not do):**
-- `shuyi-crew.ron` and the `tickets` commands: 0022.
+- `shuyi-crew.ron` and the `tickets` commands: done by 0022.
 - Announcing: 0065 and 0066.
 - Installing anything on PATH or editing a user's settings.
 

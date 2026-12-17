@@ -1,0 +1,324 @@
+//! Other clones' runs, read-only (ticket 0020): with `watch --fetch`, the
+//! branches on `origin` that another clone's run is on are found and
+//! fetched into `refs/remotes/origin/`, and [`crate::watch::pass`] merges
+//! each live branch of this clone with them. A run is found by its
+//! exclusive claim ref (`refs/shuyi-crew/claims/res/*`, whose commit names
+//! its branch) or by its open pull request, where `gh` can list them.
+//! Nothing is pushed, and nothing is written but those remote-tracking
+//! branches: the journal and messaging stay per clone.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::git;
+use crate::refs::{self, REMOTE};
+use shuyi_crew::deadline;
+use shuyi_crew::ids::repo_of;
+
+/// How a side that is another clone's run is named in the journal:
+/// `origin/<branch>`, its remote-tracking branch.
+pub const SIDE: &str = "origin/";
+
+/// The most open pull requests read; a list this long may be cut, so a
+/// branch not in it isn't known to have none.
+const PR_LIMIT: usize = 1000;
+
+/// The `why` of a `cleared` for a pair whose other clone's run is gone.
+pub const GONE: &str = "remote run gone";
+
+/// What a pass's discovery found on `origin`, every read and the fetch
+/// done.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Remote {
+    /// Each branch another clone's run is on, as found, with its open
+    /// pull request's URL when one is known. This clone's own runs are
+    /// among them (their claim refs and pull requests are on `origin`
+    /// too): the pass leaves those out.
+    pub runs: BTreeMap<String, Option<String>>,
+    /// `origin`'s branches, as listed.
+    pub heads: BTreeSet<String>,
+    /// Whether the open pull requests were all read: only then is a
+    /// branch still on `origin`, with no claim ref, known to be no run.
+    pub prs_read: bool,
+}
+
+impl Remote {
+    /// Whether the other clone's run `branch`, not found this pass, is
+    /// known to be gone: its branch is no longer on `origin`, or it is but
+    /// has no claim ref and, the open pull requests all read, none. A
+    /// branch that is still on `origin` while the pull requests couldn't
+    /// be read may be one's head, so it isn't.
+    pub fn gone(&self, branch: &str) -> bool {
+        !self.runs.contains_key(branch) && (!self.heads.contains(branch) || self.prs_read)
+    }
+}
+
+/// An open pull request whose head is a branch on `origin`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pr {
+    branch: String,
+    url: String,
+}
+
+/// Finds the runs of other clones on `origin` and fetches their branches
+/// (`main`, the base's branch, left out). `None`, with a note saying why,
+/// when `origin` or its refs can't be read, or the fetch fails: the pass
+/// then merges no other clone's run and clears none. Open pull requests
+/// that can't be read are a note too, and the claim refs' branches are
+/// still found.
+pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
+    let mut notes = Vec::new();
+    // A clone without `origin` has said so in `--fetch`'s own note.
+    if !git::has_remote(root, REMOTE).unwrap_or(false) {
+        return (None, notes);
+    }
+    let unread = |e: String| {
+        format!("{e}: other clones' runs aren't merged this pass, and no pair with one is cleared")
+    };
+    let listed = match git::text(
+        root,
+        &[
+            "ls-remote",
+            REMOTE,
+            "refs/heads/*",
+            &format!("{}*", refs::PREFIX),
+        ],
+    ) {
+        Ok(listed) => listed,
+        Err(e) => {
+            notes.push(unread(format!("`{REMOTE}`'s branches weren't read: {e}")));
+            return (None, notes);
+        }
+    };
+    let (heads, claims) = read_listing(&listed);
+
+    let mut runs: BTreeMap<String, Option<String>> = BTreeMap::new();
+    if !claims.is_empty() {
+        let names: Vec<String> = claims.iter().map(|(name, _)| name.clone()).collect();
+        if let Err(e) = refs::fetch_commits(root, &names) {
+            notes.push(unread(format!("the claim refs weren't fetched: {e}")));
+            return (None, notes);
+        }
+        for (name, commit) in &claims {
+            match refs::claim_here(root, commit) {
+                Some((branch, _)) => {
+                    runs.entry(branch).or_default();
+                }
+                None => notes.push(format!(
+                    "the claim ref {name} names no branch: its run isn't watched"
+                )),
+            }
+        }
+    }
+
+    let prs_read = match open_prs(root) {
+        Ok((prs, complete)) => {
+            for pr in prs {
+                runs.insert(pr.branch, Some(pr.url));
+            }
+            if !complete {
+                notes.push(format!(
+                    "`gh pr list` gave {PR_LIMIT} open pull requests, perhaps not all: a pair \
+                     with a branch still on `{REMOTE}` isn't cleared"
+                ));
+            }
+            complete
+        }
+        Err(e) => {
+            notes.push(format!(
+                "open pull requests weren't read ({e}): only the claim refs' branches are \
+                 watched, and a pair with a branch still on `{REMOTE}` isn't cleared"
+            ));
+            false
+        }
+    };
+
+    // A claim on a branch that isn't pushed: its work is in its clone
+    // alone, which nothing here can read.
+    runs.retain(|branch, _| branch != main && heads.contains(branch));
+    let branches: Vec<String> = runs.keys().cloned().collect();
+    if let Err(e) = git::fetch_branches(root, REMOTE, &branches) {
+        notes.push(unread(format!(
+            "other clones' branches weren't fetched: {e}"
+        )));
+        return (None, notes);
+    }
+    (
+        Some(Remote {
+            runs,
+            heads,
+            prs_read,
+        }),
+        notes,
+    )
+}
+
+/// `ls-remote`'s listing read: `origin`'s branches, and its claim refs
+/// with their commits. A pattern of `ls-remote` matches a ref's last
+/// components, so only refs whose full name starts with the prefix
+/// count.
+fn read_listing(listed: &str) -> (BTreeSet<String>, Vec<(String, String)>) {
+    let (mut heads, mut claims) = (BTreeSet::new(), Vec::new());
+    for line in listed.lines() {
+        let Some((commit, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let (commit, name) = (commit.trim(), name.trim());
+        if let Some(branch) = name.strip_prefix("refs/heads/") {
+            heads.insert(branch.to_owned());
+        } else if name.starts_with(refs::PREFIX) {
+            claims.push((name.to_owned(), commit.to_owned()));
+        }
+    }
+    (heads, claims)
+}
+
+/// The open pull requests whose head is a branch on `origin`, as `gh pr
+/// list` gives them, and whether the list is whole. `gh` picks the
+/// repository from the clone's remotes, perhaps another than `origin`
+/// (an `upstream`), so a pull request counts only when its head's
+/// repository is `origin`'s: a fork's branch isn't on `origin`.
+fn open_prs(root: &Path) -> Result<(Vec<Pr>, bool), String> {
+    let url = git::text(root, &["remote", "get-url", REMOTE])?;
+    let repo = repo_of(&url);
+    let limit = PR_LIMIT.to_string();
+    let args = [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        &limit,
+        "--json",
+        "number,url,headRefName,headRepository,headRepositoryOwner",
+    ];
+    let name = "`gh pr list`";
+    let mut command = Command::new("gh");
+    command
+        .args(args)
+        .current_dir(root)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null());
+    let out = deadline::output(&mut command, deadline::get().network_git, name)?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err.lines().map(str::trim).find(|l| !l.is_empty());
+        return Err(format!(
+            "{name} failed: {}",
+            line.unwrap_or("no reason given")
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (prs, count) = parse_prs(&text, &repo).map_err(|e| format!("{name} {e}"))?;
+    Ok((prs, count < PR_LIMIT))
+}
+
+/// `gh pr list --json number,url,headRefName,headRepository,
+/// headRepositoryOwner`'s answer read: the pull requests whose head's
+/// repository is `repo` (`<owner>/<repo>`, any case), and how many it
+/// listed in all.
+fn parse_prs(text: &str, repo: &str) -> Result<(Vec<Pr>, usize), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("answered no JSON: {e}"))?;
+    let list = value.as_array().ok_or("answered no list")?;
+    let mut prs = Vec::new();
+    for pr in list {
+        let field = |path: &[&str]| {
+            path.iter()
+                .try_fold(pr, |v, k| v.get(k))
+                .and_then(serde_json::Value::as_str)
+        };
+        let (Some(branch), Some(owner), Some(name)) = (
+            field(&["headRefName"]),
+            field(&["headRepositoryOwner", "login"]),
+            field(&["headRepository", "name"]),
+        ) else {
+            continue;
+        };
+        if !format!("{owner}/{name}").eq_ignore_ascii_case(repo) {
+            continue;
+        }
+        let url = field(&["url"]).map_or_else(
+            || {
+                pr.get("number")
+                    .and_then(serde_json::Value::as_u64)
+                    .map_or_else(|| branch.to_owned(), |n| format!("#{n}"))
+            },
+            str::to_owned,
+        );
+        prs.push(Pr {
+            branch: branch.to_owned(),
+            url,
+        });
+    }
+    Ok((prs, list.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_listing_gives_origins_branches_and_its_claim_refs_only() {
+        let listed = format!(
+            "c1\trefs/heads/main\nc2\trefs/heads/feature/x\nc3\t{p}0123456789abcdef\n\
+             c4\trefs/remotes/x/refs/heads/odd\nc5\trefs/tags/v1\nc6\trefs/x/{p}00\n",
+            p = refs::PREFIX
+        );
+        let (heads, claims) = read_listing(&listed);
+        assert_eq!(heads.into_iter().collect::<Vec<_>>(), ["feature/x", "main"]);
+        assert_eq!(
+            claims,
+            [(format!("{}0123456789abcdef", refs::PREFIX), "c3".to_owned())]
+        );
+    }
+
+    #[test]
+    fn only_a_pull_request_whose_head_is_on_origin_counts() {
+        let text = r#"[
+            {"number": 7, "url": "https://github.com/o/r/pull/7", "headRefName": "t1",
+             "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "O"}},
+            {"number": 8, "url": "https://github.com/o/r/pull/8", "headRefName": "t2",
+             "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "fork"}},
+            {"number": 9, "headRefName": "t3",
+             "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "o"}},
+            {"number": 10, "headRefName": "t4", "headRepository": null}
+        ]"#;
+        let (prs, count) = parse_prs(text, "o/r").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(count, 4);
+        assert_eq!(
+            prs,
+            [
+                Pr {
+                    branch: "t1".to_owned(),
+                    url: "https://github.com/o/r/pull/7".to_owned()
+                },
+                Pr {
+                    branch: "t3".to_owned(),
+                    url: "#9".to_owned()
+                },
+            ]
+        );
+        assert!(parse_prs("{}", "o/r").is_err());
+        assert!(parse_prs("not json", "o/r").is_err());
+    }
+
+    #[test]
+    fn a_run_not_found_is_gone_only_when_it_is_known_to_be() {
+        let remote = |prs_read| Remote {
+            runs: [("found".to_owned(), None)].into(),
+            heads: ["found".to_owned(), "pushed".to_owned()].into(),
+            prs_read,
+        };
+        // Found: not gone.
+        assert!(!remote(true).gone("found"));
+        // Its branch deleted on `origin`: gone, the pull requests read or not.
+        assert!(remote(false).gone("deleted"));
+        assert!(remote(true).gone("deleted"));
+        // Still on `origin`, no claim ref: gone only once every open pull
+        // request was read and none is its.
+        assert!(remote(true).gone("pushed"));
+        assert!(!remote(false).gone("pushed"));
+    }
+}

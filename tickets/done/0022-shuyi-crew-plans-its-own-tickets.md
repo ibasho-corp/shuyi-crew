@@ -2,13 +2,13 @@
 id: "0022"
 title: "Shuyi Crew plans its own tickets: a `shuyi-crew.ron` for this repository, a `Touches:` line in each ticket as its footprint, and the journal's and planner's schemas as exclusive resources"
 type: infra
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
-blocked_by: ["0030", "0065"]
+status: done
+blocked_by: ["0030"]
 nick_input: none
-completed:
+completed: 2026-12-16
 ---
 
 # 0022 — Shuyi Crew plans its own tickets
@@ -41,20 +41,18 @@ cheapest place to test that Crew does, and it has the problem itself.
 
 ## Nick input
 
-None. Decided 2026-12-15 (`docs/decisions.md`): Shuyi Crew runs on its
-own repository, so this ticket's `shuyi-crew.ron` is wanted, not
-optional; 0064 builds the program a session runs it with, and 0066
-makes announcing a command of it. The `Touches:` template line moved
-to 0065, which this ticket now builds on.
+None.
 
 ## Scope
 
+**Touches:** `shuyi-crew.ron`, `xtask/src/tickets.rs`, `xtask/src/main.rs`, `xtask/src/lib.rs`, `xtask/src/ticket_lint.rs`, `xtask/Cargo.toml`, `xtask/tests/tickets.rs`, `xtask/tests/tickets_plan.rs`, `xtask/tests/fixtures/crew-tickets/`, `crates/shuyi-crew/src/plan.rs`, `docs/shuyi-crew-ron.md`, `tickets/TEMPLATE.md`, `.claude/skills/write-ticket/SKILL.md`, `.claude/skills/work-ticket/SKILL.md`, `tickets/open/`
+
 **In:**
-- **The `Touches:` line** is in the template and `write-ticket` by
-  0065 (it is how parallel sessions see an overlap that isn't a
-  blocker); here it is what `tickets footprint` reads. It is an
-  estimate; the worker report (3708) compares the actual footprint
-  with it.
+- **A `**Touches:**` line** in `tickets/TEMPLATE.md`'s Scope: the files
+  or modules the ticket expects to change (globs allowed). `write-ticket`
+  asks for it, with its reason: it is how parallel sessions see an
+  overlap that isn't a blocker. It is an estimate; the worker report
+  (3708) compares the actual footprint with it.
 - **This repository's commands**, in `xtask` (Shuyi Crew reads only
   their output, `AGENTS.md` rule 4):
   - `cargo xtask tickets ready`: the ready ids, one a line, by the
@@ -106,18 +104,20 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] `shuyi-crew plan` in this repository prints a wave, and with 0031
+- [x] `shuyi-crew plan` in this repository prints a wave, and with 0031
       and 3730 both ready it holds them apart (or plans them with a
       speculative reason) on the journal schema resource; so for 3708
       and 3732 on the planner's `Code`.
-- [ ] A ticket with no `Touches:` line gets an empty footprint and a note.
-- [ ] `work-ticket` step 1 states the overlap check and applies it to
+- [x] `tickets/TEMPLATE.md` has the `Touches:` line and `write-ticket`
+      asks for it with its reason.
+- [x] A ticket with no `Touches:` line gets an empty footprint and a note.
+- [x] `work-ticket` step 1 states the overlap check and applies it to
       `plan`'s wave as well as to the hand selection: a ticket whose
       `Touches:` overlap one on another clone's `origin/t*` branch is
       skipped even when `plan` put it in the wave. It says the check is
       as fresh as its fetch, and that two clones can still start
       overlapping tickets in the window before either's claim lands.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -127,3 +127,29 @@ A suggested plan.
   tickets touching the journal schema.
 
 ## Completion notes
+
+- `cargo xtask tickets ready`, `footprint <id>`, `resources` and
+  `conflicts` (an answer with no pair) in `xtask/src/tickets.rs`;
+  `shuyi-crew.ron` at the root names them, rule 9's checks, and landing
+  by pull request. The exclusive resources are `journal-schema`
+  (`store.rs` and `journal-event.v1.json`) and `plan-schema`
+  (`model.rs` and `plan.v1.json`).
+- In this repository, with only 3730 and 3732 as the ready items,
+  `plan` runs 3730 and holds 3732 "apart from 3730: both write
+  journal-schema"; with 0052 beside them, both wait on it, 3732 on
+  `journal-schema` and `plan-schema`. 0031 and 3708 were done before
+  this landed, so 3730/3732 and 0052/3732 stand in for the pairs the
+  ticket named. `xtask/tests/tickets_plan.rs` runs `shuyi-crew plan` on
+  a fixture repository whose commands are this xtask.
+- Every open ticket has a `**Touches:**` line, not only those the
+  ticket listed (a subagent drafted them from each ticket's Scope; the
+  file names of code not written yet are estimates). `write-ticket`
+  asks for the line, with its reason.
+- `plan` itself says `note: <id>'s footprint names no path and no
+  resource` for an empty footprint, any project's, beside the warning
+  `tickets footprint` writes for a ticket without the line.
+- The overlap check is a command, `cargo xtask tickets overlaps <id>
+  <in-flight ids>...`, which `work-ticket` step 1 runs: a shared path
+  (files, folders, globs) or a shared exclusive resource.
+
+Follow-ups: none

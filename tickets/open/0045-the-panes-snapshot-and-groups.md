@@ -2,7 +2,7 @@
 id: "0045"
 title: "`status --pane --json` gives Shuyi Studio's pane everything it draws in one store-only answer, counting the course's work in the groups the conductor named and carrying the conductor's lines for them"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
@@ -64,6 +64,8 @@ event; if not, `reviews` is `{waiting: 0, batch: 0}` and each run's
 None. Nick signed off the pane's look; what feeds it is technical.
 
 ## Scope
+
+**Touches:** `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/plain.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `.claude/skills/conduct/SKILL.md`, `docs/status.md`, `docs/live-state.md`, `crates/shuyi-crew/tests/status.rs`
 
 **In:**
 - `shuyi-crew status --pane --json`, schema `status-pane` v1

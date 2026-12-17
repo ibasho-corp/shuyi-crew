@@ -9,9 +9,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# Checks the engine's JSON answers against the schema each names, in the
+# nightly run (ticket 0006); without its default features it fetches
+# nothing over the network.
+jsonschema = { version = "0.66.0", default-features = false }
 serde_json = "1.0.157"
 # Its `refs` create, list and delete the reservations' refs (ticket 0032).
 shuyi-crew = { path = "../crates/shuyi-crew" }
+# Its glob match maps a ticket's `Touches:` onto resources (ticket 0022).
+shuyi-crew-plan = { path = "../crates/shuyi-crew-plan" }
 
 [lints]
 workspace = true

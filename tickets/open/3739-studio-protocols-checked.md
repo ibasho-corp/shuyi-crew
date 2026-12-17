@@ -52,6 +52,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-models/`, `Cargo.toml`, `tools/models.ron`, `xtask/tests/models.rs`, `docs/models.md`
+
 **In:**
 - **The harness**, a dev-only crate or module of Shuyi Crew (the
   worker's choice, recorded in the design page), depending on no engine

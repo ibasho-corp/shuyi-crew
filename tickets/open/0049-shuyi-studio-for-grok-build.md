@@ -2,7 +2,7 @@
 id: "0049"
 title: "Shuyi Studio for Grok Build (Cursor): the same rails in its hooks, checked in its three surfaces, and nothing printed where a malformed answer would block"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
@@ -55,6 +55,8 @@ in each surface.
 None.
 
 ## Scope
+
+**Touches:** `studio/.cursor-plugin/plugin.json`, `studio/hooks/grok-build.json`, `studio/README.md`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/studio.rs`, `crates/shuyi-crew/tests/hook.rs`, `docs/studio-plugins.md`
 
 **In:**
 - `studio/.cursor-plugin/plugin.json`, naming `hooks/grok-build.json`.

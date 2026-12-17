@@ -157,6 +157,8 @@ retired only once its replacement is in that harness for every user).
 
 ## Scope
 
+**Touches:** `watch/`, `crates/shuyi-crew/src/harness_watch.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/Cargo.toml`, `xtask/src/ledger.rs`, `xtask/src/main.rs`, `.github/workflows/ci.yml`, `docs/harness-watch.md`, `crates/shuyi-crew/tests/harness_watch.rs`
+
 **In** (all in `ibasho-corp/shuyi-crew`, in the program crate
 `crates/shuyi-crew`; nothing in the pure planner `shuyi-crew-plan`, which
 does no I/O):
@@ -307,9 +309,6 @@ does no I/O):
 
 **Estimated size:** about 1,200 lines (code 550, tests 400, data and
 docs 250).
-
-**Split:** past 1,000 lines, split off the monthly full round, the
-weekly digest and the backfill (steps 6–7) into a new Crew ticket.
 
 ## Implementation steps
 

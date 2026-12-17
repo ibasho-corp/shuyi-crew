@@ -9,7 +9,9 @@
 //! `status` rebuilds a chat's working memory in one answer, `charter`
 //! prints the standing rules with a read id, and each state-changing call
 //! quotes a fresh one or is refused (ticket 3705). `context` packs what
-//! one item needs within a byte budget (ticket 3706).
+//! one item needs within a byte budget (ticket 3706). `pinned-by` says
+//! which releases the projects that pin Shuyi Crew are green on (ticket
+//! 0006).
 
 mod charter;
 mod claim;
@@ -19,6 +21,7 @@ mod harness_cmd;
 mod id;
 mod land;
 mod live;
+mod others;
 mod plan;
 mod problem;
 mod process;
@@ -26,6 +29,7 @@ mod refusal;
 mod report;
 mod run;
 mod status;
+mod stderr;
 mod store;
 mod usage_cmd;
 mod watch;
@@ -70,14 +74,29 @@ usage:
                                   choose what to start
   shuyi-crew checks               run the checks, `{jobs}` all the cores;
                                   exit 1 when one fails
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --help               print this help
+  shuyi-crew pinned-by [--repo <owner/repo>]
+                                  per project that pins Shuyi Crew, the
+                                  newest release its commit status is
+                                  `success` on, and how many releases behind
+                                  the newest that is (docs/releasing.md).
+                                  Needs no shuyi-crew.ron; exit 0 whatever
+                                  it finds, 1 only when GitHub can't answer
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --verbose <subcommand> ...
+                                  as <subcommand>, the project's commands'
+                                  standard error shown as they write it.
+                                  Without it, a command's standard error is
+                                  kept in the store: one line per command
+                                  says how many lines and where, and a
+                                  failure's error carries its last 20
+  shuyi-crew --help               print this help
   shuyi-crew --version            print the version
 
 {GATE}
 Exit: 0 done, 1 an error (the file, a command or its output), 2 bad usage,
 3 refused: the call did nothing because the state says no (a claim, a
-release, a journal start or finish, an --ack), and the refusal's last line
-says what to do instead (docs/live-state.md).
+release, a journal start or finish, an --ack, a landing queued or held,
+push-main), and the refusal's last line says what to do instead
+(docs/live-state.md).
 ";
 
 /// Every subcommand the dispatcher takes, by its leading words. A first
@@ -90,6 +109,7 @@ const SUBCOMMANDS: &[&str] = &[
     "conflicts",
     "plan",
     "checks",
+    "pinned-by",
     "status",
     "context",
     "charter",
@@ -166,7 +186,13 @@ enum Subcommand {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--verbose` comes first, before the subcommand, so no free text a
+    // subcommand takes is ever read as it (ticket 0026).
+    if args.first().is_some_and(|a| a == "--verbose") {
+        args.remove(0);
+        stderr::set_verbose(true);
+    }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A state-changing call quotes a read id (ticket 3705): its flags are
     // taken out here, and checked once the project is read.
@@ -231,6 +257,8 @@ fn main() -> ExitCode {
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
+    // Before the error, so a refusal's recovery stays the last line.
+    stderr::print_summary();
     match result {
         Ok(code) => code,
         Err(e) => error(&e),
@@ -260,6 +288,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
                 Err(e) => usage(&e),
             });
         }
+        ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
         _ if let Some(parsed) = harness_cmd::parse(words) => {
             return Err(match parsed {
                 Ok(args) => match harness_cmd::run(args) {
@@ -404,7 +433,12 @@ fn checks(root: &Path, checks: &[String]) -> Result<ExitCode, String> {
             Ok(()) => println!("pass  {}", command.line),
             Err(why) => {
                 passed = false;
-                println!("fail  {}  ({why})", command.line);
+                // The exit on the line, its stderr's last lines after it.
+                let (exit, tail) = why.split_once('\n').unwrap_or((why, ""));
+                println!("fail  {}  ({exit})", command.line);
+                if !tail.is_empty() {
+                    println!("{tail}");
+                }
             }
         }
     }
@@ -460,6 +494,26 @@ fn cap_flags(mut flags: &[&str]) -> Result<(Option<u32>, Option<PathBuf>), Strin
             }
             [other, ..] => return Err(format!("`cap` doesn't take `{other}`")),
         };
+    }
+}
+
+/// Prints which releases each project that pins Shuyi Crew is green on;
+/// `flags` may name another repository with `--repo <owner/repo>`.
+fn pinned_by(flags: &[&str]) -> ExitCode {
+    let repo = match flags {
+        [] => shuyi_crew::pinned::REPO,
+        ["--repo", repo] if shuyi_crew::pinned::is_repo(repo) => repo,
+        _ => return usage("`pinned-by` takes nothing, or `--repo <owner/repo>`"),
+    };
+    let gh = shuyi_crew::pinned::Gh {
+        repo: repo.to_owned(),
+    };
+    match shuyi_crew::pinned::report(&gh) {
+        Ok(report) => {
+            print!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => error(&e),
     }
 }
 

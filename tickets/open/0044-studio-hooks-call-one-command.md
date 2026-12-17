@@ -2,7 +2,7 @@
 id: "0044"
 title: "`shuyi-crew hook` is the one command every Shuyi Studio hook calls: it finds the project, fails open, speaks each harness's JSON, and checks a claim without making one"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
@@ -55,6 +55,8 @@ hook`, not hooks of their own.
 None.
 
 ## Scope
+
+**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/src/harness_cmd.rs`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/studio.rs`, `crates/shuyi-crew/src/main.rs`, `docs/live-state.md`, `docs/charter.md`, `docs/land.md`, `docs/studio-hooks.md`, `crates/shuyi-crew/tests/hook.rs`, `crates/shuyi-crew/tests/land.rs`
 
 **In:**
 - **`shuyi-crew hook <harness> <event>`**, `<harness>` one of

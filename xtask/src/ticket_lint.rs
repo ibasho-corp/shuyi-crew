@@ -73,8 +73,16 @@ impl Default for GhEngineTickets {
 
 impl EngineTickets for GhEngineTickets {
     fn numbers(&self) -> Result<BTreeSet<String>, String> {
+        self.numbers_in(&FOLDERS)
+    }
+}
+
+impl GhEngineTickets {
+    /// The numbers of Shuyi Engine's tickets in `folders` of `tickets/`
+    /// on its `main`.
+    pub fn numbers_in(&self, folders: &[&str]) -> Result<BTreeSet<String>, String> {
         let mut numbers = BTreeSet::new();
-        for folder in FOLDERS {
+        for folder in folders {
             let endpoint =
                 format!("repos/ibasho-corp/shuyi-engine/git/trees/main:tickets/{folder}");
             let out = Command::new(&self.program)
@@ -118,17 +126,17 @@ impl Report {
 }
 
 /// One ticket file, read.
-struct Ticket {
+pub(crate) struct Ticket {
     /// Its path, from the tickets directory (`open/0001-….md`).
-    name: String,
+    pub(crate) name: String,
     /// The number its file name starts with, if it starts with one.
-    file_number: Option<String>,
+    pub(crate) file_number: Option<String>,
     /// Whether it is in `done/`.
-    done: bool,
+    pub(crate) done: bool,
     /// Its frontmatter's fields.
-    fields: BTreeMap<String, String>,
+    pub(crate) fields: BTreeMap<String, String>,
     /// The text after the frontmatter.
-    body: String,
+    pub(crate) body: String,
 }
 
 /// Lints the tickets under `tickets` (the folder that holds `open/` and
@@ -240,7 +248,7 @@ pub fn reservations(origin: &dyn Origin, pr: &Pr) -> Report {
 }
 
 /// Splits a ticket file into its frontmatter's fields and its body.
-fn parse(name: &str, file: &str, done: bool, text: &str) -> Result<Ticket, String> {
+pub(crate) fn parse(name: &str, file: &str, done: bool, text: &str) -> Result<Ticket, String> {
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return Err(format!("{name}: doesn't start with a `---` frontmatter"));
@@ -299,12 +307,12 @@ fn file_number(file: &str) -> Option<&str> {
 }
 
 /// A ticket number: four digits or more.
-fn is_number(s: &str) -> bool {
+pub(crate) fn is_number(s: &str) -> bool {
     s.len() >= 4 && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The items of a flow list, `["0002", "engine#3758"]`, unquoted.
-fn list_items(value: &str) -> Option<Vec<&str>> {
+pub(crate) fn list_items(value: &str) -> Option<Vec<&str>> {
     let inner = value.strip_prefix('[')?.strip_suffix(']')?.trim();
     if inner.is_empty() {
         return Some(Vec::new());

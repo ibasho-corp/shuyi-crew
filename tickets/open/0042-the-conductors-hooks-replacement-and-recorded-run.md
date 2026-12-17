@@ -2,7 +2,7 @@
 id: "0042"
 title: "The conductor's hooks, its workflow script, fresh workers after a compaction, detached long calls, and the recorded run on the engine"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
@@ -123,6 +123,8 @@ names the file in its manifest and checks them in each surface.
 None.
 
 ## Scope
+
+**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/harnesses.ron`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `studio/hooks/grok-build.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/worker-brief.md`, `.claude/skills/conduct/scripts/`, `docs/live-state.md`, `docs/land.md`, `docs/status.md`, `crates/shuyi-crew/tests/conduct.rs`
 
 **In:** the bullets above.
 

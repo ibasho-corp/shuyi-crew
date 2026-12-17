@@ -2,7 +2,7 @@
 id: "0039"
 title: "`status` shows the open questions and the last playtest, once a store holds them"
 type: feature
-milestone: First release
+milestone: "Engine: studio"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
@@ -32,6 +32,8 @@ here; if not, nothing to do (0045 counts them).
 None.
 
 ## Scope
+
+**Touches:** `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `docs/status.md`, `crates/shuyi-crew/tests/status.rs`
 
 **In:**
 - `status`'s `questions`: each open question 3710 stores (its id as a

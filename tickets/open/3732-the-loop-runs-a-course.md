@@ -2,7 +2,7 @@
 id: "3732"
 title: "The conductor's loop runs a course until nothing is ready: a goal unfolds into its tickets and their blockers, a ticket that needs the user asks and waits while the rest runs, and hands-off mode holds those and does the rest"
 type: feature
-milestone: "Engine: studio"
+milestone: "0.3.0"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
@@ -102,12 +102,20 @@ report. 0054 also makes `land`, under `land.to: PullRequest`, push a
 user's merge on the host being the sign-off; this ticket's refusal
 stands as written until then.
 
+**Moved to `0.3.0` on 2026-12-16** (the agent's call, 0073): Nick's
+priority after 0.2.0 is to conduct a track on the engine from a single
+session, and the course is the part of that only this ticket builds.
+Both its blockers are done, and it waits on no Studio ticket, so it
+runs beside 0044 and 0045.
+
 ## Nick input
 
 None. The working name `hands-off` for his "braindead mode" is recorded
 in the decision; he may rename it, which changes only the words.
 
 ## Scope
+
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `docs/schemas/item.v1.json`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/answers.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/course.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/course.rs`
 
 **In:**
 - **A course:** `shuyi work course <goal> [--fill] --ack R<n>`, live
@@ -314,9 +322,6 @@ in the decision; he may rename it, which changes only the words.
 
 **Estimated size:** about 1,300 lines (code 550, tests 450, skills and
 docs 300).
-
-**Split:** past 1,000 lines, split off hands-off mode and its end report
-into a new ticket.
 
 ## Implementation steps
 

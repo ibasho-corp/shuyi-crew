@@ -64,6 +64,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/game.rs`, `crates/shuyi-crew/src/check.rs`, `crates/shuyi-crew/src/ids.rs`, `crates/shuyi-crew/src/main.rs`, `docs/game-items.md`, `crates/shuyi-crew/tests/game.rs`
+
 **In:**
 - `work/W-NNNN.md` (frontmatter: `id`, `title`, `blocked_by`, `touches`,
   `assumes`, `rank`, `model`, `effort`, and `done:`, which only the
@@ -86,8 +88,6 @@ None.
   as a request (step 4); this ticket edits no engine file.
 
 **Estimated size:** about 1,200 lines (code 550, tests 450, docs 200).
-
-**Split:** past 1,000 lines, split off `decisions/` into a new ticket.
 
 ## Implementation steps
 

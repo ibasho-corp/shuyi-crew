@@ -2,7 +2,7 @@
 id: "0048"
 title: "Shuyi Studio for Codex: the same rails in Codex's hooks, a status line in its terminal and the waiting questions as forms"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
@@ -83,6 +83,8 @@ with them; if not, 0051 adds them to the forms.
 None.
 
 ## Scope
+
+**Touches:** `studio/plugin.json`, `studio/hooks/codex.json`, `studio/codex/`, `studio/README.md`, `crates/shuyi-crew/src/mcp.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/harnesses.ron`, `docs/studio-plugins.md`, `crates/shuyi-crew/tests/mcp.rs`
 
 **In:**
 - **The manifest**, in `studio/` beside the others: a root `plugin.json`

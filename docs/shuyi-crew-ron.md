@@ -53,7 +53,10 @@ on standard error and exits 0, doing nothing.
         disk_mib: u64,    // disk for a worktree and its build, default 10240
     )>,
     // How `shuyi-crew land` lands an item (docs/land.md); left out, or
-    // any field left out, is its default.
+    // any field left out, is its default. `land` reads `to` and `main`
+    // from the worktree's file, and everything else (these commands, the
+    // checks, `ids`, `deadlines`) from the file of the main it lands on,
+    // never from the item's branch (ticket 0031).
     land: (
         // `LocalMain` (the default): merged into the local `main`, with or
         // without a remote. `PullRequest`: its branch pushed for its pull
@@ -163,10 +166,9 @@ shuyi-crew: shuyi-crew.ron: session.memory_mib: is 0; a session needs at least 1
 Each command is run in the project's root by the platform's shell
 (`sh -c` on Linux and macOS, `cmd /D /S /C` on Windows), with its
 placeholders replaced. Shuyi Crew reads only its exit code and its
-standard output; standard error is shown, never parsed. An exit other
-than 0 is an error naming the command's field and line. A command that
-runs past its deadline is stopped, with all it started, and is an error
-naming it ([*Deadlines*](#deadlines)).
+standard output. An exit other than 0 is an error naming the command's
+field and line. A command that runs past its deadline is stopped, with
+all it started, and is an error naming it ([*Deadlines*](#deadlines)).
 
 An id is letters, digits, `.`, `_` and `-`, so a placeholder never needs
 quoting in a shell. An id given to `shuyi-crew` that isn't one is bad
@@ -183,7 +185,7 @@ line (ticket 0018).
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
 | `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
-| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), then `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; [`land.md`](land.md) |
+| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock, exit 3, queued, and what frees it; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
 | `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
@@ -205,6 +207,48 @@ command, each path is its own resource and none is exclusive, so a claim
 is never refused, but while another branch holds a `path:` resource
 exclusively, which only an older version could claim
 ([`live-state.md`](live-state.md)).
+
+### Standard error
+
+A command's standard error is never parsed, and it isn't pasted into
+every answer either: `plan` runs `footprint` once per ready item, and a
+command that builds first writes pages of progress (ticket 0026). It is
+kept in the store, `<git common dir>/shuyi-crew/stderr/<run>/<field>.log`
+(`<run>` is one call of `shuyi-crew`: `<seconds since the Unix
+epoch it started>-<its pid>`),
+each call's text under a `== <command line>` header, colour codes and
+all. The command writes it there itself, so a command stopped at its
+deadline leaves it too. What is shown:
+
+- **A command that passed and wrote to it:** one line per command, not
+  per call, once `shuyi-crew` is done (once a pass, for `watch`):
+
+  ```text
+  shuyi-crew: commands.footprint wrote 300 stderr lines in 3 calls: <git common dir>/shuyi-crew/stderr/1765843200-4242/commands.footprint.log
+  ```
+
+- **A command that failed or timed out:** its error's first line is its
+  exit (or the timeout), and the lines after it are its last 20 lines
+  of standard error, colour codes stripped and a redrawn progress line
+  only its last drawing, under the file that has all of it:
+
+  ```text
+  shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002`) exited with 1
+  its last 20 of 412 stderr lines (all of it in <git common dir>/shuyi-crew/stderr/1765843200-4242/commands.footprint.log):
+    error[E0425]: cannot find value `x` in this scope
+    ...
+  ```
+
+  Where the answer is one line an item: `plan`'s held item keeps the
+  first line, the rest said on standard error; `checks` prints the rest
+  under its `fail` line.
+- **A command that wrote nothing to it:** nothing.
+
+`shuyi-crew --verbose <subcommand>` shows every command's standard error
+as it writes it instead, and keeps none. `--verbose` comes before the
+subcommand, never after. The kept files are not cleaned up: they are
+local and small. `land`'s steps keep theirs in their own logs
+([`land.md`](land.md)).
 
 ## The footprint and conflicts JSON, version 1
 
@@ -285,6 +329,10 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   planned on its footprints alone, with a warning naming the command,
   how many pairs have no row and the first few. It is not an error: a
   project's `conflicts` may answer only the pairs it knows about.
+- An item whose footprint names no path and no resource shares
+  nothing, so nothing holds it apart: `plan` plans it and says so on
+  its standard error, `note: <id>'s footprint names no path and no
+  resource` (ticket 0022).
 - An item whose `footprint` command fails or whose
   answer isn't footprint v1 is held, code `no-footprint`, its why naming
   the command and the error, and the other items are planned: what it
@@ -457,12 +505,13 @@ project sets its own when its calls are slower.
 ## Example: Shuyi Engine's profile
 
 Shuyi Engine's commands, as they are on its `main` today
-(2026-12-12). Its items are `tickets/open/` (`cargo xtask tickets
-ready` lists the ready ones). The engine keeps no `shuyi-crew.ron`:
-this profile is
+(2026-12-16). Its items are `tickets/open/` (`cargo xtask tickets
+ready` lists the ready ones). The engine keeps its own `shuyi-crew.ron`,
+the same commands run as `cargo xtask-process`; this profile is
 [`profiles/shuyi-engine.ron`](profiles/shuyi-engine.ron), which the
-nightly job `engine-profile.yml` writes into a checkout of the engine's
-`main` and runs `items`, `footprint`, `conflicts` and `plan` on, so a change to
+nightly job `engine-profile.yml` writes over it in a checkout of the
+engine's `main` and runs `items`, `footprint`, `conflicts`, `plan` and
+`context` on, so a change to
 the engine's commands shows here first, red in Shuyi Crew's CI only. A
 test keeps the block below and that file the same.
 
@@ -476,28 +525,59 @@ test keeps the block below and that file the same.
         conflicts: "cargo xtask tickets conflicts {ids} --json",
         doubts: Some("cargo xtask tickets doubt --json"),
         new_id: Some("cargo xtask next-id ticket {block}"),
+        charter: Some("cargo xtask charter"),
         checks: ["cargo xtask gates --fast"],
     ),
     land: (
         to: PullRequest,
     ),
     context: Some((
+        item: Some("cargo xtask tickets show {id} --json"),
         decisions: Some("cargo xtask adrs-for {paths}"),
+        outlines: Some("cargo xtask outline"),
+        docs: Some("cargo xtask tickets docs {id}"),
     )),
 )
 ```
 
 It lands by pull request, with its checks alone: its `renumber`,
 `regenerate` and `bless` are the engine's to write
-([`land.md`](land.md), *Shuyi Engine's half*). Its context packs take the
-decisions governing a ticket's paths from `cargo xtask adrs-for`; the
-item, the standing rules, the outlines and the docs wait on commands the
-engine doesn't have yet ([`context.md`](context.md), *Shuyi Engine's
-half*). Until then the outlines and the docs are the paths only, the
-item is its id and a line to read it yourself, and the rules section
-says the profile names no charter.
+([`land.md`](land.md), *Shuyi Engine's half*). Its context packs and
+`charter` take every section from the engine's own commands
+([`context.md`](context.md), *Shuyi Engine's half*): the ticket from
+`tickets show`, a short charter from `charter` (not the whole
+standing-rules page), the decisions governing a ticket's paths from
+`adrs-for`, the paths' outlines from `outline` (the paths on its standard
+input) and the docs hits from `tickets docs`.
 
 The engine's `tickets ready` prints `No ticket is ready.` when none is:
 its `items_none` (ticket 0008), so that day lists no item, and the
 nightly job says so in a notice and runs neither `footprint` nor
 `conflicts`. Its `tickets conflicts` needs two ids or more.
+
+## This repository's own profile
+
+Shuyi Crew plans its own tickets (ticket 0022): its root's
+[`shuyi-crew.ron`](../shuyi-crew.ron) names `cargo xtask tickets`
+commands and `AGENTS.md` rule 9's checks, and lands by pull request.
+
+- `tickets ready` lists the ready tickets by `tickets/README.md`'s
+  *Blockers*, or `No ticket is ready.`
+- `tickets footprint <id>` is the ticket's `**Touches:**` line (the
+  top of its Scope: the files, folders and globs it expects to change),
+  each path mapped through the resources below. A ticket without the
+  line has an empty footprint, with a warning, and `plan`'s note.
+- `tickets resources` has two exclusive resources, each a closed enum
+  and the schema generated from it, which two tickets adding a variant
+  each both rewrite: `journal-schema` (`crates/shuyi-crew/src/store.rs`
+  and `crates/shuyi-crew/schemas/journal-event.v1.json`) and
+  `plan-schema` (`crates/shuyi-crew-plan/src/model.rs` and
+  `docs/schemas/plan.v1.json`). Every other path is its own resource,
+  ordinary.
+- `tickets conflicts` answers no pair: each is planned on its
+  footprints alone, with `plan`'s warning saying so.
+
+`cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
+`work-ticket` skill runs it to skip a ticket whose `**Touches:**`
+overlap one on another clone's `origin/t*` branch, which `plan`, reading
+only this clone's journal, can't see.

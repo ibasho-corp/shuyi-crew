@@ -172,6 +172,8 @@ into the chat as your own words.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/route.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `docs/questions.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/questions.rs`
+
 **In:**
 - In `shuyi-crew-plan`, pure: `route(level, overrides, class, divergence) ->
   AskBlocking | AskBatched | AssumeAndTell | DecideSilently`, a golden
@@ -236,9 +238,6 @@ into the chat as your own words.
   and the `merge-green` floor question: 0054.
 
 **Estimated size:** about 1,300 lines (code 550, tests 550, docs 200).
-
-**Split:** past 1,000 lines, split off the rework filing into a new
-ticket.
 
 ## Implementation steps
 

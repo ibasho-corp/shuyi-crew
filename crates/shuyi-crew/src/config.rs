@@ -17,7 +17,7 @@ pub const FILE: &str = "shuyi-crew.ron";
 pub const VERSION: u32 = 1;
 
 /// A project's `shuyi-crew.ron`.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The schema's version: [`VERSION`].
@@ -306,7 +306,7 @@ fn default_main() -> String {
 }
 
 /// The project's commands, each run in its root by the platform's shell.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Commands {
     /// Lists the items ready to start, one a line, its id first.

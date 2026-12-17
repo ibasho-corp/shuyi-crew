@@ -1,12 +1,12 @@
 ---
 id: "0065"
-title: "Every ticket's session tells the other sessions which files it starts on, as the engine's work-ticket does: a `Tell the other sessions` step, `cargo xtask tickets peers`, and a `Touches:` line in the template and in `write-ticket` (the interim copy 0066 replaces)"
+title: "Every ticket's session tells the other sessions which files it starts on, as the engine's work-ticket does: a `Tell the other sessions` step and `cargo xtask tickets peers` (the interim copy 0066 replaces)"
 type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["0030"]
+blocked_by: []
 nick_input: none
 completed:
 ---
@@ -39,10 +39,9 @@ None.
 ## Scope
 
 **In:**
-- **`Touches:` line** in `tickets/TEMPLATE.md`'s Scope (the files the
-  ticket expects to change, globs allowed) and in `write-ticket`, with
-  its reason: it is what a session announces and what the planner
-  reads. 0022 builds on it (it drops its own copy of this line).
+- **The `Touches:` line** is already in the template and `write-ticket`
+  (0022): it is what a session announces. A ticket with none announces
+  its title and says so.
 - **`work-ticket`**: *Tell the other sessions* before the first edit,
   and *Keep them told* (a file the opening message didn't name; a
   `tell me` answer; answering an incoming `[shuyi-intent]` on overlap),
@@ -68,13 +67,11 @@ None.
 A suggested plan.
 
 1. Read the engine's `work-ticket` §2/§3 and `peers.rs` and tests.
-2. Template and `write-ticket`.
-3. Port `peers` into `xtask` with its tests.
-4. The two `work-ticket` sections and the PR-body line.
+2. Port `peers` into `xtask` with its tests.
+3. The two `work-ticket` sections and the PR-body line.
 
 ## Acceptance criteria
 
-- [ ] `TEMPLATE.md` and `write-ticket` have the `Touches:` line.
 - [ ] `cargo xtask tickets peers --json` on a session-list fixture prints the `tell` list and the reasons for the left-out ones.
 - [ ] `work-ticket` has both steps, for every ticket, and marks them interim.
 - [ ] A session working a ticket in this repository messages the other live sessions before its first edit (shown on the PR that closes this ticket).

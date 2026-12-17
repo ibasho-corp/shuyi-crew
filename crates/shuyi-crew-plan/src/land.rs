@@ -98,8 +98,8 @@ impl Command {
 /// One step of a landing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
-    /// Take the land lock for `item`, waiting while another lander holds
-    /// it.
+    /// Take the land lock for `item`; while another lander holds it, the
+    /// landing is queued ([`busy`]): it returns at once.
     Take {
         /// The lock.
         lock: Lock,
@@ -260,8 +260,14 @@ impl Freed {
 /// What a lander does about a held land ref.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockVerdict {
-    /// Wait: its holder still lands.
+    /// Wait: its holder still lands. A lander given `--wait` looks again;
+    /// any other is [`LockVerdict::Queued`] ([`busy`]).
     Wait,
+    /// Queued (ticket 0031): return at once, exit 3, the lock left to its
+    /// holder. A lock is held through a pull request's CI and review,
+    /// hours, longer than any harness lets a call run: a lander that
+    /// blocked on it would be killed and run again, a poll loop.
+    Queued,
     /// Let go of it (a compare-and-swap on its commit), then take it.
     Free(Freed),
     /// Take it over: it is this item's, on this branch, pushed, and its
@@ -320,6 +326,18 @@ pub fn verdict(held: LockHeld, mine: bool) -> LockVerdict {
             alive: false,
         } => LockVerdict::Free(Freed::HolderGone),
         LockHeld::Pushed { .. } | LockHeld::Taken { .. } => LockVerdict::Wait,
+    }
+}
+
+/// What a lander does once the lock is held and [`verdict`] says to
+/// [`LockVerdict::Wait`] (or another lander holds `land.lock`, which is
+/// always a wait): it looks again only while `wait_left`, a `--wait` given
+/// and its deadline not past; otherwise it is [`LockVerdict::Queued`]. Any
+/// other verdict stands.
+pub const fn busy(verdict: LockVerdict, wait_left: bool) -> LockVerdict {
+    match verdict {
+        LockVerdict::Wait if !wait_left => LockVerdict::Queued,
+        other => other,
     }
 }
 
@@ -557,6 +575,28 @@ mod tests {
             assert_eq!(taken(false, false), LockVerdict::Wait);
             assert_eq!(taken(false, true), LockVerdict::Wait);
         }
+    }
+
+    #[test]
+    fn a_wait_is_queued_unless_a_wait_is_left() {
+        assert_eq!(busy(LockVerdict::Wait, false), LockVerdict::Queued);
+        assert_eq!(busy(LockVerdict::Wait, true), LockVerdict::Wait);
+        // What isn't a wait stands, a wait left or not.
+        for wait_left in [false, true] {
+            for v in [
+                LockVerdict::Adopt,
+                LockVerdict::Free(Freed::Closed),
+                LockVerdict::Queued,
+            ] {
+                assert_eq!(busy(v, wait_left), v);
+            }
+        }
+        // A held lock nobody may free queues a lander without `--wait`.
+        let held = LockHeld::Taken {
+            here: false,
+            alive: true,
+        };
+        assert_eq!(busy(verdict(held, true), false), LockVerdict::Queued);
     }
 
     #[test]

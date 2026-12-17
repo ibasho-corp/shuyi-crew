@@ -2,7 +2,7 @@
 id: "0046"
 title: "Shuyi Studio for Claude Code: one plugin, `shuyi-studio`, whose settings hooks hold the claim rail and whose mod docks the studio pane beside the chat, as Nick signed it off"
 type: feature
-milestone: First release
+milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
@@ -75,6 +75,8 @@ fixture run, and compares it with `pane-v4.html`. He comments on what
 differs; refinement beyond v4 is a new ticket.
 
 ## Scope
+
+**Touches:** `studio/`, `.claude-plugin/marketplace.json`, `crates/shuyi-crew/harnesses.ron`, `docs/research/3721-harness-plugins.md`, `docs/studio-plugins.md`
 
 **In:**
 - **A spike first,** a throwaway mod never committed, in the desktop

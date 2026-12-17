@@ -6,7 +6,7 @@ milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: xhigh
 status: todo
-blocked_by: ["0065", "0022", "0064"]
+blocked_by: ["0065", "0064"]
 nick_input: none
 completed:
 ---
