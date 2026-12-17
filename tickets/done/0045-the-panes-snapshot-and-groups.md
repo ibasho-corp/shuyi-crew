@@ -241,9 +241,15 @@ Choices a reader wouldn't expect:
   decision (code `human`): the program feeds the plan no blocking
   question yet; 3751's posted items set the snapshot's `question`.
 
-Coordinated: told 0076, 0066, 0071, 0075, 0044 and 0070 of the files at
-the start and of `status.v1.json` and `course.rs` later; none answered
-before the PR.
+Coordinated: told 0076, 0066, 0071, 0075, 0044 and 0070 of the files
+at the start and of `status.v1.json` and `course.rs` later.
+Coordinated: 0044 (0044's PR is further along: 0045 rebases on it if
+0044 lands first, keeping both sides in `main.rs`; `charter.rs` and
+`docs/live-state.md` touch separate lines)
+Coordinated: 0066 (no shared piece in `main.rs` or `plan.rs`; whichever
+lands second rebases)
+Coordinated: 0071, 0075 and 0070 report no overlap; 0076 hadn't
+answered.
 
 Follow-ups: 0077 (status v1's held rows refuse the codes 3732 and 0018
 added: `status --json` on a course with a `human` hold fails its own
