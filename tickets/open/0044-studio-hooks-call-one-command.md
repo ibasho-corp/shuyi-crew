@@ -56,6 +56,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/src/harness_cmd.rs`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/studio.rs`, `crates/shuyi-crew/src/main.rs`, `docs/live-state.md`, `docs/charter.md`, `docs/land.md`, `docs/studio-hooks.md`, `crates/shuyi-crew/tests/hook.rs`, `crates/shuyi-crew/tests/land.rs`
+
 **In:**
 - **`shuyi-crew hook <harness> <event>`**, `<harness>` one of
   `claude-code`, `codex`, `grok-build`; `<event>` the harness's own

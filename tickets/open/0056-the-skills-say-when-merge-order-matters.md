@@ -69,6 +69,8 @@ None.
 
 ## Scope
 
+**Touches:** `.claude/skills/work-ticket/SKILL.md`, `.claude/skills/conduct/SKILL.md`, `xtask/tests/skills.rs`
+
 **In:**
 - **One sentence in both skills, word for word:** "Merge order matters
   only when one PR fixes another's failure." A failure is a check that

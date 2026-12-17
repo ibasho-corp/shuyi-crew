@@ -65,6 +65,8 @@ None. Nick signed off the pane's look; what feeds it is technical.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/plain.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/groups.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `.claude/skills/conduct/SKILL.md`, `docs/status.md`, `docs/live-state.md`, `crates/shuyi-crew/tests/status.rs`
+
 **In:**
 - `shuyi-crew status --pane --json`, schema `status-pane` v1
   (`crates/shuyi-crew/schemas/status-pane.v1.json`). It reads the store

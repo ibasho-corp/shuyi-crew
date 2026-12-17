@@ -44,6 +44,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/tests/deadline.rs`, `crates/shuyi-crew/tests/live.rs`, `crates/shuyi-crew/tests/land.rs`
+
 **In:**
 - The stalled-sweep test: a deadline that bounds only the stalled call,
   e.g. set the short `network_git_secs` only once `origin` stalls, or

@@ -29,6 +29,8 @@ None.
 
 ## Scope
 
+**Touches:** `xtask/src/ticket_lint.rs`, `xtask/tests/ticket_lint.rs`, `CHANGELOG.md`, `.claude/skills/work-ticket/SKILL.md`
+
 **In:**
 - A check in `cargo xtask ticket-lint` (or a check of its own run in the
   same CI job): a section `## X.Y.Z` of `CHANGELOG.md` whose tag `vX.Y.Z`

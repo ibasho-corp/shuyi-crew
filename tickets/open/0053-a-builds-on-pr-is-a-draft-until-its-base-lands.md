@@ -87,6 +87,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/land.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/land.rs`
+
 **In:**
 - **Two project commands**, in `land` beside `pr_state`, each optional,
   each with `{branch}` and `{item}`, read like `pr_state` (only by pull

@@ -41,6 +41,8 @@ None.
 
 ## Scope
 
+**Touches:** `xtask/src/ids.rs`, `xtask/tests/next_id.rs`, `.claude/skills/write-ticket/SKILL.md`, `.claude/skills/work-ticket/SKILL.md`, `xtask/tests/skills.rs`
+
 **In:**
 - `cargo xtask next-id ticket` (and `--dry-run`) prints each id it
   skipped that isn't on `origin/main` yet, on stderr, one per line: the
