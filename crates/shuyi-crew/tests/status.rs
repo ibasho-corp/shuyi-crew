@@ -975,8 +975,10 @@ fn failing_ron() -> String {
 ///
 /// - 0001 runs (working); 0002 needs the user's decision (needs-you);
 ///   0003 waits on 0001 (waiting); 0004 runs, its claim refused (waiting);
-///   0005 runs, a blocking problem (snag); 0006 runs, its checks failed
-///   (snag); 0007 landed; 0008 is ready (queued).
+///   0005 is held by a blocking problem (snag); 0006's checks failed, and
+///   it isn't ready (snag); 0007 landed; 0008 is ready (queued).
+/// - Two runs take a slot, and the plan's cap is 3, so 0008 runs on any
+///   machine that fits three sessions.
 /// - lighting is 0001, 0002 and 0003, its line "after your answer";
 ///   shadows is 0004 and 0005; 0004's own line is "after the sky is lit".
 fn board(dir: &Path) {
@@ -1004,7 +1006,7 @@ fn board(dir: &Path) {
         {"id": "0008", "title": "Merge t0001-a"},
     ]});
     write(dir, "graph.json", &graph.to_string());
-    let ready = ["0001", "0002", "0004", "0005", "0006", "0007", "0008"];
+    let ready = ["0001", "0002", "0004", "0005", "0008"];
     write(dir, "items.txt", &(ready.join("\n") + "\n"));
     for id in [
         "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008",
@@ -1046,14 +1048,12 @@ fn board(dir: &Path) {
         &json!({"kind": "refused", "resources": ["rules"], "holder_branch": "t0001-a",
                 "holder_item": "0001"}),
     );
-    start(dir, "0005", "t0005-a");
     append(
         dir,
-        "t0005-a",
+        "main",
         &json!({"kind": "problem", "item": "0005", "class": "env",
                 "what": "the disk is full", "blocking": true}),
     );
-    start(dir, "0006", "t0006-a");
     append(
         dir,
         "t0006-a",
@@ -1077,7 +1077,7 @@ fn board(dir: &Path) {
         ],
     );
     assert!(out.status.success(), "{out:?}");
-    ok(dir, &["plan", "--agents", "8"]);
+    ok(dir, &["plan", "--agents", "3"]);
 }
 
 /// `status --pane --json`'s answer, checked against its schema.
@@ -1150,7 +1150,7 @@ fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     // Every user string passes `plain::check`: the titles naming an id, a
     // path, a hold code or a branch are `null`.
     let ids: Vec<String> = (1..=8).map(|i| format!("{i:04}")).collect();
-    let branches: Vec<String> = ["t0001-a", "t0004-a", "t0005-a", "t0006-a", "t0007-a"]
+    let branches: Vec<String> = ["t0001-a", "t0004-a", "t0006-a", "t0007-a"]
         .map(str::to_owned)
         .to_vec();
     let known = shuyi_crew_plan::plain::Known {
@@ -1205,8 +1205,8 @@ fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
         snapshot["groups"],
         json!([
             count(Some("lighting"), 0, 1, 1, 0, Some("after your answer")),
-            count(Some("shadows"), 0, 2, 1, 0, None),
-            count(Some("tests"), 0, 1, 0, 1, None),
+            count(Some("shadows"), 0, 1, 2, 0, None),
+            count(Some("tests"), 0, 0, 1, 1, None),
             count(None, 1, 0, 0, 0, None),
         ])
     );
@@ -1223,7 +1223,7 @@ fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
     assert_eq!(later["groups"][2]["line"], "after the checks pass");
     assert_eq!(run_of(&later, "0004")["reason"], "after the sky is lit");
     // `status` gives them back, and the held item no line words.
-    let status = ok(&dir, &["status", "--agents", "8"]);
+    let status = ok(&dir, &["status", "--agents", "3"]);
     assert!(
         status.contains(
             "groups       lighting (0001, 0002): after your answer; shadows (0004, 0005, 0003); \
@@ -1235,7 +1235,7 @@ fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
         status.contains("line         0004: after the sky is lit\n"),
         "{status}"
     );
-    assert!(status.contains("unworded     0003: "), "{status}");
+    assert!(status.contains("unworded     0005 0003: "), "{status}");
 
     // Without a fresh read id, refused.
     let out = crew(&dir, &["groups", "--line", "tests=soon"]);
