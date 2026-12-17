@@ -5,10 +5,10 @@ type: infra
 milestone: "0.2.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0016", "0017", "0019", "0020", "0024", "0026", "0028", "0029", "0031", "0041", "0061"]
 nick_input: setup
-completed:
+completed: 2026-12-16
 ---
 
 # 0060 — Release 0.2.0
@@ -94,22 +94,24 @@ woken.
    is on crates.io: its requirement `^0.2.0` finds only 0.1.0 there.)*
 2. Once it merges, run `engine-profile.yml` on its merge commit
    (*Run workflow*) and wait for it and `ci.yml` to pass there.
+   *(Done 2026-12-16.)*
 3. Hand Nick the publish commands. As for 0.1.0, the ticket stays open
    while that PR merges; the crates are published from its merged commit
-   on `main`, which the tag names.
+   on `main`, which the tag names. *(Done 2026-12-16.)*
 4. A second PR fills in the completion notes and moves the ticket to
-   `done/` once the publish, the tag and the release exist.
+   `done/` once the publish, the tag and the release exist. *(This
+   PR.)*
 
 ## Acceptance criteria
 
-- [ ] Both crates are on crates.io at `0.2.0`, and `cargo install
+- [x] Both crates are on crates.io at `0.2.0`, and `cargo install
       shuyi-crew` runs `shuyi-crew --version` and prints `0.2.0`.
-- [ ] `CHANGELOG.md` has a `0.2.0` entry naming its tickets.
-- [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
-- [ ] The tag `v0.2.0` and its GitHub release exist, and the release's
+- [x] `CHANGELOG.md` has a `0.2.0` entry naming its tickets.
+- [x] `ci.yml` and `engine-profile.yml` passed on the released commit.
+- [x] The tag `v0.2.0` and its GitHub release exist, and the release's
       `notify-dependents.yml` run passed (a missing token is its notice,
       named in the completion notes).
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -117,9 +119,37 @@ woken.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done in two PRs, `[0060] Prepare …` (#62) and this one.
+
+- **#62** set the workspace version to `0.2.0` and `shuyi-crew`'s
+  requirement on `shuyi-crew-plan` to `0.2.0`, and turned the
+  changelog's `Unreleased` into `0.2.0`, naming the nineteen tickets
+  since 0.1.0 that change either crate (0006, 0013, 0015, 0016, 0017,
+  0018, 0019, 0020, 0021, 0024, 0026, 0028, 0029, 0031, 0050, 0059,
+  0061, 0062, 0072; only 0019 and 0024 had a line before). 0041, 0057
+  and 0069 changed no published code (docs, a workflow, tests) and have
+  no line.
+- **Dry runs:** step 1's note. The deviation: `cargo publish --dry-run
+  -p shuyi-crew` alone fails before the planner's 0.2.0 is on crates.io,
+  so both were dry-run in one command, as 0005 did; the real publish
+  went one after the other, the planner first, as `docs/releasing.md`
+  says.
+- **Green on the released commit:** `ci.yml` (run 49945956668) and
+  `engine-profile.yml` run by hand (run 49946011823) passed on
+  `d789533`, #62's merge.
+- **Publish:** Nick published both crates from `main` at `d789533`,
+  with his own token. Both crates' `.cargo_vcs_info.json` name that
+  commit. `cargo install shuyi-crew --version 0.2.0 --locked` installed
+  it, and `shuyi-crew --version` printed `shuyi-crew 0.2.0`.
+- **Tag and release:** the annotated tag `v0.2.0` is on `d789533`, and
+  the GitHub release `v0.2.0` carries the changelog's 0.2.0 section.
+  Its `notify-dependents.yml` run (49948454576) passed and started
+  `crew-watch.yml` in `ibasho-corp/shuyi-engine` with
+  `crew_sha=d789533…`: the setup was done, so there was no notice.
+- **Gates:** on #62, fmt, clippy, `cargo nextest run --workspace` (565
+  passed), `cargo test --workspace --doc`, `cargo deny check` and
+  `cargo xtask ticket-lint` passed, locally and in CI.
+- **Note for Nick:** `cargo install` needs Rust 1.100 or newer (the
+  crates' `rust-version`); an older default toolchain refuses it.
+
+Follow-ups: none
