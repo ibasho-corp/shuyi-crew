@@ -119,4 +119,7 @@ time this ticket was worked, 0016, 0017, 0019, 3705 and 3708 had all
 landed, so each pair had a done side, and the check passes over every
 open ticket as they stand.
 
+Coordinated: 0023 (both add a check to `xtask/src/ticket_lint.rs`;
+0023 lands first, and this ticket rebases on it)
+
 Follow-ups: none
