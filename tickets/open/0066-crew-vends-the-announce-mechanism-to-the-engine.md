@@ -5,7 +5,7 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: xhigh
-status: todo
+status: in-progress
 blocked_by: ["0065", "0064"]
 nick_input: none
 completed:
