@@ -5,6 +5,8 @@
 //! - [`footprint`]: a ticket's `**Touches:**` paths, each mapped through
 //!   [`RESOURCES`].
 //! - [`resources`]: which of [`RESOURCES`] some paths write.
+//! - [`peers`]: which other sessions a session tells what it starts on
+//!   (ticket 0065), the interim copy of Shuyi Engine's that 0066 replaces.
 //!
 //! A ticket's footprint is its writer's estimate, read from the
 //! `**Touches:**` line of its Scope: the files, folders or globs it
@@ -17,6 +19,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::ticket_lint::{self, Ticket};
+
+pub mod peers;
 
 /// The line `tickets ready` prints when no ticket is ready: the
 /// `items_none` of this repository's `shuyi-crew.ron`.

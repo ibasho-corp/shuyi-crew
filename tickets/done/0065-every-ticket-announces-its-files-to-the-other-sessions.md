@@ -5,10 +5,10 @@ type: feature
 milestone: First release
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0065 — Every ticket announces its files
@@ -72,10 +72,10 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask tickets peers --json` on a session-list fixture prints the `tell` list and the reasons for the left-out ones.
-- [ ] `work-ticket` has both steps, for every ticket, and marks them interim.
-- [ ] A session working a ticket in this repository messages the other live sessions before its first edit (shown on the PR that closes this ticket).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `cargo xtask tickets peers --json` on a session-list fixture prints the `tell` list and the reasons for the left-out ones.
+- [x] `work-ticket` has both steps, for every ticket, and marks them interim.
+- [x] A session working a ticket in this repository messages the other live sessions before its first edit (shown on the PR that closes this ticket).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -83,3 +83,34 @@ A suggested plan.
 - Integration: a fixture session list and ticket folder.
 
 ## Completion notes
+
+`cargo xtask tickets peers [--me <session>] [--json] [--all-repositories]`
+(`xtask/src/tickets/peers.rs`) is Shuyi Engine's rule ported whole: the
+pure `eligible`, the reading of the worktrees, `origin/main`'s tickets
+and the PRs through a `Runner`, and its 35 tests with the engine's
+32-session fixture (`xtask/src/tickets/peers/`). `xtask/tests/peers.rs`
+runs it on this repository's shape (`xtask/tests/fixtures/peers/`: a
+session list, one session a reason, and a ticket folder) and checks that
+`work-ticket` keeps both steps. `work-ticket` tells the other sessions
+in step 2, after the claiming push and before the first edit, keeps them
+told in step 3, and puts the `Coordinated:` lines in step 6's PR body;
+each says it is the interim copy 0066 replaces.
+
+- The git config key that adds another repository's sessions is
+  `shuyi-crew.peers.repository`, not the engine's `shuyi.peers.repository`
+  (`AGENTS.md` rule 5). `--all-repositories` came with the rule, though
+  Scope names only `--me` and `--json`.
+- This session told 0064, 3732 and 0071 by hand before its first edit,
+  as the command didn't exist yet; the command, run afterwards on the
+  same session list, picked those three and no other.
+
+Coordinated: told 0064 (`local_a573b248…`), 3732 (`local_eeca8297…`,
+queued while it was busy) and 0071 (`local_a7a41e8d…`); no answer before
+the PR.
+
+Follow-ups: 0066 replaces this copy. At this ticket's claim, five
+`land.rs` tests (`a_holder_that_fails_lets_go…`,
+`a_commit_made_while_waiting…`, `a_second_lander_in_one_clone…`,
+`a_lander_in_another_clone…`, `a_run_queued_in_another_clone…`) failed in
+the full suite on a loaded machine and passed alone, with 0070's
+stalled-sweep and watcher tests: the class 0070 holds.
