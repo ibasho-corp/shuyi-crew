@@ -75,7 +75,9 @@ fn identity(dir: &Path) {
 fn setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("ticket")
-        .join(name);
+        // A folder of this run's own: one an earlier run left half removed
+        // (a file Windows still holds) never fails this one.
+        .join(format!("{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let seed = root.join("seed");
     fs::create_dir_all(seed.join("tickets/open")).unwrap_or_else(|e| panic!("{e}"));

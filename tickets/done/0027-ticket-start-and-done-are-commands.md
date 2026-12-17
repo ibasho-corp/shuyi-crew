@@ -113,6 +113,9 @@ remote, two clones and a second worktree, and `done` on a fixture ticket.
 - `done`'s date is today in UTC; `--date YYYY-MM-DD` names another. It
   stages the moved file.
 
-Coordinated: 0066, 0025, 0045, 0056, 0044, 0023, 0067 told (no answer by the PR)
+Coordinated: told 0066, 0025, 0045, 0056, 0044, 0023 and 0067
+Coordinated: 0066 (no shared piece; step 2's rewrite keeps 0066's *Tell the other sessions* paragraph whole; whoever lands second rebases)
+Coordinated: 0067 (no shared piece, other hunks of `main.rs` and `work-ticket`; whoever lands second rebases)
+Coordinated: 0056 (no shared piece, `work-ticket` step 6 against steps 2 and 5; whoever lands second rebases)
 
 Follow-ups: none
