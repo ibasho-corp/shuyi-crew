@@ -37,6 +37,8 @@ None.
 
 ## Scope
 
+**Touches:** `xtask/src/ticket.rs`, `xtask/src/main.rs`, `xtask/src/lib.rs`, `xtask/tests/ticket.rs`, `.claude/skills/work-ticket/SKILL.md`
+
 **In:**
 - `cargo xtask ticket start NNNN`: `git fetch --prune origin`; reports
   the ticket as taken by an origin branch `t<NNNN>-*`, an open PR

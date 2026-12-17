@@ -82,6 +82,8 @@ differs; refinement beyond v4 is a new ticket.
 
 ## Scope
 
+**Touches:** `studio/`, `.claude-plugin/marketplace.json`, `crates/shuyi-crew/harnesses.ron`, `docs/research/3721-harness-plugins.md`, `docs/studio-plugins.md`
+
 **In:**
 - **A spike first,** a throwaway mod never committed, in the desktop
   app's Code tab on Windows 11. It checks §4a's unverified cells: the

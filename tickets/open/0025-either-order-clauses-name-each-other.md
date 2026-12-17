@@ -46,6 +46,8 @@ None.
 
 ## Scope
 
+**Touches:** `xtask/src/ticket_lint.rs`, `xtask/tests/ticket_lint.rs`
+
 **In:**
 - Each pair above gets its other half in the ticket that lacks it, in
   the same either-order form, saying what that ticket does if it lands

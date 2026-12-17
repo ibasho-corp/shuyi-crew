@@ -52,6 +52,8 @@ None. Nick signed off the pane, clips included, on 2026-12-15.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/clip.rs`, `crates/shuyi-crew/src/clip_player.html`, `crates/shuyi-crew/build.rs`, `crates/shuyi-crew/Cargo.toml`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/check.rs`, `crates/shuyi-crew/src/questions.rs`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/clip.rs`
+
 **In:**
 - `commands.clip` in `shuyi-crew.ron`, optional, with `{question}` and
   `{out}`. Shuyi Crew runs it with `{out}` a fresh folder,

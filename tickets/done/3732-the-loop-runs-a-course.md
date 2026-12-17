@@ -115,6 +115,8 @@ in the decision; he may rename it, which changes only the words.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `docs/schemas/item.v1.json`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/answers.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/course.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/course.rs`
+
 **In:**
 - **A course:** `shuyi work course <goal> [--fill] --ack R<n>`, live
   state (a journal event, ADR-0187 §1), so it takes a fresh charter read

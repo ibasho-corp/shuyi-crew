@@ -31,6 +31,8 @@ this repository until then.
 
 ## Scope
 
+**Touches:** `studio/`, `README.md`
+
 **In:**
 - `studio/` moves to `ibasho-corp/shuyi-studio` with its history
   (`git filter-repo --subdirectory-filter studio`, or the like), with the

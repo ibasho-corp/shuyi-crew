@@ -56,6 +56,8 @@ None.
 
 ## Scope
 
+**Touches:** `studio/.cursor-plugin/plugin.json`, `studio/hooks/grok-build.json`, `studio/README.md`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/studio.rs`, `crates/shuyi-crew/tests/hook.rs`, `docs/studio-plugins.md`
+
 **In:**
 - `studio/.cursor-plugin/plugin.json`, naming `hooks/grok-build.json`.
   Checked on the day: that one `studio/` folder holding the Claude Code

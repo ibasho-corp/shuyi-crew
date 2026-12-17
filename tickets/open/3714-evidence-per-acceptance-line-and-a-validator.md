@@ -92,6 +92,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/done.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/validate-ticket/SKILL.md`, `docs/done.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/done.rs`
+
 **In:**
 - `shuyi-crew done <item>`: runs the item's acceptance lines (its files
   in `design/accept/`, one per item or pillar, ADR-0187 §1) in its

@@ -43,6 +43,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/question.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/design.rs`, `.claude/skills/conduct/SKILL.md`, `docs/question-trees.md`, `docs/shuyi-crew-ron.md`
+
 **In:**
 - **In `shuyi-crew-plan`, pure:**
   - a `Question` node: `id`, `needs`, `kind` (`Fact`, `Technical`,

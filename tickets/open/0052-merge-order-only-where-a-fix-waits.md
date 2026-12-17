@@ -87,6 +87,8 @@ None. (His rule, quoted above, is the input.)
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/check.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/work.rs`, `CHANGELOG.md`, `docs/live-state.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/journal-events.md`, `crates/shuyi-crew/tests/land.rs`
+
 **In:**
 - **A failure is a journal fact.** `shuyi-crew checks`, run in a run's
   worktree or at a commit of `main`, writes `checks { run, commit,

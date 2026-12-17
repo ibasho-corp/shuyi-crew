@@ -25,6 +25,8 @@ Engine (`engine#NNNN`) or in the game (`game#NNNN`).
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/a.rs`, `docs/a.md`, `xtask/src/*.rs`
+
 **In:**
 - …
 

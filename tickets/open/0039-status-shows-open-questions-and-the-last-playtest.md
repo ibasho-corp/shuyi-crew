@@ -33,6 +33,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `docs/status.md`, `crates/shuyi-crew/tests/status.rs`
+
 **In:**
 - `status`'s `questions`: each open question 3710 stores (its id as a
   ref, its class, what waits on it), in the order the store gives, after

@@ -343,6 +343,10 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   planned on its footprints alone, with a warning naming the command,
   how many pairs have no row and the first few. It is not an error: a
   project's `conflicts` may answer only the pairs it knows about.
+- An item whose footprint names no path and no resource shares
+  nothing, so nothing holds it apart: `plan` plans it and says so on
+  its standard error, `note: <id>'s footprint names no path and no
+  resource` (ticket 0022).
 - An item whose `footprint` command fails or whose
   answer isn't footprint v1 is held, code `no-footprint`, its why naming
   the command and the error, and the other items are planned: what it
@@ -599,3 +603,30 @@ The engine's `tickets ready` prints `No ticket is ready.` when none is:
 its `items_none` (ticket 0008), so that day lists no item, and the
 nightly job says so in a notice and runs neither `footprint` nor
 `conflicts`. Its `tickets conflicts` needs two ids or more.
+
+## This repository's own profile
+
+Shuyi Crew plans its own tickets (ticket 0022): its root's
+[`shuyi-crew.ron`](../shuyi-crew.ron) names `cargo xtask tickets`
+commands and `AGENTS.md` rule 9's checks, and lands by pull request.
+
+- `tickets ready` lists the ready tickets by `tickets/README.md`'s
+  *Blockers*, or `No ticket is ready.`
+- `tickets footprint <id>` is the ticket's `**Touches:**` line (the
+  top of its Scope: the files, folders and globs it expects to change),
+  each path mapped through the resources below. A ticket without the
+  line has an empty footprint, with a warning, and `plan`'s note.
+- `tickets resources` has two exclusive resources, each a closed enum
+  and the schema generated from it, which two tickets adding a variant
+  each both rewrite: `journal-schema` (`crates/shuyi-crew/src/store.rs`
+  and `crates/shuyi-crew/schemas/journal-event.v1.json`) and
+  `plan-schema` (`crates/shuyi-crew-plan/src/model.rs` and
+  `docs/schemas/plan.v1.json`). Every other path is its own resource,
+  ordinary.
+- `tickets conflicts` answers no pair: each is planned on its
+  footprints alone, with `plan`'s warning saying so.
+
+`cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
+`work-ticket` skill runs it to skip a ticket whose `**Touches:**`
+overlap one on another clone's `origin/t*` branch, which `plan`, reading
+only this clone's journal, can't see.

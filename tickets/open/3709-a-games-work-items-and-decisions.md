@@ -64,6 +64,8 @@ None.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/game.rs`, `crates/shuyi-crew/src/check.rs`, `crates/shuyi-crew/src/ids.rs`, `crates/shuyi-crew/src/main.rs`, `docs/game-items.md`, `crates/shuyi-crew/tests/game.rs`
+
 **In:**
 - `work/W-NNNN.md` (frontmatter: `id`, `title`, `blocked_by`, `touches`,
   `assumes`, `rank`, `model`, `effort`, and `done:`, which only the

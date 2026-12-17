@@ -87,6 +87,8 @@ None. He picks which proposed tickets get written, as in every retro.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/retro.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/retro.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/retro.rs`
+
 **In:**
 - **A sampled retro item.** About one in five finished runs is
   sampled, from 3708's run records, failed or reworked runs first;

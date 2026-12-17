@@ -75,6 +75,8 @@ north star*): `engineer`, `designer`, `director` and `one-shot`.
 
 ## Scope
 
+**Touches:** `crates/shuyi-crew/src/design.rs`, `crates/shuyi-crew/src/check.rs`, `crates/shuyi-crew/src/config.rs`, `docs/shuyi-crew-ron.md`, `docs/design-files.md`, `crates/shuyi-crew/tests/design.rs`
+
 **In:**
 - `design/brief.ron` (pitch, audience, pillars with ids, out of scope).
 - `design/accept/<owner>.ron`, one file per item or pillar, so parallel

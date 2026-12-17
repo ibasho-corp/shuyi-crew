@@ -92,6 +92,8 @@ they are.
 
 ## Scope
 
+**Touches:** `docs/research/3766-free-tools-beside-crew.md`
+
 **In:**
 - **Read each tool at its source**, with the commit or release read:
   what it does, how it stores state, how it picks the next work, how it

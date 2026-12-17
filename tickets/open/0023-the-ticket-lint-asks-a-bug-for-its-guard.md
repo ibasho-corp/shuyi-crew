@@ -32,6 +32,8 @@ None.
 
 ## Scope
 
+**Touches:** `xtask/src/ticket_lint.rs`, `xtask/tests/ticket_lint.rs`
+
 **In:**
 - The lint fails a ticket in `tickets/done/` with `type: bug` whose
   completion notes have no `Guard:` line (`Guard: none, <why>` passes),
