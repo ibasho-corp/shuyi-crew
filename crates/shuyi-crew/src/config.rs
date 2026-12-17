@@ -44,6 +44,35 @@ pub struct Config {
     /// `docs/shuyi-crew-ron.md`'s *Deadlines*); every field has a default.
     #[serde(default)]
     pub deadlines: Deadlines,
+    /// How often a failing item is retried before it is held (ticket
+    /// 3732); every field has a default.
+    #[serde(default)]
+    pub retry: Retry,
+}
+
+/// `retry`: the fix attempts an item gets after its first run fails,
+/// before `plan` holds it with code `failed` (ticket 3732).
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Retry {
+    /// The fix attempts; 2 by default, 0 for none.
+    #[serde(default = "default_bound")]
+    pub bound: u32,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            bound: default_bound(),
+        }
+    }
+}
+
+/// The fix attempts an item gets by default (ticket 3732).
+pub const RETRY_BOUND: u32 = 2;
+
+const fn default_bound() -> u32 {
+    RETRY_BOUND
 }
 
 /// `deadlines`: in whole seconds, each at least 1, each defaulting to
@@ -340,6 +369,13 @@ pub struct Commands {
     /// as text, the first thing `shuyi-crew status` shows.
     #[serde(default)]
     pub brief: Option<String>,
+    /// Every open item, ready or not, as JSON (`shuyi-crew/graph/v1`,
+    /// ticket 3732): what each waits for, what it needs of the user, and
+    /// whether it is parked. `course` unfolds a goal through it, and
+    /// `plan` reads each item's need from it; without it, no item needs
+    /// the user and no course can be set.
+    #[serde(default)]
+    pub graph: Option<String>,
 }
 
 impl Context {
@@ -541,6 +577,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(brief) = &c.brief {
         fields.push(("commands.brief".to_owned(), brief, None));
     }
+    if let Some(graph) = &c.graph {
+        fields.push(("commands.graph".to_owned(), graph, None));
+    }
     for (i, check) in c.checks.iter().enumerate() {
         let mut field = "commands.checks".to_owned();
         let _ = write!(field, "[{i}]");
@@ -716,12 +755,14 @@ mod tests {
                     checks: vec!["check a".to_owned(), "check b".to_owned()],
                     charter: None,
                     brief: None,
+                    graph: None,
                 },
                 session: None,
                 land: Land::default(),
                 context: None,
                 ids: None,
                 deadlines: Deadlines::default(),
+                retry: Retry::default(),
             }
         );
     }
@@ -838,6 +879,29 @@ mod tests {
         assert_eq!(config.land.to, Target::LocalMain);
         assert_eq!(config.land.main, "main");
         assert_eq!(config.land.plan().named, Vec::<Command>::new());
+    }
+
+    #[test]
+    fn the_retry_bound_and_the_graph_command_are_read_and_may_be_left_out() {
+        let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.retry.bound, 2);
+        assert_eq!(config.commands.graph, None);
+        let set = GOOD
+            .replacen("\n)", "\n    retry: (bound: 0),\n)", 1)
+            .replacen(
+                "        checks:",
+                "        graph: Some(\"graph --json\"),\n        checks:",
+                1,
+            );
+        let config = parse(&set).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.retry.bound, 0);
+        assert_eq!(config.commands.graph.as_deref(), Some("graph --json"));
+        let blank = GOOD.replacen(
+            "        checks:",
+            "        graph: Some(\" \"),\n        checks:",
+            1,
+        );
+        assert_names(&blank, "commands.graph");
     }
 
     #[test]

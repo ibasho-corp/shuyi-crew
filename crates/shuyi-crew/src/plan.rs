@@ -14,6 +14,7 @@ use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
 
 use crate::claim;
 use crate::config::Config;
+use crate::course::{self, Planning};
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
@@ -130,22 +131,36 @@ pub fn wave(
             ids.push(item.id);
         }
     }
+    // The course, the user and the retries (ticket 3732): a course's items
+    // that aren't ready are planned too, held with why.
+    let listing = course::listing(root, config)?;
+    let on_course = |events: &[Event]| {
+        course::now(events).is_some_and(|c| !c.items.is_empty())
+            || !course::worked(events).is_empty()
+    };
     if ids.is_empty() {
         let (live, events, _) = live_runs(root)?;
-        return Ok(Planned {
-            plan: shuyi_crew_plan::Plan::new(),
-            cap: None,
-            live,
-            events,
-            ready: ids,
-        });
+        if listing.is_none() || !on_course(&events) {
+            return Ok(Planned {
+                plan: shuyi_crew_plan::Plan::new(),
+                cap: None,
+                live,
+                events,
+                ready: ids,
+            });
+        }
     }
 
-    let (items, no_footprint) = footprints(root, &commands.footprint, &ids)?;
+    let (items, no_footprint) = if ids.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        footprints(root, &commands.footprint, &ids)?
+    };
     let given: Vec<String> = items.iter().map(|(id, _)| id.clone()).collect();
     let conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
     let (live, events, refused) = live_runs(root)?;
+    let planning = Planning::read(root, config, listing, &events);
     for note in gone_runs(root)? {
         eprintln!("shuyi-crew: {note}");
     }
@@ -154,8 +169,14 @@ pub fn wave(
     }
     let cap = cap_of(root, config, agents, usage)?;
 
-    let running = wave::running(&live);
-    let (graph, by_branch) = wave::refusals(wave::graph(&items, &live), &refused, &running);
+    // A sign-off item worked and waiting for the user frees its slot.
+    let running: Vec<shuyi_crew_plan::Running> = wave::running(&live)
+        .into_iter()
+        .filter(|r| !planning.awaiting.contains(&r.item.0))
+        .collect();
+    let (mut graph, by_branch) = wave::refusals(wave::graph(&items, &live), &refused, &running);
+    let (planned_items, not_ready) = planning.items(std::mem::take(&mut graph.items));
+    graph.items = planned_items;
     let problems = shuyi_crew_plan::check(&graph);
     let had = graph.items.len();
     let (graph, warnings) = wave::sound(graph, &problems);
@@ -166,11 +187,14 @@ pub fn wave(
         return Err("no ready item is sound: nothing to plan".to_owned());
     }
     let planned: BTreeSet<&str> = graph.items.iter().map(|i| i.id.as_str()).collect();
-    let params = wave::params(
-        wave::cap(cap.cap, &live),
-        wave::verdicts(&conflicts, &planned),
-        problem::holds(&events),
-        by_branch,
+    let params = planning.params(
+        wave::params(
+            wave::cap(cap.cap, &live),
+            wave::verdicts(&conflicts, &planned),
+            problem::holds(&events),
+            by_branch,
+        ),
+        not_ready,
     );
     let mut plan = shuyi_crew_plan::plan(&graph, &running, &params);
     // An item a run works is never held: the planner leaves it out too.

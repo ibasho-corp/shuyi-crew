@@ -64,6 +64,8 @@ const LANDER_LOCK: &str = "lander.lock";
 const LANDER_HOLDER: &str = "lander.holder";
 const CLONE_ID: &str = "clone-id";
 const WATCH_PASS: &str = "watch.pass";
+const HANDLED: &str = "handled";
+const STOP_HOOK: &str = "stop-hook.json";
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,12 +418,92 @@ pub enum Kind {
         #[serde(flatten)]
         reported: Box<Reported>,
     },
+    /// The user set a course (ticket 3732): `goal` as they gave it,
+    /// unfolded into `items` (its blockers included), which `plan` takes
+    /// first, and nothing off it without `fill`. It replaces any earlier
+    /// course.
+    Course {
+        /// The goal as given: a milestone, ids, a range.
+        goal: String,
+        /// The items it unfolded to, in wave order.
+        items: Vec<String>,
+        /// Whether a slot the course leaves idle takes a ready item off it.
+        fill: bool,
+        /// The conductor's short title in the user's words ("3D
+        /// rendering"), the pane's goal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// The conductor's groups, each a name and its items.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<Group>,
+        /// The ids its items wait on that the project's graph doesn't list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
+        /// The worktree of the conductor that set it: its chat is the one
+        /// the stop hook continues.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
+    },
+    /// The course was ended (ticket 3732): the plan goes back to every
+    /// ready item.
+    CourseEnded {},
+    /// The user's attention (ticket 3732): `attended` or `hands-off`.
+    Mode {
+        /// `attended` or `hands-off`.
+        mode: String,
+    },
+    /// The user signed off `item`'s result at `patch` (ticket 3732): `land`
+    /// lands a sign-off item only while its patch is still this one.
+    SignOff {
+        /// The item.
+        item: String,
+        /// Its patch's identity, `sha256:<hex>` (`docs/course.md`).
+        patch: String,
+    },
+    /// The conductor hands out fix attempt `attempt` of `item` (ticket
+    /// 3732), answering the failure `after` (its event): a new execution.
+    Retry {
+        /// The item.
+        item: String,
+        /// Which fix attempt, from 1.
+        attempt: u32,
+        /// The failing event it answers.
+        after: String,
+    },
+    /// The user cleared `item`'s `failed` hold once its cause was fixed
+    /// (ticket 3732): its attempts count from after `after`, the last
+    /// failing event, which stays in the journal.
+    FailedCleared {
+        /// The item.
+        item: String,
+        /// The last failing event before the clear.
+        after: String,
+    },
+    /// `done` refused `item` (ticket 3714 writes it): a failure the retry
+    /// bound counts (ticket 3732).
+    DoneRefused {
+        /// The item.
+        item: String,
+        /// Why, in a line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
     /// written: `journal` prints its line as it was.
     #[serde(other)]
     Unknown,
+}
+
+/// A course's group (ticket 3732): a name the conductor wrote in the
+/// user's words, and its items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Group {
+    /// The name ("lighting").
+    pub name: String,
+    /// Its items.
+    pub items: Vec<String>,
 }
 
 /// A ref on `origin` and the commit it pointed at.
@@ -1137,6 +1219,43 @@ impl Store {
         let path = self.dir.join(WATCH_PASS);
         let new = self.dir.join(format!("{WATCH_PASS}.new"));
         fs::write(&new, format!("{at}\n")).map_err(|e| format!("{}: {e}", new.display()))?;
+        fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Records the conductor's last handled event, `E<n>` (ticket 3732):
+    /// the `--after` it gave `watch --until-event`. The stop hook takes
+    /// the events after it as not yet handled.
+    pub fn handled(&self, n: u64) -> Result<(), String> {
+        self.write_small(HANDLED, &format!("{n}\n"))
+    }
+
+    /// The conductor's last handled event's number, `None` when it never
+    /// said one here.
+    pub fn last_handled(&self) -> Option<u64> {
+        fs::read_to_string(self.dir.join(HANDLED))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// The stop hook's record (ticket 3732): the reasons it continued the
+    /// conductor's turn for since it last ran without `stop_hook_active`.
+    pub fn stop_hook_record(&self) -> String {
+        fs::read_to_string(self.dir.join(STOP_HOOK)).unwrap_or_default()
+    }
+
+    /// Writes the stop hook's record.
+    pub fn set_stop_hook_record(&self, text: &str) -> Result<(), String> {
+        self.write_small(STOP_HOOK, text)
+    }
+
+    /// Writes the small file `name` whole: a reader sees the old or the
+    /// new, never half.
+    fn write_small(&self, name: &str, text: &str) -> Result<(), String> {
+        let path = self.dir.join(name);
+        let new = self.dir.join(format!("{name}.new"));
+        fs::write(&new, text).map_err(|e| format!("{}: {e}", new.display()))?;
         fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -2372,7 +2491,43 @@ mod tests {
         ]
         .into_iter()
         .chain(samples_3708())
+        .chain(samples_3732())
         .collect()
+    }
+
+    /// The kinds ticket 3732 added.
+    fn samples_3732() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
+            Kind::Course {
+                goal: w(),
+                items: vec![w()],
+                fill: false,
+                title: None,
+                groups: Vec::new(),
+                outside: Vec::new(),
+                worktree: None,
+            },
+            Kind::CourseEnded {},
+            Kind::Mode { mode: w() },
+            Kind::SignOff {
+                item: w(),
+                patch: w(),
+            },
+            Kind::Retry {
+                item: w(),
+                attempt: 1,
+                after: w(),
+            },
+            Kind::FailedCleared {
+                item: w(),
+                after: w(),
+            },
+            Kind::DoneRefused {
+                item: w(),
+                why: None,
+            },
+        ]
     }
 
     /// The kinds ticket 3708 added.

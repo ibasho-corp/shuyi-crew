@@ -98,6 +98,31 @@
           "description": "Its footprint couldn't be read: never started.",
           "type": "string",
           "const": "no-footprint"
+        },
+        {
+          "description": "It needs the user (a decision, a setup, a sign-off), who is asked.",
+          "type": "string",
+          "const": "human"
+        },
+        {
+          "description": "It needs the user, who is away (hands-off): held, not asked.",
+          "type": "string",
+          "const": "hands-off"
+        },
+        {
+          "description": "Parked: starting it is the user's call.",
+          "type": "string",
+          "const": "parked"
+        },
+        {
+          "description": "It failed past its retry bound: the user clears it once its cause\nis fixed.",
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "description": "Off the course, which doesn't fill idle slots.",
+          "type": "string",
+          "const": "off-course"
         }
       ]
     },

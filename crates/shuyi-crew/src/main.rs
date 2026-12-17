@@ -17,11 +17,14 @@ mod charter;
 mod claim;
 mod config;
 mod context;
+mod course;
+mod endreport;
 mod harness_cmd;
 mod id;
 mod land;
 mod live;
 mod others;
+mod patch;
 mod plan;
 mod problem;
 mod process;
@@ -30,6 +33,7 @@ mod report;
 mod run;
 mod status;
 mod stderr;
+mod stophook;
 mod store;
 mod usage_cmd;
 mod watch;
@@ -81,7 +85,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}{COURSE}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -138,6 +142,14 @@ const SUBCOMMANDS: &[&str] = &[
     "problem",
     "report",
     "usage record",
+    "course",
+    "course --end",
+    "course --report",
+    "mode",
+    "retry",
+    "clear-failed",
+    "sign-off",
+    "stop-hook",
 ];
 
 /// Whether `words` start with a subcommand [`SUBCOMMANDS`] lists, the
@@ -165,6 +177,8 @@ fn help() -> String {
         .replace("{PROBLEM}", problem::HELP)
         .replace("{REPORT}", report::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
+        .replace("{COURSE}", course::HELP)
+        .replace("{STOPHOOK}", stophook::HELP)
 }
 
 /// A subcommand, its arguments checked.
@@ -183,6 +197,7 @@ enum Subcommand {
     Problem(problem::Args),
     Report(report::Args),
     Usage(usage_cmd::Args),
+    Course(course::Args),
 }
 
 fn main() -> ExitCode {
@@ -198,6 +213,7 @@ fn main() -> ExitCode {
     // taken out here, and checked once the project is read.
     // A blocking problem and a resolve change the plan (ticket 3708).
     let gated = charter::gated(&words)
+        || course::gated(&words)
         || (words.first() == Some(&"problem")
             && (words.contains(&"--blocking") || words.contains(&"--resolve")));
     let (words, gate) = if gated {
@@ -229,6 +245,7 @@ fn main() -> ExitCode {
     let texts = match &subcommand {
         Subcommand::Problem(args) => args.no_credential(),
         Subcommand::Live(live) => live.no_credential(),
+        Subcommand::Course(args) => args.no_credential(),
         _ => Ok(()),
     };
     if let Err(e) = texts {
@@ -238,6 +255,7 @@ fn main() -> ExitCode {
         let call = match &subcommand {
             Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
             Subcommand::Problem(args) => format!("problem {}", args.item()),
+            Subcommand::Course(args) => args.call(),
             _ => "claim".to_owned(),
         };
         if let Err(code) = charter::check(root, &config, gate, &call) {
@@ -255,6 +273,7 @@ fn main() -> ExitCode {
         Subcommand::Problem(args) => problem::run(root, args),
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
+        Subcommand::Course(args) => course::run(root, &config, args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     // Before the error, so a refusal's recovery stays the last line.
@@ -289,6 +308,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             });
         }
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
+        ["stop-hook"] => return Err(stophook::main()),
         _ if let Some(parsed) = harness_cmd::parse(words) => {
             return Err(match parsed {
                 Ok(args) => match harness_cmd::run(args) {
@@ -319,28 +339,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         ["charter"] => Subcommand::Charter(None),
         ["charter", "--as", worker] => Subcommand::Charter(Some((*worker).to_owned())),
         ["charter", ..] => return Err(usage("`charter` takes nothing, or `--as <worker>`")),
-        _ if let Some(parsed) = land::parse(words) => match parsed {
-            Ok(args) => Subcommand::Land(args),
-            Err(e) => return Err(usage(&e)),
-        },
-        _ if let Some(parsed) = report::parse(words) => match parsed {
-            Ok(args) => Subcommand::Report(args),
-            Err(e) => return Err(usage(&e)),
-        },
-        _ if let Some(parsed) = problem::parse(words) => match parsed {
-            Ok(args) => Subcommand::Problem(args),
-            Err(e) => return Err(usage(&e)),
-        },
-        _ if let Some(parsed) = usage_cmd::parse(words) => match parsed {
-            Ok(args) => Subcommand::Usage(args),
-            Err(e) => return Err(usage(&e)),
-        },
-        _ if let Some(parsed) = id::parse(words) => match parsed {
-            Ok(args) => Subcommand::Id(args),
-            Err(e) => return Err(usage(&e)),
-        },
-        _ if let Some(parsed) = live::parse(words) => match parsed {
-            Ok(live) => Subcommand::Live(live),
+        _ if let Some(parsed) = module(words) => match parsed {
+            Ok(subcommand) => subcommand,
             Err(e) => return Err(usage(&e)),
         },
         _ => return Err(unknown()),
@@ -359,7 +359,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
-        | Subcommand::Usage(_) => &[],
+        | Subcommand::Usage(_)
+        | Subcommand::Course(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -367,6 +368,29 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         }
     }
     Ok(subcommand)
+}
+
+/// `words` as a subcommand a module parses: `None` when none takes them.
+fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
+    if let Some(parsed) = land::parse(words) {
+        return Some(parsed.map(Subcommand::Land));
+    }
+    if let Some(parsed) = report::parse(words) {
+        return Some(parsed.map(Subcommand::Report));
+    }
+    if let Some(parsed) = problem::parse(words) {
+        return Some(parsed.map(Subcommand::Problem));
+    }
+    if let Some(parsed) = usage_cmd::parse(words) {
+        return Some(parsed.map(Subcommand::Usage));
+    }
+    if let Some(parsed) = course::parse(words) {
+        return Some(parsed.map(Subcommand::Course));
+    }
+    if let Some(parsed) = id::parse(words) {
+        return Some(parsed.map(Subcommand::Id));
+    }
+    live::parse(words).map(|parsed| parsed.map(Subcommand::Live))
 }
 
 /// Runs `subcommand` with `commands` in `root`.
@@ -406,7 +430,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
-        | Subcommand::Usage(_) => {
+        | Subcommand::Usage(_)
+        | Subcommand::Course(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -590,6 +615,8 @@ mod tests {
             report::HELP,
             usage_cmd::HELP,
             harness_cmd::HELP,
+            course::HELP,
+            stophook::HELP,
         ] {
             let first = block.lines().next().unwrap_or_default();
             assert!(first.starts_with("  shuyi-crew "), "{first:?}");
@@ -710,6 +737,13 @@ mod tests {
             &["problem", "0001", "--kind", "env", "--what", "w"],
             &["report", "0001", "--file", "r.json"],
             &["usage", "record", "--harness", "claude-code"],
+            &["course", "3D", "--fill"],
+            &["course", "--end"],
+            &["course", "--report"],
+            &["mode", "hands-off"],
+            &["retry", "0001"],
+            &["clear-failed", "0001"],
+            &["sign-off", "0001"],
         ] {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             assert!(subcommand(words, &args).is_ok(), "{words:?}");

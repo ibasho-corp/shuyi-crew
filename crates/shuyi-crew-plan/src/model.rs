@@ -270,6 +270,38 @@ pub struct Item {
     /// item whose ticket has no `agents:` key.
     #[serde(default = "one")]
     pub agents: u32,
+    /// What it needs of the user (ticket 3732), as the project says: a
+    /// [`Human::Decision`] or [`Human::Setup`] is held before its work
+    /// starts, a [`Human::SignOff`] once it is worked, before it lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human: Option<Human>,
+    /// Parked (ticket 3732): starting it is the user's call, so it is held
+    /// with [`Code::Parked`] until they unpark it, and never started.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub parked: bool,
+}
+
+/// Whether `b` is false: a field left out of the JSON when it is.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// What an item needs of the user (ticket 3732), read from the project
+/// (an engine ticket's `nick_input`, a game's open `AskBlocking` question
+/// or floor class).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Human {
+    /// A design decision only the user makes: held before its work starts.
+    Decision,
+    /// A setup step only the user takes (an account, a device, a key):
+    /// held before its work starts.
+    Setup,
+    /// The user looks at the result before it lands: worked like any
+    /// item, then held before it lands.
+    SignOff,
 }
 
 /// An item's agents when its ticket doesn't say.
@@ -289,7 +321,23 @@ impl Item {
             assumes: Vec::new(),
             doubted: Vec::new(),
             agents: 1,
+            human: None,
+            parked: false,
         }
+    }
+
+    /// Needing this of the user.
+    #[must_use]
+    pub fn with_human(mut self, human: Option<Human>) -> Self {
+        self.human = human;
+        self
+    }
+
+    /// Parked, or not.
+    #[must_use]
+    pub fn with_parked(mut self, parked: bool) -> Self {
+        self.parked = parked;
+        self
     }
 
     /// Blocked by these.
@@ -765,6 +813,97 @@ pub struct Params {
     /// `shuyi-crew.ron` names one: each used in place of [`crate::pair`].
     #[serde(default)]
     pub verdicts: Vec<Given>,
+    /// The course the user set (ticket 3732), if any: its items go first,
+    /// and without [`Course::fill`] nothing off it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub course: Option<Course>,
+    /// Whether the user answers now ([`Attention::Attended`], the default)
+    /// or is away ([`Attention::HandsOff`]).
+    #[serde(default)]
+    pub attention: Attention,
+    /// The items past their retry bound (ticket 3732), each with the
+    /// journal event of its last failure and its failed attempts: held
+    /// with [`Code::Failed`].
+    #[serde(default)]
+    pub failed: Vec<Failed>,
+    /// The [`Human::SignOff`] items whose work is done (their run wrote its
+    /// report) and not landed: each is held for the user's sign-off unless
+    /// it is in [`Params::signed_off`].
+    #[serde(default)]
+    pub worked: Vec<ItemId>,
+    /// The items the user signed off at their current patch.
+    #[serde(default)]
+    pub signed_off: Vec<ItemId>,
+    /// The items the project says aren't ready for a reason the graph
+    /// doesn't hold (a blocker outside it, its status), each with that
+    /// reason: held with [`Code::Blocked`].
+    #[serde(default)]
+    pub not_ready: Vec<(ItemId, String)>,
+}
+
+/// A course (ticket 3732): the items the user's goal unfolded to, its
+/// blockers included.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Course {
+    /// The items on it.
+    pub items: Vec<ItemId>,
+    /// Whether a slot the course leaves idle takes a ready item off it.
+    #[serde(default)]
+    pub fill: bool,
+}
+
+impl Course {
+    /// The course of `items`, no fill.
+    pub fn new(items: Vec<ItemId>) -> Self {
+        Self { items, fill: false }
+    }
+
+    /// Filling idle slots off the course, or not.
+    #[must_use]
+    pub fn with_fill(mut self, fill: bool) -> Self {
+        self.fill = fill;
+        self
+    }
+}
+
+/// Whether the user is there to answer (ticket 3732).
+#[non_exhaustive]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Attention {
+    /// Each item that needs the user is asked as it becomes ready, and
+    /// held with [`Code::Human`] until answered.
+    #[default]
+    Attended,
+    /// The user is away: each item that needs them is held with
+    /// [`Code::HandsOff`], nothing is asked, and nothing is assumed.
+    HandsOff,
+}
+
+/// An item past its retry bound (ticket 3732).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Failed {
+    /// The item.
+    pub item: ItemId,
+    /// Its last failure's journal event (`E12`).
+    pub last: String,
+    /// Its failed attempts since its hold was last cleared.
+    pub attempts: u32,
+}
+
+impl Failed {
+    /// `item`, failed `attempts` times, the last at event `last`.
+    pub fn new(item: impl Into<ItemId>, last: impl Into<String>, attempts: u32) -> Self {
+        Self {
+            item: item.into(),
+            last: last.into(),
+            attempts,
+        }
+    }
 }
 
 const fn unbounded() -> u32 {
@@ -798,7 +937,55 @@ impl Params {
             open_problems: Vec::new(),
             blocked_on_branch: Vec::new(),
             verdicts: Vec::new(),
+            course: None,
+            attention: Attention::Attended,
+            failed: Vec::new(),
+            worked: Vec::new(),
+            signed_off: Vec::new(),
+            not_ready: Vec::new(),
         }
+    }
+
+    /// On this course.
+    #[must_use]
+    pub fn with_course(mut self, course: Option<Course>) -> Self {
+        self.course = course;
+        self
+    }
+
+    /// With the user attended, or away.
+    #[must_use]
+    pub fn with_attention(mut self, attention: Attention) -> Self {
+        self.attention = attention;
+        self
+    }
+
+    /// With these items past their retry bound.
+    #[must_use]
+    pub fn with_failed(mut self, failed: Vec<Failed>) -> Self {
+        self.failed = failed;
+        self
+    }
+
+    /// With these items worked, not landed.
+    #[must_use]
+    pub fn with_worked(mut self, worked: Vec<ItemId>) -> Self {
+        self.worked = worked;
+        self
+    }
+
+    /// With these items signed off at their current patch.
+    #[must_use]
+    pub fn with_signed_off(mut self, signed_off: Vec<ItemId>) -> Self {
+        self.signed_off = signed_off;
+        self
+    }
+
+    /// With these items not ready, each for its reason.
+    #[must_use]
+    pub fn with_not_ready(mut self, not_ready: Vec<(ItemId, String)>) -> Self {
+        self.not_ready = not_ready;
+        self
     }
 
     /// Up to `sessions` building sessions.
@@ -893,6 +1080,22 @@ pub enum Code {
     /// is never started.
     #[serde(rename = "no-footprint")]
     NoFootprint,
+    /// It needs the user (ticket 3732): a decision or a setup before its
+    /// work starts, a sign-off before it lands. Attended, it is asked.
+    Human,
+    /// It needs the user, who is away (hands-off, ticket 3732): nothing is
+    /// asked, and it waits for the mode to return to attended.
+    #[serde(rename = "hands-off")]
+    HandsOff,
+    /// Parked: starting it is the user's call (ticket 3732).
+    Parked,
+    /// It failed past its retry bound (ticket 3732): the user clears it
+    /// once its cause is fixed.
+    Failed,
+    /// Off the course the user set, which doesn't fill idle slots (ticket
+    /// 3732).
+    #[serde(rename = "off-course")]
+    OffCourse,
 }
 
 /// Why an item waits, or why an edge is there: one line of at most

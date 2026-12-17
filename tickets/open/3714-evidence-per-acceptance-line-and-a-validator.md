@@ -79,6 +79,13 @@ report every finding with its confidence and severity and filter in a
 later step; `claude-api/shared/managed-agents-quickstarts/bug-hunter.md`,
 find, then prove).
 
+**From 3732 (done):** the retry bound counts a refused `done` as a
+failure: `done`, when it refuses, writes the journal kind 3732 reserved
+for it, `done-refused { item, why }` (`journal-event.v1.json`), and a
+blocking finding of the `validated` event this ticket adds joins
+`course::failure_of` beside it, with a test that one execution's
+findings count once (`docs/course.md`, *The retry bound*).
+
 ## Nick input
 
 None.

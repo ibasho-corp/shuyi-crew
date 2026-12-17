@@ -1,0 +1,280 @@
+# A course, the user's attention and the retry bound
+
+Ticket 3732. The conductor's loop runs without the user: it doesn't end
+while anything is ready, it follows a course the user set, and it asks
+the user only what their level says to. This page is the design; the
+`conduct` skill (`.claude/skills/conduct/`) is how a conductor uses it.
+
+It departs from Shuyi Engine's ADR-0187 in two places, said where they
+come: §2's planner gains a course, holds for the user and a retry bound
+(*The planner's inputs*), and §5's levels gain a mode beside them,
+hands-off (*Hands-off beside the levels*). No engine ADR is edited.
+
+## A course
+
+`shuyi-crew course <goal>... [--fill] [--title <words>] [--group
+<name>=<id>,<id>...]... --ack R<n>` sets the course. It is live state (a
+`course` event in the journal, [`live-state.md`](live-state.md)), so it
+quotes a fresh read id like every state-changing call
+([`charter.md`](charter.md)).
+
+- **The goal** is what the user named, or the ids the conductor chose
+  for what they said: a milestone (`3D`, any case), an id, ids `a,b`, or
+  a range `a-b` of ids written in digits alike. A phrase ("let's work
+  on 3D rendering today") is the conductor's to read: it reads the open
+  tickets, picks the ones that belong to the goal, and passes their ids.
+  No code matches words to tickets, and Shuyi Crew parses no ticket
+  file (`AGENTS.md`, rule 4).
+- **It unfolds** through the project's `graph` command
+  ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)): the goal's items and every
+  open item they wait on through `waits_for`, transitively, as one
+  graph, each in a wave (1 for an item that waits on nothing on the
+  course, else one more than the latest it waits on). A course whose
+  items wait on each other in a cycle is refused, naming it. An id an
+  item waits on that the listing doesn't hold (another repository's, or
+  one the project couldn't read) is kept as `outside`: never planned
+  here, and what waits on it stays blocked.
+- **`plan` takes the course's items first**, then orders them as
+  ADR-0187 §2 orders any items: rank, then critical-path length, so a
+  top-level blocker comes first. Without `--fill`, a ready item off the
+  course is held with code `off-course`, and a slot the course can't use
+  stays idle; with it, the slot takes the item after the course's own.
+- **The title and the groups** are the conductor's words, in the user's
+  terms: a short title ("3D rendering") and a few groups ("lighting",
+  "shadows"), each with its items, which must be on the course. They
+  are recorded in the event, so a compacted or restarted chat reads them
+  back from `status`, and the pane shows the title as today's goal
+  (0045, 0046).
+- **Its answer** lists the whole course, not only what runs: each item
+  with its wave and what the plan does with it now (runs, or held with
+  its code and why), the ids outside the listing, and the parked items.
+- `course --end --ack R<n>` ends it: `plan` offers every ready item
+  again. A new `course` replaces the one before.
+- **It is fixed when set.** 0055 grows it with the follow-up tickets
+  its workers write, once each parent lands; this page's course is the
+  input 0055 extends.
+
+A part of a goal no open ticket covers, as the conductor judges it, goes
+to 3737's plan step, which writes the tickets; `course` lists what it
+found and writes none.
+
+## What needs the user
+
+The project says what each item needs of the user, in its `graph`
+answer's `human`: `decision`, `setup` or `sign-off` (an engine ticket's
+`nick_input`; a game's open `AskBlocking` question or floor class,
+3712), and `parked`. `plan` reads them whether a course is set or not.
+
+| Need | Held | Code, attended | Code, hands-off | Freed by |
+|---|---|---|---|---|
+| `decision` | before its work starts | `human` | `hands-off` | the user's answer: the project no longer says it needs one |
+| `setup` | before its work starts | `human` | `hands-off` | the user's steps, done: likewise |
+| `sign-off` | once worked (its run wrote its report), before it lands | `human` | `hands-off` | `shuyi-crew sign-off <item> --ack R<n>`, at its patch now |
+| parked | always; never started | `parked` | `parked` | the user unparks it (`AGENTS.md` rule 3) |
+
+A hold for the user comes after an item's blockers: an item is asked
+once it would otherwise run, and `blocked` is its code until then. A
+parked item's code is `parked` first, blocked or not: unparking is a
+question whenever it is asked. The rest of the graph runs meanwhile; the
+loop waits on the user only when nothing else is ready.
+
+### The sign-off and the patch's identity
+
+`land` refuses a `sign-off` item (exit 3) unless the journal holds the
+user's sign-off for its patch now (`docs/decisions.md`, 2026-12-03),
+whatever it lands on. An item whose diff changes `shuyi-crew.ron`,
+landing on a local `main`, is a sign-off item too: 0031 held it with no
+answer that unlocks it, and the sign-off is that unlock. Under
+`land.to: PullRequest`, 0054 later makes `land` push a sign-off item for
+its pull request and hold only the merge; until then the refusal stands
+as written.
+
+The patch's identity is the SHA-256 of `git diff --no-color
+--no-ext-diff -U0 --binary` from the branch's merge base with the main
+it lands on (`origin/<main>` by pull request) to its head, with:
+
+- each hunk header's line numbers (and its section text) dropped;
+- each text file's `index` line dropped, since its blob ids change when
+  the main changes other lines of the file; a binary change keeps its
+  whole content;
+- each hunk tagged with its place in the base file without a line
+  number: how many earlier places in that file hold the same text as
+  its removed lines, or, for a pure insertion, as the line above it.
+
+So a rebase that moves the change, or changes only the lines around it,
+keeps the sign-off (no context line is in the patch), and lines added
+or removed elsewhere don't move a tag; two patches making one change at
+two places that read alike differ; and any change to the patch makes
+the sign-off stale, whitespace included (`git patch-id` would ignore
+whitespace), so a resumed run or a direct call can't land a result the
+user never saw.
+
+## Hands-off beside the levels
+
+`shuyi-crew mode hands-off|attended --ack R<n>` (live state, a `mode`
+event). Attended is the default.
+
+- **Hands-off** holds every item that needs the user with code
+  `hands-off`, asks nothing, never assumes the answer of a design
+  decision and never crosses the floor. A parked item stays `parked`.
+  The end report lists what waits on the user.
+- **Back to attended**, the held questions are asked, three at a time.
+- **It differs from `one-shot`** (3712): one-shot assumes and tells;
+  hands-off holds.
+- **The level still rules what is asked** (ADR-0187 §5): the loop
+  never asks less than the level says, and an `engineer` level is asked
+  every edge the planner adds or doubts. The engine keeps its fixed
+  profile. ADR-0187 §5 has levels only; hands-off is a mode beside
+  them, which decides *when* the user is asked, never *what*.
+- **The review level** (0054) is another switch: it decides which
+  worked items need the user's look before they land, and makes those
+  `sign-off`; the mode decides when the user is asked. Hands-off holds
+  a `sign-off` whatever its source, never lowers the review level, and a
+  review level never answers a `decision` or a `setup` or crosses the
+  floor. A sign-off this page requires itself (a diff changing
+  `shuyi-crew.ron` landing on a local `main`) and 3737's batch sign-off
+  stand at every review level, `one-shot` included.
+
+## The retry bound
+
+Verification earns its cost as one completion check, specific failures
+sent back, and bounded retries ("Unhobbling agent harnesses", 2026-12-08).
+An item whose failure is environmental (a broken command in
+`shuyi-crew.ron`, a flaky replay) would otherwise be retried as long as
+the autopilot runs. The bound stops one item from cycling; it doesn't
+stop the loop.
+
+- **A failure** is an item's failed landing step (`land-step`, `ok:
+  false`), its refused `done` (`done-refused`, which 3714's `done`
+  writes) or a blocking validator finding (3714's `validated`, which
+  joins the count when 3714 adds it).
+- **Failures count per execution:** the item's first run, and each
+  retry the conductor hands out with `shuyi-crew retry <item> --ack
+  R<n>`, which writes `retry { item, attempt, after }` naming the
+  failure it answers. However many failures one execution reports (a
+  resumed `done` on the same commit, one result read twice), they count
+  once; each execution that fails counts, whether or not its head moved,
+  so a broken check that fails without the commit changing still reaches
+  the bound.
+- **Not attempts:** a `capped` session, an `errored` or
+  `ended-unfinished` one (3708, each with its own bound there), a held
+  push and a `land-queued` (0031's, exit 3). `rework` events are never
+  counted: they record a redo another item caused, not a defect of the
+  item's own; the end report shows them beside the count.
+- **The bound** is `retry.bound` in `shuyi-crew.ron`, 2 fix attempts by
+  default. Past it (more failed executions than the first run and the
+  bound's retries), `plan` holds the item with code `failed`, naming its
+  last failing event, and the rest of the graph keeps running.
+- **A retry's brief** carries the failing run (`retry` prints the
+  failure and where its output is) and says once: "attempt n of N; past
+  N the item is held with this failure and the rest of the course goes
+  on". A worker can see the bound it works under.
+- **Clearing it** is the user's, once its cause is fixed: `shuyi-crew
+  clear-failed <item> --ack R<n>` writes `failed-cleared { item, after
+  }`, naming the last failing event; attempts count from after it, the
+  failure events stay, and the item is ready again. The conduct skill
+  runs it only on the user's word. It is a stop for a cycling item, not
+  the floor, so nothing beyond that and the fresh read guards it.
+
+## The planner's inputs
+
+ADR-0187 §2's planner takes a graph, the running items and its
+parameters. `shuyi-crew-plan` (pure, `no_std`, `AGENTS.md` rule 7) adds:
+
+- on an `Item`: `human: Option<Human>` (`Decision`, `Setup`, `SignOff`)
+  and `parked`;
+- in `Params`: the `course` (its items, and `fill`), the user's
+  `attention` (`Attended`, `HandsOff`), the items past their bound
+  (`failed`, each with its last failing event and its attempts), the
+  sign-off items `worked` and those `signed_off` at their patch now, and
+  the items the project says `not_ready` for a reason the graph doesn't
+  hold;
+- the codes `human`, `hands-off`, `parked`, `failed` and `off-course`,
+  pure data in plan/v1 ([`schemas/plan.v1.json`](schemas/plan.v1.json));
+- `unfold`, the course's closure, which refuses a cycle.
+
+The program reads the journal for these (the last `course` or
+`course-ended`, the last `mode`, the failures, `retry`,
+`failed-cleared` and `sign-off` events) and the project's `graph`
+answer, and adds the course's items that aren't ready to the graph, each
+waiting for what the project says, so the plan names every course item
+with its hold.
+
+A sign-off item worked and waiting for the user frees its slot: its
+worker is done, so its run isn't counted against the cap.
+
+## The loop doesn't end while anything is ready
+
+The conduct skill's loop goes on after each wave until `plan` has
+nothing to run and nothing runs. Where the harness has a `Stop` hook,
+Shuyi Studio's mod registers `shuyi-crew stop-hook` on the conductor's
+own chat (in the mod, never a project's tracked settings, ADR-0210). It
+reads the hook's JSON on its standard input (`session_id`, `cwd`,
+`stop_hook_active`) and continues the turn with the next action only
+when:
+
+- `plan` admits an item into a free slot now: ready items a full cap
+  holds are no reason, so the turn ends, and the harness's own
+  notification of a worker's end resumes the conductor (3708's
+  `harnesses.ron` says which harness has one; where none does, the loop
+  lives in the workflow script, and no text promises a notification); or
+- the journal has an event the conduct skill's table acts on after the
+  conductor's last handled one: the `--after E<n>` it last gave `watch
+  --until-event`, which the store keeps (`handled`).
+
+A user's interrupt runs no `Stop` hook (Claude Code runs `Interrupt`
+instead), and `stop_hook_active` says only that a stop hook already
+continued the turn, so the hook doesn't end the turn on it alone. It
+keeps, in the store (`stop-hook.json`), every reason it has continued
+for (each event, each item admitted) since it last ran without
+`stop_hook_active`, which clears the set, and with `stop_hook_active`
+set continues again only for a reason not in the set. A reason the
+conductor doesn't act on then ends the turn instead of looping, and two
+such reasons can't take turns; Claude Code's cap of eight continuations
+in a row is a backstop, not the guard.
+
+It acts only while a course is set, and only on the chat of the
+conductor that set it (the course event's `worktree`). It fails open
+(`AGENTS.md` rule 6): without a `shuyi-crew.ron`, or on any error, it
+prints nothing and exits 0, and the turn ends. A harness with no `Stop`
+hook loops in its workflow script or skill only.
+
+## The end report
+
+`shuyi-crew course --report` writes it for the user, who reads no code
+and wants no technical question (`AGENTS.md`). Its form:
+
+1. **One outcome sentence:** landed N of M; what is open and why (how
+   many wait on the user, failed too often, wait on other work, are
+   ready to run).
+2. **What the user must do,** one plain sentence and one action each,
+   the one that frees the most items first: a decision to answer, a
+   setup checklist to follow, a result to look at and sign off, a parked
+   item to start or not, a failed item whose cause to fix before it is
+   cleared.
+3. **The problems** the runs reported, not yet resolved (every open
+   one, not only those on failed items), and the items redone because
+   other work changed under them, beside their failed attempts.
+4. **What was assumed or turned on,** each with how to turn it off:
+   hands-off, `--fill`, the retry bound, work waiting outside the
+   listing.
+5. **Where the details are:** `status` and the journal.
+
+No hold code or ref appears without a plain clause saying what it
+means: a journal event is "journal event E12, the record of …". 0055
+adds a block after what the user must do, for the follow-ups the course
+took.
+
+## The events
+
+Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-crew/schemas/journal-event.v1.json):
+
+| Kind | Written by | Says |
+|---|---|---|
+| `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree |
+| `course-ended` | `course --end` | no course now |
+| `mode` | `mode` | `attended` or `hands-off` |
+| `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |
+| `retry` | `retry` | the item, which fix attempt, the failing event it answers |
+| `failed-cleared` | `clear-failed` | the item and its last failing event |
+| `done-refused` | 3714's `done` | a refused `done`: a failure the bound counts |

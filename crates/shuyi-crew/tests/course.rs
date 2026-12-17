@@ -1,0 +1,556 @@
+//! A course, the user's attention, the retry bound and the stop hook
+//! (ticket 3732), on fixture projects: git repositories in temporary
+//! folders whose commands print files the test writes (no network, no
+//! engine). The project's `graph` command prints `graph.json`, every open
+//! item; its `items` command prints `items.txt`, the ready ones.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn crew(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = crew(dir, args);
+    assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+}
+
+/// `args` with a fresh read id: `charter` run first (ticket 3705).
+fn acked(dir: &Path, args: &[&str]) -> String {
+    let charter = ok(dir, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id in:\n{charter}"))
+        .to_owned();
+    let mut all: Vec<&str> = args.to_vec();
+    all.extend(["--ack", &read]);
+    ok(dir, &all)
+}
+
+/// The command printing the file `path`.
+fn print_file(path: &str) -> String {
+    if cfg!(windows) {
+        format!("type {}", path.replace('/', "\\"))
+    } else {
+        format!("cat {path}")
+    }
+}
+
+fn ignoring(command: &str, placeholder: &str) -> String {
+    if cfg!(windows) {
+        format!("{command} & rem {placeholder}")
+    } else {
+        format!("{command} # {placeholder}")
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("course")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("fp")).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+fn write(dir: &Path, file: &str, text: &str) {
+    fs::write(dir.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The project's `shuyi-crew.ron`, each session needing `cores` cores.
+fn ron(cores: u32) -> String {
+    format!(
+        "(\n    version: 1,\n    commands: (\n        items: {:?},\n        \
+         items_none: Some(\"No ticket is ready.\"),\n        footprint: {:?},\n        \
+         conflicts: {:?},\n        graph: Some({:?}),\n        checks: [],\n    ),\n    \
+         session: Some((cores: {cores}, memory_mib: 1, disk_mib: 1)),\n)\n",
+        print_file("items.txt"),
+        print_file("fp/{id}.json"),
+        ignoring(&print_file("conflicts.json"), "{ids}"),
+        print_file("graph.json"),
+    )
+}
+
+/// A project of `graph` (every open item), the ready ones `ready`, each
+/// writing a file of its own.
+fn project(dir: &Path, graph: &Value, ready: &[&str]) {
+    write(dir, "shuyi-crew.ron", &ron(1));
+    write(dir, "graph.json", &graph.to_string());
+    write(dir, "conflicts.json", &json!({"pairs": []}).to_string());
+    ready_now(dir, ready);
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+}
+
+/// `ready` are the ready items now, each with a footprint of its own.
+fn ready_now(dir: &Path, ready: &[&str]) {
+    let listing = if ready.is_empty() {
+        "No ticket is ready.\n".to_owned()
+    } else {
+        ready.join("\n") + "\n"
+    };
+    write(dir, "items.txt", &listing);
+    for id in ready {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+}
+
+fn plan(dir: &Path, agents: &str) -> Value {
+    let out = ok(dir, &["plan", "--json", "--agents", agents]);
+    serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"))
+}
+
+/// The code `plan` holds `item` with.
+fn code(plan: &Value, item: &str) -> String {
+    plan["held"]
+        .as_array()
+        .and_then(|held| held.iter().find(|h| h["item"] == item))
+        .map_or_else(
+            || format!("not held: {plan}"),
+            |h| h["why"]["code"].as_str().unwrap_or_default().to_owned(),
+        )
+}
+
+fn events(dir: &Path) -> Vec<Value> {
+    ok(dir, &["journal"])
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect()
+}
+
+/// The 3D milestone: 0002 waits on 0001 (another milestone), 0003 on
+/// 0002; 0004 is off the course, ready.
+fn milestone() -> Value {
+    json!({"items": [
+        {"id": "0001", "title": "the mesh format", "milestone": "core"},
+        {"id": "0002", "title": "lighting", "milestone": "3D", "waits_for": ["0001"]},
+        {"id": "0003", "title": "shadows", "milestone": "3D", "waits_for": ["0002"]},
+        {"id": "0004", "title": "audio", "milestone": "audio"},
+    ]})
+}
+
+#[test]
+fn a_course_lists_its_blockers_first_and_runs_nothing_off_it_without_fill() {
+    let dir = folder("milestone");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    let answer = acked(&dir, &["course", "3D"]);
+    let lines: Vec<&str> = answer.lines().collect();
+    assert!(lines[0].contains("3 items"), "{answer}");
+    assert!(
+        lines[1].starts_with("wave 1  0001  the mesh format  runs now"),
+        "{answer}"
+    );
+    assert!(
+        lines[2].starts_with("wave 2  0002  lighting  held (blocked)"),
+        "{answer}"
+    );
+    assert!(
+        lines[3].starts_with("wave 3  0003  shadows  held (blocked)"),
+        "{answer}"
+    );
+    let p = plan(&dir, "2");
+    assert_eq!(p["run"], json!(["0001"]));
+    assert_eq!(code(&p, "0004"), "off-course");
+    assert_eq!(code(&p, "0003"), "blocked");
+    // With --fill, the idle slot takes 0004, after the course's own.
+    acked(&dir, &["course", "3D", "--fill"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0001", "0004"]));
+    // Ended: every ready item again.
+    acked(&dir, &["course", "--end"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0001", "0004"]));
+}
+
+#[test]
+fn a_course_without_a_fresh_ack_is_refused_and_journals_nothing() {
+    let dir = folder("ack");
+    project(&dir, &milestone(), &["0001"]);
+    let out = crew(&dir, &["course", "3D"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let out = crew(&dir, &["course", "3D", "--ack", "R99"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(!events(&dir).iter().any(|e| e["kind"] == "course"));
+    // A cycle in the course is refused too, naming it.
+    let cycle = json!({"items": [
+        {"id": "0001", "waits_for": ["0002"]},
+        {"id": "0002", "waits_for": ["0001"]},
+    ]});
+    write(&dir, "graph.json", &cycle.to_string());
+    let charter = ok(&dir, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_default()
+        .to_owned();
+    let out = crew(&dir, &["course", "0001", "--ack", &read]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("in a cycle: 0001 → 0002 → 0001"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_course_on_ids_keeps_its_title_and_groups_and_status_gives_them_back() {
+    let dir = folder("titled");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(
+        &dir,
+        &[
+            "course",
+            "0002,0003",
+            "--title",
+            "3D rendering",
+            "--group",
+            "lighting=0001,0002",
+            "--group",
+            "shadows=0003",
+        ],
+    );
+    let course = events(&dir)
+        .into_iter()
+        .find(|e| e["kind"] == "course")
+        .unwrap_or_else(|| panic!("no course event"));
+    assert_eq!(course["title"], "3D rendering");
+    assert_eq!(course["items"], json!(["0001", "0002", "0003"]));
+    assert_eq!(
+        course["groups"][0],
+        json!({"name": "lighting", "items": ["0001", "0002"]})
+    );
+    // A restarted chat reads them back from `status`.
+    let status = ok(&dir, &["status"]);
+    assert!(status.contains("course       3D rendering ("), "{status}");
+    assert!(
+        status.contains("groups       lighting (0001, 0002); shadows (0003)"),
+        "{status}"
+    );
+    assert!(status.contains("mode         attended"), "{status}");
+    let json: Value =
+        serde_json::from_str(&ok(&dir, &["status", "--json"])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(json["course"]["title"], "3D rendering");
+    // A group naming an item off the course is refused.
+    let out = crew(
+        &dir,
+        &["course", "0002", "--group", "x=0004", "--ack", "R1"],
+    );
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+}
+
+/// A course of a parked item, a decision, a sign-off and two plain ones.
+fn needs_the_user() -> Value {
+    json!({"items": [
+        {"id": "0001", "title": "plain"},
+        {"id": "0002", "title": "the art style", "human": "decision"},
+        {"id": "0003", "title": "after the art style", "waits_for": ["0002"]},
+        {"id": "0004", "title": "a parked idea", "parked": true},
+        {"id": "0005", "title": "the store account", "human": "setup"},
+    ]})
+}
+
+#[test]
+fn attended_a_decision_is_asked_once_and_held_while_the_rest_runs() {
+    let dir = folder("attended");
+    project(&dir, &needs_the_user(), &["0001", "0002", "0005"]);
+    acked(&dir, &["course", "0001,0002,0003,0004,0005"]);
+    let p = plan(&dir, "4");
+    assert_eq!(p["run"], json!(["0001"]));
+    assert_eq!(code(&p, "0002"), "human");
+    assert_eq!(code(&p, "0005"), "human");
+    assert_eq!(code(&p, "0003"), "blocked");
+    // Parked: held with its own code, whatever the mode.
+    assert_eq!(code(&p, "0004"), "parked");
+    // Once answered (the project's graph no longer says it needs the
+    // user), it runs.
+    let mut answered = needs_the_user();
+    if let Some(item) = answered["items"][1].as_object_mut() {
+        item.remove("human");
+    }
+    write(&dir, "graph.json", &answered.to_string());
+    let p = plan(&dir, "4");
+    assert_eq!(p["run"], json!(["0002", "0001"]));
+}
+
+#[test]
+fn hands_off_holds_every_item_that_needs_the_user_and_the_end_report_lists_them() {
+    let dir = folder("hands-off");
+    project(&dir, &needs_the_user(), &["0001", "0002", "0005"]);
+    acked(
+        &dir,
+        &["course", "0001,0002,0003,0004,0005", "--title", "the store"],
+    );
+    let said = acked(&dir, &["mode", "hands-off"]);
+    assert!(said.contains("nothing is asked"), "{said}");
+    let p = plan(&dir, "4");
+    assert_eq!(p["run"], json!(["0001"]));
+    assert_eq!(code(&p, "0002"), "hands-off");
+    assert_eq!(code(&p, "0005"), "hands-off");
+    assert_eq!(code(&p, "0004"), "parked");
+    let report = ok(&dir, &["course", "--report"]);
+    let first = report.lines().next().unwrap_or_default();
+    assert_eq!(
+        first,
+        "Landed 0 of 5 items for \"the store\"; open: 3 wait on you, 1 wait on other work, 1 are ready to run."
+    );
+    // The decision frees 0003, so it comes first.
+    let asks: Vec<&str> = report.lines().filter(|l| l.starts_with("- 000")).collect();
+    assert!(
+        asks[0].starts_with("- 0002 (the art style) needs a design decision"),
+        "{report}"
+    );
+    assert!(asks[0].contains("frees 1 more item"), "{report}");
+    assert!(
+        report.contains("0004 (a parked idea) is parked"),
+        "{report}"
+    );
+    assert!(report.contains("Hands-off mode is on"), "{report}");
+    // Back to attended: asked again (code human).
+    acked(&dir, &["mode", "attended"]);
+    assert_eq!(code(&plan(&dir, "4"), "0002"), "human");
+}
+
+/// Appends `kind` (with its fields) to the journal, as a run would.
+fn journal(dir: &Path, n: u32, kind: &Value) {
+    let common = git(dir, &["rev-parse", "--git-common-dir"]);
+    let store = dir.join(common).join("shuyi-crew");
+    fs::create_dir_all(&store).unwrap_or_else(|e| panic!("{e}"));
+    let mut line = json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": "t0001", "head": "h1"});
+    if let (Some(line), Some(kind)) = (line.as_object_mut(), kind.as_object()) {
+        line.extend(kind.clone());
+    }
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(store.join("journal.jsonl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    writeln!(file, "{line}").unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn an_item_failing_past_its_bound_is_held_failed_until_the_user_clears_it() {
+    let dir = folder("failed");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    let refused = json!({"kind": "done-refused", "item": "0001"});
+    journal(&dir, 1, &refused);
+    journal(
+        &dir,
+        2,
+        &json!({"kind": "retry", "item": "0001", "attempt": 1, "after": "E1"}),
+    );
+    journal(&dir, 3, &refused);
+    // Two failed executions, one retry left: a retry says which attempt.
+    let retry = acked(&dir, &["retry", "0001"]);
+    assert!(
+        retry.contains("attempt 2 of 2; past 2 the item is held with this failure"),
+        "{retry}"
+    );
+    let n = events(&dir).len();
+    journal(&dir, u32::try_from(n + 1).unwrap_or(0), &refused);
+    let p = plan(&dir, "2");
+    assert_eq!(code(&p, "0001"), "failed");
+    // The rest still runs.
+    assert_eq!(p["run"], json!(["0004"]));
+    // Past the bound, no retry is handed out.
+    let out = crew(&dir, &["retry", "0001", "--ack", "R1"]);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    // Cleared: ready again, the failures still in the journal.
+    acked(&dir, &["clear-failed", "0001"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0001", "0004"]));
+    let failures = events(&dir)
+        .iter()
+        .filter(|e| e["kind"] == "done-refused")
+        .count();
+    assert_eq!(failures, 3);
+}
+
+#[test]
+fn a_sign_off_item_is_worked_then_held_for_the_user_before_it_lands() {
+    let dir = folder("sign-off");
+    let graph = json!({"items": [
+        {"id": "0001", "title": "plain"},
+        {"id": "0003", "title": "the title screen", "human": "sign-off"},
+    ]});
+    project(&dir, &graph, &["0001", "0003"]);
+    // Not worked yet: it runs like any item.
+    assert_eq!(plan(&dir, "4")["run"], json!(["0001", "0003"]));
+    // Its run started and wrote its report: held for the user's look,
+    // its slot free.
+    let worktree = dir.to_string_lossy().into_owned();
+    journal(
+        &dir,
+        1,
+        &json!({"kind": "start", "item": "0003", "worktree": worktree}),
+    );
+    journal(
+        &dir,
+        2,
+        &json!({"kind": "report", "item": "0003", "start": "E1", "report": "out/x",
+                "paths": "out/y", "changed": 1, "outside": 0, "first": [], "most_at_once": 1}),
+    );
+    let p = plan(&dir, "1");
+    assert_eq!(code(&p, "0003"), "human");
+    assert_eq!(p["run"], json!(["0001"]));
+    let why = p["held"]
+        .as_array()
+        .and_then(|h| h.iter().find(|h| h["item"] == "0003"))
+        .map_or(Value::Null, |h| h["why"]["line"].clone());
+    assert!(
+        why.as_str()
+            .unwrap_or_default()
+            .contains("the user's sign-off on its result before it lands"),
+        "{why}"
+    );
+}
+
+/// Runs the stop hook in `dir` with `active`, its JSON on standard input;
+/// what it printed.
+fn stop_hook(dir: &Path, active: bool) -> String {
+    let input = json!({
+        "session_id": "conductor",
+        "hook_event_name": "Stop",
+        "cwd": dir.to_string_lossy(),
+        "stop_hook_active": active,
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .arg("stop-hook")
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input.to_string().as_bytes())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// The machine fits no session: every ready item waits for the cap.
+fn cap_full(dir: &Path) {
+    write(dir, "shuyi-crew.ron", &ron(1_000_000));
+}
+
+#[test]
+fn with_the_cap_full_the_stop_hook_lets_the_turn_end_and_a_free_slot_continues_it() {
+    let dir = folder("stop-cap");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(&dir, &["course", "0001,0004"]);
+    cap_full(&dir);
+    assert_eq!(stop_hook(&dir, false), "");
+    // A slot frees: the next plan admits an item, so the turn goes on.
+    write(&dir, "shuyi-crew.ron", &ron(1));
+    let said = stop_hook(&dir, false);
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert_eq!(v["decision"], "block");
+    assert!(
+        v["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("admits 0001 into a free slot"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_stop_hook_continues_once_for_each_unhandled_event_then_lets_the_turn_end() {
+    let dir = folder("stop-events");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(&dir, &["course", "0001,0004"]);
+    cap_full(&dir);
+    // One unhandled event: continued once.
+    ok(&dir, &["problem", "0001", "--kind", "env", "--what", "a"]);
+    let a = stop_hook(&dir, false);
+    assert!(a.contains("journal event E"), "{a}");
+    assert_eq!(stop_hook(&dir, true), "");
+    // Two, A and B: A, then B, then the turn ends, never A again.
+    ok(&dir, &["problem", "0004", "--kind", "env", "--what", "b"]);
+    let first = stop_hook(&dir, false);
+    let second = stop_hook(&dir, true);
+    let third = stop_hook(&dir, true);
+    let id = |s: &str| {
+        s.split("journal event ")
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_ne!(id(&first), id(&second), "{first}\n{second}");
+    assert!(!id(&second).is_empty(), "{second}");
+    assert_eq!(third, "");
+    // Handled (the conductor waits past the last one): nothing to continue
+    // for, a turn that ended on its own included.
+    let last = events(&dir)
+        .last()
+        .and_then(|e| e["id"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    waits_past(&dir, &last);
+    assert_eq!(stop_hook(&dir, false), "");
+}
+
+/// Starts `watch --until-event --after <last>`, as the conductor does,
+/// until it has kept `last` as the conductor's last handled event; then
+/// stops it (it waits for a later event, which never comes here).
+fn waits_past(dir: &Path, last: &str) {
+    let common = git(dir, &["rev-parse", "--git-common-dir"]);
+    let handled = dir.join(common).join("shuyi-crew").join("handled");
+    let mut watcher = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["watch", "--until-event", "--after", last, "--every", "1"])
+        .current_dir(dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let want = last.trim_start_matches('E');
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while fs::read_to_string(&handled).map_or(true, |t| t.trim() != want) {
+        if std::time::Instant::now() > deadline {
+            let _ = watcher.kill();
+            panic!("the watcher never kept {last}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = watcher.kill();
+    let _ = watcher.wait();
+}
+
+#[test]
+fn without_a_course_or_a_project_the_stop_hook_does_nothing() {
+    let dir = folder("stop-none");
+    project(&dir, &milestone(), &["0001"]);
+    assert_eq!(stop_hook(&dir, false), "");
+    let bare = folder("stop-bare");
+    assert_eq!(stop_hook(&bare, false), "");
+}

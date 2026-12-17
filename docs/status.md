@@ -16,6 +16,8 @@ In this order:
 | Part | From |
 |---|---|
 | `brief` | the project's brief (a game's) or north star line (the engine's), as `commands.brief` prints it |
+| `course` | the course in force ([`course.md`](course.md), ticket 3732): its event as a ref, the conductor's title in the user's words, the goal, how many items, whether it fills idle slots, and the conductor's groups, so a restarted chat reads them back; `null` when none is |
+| `mode` | `attended` or `hands-off` (ticket 3732); the text shows it while a course is set or the user is away |
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `running` | each live run: its item, its branch, the resources it holds |
@@ -120,7 +122,7 @@ at their widest.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any

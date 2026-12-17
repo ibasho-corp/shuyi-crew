@@ -98,7 +98,9 @@ pub const HELP: &str = "\
                                   the loop, until the first pass after which
                                   the journal holds an event the conduct
                                   skill acts on with an id after E<n>,
-                                  whoever wrote it: exit 0, printing them
+                                  whoever wrote it: exit 0, printing them;
+                                  E<n> is kept as the conductor's last
+                                  handled event, which the stop hook reads
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -596,6 +598,13 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             fetch,
             until,
         } => loop {
+            // The conductor's last handled event, for the stop hook (ticket
+            // 3732): what it waits past is what it has handled.
+            if let Some(n) = until
+                && store.last_handled() != Some(n)
+            {
+                store.handled(n)?;
+            }
             let (events, notes) =
                 watch_pass(&store, root, &writer, config, base.as_deref(), fetch)?;
             for note in notes {

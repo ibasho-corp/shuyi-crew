@@ -723,4 +723,245 @@
             edges: [],
         )),
     ),
+    (
+        name: "a course takes its blockers first and runs nothing off it",
+        graph: (
+            items: [
+                (id: "1", rank: 5),
+                (id: "2", blocked_by: ["1"]),
+                (id: "3"),
+            ],
+        ),
+        params: (cap: 3, course: Some((items: ["1", "2"]))),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (open)",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: r#off-course,
+                        line: "3 waits: off the course (`--fill` lets an idle slot take it)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "a course that fills gives an idle slot to an item off it, after its own",
+        graph: (
+            items: [
+                (id: "1", rank: 5),
+                (id: "2", rank: 5),
+                (id: "3"),
+            ],
+        ),
+        params: (cap: 3, course: Some((items: ["1", "2"], fill: true))),
+        plan: Some((
+            run: [
+                "1",
+                "2",
+                "3",
+            ],
+            speculative: [],
+            held: [],
+            edges: [],
+        )),
+    ),
+    (
+        name: "attended, a decision is held with code human and the rest runs",
+        graph: (items: [(id: "1", human: Some(decision)), (id: "2")]),
+        params: (cap: 3),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: human,
+                        line: "1 waits: needs a decision only the user makes, before it starts",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "hands-off, every item that needs the user is held with code hands-off",
+        graph: (
+            items: [
+                (id: "1", human: Some(decision)),
+                (id: "2", human: Some(setup)),
+                (id: "3", human: Some(r#sign-off)),
+                (id: "4", human: Some(r#sign-off)),
+                (id: "5"),
+            ],
+        ),
+        params: (cap: 5, attention: r#hands-off, worked: ["3"]),
+        plan: Some((
+            run: [
+                "4",
+                "5",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: r#hands-off,
+                        line: "1 waits: needs a decision only the user makes, before it starts; hands-off, so it is held, not asked",
+                    ),
+                ),
+                (
+                    item: "2",
+                    why: (
+                        code: r#hands-off,
+                        line: "2 waits: needs a setup step only the user takes, before it starts; hands-off, so it is held, not asked",
+                    ),
+                ),
+                (
+                    item: "3",
+                    why: (
+                        code: r#hands-off,
+                        line: "3 waits: worked; needs the user\'s sign-off on its result before it lands; hands-off, so it is held, not asked",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "a sign-off item is held once worked, until signed off at its patch",
+        graph: (
+            items: [
+                (id: "1", human: Some(r#sign-off)),
+                (id: "2", human: Some(r#sign-off)),
+            ],
+        ),
+        params: (cap: 3, worked: ["1", "2"], signed_off: ["2"]),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: human,
+                        line: "1 waits: worked; needs the user\'s sign-off on its result before it lands",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "a parked item is held with code parked, blocked or not",
+        graph: (
+            items: [
+                (id: "1", parked: true),
+                (id: "2", parked: true, blocked_by: ["1"]),
+            ],
+        ),
+        params: (cap: 3),
+        plan: Some((
+            run: [],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: parked,
+                        line: "1 waits: parked: starting it is the user\'s call",
+                    ),
+                ),
+                (
+                    item: "2",
+                    why: (
+                        code: parked,
+                        line: "2 waits: parked: starting it is the user\'s call; blocked by 1 (open)",
+                    ),
+                ),
+            ],
+            edges: [
+                (
+                    from: "1",
+                    to: "2",
+                    kind: Hard,
+                    why: (
+                        code: blocked,
+                        line: "2 waits: blocked by 1 (open)",
+                    ),
+                    doubted: false,
+                ),
+            ],
+        )),
+    ),
+    (
+        name: "an item past its retry bound is held with code failed and the rest runs",
+        graph: (items: [(id: "1"), (id: "2")]),
+        params: (cap: 3, failed: [(item: "1", last: "E12", attempts: 3)]),
+        plan: Some((
+            run: [
+                "2",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "1",
+                    why: (
+                        code: failed,
+                        line: "1 waits: failed 3 attempts, past the retry bound; last failure E12: fix its cause, then `shuyi-crew clear-failed 1`",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
+    (
+        name: "an item the project says isn't ready is held with its reason",
+        graph: (items: [(id: "1"), (id: "2")]),
+        params: (cap: 3, not_ready: [("2", "waits for game#9, which the listing doesn't hold")]),
+        plan: Some((
+            run: [
+                "1",
+            ],
+            speculative: [],
+            held: [
+                (
+                    item: "2",
+                    why: (
+                        code: blocked,
+                        line: "2 waits: waits for game#9, which the listing doesn\'t hold",
+                    ),
+                ),
+            ],
+            edges: [],
+        )),
+    ),
 ]

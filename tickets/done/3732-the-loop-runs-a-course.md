@@ -6,10 +6,10 @@ milestone: "0.3.0"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["3708", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 3732 — The loop runs a course, on autopilot
@@ -337,56 +337,57 @@ docs 300).
 
 ## Acceptance criteria
 
-- [ ] `course` on a milestone whose tickets wait on tickets outside it
+- [x] `course` on a milestone whose tickets wait on tickets outside it
       lists those blockers first, and `plan` runs nothing off the course
       without `--fill`.
-- [ ] A parked ticket in a course is held with code `parked`: asked when
+- [x] A parked ticket in a course is held with code `parked`: asked when
       attended; held and listed, not asked, when hands-off.
-- [ ] `course` without a fresh `--ack` is refused.
-- [ ] `course` on a list of ids with `--title` and `--group` records the
+- [x] `course` without a fresh `--ack` is refused.
+- [x] `course` on a list of ids with `--title` and `--group` records the
       title and the groups in its event, and `status` gives them back
       after the chat restarts; no code in the change matches words to
       tickets.
-- [ ] `land` refuses a `sign-off` item whose patch changed since its
+- [x] `land` refuses a `sign-off` item whose patch changed since its
       sign-off, and lands one rebased onto a newer `main` with its
       patch unchanged.
-- [ ] A `sign-off` ticket is worked, then held before landing with code
+- [x] A `sign-off` ticket is worked, then held before landing with code
       `human`.
-- [ ] Attended: a `decision` ticket is asked once and held with code
+- [x] Attended: a `decision` ticket is asked once and held with code
       `human`, and the next wave runs the other ready items.
-- [ ] Hands-off: no question is asked; every `human` item is held with
+- [x] Hands-off: no question is asked; every `human` item is held with
       code `hands-off`; the end report lists them with what each frees.
-- [ ] The conductor's chat doesn't end its turn while `plan` admits an
+- [x] The conductor's chat doesn't end its turn while `plan` admits an
       item into a free slot or an unhandled event waits (the stop hook's
       test, fed its input JSON).
-- [ ] With the cap full and two items ready, the stop hook lets the
+- [x] With the cap full and two items ready, the stop hook lets the
       turn end; when a slot frees, the next `plan` starts an item; with
       `stop_hook_active` set, it continues for an unhandled event it
       hasn't continued for, and lets the turn end when every reason left
       is one it has continued for: with one unhandled event it continues
       once, and with two, A and B, it continues for A, then B, then
       ends rather than continuing for A again.
-- [ ] On a fixture journal, two `rework` events and one refused `done`
+- [x] On a fixture journal, two `rework` events and one refused `done`
       count as one attempt, and two refused `done`s in one execution
       count as one; refused `done`s at one unchanged head in three
       executions (the first run and two `retry` events) hold the item
       with code `failed`.
-- [ ] A retry brief says which attempt it is, of how many, and what
+- [x] A retry brief says which attempt it is, of how many, and what
       happens past the bound.
-- [ ] An item that fails three times with the default bound is held
+- [x] An item that fails three times with the default bound is held
       with code `failed`, naming its last failing event; the other
       ready items still run, and the end report lists it with what it
       blocks. After `clear-failed` on it, it is ready again with its
       three failure events still in the journal, and two more failures
       don't hold it while a third does.
-- [ ] The fixture end report's first line is the outcome sentence, and
+- [x] The fixture end report's first line is the outcome sentence, and
       it contains no hold code or ref without a plain clause.
-- [ ] The recorded run's notes give the items landed, the questions
-      asked, the conflicts and the wall-clock time.
-- [ ] The retry bound's default is validated by a before/after round
+- [ ] ~~The recorded run's notes give the items landed, the questions
+      asked, the conflicts and the wall-clock time.~~ (not done: moved
+      to 0074)
+- [x] The retry bound's default is validated by a before/after round
       of 3717 (or 0012's candidate arm) where one can run, with score
       and cost recorded; the completion notes say whether one ran.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -405,3 +406,66 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   repository of tickets.
 
 ## Completion notes
+
+Done on branch `t3732-the-loop-runs-a-course`. The design page is
+[`docs/course.md`](../../docs/course.md).
+
+- **The planner** (`shuyi-crew-plan`, still pure and `no_std`): `Item`
+  gains `human: Option<Human>` and `parked`; `Params` gains the
+  `course` (its items and `fill`), the user's `attention`, the items
+  past their bound (`failed`), the sign-off items `worked` and
+  `signed_off`, and `not_ready`; `plan` takes the course first and holds
+  with the new codes `human`, `hands-off`, `parked`, `failed` and
+  `off-course`; `unfold` is the course's closure over `blocked_by`, in
+  waves, a cycle refused. Eight golden cases.
+- **The program:** `course` (with `--fill`, `--title`, `--group`,
+  `--end` and `--report`), `mode`, `retry`, `clear-failed`, `sign-off`
+  and `stop-hook`, each but `course --report` and `stop-hook` behind a
+  fresh `--ack`; seven journal kinds (`course`, `course-ended`, `mode`,
+  `sign-off`, `retry`, `failed-cleared`, `done-refused`); `retry.bound`
+  in `shuyi-crew.ron`, 2 by default; `land` refuses a sign-off item
+  without the user's sign-off at its patch now (`crates/shuyi-crew/src/patch.rs`
+  is the patch's identity), and that sign-off unlocks an item changing
+  `shuyi-crew.ron` on a local `main`; `status` gives back the course,
+  its title and groups, and the mode.
+- **The skill:** `conduct`'s step 1 sets the course from a goal (the
+  conductor picks the tickets and writes the title and groups),
+  `references/course.md` and `hands-off.md` are filled, the
+  journal-event table gains the retry, `human` and sign-off rows, and
+  `worker-brief.md` gains a retry's brief. 0050 had already taken the
+  count words out; step 2's line that the cap reads the window is kept.
+
+What a reader wouldn't expect:
+
+- **A new `commands.graph`, not the `items` command's output.** `items`
+  lists only ready items, one a line, and a course needs every open item
+  with what it waits for. `graph` prints `shuyi-crew/graph/v1`
+  ([`schemas/graph.v1.json`](../../docs/schemas/graph.v1.json)): each
+  open item's `waits_for`, `human`, `parked`, `milestone` and title.
+  The engine's commands answer none of it yet (its `tickets ready --all
+  --json` has the waits but not `nick_input` or the milestone), so no
+  course runs on the engine until it does: the recorded run is split
+  off to 0074, which waits for that, and the request is the engine's
+  ticket to write (its `AGENTS.md`, *Sibling repositories*).
+- **A sixth code, `off-course`,** holds a ready item off a course that
+  doesn't fill; the ticket named four.
+- **The stop hook is a command, `shuyi-crew stop-hook`,** which the mod
+  registers (0046) and 0044's `hook` takes in; `studio/` is still
+  empty until those land. It learns which events the conductor handled
+  from the `--after E<n>` it gives `watch --until-event`, which the
+  store now keeps.
+- **A refused `done` is the kind `done-refused`**, reserved here for
+  3714's `done` to write; until 3714, a failed landing step is the
+  only failure anything writes. 3714's ticket says so.
+- **The retry bound's default was not validated by a round of 3717 or
+  0012's candidate arm:** neither can run yet (3717 is open, 0012's arm
+  isn't built). It stays 2 until one does.
+- Tested on fixture projects only: `tests/course.rs` (the course, the
+  holds in both modes, the retry bound, the sign-off hold, the stop
+  hook fed its JSON), `tests/land.rs` (the sign-off at a patch, rebased
+  or changed), and unit tests of the attempts, the patch's identity and
+  the end report.
+
+Follow-ups: 0074 (the recorded run on an engine milestone, once the
+engine's commands answer `graph` v1); the engine's ticket for that
+answer, offered as a session of its own.

@@ -41,10 +41,18 @@ meanwhile, the landing fails and lands again, so what runs is always
 
 When the item's diff from `{fork}` changes `shuyi-crew.ron`, `land`
 says so. Landing on a local `main`, which has no pull request's review
-to see the change, such an item is held before the lock, exit 3: the
-user merges it by hand, and the queue goes on without it. No recorded
-answer unlocks it here; the sign-off that will is a `SignOff` item's
-(ticket 3732). By pull request, the review sees it, and it lands.
+to see the change, such an item is held before the lock, exit 3, and
+the queue goes on without it, until the user signs off its patch as it
+is now (`shuyi-crew sign-off <item> --ack R<n>`, ticket 3732), or merges
+it by hand. By pull request, the review sees it, and it lands.
+
+**A sign-off item** (the target's `graph` command says `"human":
+"sign-off"`) is held the same way, exit 3, whatever it lands on, unless
+the journal holds the user's sign-off of its patch now. A sign-off is of
+one patch: a rebase that leaves the patch unchanged keeps it, and any
+change to the patch makes it stale, so a resumed run or a direct call
+can't land a result the user never saw. The patch's identity is
+[`course.md`](course.md)'s, *The sign-off and the patch's identity*.
 
 A limit: a command of the target's config that runs a file of the
 item's own tree (a script the item changed) runs the item's version of

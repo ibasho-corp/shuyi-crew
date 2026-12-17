@@ -11,7 +11,10 @@ of its own, without the chat holding anything the journal doesn't.
 **Stop condition:** nothing is ready and nothing is running (`shuyi-crew
 status` lists no `run`, no `speculative` and no `running` row). Then
 write the end report (below) and stop. A held item doesn't keep you
-going: name it in the report.
+going: name it in the report. Until then the loop goes on after each
+wave without the user; where the harness has a `Stop` hook, Shuyi
+Studio's mod continues your turn when `plan` admits an item into a free
+slot or an event waits unhandled ([`references/course.md`](references/course.md)).
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
@@ -36,7 +39,15 @@ degrades to the CLI's own check, never to no check.
 
 1. **State.** `shuyi-crew status`, then `shuyi-crew charter`
    for a read id `R<n>` (yours, as this branch). After a compaction, a
-   restart or a refused call, start here again.
+   restart or a refused call, start here again: `status` gives back the
+   course, its title and groups, and the mode.
+   **A goal sets the course** (the user says "let's work on 3D rendering
+   today", or names a milestone or tickets): you pick its tickets, not
+   code. Read the open tickets, pick the ones that belong to the goal,
+   write a short title in the user's words and a few groups, then
+   `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
+   --ack R<n>`; a milestone or ids the user named go as they are. Read
+   [`references/course.md`](references/course.md) now.
 2. **Plan.** `shuyi-crew plan --json`: start each item of `run` (and of
    `speculative`, which lands after its edges' items). The cap already
    reads the usage window where the harness reports it (`shuyi-crew
@@ -108,17 +119,24 @@ abandoned is a question to the user, who runs `--force --why` themself.
 **Questions** go by the engine's fixed level: the user gets product
 classes and the floor; you decide the technical ones.
 
-**Modes.** A run conducted as a course (3732), hands-off, or with a retro
-(3742) reads its branch at the step that names it:
+**Modes.** A course (3732), hands-off (3732), and a retro (3742) are
+read at the step that names them:
 [`references/course.md`](references/course.md),
 [`references/hands-off.md`](references/hands-off.md),
-[`references/retro.md`](references/retro.md).
+[`references/retro.md`](references/retro.md). Attended is the default:
+an item that needs the user (a decision, a setup, a sign-off, a parked
+ticket) is asked as it is ready, at most three at a time, while the rest
+runs; you wait on the user only when nothing else is ready. The level
+still rules what is asked: never less than it says.
 
 ## Deliverables
 
 - Each landed item: its PR or its merge, its `report` and `usage`
   events, its worktree removed.
-- **The end report**, when the loop stops: what landed (each with its
+- **The end report**, when the loop stops: `shuyi-crew course
+  --report` writes it in the user's words (an outcome sentence first,
+  then what they must do, one action each), and you give it as it is,
+  then add what it doesn't hold: what landed (each with its
   PR or commit); what is held, each with its why and what frees it;
   every open problem (ref, kind, blocking or not); every kept worktree
   (a failed, capped, held or problem-holding item's, with its disk use),

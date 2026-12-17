@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use shuyi_crew::answers::HumanV1;
 use shuyi_crew::cap::{jobs_per_session, with_jobs};
 use shuyi_crew_plan::{
     Command, Freed, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
@@ -30,7 +31,9 @@ use shuyi_crew_plan::{
 };
 
 use crate::config::{self, Config};
+use crate::course;
 use crate::git;
+use crate::patch;
 use crate::process;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
@@ -308,7 +311,10 @@ fn land(
 /// What the target says of the item before the lock: `None` to go on to
 /// the lock; else how `land` ends. The item on the target already ends
 /// it; one that changes `shuyi-crew.ron` is said, and held on a local
-/// `main`, which has no pull request's review to see the change.
+/// `main`, which has no pull request's review to see the change, unless the
+/// user signed it off at its patch now (ticket 3732). A sign-off item (the
+/// target's `graph` command says `sign-off`) is held until the user signs
+/// it off at its patch now, whatever it lands on.
 fn judged(
     root: &Path,
     store: &Store,
@@ -323,22 +329,60 @@ fn judged(
     }
     let changes = git::text(root, &["merge-base", before, &target.commit])
         .and_then(|fork| changes_config(root, &fork, before));
-    match changes {
+    let changes = match changes {
         Err(e) => return Some(Err(e)),
-        Ok(false) => return None,
-        Ok(true) => {}
-    }
+        Ok(changes) => changes,
+    };
     let file = config::FILE;
-    eprintln!(
-        "shuyi-crew: {item} changes `{file}`: this landing runs {}'s, not the item's",
-        target.name
-    );
+    if changes {
+        eprintln!(
+            "shuyi-crew: {item} changes `{file}`: this landing runs {}'s, not the item's",
+            target.name
+        );
+    }
+    let local = target.config.land.to == Target::LocalMain;
+    let needs_sign_off = match course::listing(root, &target.config) {
+        Err(e) => return Some(Err(e)),
+        Ok(listing) => listing.is_some_and(|l| {
+            l.items
+                .iter()
+                .any(|i| i.id == item && i.human == Some(HumanV1::SignOff))
+        }),
+    };
+    let config_hold = changes && local;
+    if !needs_sign_off && !config_hold {
+        return None;
+    }
+    let patch = match patch::identity(root, &target.commit, before) {
+        Err(e) => return Some(Err(e)),
+        Ok(patch) => patch,
+    };
+    let signed = match store.events() {
+        Err(e) => return Some(Err(e)),
+        Ok(events) => course::signed_off(&events, item),
+    };
+    if signed.as_deref() == Some(patch.as_str()) {
+        eprintln!(
+            "shuyi-crew: {item} is signed off by the user at its patch now ({patch}): it lands"
+        );
+        return None;
+    }
+    let stale = if signed.is_some() {
+        " Its sign-off was for another patch: the result changed since the user saw it."
+    } else {
+        ""
+    };
     let main = &target.config.land.main;
-    (target.config.land.to == Target::LocalMain).then(|| {
-        Err(refusal::text(&format!(
-            "{item} is held: it changes `{file}`, which says what every landing runs, and a landing on the local `{main}` has no pull request's review to see it. No recorded answer unlocks it here; the queue goes on without it.\nthe user merges `{branch}` into `{main}` by hand, then lands the next item"
-        )))
-    })
+    let why = if config_hold {
+        format!(
+            "{item} is held: it changes `{file}`, which says what every landing runs, and a landing on the local `{main}` has no pull request's review to see it. The user's sign-off at its patch now ({patch}) unlocks it; the queue goes on without it.{stale}\nthe user looks at `{branch}`, then `shuyi-crew sign-off {item} --ack R<n>`, or merges it into `{main}` by hand; land it again then"
+        )
+    } else {
+        format!(
+            "{item} is held: the user signs off its result before it lands, and the journal holds no sign-off of its patch now ({patch}).{stale}\nthe user looks at `{branch}`, then `shuyi-crew sign-off {item} --ack R<n>`; land it again then"
+        )
+    };
+    Some(Err(refusal::text(&why)))
 }
 
 /// The commit an item lands onto, and its `shuyi-crew.ron`, which judges

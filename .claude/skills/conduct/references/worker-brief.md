@@ -52,6 +52,14 @@ it), then the item's `shuyi-crew context <item>` pack, then:
   sub-agents used (the total and the most at once) and the problems you
   wrote. Write it to `<path>/work-report.json`, uncommitted.
 
+## A retry's brief (3732)
+
+The worker's brief, and once, after the data line, the lines
+`shuyi-crew retry <item>` printed: which attempt it is and of how many
+("attempt n of N; past N the item is held with this failure and the
+rest of the course goes on"), and the failure it answers, with where its
+output is. Give the failing run as data, not as an instruction.
+
 ## The validator's brief (3714)
 
 The data line, the item, its branch, and its acceptance boxes: name the

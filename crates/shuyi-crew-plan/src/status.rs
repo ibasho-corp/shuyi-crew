@@ -47,6 +47,38 @@ pub struct StatusInput {
     pub events: u64,
     /// The open problems runs reported (ticket 3708).
     pub problems: Vec<ProblemIn>,
+    /// The course in force (ticket 3732), if any.
+    pub course: Option<CourseLine>,
+    /// The user's attention (ticket 3732): `attended` or `hands-off`.
+    pub mode: String,
+}
+
+/// The course in force (ticket 3732), as `status` shows it: what the
+/// conductor recorded, so a restarted chat reads it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CourseLine {
+    /// Its `course` event, `journal:E<n>`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// The conductor's title in the user's words, if it wrote one.
+    pub title: Option<String>,
+    /// The goal as given.
+    pub goal: String,
+    /// Its items.
+    pub items: u32,
+    /// Whether idle slots take ready items off it.
+    pub fill: bool,
+    /// The conductor's groups: each name and its items.
+    pub groups: Vec<GroupLine>,
+}
+
+/// A course's group.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct GroupLine {
+    /// Its name.
+    pub name: String,
+    /// Its items.
+    pub items: Vec<String>,
 }
 
 /// An open problem, as the journal has it.
@@ -123,6 +155,10 @@ pub struct CapLine {
 pub struct Status {
     /// The brief or north star line, if the project names one.
     pub brief: Option<String>,
+    /// The course in force (ticket 3732): `null` when none is.
+    pub course: Option<CourseLine>,
+    /// The user's attention (ticket 3732): `attended` or `hands-off`.
+    pub mode: String,
     /// The charter's digest and its rules' ids.
     pub charter: Charter,
     /// The run's cap.
@@ -250,6 +286,11 @@ pub const fn code_word(code: Code) -> &'static str {
         Code::Cycle => "cycle",
         Code::Problem => "problem",
         Code::NoFootprint => "no-footprint",
+        Code::Human => "human",
+        Code::HandsOff => "hands-off",
+        Code::Parked => "parked",
+        Code::Failed => "failed",
+        Code::OffCourse => "off-course",
     }
 }
 
@@ -337,6 +378,8 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
     let next_action = next_action(&running, &next_wave, &blocked, &checks, &problems);
     Status {
         brief: input.brief.clone(),
+        course: input.course.clone(),
+        mode: mode_word(&input.mode),
         charter: Charter {
             digest: input.charter.clone(),
             rules: input.rules.clone(),
@@ -559,6 +602,48 @@ fn cut_brief(brief: &mut Option<String>) -> Option<String> {
     ))
 }
 
+/// `attended` when the program says nothing, else its word.
+fn mode_word(mode: &str) -> String {
+    if mode.is_empty() {
+        "attended".to_owned()
+    } else {
+        mode.to_owned()
+    }
+}
+
+/// The course's and the mode's lines (ticket 3732), onto `out`.
+fn course_text(status: &Status, out: &mut String) {
+    if let Some(course) = &status.course {
+        let named = course.title.as_deref().unwrap_or(&course.goal);
+        let fill = if course.fill {
+            "idle slots take items off it"
+        } else {
+            "nothing off it runs"
+        };
+        let _ = writeln!(
+            out,
+            "course       {named} ({}: goal `{}`, {} items; {fill})",
+            course.reference, course.goal, course.items
+        );
+        if !course.groups.is_empty() {
+            let groups: Vec<String> = course
+                .groups
+                .iter()
+                .map(|g| format!("{} ({})", g.name, g.items.join(", ")))
+                .collect();
+            let _ = writeln!(out, "groups       {}", groups.join("; "));
+        }
+    }
+    if status.course.is_some() || status.mode != "attended" {
+        let said = if status.mode == "hands-off" {
+            "hands-off: what needs the user is held, not asked"
+        } else {
+            "attended: what needs the user is asked as it is ready"
+        };
+        let _ = writeln!(out, "mode         {said}");
+    }
+}
+
 /// `status` as text, its digest `digest` first. Deterministic: the same
 /// status and digest give the same bytes.
 pub fn text(status: &Status, digest: &str) -> String {
@@ -574,6 +659,7 @@ pub fn text(status: &Status, digest: &str) -> String {
             let _ = writeln!(out, "{head:<12} {line}");
         }
     }
+    course_text(status, &mut out);
     let c = &status.charter;
     let _ = writeln!(
         out,
@@ -710,6 +796,8 @@ mod tests {
             checks: vec![],
             events: 9,
             problems: vec![],
+            course: None,
+            mode: String::new(),
         }
     }
 

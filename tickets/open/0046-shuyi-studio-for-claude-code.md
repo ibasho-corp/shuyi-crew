@@ -68,6 +68,12 @@ both: it holds no logic and no state of its own (ADR-0187 §6).
   --harness claude-code`, and "automatic, up to N at once" says the
   snapshot cap's `why` when the window binds; if not, 0050 adds both.
 
+**From 3732 (done):** the plugin's hooks file registers `Stop` on the
+conductor's chat to `shuyi-crew stop-hook` (or 0044's `hook` form), in
+the mod, never a project's tracked settings (ADR-0210). The command
+acts only on the chat of the conductor that set the course, so the
+registration needs no filter of its own.
+
 ## Nick input
 
 **Sign-off:** Nick opens the built pane in his desktop app, beside a

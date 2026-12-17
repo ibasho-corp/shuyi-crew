@@ -8,7 +8,8 @@ use core::cmp::Reverse;
 
 use crate::check::{cycle_through, cyclic_components, waits_for};
 use crate::model::{
-    Code, Discovered, Edge, EdgeKind, Graph, Held, Item, ItemId, Mode, Params, Plan, Running, Why,
+    Attention, Code, Discovered, Edge, EdgeKind, Graph, Held, Human, Item, ItemId, Mode, Params,
+    Plan, Running, Why,
 };
 use crate::score::{Hold, Verdict, holds_of, pair};
 
@@ -41,8 +42,12 @@ struct Look {
 /// An open item (in [`Graph::items`], not done, not running) is ready when
 /// each hard edge and each discovered edge is met (its blocker is in
 /// [`Graph::done`]), no cycle holds it and no open blocking question holds
-/// it. Ready items are taken by (rank, critical-path length descending,
-/// id) while a slot is left ([`Params::cap`] agents, [`Params::sessions`]
+/// it, and nothing holds it for the user (ticket 3732): it isn't parked,
+/// past its retry bound, a decision or a setup the user hasn't answered,
+/// or a sign-off item worked and not signed off; and, on a course that
+/// doesn't fill, it is on the course. Ready items are taken course first
+/// (ticket 3732), then by (rank, critical-path length descending, id)
+/// while a slot is left ([`Params::cap`] agents, [`Params::sessions`]
 /// sessions), no `Exclusive` resource is shared with a running or taken
 /// item, and the pair's verdict ([`Params::verdicts`]' when given, else
 /// [`pair`]'s) lets them run together. An item whose worst score is in
@@ -65,9 +70,17 @@ pub fn plan(graph: &Graph, running: &[Running], params: &Params) -> Plan {
     let mut open: Vec<usize> = (0..live.items.len())
         .filter(|&i| !live.running.contains(&live.items[i].id))
         .collect();
+    let course: Option<BTreeSet<&ItemId>> =
+        params.course.as_ref().map(|c| c.items.iter().collect());
+    let off_course = |id: &ItemId| course.as_ref().is_some_and(|c| !c.contains(id));
     open.sort_by_key(|&i| {
         let item = live.items[i];
-        (item.rank, Reverse(live.critical[i]), &item.id)
+        (
+            off_course(&item.id),
+            item.rank,
+            Reverse(live.critical[i]),
+            &item.id,
+        )
     });
 
     let planner = Planner {
@@ -78,9 +91,17 @@ pub fn plan(graph: &Graph, running: &[Running], params: &Params) -> Plan {
     let mut wave = Wave::new(&live, &running);
     wave.edges = hard_edges(&graph, &live);
 
-    // Not ready: a cycle, a blocker, a discovered blocker, a question.
+    // Not ready: a cycle, a blocker, a discovered blocker, a question, the
+    // user, off the course.
+    let fill = params.course.as_ref().is_some_and(|c| c.fill);
     for &i in &open {
-        let reasons = live.not_ready(i, params);
+        let mut reasons = live.not_ready(i, params);
+        if off_course(&live.items[i].id) && !fill {
+            reasons.push((
+                Code::OffCourse,
+                String::from("off the course (`--fill` lets an idle slot take it)"),
+            ));
+        }
         if !reasons.is_empty() {
             let why = why(&live.items[i].id, &reasons);
             wave.outcome.insert(i, Outcome::Held(why));
@@ -159,6 +180,12 @@ impl<'x> Live<'x> {
             let names: Vec<&str> = path.iter().map(|&n| self.ids[n].as_str()).collect();
             reasons.push((Code::Cycle, format!("in a cycle: {}", names.join(" → "))));
         }
+        if item.parked {
+            reasons.push((
+                Code::Parked,
+                String::from("parked: starting it is the user's call"),
+            ));
+        }
         for blocker in item.blocked_by.iter().filter(|b| !self.done.contains(b)) {
             let doubt = if item.doubted.contains(blocker) {
                 ", doubted"
@@ -173,6 +200,17 @@ impl<'x> Live<'x> {
         }
         for found in self.discovered.iter().filter(|d| d.item == item.id) {
             reasons.push((Code::Discovered, found.reason()));
+        }
+        let mut said: Vec<&String> = params
+            .not_ready
+            .iter()
+            .filter(|(held, _)| *held == item.id)
+            .map(|(_, why)| why)
+            .collect();
+        said.sort();
+        said.dedup();
+        for why in said {
+            reasons.push((Code::Blocked, why.clone()));
         }
         let mut branches: Vec<&String> = params
             .blocked_on_branch
@@ -213,6 +251,7 @@ impl<'x> Live<'x> {
                 format!("held by problem {p} (blocking; `shuyi-crew problem --resolve {p}`)"),
             ));
         }
+        reasons.extend(for_the_user(item, params));
         reasons
     }
 
@@ -228,6 +267,44 @@ impl<'x> Live<'x> {
             "unknown"
         }
     }
+}
+
+/// What holds `item` for the user (ticket 3732): past its retry bound, a
+/// decision or a setup not answered, a sign-off item worked and not signed
+/// off. Attended, the code is [`Code::Human`] (the conductor asks it);
+/// hands-off, [`Code::HandsOff`] (nothing is asked).
+fn for_the_user(item: &Item, params: &Params) -> Vec<Reason> {
+    let mut reasons = Vec::new();
+    if let Some(failed) = params.failed.iter().filter(|f| f.item == item.id).min() {
+        reasons.push((
+            Code::Failed,
+            format!(
+                "failed {} attempts, past the retry bound; last failure {}: fix its cause, \
+                 then `shuyi-crew clear-failed {}`",
+                failed.attempts, failed.last, item.id
+            ),
+        ));
+    }
+    let need = match item.human {
+        Some(Human::Decision) => Some("needs a decision only the user makes, before it starts"),
+        Some(Human::Setup) => Some("needs a setup step only the user takes, before it starts"),
+        Some(Human::SignOff)
+            if params.worked.contains(&item.id) && !params.signed_off.contains(&item.id) =>
+        {
+            Some("worked; needs the user's sign-off on its result before it lands")
+        }
+        _ => None,
+    };
+    if let Some(need) = need {
+        reasons.push(match params.attention {
+            Attention::Attended => (Code::Human, String::from(need)),
+            Attention::HandsOff => (
+                Code::HandsOff,
+                format!("{need}; hands-off, so it is held, not asked"),
+            ),
+        });
+    }
+    reasons
 }
 
 /// The verdicts given, each pair once (the least, of duplicates), keyed in
