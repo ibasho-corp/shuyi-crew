@@ -39,7 +39,7 @@ and the PR moves the ticket from `open/` to `done/`. The form is
 id: "0001"
 title: Short imperative title
 type: feature        # feature | infra | decision | bug | research
-milestone: "0.2.0"
+milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra   # the Claude / OpenAI pair, as Shuyi Engine's
 effort: medium       # low | medium | high | xhigh | max
 status: todo         # todo | in-progress | blocked | done
