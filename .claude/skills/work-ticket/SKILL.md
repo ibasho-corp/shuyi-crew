@@ -50,7 +50,8 @@ this worktree's own build, never a global install (`AGENTS.md`,
    wave too: `plan` doesn't see another clone's pushed start, so this
    check is the only one that does (0030's skip of a taken id covers
    that ticket alone, not its overlaps). A ticket the user named isn't
-   skipped: say what it overlaps, and ask. `Touches:` is an estimate,
+   skipped: it waits for the tickets it overlaps to land, on its own
+   (*Waiting on an overlap*, below), and doesn't ask. `Touches:` is an estimate,
    so the check is advisory, and it is only as fresh as this step's
    fetch: two clones that fetch before either's claiming push lands can
    start two overlapping tickets (different branches, so both claims
@@ -73,6 +74,50 @@ this worktree's own build, never a global install (`AGENTS.md`,
      ticket that is blocked, taken, overlapping or parked with its reason, and stop without creating
      a branch, so an unattended session ends with an answer rather than
      an improvised task.
+
+   **Waiting on an overlap** (ticket 0076), for a named ticket that
+   overlaps one in flight. It is the interim over the harness's
+   messaging that 3752's `landed` event and its wake replace, keeping
+   their words (`waits`, `landed`), as step 2's announce is 0066's.
+   Say in one line what it overlaps and that it waits for it, then:
+   - **Subscribe.** Find the session of each ticket it waits on: run
+     step 2's `shuyi-crew announce <NNNN> --me <your address> --sessions
+     <file> --json` (the step `shuyi-crew announce --step` prints says how
+     to list the sessions), and take the `address` of the `tell` entry
+     whose `item` is that ticket. Send it, with the harness's messaging,
+     `[shuyi-reply] <NNNN> → <theirs>: waits for yours to land`. Its
+     session answers `[shuyi-reply] <theirs> → <NNNN>: ack waits`
+     (step 6, *Waited on*).
+   - **Wait idle**: end the turn. Don't poll, and don't ask the user to
+     tell you when it lands: its session tells you.
+   - **On `[shuyi-landed] <theirs> merged <sha>`** (or `dropped`):
+     `git fetch --prune origin`, then run step 1's overlap check again on
+     the ticket's `Touches:` as `origin/main` has it now and the
+     `origin/t*` branches now in flight. A new overlap waits again, the
+     same way. Else start (step 2) from the new `origin/main`. A branch
+     it had already made is rebased on `origin/main`
+     (`git rebase origin/main`); a conflict it resolves, it names in the
+     PR body.
+   - **A publisher that can't publish**: no `ack waits` by your next
+     turn (its session is gone, archived, or another clone's), or no
+     `tell` entry has that ticket (no session works it). Then, and only
+     then, watch GitHub yourself: `cargo xtask tickets wait-landed <ids>
+     --interval 900` in the background; its exit wakes you, and exit 0
+     reads as `[shuyi-landed]` for each id it prints `landed` or
+     `dropped`.
+   - **Exit 3 or 4** of `wait-landed`, yours or the publisher's (it says
+     so): say what failed in one line, and ask.
+   - **"Start anyway"** from the user: start (step 2), and name the
+     overlap in the PR body.
+   - **A false start**, a session that ran step 2's announce, or edited,
+     before it learned it must wait: send one `[shuyi-intent]` line to
+     the sessions it told, `[shuyi-intent] <NNNN> waits on <ids>: its
+     files are on hold`. After the wait, it runs step 2's *Tell the
+     other sessions* again in full, the peers picked anew (the live
+     sessions have changed), with the files of its rebased plan.
+   - **The record**, one `Coordinated:` line per wait in the PR body:
+     `Coordinated: waited for <id> to land (merged <sha>), told the peers
+     again` (`dropped` for one closed unmerged).
 2. **Start or resume** with `cargo xtask ticket start <NNNN>`, adding
    `--named` for a ticket the user named. The command does the exact git
    steps, so no session builds another branch name or pushes another
@@ -175,6 +220,11 @@ this worktree's own build, never a global install (`AGENTS.md`,
    **Keep the other sessions told** as that step says: a file your
    opening message didn't name, a choice a session asked to hear, and
    an answer to each incoming `[shuyi-intent]` that overlaps yours.
+   On a **me too**, the side that writes against the shared piece and
+   lands after subscribes to the other the same way (step 1, *Waiting on
+   an overlap*: `waits for yours to land`), and makes its rebase on
+   `origin/main` and its PR's last push on `[shuyi-landed]`, rather than
+   waiting to be told by the user.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the
@@ -212,6 +262,26 @@ this worktree's own build, never a global install (`AGENTS.md`,
    ended-unfinished --branch <branch> --why "head <sha>: <why>"`, with
    the branch's pushed head: that record is what lets the next session
    resume the branch in step 2 without asking.
+
+   **Waited on** (ticket 0076): the publisher's half of step 1's wait.
+   - **A `waits for yours to land`** from another ticket's session: add
+     its ticket and address to a line of your PR body, `Waited on by:
+     0077 (local_…), 0078 (local_…)`, or before the PR is open to the
+     ticket's `## Progress`, carried into the body when it opens. The
+     line, not your memory, keeps them: it outlives a context compaction
+     and is there for whoever lands the PR. Answer `[shuyi-reply] <yours>
+     → <theirs>: ack waits`.
+   - **Watch your own PR** once it is open and has a `Waited on by:`
+     line: `cargo xtask tickets wait-landed <your id>` in the background.
+     Its exit wakes you when the user merges the PR on GitHub, which
+     wakes no session on its own.
+   - **Publish** when it lands: send each subscriber `[shuyi-landed]
+     <your id> merged <merge commit>`, or `[shuyi-landed] <your id>
+     dropped` when the PR closed unmerged, then clear the line. A
+     landing the session makes itself (`shuyi-crew land`, a conductor)
+     publishes at once. Exit 3: tell each subscriber
+     `[shuyi-landed] <your id> unknown: <what failed>`, which its step 1
+     reads as an exit 3.
 
    **Merge order** (0056). Merge order matters only when one PR fixes
    another's failure. A failure is a check that fails on `main`, on

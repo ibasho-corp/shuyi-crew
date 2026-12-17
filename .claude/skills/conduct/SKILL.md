@@ -115,12 +115,21 @@ degrades to the CLI's own check, never to no check.
    [`references/journal-events.md`](references/journal-events.md), read
    at the step. A worker's session returning is never the item being
    done: done is read from the journal and the branch.
+   **A worker that waits on an overlap** (ticket 0076): its report says
+   it waits for `<ids>` to land, subscribed to their sessions (the
+   `work-ticket` skill, step 1, *Waiting on an overlap*). It isn't
+   running work to babysit: don't nudge it, don't stop it, and don't
+   start a second worker on its item. Its
+   waited ticket's session wakes it; name the wait in the end report if
+   it still holds then.
 6. **Land what passes.** For a worker that wrote its report: `shuyi-crew
    report <item> --file <its report> --agents <slots> --branch <branch>`,
    then `shuyi-crew journal usage ...` for its session, then `shuyi-crew
    land <item> --ack R<n>`; on exit 0 (landed, or pushed for its pull
    request), `shuyi-crew journal finish <item> landed --branch
-   <branch>`. Exit 3 is queued or held, never a failure: it returns at
+   <branch>`, and if its PR body has a `Waited on by:` line, send each
+   session it names `[shuyi-landed] <item> merged <sha>` at once (the
+   `work-ticket` skill, step 6, *Waited on*). Exit 3 is queued or held, never a failure: it returns at
    once, and its last line says when to land again (ticket 0031); go on
    with the next item, and land this one again then. Only after
    `landed`, remove its worktree with

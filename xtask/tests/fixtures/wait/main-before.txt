@@ -1,0 +1,4 @@
+tickets/done/0044-studio-hooks.md
+tickets/open/0045-the-panes-snapshot.md
+tickets/open/0067-write-ticket-searches.md
+tickets/open/0076-an-overlapping-start-waits.md

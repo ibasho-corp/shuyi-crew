@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0076 — An overlapping start waits, then starts
@@ -154,13 +154,13 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] `wait-landed` on fixtures settles landed (done on `origin/main`), landed (PR merged, done file not yet fetched), dropped, and unknown, each with its exit code, and keeps waiting on an open PR.
-- [ ] `--interval` below 30 s is refused; `--timeout` exits 4.
-- [ ] `work-ticket` step 1 no longer asks on a named overlap: it subscribes and waits idle, and on `[shuyi-landed]` checks again, starts from the new `origin/main`, and announces again; it watches GitHub itself only when no publisher acks, and asks only on exit 3 or 4.
-- [ ] A session whose PR has subscribers keeps them in its `Waited on by:` line, watches its own PR, and messages each one when it lands or is dropped.
-- [ ] A false start re-announces: the skill says so, and a test over the skill text (as `xtask/tests/sessions.rs` checks the announce step) keeps the wait and the second announce in it.
-- [ ] Shown on a real overlap: a session started on a ticket overlapping one in flight subscribed, was told by the other's session when that landed, started on its own, and told its peers again (on this ticket's PR or the first one after it).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `wait-landed` on fixtures settles landed (done on `origin/main`), landed (PR merged, done file not yet fetched), dropped, and unknown, each with its exit code, and keeps waiting on an open PR.
+- [x] `--interval` below 30 s is refused; `--timeout` exits 4.
+- [x] `work-ticket` step 1 no longer asks on a named overlap: it subscribes and waits idle, and on `[shuyi-landed]` checks again, starts from the new `origin/main`, and announces again; it watches GitHub itself only when no publisher acks, and asks only on exit 3 or 4.
+- [x] A session whose PR has subscribers keeps them in its `Waited on by:` line, watches its own PR, and messages each one when it lands or is dropped.
+- [x] A false start re-announces: the skill says so, and a test over the skill text (as `xtask/tests/sessions.rs` checks the announce step) keeps the wait and the second announce in it.
+- [ ] Shown on a real overlap: a session started on a ticket overlapping one in flight subscribed, was told by the other's session when that landed, started on its own, and told its peers again (on this ticket's PR or the first one after it). (not done here: shown in part, see the notes; the subscribe and the publish show on the first overlap after this lands, as the criterion allows)
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -173,10 +173,54 @@ A suggested plan.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`cargo xtask tickets wait-landed <NNNN>... [--interval <secs>]
+[--timeout <secs>] [--json]` (`xtask/src/tickets/wait.rs`): a pure
+settle rule (`settle`) over `origin/main`'s tickets and the PRs, and a
+loop over the `Runner` of `tickets sessions` and an injectable `Clock`,
+so the tests fake `git`, `gh` and time and never sleep. Exit 0 when
+every id has landed or been dropped, 3 after three failed polls in a
+row, 4 on `--timeout`; usage error (2) for an `--interval` below 30 s.
+`work-ticket` step 1 now waits on a named overlap instead of asking
+(*Waiting on an overlap*: subscribe, wait idle, on `[shuyi-landed]`
+fetch, check again, start from the new `origin/main` and announce again;
+the `wait-landed --interval 900` fallback only when no publisher acks;
+ask only on exit 3 or 4; a false start's `waits on` line and second
+announce). Step 3's **me too** subscribes the same way. Step 6 has the
+publisher's half (*Waited on*: the `Waited on by:` line, watching its
+own PR with `wait-landed`, `[shuyi-landed]` to each subscriber).
+`conduct` leaves a waiting worker alone and publishes when it lands an
+item with subscribers.
+
+Choices a reader wouldn't expect:
+- A ticket's PRs are those titled `[NNNN] …` or on its branch
+  `t<NNNN>-…`; a `Ticket NNNN: …` PR (the one that wrote the ticket, as
+  #70 wrote this one) is not its landing.
+- `wait-landed` reads the PRs with its own `gh api` query, which adds
+  `merge_commit_sha` (kept only for a merged PR, since GitHub gives an
+  open one a test merge's), rather than `tickets sessions`' read.
+- The `waits`, `ack waits` and `[shuyi-landed]` shapes are in
+  `work-ticket`, not in Crew's vended announce step (`shuyi-crew
+  announce --step`, 0066): they are this repository's interim, and
+  `wait-landed` is its own xtask. 0066's guard in
+  `xtask/tests/sessions.rs` refused any `[shuyi-reply]` in
+  `work-ticket`; it now refuses the announce step's own reply words
+  (`me too:`, `tell me <what>`, `concern <what>`), which a copy would
+  carry, so the wait's replies pass and a copy still fails.
+- A publisher whose `wait-landed` exits 3 sends `[shuyi-landed] <id>
+  unknown: <what failed>`, which the waiter reads as its own exit 3; the
+  ticket's Scope named no shape for it.
+- The skill guard is in `xtask/tests/skills.rs` (0067's phrase list),
+  not a new file.
+
+Shown on a real overlap, in part: this session, started on 0076 while
+0045 (#75) was in flight, waited instead of starting; when 0045 landed
+it fetched, checked again, found a new overlap with 0067 (#80) and
+waited again on its own, then started from the new `origin/main` once
+0067 landed and told its peers (0025, 0077). It watched GitHub itself
+(the fallback), since no publisher had the skill yet; the subscribe and
+the publish show on the first overlap after this lands.
+
+Coordinated: told 0025 (`local_7cede036-33a9-427a-9097-ad29bbed6ada`) and 0077 (`local_bab599c1-f4e6-49cc-b2e1-4fd724bcea04`) after the claim; no overlap with either
+Coordinated: waited for 0045 to land (merged a497e113229a19b9f64aa959aa0db12a2ea49b14) and 0067 (merged c51ccf007bd0ac7cef11897700e3d8c68112ffc8)
+
+Follow-ups: none

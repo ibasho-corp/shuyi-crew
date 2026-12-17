@@ -6,7 +6,12 @@
 //! - the in-flight search (ticket 0067): `write-ticket` searches the open
 //!   PRs and the ids `next-id` skipped, not only this checkout, and
 //!   `work-ticket` checks a failure `main` has too against them before it
-//!   is ticketed.
+//!   is ticketed;
+//! - the wait on an overlap (ticket 0076): a named ticket that overlaps
+//!   one in flight subscribes and waits instead of asking, its publisher
+//!   keeps a `Waited on by:` line and tells each waiter when it lands,
+//!   the waiter watches GitHub itself only when no publisher acks, and a
+//!   false start announces again.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -26,6 +31,8 @@ const RULE: &str = "Merge order matters only when one PR fixes another's failure
 const MERGE_ORDER: &str = "the merge-order rule of ticket 0056";
 /// Why an in-flight phrase is kept.
 const IN_FLIGHT: &str = "the in-flight search of ticket 0067";
+/// Why a wait phrase is kept.
+const WAIT: &str = "the wait on an overlap of ticket 0076";
 
 /// Each `(file, phrase, why)` the skills must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
@@ -69,6 +76,60 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "One already being fixed is named in the completion notes, not ticketed again",
         IN_FLIGHT,
     ),
+    (
+        WORK_TICKET,
+        "it waits for the tickets it overlaps to land, on its own",
+        WAIT,
+    ),
+    (WORK_TICKET, ": waits for yours to land`", WAIT),
+    (WORK_TICKET, ": ack waits`", WAIT),
+    (
+        WORK_TICKET,
+        "Don't poll, and don't ask the user to tell you when it lands",
+        WAIT,
+    ),
+    (
+        WORK_TICKET,
+        "A new overlap waits again, the same way.",
+        WAIT,
+    ),
+    (
+        WORK_TICKET,
+        "Else start (step 2) from the new `origin/main`.",
+        WAIT,
+    ),
+    (
+        WORK_TICKET,
+        "Then, and only then, watch GitHub yourself",
+        WAIT,
+    ),
+    (
+        WORK_TICKET,
+        "`cargo xtask tickets wait-landed <ids> --interval 900` in the background",
+        WAIT,
+    ),
+    (WORK_TICKET, "waits on <ids>: its files are on hold", WAIT),
+    (
+        WORK_TICKET,
+        "runs step 2's *Tell the other sessions* again in full",
+        WAIT,
+    ),
+    (WORK_TICKET, "told the peers again", WAIT),
+    (WORK_TICKET, "`Waited on by:", WAIT),
+    (
+        WORK_TICKET,
+        "`cargo xtask tickets wait-landed <your id>` in the background",
+        WAIT,
+    ),
+    (
+        WORK_TICKET,
+        "`[shuyi-landed] <your id> merged <merge commit>`",
+        WAIT,
+    ),
+    (WORK_TICKET, "`[shuyi-landed] <your id> dropped`", WAIT),
+    (CONDUCT, "A worker that waits on an overlap", WAIT),
+    (CONDUCT, "don't start a second worker on its item", WAIT),
+    (CONDUCT, "`Waited on by:` line", WAIT),
 ];
 
 /// Collapses every run of whitespace to one space, so a phrase matches a

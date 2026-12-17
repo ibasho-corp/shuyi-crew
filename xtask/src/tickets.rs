@@ -9,6 +9,8 @@
 //! - [`resources`]: which of [`RESOURCES`] some paths write.
 //! - [`sessions`]: which ticket each of the harness's sessions works, and
 //!   whether it is done, for `shuyi-crew announce` (ticket 0066).
+//! - [`wait`]: `wait-landed`, which returns when named tickets land or
+//!   are dropped, for a session that waits on an overlap (ticket 0076).
 //!
 //! A ticket's footprint is its writer's estimate, read from the
 //! `**Touches:**` line of its Scope: the files, folders or globs it
@@ -23,6 +25,7 @@ use serde_json::{Value, json};
 use crate::ticket_lint::{self, Ticket};
 
 pub mod sessions;
+pub mod wait;
 
 /// The line `tickets ready` prints when no ticket is ready: the
 /// `items_none` of this repository's `shuyi-crew.ron`.

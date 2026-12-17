@@ -55,6 +55,14 @@ usage:
   cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
       each in-flight ticket whose `**Touches:**` overlap <NNNN>'s, and why;
       exit 1 when one does (the work-ticket skill's step 1)
+  cargo xtask tickets wait-landed <NNNN>... [--interval <secs>] [--timeout <secs>]
+                                  [--json]
+      poll origin/main and the PRs every --interval seconds (default 120,
+      at least 30) until each ticket has landed (in tickets/done/ on
+      origin/main, or its PR merged) or been dropped (its PRs closed
+      unmerged): exit 0; exit 3 when 3 polls in a row failed, 4 when
+      --timeout ran out. One line a ticket, or JSON with its PR and merge
+      commit (the work-ticket skill's wait, ticket 0076)
   cargo xtask ticket start <NNNN> [--named]
       in this worktree: `git fetch --prune origin`, then `taken by <what>`
       (exit 3) when a branch t<NNNN>-* is checked out in another worktree,
@@ -95,6 +103,7 @@ fn main() -> ExitCode {
             None => usage(&args),
         },
         ["tickets", "sessions"] => sessions(),
+        ["tickets", "wait-landed", rest @ ..] => wait_landed(rest, &args),
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
         ["ticket", rest @ ..] => ticket(rest).unwrap_or_else(|| usage(&args)),
         ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
@@ -268,6 +277,28 @@ fn sessions() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `cargo xtask tickets wait-landed`: waits until the tickets named land
+/// or are dropped.
+fn wait_landed(rest: &[&str], args: &[String]) -> ExitCode {
+    use xtask::tickets::wait::{self, Options, RealClock};
+    let options = match Options::parse(rest) {
+        Ok(options) => options,
+        Err(why) => {
+            eprintln!("error: {why}");
+            return usage(args);
+        }
+    };
+    let outcome = wait::wait_landed(
+        &repository_root(),
+        &options,
+        &xtask::tickets::sessions::System,
+        &RealClock::default(),
+        &mut |warning| eprintln!("warning: {warning}"),
+    );
+    print!("{}", outcome.render(options.json));
+    ExitCode::from(outcome.code)
 }
 
 /// `cargo xtask tickets ...`; `None` on bad usage.
