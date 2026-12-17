@@ -145,3 +145,33 @@ jobs:
       - run: rustup show
       - run: rustup target add thumbv7em-none-eabihf
       - run: cargo build -p shuyi-crew-plan --target thumbv7em-none-eabihf --locked
+
+  # Shuyi Studio's Claude Code plugin (ticket 0046): the manifest, the
+  # marketplace, the hooks file and the mod validate with warnings as
+  # errors; the mod hooks no `tool.check` or `PermissionRequest` (it never
+  # loosens a permission) and calls no `$.http`, `$.telemetry` or
+  # `$.model` (it sends nothing anywhere); and its tests pass on every
+  # surface. Claude Code is pinned at the plugin's `engines.claude-code`.
+  studio:
+    name: studio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Claude Code
+        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.345
+      - name: Validate the plugin and the marketplace
+        run: |
+          claude plugin validate --strict studio | tee validate.txt
+          claude plugin validate --strict .
+          if grep -E 'hooks:.*(tool\.check|PermissionRequest)' validate.txt; then
+            echo "the mod hooks tool.check or PermissionRequest"; exit 1
+          fi
+          if grep -E 'calls:.*\$\.(http|telemetry|model)\b' validate.txt; then
+            echo "the mod calls the network, telemetry or a model"; exit 1
+          fi
+          grep -E 'register\.tsx hooks:' validate.txt
+          grep -E 'register\.tsx calls:' validate.txt
+      - name: The plugin's tests
+        run: claude plugin test studio

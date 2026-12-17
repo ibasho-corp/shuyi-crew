@@ -157,6 +157,21 @@ says yes to each time. The Claude Code build ticket's first step is a
 throwaway mod that checks the three *unverified* cells and measures the
 rates.
 
+**The spike (ticket 0046, 2026-12-17).** A throwaway mod in the desktop
+app's Code tab on Windows 11, Claude Code 2.1.345 (built 2026-12-10),
+app 19.9903.1 (Chromium 156), never committed. What it found, each cell
+made known or no:
+
+| Cell | Found | How |
+| --- | --- | --- |
+| A mod's `$.tool.call` reaches the built-in browser | **known, yes**: `mcp__Claude_Browser__preview_start` opened `http://127.0.0.1:8765/` and answered `navOk: true`; `mcp__ccd_view__show_pane` answered (it moves nothing while the session isn't on screen) | the mod's `session.start`, `$.tool.list()` and `$.tool.call` |
+| A `127.0.0.1` page needs an approval | **known, no**: the page opened with no prompt, from a mod's call | the same call; the server's log shows the page's request |
+| Which codecs play | **known**: WebM VP8, VP9 and AV1, MP4 H.264, HEVC and AV1 answer `probably`; Ogg Theora `no` | `canPlayType` in that page |
+| A mod can open another session | **known, yes, by id**: `mcp__ccd_window__open_session_in` is on a mod's `$.tool.list()` and answers its call (its rules: `split` for another session, which the app may ask the user about first) | the mod's call; the snapshot names runs, not sessions, so the pane's thread button puts `open the session of <group>` in the chat |
+| `shuyi-crew` not on `PATH` | **known**: `$.process.run` rejects with `ENOENT` | the mod's `session.start` |
+| The rate an `isInteractive` `Svg` plays CSS and SMIL at | *pending*: the frame is script-less, so it is read from the screen | the spike's pane, on screen |
+| Raster frames (`<image>`, `data:`) in a pane `Svg` | *pending*, as above | the same |
+
 **Mobile draws nothing.** No mod pane or band draws on mobile, and under
 Remote Control from a phone the mod draws only in the host's terminal
 ([mods overview][cc-mods]). The fallback there is the session's own

@@ -1,0 +1,361 @@
+// Shuyi Studio's mod: it draws, and holds no rule (docs/studio-plugins.md).
+// The rails are the settings hooks in claude-code.json, which run under
+// the mods guard too; this module only reads `shuyi-crew` and draws.
+//
+// - It fails open: `register` hooks only `session.start`, which looks for
+//   `shuyi-crew.ron` at the repository's root and only then opens the
+//   rest. Elsewhere it draws nothing, denies nothing and prints nothing.
+// - It refreshes on a 5 s timer and at each turn's end, each time calling
+//   the store-only `shuyi-crew status --pane --json`, never a project
+//   command.
+// - A press that would change the studio's state (the level) puts the
+//   person's words in the chat and does nothing else. The viewing
+//   controls change only what the person sees.
+// - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
+//   answers no tool call itself, and never allows one or sets a mode.
+
+import { atom, read, update } from 'claude-code'
+import type { Register } from 'claude-code'
+
+import type { Cli, Run, Snapshot } from '../types'
+import { levelStopSvg, mapAlt, mapSvg, upNextAlt, upNextSvg } from './map'
+import {
+  COLOR,
+  EDIT_TOOLS,
+  LEVELS,
+  REFUSED,
+  capLine,
+  crewVersion,
+  groupCounts,
+  groupName,
+  isOlder,
+  landedLine,
+  levelIndex,
+  needsYou,
+  parseSnapshot,
+  threadAsk,
+} from './model'
+
+/** The pane's id, and the command that opens it. */
+const PANE = 'studio'
+
+/** How often the pane refreshes, in milliseconds. */
+const EVERY_MS = 5000
+
+/** The CLI's timeout for one store-only read. */
+const READ_MS = 10000
+
+/** A window this many cells wide or more opens the pane on its own. */
+const WIDE = 140
+
+const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
+const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-1' })
+const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
+const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
+
+/** The folder above `dir`, or `dir` at the top. */
+function parentOf(dir: string): string {
+  const cut = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'))
+  return cut <= 0 || /^[A-Za-z]:[\\/]?$/.test(dir) ? dir : dir.slice(0, cut)
+}
+
+/** Whether `path` is a file. */
+async function isFile($: any, path: string): Promise<boolean> {
+  try {
+    return (await $.fs.stat(path)).kind === 'file'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The repository's root when it holds a `shuyi-crew.ron`, else null. As
+ * `shuyi-crew hook` finds it: git's top level; where git can't run, the
+ * folder and its parents.
+ */
+async function crewRoot($: any, cwd: string): Promise<string | null> {
+  try {
+    const git = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd, timeoutMs: 5000 })
+    if (git.exitCode === 0) {
+      const root = git.stdout.trim()
+      return (await isFile($, `${root}/shuyi-crew.ron`)) ? root : null
+    }
+  } catch {
+    // git can't run: look for the file itself.
+  }
+  for (let dir = cwd; ; dir = parentOf(dir)) {
+    if (await isFile($, `${dir}/shuyi-crew.ron`)) return dir
+    if (parentOf(dir) === dir) return null
+  }
+}
+
+/** This plugin's version, from its manifest. */
+async function ownVersion($: any): Promise<string | null> {
+  try {
+    const manifest = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))
+    return typeof manifest.version === 'string' ? manifest.version : null
+  } catch {
+    return null
+  }
+}
+
+/** `shuyi-crew --version`, or null when it can't run (not on PATH). */
+async function crewRuns($: any, root: string): Promise<string | null> {
+  try {
+    const ran = await $.process.run(['shuyi-crew', '--version'], { cwd: root, timeoutMs: 5000 })
+    return ran.exitCode === 0 ? (crewVersion(ran.stdout) ?? '') : null
+  } catch {
+    return null
+  }
+}
+
+let isRefreshing = false
+let lastUsage = ''
+
+/**
+ * Reads the snapshot again: first hands the session's usage window to the
+ * cap (0050), then asks for the store-only snapshot. A question that
+ * arrives raises a toast.
+ */
+async function refresh($: any, root: string): Promise<void> {
+  if (isRefreshing) return
+  isRefreshing = true
+  try {
+    try {
+      const usage = JSON.stringify(await $.session.usage())
+      if (usage !== lastUsage) {
+        await $.process.run(['shuyi-crew', 'usage', 'record', '--harness', 'claude-code'], {
+          cwd: root,
+          stdin: usage,
+          timeoutMs: READ_MS,
+        })
+        lastUsage = usage
+      }
+    } catch {
+      // No usage reading: the cap is the machine's.
+    }
+    const before: Snapshot | null = await read($, snapshot)
+    const argv = ['shuyi-crew', 'status', '--pane', '--json']
+    if (before !== null) argv.push('--since', before.digest)
+    const ran = await $.process.run(argv, { cwd: root, timeoutMs: READ_MS })
+    if (ran.exitCode !== 0) return
+    const answer = parseSnapshot(ran.stdout)
+    if (answer === null || answer === 'unchanged') return
+    await update($, snapshot, () => answer)
+    if (before !== null && needsYou(answer) > needsYou(before)) {
+      $.ui.toast('A question needs you: it is in the studio pane.')
+    }
+  } catch {
+    // The pane keeps what it drew.
+  } finally {
+    isRefreshing = false
+  }
+}
+
+/** The CLI's user text for a refused edit of `path`, or null. */
+async function userText($: any, root: string, path: string): Promise<string | null> {
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'claim', '--check', path, '--json'], {
+      cwd: root,
+      timeoutMs: 15000,
+    })
+    const answer = JSON.parse(ran.stdout)
+    return typeof answer.user === 'string' && answer.user !== '' ? answer.user : null
+  } catch {
+    return null
+  }
+}
+
+/** Puts the person's words in the chat, and does nothing else. */
+async function say($: any, text: string, pressed: string): Promise<void> {
+  await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
+}
+
+let isOpen = false
+let hasOpenedPane = false
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    if (isOpen) return started
+    const root = await crewRoot($, e.cwd)
+    if (root === null) return started
+    isOpen = true
+    const version = await crewRuns($, root)
+    const found: Cli = {
+      root,
+      canRun: version !== null,
+      crewVersion: version === '' ? null : version,
+      pluginVersion: await ownVersion($),
+    }
+    await update($, cli, () => found)
+
+    await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat' })
+
+    on('command.run', { command: 'studio' }, async $ => {
+      await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+      return { text: 'The studio pane is open.' }
+    })
+
+    if (found.canRun) {
+      $.clock.every(EVERY_MS, () => {
+        void refresh($, root)
+      })
+      void refresh($, root)
+
+      on('turn.complete', async ($, e, next) => {
+        const done = await next(e)
+        void refresh($, root)
+        return done
+      })
+
+      on('tool.call', async ($, e, next) => {
+        const ran = await next(e)
+        if (!EDIT_TOOLS.includes(String(e.tool))) return ran
+        const result = ran as { isError?: boolean; text?: string; deny?: string }
+        const said = result.deny ?? result.text ?? ''
+        if (result.isError !== true && result.deny === undefined) return ran
+        if (!said.includes(REFUSED)) return ran
+        const input = e as { file_path?: string; notebook_path?: string }
+        const path = input.file_path ?? input.notebook_path
+        if (path === undefined) return ran
+        const text = await userText($, root, path)
+        if (text !== null) {
+          await update($, refused, rows => ({ ...Object.fromEntries(Object.entries(rows).slice(-49)), [e.tool_use_id]: text }))
+        }
+        return ran
+      }).catch(($, e, next) => next(e))
+    }
+
+    on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+      if (e.surface === 'mobile' || e.props.isExpanded === true) return next(e)
+      const text = (await read($, refused))[e.requestId]
+      if (text === undefined) return next(e)
+      const { Box, Text } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="row">
+          <Text color={COLOR.waiting}>⧗ </Text>
+          <Text dimColor>{text}</Text>
+        </Box>
+      )
+    })
+
+    on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+      if (e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
+      const state: Cli | null = await read($, cli)
+      if (state === null) return next(e)
+      const { Box, Text, Button } = $.ui.resolve(e)
+      if (!state.canRun) {
+        if (await read($, isNoticeHidden)) return next(e)
+        return (
+          <Box flexDirection="row">
+            <Text color={COLOR.waiting}>
+              Shuyi Crew's checks before an edit and a commit are off: shuyi-crew can't run here (is it on PATH?).{' '}
+            </Text>
+            <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
+          </Box>
+        )
+      }
+      const now: Snapshot | null = await read($, snapshot)
+      if (now === null) return next(e)
+      const wide = e.viewport?.isFullscreen === true && (e.viewport?.columns ?? 0) >= WIDE
+      if (wide && !hasOpenedPane) {
+        hasOpenedPane = true
+        void $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+      }
+      const asks = needsYou(now)
+      const isStale =
+        state.crewVersion !== null && state.pluginVersion !== null && isOlder(state.pluginVersion, state.crewVersion)
+      return (
+        <Box flexDirection="row">
+          {now.runs.map((run: Run, i: number) => (
+            <Text key={`dot-${i}`} color={COLOR[run.state]}>
+              ●
+            </Text>
+          ))}
+          <Text dimColor> {landedLine(now)} </Text>
+          {asks > 0 && (
+            <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
+              <Text color={COLOR['needs-you']}>✋ {asks} needs you</Text>
+            </Button>
+          )}
+          {isStale && (
+            <Text color={COLOR.waiting}> Shuyi Studio is older than the shuyi-crew it calls: update the plugin.</Text>
+          )}
+        </Box>
+      )
+    })
+
+    on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+      const { Box, Text } = $.ui.resolve(e)
+      if (e.surface === 'mobile') return <Box />
+      const now: Snapshot | null = await read($, snapshot)
+      const state: Cli | null = await read($, cli)
+      if (now === null) {
+        const why = state?.canRun === false ? "shuyi-crew can't run here." : 'Reading the studio…'
+        return <Text dimColor>{why}</Text>
+      }
+      const cap = capLine(now.cap)
+      const head = (
+        <Box flexDirection="row" justifyContent="space-between">
+          <Box flexDirection="column">
+            {now.goal !== null && <Text dimColor>Today's goal</Text>}
+            {now.goal !== null && <Text bold>{now.goal}</Text>}
+          </Box>
+          {cap !== null && <Text dimColor>{cap}</Text>}
+        </Box>
+      )
+      const asks = needsYou(now)
+      if (e.surface === 'terminal') {
+        return (
+          <Box flexDirection="column">
+            {head}
+            <Box flexDirection="row">
+              {now.runs.map((run: Run, i: number) => (
+                <Text key={`dot-${i}`} color={COLOR[run.state]}>
+                  ●
+                </Text>
+              ))}
+              <Text dimColor> {landedLine(now)}</Text>
+            </Box>
+            {now.groups.map((g, i) => (
+              <Text key={`group-${i}`}>
+                {groupName(g.name)} · {groupCounts(g)}
+                {g.line === null ? '' : ` · ${g.line}`}
+              </Text>
+            ))}
+            {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: the question is in the chat.</Text>}
+          </Box>
+        )
+      }
+      const { Svg, Button } = $.ui.resolve(e)
+      const level = levelIndex(now.level)
+      return (
+        <Box flexDirection="column">
+          {head}
+          <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive />
+          {now.threads.map((t, i) => {
+            const other = now.runs.find(run => run.item === t.runs[1])
+            const ask = threadAsk(other)
+            return (
+              <Button key={`thread-${i}`} label={`Open the session of ${groupName(other?.group ?? null)}`} onPress={() => say($, ask, 'a thread')} />
+            )
+          })}
+          <Text dimColor>Up next</Text>
+          <Svg source={upNextSvg(now)} alt={upNextAlt(now)} />
+          <Text dimColor>How much I ask you</Text>
+          <Box flexDirection="row">
+            {LEVELS.map((stop, i) => (
+              <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
+                <Svg source={levelStopSvg(i, i === level)} alt={stop.label} />
+              </Button>
+            ))}
+          </Box>
+          <Text dimColor>{level === -1 ? 'No level is set yet.' : LEVELS[level]!.means}</Text>
+        </Box>
+      )
+    })
+
+    return started
+  })
+}

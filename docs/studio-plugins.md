@@ -1,9 +1,11 @@
 # Shuyi Studio in the harnesses
 
-> **Draft** (ticket 3721). The evidence is
+> Drafted in ticket 3721; the evidence is
 > [`research/3721-harness-plugins.md`](research/3721-harness-plugins.md).
-> Each build ticket checks its harness's docs again on the day it starts,
-> because every vendor ships weekly.
+> **Built for Claude Code** in ticket 0046 ([`studio/`](../studio/README.md));
+> Codex (0048) and Grok Build (0049) are still the draft below. Each build
+> ticket checks its harness's docs again on the day it starts, because
+> every vendor ships weekly.
 
 Shuyi Studio is one package, `shuyi-studio`, in [`studio/`](../studio/README.md).
 It makes the harness the user already works in the one pane for Shuyi
@@ -47,8 +49,9 @@ Engine's ADR-0187 §6).
 
 | Rail | Event (Claude Code; Codex the same; Grok Build in brackets) | Asks the CLI | Built by |
 | --- | --- | --- | --- |
-| Claims before a commit | `PreToolUse` `Bash` whose command is `git commit` (`beforeShellExecution`) | `claim --staged` | the Claude Code build ticket |
-| Claims on an edit | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` (`apply_patch`; `preToolUse` `Write`) | `claim --check <path>`: denies only what a claim would refuse | the same |
+| Claims before a commit | `PreToolUse` `Bash` whose command is `git commit` (`beforeShellExecution`) | `claim --staged` | 0046 (built) |
+| Claims on an edit | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` (`apply_patch`; `preToolUse` `Write`) | `claim --check <path>`: denies only what a claim would refuse | 0046 (built) |
+| The course's loop | `Stop` on the conductor's chat | 3732's stop hook | 0046 (built) |
 | Re-inject after a compaction | `SessionStart` `compact`, `PreCompact` (`preCompact` records; the next `postToolUse` injects) | `journal --compacted`, `journal --handoff`, `status` | 0042 |
 | Sub-agent ceiling | `PreToolUse` `Agent` (`spawn_agent`; `subagentStart`) | 0042's count | 0042 |
 | Messages | `PreToolUse` on edits, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SubagentStop` | `say --auto`, `inbox --hook` | 3731 |
@@ -69,6 +72,15 @@ another live run holds ([`land.md`](land.md), *The claim check*).
 What each hook reads and answers, per harness, is
 [`studio-hooks.md`](studio-hooks.md).
 
+**In Claude Code** (0046) the hooks are `studio/hooks/claude-code.json`,
+which the manifest names, each `shuyi-crew hook claude-code <event>` in
+exec form (`"command": "shuyi-crew"`, `"args": [...]`, no shell). The
+commit's hook matches `Bash` with `"if": "Bash(git *)"`, so only a `git`
+command starts it, and the CLI reads the rest (a command that isn't a
+commit prints nothing); its `timeout` is 30 s, since its claim is pushed.
+The edit's is 5 s, `Stop`'s 60 s (it plans). A `git commit` the `if`
+doesn't see, such as one inside a script, is still `land`'s to check.
+
 ## The pane (Claude Code)
 
 Nick signed off the sketch
@@ -85,7 +97,7 @@ counts; the pane draws them.
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
 | The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; a legend of every emote | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | nothing (hovering a room or a thread says what it is) |
-| Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751), each option's clip from the project's clip command | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
+| Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar and chips, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("after your answer") | nothing |
 | How much I ask you: a slider of four labelled, colour-coded stops | `status` (3710's `direction`) | puts "set the level to …" in the chat |
 
@@ -126,6 +138,15 @@ a hold code: a test checks every string the pane draws.
 - **Fails open.** `register` hooks only `session.start`, which checks
   for `shuyi-crew.ron` and only then opens the rest. A hook that throws
   is skipped alone.
+- **A thread button** (under the map, one per open thread) puts `open the
+  session of <the other run's group>` in the chat. A mod can reach the
+  app's `open_session_in` (the spike, 2026-12-17), but the snapshot names
+  runs, not sessions, so the chat finds the session.
+- **A refused edit's row.** The edit's hook denies with the CLI's agent
+  text; the mod then asks `claim --check <path> --json` for the user's
+  text and draws the row with it, display-only, in amber. Turning the
+  refused worker amber on the map waits for the snapshot to say which
+  run is this session's (0080).
 - **Sends nothing.** No `$.http`, no `$.telemetry`, no `$.model`, and
   `network: { hosts: [] }` in the manifest. The build ticket checks
   `claude plugin validate`'s `calls:` line.
@@ -151,8 +172,12 @@ a hold code: a test checks every string the pane draws.
 claude plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
 ```
 
-The marketplace is this repository's `.claude-plugin/marketplace.json`,
-which Codex also reads. Auto-update is off by default for a third-party
-marketplace in Claude Code, so the plugin's band says when its version
-is older than the `shuyi-crew` it calls. The plugin pins
-`engines.claude-code`.
+The marketplace is this repository's `.claude-plugin/marketplace.json`
+(source `./studio`), which Codex also reads. Auto-update is off by
+default for a third-party marketplace in Claude Code, so the plugin's
+band says when its version is older than the `shuyi-crew` it calls; the
+plugin's version moves with the crate's (a test holds them equal). The
+plugin pins `engines.claude-code` at `>=2.1.345`, the build the spike
+passed on. `shuyi-crew` must be on `PATH`. CI validates it with
+`claude plugin validate --strict` and runs `claude plugin test` over the
+terminal, desktop, VS Code and mobile surfaces.

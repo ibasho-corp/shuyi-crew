@@ -1,0 +1,76 @@
+import { expect, test } from 'claude-code/testing'
+
+import { SVG_LIMIT, mapSvg, upNextSvg, levelStopSvg, mapAlt } from '../hooks/map'
+import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
+import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
+import { leak, leaks, svgWords } from './plain'
+
+test('the map at the largest board stays under one Svg\'s limit', async () => {
+  const source = mapSvg(LARGEST)
+  expect(source.length).toBeLessThan(SVG_LIMIT)
+  for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'chibi-em-landed', 'chibi-em-talk']) {
+    expect(source.includes(`href="#${emote}"`)).toBe(true)
+  }
+})
+
+test('the map draws one ring segment per piece, a room per group, a thread per pair', async () => {
+  const source = mapSvg(SKETCH)
+  expect(source.match(/stroke-width="6" stroke-dasharray/g)?.length).toBe(SKETCH.runs.length)
+  for (const name of ['Lighting', 'Shadows', 'Materials', 'Tests']) {
+    expect(source.includes(`>${name}</text>`)).toBe(true)
+  }
+  expect(source.match(/class="th"/g)?.length).toBe(1)
+  expect(svgWords(source)).toContain('3/13')
+  expect(mapSvg(NO_GOAL).match(/class="th"/g)).toBe(null)
+})
+
+test('no word the drawings show leaks an id, a branch, a path or a hold code', async () => {
+  for (const board of [SKETCH, LARGEST, NO_GOAL]) {
+    const words = [
+      ...svgWords(mapSvg(board)),
+      ...svgWords(upNextSvg(board)),
+      ...LEVELS.flatMap((_, i) => svgWords(levelStopSvg(i, true))),
+      mapAlt(board),
+    ]
+    expect(leaks(words)).toEqual([])
+  }
+})
+
+test('the guard fails a board that would leak', async () => {
+  const words = [...svgWords(mapSvg(LEAKY)), ...svgWords(upNextSvg(LEAKY)), LEAKY.goal ?? '']
+  expect(leaks(words).length).toBeGreaterThan(0)
+  expect(leak('Finish 0046')).not.toBe(null)
+  expect(leak('on t0046-shuyi-studio')).not.toBe(null)
+  expect(leak('Edit src/registry.rs')).not.toBe(null)
+  expect(leak('reply E212')).not.toBe(null)
+  expect(leak('blocked: waits')).not.toBe(null)
+  expect(leak('no-footprint')).not.toBe(null)
+  expect(leak('after your answer')).toBe(null)
+  expect(leak('A question needs you')).toBe(null)
+})
+
+test('the cap says the usage window when it binds, and the count otherwise', async () => {
+  expect(capLine(SKETCH.cap)).toBe('Automatic, up to 10 at once')
+  expect(capLine(LARGEST.cap)).toBe('Up to 3 at once while most of this five-hour window is used')
+  expect(capLine(null)).toBe(null)
+})
+
+test('the level names its stop, and none until one is set', async () => {
+  expect(levelIndex('director')).toBe(2)
+  expect(levelIndex(null)).toBe(-1)
+  expect(levelIndex('something else')).toBe(-1)
+})
+
+test('a snapshot is read, an unchanged answer kept, anything else refused', async () => {
+  expect(parseSnapshot(JSON.stringify(SKETCH))).toEqual(SKETCH)
+  expect(parseSnapshot(`{"unchanged":"sha256:${'0'.repeat(64)}"}`)).toBe('unchanged')
+  expect(parseSnapshot('not json')).toBe(null)
+  expect(parseSnapshot('{"schema":"other/v9","runs":[],"groups":[]}')).toBe(null)
+})
+
+test('the band names a plugin older than its shuyi-crew', async () => {
+  expect(crewVersion('shuyi-crew 0.3.0\n')).toBe('0.3.0')
+  expect(isOlder('0.2.0', '0.3.0')).toBe(true)
+  expect(isOlder('0.3.0', '0.3.0')).toBe(false)
+  expect(isOlder('0.10.0', '0.9.1')).toBe(false)
+})

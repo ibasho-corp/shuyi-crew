@@ -1,0 +1,103 @@
+// Snapshots the tests draw, each as `shuyi-crew status --pane --json`
+// would answer it (schema `shuyi-crew/status-pane/v1`). The words are
+// the kind the conductor writes; none names an id, a branch or a path.
+
+import type { Run, RunState, Snapshot } from '../types'
+
+const DIGEST = `sha256:${'0'.repeat(64)}`
+
+function run(item: string, state: RunState, group: string | null, title: string | null, reason: string | null = null): Run {
+  return { item, title, group, state, reason, review: null }
+}
+
+/** The sketch's run: 13 pieces of 3D rendering in four groups. */
+export const SKETCH: Snapshot = {
+  schema: 'shuyi-crew/status-pane/v1',
+  digest: DIGEST,
+  cap: { cap: 10, agents: null, sessions: 10, bound: 'machine', sessions_bound: 'memory' },
+  goal: '3D rendering',
+  level: 'director',
+  runs: [
+    run('0101', 'landed', 'Lighting', 'Soft light falloff'),
+    run('0102', 'landed', 'Lighting', 'Light probes'),
+    run('0103', 'working', 'Lighting', 'Shared shader'),
+    run('0104', 'waiting', 'Shadows', 'Cascaded shadows', 'after lighting finishes the shared shader'),
+    run('0105', 'needs-you', 'Shadows', 'Jump shadow', 'how the jump shadow should land'),
+    run('0106', 'working', 'Materials', 'Rough metal'),
+    run('0107', 'working', 'Materials', 'Clear coat'),
+    run('0108', 'landed', 'Materials', 'Base colour maps'),
+    run('0109', 'snag', 'Tests', 'Lighting tests', 'a test fails on the new lighting'),
+    run('0110', 'queued', 'Shadows', 'Contact shadows', 'after your answer'),
+    run('0111', 'queued', 'Shadows', 'Shadow fade', 'after your answer'),
+    run('0112', 'queued', 'Tests', 'Shadow tests', 'after your answer'),
+    run('0113', 'queued', 'Lighting', 'Light fix'),
+  ],
+  threads: [{ runs: ['0104', '0103'], unread: 1 }],
+  questions: 1,
+  reviews: { waiting: 0, batch: 0 },
+  groups: [
+    { name: 'Lighting', ready: 1, running: 1, waiting: 0, landed: 2, line: null },
+    { name: 'Shadows', ready: 0, running: 0, waiting: 3, landed: 0, line: 'after your answer' },
+    { name: 'Materials', ready: 0, running: 2, waiting: 0, landed: 1, line: null },
+    { name: 'Tests', ready: 0, running: 0, waiting: 1, landed: 0, line: 'after your answer' },
+  ],
+  plan_age: 3,
+}
+
+const STATES: RunState[] = ['working', 'needs-you', 'waiting', 'snag', 'working', 'needs-you', 'waiting', 'snag', 'working', 'working']
+
+/**
+ * The largest board: 10 workers at desks in every state, every emote,
+ * landed and queued pieces, a thread between every room, the usage
+ * window binding the cap.
+ */
+export const LARGEST: Snapshot = {
+  ...SKETCH,
+  cap: {
+    cap: 3,
+    agents: null,
+    sessions: 10,
+    bound: 'usage',
+    sessions_bound: 'memory',
+    why: 'Up to 3 at once while most of this five-hour window is used',
+  },
+  runs: [
+    ...STATES.map((state, i) => run(`02${String(i).padStart(2, '0')}`, state, ['Lighting', 'Shadows', 'Materials', 'Tests', 'Audio'][i % 5]!, `Piece number ${i + 1}`, 'after the light pass')),
+    ...Array.from({ length: 8 }, (_, i) => run(`03${String(i).padStart(2, '0')}`, 'landed', ['Lighting', 'Shadows', 'Materials', 'Tests', 'Audio'][i % 5]!, `Landed piece ${i + 1}`)),
+    ...Array.from({ length: 6 }, (_, i) => run(`04${String(i).padStart(2, '0')}`, 'queued', null, null)),
+  ],
+  threads: [
+    { runs: ['0200', '0201'], unread: 2 },
+    { runs: ['0202', '0203'], unread: 0 },
+    { runs: ['0204', '0200'], unread: 1 },
+  ],
+  questions: 2,
+  groups: [
+    { name: 'Lighting', ready: 2, running: 2, waiting: 0, landed: 2, line: 'the light pass first' },
+    { name: 'Shadows', ready: 1, running: 0, waiting: 2, landed: 2, line: 'after your answer' },
+    { name: 'Materials', ready: 0, running: 1, waiting: 1, landed: 2, line: null },
+    { name: 'Tests', ready: 0, running: 0, waiting: 2, landed: 1, line: 'after the light pass' },
+    { name: 'Audio', ready: 1, running: 1, waiting: 0, landed: 1, line: null },
+    { name: null, ready: 6, running: 0, waiting: 0, landed: 0, line: null },
+  ],
+}
+
+/** A board with no course: no goal, no groups named, nothing landed yet. */
+export const NO_GOAL: Snapshot = {
+  ...SKETCH,
+  goal: null,
+  level: null,
+  runs: [run('0501', 'working', null, 'First piece'), run('0502', 'queued', null, null)],
+  threads: [],
+  questions: 0,
+  groups: [{ name: null, ready: 1, running: 1, waiting: 0, landed: 0, line: null }],
+}
+
+/** A board whose words would leak an id, a branch and a path: the guard must fail it. */
+export const LEAKY: Snapshot = {
+  ...SKETCH,
+  goal: 'Finish 0046 on t0046-shuyi-studio',
+  runs: [run('0601', 'waiting', 'Shadows', 'Edit src/registry.rs', 'reply E212')],
+  threads: [],
+  groups: [{ name: 'Shadows', ready: 0, running: 0, waiting: 1, landed: 0, line: 'blocked: no-footprint' }],
+}
