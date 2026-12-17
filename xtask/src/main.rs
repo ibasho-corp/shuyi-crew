@@ -320,7 +320,16 @@ fn next_id(count: u32, dry_run: bool) -> ExitCode {
         }
     };
     let owner = origin.checkout_owner();
-    print(&ids::next(&origin, count, dry_run, owner))
+    let out = ids::next(&origin, count, dry_run, owner);
+    let code = print(&out);
+    // Standard output stays the ids alone; what was skipped, and whose
+    // it is, goes to standard error (ticket 0067).
+    if out.errors.is_empty() {
+        for line in ids::skipped(&origin, &out.lines) {
+            eprintln!("{line}");
+        }
+    }
+    code
 }
 
 fn reserve(id: u32, owner: Option<&str>) -> ExitCode {

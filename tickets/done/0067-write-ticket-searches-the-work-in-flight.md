@@ -5,10 +5,10 @@ type: infra
 milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0067 — `write-ticket` searches the work in flight
@@ -74,13 +74,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With an id reserved by another branch and not on `main`,
+- [x] With an id reserved by another branch and not on `main`,
       `next-id ticket --dry-run` prints the next free id on stdout and,
       on stderr, the skipped id with its branch (and PR, if open).
-- [ ] `write-ticket` step 1 names the open PRs and the skipped ids;
+- [x] `write-ticket` step 1 names the open PRs and the skipped ids;
       `work-ticket` step 4 says to check them before ticketing a failure
       that `main` has too. A test fails if either sentence goes.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -88,3 +88,30 @@ None.
 - The skills' text guard.
 
 ## Completion notes
+
+`cargo xtask next-id ticket` (and `--dry-run`) prints, after the ids,
+one `skipped NNNN: …` line on standard error for each id below the last
+it printed that `origin/main`'s history doesn't have: the owner its
+reservation names, the open PRs that hold its ticket file or come from
+that branch, and whether this checkout holds it (`ids::skipped`).
+Standard output is still the ids alone. A part that can't be read is
+left out and named on a `skipped ids: …` line; it never fails `next-id`.
+`write-ticket` step 1 now searches the open PRs, the skipped ids and the
+`[shuyi-intent]` messages too; `work-ticket` step 4 checks a failure
+`main` has too against them before it is ticketed. `xtask/tests/skills.rs`
+guards both steps' text.
+
+Choices a reader wouldn't expect:
+- An open PR is now named `open PR #N "<title>"`, so the title reaches
+  the skipped lines, and the guard's and `reserve`'s messages carry it
+  too (`gh pr list` asks for `title`).
+- `xtask/src/main.rs` prints the lines (four lines in `next_id`); it
+  wasn't on the `Touches:` line.
+
+Run on this repository it named 0063, the duplicate dropped from PR 52,
+whose reservation is still held by `t0061-problem-refusal-exit`.
+
+Coordinated: told 0066, 0025, 0045, 0056, 0044, 0023 and 0027 of the
+files; no overlap answered.
+
+Follow-ups: none.

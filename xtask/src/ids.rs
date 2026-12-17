@@ -10,11 +10,14 @@
 //!   lint reads too;
 //! - its open changes, its pull requests as `gh pr list` lists them
 //!   ([`GhOpen`]);
-//! - its commands' names in messages, `cargo xtask next-id` ([`says`]).
+//! - its commands' names in messages, `cargo xtask next-id` ([`says`]);
+//! - the ids `next-id` skipped, each with the branch that holds it
+//!   ([`skipped`], ticket 0067).
 //!
 //! The reservations are `refs/shuyi-crew/ids/ticket/NNNN` on `origin`, as
 //! before.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -157,7 +160,7 @@ impl Open for GhOpen {
                 "--limit",
                 PR_LIMIT,
                 "--json",
-                "number,files,changedFiles,headRefName,headRepository,headRepositoryOwner",
+                "number,title,files,changedFiles,headRefName,headRepository,headRepositoryOwner",
             ])
             .current_dir(&self.root)
             .output()
@@ -180,9 +183,9 @@ impl Open for GhOpen {
     }
 }
 
-/// The PRs in `gh pr list --json number,files,changedFiles,headRefName,
-/// headRepository,headRepositoryOwner`'s answer: each named `open PR #N`,
-/// complete when `gh` listed all its files (it lists at most 100), and the
+/// The PRs in `gh pr list --json number,title,files,changedFiles,
+/// headRefName,headRepository,headRepositoryOwner`'s answer: each named
+/// `open PR #N "<title>"` (`open PR #N` without a title), complete when `gh` listed all its files (it lists at most 100), and the
 /// list whole when it is shorter than [`PR_LIMIT`].
 pub fn open_prs(json: &str) -> Result<OpenList, String> {
     let prs: serde_json::Value =
@@ -227,7 +230,10 @@ pub fn open_prs(json: &str) -> Result<OpenList, String> {
                     text(pr, &["headRepository", "name"]),
                     text(pr, &["headRefName"])
                 ),
-                name: Some(format!("open PR #{number}")),
+                name: Some(match text(pr, &["title"]) {
+                    title if title.is_empty() => format!("open PR #{number}"),
+                    title => format!("open PR #{number} \"{title}\""),
+                }),
                 paths,
                 complete: changed <= listed,
             }
@@ -257,4 +263,142 @@ pub fn listed(root: &Path) -> Result<Vec<String>, String> {
     }
     paths.sort();
     Ok(paths)
+}
+
+/// The ids below the last of `given` (the ids `next-id` printed) that it
+/// skipped and `origin/main`'s history doesn't have yet: ids another
+/// branch reserved, an open PR or this checkout holds. One line each, for
+/// standard error: the id, the branch its reservation names, and the open
+/// PR that has its ticket file or comes from that branch. A session that
+/// writes a ticket reads them to find one in flight on another branch
+/// (ticket 0067). What couldn't be read leaves its part out, and says so
+/// on a line of its own: these lines inform, they never fail `next-id`.
+pub fn skipped(origin: &dyn Origin, given: &[String]) -> Vec<String> {
+    let kind = kind();
+    let given: Vec<u32> = given.iter().filter_map(|id| parse_id(id)).collect();
+    let Some(&highest) = given.iter().max() else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    let ids_of = |paths: &[String]| -> Result<Vec<u32>, String> {
+        Ok(origin
+            .of(paths)?
+            .into_iter()
+            .filter(|found| found.kind == kind.name)
+            .map(|found| found.number)
+            .collect())
+    };
+    let on_main: Vec<u32> = match origin
+        .history(&origin.main_rev())
+        .and_then(|paths| ids_of(&paths))
+    {
+        Ok(ids) => ids,
+        Err(e) => {
+            notes.push(format!(
+                "the skipped ids are not listed: {}'s history was not read ({e})",
+                origin.main_name()
+            ));
+            return notes;
+        }
+    };
+    let wanted = |id: u32| id < highest && !given.contains(&id) && !on_main.contains(&id);
+    let mut found: BTreeMap<u32, Skip> = BTreeMap::new();
+    match origin.reserved(&kind.prefix()) {
+        Ok(held) => {
+            for held in held {
+                let Some(id) = kind.ref_number(&held.name).filter(|id| wanted(*id)) else {
+                    continue;
+                };
+                let owner = match origin.owner(&held) {
+                    Ok(owner) => owner,
+                    Err(e) => {
+                        notes.push(format!("{}'s owner was not read ({e})", held.name));
+                        None
+                    }
+                };
+                let skip = found.entry(id).or_default();
+                skip.reserved = true;
+                skip.owner = owner;
+            }
+        }
+        Err(e) => notes.push(format!("the reservations were not read ({e})")),
+    }
+    let open = match origin.open() {
+        Some(Ok(listed)) => listed.changes,
+        Some(Err(e)) => {
+            notes.push(format!(
+                "the open changes were not read ({e}); check them by hand (`{}`)",
+                origin.by_hand()
+            ));
+            Vec::new()
+        }
+        None => Vec::new(),
+    };
+    for change in &open {
+        match ids_of(&change.paths) {
+            Ok(ids) => {
+                for id in ids.into_iter().filter(|id| wanted(*id)) {
+                    found.entry(id).or_default().add(change.label());
+                }
+            }
+            Err(e) => notes.push(format!("{}'s paths were not read ({e})", change.label())),
+        }
+    }
+    match origin.local().and_then(|paths| ids_of(&paths)) {
+        Ok(ids) => {
+            for id in ids.into_iter().filter(|id| wanted(*id)) {
+                found.entry(id).or_default().here = true;
+            }
+        }
+        Err(e) => notes.push(format!("this checkout was not read ({e})")),
+    }
+    let mut lines: Vec<String> = found
+        .into_iter()
+        .map(|(id, mut skip)| {
+            // The open PR from the reservation's branch, though its ticket
+            // file isn't listed (yet).
+            if let Some(owner) = skip.owner.clone() {
+                for change in open.iter().filter(|c| same_owner(&c.head, &owner)) {
+                    skip.add(change.label());
+                }
+            }
+            format!("skipped {}: {}", kind.written(id), skip.says())
+        })
+        .collect();
+    lines.extend(notes.into_iter().map(|note| format!("skipped ids: {note}")));
+    lines
+}
+
+/// What holds an id `next-id` skipped.
+#[derive(Default)]
+struct Skip {
+    /// Whether a reservation holds it.
+    reserved: bool,
+    /// The owner its reservation names, if it names one.
+    owner: Option<String>,
+    /// The open PRs that hold it, as messages name them.
+    prs: Vec<String>,
+    /// Whether this checkout holds it.
+    here: bool,
+}
+
+impl Skip {
+    fn add(&mut self, pr: String) {
+        if !self.prs.contains(&pr) {
+            self.prs.push(pr);
+        }
+    }
+
+    fn says(&self) -> String {
+        let mut parts = vec![match (&self.owner, self.reserved) {
+            (Some(owner), _) => format!("reserved by {owner}"),
+            (None, true) => "reserved, its branch not named".to_owned(),
+            (None, false) => "not reserved".to_owned(),
+        }];
+        parts.extend(self.prs.iter().cloned());
+        if self.here {
+            parts.push("in this checkout".to_owned());
+        }
+        parts.join(", ")
+    }
 }

@@ -243,6 +243,14 @@ this worktree's own build, never a global install (`AGENTS.md`,
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the
    acceptance criteria and tick each box honestly.
+   A check that fails on `main` too isn't this ticket's: before you
+   ticket it, check the work in flight, since another session may be
+   fixing it already (ticket 0067). `gh run list --branch main` says
+   since when `main` fails; `gh pr list --state open` and `cargo xtask
+   next-id ticket --dry-run` (its skipped ids, each with its branch)
+   say who is on it. One already being fixed is named in the completion
+   notes, not ticketed again; otherwise `write-ticket`, whose first step
+   searches the same.
 5. **Archive** in the same PR: fill in the completion notes, set
    `status: done` and `completed: YYYY-MM-DD`, then
    `git mv tickets/open/<file>.md tickets/done/<file>.md`. The notes say
