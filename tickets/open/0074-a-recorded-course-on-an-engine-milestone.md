@@ -36,6 +36,8 @@ None.
 
 ## Scope
 
+**Touches:** `docs/profiles/shuyi-engine.ron`, `tickets/open/0074-a-recorded-course-on-an-engine-milestone.md`
+
 **In:**
 - A recorded run: a course on one engine milestone, conducted from one
   chat, first attended, then hands-off (`shuyi-crew mode hands-off`),

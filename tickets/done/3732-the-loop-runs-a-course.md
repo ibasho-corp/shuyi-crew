@@ -469,5 +469,6 @@ What a reader wouldn't expect:
   the end report.
 
 Follow-ups: 0074 (the recorded run on an engine milestone, once the
-engine's commands answer `graph` v1); the engine's ticket for that
-answer, offered as a session of its own.
+engine's commands answer `graph` v1); 0075 (this repository's own
+`graph` command, so a course runs on Shuyi Crew's tickets); the
+engine's ticket for its answer, offered as a session of its own.
