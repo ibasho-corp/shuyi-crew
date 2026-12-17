@@ -320,9 +320,11 @@ nothing. A hook runs it before an edit ([`studio-hooks.md`](studio-hooks.md)).
   short timeout (10 s, or `deadlines.network_git_secs` when shorter), and
   keeps the time of a fetch that worked in the store (`claims.fetched`).
 - It then reads those refs and this clone's own claims, as a claim
-  would: a held resource refuses when either side is exclusive; a run of
-  this clone known to be gone holds nothing (the sweep would let go of
-  it); one whose liveness can't be read holds.
+  would: a held resource refuses when either side is exclusive (an
+  `origin` ref is an exclusive claim, so it refuses a write that isn't); a
+  run of this clone known to be gone holds nothing, nor does a claim
+  pending whose process is gone (the sweep would let go of either), but
+  a ref it pushed holds; one whose liveness can't be read holds.
 - **Stale refs never grant.** When it can't reach `origin`, and nothing
   here refuses, it answers **unknown**, with the age of its last fetch. A
   clone with no `origin` has no other clone to read, and is never unknown.

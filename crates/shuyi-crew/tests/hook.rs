@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 /// The `resources` command's script, a git alias run by git's own `sh`
 /// on every platform: each held path (`rules.txt`, `new.rs`, `ignored.rs`)
-/// is its own exclusive resource `own:<path>`; any other path needs none.
-const RESOURCES: &str = "!f() { out=; sep=; while IFS= read -r p; do p=$(printf '%s' \"$p\" | tr -d '\\r'); case \"$p\" in rules.txt|new.rs|ignored.rs) out=\"$out$sep{\\\"id\\\":\\\"own:$p\\\",\\\"exclusive\\\":true,\\\"paths\\\":[\\\"$p\\\"]}\"; sep=,;; esac; done; printf '{\"resources\":[%s]}\\n' \"$out\"; }; f";
+/// and `gen/held.rs`) is its own exclusive resource `own:<path>`; any other path needs none.
+const RESOURCES: &str = "!f() { out=; sep=; while IFS= read -r p; do p=$(printf '%s' \"$p\" | tr -d '\\r'); case \"$p\" in rules.txt|new.rs|ignored.rs|gen/held.rs) out=\"$out$sep{\\\"id\\\":\\\"own:$p\\\",\\\"exclusive\\\":true,\\\"paths\\\":[\\\"$p\\\"]}\"; sep=,;; esac; done; printf '{\"resources\":[%s]}\\n' \"$out\"; }; f";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -125,7 +125,7 @@ fn project(dir: &Path) -> PathBuf {
     fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
     fs::write(dir.join("rules.txt"), "one\n").unwrap_or_else(|e| panic!("{e}"));
     fs::write(dir.join("free.txt"), "free\n").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(dir.join(".gitignore"), "ignored.rs\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join(".gitignore"), "ignored.rs\ngen/\n").unwrap_or_else(|e| panic!("{e}"));
     fs::create_dir_all(dir.join("sub")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(dir.join("sub/keep.txt"), "k\n").unwrap_or_else(|e| panic!("{e}"));
     git(dir, &["add", "."]);
@@ -171,7 +171,19 @@ fn hold_all(a: &Path) {
     fs::write(a.join("rules.txt"), "one, by a\n").unwrap_or_else(|e| panic!("{e}"));
     fs::write(a.join("new.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
     fs::write(a.join("ignored.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
-    git(a, &["add", "-f", "rules.txt", "new.rs", "ignored.rs"]);
+    fs::create_dir_all(a.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(a.join("gen/held.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    git(
+        a,
+        &[
+            "add",
+            "-f",
+            "rules.txt",
+            "new.rs",
+            "ignored.rs",
+            "gen/held.rs",
+        ],
+    );
     let out = crew(a, &["claim", "--staged"]);
     assert!(out.status.success(), "{out:?}");
     assert!(stdout(&out).contains("claimed  own:rules.txt"), "{out:?}");
@@ -362,6 +374,27 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
         "ignored.rs is ignored"
     );
     denied("git add -f ignored.rs && git commit -m x");
+    fs::remove_file(b.join("ignored.rs")).unwrap_or_else(|e| panic!("{e}"));
+    // A forced add of an ignored folder, whose held file the status
+    // doesn't list.
+    fs::create_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(b.join("gen/held.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    denied("git add -f gen && git commit -m x");
+    fs::remove_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
+    // A commit whose `-C` names `b`, from `a`, whose own claims refuse
+    // nothing: `b`'s status is what is checked.
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let from_a = json!({
+        "session_id": "s",
+        "cwd": a.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": format!("git -C {} commit -m x", b.to_string_lossy().replace('\\', "/"))},
+    });
+    let said = hook(&a, "claude-code", "PreToolUse", &from_a);
+    assert!(is_deny("claude-code", &said), "{said}");
+    git(&b, &["restore", "--staged", "rules.txt"]);
+    git(&b, &["checkout", "--", "rules.txt"]);
     // A commit of a free path claims it and passes.
     fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
@@ -596,4 +629,66 @@ fn harness_json_is_the_matrix_and_cursor_names_grok_build() {
     let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
     assert_eq!(v["harnesses"][0]["name"], "grok-build");
     assert_eq!(v["harnesses"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn origins_exclusive_ref_refuses_a_write_that_wants_it_shared() {
+    let main = folder("shared-want/repo");
+    let bare = project(&main);
+    // Another clone, whose resources command says `own:rules.txt` is
+    // exclusive, claims it: its ref is on `origin`.
+    let two = main.with_file_name("two");
+    let _ = fs::remove_dir_all(&two);
+    git(
+        &main,
+        &[
+            "clone",
+            "--quiet",
+            "--branch",
+            "main",
+            &bare.to_string_lossy(),
+            &two.to_string_lossy(),
+        ],
+    );
+    identity(&two);
+    git(&two, &["config", "alias.res", RESOURCES]);
+    git(&two, &["switch", "--quiet", "-c", "c"]);
+    fs::write(two.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&two, &["add", "rules.txt"]);
+    assert!(crew(&two, &["claim", "--staged"]).status.success());
+    // Here the same resource is wanted shared.
+    git(
+        &main,
+        &["config", "alias.res", &RESOURCES.replace("true", "false")],
+    );
+    let b = worktree(&main, "b");
+    let out = crew(&b, &["claim", "--check", "rules.txt", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(v["refused"][0]["holder"], "c", "{v}");
+}
+
+#[test]
+fn a_claim_pending_whose_process_is_gone_refuses_no_check() {
+    let main = folder("dead-pending/repo");
+    project(&main);
+    // No `origin`: nothing of the claim was published.
+    git(&main, &["remote", "remove", "origin"]);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    assert_eq!(
+        crew(&b, &["claim", "--check", "rules.txt"]).status.code(),
+        Some(1)
+    );
+    // Its claims pending, as a claim that died before its push left them.
+    let path = store(&b).join("claims.ron");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let text = text.replace("version: 1", "version: 2").replace(
+        "event: \"",
+        "pending: Some((op: Claim, pid: 4000000, started: 1)), event: \"",
+    );
+    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&b, &["claim", "--check", "rules.txt"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
 }

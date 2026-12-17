@@ -330,7 +330,13 @@ pub enum ClaimError {
         /// The agent's text, a refusal.
         text: String,
     },
-    /// Anything else: its text (a refusal of another kind keeps its code).
+    /// Nothing was claimed, and whether the write may go on is unknown or
+    /// no: a push that timed out, a pending claim that never finished, or a
+    /// release while it pushed. Its text ends on the recovery; a refusal
+    /// keeps its code, a timeout is an error (ticket 0062). The commit it
+    /// guards is refused (ticket 0044).
+    NotClaimed(String),
+    /// Anything else: its text.
     Other(String),
 }
 
@@ -344,7 +350,7 @@ impl ClaimError {
     /// Its text, as the CLI prints it.
     pub fn text(self) -> String {
         match self {
-            Self::Refused { text, .. } | Self::Other(text) => text,
+            Self::Refused { text, .. } | Self::NotClaimed(text) | Self::Other(text) => text,
         }
     }
 }
@@ -383,14 +389,13 @@ pub fn claim(
                 drop(lock);
                 let secs = deadline::get().lock_wait;
                 if since.elapsed() >= Duration::from_secs(secs) {
-                    return Err(refusal::text(&format!(
+                    return Err(ClaimError::NotClaimed(refusal::text(&format!(
                         "{} is pending for `{}` in process {}, which hasn't finished with \
                          it in {secs}s: nothing is claimed.\nTry again.",
                         c.resource,
                         c.branch,
                         c.pending.map_or(0, |p| p.pid)
-                    ))
-                    .into());
+                    ))));
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -416,7 +421,7 @@ pub fn claim(
         Pushed::TimedOut(why) => {
             claims.claims.retain(|c| !ours(c));
             lock.write_claims(&claims)?;
-            return Err(claim_timed_out(&why, &done.notes).into());
+            return Err(ClaimError::NotClaimed(claim_timed_out(&why, &done.notes)));
         }
     };
     if claims.claims.iter().filter(|c| ours(c)).count() != first.new.len() {
@@ -427,12 +432,11 @@ pub fn claim(
         drop(lock);
         take_back_noting(root, &pushed.created, &mut done.notes);
         let notes: String = done.notes.iter().flat_map(|n| [n.as_str(), "\n"]).collect();
-        return Err(refusal::text(&format!(
+        return Err(ClaimError::NotClaimed(refusal::text(&format!(
             "`{}`'s claims were released while this claim pushed its refs: nothing is \
              claimed.\n{notes}Try again.",
             first.holder
-        ))
-        .into());
+        ))));
     }
     let mut shared = pushed.shared;
     if !first.new.is_empty() {
@@ -1643,10 +1647,15 @@ pub fn check(
     let holder = holder.unwrap_or_default();
     let fetched = fetch_claims(store, root);
     let last_fetch_secs = last_fetch(store);
-    let (claims, runs) = {
+    let (mut claims, runs) = {
         let lock = store.lock()?;
         (lock.claims()?.claims, runs(&lock)?)
     };
+    // A claim pending whose process is gone published nothing it holds:
+    // the next claim's sweep lets go of it, so it refuses nothing here. A
+    // ref it may have pushed is still read on `origin` below. A pending
+    // release holds until it is done, its process gone or not.
+    claims.retain(|c| !c.pending.is_some_and(|p| p.op == Op::Claim && !p.alive()));
     let open = open_starts(&events);
     let mut held = Vec::new();
     for mut h in held_elsewhere(&claims, wanted, &holder) {
@@ -1705,6 +1714,9 @@ fn fetch_claims(store: &Store, root: &Path) -> Fetch {
         "--no-recurse-submodules",
         "--no-write-fetch-head",
         "--prune",
+        // Only the refspec below: no configured fetch mapping writes a
+        // remote-tracking ref too.
+        "--refmap=",
         refs::REMOTE,
         spec.as_str(),
     ];
@@ -1738,7 +1750,7 @@ fn last_fetch(store: &Store) -> Option<u64> {
 }
 
 /// What another clone holds of `wanted`, as the fetched copy of `origin`'s
-/// claim refs says: each exclusive resource whose ref names a branch other
+/// claim refs says: each wanted resource whose ref names a branch other
 /// than `holder`, unless this clone's own claims already speak for that
 /// branch (a claim of it here, or its run here, gone).
 fn held_on_origin(
@@ -1758,7 +1770,10 @@ fn held_on_origin(
     )?;
     let fetched: BTreeMap<&str, &str> = listed.lines().filter_map(|l| l.split_once('\t')).collect();
     let mut held = Vec::new();
-    for w in wanted.iter().filter(|w| w.exclusive) {
+    // Every wanted resource, exclusive or not: a ref is only ever pushed for
+    // an exclusive claim, so the holder's claim is exclusive, and either
+    // side being exclusive refuses.
+    for w in wanted {
         let name = refs::name(&w.resource);
         let copy = name.replacen(refs::PREFIX, &format!("{FETCHED}res/"), 1);
         let Some(&commit) = fetched.get(copy.as_str()) else {
@@ -1839,8 +1854,10 @@ pub const UNKNOWN_USER: &str = "Shuyi Crew can't reach the shared copy of the pr
 now, so this change wasn't checked against the other work yet. Nothing for you to do.";
 
 /// The JSON of `claim --check --json` and `claim --staged --json`
-/// (ticket 0044): `ok` is false when `unknown` is.
+/// (ticket 0044): `ok` whether the claim is (or would be) made; false
+/// when `unknown` is.
 pub fn check_json(
+    ok: bool,
     held: &[Held],
     unknown: bool,
     last_fetch_secs: Option<u64>,
@@ -1858,7 +1875,7 @@ pub fn check_json(
         })
         .collect();
     serde_json::json!({
-        "ok": held.is_empty() && !unknown,
+        "ok": ok && !unknown,
         "unknown": unknown,
         "last_fetch_secs": last_fetch_secs,
         "refused": refused,

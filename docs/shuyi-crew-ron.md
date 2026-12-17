@@ -206,7 +206,7 @@ line (ticket 0018).
 | `shuyi-crew report <item> --file <json> [--agents <n>] [--branch <b>]` | `footprint`, `{id}` the item; `resources`, each changed path on its standard input | JSON | the paths the branch changed against the `main` it lands on (`land.main`, `origin/` before it for a pull request) and how many fall outside the item's footprint, journaled as a `report` event (ticket 3708) |
 | `shuyi-crew course <goal>... [--fill] [--title <words>] [--group <name>=<ids>]... --ack R<n>` | `charter` (for `--ack`), `graph`, then what `plan` runs | JSON, graph v1 | the course: each item with its wave, or its hold and why; [`course.md`](course.md) |
 | `shuyi-crew course --report` | what `plan` runs, `graph` | as `plan` | the end report, for the user |
-| `shuyi-crew hook <harness> Stop` (`stop-hook`, its old name) | what `plan` runs, while a course is set | as `plan` | the hook's decision to continue the conductor's turn, or nothing; exit 0 always |
+| `shuyi-crew hook claude-code|codex Stop` (`stop-hook`, its old name) | what `plan` runs, while a course is set | as `plan` | the hook's decision to continue the conductor's turn, or nothing; exit 0 always |
 | `shuyi-crew hook <harness> <event>` (an edit or a commit) | `resources` | as `claim` | the harness's JSON: a deny, context, or nothing ([`studio-hooks.md`](studio-hooks.md)); exit 0 always |
 | `shuyi-crew claim --check <path>...` | `resources` | as `claim` | whether a claim would be granted, claiming nothing ([`live-state.md`](live-state.md)) |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |

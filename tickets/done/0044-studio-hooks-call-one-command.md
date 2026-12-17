@@ -282,6 +282,15 @@ Choices a reader might not expect:
   --trust`), with the marketplace named `shuyi-crew`; 0048 and 0049
   check both.
 
+After CodeRabbit's review: a commit whose claim made nothing (a push
+that timed out, a pending claim that never finished) is denied
+(`ClaimError::NotClaimed`); a commit's `-C` worktree is the one checked;
+a forced add of a folder takes its ignored files; a check reads
+`origin`'s ref for every wanted resource and passes over a pending
+claim whose process is gone; `stop-hook` reads empty input as none, as
+it did. `land` checks the branch's own changes only, as Scope says, not
+what its own steps rewrite at land, by design.
+
 On this machine, `tests/deadline.rs`'s
 `a_sweep_whose_release_stalls_releases_nothing_and_closes_no_start` fails
 at its setup (a local push takes about 1.6s against its 2s deadline).

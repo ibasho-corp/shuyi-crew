@@ -317,7 +317,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
         // The old name of the conductor's `Stop` hook (ticket 3732), kept until
         // the mod's hooks file names `hook` (ticket 0044).
-        ["stop-hook"] => return Err(hook::main(&["claude-code", "Stop"])),
+        ["stop-hook"] => return Err(hook::legacy_stop()),
         ["hook", rest @ ..] => return Err(hook::main(rest)),
         _ if let Some(parsed) = studio::parse(words) => {
             return Err(match parsed {

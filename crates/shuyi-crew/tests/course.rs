@@ -554,3 +554,21 @@ fn without_a_course_or_a_project_the_stop_hook_does_nothing() {
     let bare = folder("stop-bare");
     assert_eq!(stop_hook(&bare, false), "");
 }
+
+#[test]
+fn the_old_stop_hook_name_reads_empty_input_as_no_input() {
+    let dir = folder("stop-empty");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(&dir, &["course", "0001,0004"]);
+    cap_full(&dir);
+    ok(&dir, &["problem", "0001", "--kind", "env", "--what", "a"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .arg("stop-hook")
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("journal event E"), "{out:?}");
+}

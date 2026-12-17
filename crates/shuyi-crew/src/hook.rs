@@ -151,6 +151,11 @@ fn unreadable(why: &str) -> Answer {
 pub const UNREADABLE_USER: &str =
     "Shuyi Crew couldn't read this step, so it held it back. Nothing for you to do.";
 
+/// The user's text when a commit's claim couldn't be made (a push that
+/// timed out, a claim another step of the same work hadn't finished).
+pub const NOT_CLAIMED_USER: &str = "Shuyi Crew couldn't confirm in time that this step's \
+changes are free to commit, so it held the commit back. Nothing for you to do.";
+
 /// The user's text of the failure line.
 pub const FAILURE_USER: &str =
     "Shuyi Crew's checks on edits and commits are off for this session. Nothing for you to do.";
@@ -175,6 +180,7 @@ fn failure_line(why: &str) -> Answer {
 #[cfg(test)]
 pub fn every_user_text() -> Vec<String> {
     let mut texts = claim::every_user_text();
+    texts.push(NOT_CLAIMED_USER.to_owned());
     for answer in [unreadable("x"), failure_line("x")] {
         match answer {
             Answer::Deny { user, .. } => texts.push(user),
@@ -187,6 +193,17 @@ pub fn every_user_text() -> Vec<String> {
 
 /// Runs the hook with `args`, `<harness> <event>`. Exit 0 always.
 pub fn main(args: &[&str]) -> ExitCode {
+    run_main(args, false)
+}
+
+/// `shuyi-crew stop-hook`, `hook claude-code Stop`'s old name: as it did,
+/// empty input is no input, its folder the process's (ticket 3732).
+pub fn legacy_stop() -> ExitCode {
+    run_main(&["claude-code", "Stop"], true)
+}
+
+/// [`main`], with `empty_is_none`: empty input reads as `{}`.
+fn run_main(args: &[&str], empty_is_none: bool) -> ExitCode {
     let [h, e] = args else {
         eprintln!("shuyi-crew: hook takes <harness> <event>: nothing done (the hook fails open)");
         return ExitCode::SUCCESS;
@@ -203,7 +220,13 @@ pub fn main(args: &[&str]) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     };
-    let input = read_capped(std::io::stdin().lock(), CAP);
+    let input = read_capped(std::io::stdin().lock(), CAP).map(|bytes| {
+        if empty_is_none && bytes.iter().all(u8::is_ascii_whitespace) {
+            b"{}".to_vec()
+        } else {
+            bytes
+        }
+    });
     let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let answer = run(harness, event, input, &here);
     if let Some(json) = render(harness, name, &answer) {
@@ -393,17 +416,46 @@ impl Call<'_> {
     /// path the worktree would commit, and a refusal denies it.
     fn shell(&self, command: &str) -> Result<Answer, String> {
         let calls = git_calls(command);
-        if !calls.iter().any(|c| c.sub == "commit") {
+        let Some(commit) = calls.iter().find(|c| c.sub == "commit") else {
             // A push serves nothing yet (3719's).
             return Ok(Answer::Nothing);
-        }
-        let mut paths = worktree_paths(self.root)?;
+        };
+        // The worktree the commit runs in: the one its `-C` names, else
+        // this one.
+        let other;
+        let (root, commands): (&Path, &config::Commands) = if commit.dirs.is_empty() {
+            (self.root, self.commands)
+        } else {
+            let dir = commit
+                .dirs
+                .iter()
+                .fold(self.cwd.to_path_buf(), |b, d| b.join(d));
+            match find_root(&dir) {
+                Root::Found(r) if r.join(config::FILE).is_file() => match config::load(&r)? {
+                    Some(config) => {
+                        other = (r, config);
+                        (other.0.as_path(), &other.1.commands)
+                    }
+                    None => return Ok(Answer::Nothing),
+                },
+                // Not a Crew worktree: nothing of Shuyi Crew's to check.
+                Root::Found(_) | Root::None => return Ok(Answer::Nothing),
+                Root::NoGit => return Err("`git` can't run".to_owned()),
+            }
+        };
+        let mut paths = worktree_paths(root)?;
         for c in calls.iter().filter(|c| c.sub == "add") {
             let base = c.dirs.iter().fold(self.cwd.to_path_buf(), |b, d| b.join(d));
             for p in added(&c.args) {
-                if let Some(p) = repo_relative(self.root, &base, &p) {
-                    paths.push(p);
+                let Some(p) = repo_relative(root, &base, &p) else {
+                    continue;
+                };
+                // A forced add of a folder stages the ignored files under
+                // it, which the status doesn't list.
+                if forced(&c.args) {
+                    paths.extend(ignored_under(root, &p)?);
                 }
+                paths.push(p);
             }
         }
         paths.sort();
@@ -411,15 +463,20 @@ impl Call<'_> {
         if paths.is_empty() {
             return Ok(Answer::Nothing);
         }
-        let store = Store::open(self.root)?;
-        let writer = Writer::here(self.root);
-        match live::claim_paths(self.root, self.commands, &store, &writer, &paths) {
+        let store = Store::open(root)?;
+        let writer = Writer::here(root);
+        match live::claim_paths(root, commands, &store, &writer, &paths) {
             Ok(_) => Ok(Answer::Nothing),
             Err(claim::ClaimError::Refused { held, text }) => Ok(Answer::Deny {
                 user: held
                     .first()
                     .map_or_else(String::new, |h| h.user_text(None, None)),
                 agent: text,
+            }),
+            // Nothing claimed, as `claim --staged` refuses the commit then.
+            Err(claim::ClaimError::NotClaimed(text)) => Ok(Answer::Deny {
+                agent: text,
+                user: NOT_CLAIMED_USER.to_owned(),
             }),
             Err(claim::ClaimError::Other(e)) => Err(e),
         }
@@ -650,6 +707,41 @@ fn added(args: &[String]) -> Vec<String> {
     paths
 }
 
+/// Whether a `git add`'s `args` force it (`-f`, `--force`, or `f` in a
+/// cluster of short options).
+fn forced(args: &[String]) -> bool {
+    args.iter().take_while(|a| *a != "--").any(|a| {
+        a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('f'))
+    })
+}
+
+/// The ignored, untracked files under `path` (repository-relative) in the
+/// worktree `root`: what a forced add of it stages. The index is only read.
+fn ignored_under(root: &Path, path: &str) -> Result<Vec<String>, String> {
+    let args = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--",
+        path,
+    ];
+    let out = git::run(root, &args)?;
+    if !out.status.success() {
+        return Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            git::reason(&out)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Every path the worktree `root` would commit: staged, modified tracked,
 /// and untracked but not ignored, both sides of a rename (`git status
 /// --porcelain --untracked-files=all`).
@@ -833,6 +925,12 @@ mod tests {
     fn a_git_add_names_its_paths_ignored_or_not() {
         let call = &git_calls("git add -f ignored.rs src/a.rs -- -odd.rs && git commit")[0];
         assert_eq!(added(&call.args), ["ignored.rs", "src/a.rs", "-odd.rs"]);
+        assert!(forced(&call.args));
+        let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(forced(&words(&["-fA", "x"])));
+        assert!(forced(&words(&["--force", "x"])));
+        assert!(!forced(&words(&["-A", "x"])));
+        assert!(!forced(&words(&["--", "-f"])));
         assert_eq!(
             added(&["-A".to_owned(), "*.rs".to_owned()]),
             Vec::<String>::new()

@@ -207,7 +207,7 @@ worker is done, so its run isn't counted against the cap.
 
 The conduct skill's loop goes on after each wave until `plan` has
 nothing to run and nothing runs. Where the harness has a `Stop` hook,
-Shuyi Studio's plugin registers `shuyi-crew hook <harness> Stop` (0044;
+Shuyi Studio's plugin registers `shuyi-crew hook claude-code|codex Stop` (0044;
 `stop-hook` is its old name, kept as an alias) on the conductor's
 own chat (in the mod, never a project's tracked settings, ADR-0210). It
 reads the hook's JSON on its standard input (`session_id`, `cwd`,

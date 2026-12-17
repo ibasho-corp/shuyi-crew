@@ -849,7 +849,7 @@ fn claim(
     if paths.is_empty() {
         if json {
             let said = "nothing staged: nothing to claim";
-            println!("{}", claim::check_json(&[], false, None, said, ""));
+            println!("{}", claim::check_json(true, &[], false, None, said, ""));
         } else {
             println!("nothing staged: nothing to claim");
         }
@@ -861,7 +861,20 @@ fn claim(
             let user = held
                 .first()
                 .map_or_else(String::new, |h| h.user_text(None, None));
-            println!("{}", claim::check_json(&held, false, None, &text, &user));
+            println!(
+                "{}",
+                claim::check_json(false, &held, false, None, &text, &user)
+            );
+            return Ok(crate::refusal::exit_of(&text));
+        }
+        // Nothing claimed with no holder to name (a timeout, a pending claim
+        // that never finished): `ok` false, its recovery in `agent`.
+        Err(claim::ClaimError::NotClaimed(text)) if json => {
+            let user = crate::hook::NOT_CLAIMED_USER;
+            println!(
+                "{}",
+                claim::check_json(false, &[], false, None, &text, user)
+            );
             return Ok(crate::refusal::exit_of(&text));
         }
         Err(e) => return Err(e.text()),
@@ -875,7 +888,7 @@ fn claim(
         } else {
             format!("claimed {}", done.new.join(", "))
         };
-        println!("{}", claim::check_json(&[], false, None, &said, ""));
+        println!("{}", claim::check_json(true, &[], false, None, &said, ""));
         return Ok(ExitCode::SUCCESS);
     }
     if done.new.is_empty() {
@@ -906,7 +919,14 @@ fn check(
     };
     if json {
         let user = claim::check_user(&checked);
-        let value = claim::check_json(held, unknown, checked.last_fetch_secs, &agent, &user);
+        let value = claim::check_json(
+            code == 0,
+            held,
+            unknown,
+            checked.last_fetch_secs,
+            &agent,
+            &user,
+        );
         println!("{value}");
     } else if code == 0 {
         println!("{agent}");
