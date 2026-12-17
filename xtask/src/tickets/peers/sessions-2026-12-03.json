@@ -1,0 +1,39 @@
+[
+  {"sessionId": "local_3556", "title": "[3556] Every growable type migration", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\growable-types-08837b", "branch": "t3556-growable-types", "state": "working"},
+
+  {"sessionId": "local_3361", "title": "Arena generational IDs in Shuyi Core", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\arena-ids-9d84bc", "branch": "t3361-arena-ids", "state": "idle"},
+  {"sessionId": "local_3596", "title": "[3596] Ticket 3596 naming ambiguity", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\naming-f57f18", "branch": "claude/naming-f57f18", "state": "idle"},
+  {"sessionId": "local_3751", "title": "Doubt/missing/false blockers", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\doubt-blockers-9dab58", "branch": "claude/doubt-blockers-9dab58", "state": "idle"},
+  {"sessionId": "local_3568", "title": "Ticket conflicts running together, 3568", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\conflicts-8e2794", "branch": "claude/conflicts-8e2794", "state": "idle"},
+  {"sessionId": "local_3740", "title": "Pre-push lint refuses ticket-only PRs on t-branches", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\pre-push-7ddb72", "branch": "t3740-pre-push", "state": "idle"},
+
+  {"sessionId": "local_g0265", "title": "0265: Dark floors sight and unseen enemies", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\dark-floors-1c2135", "branch": "t0265-dark-floors", "state": "idle"},
+  {"sessionId": "local_g0334", "title": "Enemies close in instead of waiting (game#0334)", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\close-in-e852fc", "branch": "t0334-close-in", "state": "idle"},
+  {"sessionId": "local_g0528", "title": "0528: Hits throw sparks, dust, embers", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\sparks-ea0b09", "branch": "t0528-sparks", "state": "idle"},
+  {"sessionId": "local_g0537", "title": "0537: Riders get off and back on their horse", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\riders-74157e", "branch": "t0537-riders", "state": "idle"},
+  {"sessionId": "local_g0877", "title": "0877: Low HP tip display issue", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\low-hp-880415", "branch": "t0877-low-hp", "state": "idle"},
+  {"sessionId": "local_g0935", "title": "0935: Confirm on Enter for Steam Deck", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\confirm-f40d77", "branch": "t0935-confirm", "state": "idle"},
+  {"sessionId": "local_g1311", "title": "1311: Vix tutorial popup framing issues", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\vix-156551", "branch": "t1311-vix", "state": "idle"},
+  {"sessionId": "local_g1333", "title": "1333: Frame display on Steam Deck", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\frame-4f8fc3", "branch": "t1333-frame", "state": "idle"},
+  {"sessionId": "local_g1382", "title": "1382: Action menu and key rider toggle", "cwd": "D:\\visions-of-shuyi\\.claude\\worktrees\\action-menu-19fe56", "branch": "t1382-action-menu", "state": "idle"},
+  {"sessionId": "local_g1278", "title": "1278: Chapter act requirements", "cwd": "D:\\visions-of-shuyi", "branch": "main", "state": "idle"},
+
+  {"sessionId": "local_overview", "title": "Feature tracks and ticket overview", "cwd": "D:\\shuyi-engine", "branch": "main", "state": "idle"},
+  {"sessionId": "local_research", "title": "Research skills and concepts from others", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\research-cb789f", "branch": "claude/research-cb789f", "state": "idle"},
+  {"sessionId": "local_formal", "title": "Formal verification ROI in game development", "cwd": "D:\\shuyi-engine", "branch": "main", "state": "idle"},
+  {"sessionId": "local_mvp", "title": "Engine crates MVP checklist", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\mvp-1a2a68", "branch": "claude/mvp-1a2a68", "state": "idle"},
+  {"sessionId": "local_adr", "title": "ADR-0039 and the errors", "cwd": "d:/shuyi-engine/.claude/worktrees/adr-0039", "branch": "claude/adr-0039", "state": "idle"},
+
+  {"sessionId": "local_nocwd", "title": "[3711] A game's run is addressed by its footprint", "branch": "t3711-footprints", "state": "idle"},
+
+  {"sessionId": "local_3598", "title": "3598: web shell JS coverage in CI (stacked on #824)", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\t3598-js-coverage-762d17", "branch": "claude/t3598-js-coverage-762d17", "state": "working"},
+  {"sessionId": "local_3730", "title": "shuyi work say and inbox", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\work-say", "branch": "t3730-work-say", "state": "working"},
+  {"sessionId": "local_3731", "title": "Hooks deliver session messages", "cwd": "E:\\wt\\hooks", "branch": "t3731-hooks", "state": "working"},
+  {"sessionId": "local_3755", "title": "[3755] One owner per shared failure", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\fix-owner", "branch": "claude/fix-owner", "state": "idle"},
+  {"sessionId": "local_3701", "title": "Agent orchestrator non-blocking DAG execution", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\dag-6d1cfa", "branch": "claude/dag-6d1cfa", "state": "idle"},
+  {"sessionId": "local_3708", "title": "Orchestrator and UI decoupling", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\orchestrator-ui-6d8214", "branch": "claude/orchestrator-ui-6d8214", "state": "working"},
+  {"sessionId": "local_3719", "title": "work ticket 3719", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\t3719", "branch": "claude/t3719", "state": "idle"},
+  {"sessionId": "local_3721", "title": "Do 3721", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\t3721", "branch": "t3721-plugin-shape", "state": "idle"},
+  {"sessionId": "local_3739", "title": "Ownership check 3739", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\ownership", "branch": "t3739-ownership", "state": "idle"},
+  {"sessionId": "local_3752", "title": "Draw order sort keys on frame items", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\draw-order-d2ce0f", "branch": "claude/draw-order-d2ce0f", "state": "unread"}
+]

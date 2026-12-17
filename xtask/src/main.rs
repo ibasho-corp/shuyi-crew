@@ -39,6 +39,13 @@ usage:
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
+  cargo xtask tickets peers [--me <session>] [--json] [--all-repositories]
+      which of the sessions on standard input (the harness's session list,
+      a JSON array) to tell what this one starts on, and why each other one
+      is left out: another repository, no ticket, done, or itself (--me).
+      The work-ticket skill's step 2 (ticket 0065; 0066 replaces it);
+      `git config --add shuyi-crew.peers.repository <root>` adds another
+      repository's sessions
   cargo xtask tickets conflicts <NNNN>...
       an answer with no pair: plan judges every pair by its footprints
   cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
@@ -68,6 +75,7 @@ fn main() -> ExitCode {
             Some((count, dry_run)) => next_id(count, dry_run),
             None => usage(&args),
         },
+        ["tickets", "peers", rest @ ..] => peers(rest).unwrap_or_else(|| usage(&args)),
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
         ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
             Some(crew) => crew_command(&crew),
@@ -138,6 +146,34 @@ fn answer_schema(dir: &str, files: &[&str]) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// `cargo xtask tickets peers ...`: the session list on standard input
+/// against this repository; `None` on bad usage.
+fn peers(rest: &[&str]) -> Option<ExitCode> {
+    use xtask::tickets::peers;
+    let rest: Vec<String> = rest.iter().map(|w| (*w).to_owned()).collect();
+    let options = peers::Options::parse(&rest)?;
+    let mut input = String::new();
+    if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input) {
+        eprintln!("error: standard input can't be read: {e}");
+        return Some(ExitCode::FAILURE);
+    }
+    Some(
+        match peers::run(&repository_root(), &input, &options, &peers::System) {
+            Ok((out, warnings)) => {
+                print!("{out}");
+                for warning in warnings {
+                    eprintln!("warning: {warning}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
+    )
 }
 
 /// `cargo xtask tickets ...`; `None` on bad usage.

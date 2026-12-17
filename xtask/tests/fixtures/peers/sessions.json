@@ -1,0 +1,11 @@
+[
+  {"sessionId": "local_me", "title": "Ticket file announcements", "cwd": "D:\\crew\\.claude\\worktrees\\me-6fe8e9", "branch": "claude/me-6fe8e9", "state": "working"},
+  {"sessionId": "local_open", "title": "Announce the files", "cwd": "D:\\crew\\.claude\\worktrees\\open-1a2b3c", "branch": "t0001-announce", "state": "working"},
+  {"sessionId": "local_renamed", "title": "Peers rule", "cwd": "D:\\crew\\.claude\\worktrees\\renamed-4d5e6f", "branch": "claude/renamed-4d5e6f", "state": "idle", "prNumber": 12},
+  {"sessionId": "local_titled", "title": "Look at 0005 again", "cwd": "D:\\crew", "branch": "main", "state": "idle"},
+  {"sessionId": "local_engine", "title": "[3730] Journal channel", "cwd": "D:\\shuyi-engine\\.claude\\worktrees\\journal-0a0b0c", "branch": "t3730-journal", "state": "working"},
+  {"sessionId": "local_none", "title": "Read the CI logs", "cwd": "D:\\crew\\.claude\\worktrees\\none-0d0e0f", "branch": "claude/none-0d0e0f", "state": "idle"},
+  {"sessionId": "local_done", "title": "A done ticket", "cwd": "D:\\crew\\.claude\\worktrees\\done-111111", "branch": "t0003-done", "state": "idle"},
+  {"sessionId": "local_merged", "title": "Merged", "cwd": "D:\\crew\\.claude\\worktrees\\merged-222222", "branch": "t0004-merged", "state": "idle", "prNumber": 10},
+  {"sessionId": "local_nowhere", "title": "[0001] No folder", "branch": "t0001-announce", "state": "idle"}
+]
