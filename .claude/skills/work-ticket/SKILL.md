@@ -73,67 +73,69 @@ this worktree's own build, never a global install (`AGENTS.md`,
      ticket that is blocked, taken, overlapping or parked with its reason, and stop without creating
      a branch, so an unattended session ends with an answer rather than
      an improvised task.
-2. **Start or resume.** A ticket's branch is `t<NNNN>-<slug>`, where
-   `<slug>` is the ticket file's name after `NNNN-`, so two sessions
-   starting one ticket name the same branch and its push decides
-   between them.
-
-   **Resume** when a branch `t<NNNN>-*` exists locally or on origin, or
-   a PR for the ticket is open (its head branch). Leave its `status` as
-   it is. A local branch is resumed only when it is checked out in no
-   worktree, or is the one checked out in this session's worktree.
-   - **Local, no origin branch of its name**: a start whose claim never
-     landed (its gates or its push failed). Switch to it, then run step
-     4's checks and the claiming push below before any other work.
-   - **Local and origin both**: find the local branch's status commit,
-     the one whose message holds its claim token. If origin's branch
-     doesn't contain it (`git merge-base --is-ancestor <commit>
-     origin/<branch>` fails), another session claimed the ticket after
-     this one's claim failed: take the refused-push path below at once,
-     with no checks and no push. If it does, it is this clone's pushed
-     claim; go on to the next point.
-   - **Origin's branch, with or without a local copy**: git can't tell
-     whether a session elsewhere still works it, so continue only when
-     (a) this clone's journal records that the start's last session
-     ended (a `finish`, or 3708's `ended-unfinished`) and none of that
-     start is open here since, and origin's branch is still at the head
-     that record names (a commit no record here names means a session
-     elsewhere took the branch up); or (b) this session is the
-     replacement 3708's conductor launched for that start. Where a
-     local branch points doesn't matter: fast-forwarding it first proves
-     nothing. Without a journal (no `shuyi-crew.ron`, or Crew not built
-     here) neither holds. Otherwise say the branch may still be in use
-     elsewhere and ask; continue only on the user's yes.
-   - **Continuing** means working from origin's tip: `git switch
-     <branch>` (the branch found above, whatever its slug), then `git
-     merge --ff-only origin/<branch>`, so the merge never moves the
-     branch the session was on, such as `main`. A local branch that has
-     diverged from origin's (commits of its own too) is kept as it is:
-     name it and origin's branch, and stop for the user. No automatic
-     rebase.
+2. **Start or resume** with `cargo xtask ticket start <NNNN>`, adding
+   `--named` for a ticket the user named. The command does the exact git
+   steps, so no session builds another branch name or pushes another
+   way: it runs `git fetch --prune origin`, and a ticket's branch is
+   `t<NNNN>-<slug>`, where `<slug>` is the ticket file's name after
+   `NNNN-`, so two sessions starting one ticket name the same branch and
+   its push decides between them. It prints one line:
+   - **`taken by <what>`** (exit 3): a branch `t<NNNN>-*` is checked out
+     in another worktree of this clone, or, without `--named`, origin has
+     one or an open PR is titled `[NNNN] …`. It changed nothing. Go back
+     to step 1; a ticket the user named: say what holds it, and ask. A
+     warning that the open PRs weren't checked (no `gh`, offline) means
+     that check didn't run: look with `gh pr list` before going on.
+   - **`resumed <branch>`**: this worktree was on the ticket's branch,
+     or it switched to the local branch (checked out in no worktree),
+     or, with `--named`, to origin's branch, fast-forwarded to origin's
+     tip and tracking it. It commits nothing and leaves `status` as it
+     is. Then:
+     - **No origin branch of its name**: a start whose claim never
+       landed (its gates or its push failed). Run step 4's checks and
+       the claim below before any other work.
+     - **Origin's branch**: git can't tell whether a session elsewhere
+       still works it, so work on it only when (a) this clone's journal
+       records that the start's last session ended (a `finish`, or
+       3708's `ended-unfinished`) and none of that start is open here
+       since, and origin's branch is still at the head that record names
+       (a commit no record here names means a session elsewhere took the
+       branch up); or (b) this session is the replacement 3708's
+       conductor launched for that start. Without a journal (no
+       `shuyi-crew.ron`, or Crew not built here) neither holds.
+       Otherwise say the branch may still be in use elsewhere and ask;
+       continue only on the user's yes.
+   - **`started <branch>`**: it created the branch from `origin/main`
+     (this works in a worktree while `main` is checked out in another),
+     set `status: in-progress` and committed it as `[NNNN] Start (claim
+     <token>)`, the token 16 random hex characters: two sessions with one
+     author could otherwise make the same commit in the same second, git
+     would answer the second push "Everything up-to-date" with exit 0,
+     and both would think they won.
+   - **An error** (exit 1): uncommitted changes in this worktree (the
+     command refuses to carry them onto the branch), a ticket not open
+     with `status: todo` on `origin/main`, or git's own failure. A local
+     branch that has **diverged** from origin's is left as it is: if
+     its tip is its own status commit, origin's branch doesn't contain,
+     another session claimed the ticket after this one's claim failed:
+     `git switch --detach origin/main`, delete the branch, and go back to
+     step 1. Otherwise name it and origin's branch, and stop for the
+     user. No automatic rebase.
 
    A session in another clone that resumed the branch and has pushed
    nothing yet leaves no trace this clone can read. That is a known
    limit: the two then diverge, and the next push's refusal shows it.
 
-   **Start** otherwise: `git fetch origin main`, then `git switch -c
-   t<NNNN>-<slug> origin/main` (unlike `git switch main`, this works in
-   a worktree while `main` is checked out in another). Set `status:
-   in-progress` and commit as `[NNNN] Start (claim <token>)`, with 16
-   random hex characters as the token: two sessions with one author can
-   otherwise make the same commit in the same second, git answers the
-   second push "Everything up-to-date" with exit 0, and both would
-   think they won.
-
-   **The claiming push.** Run step 4's checks (rule 9 holds before every
-   push, this one included), then
+   **The claim.** Run step 4's checks (rule 9 holds before every push,
+   this one included), then `cargo xtask ticket claim <NNNN>`: the push
    `git push --force-with-lease=refs/heads/<branch>: origin <branch>`,
    which creates the branch only if origin has none of that name. That
    push is the claim: step 1 of every other session sees it. Where
-   there is a journal, `shuyi-crew journal start <NNNN>` follows it.
-   If the push fails, `git ls-remote origin refs/heads/<branch>` says
-   why:
-   - **A branch there at a commit other than this session's**: another
+   there is a journal, `shuyi-crew journal start <NNNN>` follows it. It
+   prints:
+   - **`claimed <branch>`**: origin has the branch at this worktree's
+     commit (a second run says so again).
+   - **`taken by origin/<branch> at <commit>`** (exit 3): another
      session took the ticket first. If the local branch's tip is its
      status commit, only the claim is lost: leave the branch (`git
      switch --detach origin/main`), delete it, and go back to step 1 (a
@@ -141,9 +143,9 @@ this worktree's own build, never a global install (`AGENTS.md`,
      after the status commit (work made after a failed claim, or this
      clone's claim that another clone rewrote), keep it as it is, name
      it and origin's branch, and stop for the user.
-   - **Any other failure** (offline, no rights, a refusing hook, or
-     `ls-remote` itself failing): keep the local branch, report the
-     error and stop. The next run resumes it and pushes again.
+   - **An error** (offline, no rights, a refusing hook, or origin unable
+     to say why the push failed): keep the local branch, report the
+     error and stop. The next run resumes it and claims again.
 
    **Tell the other sessions** which files you start on, after the
    claiming push and before the first edit of the ticket's files, so an
@@ -243,9 +245,12 @@ this worktree's own build, never a global install (`AGENTS.md`,
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the
    acceptance criteria and tick each box honestly.
-5. **Archive** in the same PR: fill in the completion notes, set
-   `status: done` and `completed: YYYY-MM-DD`, then
-   `git mv tickets/open/<file>.md tickets/done/<file>.md`. The notes say
+5. **Archive** in the same PR: fill in the completion notes, then run
+   `cargo xtask ticket done <NNNN>`. It sets `status: done` and
+   `completed:` to today (UTC; `--date YYYY-MM-DD` names another day),
+   runs `git mv` into `tickets/done/` and then the ticket lint, which
+   fails (exit 1) on notes it finds wanting: fix them and run the lint
+   again (`cargo xtask ticket-lint`). The notes say
    what was done and name only the choices a reader wouldn't expect (an
    interface or a format that differs from what Scope names, a split);
    following another path than the steps is not one. Always a
