@@ -1402,3 +1402,144 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     ok(&dir, &["plan", "--agents", "2"]);
     assert_eq!(window(&dir), 2);
 }
+
+/// `status.v1.json`'s hold codes: the `held` row's `code` enum.
+fn schema_codes() -> Vec<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/status.v1.json");
+    let schema: Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e}"));
+    schema["$defs"]["held"]["properties"]["code"]["enum"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no code enum in {}", path.display()))
+        .iter()
+        .map(|c| c.as_str().unwrap_or_else(|| panic!("{c}")).to_owned())
+        .collect()
+}
+
+/// Ticket 0077: status v1's held rows take every code the planner writes,
+/// and no other. `CODES` holds every code (a compile-time match keeps it
+/// whole), so a code added to the planner fails here until the schema
+/// takes it.
+#[test]
+fn the_status_schema_takes_every_hold_code_the_planner_writes() {
+    let mut planner: Vec<String> = shuyi_crew_plan::plain::CODES
+        .iter()
+        .map(|c| shuyi_crew_plan::code_word(*c).to_owned())
+        .collect();
+    let mut schema = schema_codes();
+    planner.sort();
+    schema.sort();
+    assert_eq!(schema, planner, "status.v1.json's `held.code` enum");
+}
+
+/// A course whose items are each held with a code that needs no run of
+/// its own: 0001 needs the user's decision, 0002 is parked, 0003's
+/// footprint isn't footprint v1, 0005 failed past a bound of 0 fix
+/// attempts, and 0004 is ready but off the course.
+fn holds(dir: &Path) {
+    let ron = format!(
+        "(\n    version: 1,\n    commands: (\n        items: {:?},\n        \
+         items_none: Some(\"No ticket is ready.\"),\n        footprint: {:?},\n        \
+         conflicts: {:?},\n        graph: Some({:?}),\n        checks: [],\n        \
+         charter: Some({:?}),\n    ),\n    \
+         session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n    \
+         retry: (bound: 0),\n)\n",
+        print_file("items.txt"),
+        print_file("fp/{id}.json"),
+        ignoring(&print_file("conflicts.json"), "{ids}"),
+        print_file("graph.json"),
+        print_file("charter.md"),
+    );
+    write(dir, "shuyi-crew.ron", &ron);
+    let graph = json!({"items": [
+        {"id": "0001", "title": "Pick the look", "human": "decision"},
+        {"id": "0002", "title": "An idea", "parked": true},
+        {"id": "0003", "title": "No footprint"},
+        {"id": "0004", "title": "Off the course"},
+        {"id": "0005", "title": "Keeps failing"},
+    ]});
+    write(dir, "graph.json", &graph.to_string());
+    let ready = ["0001", "0002", "0003", "0004", "0005"];
+    write(dir, "items.txt", &(ready.join("\n") + "\n"));
+    for id in ready {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+    write(dir, "fp/0003.json", "not a footprint\n");
+    write(dir, "conflicts.json", &json!({"pairs": []}).to_string());
+    write(dir, "charter.md", &rules(3));
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+
+    let out = acked(dir, &["course", "0001,0002,0003,0005"]);
+    assert!(out.status.success(), "{out:?}");
+    append(
+        dir,
+        "t0005-a",
+        &json!({"kind": "land-step", "item": "0005", "step": "checks", "ok": false,
+                "code": 1, "log": null, "commit": null, "paths": []}),
+    );
+}
+
+/// Each held row's code, by item.
+fn held_codes(answer: &Value) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = ["next_wave", "blocked"]
+        .iter()
+        .flat_map(|key| {
+            let rows = if *key == "next_wave" {
+                &answer[key]["held"]
+            } else {
+                &answer[key]
+            };
+            rows.as_array().cloned().unwrap_or_default()
+        })
+        .map(|row| {
+            (
+                row["item"].as_str().unwrap_or_default().to_owned(),
+                row["code"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+/// Ticket 0077: `status --json` validates against its schema whatever
+/// holds an item, attended and hands-off.
+#[test]
+fn status_json_validates_with_every_hold_the_program_writes() {
+    let dir = folder("every-hold");
+    holds(&dir);
+    let (answer, _) = status_json(&dir, &[]);
+    let codes = held_codes(&answer);
+    for (item, code) in [
+        ("0001", "human"),
+        ("0002", "parked"),
+        ("0003", "no-footprint"),
+        ("0004", "off-course"),
+        ("0005", "failed"),
+    ] {
+        assert!(
+            codes.contains(&(item.to_owned(), code.to_owned())),
+            "{item} isn't held `{code}`: {codes:?} in {answer}"
+        );
+    }
+
+    let out = acked(&dir, &["mode", "hands-off"]);
+    assert!(out.status.success(), "{out:?}");
+    let (answer, _) = status_json(&dir, &[]);
+    let codes = held_codes(&answer);
+    assert!(
+        codes.contains(&("0001".to_owned(), "hands-off".to_owned())),
+        "0001 isn't held `hands-off`: {codes:?} in {answer}"
+    );
+}

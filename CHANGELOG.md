@@ -10,6 +10,10 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `status --json` validates against `schemas/status.v1.json` whatever
+  holds an item: a held row's `code` takes every code the planner
+  writes, `no-footprint`, `human`, `hands-off`, `parked`, `failed` and
+  `off-course` included (0077).
 - `announce` tells the other sessions what an item starts on: of the
   harness's session list, it picks the ones to tell, each with its
   `[shuyi-intent]` message from the item's footprint, says why each
