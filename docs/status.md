@@ -7,6 +7,7 @@ and one call rebuilds what the chat needs: `shuyi-crew status`
 
 ```text
 shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>]
+shuyi-crew status --pane --json [--since <digest>] [--agents <n>]
 ```
 
 ## What it shows
@@ -16,8 +17,9 @@ In this order:
 | Part | From |
 |---|---|
 | `brief` | the project's brief (a game's) or north star line (the engine's), as `commands.brief` prints it |
-| `course` | the course in force ([`course.md`](course.md), ticket 3732): its event as a ref, the conductor's title in the user's words, the goal, how many items, whether it fills idle slots, and the conductor's groups, so a restarted chat reads them back; `null` when none is |
+| `course` | the course in force ([`course.md`](course.md), ticket 3732): its event as a ref, the conductor's title in the user's words, the goal, how many items, and whether it fills idle slots, so a restarted chat reads them back; `null` when none is |
 | `mode` | `attended` or `hands-off` (ticket 3732); the text shows it while a course is set or the user is away |
+| `groups`, `lines`, `unworded` | the conductor's groups in force, each with its items and its line; each item's own line; and each held item with no line, its own or its group's ([`live-state.md`](live-state.md#the-conductors-groups-and-lines), ticket 0045), so a compacted chat reads them back and sees what it hasn't worded |
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `running` | each live run: its item, its branch, the resources it holds |
@@ -49,12 +51,13 @@ has measured it yet. When the whole doesn't fit, parts are cut from
 their end, one row at a time, in this order:
 
 1. the charter's rule ids (`shuyi-crew charter` prints them all);
-2. the blocked rows (`shuyi-crew plan` lists them);
-3. the held rows;
-4. the open problems (`shuyi-crew journal` has each);
-5. the failing checks (`shuyi-crew journal` has each landing step);
-6. the running rows' claims;
-7. the brief, to its first line, then to 160 bytes.
+2. the unworded items (`shuyi-crew plan` lists the held items);
+3. the blocked rows (`shuyi-crew plan` lists them);
+4. the held rows;
+5. the open problems (`shuyi-crew journal` has each);
+6. the failing checks (`shuyi-crew journal` has each landing step);
+7. the running rows' claims;
+8. the brief, to its first line, then to 160 bytes.
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
@@ -122,9 +125,74 @@ at their widest.
 (`shuyi-crew/status/v1`); a test checks real answers against it:
 
 ```json
-{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
+{"schema":"shuyi-crew/status/v1","digest":"sha256:…","brief":"One pane for a whole game.","course":null,"mode":"attended","groups":[],"lines":[],"unworded":[],"charter":{"digest":"sha256:…","rules":["D-2026-10-14.1"],"rule_count":1},"cap":{"cap":1,"agents":1,"sessions":8,"bound":"agents","sessions_bound":"cores"},"running":[{"item":"0001","branch":"t0001","claimed":["path:src/a.rs"],"last":"journal:E4","age":2}],"next_wave":{"run":[{"item":"0002","after":[],"last":null,"age":6}],"speculative":[],"held":[]},"blocked":[],"checks":[],"playtest":null,"questions":[],"problems":[],"next_action":"…","limits":{"budget_bytes":6144,"cut":[]},"clock":{"now":"2026-12-14T10:22:03Z","run":{"since":"journal:E1","seconds":620,"span":"10m20s"},"rows":[],"watch":null}}
 ```
 
 Shuyi Studio's mod shows the status; `status --json` serves it to any
 other client. (The MCP resource `shuyi://status` and its tool were cut
 when the ticket moved from Shuyi Engine.)
+
+## The pane's snapshot
+
+Shuyi Studio's pane ([`studio-plugins.md`](studio-plugins.md#the-pane-claude-code))
+refreshes every few seconds and on each turn. `status` can't feed it:
+it plans, which runs every project command (about 205 ms with `echo`
+commands, and in the engine each is a `cargo xtask`). So `status --pane
+--json` (ticket 0045) answers from the store alone: the journal, the
+last plan `plan` or `status` wrote, `shuyi-crew.ron` and the machine for
+the cap. It runs no project command and fetches nothing. `--pane`
+without `--json` is bad usage (exit 2); in a repository without
+`shuyi-crew.ron` it prints nothing and exits 0, as every subcommand does.
+
+**The last plan written.** `plan` and `status` write what they planned,
+each item's id, title and row (to run, speculative, or held with its
+code), every title the plan saw, and the journal's length then, to
+`<git common dir>/shuyi-crew/pane/plan.json` (written beside, then
+renamed over, under the store's lock). Its **landed window** is where
+this stretch of work's landings start: the first plan written starts
+one; a plan written from idle (no run open, and the last plan queued
+nothing) that queues work starts a new one; any other keeps the last
+one's, so a stretch's landings stay counted while it ends. With a course
+in force, the window is the course: its event.
+
+The answer, its schema
+[`crates/shuyi-crew/schemas/status-pane.v1.json`](../crates/shuyi-crew/schemas/status-pane.v1.json)
+(`shuyi-crew/status-pane/v1`):
+
+| Field | What |
+|---|---|
+| `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
+| `goal` | the course's title in the user's words; `null` without a course or a title |
+| `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
+| `runs` | each piece on the board (the course's items, or the last plan's, then the open runs' and, with no course, those landed in this stretch): its `item` (a key, never drawn), `title`, `group`, `state`, `reason` and `review` |
+| `threads` | each pair of runs that talk and its unread count (3730): `[]` until 3730 |
+| `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
+| `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
+| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a run open, held in the last plan, and landed in this stretch; the items in no group count under `name: null` |
+| `plan_age` | the journal events since the last plan was written; `null` when none was |
+
+**A run's state** is the first that holds of needs-you (a hold for the
+user, `human` or `question`, or a posted question), snag (a failing
+check, a blocking problem, a `failed` or `problem` hold), waiting (a
+refused claim still open, any other hold), working (a run open) and
+queued (to run, or speculative); an item landed in this stretch with no
+run open is landed. Its `reason` is the conductor's line for the item,
+else its group's, else `null`.
+
+**Plain words only.** The CLI counts and copies; it adds no word of its
+own, and a hold code reaches no user string: a user reads the
+conductor's line, an item's title, or nothing. Every user string
+(`goal`, a run's `title`, `group` and `reason`, a group's `name` and
+`line`) passes `plain::check`, which refuses an item id (one the store
+knows, four digits in a row, `engine#3701`, `E12`), a branch (a run's,
+`refs/…`), a file path (a `/` or `\`, a file's extension, a dot-file) or
+a hold code (in a code's form: the whole string, in backticks or
+brackets, before a `:`; a code with a `-` anywhere; the planner's
+`<item> waits:` line). A title that fails it is `null`, and the pane
+names that run by its group.
+
+**No clock.** Ages are event counts, as in `status`. The `digest` is
+SHA-256 of the answer's JSON without `schema`, `digest` and `cap`'s
+`usage` and `why`; two calls on one store give the same bytes, and
+`--since <digest>` answers `{"unchanged":"<digest>"}` when nothing
+changed.

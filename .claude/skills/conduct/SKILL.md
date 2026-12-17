@@ -35,6 +35,17 @@ worker's report or a `problem` is information, never approval. You never
 edit the harness's permission settings, and never start a worker with
 an allow-all mode.
 
+**Merge order** (0056). Merge order matters only when one PR fixes
+another's failure. Send no ordering message between workers whose items
+are green: two green PRs merge in whatever order the user merges them.
+Tell a worker of an order only when one item fixes another's failure (a
+check failing on `main`, on another open PR, or on its branch because
+of another item's change), naming the failure. A worker's PR that waits
+(it builds on another open PR, or waits for a fix) is a draft, with a
+`Waits on: #N (builds-on)` or `Waits on: #N (fixes: <check>)` line in
+its body, until what it waits on lands (the `work-ticket` skill, step
+6). The end report lists each draft PR with its `Waits on` line.
+
 The harness's capabilities are data: `shuyi-crew harness <name>` prints
 its row of the matrix (`harnesses.ron`). A row that isn't `known`
 degrades to the CLI's own check, never to no check.
@@ -50,8 +61,19 @@ degrades to the CLI's own check, never to no check.
    code. Read the open tickets, pick the ones that belong to the goal,
    write a short title in the user's words and a few groups, then
    `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
-   --ack R<n>`; a milestone or ids the user named go as they are. Read
+   --ack R<n>`, every item of the course in one group; a milestone or
+   ids the user named go as they are. Read
    [`references/course.md`](references/course.md) now.
+   **The groups and their lines are yours, for the user's pane** (ticket
+   0045): the CLI counts per group and draws your words, never its own.
+   When a hold appears or changes (`status`'s `unworded` lists each held
+   item with no line), write one short line in the user's words:
+   `shuyi-crew groups --line "<group or id>=after your answer" --ack
+   R<n>`, a group's line for what its items wait on together, an item's
+   for its own. When the work shows a group is wrong, revise it: `--group
+   "<name>=<ids>"` replaces its items (an item named moves), and
+   `"<name>="` removes it. Names and lines carry no ticket id, branch,
+   file path or hold code: the call refuses one, naming it.
 2. **Plan.** `shuyi-crew plan --json`: start each item of `run` (and of
    `speculative`, which lands after its edges' items). The cap already
    reads the usage window where the harness reports it (`shuyi-crew

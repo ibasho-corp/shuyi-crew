@@ -99,7 +99,9 @@ left out and named on a `skipped ids: …` line; it never fails `next-id`.
 `write-ticket` step 1 now searches the open PRs, the skipped ids and the
 `[shuyi-intent]` messages too; `work-ticket` step 4 checks a failure
 `main` has too against them before it is ticketed. `xtask/tests/skills.rs`
-guards both steps' text.
+guards both steps' text: 0056 landed first with that file, so the
+phrases are rows of its `PHRASES` table, each naming the ticket that
+keeps it.
 
 Choices a reader wouldn't expect:
 - An open PR is now named `open PR #N "<title>"`, so the title reaches

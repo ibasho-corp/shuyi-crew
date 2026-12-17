@@ -34,7 +34,7 @@ pub const HELP: &str = "\
 /// `claim <path>...`.
 pub const GATE_HELP: &str = "\
 A call that changes state (`land <item>`, `claim <path>...`, a blocking
-`problem` and its `--resolve`) quotes a fresh read id: `--ack R<n> [--as <worker>] [--json]` (docs/charter.md).
+`problem` and its `--resolve`, a course's calls, the conductor's `groups`) quotes a fresh read id: `--ack R<n> [--as <worker>] [--json]` (docs/charter.md).
 ";
 
 /// A setting whose number encodes a model assumption, with where it

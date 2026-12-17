@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0023 — The ticket lint asks a done bug for its `Guard:` line
@@ -54,13 +54,41 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] A fixture done bug without `Guard:` fails the lint, naming it; with
+- [x] A fixture done bug without `Guard:` fails the lint, naming it; with
       `Guard: none, <why>` it passes; a done feature without it passes.
-- [ ] `cargo xtask ticket-lint` passes on this repository.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `cargo xtask ticket-lint` passes on this repository.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - Unit: the lint on the three fixtures above.
 
 ## Completion notes
+
+The ticket lint now fails a ticket in `tickets/done/` with `type: bug`
+whose completion notes have no `Guard:` line, naming the file; it
+doesn't read what the line says, so `Guard: none, <why>` passes. The
+`Follow-ups:` check and the new one share one helper,
+`has_notes_line`, so both accept the same list markers and emphasis.
+The module doc lists the check.
+
+No done bug needed a `Guard:` line added: all 18 in `tickets/done/`
+already had one when this PR started.
+
+Tests: `a_done_bug_without_a_guard_fails` (fixture
+`done-bug-without-guard`), and the clean fixture now holds a done bug
+with `Guard: none, <why>` (0004) beside its done feature with none
+(0003), so `the_clean_fixture_passes` covers both passing cases.
+
+Guard: `a_done_bug_without_a_guard_fails` in `xtask/tests/ticket_lint.rs`,
+and the lint itself in CI, which now fails any done bug without the line.
+
+Coordinated: told 0066, 0025, 0045, 0056, 0044, 0067 and 0027 the files;
+started after 0071 (which also touches `xtask/src/ticket_lint.rs`)
+landed, at Nick's word.
+
+Coordinated: 0025 (both touch `xtask/src/ticket_lint.rs` and its tests;
+0023's PR was open first, so it lands first and 0025 rebases on it, the
+module doc's first paragraph being the one conflict).
+
+Follow-ups: none
