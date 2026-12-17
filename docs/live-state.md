@@ -222,6 +222,7 @@ it first writes it:
 ```text
 shuyi-crew claim --staged       claim what the staged paths write
 shuyi-crew claim <path>... --ack R<n>   the same, for these paths
+shuyi-crew claim --check <path>... [--json]   whether a claim would be granted, claiming nothing
 shuyi-crew release              let go of this branch's claims
 shuyi-crew release --holder <branch>   let go of <branch>'s, on origin too, once it is gone
 shuyi-crew release --holder <branch> --force --why <reason>   the user's: free a run they say is abandoned
@@ -344,7 +345,48 @@ holders are `b`, `c` ``, exit 0 either way.
 fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
 `claim --staged` takes no `--ack`: it is the guard before every commit,
 not an agent's choice (ADR-0187 §4). What runs it before a commit is a
-hook of Shuyi Studio's mod, never a tracked hook of the project.
+hook of Shuyi Studio's plugin, `shuyi-crew hook`, which does its work
+in process over every path the worktree would commit
+([`studio-hooks.md`](studio-hooks.md)), never a tracked hook of the
+project. With every hook off, `land` still checks claims before it
+lands ([`land.md`](land.md)).
+
+### A check that claims nothing
+
+`claim --check <path>... [--json]` (ticket 0044) says whether a claim of
+these paths would be granted, and changes nothing: it writes no claim
+and no journal event, uses no read id (it takes no `--ack`), and pushes
+nothing. A hook runs it before an edit ([`studio-hooks.md`](studio-hooks.md)).
+
+- It first fetches `origin`'s claim refs, only `refs/shuyi-crew/claims/*`,
+  into `refs/shuyi-crew/fetched/claims/*` (pruned, never pushed), with a
+  short timeout (10 s, or `deadlines.network_git_secs` when shorter), and
+  keeps the time of a fetch that worked in the store (`claims.fetched`).
+- It then reads those refs and this clone's own claims, as a claim
+  would: a held resource refuses when either side is exclusive (an
+  `origin` ref is an exclusive claim, so it refuses a write that isn't); a
+  run of this clone known to be gone holds nothing, nor does a claim
+  pending whose process is gone (the sweep would let go of either), but
+  a ref it pushed holds; one whose liveness can't be read holds.
+- **Stale refs never grant.** When it can't reach `origin`, and nothing
+  here refuses, it answers **unknown**, with the age of its last fetch. A
+  clone with no `origin` has no other clone to read, and is never unknown.
+
+Exit 0 when a claim would be granted, 1 when refused (1 is also an
+error, which prints no JSON), 3 when unknown. With `--json`:
+
+```json
+{"ok": false, "unknown": false, "last_fetch_secs": 4,
+ "refused": [{"resource": "rules", "holder": "a", "exclusive": true}],
+ "agent": "refused: this write needs what another run holds: …",
+ "user": "This piece of work is waiting for another piece of work to finish with the rules. Nothing for you to do."}
+```
+
+`ok` is false when `unknown` is. `agent` is the refusal a claim would
+get (above), or why the check can't be made; `user` is one calm line with
+no id, branch, path or hold code, empty when the claim would be granted.
+`claim --staged --json` answers in the same shape (`last_fetch_secs`
+null), its exit codes a claim's.
 
 `claims.ron` (version 1 while no claim is pending, which a build from
 before ticket 0059 reads too; version 2 while one is, its `pending:

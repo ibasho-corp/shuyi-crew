@@ -21,6 +21,7 @@ mod course;
 mod endreport;
 mod groups;
 mod harness_cmd;
+mod hook;
 mod id;
 mod land;
 mod live;
@@ -36,6 +37,7 @@ mod status;
 mod stderr;
 mod stophook;
 mod store;
+mod studio;
 mod usage_cmd;
 mod watch;
 
@@ -86,7 +88,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}{COURSE}{GROUPS}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{USAGE}{HARNESS}{COURSE}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -126,6 +128,7 @@ const SUBCOMMANDS: &[&str] = &[
     "journal --compacted",
     "claim",
     "claim --staged",
+    "claim --check",
     "release",
     "release --holder",
     "watch",
@@ -151,6 +154,8 @@ const SUBCOMMANDS: &[&str] = &[
     "clear-failed",
     "sign-off",
     "groups",
+    "hook",
+    "studio install",
     "stop-hook",
 ];
 
@@ -181,6 +186,8 @@ fn help() -> String {
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{GROUPS}", groups::HELP)
+        .replace("{HOOK}", hook::HELP)
+        .replace("{STUDIO}", studio::HELP)
         .replace("{STOPHOOK}", stophook::HELP)
 }
 
@@ -316,7 +323,16 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             });
         }
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
-        ["stop-hook"] => return Err(stophook::main()),
+        // The old name of the conductor's `Stop` hook (ticket 3732), kept until
+        // the mod's hooks file names `hook` (ticket 0044).
+        ["stop-hook"] => return Err(hook::legacy_stop()),
+        ["hook", rest @ ..] => return Err(hook::main(rest)),
+        _ if let Some(parsed) = studio::parse(words) => {
+            return Err(match parsed {
+                Ok(only) => studio::run(only.as_deref()),
+                Err(e) => usage(&e),
+            });
+        }
         _ if let Some(parsed) = harness_cmd::parse(words) => {
             return Err(match parsed {
                 Ok(args) => match harness_cmd::run(args) {
@@ -630,6 +646,8 @@ mod tests {
             harness_cmd::HELP,
             course::HELP,
             groups::HELP,
+            hook::HELP,
+            studio::HELP,
             stophook::HELP,
         ] {
             let first = block.lines().next().unwrap_or_default();
@@ -736,6 +754,8 @@ mod tests {
             &["journal", "--compacted"],
             &["claim", "a.rs"],
             &["claim", "--staged"],
+            &["claim", "--staged", "--json"],
+            &["claim", "--check", "a.rs", "--json"],
             &["release"],
             &["release", "--holder", "b"],
             &["watch"],
