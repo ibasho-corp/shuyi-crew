@@ -1,0 +1,468 @@
+//! `cargo xtask tickets wait-landed` (ticket 0076): the one look at GitHub
+//! a wait needs. It returns when each named ticket has **landed** (its file
+//! in `tickets/done/` on `origin/main`, or its pull request merged), been
+//! **dropped** (its pull requests all closed unmerged, none open on its
+//! branch), or is **unknown** (`git fetch`, `git` or `gh` failed
+//! [`FAILURES`] polls in a row).
+//!
+//! It is the interim that 3752's `landed` event replaces: a session whose
+//! pull request has subscribers (its `Waited on by:` line) runs it in the
+//! background on its own id, and its exit wakes the session to send each
+//! one `[shuyi-landed] <id> merged <sha>`; a waiter runs it itself only
+//! when no publisher acknowledged its `waits` (the `work-ticket` skill,
+//! step 1).
+//!
+//! A ticket's pull requests are those titled `[NNNN] …` or whose head is
+//! this repository's branch `t<NNNN>-…` (after any `…/` prefix). A
+//! `Ticket NNNN: …` pull request writes the ticket and is not its work.
+//!
+//! The rule ([`settle`]) is pure; the loop ([`wait_landed`]) reads through
+//! a [`Runner`] and a [`Clock`], so the tests fake both and never sleep.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use shuyi_crew::ids::repo_of;
+
+use super::sessions::{PrState, Runner, Tickets, branch_ticket};
+
+/// The schema name of `--json`'s answer.
+pub const SCHEMA: &str = "shuyi-crew-tickets/wait-landed/v1";
+
+/// The default seconds between two polls.
+pub const DEFAULT_INTERVAL: u64 = 120;
+
+/// The fewest seconds between two polls: one look at GitHub is cheap, a
+/// look every few seconds from every waiting session is not.
+pub const MIN_INTERVAL: u64 = 30;
+
+/// Failed polls in a row that make the tickets still waiting unknown.
+pub const FAILURES: u32 = 3;
+
+/// The exit code when a ticket is unknown.
+pub const EXIT_UNKNOWN: u8 = 3;
+
+/// The exit code when `--timeout` runs out first.
+pub const EXIT_TIMEOUT: u8 = 4;
+
+/// Where a ticket stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Neither landed nor dropped yet: an open pull request, or none.
+    Waiting,
+    /// In `tickets/done/` on `origin/main`, or its pull request merged.
+    Landed,
+    /// Its pull requests all closed unmerged.
+    Dropped,
+    /// It couldn't be read [`FAILURES`] polls in a row.
+    Unknown,
+}
+
+impl State {
+    /// Its word, in the text and the JSON.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Landed => "landed",
+            Self::Dropped => "dropped",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// One pull request of this repository, as the wait reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandPr {
+    /// Its number.
+    pub number: u32,
+    /// Its head branch when it is this repository's, else empty.
+    pub branch: String,
+    /// Open, merged or closed.
+    pub state: PrState,
+    /// Its merge commit, when merged.
+    pub merge_commit: Option<String>,
+    /// Its title.
+    pub title: String,
+}
+
+impl LandPr {
+    /// Whether it is ticket `id`'s work: titled `[id] …`, or its head is
+    /// this repository's `t<id>-…`.
+    pub fn works(&self, id: &str) -> bool {
+        let titled = self
+            .title
+            .trim()
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once(']'))
+            .is_some_and(|(n, _)| n == id);
+        titled || branch_ticket(&self.branch).as_deref() == Some(id)
+    }
+}
+
+/// Where one ticket stands, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    /// The ticket's id.
+    pub id: String,
+    /// Its state.
+    pub state: State,
+    /// The pull request that decided it, if any.
+    pub pr: Option<u32>,
+    /// That pull request's merge commit, when it merged.
+    pub merge_commit: Option<String>,
+    /// Why, in a few words.
+    pub why: String,
+}
+
+impl Settled {
+    /// Its line of text: `<id> <state>: <why>`.
+    pub fn line(&self) -> String {
+        format!("{} {}: {}", self.id, self.state.word(), self.why)
+    }
+
+    /// Its JSON object.
+    pub fn json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "state": self.state.word(),
+            "pr": self.pr,
+            "merge_commit": self.merge_commit,
+            "why": self.why,
+        })
+    }
+}
+
+/// The rule: where ticket `id` stands, `done` when its file is in
+/// `tickets/done/` on the fetched `origin/main`, among `prs`, every pull
+/// request of this repository.
+pub fn settle(id: &str, done: bool, prs: &[LandPr]) -> Settled {
+    let mut theirs: Vec<&LandPr> = prs.iter().filter(|pr| pr.works(id)).collect();
+    theirs.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+    let merged = theirs.iter().find(|pr| pr.state == PrState::Merged);
+    let open = theirs.iter().rev().find(|pr| pr.state == PrState::Open);
+    let row = |state, pr: Option<&&LandPr>, why: String| Settled {
+        id: id.to_owned(),
+        state,
+        pr: pr.map(|pr| pr.number),
+        merge_commit: pr.and_then(|pr| pr.merge_commit.clone()),
+        why,
+    };
+    let merged_words = |pr: &LandPr| match &pr.merge_commit {
+        Some(sha) => format!("PR #{} merged {sha}", pr.number),
+        None => format!("PR #{} merged", pr.number),
+    };
+    if done {
+        let why = match merged {
+            Some(pr) => format!("in tickets/done/ on origin/main, {}", merged_words(pr)),
+            None => "in tickets/done/ on origin/main".to_owned(),
+        };
+        return row(State::Landed, merged, why);
+    }
+    if let Some(pr) = merged {
+        let why = format!(
+            "{}, its tickets/done/ file not on the fetched origin/main yet",
+            merged_words(pr)
+        );
+        return row(State::Landed, Some(pr), why);
+    }
+    if let Some(pr) = open {
+        return row(State::Waiting, Some(pr), format!("PR #{} open", pr.number));
+    }
+    if let Some(pr) = theirs.first() {
+        let why = format!(
+            "PR #{} closed unmerged, and no open PR on its branch",
+            pr.number
+        );
+        return row(State::Dropped, Some(pr), why);
+    }
+    row(State::Waiting, None, "no PR yet".to_owned())
+}
+
+/// Tells the time and sleeps: [`RealClock`] for real, a fake in the tests.
+pub trait Clock {
+    /// The time since some fixed start.
+    fn now(&self) -> Duration;
+    /// Waits `span`.
+    fn sleep(&self, span: Duration);
+}
+
+/// The [`Clock`] that sleeps.
+#[derive(Debug, Clone, Copy)]
+pub struct RealClock {
+    start: Instant,
+}
+
+impl Default for RealClock {
+    fn default() -> Self {
+        Self {
+            start: Instant::now(),
+        }
+    }
+}
+
+impl Clock for RealClock {
+    fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn sleep(&self, span: Duration) {
+        std::thread::sleep(span);
+    }
+}
+
+/// What `wait-landed` was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// The tickets, each once, in the order named.
+    pub ids: Vec<String>,
+    /// Seconds between two polls, at least [`MIN_INTERVAL`].
+    pub interval: u64,
+    /// Seconds after which it gives up, exit [`EXIT_TIMEOUT`].
+    pub timeout: Option<u64>,
+    /// Answer as JSON.
+    pub json: bool,
+}
+
+impl Options {
+    /// Reads `wait-landed`'s arguments (after the words `tickets
+    /// wait-landed`).
+    ///
+    /// # Errors
+    ///
+    /// No id, a word that is neither an id nor a flag, a flag without a
+    /// number, or an `--interval` below [`MIN_INTERVAL`]: why, for the
+    /// usage error.
+    pub fn parse(args: &[&str]) -> Result<Self, String> {
+        let mut options = Self {
+            ids: Vec::new(),
+            interval: DEFAULT_INTERVAL,
+            timeout: None,
+            json: false,
+        };
+        let mut it = args.iter();
+        let seconds = |flag: &str, value: Option<&&str>| -> Result<u64, String> {
+            value
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| format!("{flag} takes a number of seconds"))
+        };
+        while let Some(word) = it.next() {
+            match *word {
+                "--interval" => options.interval = seconds("--interval", it.next())?,
+                "--timeout" => options.timeout = Some(seconds("--timeout", it.next())?),
+                "--json" => options.json = true,
+                id if id.len() == 4 && id.bytes().all(|b| b.is_ascii_digit()) => {
+                    if !options.ids.iter().any(|known| known == id) {
+                        options.ids.push(id.to_owned());
+                    }
+                }
+                other => return Err(format!("`{other}` is neither a ticket id nor a flag")),
+            }
+        }
+        if options.ids.is_empty() {
+            return Err("name at least one ticket id".to_owned());
+        }
+        if options.interval < MIN_INTERVAL {
+            return Err(format!(
+                "--interval {} is below {MIN_INTERVAL} s: one poll every {MIN_INTERVAL} s at most",
+                options.interval
+            ));
+        }
+        Ok(options)
+    }
+}
+
+/// How the wait ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// Each ticket, in the order named.
+    pub tickets: Vec<Settled>,
+    /// 0, [`EXIT_UNKNOWN`] or [`EXIT_TIMEOUT`].
+    pub code: u8,
+    /// How many polls it made.
+    pub polls: u32,
+}
+
+impl Outcome {
+    /// Its answer: one line a ticket, or `--json`'s object.
+    pub fn render(&self, json: bool) -> String {
+        if json {
+            let tickets: Vec<Value> = self.tickets.iter().map(Settled::json).collect();
+            json!({ "schema": SCHEMA, "tickets": tickets }).to_string() + "\n"
+        } else {
+            self.tickets
+                .iter()
+                .map(|t| t.line() + "\n")
+                .collect::<String>()
+        }
+    }
+}
+
+/// One poll: `git fetch origin main`, then `origin/main`'s tickets and
+/// every pull request of `origin`'s repository.
+fn poll(root: &Path, runner: &dyn Runner) -> Result<(Tickets, Vec<LandPr>), String> {
+    git(runner, root, &["fetch", "--quiet", "origin", "main"])?;
+    let tree = git(
+        runner,
+        root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "origin/main",
+            "--",
+            "tickets/open",
+            "tickets/done",
+        ],
+    )?;
+    let slug = repo_of(&git(runner, root, &["remote", "get-url", "origin"])?);
+    let prs = read_prs(runner, root, &slug)?;
+    Ok((Tickets::from_tree(&tree), prs))
+}
+
+/// `git <args>` in `dir`: its stdout, or why it failed.
+fn git(runner: &dyn Runner, dir: &Path, args: &[&str]) -> Result<String, String> {
+    let ran = runner.run(dir, "git", args)?;
+    if ran.ok {
+        Ok(ran.stdout)
+    } else {
+        Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            ran.stderr.trim()
+        ))
+    }
+}
+
+/// Every pull request of `slug`, in one paged call.
+fn read_prs(runner: &dyn Runner, dir: &Path, slug: &str) -> Result<Vec<LandPr>, String> {
+    let endpoint = format!("repos/{slug}/pulls?state=all&per_page=100");
+    let jq = ".[] | {number, branch: .head.ref, repo: .head.repo.full_name, state, \
+              merged: (.merged_at != null), merge_commit: .merge_commit_sha, title} | @json";
+    let args = ["api", "--paginate", endpoint.as_str(), "--jq", jq];
+    let ran = runner.run(dir, "gh", &args)?;
+    if !ran.ok {
+        return Err(format!("`gh api {endpoint}` failed: {}", ran.stderr.trim()));
+    }
+    parse_prs(&ran.stdout, slug).map_err(|e| format!("`gh api {endpoint}` {e}"))
+}
+
+/// The pull requests of `slug` in [`read_prs`]' lines, one JSON object a
+/// line. A merge commit counts only for a merged one: GitHub gives an open
+/// one a test merge's.
+pub fn parse_prs(lines: &str, slug: &str) -> Result<Vec<LandPr>, String> {
+    #[derive(Deserialize)]
+    struct Row {
+        number: u32,
+        branch: String,
+        repo: Option<String>,
+        state: String,
+        merged: bool,
+        merge_commit: Option<String>,
+        title: String,
+    }
+    let mut prs = Vec::new();
+    for line in lines.lines().filter(|l| !l.trim().is_empty()) {
+        let row: Row =
+            serde_json::from_str(line).map_err(|e| format!("gave a line that is no PR ({e})"))?;
+        let state = match (row.state.as_str(), row.merged) {
+            ("open", _) => PrState::Open,
+            (_, true) => PrState::Merged,
+            _ => PrState::Closed,
+        };
+        prs.push(LandPr {
+            number: row.number,
+            branch: if row.repo.as_deref() == Some(slug) {
+                row.branch
+            } else {
+                String::new()
+            },
+            merge_commit: row.merge_commit.filter(|_| state == PrState::Merged),
+            state,
+            title: row.title,
+        });
+    }
+    Ok(prs)
+}
+
+/// Waits as `options` say, in the repository at `root`: polls, settles
+/// each ticket by [`settle`], and returns when none waits, when
+/// [`FAILURES`] polls in a row failed (the waiting ones unknown), or when
+/// `--timeout` runs out (they stay waiting). Each failed poll's why goes to
+/// `warn`.
+pub fn wait_landed(
+    root: &Path,
+    options: &Options,
+    runner: &dyn Runner,
+    clock: &dyn Clock,
+    warn: &mut dyn FnMut(&str),
+) -> Outcome {
+    let start = clock.now();
+    let interval = Duration::from_secs(options.interval);
+    let timeout = options.timeout.map(Duration::from_secs);
+    let mut tickets: Vec<Settled> = options
+        .ids
+        .iter()
+        .map(|id| Settled {
+            id: id.clone(),
+            state: State::Waiting,
+            pr: None,
+            merge_commit: None,
+            why: "not read yet".to_owned(),
+        })
+        .collect();
+    let mut failures = 0;
+    let mut polls = 0;
+    loop {
+        polls += 1;
+        match poll(root, runner) {
+            Ok((on_main, prs)) => {
+                failures = 0;
+                tickets = options
+                    .ids
+                    .iter()
+                    .map(|id| settle(id, on_main.done.contains(id), &prs))
+                    .collect();
+                if tickets.iter().all(|t| t.state != State::Waiting) {
+                    return Outcome {
+                        tickets,
+                        code: 0,
+                        polls,
+                    };
+                }
+            }
+            Err(why) => {
+                failures += 1;
+                warn(&format!("poll {polls} failed ({failures} in a row): {why}"));
+                if failures >= FAILURES {
+                    for t in tickets.iter_mut().filter(|t| t.state == State::Waiting) {
+                        t.state = State::Unknown;
+                        t.why = format!("{FAILURES} polls in a row failed, the last: {why}");
+                    }
+                    return Outcome {
+                        tickets,
+                        code: EXIT_UNKNOWN,
+                        polls,
+                    };
+                }
+            }
+        }
+        let elapsed = clock.now().saturating_sub(start);
+        let pause = match timeout {
+            Some(limit) if elapsed >= limit => {
+                return Outcome {
+                    tickets,
+                    code: EXIT_TIMEOUT,
+                    polls,
+                };
+            }
+            Some(limit) => interval.min(limit.saturating_sub(elapsed)),
+            None => interval,
+        };
+        clock.sleep(pause);
+    }
+}
+
+#[cfg(test)]
+mod tests;

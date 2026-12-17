@@ -1,0 +1,4 @@
+{"number":70,"branch":"claude/overlapping-start-wait","repo":"ibasho-corp/shuyi-crew","state":"closed","merged":true,"merge_commit":"9ad101c0000000000000000000000000000000000","title":"Ticket 0076: An overlapping start waits on its own"}
+{"number":74,"branch":"t0044-studio-hooks","repo":"ibasho-corp/shuyi-crew","state":"closed","merged":true,"merge_commit":"8a900970000000000000000000000000000000000","title":"[0044] `shuyi-crew hook` is the one command every hook calls"}
+{"number":75,"branch":"t0045-the-panes-snapshot","repo":"ibasho-corp/shuyi-crew","state":"open","merged":false,"merge_commit":"0000000000000000000000000000000000000075","title":"[0045] The pane's snapshot and groups"}
+{"number":80,"branch":"t0067-write-ticket-searches","repo":"ibasho-corp/shuyi-crew","state":"open","merged":false,"merge_commit":"0000000000000000000000000000000000000080","title":"[0067] write-ticket searches the work in flight"}

@@ -256,7 +256,11 @@ fn work_ticket_announces_through_the_vended_step_and_holds_no_copy() {
         "tickets peers",
         "interim copy",
         "[shuyi-intent] 0065",
-        "[shuyi-reply]",
+        // The announce step's replies. 0076's wait has replies of its own
+        // (`waits for yours to land`, `ack waits`), which are no copy.
+        "me too:",
+        "tell me <what>",
+        "concern <what>",
         "list_sessions",
         "codex queue",
     ] {
