@@ -266,6 +266,40 @@ this worktree's own build, never a global install (`AGENTS.md`,
    ended-unfinished --branch <branch> --why "head <sha>: <why>"`, with
    the branch's pushed head: that record is what lets the next session
    resume the branch in step 2 without asking.
+
+   **Merge order** (0056). Merge order matters only when one PR fixes
+   another's failure. A failure is a check that fails on `main`, on
+   another open PR, or on this branch because of another PR's change.
+   Every other pair of PRs (two features, a feature and a refactor, a PR
+   that only reads another's code) merges in whatever order the user
+   merges them, once each is green.
+   - **Green features:** no message to another session about which
+     merges first. Overlapping files are a merge to resolve on the
+     branch, not an order to agree.
+   - **A PR that builds on another's open PR #N** (it needs to see, call
+     or follow its code): open it as a draft, `gh pr create --draft`,
+     with a line `Waits on: #N (builds-on)` in its body. No message to
+     #N's session: its merge doesn't change. Once #N merges: `git merge
+     origin/main`, run step 4's checks, push, then `gh pr ready <this
+     PR>`.
+   - **A PR that is red because of a failure another PR #N fixes** (a
+     check failing on `main`, or one another PR's change breaks): it
+     waits as a draft, with `Waits on: #N (fixes: <the failing check>)`
+     in its body. One message goes to the session that owns #N (or must
+     write the fix), naming the failing check, unless that is this
+     session. Once #N merges: `git merge origin/main`, step 4's checks,
+     push, `gh pr ready <this PR>`.
+   - **The suffix** is `(builds-on)` or `(fixes: <check>)`, the words
+     3752 gives a wait's reason. Read a `Waits on` line without one as
+     `builds-on`: a `fixes` wait names its failure.
+   - **A draft PR is a PR with an open wait.** A session that ends while
+     it waits (it doesn't see the merge before it stops) leaves the PR a
+     draft and writes the step left, word for word, in its final message
+     and in the ticket's `## Progress`: "draft, waits on #N (<reason>);
+     after #N merges: merge `origin/main`, run the checks, `gh pr
+     ready`". Whoever resumes the item (a session, the conductor, Nick)
+     does that step. Nothing tells the waiter of the merge yet: 3752's
+     `landed` line and 3731's wake will.
 7. **CodeRabbit**, only for a PR with 300 or more changed lines of
    shipping code, or 100 or more in the code that writes git state
    (`AGENTS.md` rule 10 says what counts): once the last planned push is in and the
