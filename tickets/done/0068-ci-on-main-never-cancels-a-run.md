@@ -90,6 +90,7 @@ line, the workflow's and each job's). It covers the whole class, not only
 `origin/main`'s `ci.yml` it fails on its line `cancel-in-progress: true`.
 
 Coordinated: told 0025 (`local_7cede036-33a9-427a-9097-ad29bbed6ada`) and 0046 (`local_c9bc03ef-bb15-471b-afc7-808111572af2`) before the first edit
+Coordinated: 0046 (0068 keeps its `concurrency` change in `ci.yml`; 0046 appends its `studio` job with no concurrency, writes against it and lands after)
 
 Follow-ups: none
 
