@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/graph/v1",
+  "description": "Every open item, ready or not, as a project's `graph` command answers\n(ticket 3732): what `course` unfolds a goal through, and where `plan`\nreads what each item needs of the user. Shuyi Crew parses no ticket\nfile: the project says these, and nothing else is read of them.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "description": "The open items: each not done, ready or not.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/GraphItem"
+      }
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "$defs": {
+    "GraphItem": {
+      "description": "One open item.",
+      "type": "object",
+      "properties": {
+        "human": {
+          "description": "What it needs of the user, if anything: `decision` or `setup`\nbefore its work starts, `sign-off` on its result before it lands.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HumanV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "description": "Its id, as `items` and `footprint` name it.",
+          "type": "string"
+        },
+        "milestone": {
+          "description": "Its milestone, which a course's goal may name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "parked": {
+          "description": "Parked: starting it is the user's call.",
+          "type": "boolean",
+          "default": false
+        },
+        "reason": {
+          "description": "Why it isn't ready when that is neither a wait nor parked (`in\nprogress`, `status: blocked`), as the project says it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "title": {
+          "description": "Its title, one line.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "waits_for": {
+          "description": "The ids it still waits for: not done, whatever repository they are\nin (`2100`, `game#1300`).",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "HumanV1": {
+      "description": "What an item needs of the user.",
+      "oneOf": [
+        {
+          "description": "A design decision only the user makes.",
+          "type": "string",
+          "const": "decision"
+        },
+        {
+          "description": "A setup step only the user takes.",
+          "type": "string",
+          "const": "setup"
+        },
+        {
+          "description": "The user's look at its result before it lands.",
+          "type": "string",
+          "const": "sign-off"
+        }
+      ]
+    }
+  }
+}

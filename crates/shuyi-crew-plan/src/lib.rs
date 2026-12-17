@@ -59,6 +59,17 @@
 //!   and the read id; a fixed part over the budget is a warning, never a
 //!   refusal. [`pack_digest`] and [`read_since`] are its `--since`.
 //!
+//! # A course (ticket 3732)
+//!
+//! - [`unfold`] is a goal's course: its items and every open item they
+//!   wait on, transitively, in waves; a cycle is refused.
+//! - [`plan`] takes the course ([`Params::course`]) first, holds what
+//!   needs the user ([`Item::human`], [`Item::parked`]) with
+//!   [`Code::Human`], [`Code::HandsOff`] or [`Code::Parked`] as the user's
+//!   [`Attention`] says, an item past its retry bound with
+//!   [`Code::Failed`], and, on a course that doesn't fill, an item off it
+//!   with [`Code::OffCourse`].
+//!
 //! A resource id that starts `path:` names a file (`path:a/b.rs`), a folder
 //! (`path:a/b/`) or a glob (`path:a/*/c.rs`) the item writes, scored as
 //! 3568 scores paths; any other id names a declared [`Resource`].
@@ -70,6 +81,7 @@ extern crate alloc;
 
 mod ack;
 mod check;
+mod course;
 mod glob;
 mod land;
 mod model;
@@ -80,15 +92,16 @@ mod status;
 
 pub use ack::{ACK_REFUSED, Accepted, Fact, Refusal, ack, read_number};
 pub use check::{Problem, check};
+pub use course::{NoCourse, Open, Unfolded, unfold};
 pub use glob::matches as glob_matches;
 pub use land::{
     Command, Freed, Land, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
     releases_on_failure, verdict,
 };
 pub use model::{
-    Code, DecisionId, Discovered, Edge, EdgeKind, Given, Graph, Held, Item, ItemId, Lift, LiftWord,
-    Mode, OutOfRange, PATH, Params, PathWeight, Permille, Plan, ProblemId, QuestionId, Resource,
-    ResourceId, ResourceWeight, Running, Weights, Why, Word,
+    Attention, Code, Course, DecisionId, Discovered, Edge, EdgeKind, Failed, Given, Graph, Held,
+    Human, Item, ItemId, Lift, LiftWord, Mode, OutOfRange, PATH, Params, PathWeight, Permille,
+    Plan, ProblemId, QuestionId, Resource, ResourceId, ResourceWeight, Running, Weights, Why, Word,
 };
 pub use pack::{
     Cut, JOURNAL_EVENTS, PACK_BUDGET, Pack, PackInput, Part, ReadId, SHORT, Section, Shown,
@@ -99,6 +112,7 @@ pub use score::{
     CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
 };
 pub use status::{
-    BUDGET, CapLine, Charter, CheckIn, CheckRow, HeldRow, Limits, ProblemIn, ProblemRow, RunningIn,
-    RunningRow, Status, StatusInput, Wave, WaveRow, code_word, fit, status, text as status_text,
+    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, Limits, ProblemIn,
+    ProblemRow, RunningIn, RunningRow, Status, StatusInput, Wave, WaveRow, code_word, fit, status,
+    text as status_text,
 };

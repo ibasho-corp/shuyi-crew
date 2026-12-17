@@ -476,6 +476,19 @@ pub enum CodeV1 {
     /// Its footprint couldn't be read: never started.
     #[serde(rename = "no-footprint")]
     NoFootprint,
+    /// It needs the user (a decision, a setup, a sign-off), who is asked.
+    Human,
+    /// It needs the user, who is away (hands-off): held, not asked.
+    #[serde(rename = "hands-off")]
+    HandsOff,
+    /// Parked: starting it is the user's call.
+    Parked,
+    /// It failed past its retry bound: the user clears it once its cause
+    /// is fixed.
+    Failed,
+    /// Off the course, which doesn't fill idle slots.
+    #[serde(rename = "off-course")]
+    OffCourse,
 }
 
 /// An edge: `to` waits for `from`, or lands after it.
@@ -1079,6 +1092,11 @@ mod tests {
             Code::Cycle,
             Code::Problem,
             Code::NoFootprint,
+            Code::Human,
+            Code::HandsOff,
+            Code::Parked,
+            Code::Failed,
+            Code::OffCourse,
         ] {
             let v: CodeV1 = same(&code).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(

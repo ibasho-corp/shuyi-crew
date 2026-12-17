@@ -50,6 +50,13 @@ sub-agent ceiling), 3731 (messages), 3719 (the floor before a `git
 push`) and 0050 (Codex's usage window) add their events to `shuyi-crew
 hook`, not hooks of their own.
 
+**From 3732 (done):** `shuyi-crew stop-hook` is the conductor's `Stop`
+hook (`docs/course.md`, *The loop doesn't end while anything is
+ready*): it reads Claude Code's and Codex's hook JSON and fails open.
+`hook` takes it in as its `Stop` case, keeping its record and its
+guard, and the old name stays an alias until the mod's hooks file uses
+the new one.
+
 ## Nick input
 
 None.

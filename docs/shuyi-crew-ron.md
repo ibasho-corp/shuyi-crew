@@ -44,6 +44,11 @@ on standard error and exits 0, doing nothing.
         // The brief (a game's) or north star line (the engine's), as
         // text: the first thing `shuyi-crew status` shows (docs/status.md).
         brief: Option<String>,
+        // Every open item, ready or not, as JSON (`graph` v1, below):
+        // what each waits for, what it needs of the user, whether it is
+        // parked. `course` unfolds a goal through it, and `plan` reads
+        // each item's need from it (ticket 3732, docs/course.md).
+        graph: Option<String>,
     ),
     // What one building session needs; the default when absent. A
     // field left out is its default.
@@ -123,6 +128,11 @@ on standard error and exits 0, doing nothing.
         checks_secs: u64,       // a command that builds, default 3600
         lock_wait_secs: u64,    // the wait for the store's lock, default 120
     ),
+    // How often a failing item is retried before `plan` holds it with
+    // code `failed` (ticket 3732, docs/course.md); left out, the default.
+    retry: (
+        bound: u32,             // fix attempts after its first run, default 2
+    ),
 )
 ```
 
@@ -142,6 +152,7 @@ What the program checks when it reads the file:
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
+  `graph`,
   `session`, `ids` and `context` (and each of its commands)
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
@@ -193,6 +204,9 @@ line (ticket 0018).
 | `shuyi-crew status [--json] [--budget <bytes>] [--since <digest>] [--agents <n>] [--usage <file>]` | `brief`, `charter`, then what `plan` runs | text; `charter`'s rules are its list lines led by a code span | the state in one budgeted answer; [`status.md`](status.md) |
 | `shuyi-crew context <item> [--budget <bytes>] [--since <digest>] [--as <worker>] [--json]` | `footprint`, `context.item`, `charter`, then `context.decisions`, `context.outlines` and `context.docs`, the item's paths on their standard input, one a line, and in `{paths}` | `footprint`: JSON; `context.item`: JSON ([`schemas/item.v1.json`](schemas/item.v1.json)); the rest: text, taken as given | what the item needs in one pack within the budget, and a read id; [`context.md`](context.md) |
 | `shuyi-crew report <item> --file <json> [--agents <n>] [--branch <b>]` | `footprint`, `{id}` the item; `resources`, each changed path on its standard input | JSON | the paths the branch changed against the `main` it lands on (`land.main`, `origin/` before it for a pull request) and how many fall outside the item's footprint, journaled as a `report` event (ticket 3708) |
+| `shuyi-crew course <goal>... [--fill] [--title <words>] [--group <name>=<ids>]... --ack R<n>` | `charter` (for `--ack`), `graph`, then what `plan` runs | JSON, graph v1 | the course: each item with its wave, or its hold and why; [`course.md`](course.md) |
+| `shuyi-crew course --report` | what `plan` runs, `graph` | as `plan` | the end report, for the user |
+| `shuyi-crew stop-hook` | what `plan` runs, while a course is set | as `plan` | the hook's decision to continue the conductor's turn, or nothing; exit 0 always |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 
 Output that isn't JSON where JSON is read is an error naming the
@@ -382,6 +396,41 @@ reads:
     "doubted": false }]
 }
 ```
+
+## The graph JSON, version 1
+
+`commands.graph`, when given, prints every open item, ready or not, as
+`shuyi-crew/graph/v1` ([`schemas/graph.v1.json`](schemas/graph.v1.json),
+ticket 3732). It is how Shuyi Crew learns what an item waits for and
+what it needs of the user without parsing a ticket file: the project
+says, and nothing else is read of it.
+
+```json
+{ "items": [
+  { "id": "0040", "title": "Lighting", "milestone": "3D", "waits_for": ["0039"] },
+  { "id": "0041", "title": "Art style", "milestone": "3D", "human": "decision" },
+  { "id": "0042", "title": "An idea", "parked": true },
+  { "id": "0043", "title": "Shadows", "reason": "in progress" }
+] }
+```
+
+- `id` is the item as `items` and `footprint` name it; `title` and
+  `milestone` are optional, the milestone what a course's goal may name.
+- `waits_for` lists the ids it still waits for, not done, whatever
+  repository they are in (`game#1300`); left out, none.
+- `human`, when given, is `decision` or `setup` (held before its work
+  starts) or `sign-off` (held once worked, before it lands); for the
+  engine, a ticket's `nick_input`.
+- `parked`, when `true`, holds it with code `parked`; it is never
+  started.
+- `reason` is why it isn't ready when that is neither a wait nor
+  parked, as the project says it.
+
+`course` needs it ([`course.md`](course.md)); without it, no item needs
+the user and no course can be set. `plan`, `status` and `land` run it
+when it is given: `plan` reads each ready item's need from it, and adds
+a course's items that aren't ready, each waiting for what it says;
+`land` reads whether the item is a `sign-off` one.
 
 ## A run's cap and `session`
 

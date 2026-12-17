@@ -83,7 +83,10 @@ Each line is a JSON object, its schema
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
   the charter's read ids' ([`charter.md`](charter.md)), and `session`,
   `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
-  3708, below), each with its own fields (the schema).
+  3708, below), and `course`, `course-ended`, `mode`, `sign-off`,
+  `retry`, `failed-cleared` and `done-refused`, a course's and the
+  user's ([`course.md`](course.md), ticket 3732), each with its own
+  fields (the schema).
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the

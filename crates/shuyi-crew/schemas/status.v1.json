@@ -110,13 +110,47 @@
     "answer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "digest", "brief", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
+      "required": ["schema", "digest", "brief", "course", "mode", "charter", "cap", "running", "next_wave", "blocked", "checks", "playtest", "questions", "problems", "next_action", "limits", "clock"],
       "properties": {
         "schema": { "const": "shuyi-crew/status/v1" },
         "digest": { "$ref": "#/$defs/digest" },
         "brief": {
           "description": "The project's brief (a game's) or north star line (the engine's), as its `commands.brief` prints it; null when it names none.",
           "type": ["string", "null"]
+        },
+        "course": {
+          "description": "The course in force (ticket 3732, docs/course.md): what the conductor recorded, so a restarted chat reads it back; null when none is.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ref", "title", "goal", "items", "fill", "groups"],
+              "properties": {
+                "ref": { "type": "string", "pattern": "^journal:E[1-9][0-9]*$" },
+                "title": { "type": ["string", "null"], "description": "The conductor's title in the user's words." },
+                "goal": { "type": "string" },
+                "items": { "type": "integer", "minimum": 0 },
+                "fill": { "type": "boolean" },
+                "groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name", "items"],
+                    "properties": {
+                      "name": { "type": "string" },
+                      "items": { "type": "array", "items": { "type": "string" } }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "mode": {
+          "description": "The user's attention (ticket 3732): attended, or hands-off (what needs the user is held, not asked).",
+          "enum": ["attended", "hands-off"]
         },
         "charter": {
           "description": "The charter's digest and its rules' ids; never a read id: `shuyi-crew charter` prints the rules and issues one.",

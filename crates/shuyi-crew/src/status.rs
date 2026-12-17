@@ -16,7 +16,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
-use shuyi_crew_plan::{BUDGET, CapLine, CheckIn, ProblemIn, RunningIn, Status, StatusInput};
+use shuyi_crew_plan::{
+    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, ProblemIn, RunningIn, Status, StatusInput,
+};
 
 use crate::charter;
 use crate::config::Config;
@@ -166,6 +168,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
                 _ => None,
             })
             .collect(),
+        course: course_line(&events),
+        mode: crate::course::attention_word(crate::course::attention(&events)).to_owned(),
     };
 
     let at: BTreeMap<u64, u64> = events.iter().map(|e| (number(e), e.at)).collect();
@@ -707,6 +711,25 @@ fn utc(seconds: u64) -> String {
         rest / 60 % 60,
         rest % 60
     )
+}
+
+/// The course in force (ticket 3732), as `status` shows it.
+fn course_line(events: &[crate::store::Event]) -> Option<CourseLine> {
+    crate::course::now(events).map(|c| CourseLine {
+        reference: format!("journal:{}", c.id),
+        title: c.title,
+        goal: c.goal,
+        items: u32::try_from(c.items.len()).unwrap_or(u32::MAX),
+        fill: c.fill,
+        groups: c
+            .groups
+            .into_iter()
+            .map(|g| GroupLine {
+                name: g.name,
+                items: g.items,
+            })
+            .collect(),
+    })
 }
 
 #[cfg(test)]

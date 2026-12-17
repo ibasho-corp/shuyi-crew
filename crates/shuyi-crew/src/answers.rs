@@ -125,6 +125,57 @@ pub struct ItemV1 {
     pub acceptance: Vec<String>,
 }
 
+/// Every open item, ready or not, as a project's `graph` command answers
+/// (ticket 3732): what `course` unfolds a goal through, and where `plan`
+/// reads what each item needs of the user. Shuyi Crew parses no ticket
+/// file: the project says these, and nothing else is read of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(title = "shuyi-crew/graph/v1")]
+pub struct GraphV1 {
+    /// The open items: each not done, ready or not.
+    pub items: Vec<GraphItem>,
+}
+
+/// One open item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GraphItem {
+    /// Its id, as `items` and `footprint` name it.
+    pub id: String,
+    /// Its title, one line.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Its milestone, which a course's goal may name.
+    #[serde(default)]
+    pub milestone: Option<String>,
+    /// The ids it still waits for: not done, whatever repository they are
+    /// in (`2100`, `game#1300`).
+    #[serde(default)]
+    pub waits_for: Vec<String>,
+    /// What it needs of the user, if anything: `decision` or `setup`
+    /// before its work starts, `sign-off` on its result before it lands.
+    #[serde(default)]
+    pub human: Option<HumanV1>,
+    /// Parked: starting it is the user's call.
+    #[serde(default)]
+    pub parked: bool,
+    /// Why it isn't ready when that is neither a wait nor parked (`in
+    /// progress`, `status: blocked`), as the project says it.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// What an item needs of the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum HumanV1 {
+    /// A design decision only the user makes.
+    Decision,
+    /// A setup step only the user takes.
+    Setup,
+    /// The user's look at its result before it lands.
+    SignOff,
+}
+
 /// A number of permille, refused over 1000.
 fn permille<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
     let n = u16::deserialize(d)?;

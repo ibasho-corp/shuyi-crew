@@ -36,7 +36,14 @@
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
-    { "$ref": "#/$defs/usage" }
+    { "$ref": "#/$defs/usage" },
+    { "$ref": "#/$defs/course" },
+    { "$ref": "#/$defs/course-ended" },
+    { "$ref": "#/$defs/mode" },
+    { "$ref": "#/$defs/sign-off" },
+    { "$ref": "#/$defs/retry" },
+    { "$ref": "#/$defs/failed-cleared" },
+    { "$ref": "#/$defs/done-refused" }
   ],
   "$defs": {
     "start": {
@@ -309,6 +316,72 @@
         "end_reason": { "type": "string" },
         "transcript": { "type": "string" },
         "mod_commit": { "type": "string" }
+      }
+    },
+    "course": {
+      "description": "The user set a course (ticket 3732): `goal` as given, unfolded into `items` (its blockers included), which `plan` takes first; nothing off it runs without `fill`. It replaces any earlier course.",
+      "required": ["kind", "goal", "items", "fill"],
+      "properties": {
+        "kind": { "const": "course" },
+        "goal": { "type": "string" },
+        "items": { "type": "array", "items": { "type": "string" } },
+        "fill": { "type": "boolean" },
+        "title": { "type": "string", "description": "The conductor's short title in the user's words." },
+        "groups": { "type": "array", "items": { "type": "object", "required": ["name", "items"], "properties": { "name": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } } }, "description": "The conductor's groups, each a name and its items." },
+        "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids its items wait on that the project's graph doesn't list." },
+        "worktree": { "type": "string", "description": "The conductor's worktree: its chat is the one the stop hook continues." }
+      }
+    },
+    "course-ended": {
+      "description": "The course was ended (ticket 3732): the plan goes back to every ready item.",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "const": "course-ended" }
+      }
+    },
+    "mode": {
+      "description": "The user's attention (ticket 3732).",
+      "required": ["kind", "mode"],
+      "properties": {
+        "kind": { "const": "mode" },
+        "mode": { "enum": ["attended", "hands-off"] }
+      }
+    },
+    "sign-off": {
+      "description": "The user signed off `item`'s result at `patch` (ticket 3732): `land` lands a sign-off item only while its patch is still this one.",
+      "required": ["kind", "item", "patch"],
+      "properties": {
+        "kind": { "const": "sign-off" },
+        "item": { "type": "string" },
+        "patch": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "retry": {
+      "description": "The conductor hands out fix attempt `attempt` of `item`, answering the failing event `after` (ticket 3732): a new execution.",
+      "required": ["kind", "item", "attempt", "after"],
+      "properties": {
+        "kind": { "const": "retry" },
+        "item": { "type": "string" },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "after": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "failed-cleared": {
+      "description": "The user cleared `item`'s `failed` hold once its cause was fixed (ticket 3732): its attempts count from after `after`, the last failing event, which stays in the journal.",
+      "required": ["kind", "item", "after"],
+      "properties": {
+        "kind": { "const": "failed-cleared" },
+        "item": { "type": "string" },
+        "after": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "done-refused": {
+      "description": "`done` refused `item` (ticket 3714 writes it): a failure the retry bound counts (ticket 3732).",
+      "required": ["kind", "item"],
+      "properties": {
+        "kind": { "const": "done-refused" },
+        "item": { "type": "string" },
+        "why": { "type": "string" }
       }
     }
   }

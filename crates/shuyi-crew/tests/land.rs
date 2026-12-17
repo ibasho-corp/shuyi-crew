@@ -249,7 +249,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// fresh read id of `dir`'s worker: `charter` run first (ticket 3705).
 fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
     let mut all: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-    if args.first() == Some(&"land") && args.len() > 1 && !args.contains(&"--break") {
+    let gated = (args.first() == Some(&"land") && args.len() > 1 && !args.contains(&"--break"))
+        || args.first() == Some(&"sign-off");
+    if gated {
         let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
             .arg("charter")
             .current_dir(dir)
@@ -543,6 +545,115 @@ fn version_on(dir: &Path, rev: &str) -> String {
 fn landed(dir: &Path, item: &str) {
     let out = ok(dir, &["land", item]);
     assert!(out.starts_with(&format!("landed {item} on main")), "{out}");
+}
+
+// ---- The user's sign-off (ticket 3732) ------------------------------------
+
+/// `repo`, its `shuyi-crew.ron` naming a `graph` command that prints
+/// `graph.json`, which says item 0003 needs the user's sign-off.
+fn repo_with_sign_off(dir: &Path) {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    identity(dir);
+    let print = if cfg!(windows) {
+        "type graph.json"
+    } else {
+        "cat graph.json"
+    };
+    let ron = ron("LocalMain").replacen(
+        "        checks:",
+        &format!("        graph: Some({print:?}),\n        checks:"),
+        1,
+    );
+    fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        dir.join("graph.json"),
+        r#"{"items":[{"id":"0003","human":"sign-off"},{"id":"0004"}]}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("VERSION"), "1\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(dir.join("code")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("code/a.txt"), "a1\na2\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("code/b.txt"), "b1\nb2\n").unwrap_or_else(|e| panic!("{e}"));
+    bless(dir);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+}
+
+#[test]
+fn a_sign_off_item_lands_only_at_the_patch_the_user_signed_off_rebased_or_not() {
+    let main = folder("sign-off/repo");
+    repo_with_sign_off(&main);
+    let c = item(
+        &main,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    // No sign-off: held, exit 3, nothing landed.
+    let out = crew(&c, &["land", "0003"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(
+        err.contains("the user signs off its result before it lands"),
+        "{err}"
+    );
+    assert!(
+        err.trim_end()
+            .ends_with("then `shuyi-crew sign-off 0003 --ack R<n>`; land it again then"),
+        "{err}"
+    );
+    // Signed off, then changed: stale, refused.
+    ok(&c, &["sign-off", "0003", "--branch", "c"]);
+    commit(
+        &c,
+        &Change {
+            note: Some("c2"),
+            ..Change::default()
+        },
+    );
+    let out = crew(&c, &["land", "0003"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        stderr(&out).contains("Its sign-off was for another patch"),
+        "{out:?}"
+    );
+    // Signed off again, then `main` moves and the branch is rebased onto
+    // it: the patch is unchanged, so it lands.
+    ok(&c, &["sign-off", "0003", "--branch", "c"]);
+    let d = item(
+        &main,
+        "d",
+        &Change {
+            note: Some("d"),
+            ..Change::default()
+        },
+    );
+    landed(&d, "0004");
+    git(&c, &["rebase", "--quiet", "main"]);
+    landed(&c, "0003");
+    assert!(main.join("notes/c2").exists());
+}
+
+#[test]
+fn on_a_local_main_the_users_sign_off_unlocks_an_item_changing_the_config() {
+    let main = folder("config-signed/repo");
+    repo(&main, "LocalMain");
+    let a = worktree(&main, "a");
+    let ron = read(&a, "shuyi-crew.ron").replace("    land: (\n", "    land: (\n        // a\n");
+    fs::write(a.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    commit(
+        &a,
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    assert_eq!(crew(&a, &["land", "0001"]).status.code(), Some(3));
+    ok(&a, &["sign-off", "0001", "--branch", "a"]);
+    landed(&a, "0001");
+    assert!(main.join("notes/a").exists());
 }
 
 // ---- A project landing on its local `main` --------------------------------
@@ -2173,7 +2284,7 @@ fn on_a_local_main_an_item_changing_the_config_is_held_and_the_queue_goes_on() {
     );
     assert!(
         err.trim_end()
-            .ends_with("the user merges `a` into `main` by hand, then lands the next item"),
+            .ends_with("the user looks at `a`, then `shuyi-crew sign-off 0001 --ack R<n>`, or merges it into `main` by hand; land it again then"),
         "{err}"
     );
     assert!(
