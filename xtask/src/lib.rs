@@ -12,11 +12,13 @@
 //! against the schema version it names (ticket 0006). `tickets` ([`tickets`])
 //! answers Shuyi Crew for this repository's own tickets (ticket 0022).
 //! `crew` ([`crew`]) builds this checkout's own `shuyi-crew` and prints
-//! its path or runs it (ticket 0064).
+//! its path or runs it (ticket 0064). `ticket` ([`ticket`]) starts,
+//! claims and archives a ticket with the exact git steps (ticket 0027).
 
 pub mod answer_schema;
 pub mod changelog;
 pub mod crew;
 pub mod ids;
+pub mod ticket;
 pub mod ticket_lint;
 pub mod tickets;

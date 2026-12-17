@@ -58,6 +58,21 @@ usage:
   cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
       each in-flight ticket whose `**Touches:**` overlap <NNNN>'s, and why;
       exit 1 when one does (the work-ticket skill's step 1)
+  cargo xtask ticket start <NNNN> [--named]
+      in this worktree: `git fetch --prune origin`, then `taken by <what>`
+      (exit 3) when a branch t<NNNN>-* is checked out in another worktree,
+      on origin, or an open PR is titled [NNNN]; else `resumed <branch>`
+      (a local branch, or this worktree's), or `started <branch>`:
+      t<NNNN>-<slug> from origin/main with `status: in-progress` committed
+      with a claim token. --named (a ticket the user named) skips the
+      origin and PR checks and resumes on origin's branch
+  cargo xtask ticket claim <NNNN>
+      the claiming push, after AGENTS.md rule 9's checks: creates this
+      worktree's ticket branch on origin only if origin has none of its
+      name; `claimed <branch>`, or `taken by <what>` (exit 3)
+  cargo xtask ticket done <NNNN> [--date <YYYY-MM-DD>]
+      `status: done`, `completed:` (today, UTC), `git mv` into
+      tickets/done/, then the ticket lint on this worktree's tickets/
   cargo xtask crew [--run <args>...]
       build this checkout's own `shuyi-crew` (`cargo build --locked`) and
       print its absolute path, one line; --run runs it with <args> instead
@@ -84,6 +99,7 @@ fn main() -> ExitCode {
         },
         ["tickets", "peers", rest @ ..] => peers(rest).unwrap_or_else(|| usage(&args)),
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
+        ["ticket", rest @ ..] => ticket(rest).unwrap_or_else(|| usage(&args)),
         ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
             Some(crew) => crew_command(&crew),
             None => usage(&args),
@@ -129,6 +145,84 @@ fn crew_command(crew: &xtask::crew::Crew) -> ExitCode {
             }
         },
     }
+}
+
+/// `cargo xtask ticket start|claim|done ...` in the current directory's
+/// worktree; `None` on bad usage.
+fn ticket(rest: &[&str]) -> Option<ExitCode> {
+    use xtask::ticket::{self, Claim, Start, TAKEN_EXIT};
+    let dir = match std::env::current_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("error: the current folder can't be read: {e}");
+            return Some(ExitCode::FAILURE);
+        }
+    };
+    let failed = |e: String| {
+        eprintln!("error: {e}");
+        ExitCode::FAILURE
+    };
+    Some(match rest {
+        ["start", id, flags @ ..] => {
+            let named = match flags {
+                [] => false,
+                ["--named"] => true,
+                _ => return None,
+            };
+            // A test names another program; `gh` otherwise.
+            let gh = std::env::var("XTASK_GH").unwrap_or_else(|_| "gh".to_owned());
+            match ticket::start(&dir, id, named, &gh) {
+                Ok((start, warnings)) => {
+                    for warning in warnings {
+                        eprintln!("warning: {warning}");
+                    }
+                    println!("{}", start.line());
+                    match start {
+                        Start::Taken(_) => ExitCode::from(TAKEN_EXIT),
+                        _ => ExitCode::SUCCESS,
+                    }
+                }
+                Err(e) => failed(e),
+            }
+        }
+        ["claim", id] => match ticket::claim(&dir, id) {
+            Ok(claim) => {
+                println!("{}", claim.line());
+                match claim {
+                    Claim::Taken(_) => ExitCode::from(TAKEN_EXIT),
+                    Claim::Claimed(_) => ExitCode::SUCCESS,
+                }
+            }
+            Err(e) => failed(e),
+        },
+        ["done", id, flags @ ..] => {
+            let date = match flags {
+                [] => ticket::today(),
+                ["--date", date] => (*date).to_owned(),
+                _ => return None,
+            };
+            match ticket::done(&dir, id, &date, &GhEngineTickets::default()) {
+                Ok(done) => {
+                    println!("done {}", done.path);
+                    for warning in &done.lint.warnings {
+                        eprintln!("warning: {warning}");
+                    }
+                    for error in &done.lint.errors {
+                        eprintln!("error: {error}");
+                    }
+                    if done.lint.passes() {
+                        println!("ticket-lint: passes");
+                        ExitCode::SUCCESS
+                    } else {
+                        eprintln!("ticket-lint: {} error(s)", done.lint.errors.len());
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(e) => failed(e),
+            }
+        }
+        _ => return None,
+    })
 }
 
 /// Checks each answer in `files` against the schema it names in `dir`.

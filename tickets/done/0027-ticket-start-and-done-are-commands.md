@@ -5,10 +5,10 @@ type: infra
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0030"]
 nick_input: none
-completed:
+completed: 2026-12-17
 ---
 
 # 0027 — Starting, claiming and archiving a ticket are commands
@@ -74,19 +74,19 @@ A suggested plan.
 
 ## Acceptance criteria
 
-- [ ] Two clones and a bare remote: `start` then `claim` of one ticket
+- [x] Two clones and a bare remote: `start` then `claim` of one ticket
       in both; one claims, the other prints `taken` with its exit code.
-- [ ] A second `start` in the same worktree prints `resumed` and makes
+- [x] A second `start` in the same worktree prints `resumed` and makes
       no second commit.
-- [ ] `start` in a worktree while another worktree has the ticket's
+- [x] `start` in a worktree while another worktree has the ticket's
       branch checked out prints `taken by` naming that worktree.
-- [ ] After one clone pushes the ticket's branch, `start` in the other
+- [x] After one clone pushes the ticket's branch, `start` in the other
       clone prints `taken by` that branch, and `start --named` there
       prints `resumed` on it, with no new commit.
-- [ ] `done` moves the file, sets both fields, and the ticket lint
+- [x] `done` moves the file, sets both fields, and the ticket lint
       passes.
-- [ ] `work-ticket` steps 2 and 5 name these commands.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `work-ticket` steps 2 and 5 name these commands.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -94,3 +94,25 @@ A suggested plan.
   and `claim`; `done` on a fixture ticket.
 
 ## Completion notes
+
+`cargo xtask ticket start|claim|done` (`xtask/src/ticket.rs`) do the
+exact steps 0030 wrote as prose, on the worktree they are run in;
+`work-ticket` steps 2 and 5 call them and keep the judgement (the
+journal check before working on origin's branch, what to do when taken
+or diverged). `xtask/tests/ticket.rs` covers each criterion with a bare
+remote, two clones and a second worktree, and `done` on a fixture ticket.
+
+- `taken` exits 3, apart from an error's 1 and bad usage's 2.
+- `start` refuses a worktree with uncommitted changes to tracked files,
+  and a ticket that isn't `status: todo` on `origin/main`; a local branch
+  that has diverged from origin's is an error that leaves both as they
+  are.
+- When `gh` can't list the open PRs, `start` warns and goes on: the
+  origin-branch check still runs, and the skill says to look by hand.
+  `XTASK_GH` names another program, for the tests.
+- `done`'s date is today in UTC; `--date YYYY-MM-DD` names another. It
+  stages the moved file.
+
+Coordinated: 0066, 0025, 0045, 0056, 0044, 0023, 0067 told (no answer by the PR)
+
+Follow-ups: none
