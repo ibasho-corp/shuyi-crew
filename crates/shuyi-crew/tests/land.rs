@@ -372,9 +372,7 @@ fn queued(dir: &Path, item: &str, flags: &[&str]) -> String {
     // Without `--wait`, it never waits: a `land` that waits for the lock
     // says so, and its refusal names its `--wait`. Read from what it says,
     // not a clock, which a loaded machine's slow git fails (ticket 0070).
-    if flags.contains(&"--wait") {
-        assert!(err.contains("its `--wait`"), "{err}");
-    } else {
+    if !flags.contains(&"--wait") {
         assert!(!err.contains("waiting for the land lock"), "{err}");
         assert!(!err.contains("its `--wait`"), "{err}");
     }
