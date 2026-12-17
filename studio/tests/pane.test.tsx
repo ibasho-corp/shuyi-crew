@@ -253,7 +253,7 @@ test('an edit the CLI let through keeps its own row', async ($, on) => {
   expect(m.ran.some(argv => argv[1] === 'claim')).toBe(false)
 })
 
-test('the map takes the pane\'s width; the bar and the slider stretch; the chips are text that wraps', async ($, on) => {
+test('the map takes the pane\'s width; the bar and the slider stretch; the chips keep their own small size and wrap', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)
   await start($)
@@ -263,8 +263,15 @@ test('the map takes the pane\'s width; the bar and the slider stretch; the chips
   expect(svgs[0]?.props.height).toBeGreaterThan(450)
   expect(svgs[1]?.props.height).toBe(8)
   expect(String(svgs[1]?.props.source)).toContain('width="100%"')
-  expect(svgs.filter(svg => svg.props.width === 12)).toHaveLength(3)
-  expect(await ui.find({ type: 'Text', text: /^ Shadows · 3 next · after your answer$/ })).not.toBe(undefined)
-  expect(await ui.find({ key: 'chip-1' })).not.toBe(undefined)
+  const chipSvgs = svgs.filter(svg => svg.props.height === 18)
+  expect(chipSvgs.map(svg => svg.props.alt)).toEqual([
+    'Lighting · 1 next',
+    'Shadows · 3 next · after your answer',
+    'Tests · 1 next · after your answer',
+  ])
+  for (const chip of chipSvgs) {
+    expect(String(chip.props.source)).toContain(`width="${chip.props.width}"`)
+    expect(chip.props.isInteractive).toBe(undefined)
+  }
   await ui.unmount()
 })

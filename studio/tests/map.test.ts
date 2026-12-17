@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, chipWords, chips, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
+import { SVG_LIMIT, chipSvg, chipWords, chips, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
 import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
@@ -86,4 +86,7 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
   expect(bar).toContain('width="100%" height="8"')
   expect(bar.includes('viewBox')).toBe(false)
   expect(sliderSvg(2)).toContain('width="100%" height="20"')
+  const chip = chipSvg(SKETCH.groups[1]!, 1)
+  expect(chip.source).toContain('textLength=')
+  expect(chip.width).toBeLessThan(240)
 })

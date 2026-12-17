@@ -356,11 +356,36 @@ export function nextBarSvg(snapshot: Snapshot): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="8">${bar}</svg>`
 }
 
-/** A room's pixel icon, alone, for a chip. */
-export function iconSvg(index: number): string {
-  const icon = roomStyle(index).icon
-  const symbol = SYMBOLS.match(new RegExp(`<symbol id="${icon}"[^]*?</symbol>`))?.[0] ?? ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" width="12" height="12"><defs>${symbol}</defs><use href="#${icon}" width="12" height="12"/></svg>`
+/** About how wide a character of the chips' 11 px text draws. */
+function charWidth(c: string): number {
+  if (/[iljtf.,·:;'!|1 ]/.test(c)) return 3.3
+  if (/[mwMW]/.test(c)) return 9
+  if (/[A-Z]/.test(c)) return 7.2
+  if (/[0-9]/.test(c)) return 6.2
+  return 6
+}
+
+/** A chip's height, in CSS pixels. */
+export const CHIP_HEIGHT = 18
+
+/**
+ * One chip: the room's icon and the chip's words on a rounded pill as
+ * tall as its text. The words are set to the width the pill gives them
+ * (`textLength`), so the pill ends where they do; the pane wraps the
+ * chips by its width.
+ */
+export function chipSvg(group: Group, index: number): { source: string; width: number } {
+  const style = roomStyle(index)
+  const words = chipWords(group)
+  const textWidth = Math.round([...words].reduce((sum, c) => sum + charWidth(c), 0))
+  const width = 21 + textWidth + 7
+  const symbol = SYMBOLS.match(new RegExp(`<symbol id="${style.icon}"[^]*?</symbol>`))?.[0] ?? ''
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${CHIP_HEIGHT}" width="${width}" height="${CHIP_HEIGHT}">` +
+    `<defs>${symbol}</defs><rect width="${width}" height="${CHIP_HEIGHT}" rx="7" fill="${style.chip}"/>` +
+    `<use href="#${style.icon}" x="5" y="3" width="12" height="12"/>` +
+    `<text x="21" y="13" font-size="11" font-family="system-ui,sans-serif" fill="${style.ink}" textLength="${textWidth}" lengthAdjust="spacing">${esc(words)}</text></svg>`
+  return { source, width }
 }
 
 /**

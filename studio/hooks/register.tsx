@@ -18,7 +18,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Cli, Run, Snapshot } from '../types'
-import { chipWords, chips, iconSvg, mapAlt, mapAspect, mapSvg, nextBarSvg, roomStyle, sliderSvg, upNextAlt } from './map'
+import { CHIP_HEIGHT, chipSvg, chipWords, chips, mapAlt, mapAspect, mapSvg, nextBarSvg, sliderSvg, upNextAlt } from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -356,13 +356,13 @@ export const register: Register = on => {
           <Box flexDirection="column">
             <Text dimColor>Up next</Text>
             <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={8} />
-            <Box flexDirection="row" flexWrap="wrap" gap={1}>
-              {chips(now).map(({ group, index }) => (
-                <Box key={`chip-${index}`} flexDirection="row" alignItems="center" backgroundColor={roomStyle(index).chip} borderStyle="round" borderColor={roomStyle(index).chip} paddingX={1}>
-                  <Svg source={iconSvg(index)} alt={groupName(group.name)} width={12} />
-                  <Text color={roomStyle(index).ink}> {chipWords(group)}</Text>
-                </Box>
-              ))}
+            <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
+              {chips(now).map(({ group, index }) => {
+                // A still Svg keeps the width it is given: each chip stays
+                // its own small size, and the row wraps by the pane's width.
+                const chip = chipSvg(group, index)
+                return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
+              })}
             </Box>
           </Box>
           <Box flexDirection="column">
