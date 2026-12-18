@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use xtask::ids::{self, Outcome};
+use xtask::ids::{self, Origin as _, Outcome};
 use xtask::ticket_lint::{self, GhEngineTickets, Pr};
 
 const HELP: &str = "\
@@ -25,7 +25,10 @@ usage:
       lint tickets/open/ and tickets/done/ (default: this repository's
       tickets/); engine# blockers are checked on GitHub with `gh`. Each
       ticket a PR adds whose id is new to the base needs that id reserved
-      for the PR's head: with --base (CI) an error, else a warning. In the
+      for the PR's head: with --base (CI) an error, else a warning. A
+      ticket it adds that its finished tickets alone unblock needs a
+      **Ready on landing:** line, and each finished ticket's Follow-ups
+      items start with an id or a placeholder (`?<slug>`). In the
       repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
       vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
       first while the newest section is tagged
@@ -610,6 +613,19 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 let guard = ticket_lint::reservations(&origin, &pr);
                 report.errors.extend(guard.errors);
                 report.warnings.extend(guard.warnings);
+                // Ticket 0079: what the PR adds and finishes, against its
+                // base (where `HEAD` left `main` in a local run).
+                let base = lint.base.clone().map_or_else(|| origin.merge_base(), Ok);
+                match base.and_then(|rev| origin.tree(&rev)) {
+                    Ok(tree) => report.errors.extend(ticket_lint::landing(&tickets, &tree)),
+                    Err(e) if lint.base.is_some() => report
+                        .errors
+                        .push(format!("the base's tickets can't be read: {e}")),
+                    Err(e) => report.warnings.push(format!(
+                        "the base's tickets can't be read, so what this branch adds and \
+                         finishes isn't checked: {e}"
+                    )),
+                }
             }
             Err(e) => report
                 .errors

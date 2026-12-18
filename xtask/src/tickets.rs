@@ -134,8 +134,10 @@ impl<'a> EngineCache<'a> {
 
     /// Whether `blocker` of ticket `id` is done, by `tickets/README.md`'s
     /// *Blockers*: this repository's id in `done/`, an `engine#` in Shuyi
-    /// Engine's `tickets/done/`. A blocker that can't be checked (Shuyi
-    /// Engine unreadable, a private `game#`) isn't done, with a warning.
+    /// Engine's `tickets/done/`. A blocker not yet a ticket
+    /// ([`ticket_lint::placeholder`]) is never done. A blocker that can't
+    /// be checked (Shuyi Engine unreadable, a private `game#`) isn't done,
+    /// with a warning.
     fn is_done(
         &mut self,
         all: &BTreeMap<String, Ticket>,
@@ -143,7 +145,9 @@ impl<'a> EngineCache<'a> {
         blocker: &str,
         warnings: &mut Vec<String>,
     ) -> bool {
-        if let Some(number) = blocker.strip_prefix("engine#") {
+        if ticket_lint::placeholder(blocker).is_some() {
+            false
+        } else if let Some(number) = blocker.strip_prefix("engine#") {
             let engine = self.engine;
             match self.done.get_or_insert_with(|| engine.done()) {
                 Ok(done) => done.contains(number),
@@ -178,7 +182,8 @@ fn title_of(ticket: &Ticket) -> String {
 /// The ready tickets under `tickets`, each `(id, title)`, by id: `status:
 /// todo`, not `Parked:`, and every blocker done (this repository's in
 /// `done/`, an `engine#` in Shuyi Engine's `tickets/done/`, read from
-/// `engine` only when a ticket otherwise ready names one). A blocker that
+/// `engine` only when a ticket otherwise ready names one; one not yet a
+/// ticket, `engine#?<slug>`, never). A blocker that
 /// can't be checked (Shuyi Engine unreadable, a private `game#`) leaves
 /// its ticket not ready, with a warning. A ticket in `held` (another
 /// session has taken it: [`crate::ticket::holds`]) isn't ready either.
@@ -226,7 +231,9 @@ pub fn ready(
 /// `none`; `parked`, a `Parked:` title; and `reason` for a ticket not
 /// parked that another session has taken (in `held`: `taken:
 /// origin/<branch>` or `in review: #<n>`), else one `in progress` or
-/// `status: blocked`.
+/// `status: blocked`, else one that waits on a ticket not yet written,
+/// `waits on <slug>, not yet a ticket` (ticket 0079; the placeholder is in
+/// `waits_for` too).
 pub fn graph(
     tickets: &Path,
     engine: &dyn EngineDone,
@@ -276,10 +283,15 @@ pub fn graph(
         if parked {
             item.insert("parked".into(), json!(true));
         }
+        let unwritten = waits_for
+            .iter()
+            .find_map(|b| ticket_lint::placeholder(b))
+            .map(|slug| format!("waits on {slug}, not yet a ticket"));
         let reason = match (held.get(id), field("status")) {
             (Some(taken), _) if !parked => Some(taken.reason()),
             (_, "in-progress") => Some("in progress".to_owned()),
             (_, "blocked") if !parked => Some("status: blocked".to_owned()),
+            _ if !parked => unwritten,
             _ => None,
         };
         if let Some(reason) = reason {

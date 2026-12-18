@@ -650,7 +650,9 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   `parked` a `Parked:` title; and `reason`, for a ticket not parked, is
   `taken: origin/<branch>` or `in review: #<n>` for one another session
   has taken (as `tickets ready` reads it), else `in progress` or
-  `status: blocked` for one with that status. So `course`
+  `status: blocked` for one with that status, else `waits on <slug>, not
+  yet a ticket` for one whose `blocked_by` names a ticket not yet written
+  (`engine#?<slug>`, ticket 0079), which stays in its `waits_for` too. So `course`
   sets a course on this repository's tickets, and `plan` holds one that
   needs Nick.
 - `tickets sessions` names the ticket each session works for
