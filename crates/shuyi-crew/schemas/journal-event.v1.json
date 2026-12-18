@@ -33,6 +33,7 @@
     { "$ref": "#/$defs/ack" },
     { "$ref": "#/$defs/compacted" },
     { "$ref": "#/$defs/session" },
+    { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
@@ -268,6 +269,15 @@
       "required": ["kind", "start", "session"],
       "properties": {
         "kind": { "const": "session" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "session": { "type": "string" }
+      }
+    },
+    "own-session": {
+      "description": "The session working the open start `start` recorded its own handle `session` (`journal start --own`): a session the user started, never a conductor's helper. Written only on a run its own session started and no conductor's handle (the start's `session`, a `session` event) is on, so it never replaces or pre-empts a conductor's. Like `session`, it makes an idle run live again.",
+      "required": ["kind", "start", "session"],
+      "properties": {
+        "kind": { "const": "own-session" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "session": { "type": "string" }
       }
