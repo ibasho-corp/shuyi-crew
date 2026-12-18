@@ -1121,3 +1121,131 @@ fn a_git_that_cant_read_the_remote_doesnt_stop_the_watcher() {
     assert!(stderr(&out).contains("let go of the run on `b`"), "{out:?}");
     assert_eq!(cleared_of(&main, "b").len(), 1);
 }
+
+/// The `session` the pane's snapshot gives `item`'s run (ticket 0086).
+fn pane_session(dir: &Path, item: &str) -> Value {
+    let snapshot: Value = serde_json::from_str(&ok(dir, &["status", "--pane", "--json"]))
+        .unwrap_or_else(|e| panic!("{e}"));
+    snapshot["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["item"] == item)
+        .unwrap_or_else(|| panic!("no run of {item}: {snapshot}"))["session"]
+        .clone()
+}
+
+/// Ticket 0087: a session the user started records its own handle with
+/// `--own`, on the start it makes and, once it went idle, as the next
+/// chat's; the pane's snapshot carries it.
+#[test]
+fn a_session_the_user_started_records_its_own_handle_and_the_pane_carries_it() {
+    let main = folder("own/repo");
+    repo(&main);
+    let a = worktree(&main, "t0001-a");
+    assert_eq!(
+        ok(&a, &["journal", "start", "0001", "--own", "local_u1"]).trim(),
+        "E1"
+    );
+    let journal = events(&main);
+    assert_eq!(of_kind(&journal, "start")[0].get("session"), None);
+    let own = of_kind(&journal, "own-session");
+    assert_eq!(own.len(), 1, "{journal:?}");
+    assert_eq!(own[0]["start"], "E1");
+    assert_eq!(own[0]["session"], "local_u1");
+    assert_eq!(pane_session(&main, "0001"), "local_u1");
+
+    // The same handle again journals nothing.
+    let out = crew(&a, &["journal", "start", "0001", "--own", "local_u1"]);
+    assert!(stderr(&out).contains("already started"), "{out:?}");
+
+    // Its chat ended unfinished: idle, none; the next chat records its own.
+    ok(&a, &["journal", "finish", "0001", "ended-unfinished"]);
+    assert_eq!(pane_session(&main, "0001"), Value::Null);
+    let out = crew(&a, &["journal", "start", "0001", "--own", "local_u2"]);
+    assert!(stderr(&out).contains("resumes"), "{out:?}");
+    assert_eq!(pane_session(&main, "0001"), "local_u2");
+
+    // `--own` is no conductor's record, nor a sub-agent's.
+    for bad in [
+        &["journal", "start", "0001", "--own", "x", "--session", "y"][..],
+        &[
+            "journal", "start", "0001", "--own", "x", "--parent", "t0001-a",
+        ],
+    ] {
+        let out = crew(&a, bad);
+        assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");
+        assert!(stderr(&out).contains("`--own`"), "{out:?}");
+    }
+}
+
+/// Ticket 0087: a conductor's helper that records its own handle never
+/// takes its conductor's place: on a fresh run and on an idle one its
+/// conductor relaunches, the conductor's record first or the helper's.
+#[test]
+fn a_helpers_own_handle_never_takes_its_conductors_place_in_either_order() {
+    let main = folder("own-helper/repo");
+    repo(&main);
+    let a = worktree(&main, "t0001-a");
+    let b = worktree(&main, "t0002-b");
+    let nothing = |out: &Output| {
+        assert!(out.status.success(), "{out:?}");
+        assert!(stderr(out).contains("`--own` journaled nothing"), "{out:?}");
+    };
+
+    // A fresh run: the conductor starts it before it launches its helper.
+    // The helper's record first, then the conductor's.
+    ok(&a, &["journal", "start", "0001"]);
+    nothing(&crew(
+        &a,
+        &["journal", "start", "0001", "--own", "local_h1"],
+    ));
+    ok(&a, &["journal", "start", "0001", "--session", "a1"]);
+    assert_eq!(pane_session(&main, "0001"), "a1");
+    // The conductor's first, then the helper's.
+    ok(&b, &["journal", "start", "0002"]);
+    ok(&b, &["journal", "start", "0002", "--session", "b1"]);
+    nothing(&crew(
+        &b,
+        &["journal", "start", "0002", "--own", "local_h2"],
+    ));
+    assert_eq!(pane_session(&main, "0002"), "b1");
+
+    // An idle run the conductor relaunches: the helper's record first...
+    ok(&a, &["journal", "finish", "0001", "ended-unfinished"]);
+    nothing(&crew(
+        &a,
+        &["journal", "start", "0001", "--own", "local_h3"],
+    ));
+    let out = crew(&a, &["journal", "start", "0001", "--session", "a2"]);
+    assert!(stderr(&out).contains("resumes"), "{out:?}");
+    assert_eq!(pane_session(&main, "0001"), "a2");
+    // ... and the conductor's first.
+    ok(&a, &["journal", "finish", "0001", "ended-unfinished"]);
+    ok(&a, &["journal", "start", "0001", "--session", "a3"]);
+    nothing(&crew(
+        &a,
+        &["journal", "start", "0001", "--own", "local_h4"],
+    ));
+    assert_eq!(pane_session(&main, "0001"), "a3");
+
+    // A run the user started that a conductor took over is the conductor's.
+    let c = worktree(&main, "t0003-c");
+    ok(&c, &["journal", "start", "0003", "--own", "local_u"]);
+    ok(&c, &["journal", "finish", "0003", "ended-unfinished"]);
+    ok(&c, &["journal", "start", "0003", "--session", "c1"]);
+    nothing(&crew(
+        &c,
+        &["journal", "start", "0003", "--own", "local_h5"],
+    ));
+    assert_eq!(pane_session(&main, "0003"), "c1");
+
+    // No helper's handle was journaled.
+    let journal = events(&main);
+    let own = of_kind(&journal, "own-session");
+    assert_eq!(own.len(), 1, "{own:?}");
+    assert_eq!(own[0]["session"], "local_u");
+    for dir in [&a, &b, &c] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}

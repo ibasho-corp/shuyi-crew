@@ -176,8 +176,8 @@ this worktree's own build, never a global install (`AGENTS.md`,
    `git push --force-with-lease=refs/heads/<branch>: origin <branch>`,
    which creates the branch only if origin has none of that name. That
    push is the claim: step 1 of every other session sees it. Where
-   there is a journal, `shuyi-crew journal start <NNNN>` follows it. It
-   prints:
+   there is a journal, `shuyi-crew journal start <NNNN>` follows it
+   (*Your session's handle*, below). The claim prints:
    - **`claimed <branch>`**: origin has the branch at this worktree's
      commit (a second run says so again).
    - **`taken by origin/<branch> at <commit>`** (exit 3): another
@@ -191,6 +191,21 @@ this worktree's own build, never a global install (`AGENTS.md`,
    - **An error** (offline, no rights, a refusing hook, or origin unable
      to say why the push failed): keep the local branch, report the
      error and stop. The next run resumes it and claims again.
+
+   **Your session's handle** (ticket 0087), so the studio map can open
+   the session that works the ticket:
+   - **A session the user started** (no conductor's brief) records its
+     own: `shuyi-crew journal start <NNNN> --own <handle>`, the handle
+     in the desktop app the `sessionId` that `get_session` of `self`
+     gives. Where the harness gives no id of its own session, leave
+     `--own` out. A new chat that resumes the branch records its own the
+     same way.
+   - **A conductor's worker** (its brief says *Its start is written*)
+     passes no `--own` and no `--session`: its conductor records its
+     handle. Shuyi Crew journals an `--own` only on a run a session
+     started with one and no conductor's handle is on, so a worker's
+     never takes its conductor's place, whichever comes first; it says
+     "`--own` journaled nothing" and exits 0.
 
    **Tell the other sessions** which files you start on, after the
    claiming push and before the first edit of the ticket's files, for

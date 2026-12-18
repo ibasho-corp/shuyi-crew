@@ -71,6 +71,7 @@ every other reader out of the locked file.
 shuyi-crew journal                                print every event, one a line
 shuyi-crew journal start <item> [--session <handle>] [--parent <branch>]
                                                   a worker starts <item> on this branch
+shuyi-crew journal start <item> --own <handle>    ... a session the user started, with its own handle
 shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>] [--why <text>]
                                                   ... and a session of it ends
 shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <json>
@@ -140,7 +141,17 @@ Each line is a JSON object, its schema
 - `start --session <handle>` records the worker's session (the
   harness's task or session id). On an open start, a handle new to it
   journals a `session` event: a successor took the run over, which is
-  live again. The same handle again journals nothing.
+  live again. The same handle again journals nothing. It is the
+  conductor's record of its worker (ticket 0086).
+- `start --own <handle>` records the session's own handle (ticket
+  0087): a session the user started, never a conductor's worker. It
+  journals an `own-session` event on the start it makes, and on an open
+  start only when that start was made with `--own` and no conductor's
+  handle (the start's `session`, a `session` event) is on it; otherwise
+  it journals nothing and says so, exit 0. So a worker's own handle
+  never replaces or pre-empts its conductor's, in either order, and a
+  conductor that takes over a run the user started takes its handle for
+  good. `--own` goes without `--session` and `--parent`.
 - `start --parent <branch>` starts a sub-agent's branch under its
   parent's open run of the same item: parent and child are one holder
   (the child claims as its parent, so neither's commit is refused on the

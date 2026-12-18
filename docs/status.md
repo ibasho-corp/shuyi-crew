@@ -173,11 +173,36 @@ The answer, its schema
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
 
 **A run's `session`** (ticket 0086) is the journal's handle for the
-item's open start: the one `journal start <item> --session <handle>`
-recorded, a successor's once one came. The conductor records its
-sub-agent tool's own id there (in Claude Code the Agent tool's
-`agentId`, the `id` `$.agent.list()` gives), so the mod opens that
-worker when the person clicks it on the map. It is `null` with no
+item's open start: the one `journal start <item> --session <handle>` or
+`--own <handle>` recorded, a successor's once one came. Who records it,
+and when ([`live-state.md`](live-state.md), the `work-ticket` skill's
+step 2):
+
+- **A conductor**, for each worker it launches: its sub-agent tool's own
+  id (in Claude Code the Agent tool's `agentId`, the `id`
+  `$.agent.list()` gives), with `--session`, in the worker's worktree,
+  once it has launched it; again for each worker it relaunches on an
+  idle run.
+- **A session the user started** (`/work-ticket NNNN` in a chat of its
+  own), for itself: its own id (in the desktop app the `sessionId` of
+  `get_session` of `self`), with `--own`, at its start after the claim,
+  and again from a new chat that resumes the run (ticket 0087).
+- **A conductor's worker** records none. An `--own` is journaled only
+  on a run that a session started with one and no conductor's handle is
+  on, so a worker's never takes its conductor's place, before its
+  conductor's record or after.
+
+The mod opens the worker when the person clicks it on the map: with
+`$.ui.view`, else `open_session_in`, else a drafted line. The snapshot
+doesn't say which kind a handle is (the journal does: a `session` event
+or an `own-session` one), as the mod needs no kind to choose: it tries
+the two ways in that order, and a desktop session's id goes on to the
+second wherever `$.ui.view` refuses it or fails. Whether `$.ui.view`
+refuses an id it doesn't know is 0096's to check, with the
+button. The map draws a worker as one
+to open only when its handle is among `$.agent.list()`'s, so a run the
+user's own session works is not clickable yet (0096), though its `session` is
+here. It is `null` with no
 handle, when the run is idle (a session of it ended and a successor is
 due: opening the old one could resume a cut-off turn), and for a queued
 or a landed run, none of which has a session at work. Like `item`, a key:
