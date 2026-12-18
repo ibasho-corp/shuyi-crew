@@ -145,7 +145,7 @@ drawing still while the clicks are added.
       queued or landed run and for a run with no handle.
 - [x] Every worker the map draws at a desk has a hit area from the same
       layout that drew it, and a test fails if the two ever differ.
-- [ ] On the desktop, a click on a worker opens that worker at about 40,
+- [x] On the desktop, a click on a worker opens that worker at about 40,
       83 and 120 columns, and the map keeps its animation.
 - [x] A worker that can't be opened puts `open the session of <title or
       group>` in the prompt box, never its id.
@@ -154,7 +154,7 @@ drawing still while the clicks are added.
 - [x] On the terminal, a press on a run's dot opens its worker. VS Code
       draws the map as before.
 - [x] No session id appears in anything the pane draws or says.
-- [ ] Nick signs off.
+- [x] Nick signs off.
 - [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
@@ -255,4 +255,14 @@ Coordinated: told 0084 (`local_0ebd80b7-8f07-49ff-8d50-033172eb7388`) before the
 Coordinated: 0084 (`crates/shuyi-crew/tests/*.rs`: 0084 adds its own test files, 0086 only `tests/status.rs`; 0084 lands first, 0086 after, merging `origin/main`)
 Coordinated: waited for 0080 to land (merged 0db25fdc7fb09e2698bd80b610a12791e88efd0d), told the peers again
 
-Follow-ups: 0087 (a session the user started records its own handle, and a helper never takes its conductor's place).
+**Nick's sign-off** (2026-12-18), on a preview of this branch's pane in
+his desktop app (a throwaway mod over a scratch board, four idle helpers
+recorded as its runs' sessions): a click opens the worker clicked, in the
+Background tasks tab, at about 40, 83 and 120 columns; the hover card
+reads right and stays clear of the worker. He asked that it not cut its
+words off in a narrow pane, so it wraps (above). He asked why a
+needs-you and a snag piece with no session draw as a worker that takes no
+click, and chose that such a piece draw as an empty desk, a click on a
+snag's drafting a question about it: ticket 0089.
+
+Follow-ups: 0087 (a session the user started records its own handle, and a helper never takes its conductor's place); 0089 (a piece with no session at work draws as an empty desk, and a click on a snag's drafts a question).
