@@ -645,26 +645,95 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
   return items
 }
 
+/** The slider's height, in CSS pixels: the track, the stops' labels, and the default's mark. */
+export const SLIDER_HEIGHT = 46
+
+/** The slider's track and knob, down from its top. */
+const TRACK_Y = 12
+
 /**
- * The level slider's track: four colour-coded stops spread evenly, the
- * chosen one lit and the track coloured up to it. Laid out in
- * percentages at a fixed height, so it stretches with the pane; each
- * stop's label is the Button under it.
+ * One stop of the level slider (0099), as `sliderLayout` places it: its
+ * centre on the track, and its segment, the quarter of the bar a press
+ * picks it from (the stops are spread evenly, so the nearest stop to any
+ * point is the one whose segment holds it).
  */
-export function sliderSvg(chosen: number): string {
-  const at = (i: number) => 12.5 + 25 * i
-  let out = `<line x1="12.5%" y1="10" x2="87.5%" y2="10" stroke="#B4B2A9" stroke-width="2" stroke-linecap="round" opacity=".6"/>`
-  if (chosen > 0) {
-    const stop = LEVELS[chosen]!
-    out += `<line x1="12.5%" y1="10" x2="${at(chosen)}%" y2="10" stroke="${stop.color}" stroke-width="3" stroke-linecap="round"/>`
+export type SliderStop = { word: string; label: string; color: string; x: number; segment: { x: number; w: number } }
+
+/**
+ * The level slider's layout, `width` CSS pixels wide: the track, the
+ * four stops and the knob on the level in force (`chosen`, its index),
+ * marked when it is the default. The drawing (`sliderSvg`) and the
+ * buttons over it (`sliderButtons`) both read it, so a press picks the
+ * stop drawn under it.
+ */
+export function sliderLayout(width: number, chosen: number, isDefault: boolean) {
+  const stops: SliderStop[] = LEVELS.map((stop, i) => ({
+    word: stop.word,
+    label: stop.label,
+    color: stop.color,
+    x: (width * (2 * i + 1)) / 8,
+    segment: { x: (width * i) / 4, w: width / 4 },
+  }))
+  const track = { x1: stops[0]!.x, x2: stops[stops.length - 1]!.x, y: TRACK_Y }
+  const knob = { index: chosen, x: stops[chosen]!.x, y: TRACK_Y, isDefault }
+  return { width, height: SLIDER_HEIGHT, track, stops, knob }
+}
+
+/**
+ * The level slider (0099): a track, the four stops in their colours with
+ * their labels under them, the track coloured up to the knob, and the knob
+ * on the level in force. The default's knob has a dashed ring and
+ * "default" under its label.
+ */
+export function sliderSvg(width: number, chosen: number, isDefault: boolean): string {
+  const place = sliderLayout(width, chosen, isDefault)
+  const { track, knob } = place
+  const lit = place.stops[knob.index]!
+  let out = `<line x1="${n(track.x1)}" y1="${track.y}" x2="${n(track.x2)}" y2="${track.y}" stroke="#B4B2A9" stroke-width="2" stroke-linecap="round" opacity=".6"/>`
+  if (knob.x > track.x1) {
+    out += `<line x1="${n(track.x1)}" y1="${track.y}" x2="${n(knob.x)}" y2="${track.y}" stroke="${lit.color}" stroke-width="3" stroke-linecap="round"/>`
   }
-  LEVELS.forEach((stop, i) => {
-    out +=
-      i === chosen
-        ? `<circle cx="${at(i)}%" cy="10" r="9" fill="${stop.color}" opacity=".18"/><circle cx="${at(i)}%" cy="10" r="6" fill="${stop.color}"><title>${esc(stop.label)}</title></circle>`
-        : `<circle cx="${at(i)}%" cy="10" r="4" fill="#ffffff" stroke="${stop.color}" stroke-width="1.5"><title>${esc(stop.label)}</title></circle>`
+  place.stops.forEach((stop, i) => {
+    if (i !== knob.index) {
+      out += `<circle cx="${n(stop.x)}" cy="${track.y}" r="4" fill="#ffffff" stroke="${stop.color}" stroke-width="1.5"><title>${esc(stop.label)}</title></circle>`
+    }
+    const isLit = i === knob.index
+    out += `<text x="${n(stop.x)}" y="32" font-size="11" text-anchor="middle" fill="${isLit ? stop.color : '#B4B2A9'}"${isLit ? ' font-weight="600"' : ''}>${esc(stop.label)}</text>`
   })
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="20">${out}</svg>`
+  const ring = knob.isDefault ? ` stroke="${lit.color}" stroke-width="1.5" stroke-dasharray="3 2" fill="none"` : ` fill="${lit.color}" opacity=".18"`
+  out += `<circle cx="${n(knob.x)}" cy="${knob.y}" r="10"${ring}/>`
+  out += `<circle cx="${n(knob.x)}" cy="${knob.y}" r="6" fill="${lit.color}"><title>${esc(knob.isDefault ? `${lit.label}, the default` : lit.label)}</title></circle>`
+  if (knob.isDefault) out += `<text x="${n(knob.x)}" y="44" font-size="9" text-anchor="middle" fill="#B4B2A9">default</text>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n(width)} ${SLIDER_HEIGHT}" width="${n(width)}" height="${SLIDER_HEIGHT}"><style>text{font-family:system-ui,sans-serif}</style>${out}</svg>`
+}
+
+/**
+ * One stop's button over the slider (0099), placed as a worker's over the
+ * map (0086): a Box from the slider's left edge to the far edge of the
+ * stop's segment, in whole percent, rounded down, and the near-invisible
+ * card at that edge, in CSS pixels, back to the segment's near edge, the
+ * slider's whole height.
+ */
+export type SliderButton = { word: string; label: string; span: { width: string }; card: { width: number; height: number } }
+
+/**
+ * The buttons over a slider `width` CSS pixels wide, one per stop, in the
+ * order they are painted: the farthest segment first, so no Box, which
+ * takes the pointer over all it spans, covers a button painted before it.
+ */
+export function sliderButtons(width: number): SliderButton[] {
+  const place = sliderLayout(width, 0, false)
+  return place.stops
+    .map(stop => {
+      const across = percent(stop.segment.x + stop.segment.w, width)
+      return {
+        word: stop.word,
+        label: stop.label,
+        span: { width: `${across}%` },
+        card: { width: Math.max(1, Math.floor((across * width) / 100 - stop.segment.x)), height: SLIDER_HEIGHT },
+      }
+    })
+    .reverse()
 }
 
 /** The words "Up next" draws, for a reader that can't see it. */

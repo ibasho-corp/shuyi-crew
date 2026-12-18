@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { hitMap, mapAspect, placeMap } from '../hooks/map'
+import { SLIDER_HEIGHT, hitMap, mapAspect, placeMap, sliderLayout } from '../hooks/map'
+import { LEVELS } from '../hooks/model'
 import { BETWEEN, LARGEST, MINE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
@@ -196,18 +197,106 @@ test('where shuyi-crew can\'t run, the band says which checks are off', async ($
   await ui.unmount()
 })
 
-test('a level press puts the person\'s words in the chat and runs nothing', async ($, on) => {
+test('a level press puts the person\'s words in the chat and runs nothing; with no level set, Director shows as the default', async ($, on) => {
   const m: Machine = { board: NO_GOAL, ran: [], said: [] }
   machine(on, m)
   await start($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
-  expect((await ui.find({ type: 'Text', text: /No level is set yet/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Director is the default until you set a level/ }))?.text).toMatch(/Press another stop to change it\.$/)
+  expect(await ui.find({ type: 'Text', text: /No level is set yet/ })).toBe(undefined)
+  const slider = (await ui.findAll({ type: 'Svg' })).find(svg => String(svg.props.alt).startsWith('How much I ask you'))
+  expect(slider?.props.alt).toBe('How much I ask you: Director, the default')
   expect(await ui.find({ type: 'Text', text: /Today's goal/ })).toBe(undefined)
   const before = m.ran.length
   await ui.press({ key: 'level-designer' })
   expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
   expect(m.ran.slice(before).filter(argv => argv[0] === 'shuyi-crew' && argv[1] !== 'status' && argv[1] !== 'usage')).toEqual([])
   await ui.unmount()
+})
+
+test('a level that is set shows as set: the knob on it, no default', async ($, on) => {
+  const m: Machine = { board: { ...SKETCH, level: 'one-shot' }, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    expect((await ui.find({ type: 'Text', text: /I decide and tell you after/ }))?.text).toBe("I don't ask. I decide and tell you after.")
+    expect(await ui.find({ type: 'Text', text: /default/ })).toBe(undefined)
+    if (surface !== 'terminal') {
+      const slider = (await ui.findAll({ type: 'Svg' })).find(svg => String(svg.props.alt).startsWith('How much I ask you'))
+      expect(slider?.props.alt).toBe('How much I ask you: One-shot')
+      expect(String(slider?.props.source)).not.toContain('>default<')
+    } else {
+      expect(await ui.find({ type: 'Text', text: /^How much I ask you: One-shot$/ })).not.toBe(undefined)
+    }
+    await ui.unmount()
+  }
+})
+
+test('the desktop slider is the control: a button over each segment, placed from the drawn stops, at 40, 83 and 120 columns (0099)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const columns of [40, 83, 120]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const width = Math.max(240, Math.floor(columns * 7.5))
+    const tree = elements(await ui.drawn())
+    const slider = tree.find(el => el.type === 'Svg' && String(el.props.alt).startsWith('How much I ask you'))
+    expect(slider?.props.width).toBe(width)
+    expect(slider?.props.height).toBe(SLIDER_HEIGHT)
+    expect(slider?.path).toEqual(['slider'])
+    // The stops the slider draws, where it draws them.
+    const drawn = [...String(slider?.props.source).matchAll(/<text x="([\d.]+)" y="32"[^>]*>([^<]+)</g)].map(f => ({ x: Number(f[1]), label: f[2] }))
+    expect(drawn.map(d => d.label)).toEqual(LEVELS.map(l => l.label))
+    const place = sliderLayout(width, 2, true)
+    // No row of buttons under it: every level button lies over the slider.
+    const levelButtons = tree.filter(el => el.type === 'Button' && String(el.key).startsWith('level-'))
+    expect(levelButtons).toHaveLength(LEVELS.length)
+    for (const button of levelButtons) expect(button.path[0]).toBe('slider')
+    // Each button's span and card cover the segment of the stop it says, and no other stop drawn.
+    const order: string[] = []
+    for (const el of tree.filter(el => String(el.key).startsWith('stop-'))) {
+      const word = String(el.key).slice(5)
+      order.push(word)
+      const stop = place.stops.find(s => s.word === word)!
+      const end = (Number.parseInt(String(el.props.width), 10) * width) / 100
+      expect(el.props.position).toBe('absolute')
+      const card = tree.find(c => c.type === 'Svg' && c.path.includes(`level-${word}`))
+      const start = end - Number(card?.props.width)
+      expect(card?.props.height).toBe(SLIDER_HEIGHT)
+      for (const d of drawn) {
+        const inside = d.x >= start && d.x <= end
+        expect(inside).toBe(d.label === stop.label)
+      }
+      expect(start).toBeLessThanOrEqual(stop.segment.x + 1)
+      expect(end).toBeGreaterThanOrEqual(stop.segment.x + stop.segment.w - 1)
+    }
+    // Painted farthest first, so no span covers a button painted before it.
+    expect(order).toEqual([...LEVELS].reverse().map(l => l.word))
+    // A press on each segment puts that stop's words in the chat.
+    m.said = []
+    for (const stop of LEVELS) await ui.press({ key: `level-${stop.word}` })
+    expect(m.said).toEqual(LEVELS.map(stop => ({ text: `Set the level to ${stop.label}.`, asUser: true })))
+    expect(leaks(strings(await ui.drawn()))).toEqual([])
+    await ui.unmount()
+  }
+})
+
+test('the terminal shows the level in force as text and its four stops; VS Code a row of stops under the slider (0099)', async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(await term.find({ type: 'Text', text: /^How much I ask you: Director \(the default\)$/ })).not.toBe(undefined)
+  await term.press({ key: 'level-one-shot' })
+  expect(m.said).toEqual([{ text: 'Set the level to One-shot.', asUser: true }])
+  expect(leaks(strings(await term.drawn()))).toEqual([])
+  await term.unmount()
+  const vscode = await $.ui.mount({ ...PANE, surface: 'vscode' } as any)
+  const tree = elements(await vscode.drawn())
+  expect(tree.filter(el => String(el.key).startsWith('stop-'))).toEqual([])
+  expect(tree.filter(el => el.type === 'Button' && String(el.key).startsWith('level-'))).toHaveLength(LEVELS.length)
+  await vscode.unmount()
 })
 
 test('the largest board draws whole and leaks nothing', async ($, on) => {
@@ -309,7 +398,7 @@ test('an edit the CLI let through keeps its own row', async ($, on) => {
   expect(m.ran.some(argv => argv[1] === 'claim')).toBe(false)
 })
 
-test('the map takes the pane\'s width; the bar and the slider stretch; the chips keep their own small size and wrap', async ($, on) => {
+test('the map takes the pane\'s width; the bar stretches; the chips keep their own small size and wrap', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)
   await start($)

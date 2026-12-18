@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, PX_PER_COLUMN, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
+import { HOVER_MIN, PX_PER_COLUMN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderButtons, sliderLayout, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
-import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
+import { LEVELS, capLine, crewVersion, isOlder, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
@@ -51,7 +51,8 @@ test('no word the drawings show leaks an id, a branch, a path or a hold code', a
       ...svgWords(mapSvg(board)),
       ...svgWords(nextBarSvg(board)),
       ...chips(board).map(({ group }) => chipWords(group)),
-      ...LEVELS.flatMap((_, i) => svgWords(sliderSvg(i))),
+      ...LEVELS.flatMap((_, i) => [...svgWords(sliderSvg(300, i, false)), ...svgWords(sliderSvg(300, i, true))]),
+      ...[null, ...LEVELS.map(stop => stop.word)].map(levelLine),
       mapAlt(board),
       ...legendItems(board).flatMap(item => svgWords(item.source)),
     ]
@@ -82,6 +83,11 @@ test('the level names its stop, and none until one is set', async () => {
   expect(levelIndex('director')).toBe(2)
   expect(levelIndex(null)).toBe(-1)
   expect(levelIndex('something else')).toBe(-1)
+  // In force: the level set, else director, marked as the default (0099).
+  expect(levelInForce('designer')).toEqual({ index: 1, isDefault: false })
+  expect(levelInForce(null)).toEqual({ index: 2, isDefault: true })
+  expect(levelLine('designer')).toBe('I ask about design and feel, never code.')
+  expect(levelLine(null)).toMatch(/^Director is the default until you set a level: .* Press another stop to change it\.$/)
 })
 
 test('a snapshot is read, an unchanged answer kept, anything else refused', async () => {
@@ -107,7 +113,6 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
   const bar = nextBarSvg(SKETCH)
   expect(bar).toContain('width="100%" height="8"')
   expect(bar.includes('viewBox')).toBe(false)
-  expect(sliderSvg(2)).toContain('width="100%" height="20"')
   const chip = chipSvg(SKETCH.groups[1]!, 1)
   expect(chip.source).toContain('textLength=')
   expect(chip.width).toBeLessThan(240)
@@ -289,4 +294,53 @@ test('a hover card says the worker\'s map words and its state', async () => {
   expect(hoverWords(run)).toBe('Cascaded shadows: after lighting finishes the shared shader · waiting')
   expect(hoverWords({ ...run, title: null, reason: null, state: 'working' })).toBe('Shadows · at work')
   expect(leaks([...SKETCH.runs, ...LARGEST.runs].map(hoverWords))).toEqual([])
+})
+
+test('the slider\'s layout places each stop and the knob: on the level set, else on Director, marked as the default (0099)', async () => {
+  for (const width of [240, 622, 900]) {
+    const place = sliderLayout(width, 1, false)
+    expect(place.stops.map(s => s.label)).toEqual(LEVELS.map(l => l.label))
+    place.stops.forEach((stop, i) => {
+      // Evenly spread, each in the middle of its quarter: the nearest stop to a point is the one whose segment holds it.
+      expect(Math.abs(stop.segment.x - (width * i) / 4)).toBeLessThan(1e-9)
+      expect(Math.abs(stop.segment.w - width / 4)).toBeLessThan(1e-9)
+      expect(Math.abs(stop.x - (stop.segment.x + stop.segment.w / 2))).toBeLessThan(1e-9)
+    })
+    expect(place.knob.x).toBe(place.stops[1]!.x)
+    const unset = levelInForce(null)
+    const byDefault = sliderLayout(width, unset.index, unset.isDefault)
+    expect(byDefault.knob.x).toBe(byDefault.stops[2]!.x)
+    expect(byDefault.knob.isDefault).toBe(true)
+    // The drawing: the knob's dot where the layout puts it, every label, "default" only for the default.
+    const set = sliderSvg(width, 1, false)
+    expect(set).toContain(`width="${width}" height="${SLIDER_HEIGHT}"`)
+    expect(set).toContain(`<circle cx="${Math.round(place.knob.x * 100) / 100}" cy="12" r="6"`)
+    for (const stop of LEVELS) expect(svgWords(set)).toContain(stop.label)
+    expect(svgWords(set)).not.toContain('default')
+    const def = sliderSvg(width, unset.index, true)
+    expect(svgWords(def)).toContain('default')
+    expect(svgWords(def)).toContain('Director, the default')
+    expect(def).toContain('stroke-dasharray')
+  }
+})
+
+test('the slider\'s buttons cover its segments, the farthest painted first, each card at its segment (0099)', async () => {
+  for (const width of [240, 622, 900]) {
+    const place = sliderLayout(width, 0, false)
+    const buttons = sliderButtons(width)
+    expect(buttons.map(b => b.label)).toEqual([...LEVELS].reverse().map(l => l.label))
+    for (const b of buttons) {
+      const stop = place.stops.find(s => s.word === b.word)!
+      const across = Math.floor((100 * (stop.segment.x + stop.segment.w)) / width + 1e-9)
+      expect(b.span.width).toBe(`${across}%`)
+      // The card ends where the span does and reaches back to the segment's near edge, the slider's height.
+      expect(b.card.width).toBe(Math.max(1, Math.floor((across * width) / 100 - stop.segment.x)))
+      expect(Math.abs(b.card.width - stop.segment.w)).toBeLessThan(1)
+      expect(b.card.height).toBe(SLIDER_HEIGHT)
+      // The stop drawn lies under its own card.
+      const cardLeft = (across * width) / 100 - b.card.width
+      expect(stop.x).toBeGreaterThanOrEqual(cardLeft)
+      expect(stop.x).toBeLessThanOrEqual((across * width) / 100)
+    }
+  }
 })

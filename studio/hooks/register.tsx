@@ -40,6 +40,8 @@ import {
   mapAspect,
   mapSvg,
   nextBarSvg,
+  SLIDER_HEIGHT,
+  sliderButtons,
   sliderSvg,
   upNextAlt,
 } from './map'
@@ -55,7 +57,8 @@ import {
   groupName,
   isOlder,
   landedLine,
-  levelIndex,
+  levelInForce,
+  levelLine,
   needsYou,
   parseSnapshot,
   runName,
@@ -295,6 +298,27 @@ async function say($: any, text: string, pressed: string): Promise<void> {
   await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
 }
 
+/**
+ * The four stops as a row of plain buttons, the level in force lit: the
+ * terminal's, which has no `Svg`, and VS Code's under the slider, where a
+ * card over the bar would draw as its label (0099).
+ */
+function stopButtons(ui: { Box: any; Text: any; Button: any }, $: any, level: string | null) {
+  const { Box, Text, Button } = ui
+  const { index } = levelInForce(level)
+  return (
+    <Box flexDirection="row" columnGap={2}>
+      {LEVELS.map((stop, i) => (
+        <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
+          <Text color={i === index ? stop.color : 'text-secondary'} bold={i === index}>
+            {stop.label}
+          </Text>
+        </Button>
+      ))}
+    </Box>
+  )
+}
+
 let isOpen = false
 let hasOpenedPane = false
 
@@ -469,11 +493,14 @@ export const register: Register = on => {
               </Text>
             ))}
             {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: its worker asks in its own session.</Text>}
+            <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
+            {stopButtons({ Box, Text, Button }, $, now.level)}
+            <Text dimColor>{levelLine(now.level)}</Text>
           </Box>
         )
       }
       const { Svg } = $.ui.resolve(e)
-      const level = levelIndex(now.level)
+      const level = levelInForce(now.level)
       // An interactive Svg's frame is as tall as its `height`, else a
       // default the drawing shrinks into, so each is given one: the map
       // the pane's width and its own proportion, the bar and the slider
@@ -545,19 +572,38 @@ export const register: Register = on => {
           </Box>
           <Box flexDirection="column">
             <Text dimColor>How much I ask you</Text>
-            <Svg source={sliderSvg(level)} alt="How much I ask you" isInteractive height={20} />
-            <Box flexDirection="row">
-              {LEVELS.map((stop, i) => (
-                <Box key={`stop-${stop.word}`} width="25%" alignItems="center">
-                  <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
-                    <Text color={i === level ? stop.color : 'text-secondary'} bold={i === level}>
-                      {stop.label}
-                    </Text>
-                  </Button>
-                </Box>
-              ))}
+            {/* The bar is the control (0099): on the desktop a near-invisible
+                button over each stop's segment, placed from the slider's own
+                layout as the map's are (0086); VS Code would draw a card as its
+                label, so there the stops are a row of buttons under it. */}
+            <Box key="slider" alignSelf="flex-start" flexDirection="column">
+              <Svg
+                source={sliderSvg(mapWidth, level.index, level.isDefault)}
+                alt={`How much I ask you: ${LEVELS[level.index]!.label}${level.isDefault ? ', the default' : ''}`}
+                isInteractive
+                width={mapWidth}
+                height={SLIDER_HEIGHT}
+              />
+              {e.surface === 'desktop' &&
+                sliderButtons(mapWidth).map(b => (
+                  <Box
+                    key={`stop-${b.word}`}
+                    position="absolute"
+                    top={0}
+                    left={0}
+                    width={b.span.width}
+                    height="100%"
+                    flexDirection="column"
+                    alignItems="flex-end"
+                  >
+                    <Button key={`level-${b.word}`} plain label={b.label} onPress={() => say($, `Set the level to ${b.label}.`, b.label)}>
+                      <Svg source={cardSvg(b.card.width, b.card.height)} alt={b.label} width={b.card.width} height={b.card.height} />
+                    </Button>
+                  </Box>
+                ))}
             </Box>
-            <Text dimColor>{level === -1 ? 'No level is set yet.' : LEVELS[level]!.means}</Text>
+            {e.surface !== 'desktop' && stopButtons({ Box, Text, Button }, $, now.level)}
+            <Text dimColor>{levelLine(now.level)}</Text>
           </Box>
         </Box>
       )

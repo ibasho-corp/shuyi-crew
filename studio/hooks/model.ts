@@ -118,6 +118,28 @@ export function levelIndex(level: string | null): number {
   return LEVELS.findIndex(stop => stop.word === level.toLowerCase())
 }
 
+/**
+ * The level a project reads with none set: director, its recommended
+ * level (3710's acceptance: "A `shuyi-crew.ron` with no `control` reads
+ * as `director`"). The slider shows it, marked as the default (0099).
+ */
+export const DEFAULT_LEVEL = 'director'
+
+/** The level in force: the stop set, else the default, and whether it is the default. */
+export function levelInForce(level: string | null): { index: number; isDefault: boolean } {
+  const set = levelIndex(level)
+  if (set !== -1) return { index: set, isDefault: false }
+  return { index: levelIndex(DEFAULT_LEVEL), isDefault: true }
+}
+
+/** The line under the slider: what the level in force asks, and, for the default, how to change it. */
+export function levelLine(level: string | null): string {
+  const { index, isDefault } = levelInForce(level)
+  const stop = LEVELS[index]!
+  if (!isDefault) return stop.means
+  return `${stop.label} is the default until you set a level: ${stop.means} Press another stop to change it.`
+}
+
 /** A group's name as the pane draws it: the items in no group are "Other". */
 export function groupName(name: string | null): string {
   return name ?? 'Other'

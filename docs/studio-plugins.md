@@ -100,7 +100,7 @@ counts; the pane draws them.
 | The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on a snag's empty desk drafts a question (0089); hovering a room, a worker or a thread says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the pane, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
-| How much I ask you: a slider of four labelled, colour-coded stops | `status` (3710's `direction`) | puts "set the level to …" in the chat |
+| How much I ask you: a slider, its track, four labelled, colour-coded stops and a knob on the level in force; with none set, on Director, marked as the default | `status` (3710's `direction`) | a press anywhere on the bar puts "Set the level to <the nearest stop>." in the chat (0099) |
 
 States and their colours, everywhere: working blue, needs you coral,
 waiting amber, snag red, landed gray, talking a dashed purple thread.
@@ -116,7 +116,25 @@ a hold code: a test checks every string the pane draws.
   with `isInteractive`, so CSS and SMIL animation run at the screen's
   rate. The sprites are `<symbol>`s drawn once and reused, since one
   `Svg` holds at most 131,072 characters. The terminal has no `Svg`: it
-  shows the band's dots, a line per group and the question as text.
+  shows the band's dots, a line per group, the question, and the level
+  in force (or the default) with its four stops as buttons, as text.
+- **The level slider is the control** (Nick's review, 2026-12-18; built
+  by 0099). One `Svg` as wide as the map: a track, the four stops in
+  their colours with their labels under them, and a knob on the level in
+  force. With the snapshot's `level` null the knob sits on Director, the
+  level 3710 reads a project with none set as, drawn with a dashed ring
+  and "default" under it, and the line under the slider says it is the
+  default and how to change it. On the desktop a near-invisible card
+  `Button` lies over each stop's quarter of the bar, placed from
+  `sliderLayout`, the layout the drawing reads, the way the map's
+  buttons are (0086), painted from the far end first; a test fails if
+  the buttons and the drawn stops ever differ. A press anywhere on the
+  bar so picks the nearest stop and puts "Set the level to <stop>." in
+  the chat as the person's words. There is no drag: the engine's one
+  pointer drag is a `Client`'s, and what a `Client` posts is not the
+  person's act, so it couldn't put their words in the chat. VS Code
+  would draw a card as its label, so there the stops are a row of
+  buttons under the slider.
 - **How it refreshes.** A `$.clock` timer and `turn.complete`, each
   calling one store-only `shuyi-crew` command, never the project's
   commands.
