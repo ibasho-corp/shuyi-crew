@@ -33,6 +33,8 @@
     { "$ref": "#/$defs/ack" },
     { "$ref": "#/$defs/compacted" },
     { "$ref": "#/$defs/session" },
+    { "$ref": "#/$defs/ask" },
+    { "$ref": "#/$defs/answered" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
@@ -271,6 +273,24 @@
         "kind": { "const": "session" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "session": { "type": "string" }
+      }
+    },
+    "ask": {
+      "description": "The worker of the open start `start` put a question to the user in its own session and waits for the answer (ticket 0089): its run reads needs-you until an `answered`, a `session` or a `finish` of it. Written by `journal ask`, from the run's own worktree.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "ask" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
+      }
+    },
+    "answered": {
+      "description": "The user answered the question the worker of `start` asked (ticket 0089): its run is at work again. Written by `journal answered`.",
+      "required": ["kind", "item", "start"],
+      "properties": {
+        "kind": { "const": "answered" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" }
       }
     },
     "own-session": {

@@ -427,9 +427,10 @@ says, and nothing else is read of it.
   `milestone` are optional, the milestone what a course's goal may name.
 - `waits_for` lists the ids it still waits for, not done, whatever
   repository they are in (`game#1300`); left out, none.
-- `human`, when given, is `decision` or `setup` (held before its work
-  starts) or `sign-off` (held once worked, before it lands); for the
-  engine, a ticket's `nick_input`.
+- `human`, when given, is `decision` or `setup` (asked before its work
+  starts) or `sign-off` (asked once worked, before it lands): attended,
+  by its worker in its own session (ticket 0089); hands-off, held. For
+  the engine, a ticket's `nick_input`.
 - `parked`, when `true`, holds it with code `parked`; it is never
   started.
 - `reason` is why it isn't ready when that is neither a wait nor

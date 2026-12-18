@@ -97,6 +97,16 @@ add `shuyi work answer <item> --revision <n> --text <text>|--option <n>
 --ack R<n>` for a waiting item, and
 3712 extends it to a game's question files.
 
+**From 0089 (done):** the journal has an `answered { item, start }`
+kind already, written by `shuyi-crew journal answered <item>` when a
+worker that asked the user in its own session (`journal ask`) has the
+answer; the pane reads an open `ask` as needs-you. This ticket's
+`answered` event extends that kind (its `revision` and `answer` fields,
+optional, so 0089's events still read) rather than adding a second kind
+of that name. 0097 puts the answer box in the pane; whichever of 0097
+and this ticket lands second makes the needs-you card and that box one
+surface.
+
 **Either order with 3736:** if 3736 is done, an item held `unready` by
 an asked `Product` node is a waiting item here too, and the `answered`
 event is its event, gaining `item` and `revision`; if not, add the

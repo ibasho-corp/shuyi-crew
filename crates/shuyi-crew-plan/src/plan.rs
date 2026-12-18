@@ -269,10 +269,12 @@ impl<'x> Live<'x> {
     }
 }
 
-/// What holds `item` for the user (ticket 3732): past its retry bound, a
-/// decision or a setup not answered, a sign-off item worked and not signed
-/// off. Attended, the code is [`Code::Human`] (the conductor asks it);
-/// hands-off, [`Code::HandsOff`] (nothing is asked).
+/// What holds `item` for the user (ticket 3732): past its retry bound, and,
+/// hands-off, a decision or a setup not answered or a sign-off item worked
+/// and not signed off, held with [`Code::HandsOff`] (nothing is asked).
+/// Attended, such an item is offered to run as any other (ticket 0089):
+/// its worker asks the user in its own session, which the map opens, so
+/// nothing holds it here.
 fn for_the_user(item: &Item, params: &Params) -> Vec<Reason> {
     let mut reasons = Vec::new();
     if let Some(failed) = params.failed.iter().filter(|f| f.item == item.id).min() {
@@ -295,14 +297,13 @@ fn for_the_user(item: &Item, params: &Params) -> Vec<Reason> {
         }
         _ => None,
     };
-    if let Some(need) = need {
-        reasons.push(match params.attention {
-            Attention::Attended => (Code::Human, String::from(need)),
-            Attention::HandsOff => (
-                Code::HandsOff,
-                format!("{need}; hands-off, so it is held, not asked"),
-            ),
-        });
+    if let Some(need) = need
+        && params.attention == Attention::HandsOff
+    {
+        reasons.push((
+            Code::HandsOff,
+            format!("{need}; hands-off, so it is held, not asked"),
+        ));
     }
     reasons
 }

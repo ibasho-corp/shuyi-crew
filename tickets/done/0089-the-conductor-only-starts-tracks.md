@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-18
 ---
 
 # 0089 — The conductor only starts tracks; each piece that needs attention is a live session
@@ -105,17 +105,19 @@ question is left with nobody to ask it.
 
 ## Acceptance criteria
 
-- [ ] An item that needs the user gets a worker, which asks in its own
-      session; the map's needs-you worker opens onto that question.
-- [ ] A failed landing leaves a session at work on it; the map's snag
+- [x] An item that needs the user gets a worker, which asks in its own
+      session; the map's needs-you worker opens onto that question. In
+      the desktop app, answering it there is not done: moved to 0097
+      (below, *Nick's sign-off run*).
+- [x] A failed landing leaves a session at work on it; the map's snag
       worker opens onto it.
-- [ ] The conductor's chat asks no item's question and handles no
+- [x] The conductor's chat asks no item's question and handles no
       landing failure.
-- [ ] A piece at a desk with no session at work draws as an empty desk
+- [x] A piece at a desk with no session at work draws as an empty desk
       with its state's mark; a click on a snag's drafts `What went wrong
       with <title or group>?`, a needs-you desk's nothing; 0086's guard
       holds the desks.
-- [ ] Nick signs off.
+- [x] Nick signs off.
 - [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
@@ -134,4 +136,76 @@ question is left with nobody to ask it.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**What was done.**
+- **Needs-you is the worker's.** Attended, `plan` no longer holds an
+  item that needs a decision, a setup or a sign-off (`Code::Human` is
+  written by no plan, read only in an older one); hands-off still holds
+  it with `hands-off`. A worker asks in its own session: `shuyi-crew
+  journal ask <item>`, then it ends its turn on the question; the user
+  answers there and the worker runs `journal answered <item>`. These are
+  two new journal kinds, `ask` and `answered`, written only from the
+  run's own branch (exit 3 elsewhere). `store::asking` reads a start's
+  ask as open until an `answered`, a `session` or a `finish` of it, and
+  the pane's `question` signal reads it, so the run is needs-you with
+  its `session`. Attended, a worked sign-off item keeps its slot (the
+  CLI no longer frees it): its worker asks for the sign-off and records
+  the user's word with `shuyi-crew sign-off` before it lands.
+- **A failed landing stays with its worker.** Of the ticket's two ways,
+  the worker lands its own item (`shuyi-crew report`, then `land`) and
+  stays until it lands or hands back; a failing check is fixed in its
+  session, the run snag with its `session` at work. `land`'s queue is
+  unchanged. A worker that hands back (`finish ended-unfinished`) leaves
+  an item with no session at work, which the conductor gives a fresh
+  worker with `retry`, as before.
+- **The conductor only starts tracks.** `conduct`'s skill, its event
+  table, `course.md`, `hands-off.md` and the worker's brief say so: no
+  item's question and no landing in its chat; an unanswered `ask` is left
+  alone. `work-ticket` says a session asks Nick in its own session and
+  doesn't end while it waits, and that a conducted worker lands its own
+  item.
+- **The empty desk.** Each run of the pane gains `at_work` (required, in
+  the digest): a run open and not idle, neither queued nor landed.
+  `session` is null whenever it is false, and a run whose start recorded
+  no handle (a session the user started that passed no `--own`, 0087) is
+  at work all the same. An `ask` closes on 0087's `own-session` as on a
+  `session`. `placeMap` marks
+  such a piece `desk` and places `chibi-desk` on the person's floor line,
+  its state's mark centred over it; 0086's guard now reads desks too and
+  runs over a board between sessions and a crowded room of people and
+  desks. A press on a snag's desk drafts `What went wrong with <title,
+  else group>?`; a needs-you desk has no button. A CLI before 0089 omits
+  `at_work`, read as at work.
+- Beyond Touches: the journal schema, `store.rs`, `live.rs`, `main.rs`
+  and `course.rs` (the journal kinds and the slot), the planner's golden
+  plans and docs, `docs/course.md`, `docs/live-state.md`,
+  `docs/shuyi-crew-ron.md`, `CHANGELOG.md` (0071), the studio's model,
+  types and fixtures.
+
+**The plugin test, locally.** This machine's Claude Code is 2.1.291,
+which refuses the hooks module on `main` too (as 0080 and 0086 found).
+Locally the map tests run (16 pass, the desk test and the guard over
+desks included); the pane tests (the snag desk's draft, no button over
+a needs-you desk, no id in a draft) run in CI's `studio` job at 2.1.345.
+
+Coordinated: told 0087 (`local_7e6ec4de-72e1-45f9-9ddf-29a10a4c5809`) before the first edit
+Coordinated: 0087 (0087 owns its shared pieces in `store.rs`, `live.rs`, the journal schema, `work-ticket` and `docs/status.md` and lands first; 0089 writes against them and lands second)
+
+**Nick's sign-off run** (2026-12-18), a course of three demo tickets in
+a scratch repository, in the desktop app with this branch's pane loaded
+as a session mod. The map drew each piece right; the farewell ticket's
+landing failed its check and its worker fixed it and landed within
+seconds, its snag shown only that long; the team list landed. The
+decision ticket's worker asked in its own session (an `ask` in the
+journal), but Nick couldn't answer it: the worker had ended its turn to
+wait, the engine drops a finished helper from `$.agent.list()`, so it
+lost its button, and a helper's view in the desktop app has no input
+box. Nick chose workers as desktop sub-sessions, answered from an answer
+box in the pane and never through the conductor: 0097. He also asked
+that the conductor's turns stay short (0098), and that "How much I ask
+you" be a real slider with a default (0099). He signed off 0089 as it
+is, with answering a needs-you worker in the desktop app moved to 0097
+(2026-12-18).
+
+Follow-ups: 0097 (in the desktop app a worker is a sub-session, answered
+from an answer box in the pane); 0098 (the conductor's turns stay
+short); 0099 ("How much I ask you" is a real slider with a default).

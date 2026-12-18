@@ -10,6 +10,14 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `journal ask <item>` and `journal answered <item>` record that a
+  run's worker put a question to the user in its own session and has
+  the answer (new journal kinds `ask` and `answered`); `status --pane
+  --json` reads such a run needs-you, with its `session`. Each run gains
+  `at_work`, whether a session is at work on it (a run open, not idle),
+  in the digest; Shuyi Studio draws a piece with none as an empty desk.
+  Attended, `plan` keeps a worked sign-off item's slot rather than
+  freeing it: its worker asks for the sign-off and lands it (0089).
 - `journal start <item> --own <handle>`: a session the user started
   records its own handle, as a new journal kind, `own-session`, which
   `status --pane --json` gives as the run's `session`. It is journaled
@@ -64,6 +72,15 @@ section (`docs/releasing.md`).
   its journal's open start. `announce --step` prints the step a
   project's `work-ticket` follows, so the prose is the pinned
   release's (0066).
+
+### `shuyi-crew-plan`
+
+- Attended, `plan` no longer holds an item that needs a decision, a
+  setup or a sign-off with `Code::Human`: it is offered to run as any
+  other, and its worker asks the user in its own session. Hands-off
+  still holds it with `Code::HandsOff`. `PaneRun::at_work` says whether
+  a session is at work on a run, and `Signals::question` also reads a
+  worker's own question (0089).
 
 ## 0.2.0 — the loop, fixed and hardened
 

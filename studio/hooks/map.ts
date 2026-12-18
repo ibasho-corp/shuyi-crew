@@ -2,11 +2,12 @@
 // functions of the snapshot, laid out as pane-v4.html shows. Today's goal
 // glows at the hub, ringed by one segment per piece in its state's colour;
 // a room per group sits on a spoke, thicker where more work went; pixel
-// workers sit at desks in each room, each state in its pose; a dashed
+// workers sit at desks in each room, each state in its pose, and a piece
+// with no session at work is an empty desk with its state's mark; a dashed
 // thread joins two runs that talk. The legend of every emote is drawn
 // under it, as fixed-size items like the chips (`legendItems`).
 
-import { COLOR, LEGEND, LEVELS, TALK, countStates, groupName, runName } from './model'
+import { COLOR, LEGEND, LEVELS, TALK, atWork, countStates, groupName, runName } from './model'
 import type { Group, Run, RunState, Snapshot, Thread } from './model'
 import { SPRITE_CSS, SYMBOLS } from './sprites'
 
@@ -114,8 +115,10 @@ type Label = { bottom: number }
  * while at work) and its hit area, the worker's whole slot, one worker
  * wide from under the room's name to the room's floor. The drawing and
  * the pane's buttons both read it, so a click lands on the worker drawn.
+ * `desk` is a piece with no session at work (0089): its body is an empty
+ * desk, never a person, its state's mark over it.
  */
-export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; hit: Box }
+export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; hit: Box; desk: boolean }
 
 /** One room as the map places it: its box, its workers at desks and its landed crates. */
 export type PlacedRoom = { room: Room; box: Box; label: Label; workers: PlacedWorker[]; crates: { run: Run; box: Box }[]; more: number }
@@ -127,31 +130,72 @@ const EMOTE: Partial<Record<RunState, [number, number, number]>> = {
   snag: [36, 26, 22],
 }
 
+/** An empty desk's mark sits centred over it (a worker's 68 units across). */
+const DESK_MARK = 34
+
 /** Places the worker in `slot` of a room at `box`, each desk `ww` wide. */
 function placeWorker(run: Run, slot: number, box: Box, label: Label, ww: number): PlacedWorker {
   const x = box.x + 4 + slot * ww
   const y = box.y + box.h - 64 + (68 - ww) * (56 / 68)
   const s = ww / 68
-  const body = { x, y, w: ww, h: 56 * s }
+  // A person is 34 by 28 sprite pixels, an empty desk 34 by 22: the desk
+  // stands on the person's floor line (0089).
+  const desk = !atWork(run)
+  const body = desk ? { x, y: y + 12 * s, w: ww, h: 44 * s } : { x, y, w: ww, h: 56 * s }
   const anchor = EMOTE[run.state]
-  // An emote sits just over its worker's head (or raised hand), and never
-  // higher than the foot of the room's name row (Nick's review).
+  // An emote sits just over its worker's head (or raised hand), or centred
+  // over an empty desk, and never higher than the foot of the room's name
+  // row (Nick's review).
   const emote =
     anchor === undefined
       ? null
       : {
-          x: x + anchor[0] * s - (anchor[1] * s) / 2,
-          y: Math.max(label.bottom + 1, y - anchor[2] * s - 1),
+          x: x + (desk ? DESK_MARK : anchor[0]) * s - (anchor[1] * s) / 2,
+          y: Math.max(label.bottom + 1, body.y - anchor[2] * s - 1),
           w: anchor[1] * s,
           h: anchor[2] * s,
         }
   const top = label.bottom
   const hit = { x, y: top, w: ww, h: box.y + box.h - 2 - top }
-  return { item: run.item, run, slot, body, emote, hit }
+  return { item: run.item, run, slot, body, emote, hit, desk }
+}
+
+/** The mark of `state` over a worker or an empty desk, at `e`. */
+function mark(state: RunState, e: Box): string {
+  switch (state) {
+    case 'needs-you':
+      return `<use class="chibi-bob" href="#chibi-em-needs" x="${n(e.x)}" y="${n(e.y)}" width="${n(e.w)}" height="${n(e.h)}"/>`
+    case 'waiting':
+      return `<g transform="translate(${n(e.x)} ${n(e.y)})"><use class="chibi-turn" href="#chibi-em-wait" width="${n(e.w)}" height="${n(e.h)}"/></g>`
+    case 'snag':
+      return `<use class="chibi-drift" href="#chibi-em-snag" x="${n(e.x)}" y="${n(e.y)}" width="${n(e.w)}" height="${n(e.h)}"/>`
+    default:
+      return ''
+  }
+}
+
+/** Each state's screen colour at a desk: its own, but waiting's darker amber. */
+function screen(state: RunState): string {
+  return state === 'waiting' ? '#854F0B' : COLOR[state]
+}
+
+/**
+ * A piece at a desk with no session at work (0089): an empty desk in its
+ * state's colour, never a person, with its state's mark over it.
+ */
+function emptyDesk(placed: PlacedWorker): string {
+  const { run, body, emote } = placed
+  const { x, y, w, h } = body
+  return (
+    `<g style="color:${COLOR[run.state]};--chibi-screen:${screen(run.state)}"><title>${esc(workerWords(run))}</title>` +
+    `<use href="#chibi-desk" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
+    (emote === null ? '' : mark(run.state, emote))
+  )
 }
 
 /** One worker at its desk, in its state's pose and colour, where `placed` puts it. */
 function worker(placed: PlacedWorker): string {
+  if (placed.desk) return emptyDesk(placed)
   const { run, slot, body, emote } = placed
   const { x, y, w, h } = body
   const title = `<title>${esc(workerWords(run))}</title>`
@@ -165,30 +209,24 @@ function worker(placed: PlacedWorker): string {
         `<use class="chibi-fb" href="#${pose}-b" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"${delay}/></g>`
       )
     }
-    case 'needs-you': {
-      const e = emote!
+    case 'needs-you':
       return (
-        `<g style="color:${COLOR['needs-you']};--chibi-screen:${COLOR['needs-you']}">${title}` +
+        `<g style="color:${COLOR['needs-you']};--chibi-screen:${screen('needs-you')}">${title}` +
         `<use href="#chibi-w5-needs" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
-        `<use class="chibi-bob" href="#chibi-em-needs" x="${n(e.x)}" y="${n(e.y)}" width="${n(e.w)}" height="${n(e.h)}"/>`
+        mark('needs-you', emote!)
       )
-    }
-    case 'waiting': {
-      const e = emote!
+    case 'waiting':
       return (
-        `<g style="color:${COLOR.waiting};--chibi-screen:#854F0B">${title}` +
+        `<g style="color:${COLOR.waiting};--chibi-screen:${screen('waiting')}">${title}` +
         `<use href="#chibi-w3-wait" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
-        `<g transform="translate(${n(e.x)} ${n(e.y)})"><use class="chibi-turn" href="#chibi-em-wait" width="${n(e.w)}" height="${n(e.h)}"/></g>`
+        mark('waiting', emote!)
       )
-    }
-    case 'snag': {
-      const e = emote!
+    case 'snag':
       return (
-        `<g style="color:${COLOR.snag};--chibi-screen:${COLOR.snag}">${title}` +
+        `<g style="color:${COLOR.snag};--chibi-screen:${screen('snag')}">${title}` +
         `<use href="#chibi-w1-snag" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
-        `<use class="chibi-drift" href="#chibi-em-snag" x="${n(e.x)}" y="${n(e.y)}" width="${n(e.w)}" height="${n(e.h)}"/>`
+        mark('snag', emote!)
       )
-    }
     default:
       return ''
   }
@@ -401,18 +439,18 @@ function percent(part: number, whole: number): number {
 
 /**
  * The buttons over a map drawn `mapWidth` by `mapHeight` CSS pixels, one
- * per worker at a desk that `canOpen` allows, in the order they are
- * painted: farthest from the map's top-left first (the lower row of rooms,
+ * per worker or desk that `pressable` allows (a worker to open, or a
+ * snag's empty desk, 0089), in the order they are painted: farthest from the map's top-left first (the lower row of rooms,
  * then the right), so no Box, which takes the pointer over all it spans,
  * covers a button painted before it.
  */
-export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number, canOpen: (run: Run) => boolean): HitButton[] {
+export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number, pressable: (run: Run) => boolean): HitButton[] {
   const place = placeMap(snapshot)
   const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
   const columns = mapWidth / PX_PER_COLUMN
   return place.rooms
     .flatMap(r => r.workers)
-    .filter(w => canOpen(w.run))
+    .filter(w => pressable(w.run))
     .sort((a, b) => b.hit.y + b.hit.h - (a.hit.y + a.hit.h) || b.hit.x + b.hit.w - (a.hit.x + a.hit.w))
     .map(({ item, run, hit }) => {
       const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]

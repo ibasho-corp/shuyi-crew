@@ -226,6 +226,15 @@ this worktree's own build, never a global install (`AGENTS.md`,
    next checkpoint. In a problem, a report or any `--why`, name what is
    broken, never a secret value or a file's contents: a text with a
    known credential shape is refused.
+   **What needs Nick is asked in this session** (ticket 0089): the
+   ticket's `nick_input` (a decision, a setup, a sign-off) or a product
+   question that comes up, never a technical one. Where there is a
+   journal, run `shuyi-crew journal ask <NNNN>`, then end the turn on the
+   question, in Nick's words (no id, branch or path): the studio map
+   draws this run needs-you and a click opens this session, where he
+   answers. The next turn starts with his answer: `shuyi-crew journal
+   answered <NNNN>`, and go on. A conductor never asks it for you, and
+   you don't end the session (no `journal finish`) while you wait.
    A commit refused because another run holds a resource it needs:
    follow the refusal's next steps. Never pass `--force` to `shuyi-crew
    release`: it is the user's, for a run they say is abandoned.
@@ -290,10 +299,18 @@ this worktree's own build, never a global install (`AGENTS.md`,
    adds one per agreement). No bare `@word` anywhere on
    GitHub. If CI fails, fix the branch; never weaken a gate. Where
    there is a journal, a session that ends (the PR open, or stopped on
-   a question or a failure) writes `shuyi-crew journal finish <NNNN>
+   a failure) writes `shuyi-crew journal finish <NNNN>
    ended-unfinished --branch <branch> --why "head <sha>: <why>"`, with
    the branch's pushed head: that record is what lets the next session
-   resume the branch in step 2 without asking.
+   resume the branch in step 2 without asking. A session stopped on a
+   question to Nick doesn't end: it waits for his answer (step 3).
+
+   **Under a conductor** (ticket 0089), the worker lands its own item
+   and stays until it lands or hands it back, as its brief says
+   (`shuyi-crew report`, then `shuyi-crew land`): a landing whose checks
+   fail is fixed in this session and landed again, the map drawing it
+   snag and opening this session meanwhile. The conductor only starts
+   tracks: it neither lands an item nor handles its failed landing.
 
    **Waited on** (ticket 0076): the publisher's half of step 1's wait.
    - **A `waits for yours to land`** from another ticket's session: add

@@ -132,3 +132,23 @@ export const CROWDED: Snapshot = {
     { name: 'Lighting', ready: 0, running: 1, waiting: 0, landed: 1, line: null },
   ],
 }
+
+/**
+ * The sketch between sessions (0089): every worker at a desk at work in a
+ * session the conductor's helpers opened, but the needs-you piece (0105)
+ * and the snag (0109), which have no session at work: two empty desks.
+ */
+export const BETWEEN: Snapshot = {
+  ...withSessions(SKETCH),
+  runs: withSessions(SKETCH).runs.map(r =>
+    r.item === '0105' || r.item === '0109'
+      ? { ...r, session: null, at_work: false }
+      : { ...r, at_work: r.state !== 'queued' && r.state !== 'landed' },
+  ),
+}
+
+/** The crowded room (0086) with every other piece at its desk between sessions (0089): people and empty desks side by side. */
+export const CROWDED_DESKS: Snapshot = {
+  ...CROWDED,
+  runs: CROWDED.runs.map((r, i) => (r.state === 'landed' ? r : { ...r, at_work: i % 2 === 0 })),
+}

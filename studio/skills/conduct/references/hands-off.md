@@ -20,7 +20,8 @@ with `shuyi-crew mode attended --ack R<n>`. Then:
 
 It differs from `one-shot` (3712): one-shot assumes and tells; hands-off
 holds. It never lowers the review level (0054). When the mode returns to
-attended, ask the held questions, three at a time.
+attended, plan again: the held items run, and each worker asks its
+question in its own session (ticket 0089), never this chat.
 
 The data line of [`worker-brief.md`](worker-brief.md) goes in every
 brief.

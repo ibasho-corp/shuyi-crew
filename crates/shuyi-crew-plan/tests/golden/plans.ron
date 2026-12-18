@@ -790,23 +790,25 @@
         )),
     ),
     (
-        name: "attended, a decision is held with code human and the rest runs",
-        graph: (items: [(id: "1", human: Some(decision)), (id: "2")]),
-        params: (cap: 3),
+        name: "attended, an item that needs a decision, a setup or a sign-off runs, not held: its worker asks (0089)",
+        graph: (
+            items: [
+                (id: "1", human: Some(decision)),
+                (id: "2", human: Some(setup)),
+                (id: "3", human: Some(r#sign-off)),
+                (id: "4"),
+            ],
+        ),
+        params: (cap: 4, worked: ["3"]),
         plan: Some((
             run: [
+                "1",
                 "2",
+                "3",
+                "4",
             ],
             speculative: [],
-            held: [
-                (
-                    item: "1",
-                    why: (
-                        code: human,
-                        line: "1 waits: needs a decision only the user makes, before it starts",
-                    ),
-                ),
-            ],
+            held: [],
             edges: [],
         )),
     ),
@@ -855,14 +857,14 @@
         )),
     ),
     (
-        name: "a sign-off item is held once worked, until signed off at its patch",
+        name: "hands-off, a sign-off item is held once worked, until signed off at its patch",
         graph: (
             items: [
                 (id: "1", human: Some(r#sign-off)),
                 (id: "2", human: Some(r#sign-off)),
             ],
         ),
-        params: (cap: 3, worked: ["1", "2"], signed_off: ["2"]),
+        params: (cap: 3, attention: r#hands-off, worked: ["1", "2"], signed_off: ["2"]),
         plan: Some((
             run: [
                 "2",
@@ -872,8 +874,8 @@
                 (
                     item: "1",
                     why: (
-                        code: human,
-                        line: "1 waits: worked; needs the user\'s sign-off on its result before it lands",
+                        code: r#hands-off,
+                        line: "1 waits: worked; needs the user\'s sign-off on its result before it lands; hands-off, so it is held, not asked",
                     ),
                 ),
             ],

@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { HOVER_MIN, PX_PER_COLUMN, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
-import { CROWDED, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
+import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -142,9 +142,12 @@ const round = (v: number) => Math.round(v * 100) / 100
 /** A box as the drawing writes it. */
 const drawn = (b: Box) => [round(b.x), round(b.y), round(b.w), round(b.h)]
 
-/** Each worker's body, in the order `mapSvg` draws them: its pose's `<use>` (a typist's first frame). */
+/** The drawing without its `<defs>`, whose sprites use the desk themselves. */
+const drawing = (source: string) => source.replace(/<defs>[\s\S]*?<\/defs>/g, '')
+
+/** Each worker's body, in the order `mapSvg` draws them: its pose's `<use>` (a typist's first frame), or its empty desk's (0089). */
 function bodiesIn(source: string): number[][] {
-  const found = source.matchAll(/<use (?:class="chibi-fa" )?href="#chibi-w\d-[a-z]+(?:-a)?" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g)
+  const found = drawing(source).matchAll(/<use (?:class="chibi-fa" )?href="#chibi-(?:w\d-[a-z]+(?:-a)?|desk)" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g)
   return [...found].map(m => m.slice(1, 5).map(Number))
 }
 
@@ -164,7 +167,7 @@ const within = (inner: Box, outer: Box) =>
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9
 
 test('one layout draws the workers and places their hit areas (0086\'s guard)', async () => {
-  for (const board of [SKETCH, LARGEST, NO_GOAL, CROWDED]) {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, CROWDED, BETWEEN, CROWDED_DESKS]) {
     const place = placeMap(board)
     const source = mapSvg(board)
     const workers = place.rooms.flatMap(r => r.workers)
@@ -189,6 +192,32 @@ test('one layout draws the workers and places their hit areas (0086\'s guard)', 
       for (const b of workers.slice(i + 1)) expect(overlaps(a.hit, b.hit)).toBe(false)
     }
   }
+})
+
+test('a piece with no session at work draws as an empty desk with its state\'s mark and colour, never a person (0089)', async () => {
+  const uses = (source: string, href: string) => drawing(source).match(new RegExp(`href="#${href}"`, 'g'))?.length ?? 0
+  const at = mapSvg(withSessions(SKETCH))
+  const between = mapSvg(BETWEEN)
+  // With a session at work: the needs-you and the snag poses, no desk.
+  expect(uses(at, 'chibi-w5-needs')).toBe(1)
+  expect(uses(at, 'chibi-w1-snag')).toBe(1)
+  expect(uses(at, 'chibi-desk')).toBe(0)
+  // With none: two empty desks, no pose, each with its state's mark.
+  expect(uses(between, 'chibi-w5-needs')).toBe(0)
+  expect(uses(between, 'chibi-w1-snag')).toBe(0)
+  expect(uses(between, 'chibi-desk')).toBe(2)
+  expect(uses(between, 'chibi-em-needs')).toBe(1)
+  expect(uses(between, 'chibi-em-snag')).toBe(1)
+  // In its state's colour, its words on hover.
+  expect(between).toContain('style="color:#D85A30;--chibi-screen:#D85A30"><title>Jump shadow: how the jump shadow should land</title><use href="#chibi-desk"')
+  expect(between).toContain('style="color:#E24B4A;--chibi-screen:#E24B4A"><title>Lighting tests: a test fails on the new lighting</title><use href="#chibi-desk"')
+  // The rest are people, as before.
+  expect(uses(between, 'chibi-w3-wait')).toBe(1)
+  const desks = placeMap(BETWEEN).rooms.flatMap(r => r.workers).filter(w => w.desk).map(w => w.item)
+  expect(desks.sort()).toEqual(['0105', '0109'])
+  // A CLI before 0089 says nothing of it: every piece is a person.
+  expect(placeMap(SKETCH).rooms.flatMap(r => r.workers).every(w => !w.desk)).toBe(true)
+  expect(leaks(svgWords(between))).toEqual([])
 })
 
 test('the guard fails a worker moved without its hit area', async () => {
