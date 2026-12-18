@@ -234,6 +234,10 @@ drawing still while the clicks are added.
   shader · waiting"). It sits right of the worker, or left where the
   map's right edge leaves too little room, one clear column past the
   card, on one line (`truncate-end`).
+- A Box takes only whole percentages (`/^\d{1,3}%$/`, the harness's
+  check), so each span is rounded down to one and its card is cut back
+  by what that takes off: the button stays inside its worker's slot,
+  short of its far edges by under 1% of the map.
 - `CHANGELOG.md` has the `session` line (0071), though Scope's Touches
   didn't name it.
 

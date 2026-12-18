@@ -376,9 +376,11 @@ export function hoverWords(run: Run): string {
 /**
  * One worker's button over the map (0086), placed by percentages of the
  * map so it holds at any width: a Box from the map's top-left to the far
- * corner of the worker's hit area (`span`), the card the hit area's size in
- * CSS pixels at its far corner, and the hover card's side and its offset
- * in columns from the card, one clear column away.
+ * corner of the worker's hit area (`span`), in whole percentages, the only
+ * kind a Box takes, rounded down so the button never reaches past its
+ * worker's slot; the card at that corner, in CSS pixels, back to the hit
+ * area's near edges; and the hover card's side and its offset in columns
+ * from the card, one clear column away.
  */
 export type HitButton = {
   item: string
@@ -388,9 +390,9 @@ export type HitButton = {
   hover: { side: 'left' | 'right'; offset: number; words: string }
 }
 
-/** A share of the map, as a percentage the pane lays out. */
-function pct(part: number, whole: number): string {
-  return `${Math.round((part / whole) * 1e6) / 1e4}%`
+/** A share of the map in whole percent, rounded down (a Box takes `/^\d{1,3}%$/`). */
+function percent(part: number, whole: number): number {
+  return Math.max(0, Math.min(100, Math.floor((100 * part) / whole + 1e-9)))
 }
 
 /**
@@ -409,7 +411,11 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
     .filter(w => canOpen(w.run))
     .sort((a, b) => b.hit.y + b.hit.h - (a.hit.y + a.hit.h) || b.hit.x + b.hit.w - (a.hit.x + a.hit.w))
     .map(({ item, run, hit }) => {
-      const card = { width: Math.max(1, Math.floor(hit.w * kx)), height: Math.max(1, Math.floor(hit.h * ky)) }
+      const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]
+      const card = {
+        width: Math.max(1, Math.floor((across * mapWidth) / 100 - hit.x * kx)),
+        height: Math.max(1, Math.floor((down * mapHeight) / 100 - hit.y * ky)),
+      }
       const words = hoverWords(run)
       // The card's border and padding, then the words on one line.
       const need = words.length + 4
@@ -419,7 +425,7 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
       return {
         item,
         run,
-        span: { width: pct(hit.x + hit.w, place.width), height: pct(hit.y + hit.h, place.height) },
+        span: { width: `${across}%`, height: `${down}%` },
         card,
         hover: { side, offset: Math.ceil(card.width / PX_PER_COLUMN) + 1, words },
       }

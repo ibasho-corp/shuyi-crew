@@ -209,10 +209,21 @@ test('each button over the map is its hit area scaled, painted so none covers an
       expect(buttons.map(b => b.item).sort()).toEqual([...hits.keys()].sort())
       buttons.forEach((b, i) => {
         const hit = hits.get(b.item)!
-        expect(Math.abs(parseFloat(b.span.width) - (100 * (hit.x + hit.w)) / place.width)).toBeLessThan(0.001)
-        expect(Math.abs(parseFloat(b.span.height) - (100 * (hit.y + hit.h)) / place.height)).toBeLessThan(0.001)
-        expect(b.card.width).toBe(Math.max(1, Math.floor((hit.w * mapWidth) / place.width)))
-        expect(b.card.height).toBe(Math.max(1, Math.floor((hit.h * mapHeight) / place.height)))
+        // Whole percentages, the only kind a Box takes, rounded down.
+        expect(b.span.width).toMatch(/^\d{1,3}%$/)
+        expect(b.span.height).toMatch(/^\d{1,3}%$/)
+        expect(parseInt(b.span.width, 10)).toBe(Math.floor((100 * (hit.x + hit.w)) / place.width))
+        expect(parseInt(b.span.height, 10)).toBe(Math.floor((100 * (hit.y + hit.h)) / place.height))
+        // The card, from the span's far corner back, lies in the hit area
+        // scaled to the map, and covers all but the last percent of it.
+        const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
+        const [farX, farY] = [(parseInt(b.span.width, 10) * mapWidth) / 100, (parseInt(b.span.height, 10) * mapHeight) / 100]
+        expect(farX - b.card.width).toBeGreaterThanOrEqual(hit.x * kx - 1e-6)
+        expect(farY - b.card.height).toBeGreaterThanOrEqual(hit.y * ky - 1e-6)
+        expect(farX).toBeLessThanOrEqual((hit.x + hit.w) * kx + 1e-6)
+        expect(farY).toBeLessThanOrEqual((hit.y + hit.h) * ky + 1e-6)
+        expect(b.card.width).toBeGreaterThan(hit.w * kx - mapWidth / 100 - 1)
+        expect(b.card.height).toBeGreaterThan(hit.h * ky - mapHeight / 100 - 1)
         // A Box spans from the map's top-left to its worker's far corner and
         // takes the pointer there: none covers a button painted before it
         // (neighbours' slots touch, which is no cover).

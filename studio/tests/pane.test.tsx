@@ -386,11 +386,12 @@ test('the desktop map lays one keyed button over each worker it can open, placed
       const span = tree.find(el => el.key === `hit-${item}`)
       expect(span?.props.position).toBe('absolute')
       expect(span?.path).toEqual(['map'])
-      expect(Math.abs(parseFloat(span?.props.width) - (100 * (hit.x + hit.w)) / place.width)).toBeLessThan(0.001)
-      expect(Math.abs(parseFloat(span?.props.height) - (100 * (hit.y + hit.h)) / place.height)).toBeLessThan(0.001)
+      const [across, down] = [Math.floor((100 * (hit.x + hit.w)) / place.width), Math.floor((100 * (hit.y + hit.h)) / place.height)]
+      expect(span?.props.width).toBe(`${across}%`)
+      expect(span?.props.height).toBe(`${down}%`)
       const card = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
-      expect(card?.props.width).toBe(Math.floor((hit.w * mapWidth) / place.width))
-      expect(card?.props.height).toBe(Math.floor((hit.h * mapHeight) / place.height))
+      expect(card?.props.width).toBe(Math.max(1, Math.floor((across * mapWidth) / 100 - (hit.x * mapWidth) / place.width)))
+      expect(card?.props.height).toBe(Math.max(1, Math.floor((down * mapHeight) / 100 - (hit.y * mapHeight) / place.height)))
       expect(card?.props.isInteractive).toBe(undefined)
     }
     // Painted farthest first: no Box covers the hit area of a button painted before it.
