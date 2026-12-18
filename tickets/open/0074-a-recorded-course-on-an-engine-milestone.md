@@ -5,17 +5,13 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: blocked
-blocked_by: ["3732"]
+status: todo
+blocked_by: ["3732", "engine#?graph-command"]
 nick_input: none
 completed:
 ---
 
 # 0074 — A recorded course on an engine milestone
-
-**Blocked** (2026-12-17): until the engine's `shuyi-crew.ron` names a
-`graph` command, which no engine ticket covers yet. 0079 replaces this
-line with a blocker in `blocked_by`.
 
 ## Context
 
@@ -31,8 +27,8 @@ milestone nor its `nick_input`, and Shuyi Crew parses no ticket file
 engine answers `graph` v1, which is the engine's own ticket to write
 and work (its `AGENTS.md`, *Sibling repositories*).
 
-This ticket is ready once the engine's `shuyi-crew.ron` names a `graph`
-command; the engine ticket that adds it is named here when it exists.
+It waits on that engine ticket, not yet written: `blocked_by` names it
+`engine#?graph-command`, which its id replaces once it exists.
 
 ## Nick input
 

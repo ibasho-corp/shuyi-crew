@@ -214,3 +214,69 @@ fn ticket_lint_refuses_base_with_a_folder_the_guard_cant_judge() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("isn't one"));
 }
+
+/// Ticket 0079 through `ticket-lint --base`: the shape of #67 in a
+/// repository, a branch that moves 3732 to `done/` and adds 0074 blocked
+/// only by it, fails naming 0074; with 0074's placeholder blocker, that
+/// error is gone.
+#[test]
+fn ticket_lint_with_base_fails_a_split_leftover() {
+    let root = folder("split-leftover");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landing-split");
+    let copy = |from: &str, to: &str| {
+        let to = root.join(to);
+        fs::create_dir_all(to.parent().unwrap_or(&root)).unwrap_or_else(|e| panic!("{e}"));
+        fs::copy(fixture.join(from), to).unwrap_or_else(|e| panic!("{e}"));
+    };
+    git(&root, &["init", "--quiet", "--initial-branch=main"]);
+    identity(&root);
+    // 3732 open on the base: the fixture's, before its PR.
+    let done =
+        fs::read_to_string(fixture.join("done/3732-split.md")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(root.join("tickets/open")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        root.join("tickets/open/3732-split.md"),
+        done.replace("status: done", "status: todo")
+            .replace("completed: 2026-12-17", "completed:"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "--quiet", "-m", "base"]);
+    git(&root, &["switch", "--quiet", "-c", "t3732-split"]);
+    git(&root, &["rm", "--quiet", "tickets/open/3732-split.md"]);
+    copy("done/3732-split.md", "tickets/done/3732-split.md");
+    copy("open/0074-leftover.md", "tickets/open/0074-leftover.md");
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "--quiet", "-m", "split"]);
+    let lint = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args([
+                "ticket-lint",
+                "tickets",
+                "--base",
+                "main",
+                "--pr-branch",
+                "t3732-split",
+                "--pr-head-repo",
+                "o/r",
+            ])
+            .current_dir(&root)
+            .output()
+            .unwrap_or_else(|e| panic!("xtask didn't run: {e}"));
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let stderr = lint();
+    assert!(
+        stderr.contains("open/0074-leftover.md: this pull request adds it"),
+        "{stderr}"
+    );
+    let leftover = root.join("tickets/open/0074-leftover.md");
+    let text = fs::read_to_string(&leftover).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &leftover,
+        text.replace(r#"["3732"]"#, r#"["3732", "engine#?graph-command"]"#),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let stderr = lint();
+    assert!(!stderr.contains("this pull request adds it"), "{stderr}");
+}

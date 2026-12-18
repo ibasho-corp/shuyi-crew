@@ -70,7 +70,12 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
      hard design), because 3708 starts each worker with its ticket's
      model;
    - `blocked_by`: only what truly must land first. An `engine#` id is
-     allowed; this repository is never a blocker in Shuyi Engine.
+     allowed; this repository is never a blocker in Shuyi Engine. A
+     ticket not yet written is a placeholder, `engine#?<slug>`,
+     `game#?<slug>` or `?<slug>` (`tickets/README.md`, *Blockers*),
+     never only a sentence in Context: nothing reads prose. A ticket
+     split off by a PR that finishes all its blockers needs a real one,
+     or a `**Ready on landing:** <why>` line in Context (*Splitting*);
 4. **A product question** (a name, a license, what goes public, what
    starts) is Nick's: `nick_input: decision`, and the question in
    *Nick input*. Technical questions are yours: decide them in the

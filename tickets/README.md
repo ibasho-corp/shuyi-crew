@@ -43,7 +43,7 @@ milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol    # the Claude / OpenAI pair, as Shuyi Engine's
 effort: medium       # low | medium | high | xhigh | max
 status: todo         # todo | in-progress | blocked | done
-blocked_by: []       # "0002", "3701", "engine#3756"
+blocked_by: []       # "0002", "3701", "engine#3756", "engine#?graph-command"
 nick_input: none     # none | decision | setup | sign-off
 completed:           # YYYY-MM-DD when done
 ---
@@ -65,6 +65,15 @@ in `blocked_by` is done:
   A name starting `NNNN-` is done. When that can't be read, the ticket
   isn't ready.
 
+A ticket that waits on one **not yet written** names it by a
+placeholder: `engine#?<slug>`, `game#?<slug>` or `?<slug>` (this
+repository's), the slug lowercase words joined by hyphens, such as
+`engine#?graph-command`. A placeholder is never done, so the ticket isn't
+ready, and `tickets graph` gives it `reason: "waits on <slug>, not yet a
+ticket"`. When that ticket is written, its id replaces the placeholder.
+Never say a wait only in prose ("ready once …"), nor with `status:
+blocked`, which is for parked tickets: nothing reads either (0079).
+
 A `crew#` id is never a blocker in Shuyi Engine: the engine never waits
 on Shuyi Crew.
 
@@ -80,6 +89,14 @@ chooses the cut. The split-off part is a new ticket (`write-ticket`)
 with this one in its `blocked_by` or the other way round, as the work
 needs, because one ticket = one branch = one PR. A ticket's
 `**Estimated size:**` line is information, not a trigger.
+
+A split-off ticket whose only blocker is the ticket the same PR moves to
+`done/` is ready the moment the PR lands. The ticket lint's `--base` pass
+(CI) refuses that unless it is meant: name what it really waits on in
+`blocked_by` (an id, or a placeholder for a ticket not yet written), or
+add a `**Ready on landing:** <why>` line to its Context. In the same
+pass, each `Follow-ups:` item of a ticket the PR finishes starts with an
+id or a placeholder, or the line says `Follow-ups: none` (0079).
 
 ## Parked tickets
 

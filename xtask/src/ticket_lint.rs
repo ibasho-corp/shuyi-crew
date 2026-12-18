@@ -11,10 +11,16 @@
 //! An `engine#NNNN` blocker is checked against Shuyi Engine's open and
 //! done tickets on GitHub ([`EngineTickets`]); when they can't be read
 //! the run warns, naming the ids it couldn't check, and doesn't fail.
-//! A `game#NNNN` is accepted by its form: the game is private.
+//! A `game#NNNN` is accepted by its form: the game is private. A
+//! blocker not yet a ticket is written `engine#?<slug>`, `game#?<slug>`
+//! or `?<slug>` (ticket 0079, [`placeholder`]): accepted by its form,
+//! and never done.
 //!
 //! [`reservations`] is the guard of ticket 0032: a PR that adds a ticket
 //! whose id is new needs that id reserved for it by `cargo xtask next-id`.
+//! [`landing`] is ticket 0079's: a ticket the PR adds that is ready only
+//! because the PR finished its blockers says so, and the `Follow-ups:` of
+//! a ticket the PR finishes name what they leave.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -147,13 +153,21 @@ pub(crate) struct Ticket {
 /// only when a ticket names one.
 pub fn lint(tickets: &Path, engine: &dyn EngineTickets) -> Report {
     let mut report = Report::default();
-    let mut read = Vec::new();
     if !tickets.is_dir() {
         report
             .errors
             .push(format!("{}: no tickets folder there", tickets.display()));
         return report;
     }
+    let read = read_tickets(tickets, &mut report.errors);
+    lint_read(&read, engine, &mut report);
+    report
+}
+
+/// The ticket files of `tickets/open/` and `tickets/done/`, read; each
+/// file that can't be read or parsed is an error.
+fn read_tickets(tickets: &Path, errors: &mut Vec<String>) -> Vec<Ticket> {
+    let mut read = Vec::new();
     for folder in FOLDERS {
         let dir = tickets.join(folder);
         let entries = match std::fs::read_dir(&dir) {
@@ -161,9 +175,7 @@ pub fn lint(tickets: &Path, engine: &dyn EngineTickets) -> Report {
             // A folder git keeps no file in is an empty one.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
-                report
-                    .errors
-                    .push(format!("{}: can't be read: {e}", dir.display()));
+                errors.push(format!("{}: can't be read: {e}", dir.display()));
                 continue;
             }
         };
@@ -181,15 +193,19 @@ pub fn lint(tickets: &Path, engine: &dyn EngineTickets) -> Report {
             match std::fs::read_to_string(&path) {
                 Ok(text) => match parse(&name, &file, folder == "done", &text) {
                     Ok(ticket) => read.push(ticket),
-                    Err(e) => report.errors.push(e),
+                    Err(e) => errors.push(e),
                 },
-                Err(e) => report.errors.push(format!("{name}: can't be read: {e}")),
+                Err(e) => errors.push(format!("{name}: can't be read: {e}")),
             }
         }
     }
+    read
+}
 
+/// Finishes [`lint`] over the tickets read.
+fn lint_read(read: &[Ticket], engine: &dyn EngineTickets, report: &mut Report) {
     let mut by_id: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for ticket in &read {
+    for ticket in read {
         if let Some(id) = ticket.fields.get("id") {
             by_id.entry(id).or_default().push(&ticket.name);
         }
@@ -204,12 +220,11 @@ pub fn lint(tickets: &Path, engine: &dyn EngineTickets) -> Report {
 
     // engine# id -> the tickets it blocks.
     let mut engine_ids: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    for ticket in &read {
+    for ticket in read {
         check_ticket(ticket, &by_id, &mut engine_ids, &mut report.errors);
     }
-    check_engine_ids(&engine_ids, engine, &mut report);
-    check_either_order(&read, &mut report.errors);
-    report
+    check_engine_ids(&engine_ids, engine, report);
+    check_either_order(read, &mut report.errors);
 }
 
 /// The words that open a hand-off between two tickets, lower-cased.
@@ -340,6 +355,204 @@ pub fn reservations(origin: &dyn Origin, pr: &Pr) -> Report {
         errors: found.errors,
         warnings: found.warnings,
     }
+}
+
+/// The line in a ticket's Context that says it may start the moment the
+/// PR that adds it lands (ticket 0079).
+pub const READY_ON_LANDING: &str = "**Ready on landing:**";
+
+/// Ticket 0079's checks of a PR, against the paths of its base's tree
+/// (`base`, each from the repository's root, `tickets/open/0074-….md`):
+///
+/// - **A split's leftovers.** An open `status: todo` ticket the PR adds
+///   (its id in neither `tickets/open/` nor `tickets/done/` on the base),
+///   not `Parked:`, whose `blocked_by` names at least one blocker and
+///   whose every blocker is this repository's id done on the base or
+///   moved to `done/` by the PR, is ready the moment the PR lands. That
+///   fails unless its Context has a [`READY_ON_LANDING`] line saying why.
+/// - **Follow-ups that name what they leave.** Each ticket in `done/`
+///   that isn't done on the base (moved there, or added there, by the PR)
+///   has a `Follow-ups:` line whose every item starts with an id
+///   (`NNNN`, `engine#NNNN`, `game#NNNN`) or a blocker not yet a ticket
+///   ([`placeholder`]), or that says `none`. Done tickets already on the
+///   base aren't read.
+///
+/// A file that can't be read is [`lint`]'s error, not this one's.
+pub fn landing(tickets: &Path, base: &[String]) -> Vec<String> {
+    let mut unread = Vec::new();
+    let read = read_tickets(tickets, &mut unread);
+    let on_base = |folder: &str| -> BTreeSet<String> {
+        let prefix = format!("tickets/{folder}/");
+        base.iter()
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .filter(|file| !file.contains('/'))
+            .filter_map(|file| file_number(file).map(str::to_owned))
+            .collect()
+    };
+    let (base_open, base_done) = (on_base("open"), on_base("done"));
+    let id_of = |t: &Ticket| t.file_number.clone().unwrap_or_default();
+    // Done here and not on the base: what this PR finishes.
+    let finished: BTreeSet<String> = read
+        .iter()
+        .filter(|t| t.done && !base_done.contains(&id_of(t)))
+        .map(id_of)
+        .collect();
+    let mut errors = Vec::new();
+    for ticket in &read {
+        let id = id_of(ticket);
+        if ticket.done {
+            if finished.contains(&id) {
+                check_follow_ups(ticket, &mut errors);
+            }
+            continue;
+        }
+        let field = |key: &str| ticket.fields.get(key).map_or("", String::as_str);
+        let added = !base_open.contains(&id) && !base_done.contains(&id);
+        if !added || field("status") != "todo" || field("title").starts_with("Parked:") {
+            continue;
+        }
+        let Some(blockers) = list_items(field("blocked_by")) else {
+            continue;
+        };
+        let all_done = !blockers.is_empty()
+            && blockers
+                .iter()
+                .all(|b| base_done.contains(*b) || finished.contains(*b));
+        if all_done && !context_has(&ticket.body, READY_ON_LANDING) {
+            errors.push(format!(
+                "{}: this pull request adds it, and it is ready the moment it lands: its every \
+                 blocker ({}) is done on the base or moved to done/ here. Name what it really \
+                 waits on in `blocked_by` (a ticket's id, or `engine#?<slug>`, `game#?<slug>` \
+                 or `?<slug>` for one not yet written), or say why it may start at once on a \
+                 `{READY_ON_LANDING}` line in its Context",
+                ticket.name,
+                blockers.join(", ")
+            ));
+        }
+    }
+    errors
+}
+
+/// Whether the body's `## Context` section has a line starting `prefix`
+/// (after any list marker).
+fn context_has(body: &str, prefix: &str) -> bool {
+    body.lines()
+        .skip_while(|line| line.trim() != "## Context")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .any(|line| {
+            line.trim_start_matches([' ', '\t', '-'])
+                .starts_with(prefix)
+        })
+}
+
+/// A finished ticket's `Follow-ups:` line names what it leaves: `none`,
+/// or items that each start with an id or a placeholder. The line runs
+/// to a blank line; its list ends at its first sentence's end, so a
+/// sentence after the list isn't read as items ([`follow_up_items`]).
+fn check_follow_ups(ticket: &Ticket, errors: &mut Vec<String>) {
+    let Some(text) = notes_line(&ticket.body, "Follow-ups:") else {
+        // [`lint`] asks for the line.
+        return;
+    };
+    if text
+        .trim_start_matches(['`', '*', '_', ' '])
+        .to_ascii_lowercase()
+        .starts_with("none")
+    {
+        return;
+    }
+    for item in follow_up_items(&text) {
+        let head = item.trim_start_matches(['`', '*', '_', '[']);
+        let token: &str = head
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '#' | '?' | '-')))
+            .next()
+            .unwrap_or_default();
+        let token = token.trim_end_matches('-');
+        let named = is_number(token)
+            || ["engine#", "game#"]
+                .iter()
+                .any(|prefix| token.strip_prefix(prefix).is_some_and(is_number))
+            || placeholder(token).is_some();
+        if !named {
+            errors.push(format!(
+                "{}: the Follow-ups item \"{item}\" names no ticket: start each item with its \
+                 id (NNNN, engine#NNNN, game#NNNN), or `engine#?<slug>`, `game#?<slug>` or \
+                 `?<slug>` for one not yet written, or write `Follow-ups: none`",
+                ticket.name
+            ));
+        }
+    }
+}
+
+/// The text of the completion notes' line starting `prefix`, after it,
+/// with the lines that continue it up to a blank line, joined by spaces.
+fn notes_line(body: &str, prefix: &str) -> Option<String> {
+    let mut lines = body
+        .lines()
+        .skip_while(|line| line.trim() != "## Completion notes")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "));
+    let first = lines.by_ref().find_map(|line| {
+        line.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '*' | '_'))
+            .strip_prefix(prefix)
+            .map(str::to_owned)
+    })?;
+    let mut text = first;
+    for line in lines.take_while(|line| !line.trim().is_empty()) {
+        text.push(' ');
+        text.push_str(line.trim());
+    }
+    Some(text.trim().to_owned())
+}
+
+/// The items of a `Follow-ups:` list: its text up to the first sentence's
+/// end outside parentheses, split outside them at semicolons when it has
+/// one (an item may then hold a comma), else at commas and at ` and `.
+fn follow_up_items(text: &str) -> Vec<String> {
+    let mut depth = 0usize;
+    let semicolons = text.chars().any(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ';' && depth == 0
+    });
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '.' if depth == 0 && chars.peek().is_none_or(|n| n.is_whitespace()) => break,
+            ';' if depth == 0 => {
+                items.push(std::mem::take(&mut current));
+                continue;
+            }
+            ',' if depth == 0 && !semicolons => {
+                items.push(std::mem::take(&mut current));
+                continue;
+            }
+            _ => {}
+        }
+        current.push(c);
+        if depth == 0 && !semicolons && current.ends_with(" and ") {
+            current.truncate(current.len() - " and ".len());
+            items.push(std::mem::take(&mut current));
+        }
+    }
+    items.push(current);
+    items
+        .into_iter()
+        .map(|item| {
+            let item = item.trim();
+            item.strip_prefix("and ").unwrap_or(item).trim().to_owned()
+        })
+        .filter(|item| !item.is_empty())
+        .collect()
 }
 
 /// Splits a ticket file into its frontmatter's fields and its body.
@@ -517,7 +730,15 @@ fn check_blockers<'a>(
         return;
     };
     for item in items {
-        if let Some(number) = item.strip_prefix("engine#")
+        if item.contains('?') {
+            if placeholder(item).is_none() {
+                errors.push(format!(
+                    "{name}: blocked_by \"{item}\" isn't a blocker not yet a ticket: write \
+                     `engine#?<slug>`, `game#?<slug>` or `?<slug>`, the slug lowercase words \
+                     joined by hyphens"
+                ));
+            }
+        } else if let Some(number) = item.strip_prefix("engine#")
             && is_number(number)
         {
             engine_ids.entry(number.to_owned()).or_default().push(name);
@@ -532,10 +753,30 @@ fn check_blockers<'a>(
         } else {
             errors.push(format!(
                 "{name}: blocked_by \"{item}\" is neither this repository's NNNN, \
-                 engine#NNNN nor game#NNNN"
+                 engine#NNNN, game#NNNN nor a ticket not yet written (`engine#?<slug>`, \
+                 `game#?<slug>`, `?<slug>`)"
             ));
         }
     }
+}
+
+/// The slug of a blocker not yet a ticket (ticket 0079): `graph-command`
+/// of `engine#?graph-command`, `game#?<slug>` or `?<slug>`, the slug
+/// lowercase words (letters and digits) joined by hyphens. `None` for
+/// anything else. Such a blocker is never done: when its ticket is
+/// written, its id replaces it.
+pub fn placeholder(item: &str) -> Option<&str> {
+    let rest = ["engine#", "game#"]
+        .iter()
+        .find_map(|prefix| item.strip_prefix(prefix))
+        .unwrap_or(item);
+    let slug = rest.strip_prefix('?')?;
+    let word = |w: &str| {
+        !w.is_empty()
+            && w.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    slug.split('-').all(word).then_some(slug)
 }
 
 /// Whether the body's `## Completion notes` section has a line starting

@@ -640,7 +640,10 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   Shuyi Engine's `main` has it done; one that can't be checked waits,
   with a warning); `human` is its `nick_input` other than `none`;
   `parked` a `Parked:` title; and `reason` is `in progress` or `status:
-  blocked` for a ticket with that status and not parked. So `course`
+  blocked` for a ticket with that status and not parked, else `waits on
+  <slug>, not yet a ticket` for one whose `blocked_by` names a ticket not
+  yet written (`engine#?<slug>`, ticket 0079), which stays in its
+  `waits_for` too. So `course`
   sets a course on this repository's tickets, and `plan` holds one that
   needs Nick.
 - `tickets sessions` names the ticket each session works for

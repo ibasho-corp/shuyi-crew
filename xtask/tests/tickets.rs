@@ -57,6 +57,48 @@ fn ready_is_todo_unparked_and_every_blocker_done() {
     );
 }
 
+/// Ticket 0079: a blocker not yet a ticket is never done, whatever Shuyi
+/// Engine has, and isn't a warning: it is no blocker that can't be checked.
+#[test]
+fn a_blocker_not_yet_a_ticket_is_never_done() {
+    for engine in [
+        &Engine(&["3757"]) as &dyn EngineDone,
+        &Engine(&["?graph-command"]),
+        &Unreachable,
+    ] {
+        let answer = ready(&fixture(), engine).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!ids(&answer.value).contains(&"0013"), "{answer:?}");
+        assert!(
+            !answer.warnings.iter().any(|w| w.contains("0013")),
+            "{answer:?}"
+        );
+    }
+}
+
+/// Ticket 0079's own: 0074 waits on the engine's `graph` command, a
+/// ticket not yet written, by the placeholder, not by its prose.
+#[test]
+fn ticket_0074_waits_on_the_engines_unwritten_ticket() {
+    let tickets = repository().join("tickets");
+    let path = std::fs::read_dir(tickets.join("open"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|f| f.to_string_lossy().starts_with("0074-"))
+        });
+    // Once 0074 is done, its file is in done/ and this has nothing to say.
+    let Some(path) = path else { return };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        text.contains("engine#?graph-command"),
+        "0074's blocked_by lost its placeholder"
+    );
+    let answer = ready(&tickets, &Engine(&[])).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!ids(&answer.value).contains(&"0074"), "{answer:?}");
+}
+
 #[test]
 fn an_engine_blocker_not_done_or_unreadable_is_not_ready() {
     let answer = ready(&fixture(), &Engine(&[])).unwrap_or_else(|e| panic!("{e}"));
@@ -251,6 +293,11 @@ fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
             // No milestone; one of its blockers done, one open.
             {"id": "0012", "title": "Blocked by its status", "waits_for": ["0001"],
              "human": "sign-off", "reason": "status: blocked"},
+            // Ticket 0079: its done blocker dropped, the unwritten one kept,
+            // and said.
+            {"id": "0013", "title": "Waits on an unwritten ticket", "milestone": "0.3.0",
+             "waits_for": ["engine#?graph-command"],
+             "reason": "waits on graph-command, not yet a ticket"},
         ]})
     );
     assert!(

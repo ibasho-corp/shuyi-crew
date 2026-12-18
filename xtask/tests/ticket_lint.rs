@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use xtask::ticket_lint::{EngineTickets, GhEngineTickets, Report, lint};
+use xtask::ticket_lint::{EngineTickets, GhEngineTickets, READY_ON_LANDING, Report, landing, lint};
 
 /// Shuyi Engine with these ticket numbers.
 struct Engine(&'static [&'static str]);
@@ -208,4 +208,116 @@ fn a_blocked_by_entry_is_no_other_half() {
 #[test]
 fn a_folder_with_no_tickets_folder_fails() {
     fails_with("no-such-fixture", "no tickets folder there");
+}
+
+/// Ticket 0079: a blocker not yet a ticket is written by its form.
+#[test]
+fn a_blocker_not_yet_a_ticket_passes_by_its_form() {
+    // `landing-split`'s 0076 waits on `engine#?graph-command`; ENGINE has
+    // no such number, and the lint doesn't ask it.
+    let report = lint(&fixture("landing-split"), &ENGINE);
+    assert!(report.passes(), "{report:?}");
+    assert!(report.warnings.is_empty(), "{report:?}");
+}
+
+#[test]
+fn a_placeholder_of_no_known_form_fails() {
+    fails_with(
+        "bad-placeholder",
+        "blocked_by \"engine#?Graph_Command\" isn't a blocker not yet a ticket",
+    );
+}
+
+/// The base's tree: these paths, under `tickets/`.
+fn base(paths: &[&str]) -> Vec<String> {
+    let mut tree: Vec<String> = paths.iter().map(|p| format!("tickets/{p}")).collect();
+    tree.push("README.md".to_owned());
+    tree
+}
+
+/// The shape of #67: the PR moves 3732 to `done/` and adds 0074 blocked
+/// only by it. 0075 says it is meant to start at once, 0076 waits on a
+/// ticket not yet written, and 0077 is blocked by nothing: they pass.
+#[test]
+fn a_ticket_the_pr_adds_and_unblocks_alone_fails_naming_both_ways_out() {
+    let errors = landing(&fixture("landing-split"), &base(&["open/3732-split.md"]));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let error = &errors[0];
+    assert!(
+        error.starts_with("open/0074-leftover.md: this pull request adds it"),
+        "{error}"
+    );
+    for way_out in ["engine#?<slug>", "?<slug>", READY_ON_LANDING, "(3732)"] {
+        assert!(error.contains(way_out), "{way_out} not in {error}");
+    }
+}
+
+#[test]
+fn a_blocker_done_on_the_base_unblocks_a_ticket_the_pr_adds_too() {
+    let errors = landing(&fixture("landing-split"), &base(&["done/3732-split.md"]));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("open/0074-leftover.md:"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_ticket_already_on_the_base_isnt_a_leftover() {
+    let errors = landing(
+        &fixture("landing-split"),
+        &base(&[
+            "open/3732-split.md",
+            "open/0074-leftover.md",
+            "open/0075-ready.md",
+            "open/0076-placeholder.md",
+            "open/0077-unblocked.md",
+        ]),
+    );
+    assert_eq!(errors, Vec::<String>::new());
+}
+
+#[test]
+fn a_follow_ups_item_that_names_no_ticket_fails() {
+    let errors = landing(
+        &fixture("landing-follow-ups"),
+        &base(&[
+            "open/3732-split.md",
+            "open/0074-leftover.md",
+            "open/0075-command.md",
+        ]),
+    );
+    assert_eq!(
+        errors.len(),
+        2,
+        "only 3732's and 0082's unnamed items: {errors:?}"
+    );
+    assert!(
+        errors[0].starts_with("done/0082-unnamed.md: the Follow-ups item \"the rest of it\""),
+        "{errors:?}"
+    );
+    assert!(
+        errors[1].starts_with(
+            "done/3732-split.md: the Follow-ups item \"the engine's ticket for its answer, \
+             offered as a session of its own\" names no ticket"
+        ),
+        "{errors:?}"
+    );
+    assert!(errors[1].contains("Follow-ups: none"), "{errors:?}");
+}
+
+#[test]
+fn a_ticket_done_on_the_base_isnt_read_again() {
+    let errors = landing(
+        &fixture("landing-follow-ups"),
+        &base(&[
+            "done/3732-split.md",
+            "done/0080-none.md",
+            "done/0081-named.md",
+            "done/0082-unnamed.md",
+            "open/0074-leftover.md",
+            "open/0075-command.md",
+        ]),
+    );
+    assert_eq!(errors, Vec::<String>::new());
 }
