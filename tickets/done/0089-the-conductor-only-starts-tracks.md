@@ -117,7 +117,7 @@ question is left with nobody to ask it.
       with its state's mark; a click on a snag's drafts `What went wrong
       with <title or group>?`, a needs-you desk's nothing; 0086's guard
       holds the desks.
-- [ ] Nick signs off.
+- [x] Nick signs off.
 - [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
@@ -202,7 +202,9 @@ lost its button, and a helper's view in the desktop app has no input
 box. Nick chose workers as desktop sub-sessions, answered from an answer
 box in the pane and never through the conductor: 0097. He also asked
 that the conductor's turns stay short (0098), and that "How much I ask
-you" be a real slider with a default (0099).
+you" be a real slider with a default (0099). He signed off 0089 as it
+is, with answering a needs-you worker in the desktop app moved to 0097
+(2026-12-18).
 
 Follow-ups: 0097 (in the desktop app a worker is a sub-session, answered
 from an answer box in the pane); 0098 (the conductor's turns stay
