@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, afterRefusal, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
+import { SVG_LIMIT, WIDTH, afterRefusal, chipSvg, chipWords, chips, hitMap, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
+import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
-import { LARGEST, LEAKY, MINE, NO_GOAL, SKETCH } from './fixtures'
+import { CROWDED, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -133,4 +134,66 @@ test('an emote sits over its worker, under its room\'s name; the talk bubble ove
   const [y1, top, y2] = [Number(arc![1]), Number(arc![2]), Number(arc![3])]
   expect(Number(bubble![1]) + 16).toBeLessThanOrEqual((y1 + y2 + 6 * top) / 8)
   expect(Number(bubble![1])).toBeGreaterThanOrEqual(0)
+})
+
+/** A number as the drawing rounds it. */
+const round = (v: number) => Math.round(v * 100) / 100
+
+/** A box as the drawing writes it. */
+const drawn = (b: Box) => [round(b.x), round(b.y), round(b.w), round(b.h)]
+
+/** Each worker's body, in the order `mapSvg` draws them: its pose's `<use>` (a typist's first frame). */
+function bodiesIn(source: string): number[][] {
+  const found = source.matchAll(/<use (?:class="chibi-fa" )?href="#chibi-w\d-[a-z]+(?:-a)?" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g)
+  return [...found].map(m => m.slice(1, 5).map(Number))
+}
+
+/** Each emote over a worker, in the order `mapSvg` draws them (the talk bubble is a thread's). */
+function emotesIn(source: string): number[][] {
+  const found = source.matchAll(
+    /href="#chibi-em-(?:needs|snag)" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"|translate\(([\d.-]+) ([\d.-]+)\)"><use class="chibi-turn" href="#chibi-em-wait" width="([\d.-]+)" height="([\d.-]+)"/g,
+  )
+  return [...found].map(m => (m[1] !== undefined ? m.slice(1, 5) : m.slice(5, 9)).map(Number))
+}
+
+/** Whether `inner` lies in `outer`, give or take the drawing's rounding. */
+const within = (inner: Box, outer: Box) =>
+  inner.x >= outer.x - 0.01 && inner.y >= outer.y - 0.01 && inner.x + inner.w <= outer.x + outer.w + 0.01 && inner.y + inner.h <= outer.y + outer.h + 0.01
+
+/** Whether two boxes share any area (touching edges is not overlapping). */
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9
+
+test('one layout draws the workers and places their hit areas (0086\'s guard)', async () => {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, CROWDED]) {
+    const place = placeMap(board)
+    const source = mapSvg(board)
+    const workers = place.rooms.flatMap(r => r.workers)
+    // Every worker the map draws is one `placeMap` placed, where it placed it.
+    expect(workers.length).toBe(board.runs.filter(r => r.state !== 'queued' && r.state !== 'landed').length)
+    expect(bodiesIn(source)).toEqual(workers.map(w => drawn(w.body)))
+    expect(emotesIn(source)).toEqual(workers.flatMap(w => (w.emote === null ? [] : [drawn(w.emote)])))
+    // `hitMap` is the same workers' hit areas.
+    expect(hitMap(board)).toEqual(workers.map(w => ({ item: w.item, hit: w.hit })))
+    const map: Box = { x: 0, y: 0, w: WIDTH, h: place.height }
+    for (const room of place.rooms) {
+      for (const w of room.workers) {
+        expect(within(w.hit, map)).toBe(true)
+        expect(within(w.hit, room.box)).toBe(true)
+        expect(within(w.body, w.hit)).toBe(true)
+        if (w.emote !== null) expect(within(w.emote, w.hit)).toBe(true)
+        // From under the room's name.
+        expect(w.hit.y).toBeGreaterThanOrEqual(room.label.bottom)
+      }
+    }
+    for (const [i, a] of workers.entries()) {
+      for (const b of workers.slice(i + 1)) expect(overlaps(a.hit, b.hit)).toBe(false)
+    }
+  }
+})
+
+test('the guard fails a worker moved without its hit area', async () => {
+  const workers = placeMap(CROWDED).rooms.flatMap(r => r.workers)
+  const moved = { ...workers[3]!.body, x: workers[3]!.body.x + workers[3]!.hit.w }
+  expect(within(moved, workers[3]!.hit)).toBe(false)
+  expect(bodiesIn(mapSvg(CROWDED))[3]).not.toEqual(drawn(moved))
 })

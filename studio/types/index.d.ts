@@ -14,6 +14,12 @@ export type Run = {
   state: RunState
   reason: string | null
   review: 'sign-off' | 'batch' | null
+  /**
+   * The session working it (0086): the id the harness opens its worker by,
+   * a key never drawn nor said; null with none, or idle, queued or landed.
+   * Absent from a CLI before it.
+   */
+  session?: string | null
 }
 
 /** One of the conductor's groups, with the CLI's counts. */

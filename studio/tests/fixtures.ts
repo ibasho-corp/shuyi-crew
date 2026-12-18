@@ -7,7 +7,20 @@ import type { Run, RunState, Snapshot } from '../types'
 const DIGEST = `sha256:${'0'.repeat(64)}`
 
 function run(item: string, state: RunState, group: string | null, title: string | null, reason: string | null = null): Run {
-  return { item, title, group, state, reason, review: null }
+  return { item, title, group, state, reason, review: null, session: null }
+}
+
+/** The session id a fixture gives the run of `item` (0086): never a word the pane may draw. */
+export function sessionOf(item: string): string {
+  return `agent-${item}-5f3c9a`
+}
+
+/** `board` with a session for each run at a desk, as a conductor's helpers would have. */
+export function withSessions(board: Snapshot): Snapshot {
+  return {
+    ...board,
+    runs: board.runs.map(r => (r.state === 'queued' || r.state === 'landed' ? r : { ...r, session: sessionOf(r.item) })),
+  }
 }
 
 /** The sketch's run: 13 pieces of 3D rendering in four groups. */
@@ -103,4 +116,19 @@ export const LEAKY: Snapshot = {
   runs: [run('0601', 'waiting', 'Shadows', 'Edit src/registry.rs', 'reply E212')],
   threads: [],
   groups: [{ name: 'Shadows', ready: 0, running: 0, waiting: 1, landed: 0, line: 'blocked: no-footprint' }],
+}
+
+/** A crowded room (0086): twelve workers at desks in one group, beside a room of one. */
+export const CROWDED: Snapshot = {
+  ...SKETCH,
+  runs: [
+    ...STATES.concat(['needs-you', 'snag']).map((state, i) => run(`07${String(i).padStart(2, '0')}`, state, 'Shadows', `Shadow piece ${i + 1}`)),
+    run('0790', 'working', 'Lighting', 'Shared shader'),
+    run('0791', 'landed', 'Lighting', 'Light probes'),
+  ],
+  threads: [],
+  groups: [
+    { name: 'Shadows', ready: 0, running: 12, waiting: 0, landed: 0, line: null },
+    { name: 'Lighting', ready: 0, running: 1, waiting: 0, landed: 1, line: null },
+  ],
 }
