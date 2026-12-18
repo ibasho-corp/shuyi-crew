@@ -105,5 +105,6 @@ new test passed, and `map.test.ts` passes as it is. CI's `studio` job
 runs them at 2.1.345.
 
 Coordinated: told 0083 (`local_1a06dfac-0152-4fbc-9db9-e9136891c228`), 0079 (`local_6c205062-1afc-4fc7-9316-f936f8e6af3c`) and 0081 (`local_d9e97e83-eeb4-4661-91a6-e7c1fa093859`) before the first edit
+Coordinated: 0084 (CHANGELOG.md: 0080 lands first; 0084 lands after, keeping both bullets)
 
 Follow-ups: none.
