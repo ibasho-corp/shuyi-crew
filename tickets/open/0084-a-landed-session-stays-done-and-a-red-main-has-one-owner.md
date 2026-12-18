@@ -230,8 +230,9 @@ order is a draft.
 - An app setting (auto-archive after a merge): Nick keeps it off.
 - The guard for the class behind this `main` failure: a check that
   compares two files two pull requests can each change, which two green
-  pull requests break together (engine#3906's class). That is 0083's or
-  a ticket after it.
+  pull requests break together (engine#3906's class). 0083 (#92) copied
+  the file again and guards only that instance, so the class needs a
+  ticket of its own.
 - Merging or marking a pull request ready for the user: `land` and
   0053 do that.
 
