@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
+import { SVG_LIMIT, afterRefusal, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
-import { LARGEST, LEAKY, NO_GOAL, SKETCH } from './fixtures'
+import { LARGEST, LEAKY, MINE, NO_GOAL, SKETCH } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -15,6 +15,22 @@ test('the map at the largest board stays under one Svg\'s limit', async () => {
   expect(legendItems(SKETCH).map(item => item.alt)).toEqual([
     '3 at work', '1 needs you', '1 waiting', '1 snag', '3 landed', '4 queued', 'talking',
   ])
+})
+
+test('after a refused edit only the `me` run at work waits, amber; a needs-you or a snag stays', async () => {
+  const waits = (source: string) => source.match(/href="#chibi-w3-wait"/g)?.length ?? 0
+  const drawn = afterRefusal(MINE)
+  expect(drawn.runs.find(run => run.item === '0103')?.state).toBe('waiting')
+  expect(drawn.runs.filter((run, i) => run.state !== MINE.runs[i]!.state).map(run => run.item)).toEqual(['0103'])
+  expect(waits(mapSvg(drawn))).toBe(waits(mapSvg(MINE)) + 1)
+  expect(mapSvg(drawn)).toContain('style="color:#EF9F27;--chibi-screen:#854F0B"><title>Shared shader</title>')
+  // No `me` (no run of this worktree, or a CLI before 0080): nothing changes.
+  expect(afterRefusal(SKETCH)).toEqual(SKETCH)
+  expect(afterRefusal({ ...SKETCH, me: null })).toEqual({ ...SKETCH, me: null })
+  // A `me` run needing the user, or in a snag, keeps its state.
+  for (const item of ['0105', '0109']) {
+    expect(afterRefusal({ ...SKETCH, me: item }).runs).toEqual(SKETCH.runs)
+  }
 })
 
 test('the map draws one ring segment per piece, a room per group, a thread per pair', async () => {

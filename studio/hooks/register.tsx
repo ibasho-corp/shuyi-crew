@@ -19,8 +19,8 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, Run, Snapshot } from '../types'
-import { BAR_HEIGHT, CHIP_HEIGHT, chipSvg, chipWords, chips, legendItems, mapAlt, mapAspect, mapSvg, nextBarSvg, sliderSvg, upNextAlt } from './map'
+import type { Cli, Refusal, Run, Snapshot } from '../types'
+import { BAR_HEIGHT, CHIP_HEIGHT, afterRefusal, chipSvg, chipWords, chips, legendItems, mapAlt, mapAspect, mapSvg, nextBarSvg, sliderSvg, upNextAlt } from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -43,6 +43,12 @@ const PANE = 'studio'
 /** How often the pane refreshes, in milliseconds. */
 const EVERY_MS = 5000
 
+/**
+ * How many of the timer's ticks a refused edit keeps this session's worker
+ * amber on the map, unless a changed snapshot comes first: about a minute.
+ */
+const REFUSAL_TICKS = 12
+
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
 
@@ -58,6 +64,7 @@ const WIDE = 140
 const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
 const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-1' })
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
+const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 
 /** The folder above `dir`, or `dir` at the top. */
@@ -118,6 +125,15 @@ async function crewRuns($: any, root: string): Promise<string | null> {
 
 let isRefreshing = false
 let lastUsage = ''
+/** How many refreshes have started: a refusal lasts until one started after it brings a changed snapshot. */
+let refreshes = 0
+
+/** One tick of the timer: a refused edit's amber fades when its ticks run out. */
+async function tick($: any): Promise<void> {
+  const now: Refusal | null = await read($, refusal)
+  if (now === null) return
+  await update($, refusal, () => (now.ticks <= 1 ? null : { ...now, ticks: now.ticks - 1 }))
+}
 
 /**
  * Reads the snapshot again: first hands the session's usage window to the
@@ -127,6 +143,7 @@ let lastUsage = ''
 async function refresh($: any, root: string): Promise<void> {
   if (isRefreshing) return
   isRefreshing = true
+  const mine = ++refreshes
   try {
     try {
       const usage = JSON.stringify(await $.session.usage())
@@ -149,6 +166,9 @@ async function refresh($: any, root: string): Promise<void> {
     const answer = parseSnapshot(ran.stdout)
     if (answer === null || answer === 'unchanged') return
     await update($, snapshot, () => answer)
+    // The next snapshot that changes ends a refused edit's amber (0080).
+    const held: Refusal | null = await read($, refusal)
+    if (held !== null && mine > held.since && answer.digest !== before?.digest) await update($, refusal, () => null)
     if (before !== null && needsYou(answer) > needsYou(before)) {
       $.ui.toast('A question needs you: it is in the studio pane.')
     }
@@ -206,6 +226,7 @@ export const register: Register = on => {
 
     if (found.canRun) {
       $.clock.every(EVERY_MS, () => {
+        void tick($)
         void refresh($, root)
       })
       void refresh($, root)
@@ -226,6 +247,9 @@ export const register: Register = on => {
         const input = e as { file_path?: string; notebook_path?: string }
         const path = input.file_path ?? input.notebook_path
         if (path === undefined) return ran
+        // The map draws this session's worker amber, waiting, until the
+        // next snapshot that changes or its ticks run out (0080).
+        await update($, refusal, () => ({ since: refreshes, ticks: REFUSAL_TICKS }))
         const text = await userText($, root, path)
         if (text !== null) {
           await update($, refused, rows => ({ ...Object.fromEntries(Object.entries(rows).slice(-49)), [e.tool_use_id]: text }))
@@ -296,7 +320,8 @@ export const register: Register = on => {
     on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
       const { Box, Text } = $.ui.resolve(e)
       if (e.surface === 'mobile') return <Box />
-      const now: Snapshot | null = await read($, snapshot)
+      const fresh: Snapshot | null = await read($, snapshot)
+      const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
       const state: Cli | null = await read($, cli)
       if (now === null) {
         const why = state?.canRun === false ? "shuyi-crew can't run here." : 'Reading the studio…'

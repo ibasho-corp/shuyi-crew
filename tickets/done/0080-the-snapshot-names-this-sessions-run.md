@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-18
 ---
 
 # 0080 — The pane's snapshot names this worktree's run
@@ -61,12 +61,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `status --pane --json` run in a run's worktree names that run as
+- [x] `status --pane --json` run in a run's worktree names that run as
       `me`, and in a worktree with no open run `me` is `null`.
-- [ ] After a refused edit, the studio map draws that session's worker
+- [x] After a refused edit, the studio map draws that session's worker
       amber, in the waiting pose, and the row keeps the CLI's user text.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
-      studio`.
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+      studio` (CI's `studio` job, at the pinned Claude Code; see the
+      notes).
 
 ## Tests required
 
@@ -75,4 +76,35 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`status --pane --json` gains `me`: the planner's `PaneInput` takes the
+item of the open run on the worktree's branch (`git symbolic-ref`, then
+the journal's open starts), and `pane` keeps it only when that run is on
+the board. A detached `HEAD`, `main` or a branch with no open run gives
+`null`; a git failure is a warning and `null`, as the snapshot still
+draws. The schema requires it, and `docs/status.md` says what it is for.
+
+**The digest keeps `me`.** A branch switched in a worktree changes `me`
+with no journal event, so a digest without it would let `--since` answer
+`unchanged` over a stale `me`. Two worktrees of one store may then give
+two digests, and nothing compares them: each session's pane asks with
+its own (`docs/status.md`, *No clock*; the schema's description).
+
+The mod keeps a `refusal` atom, set on a refused edit: the map (and the
+pane's dots) draw the `me` run, while `working`, as `waiting`
+(`afterRefusal` in `map.ts`, pure). It ends at the first snapshot that
+changes from a refresh begun after the refusal, or after 12 ticks of
+the 5 s timer (about a minute). A needs-you or snag `me` run keeps its
+state: they outrank waiting.
+
+**The plugin test, locally.** This machine's Claude Code is 2.1.291,
+older than the plugin's `engines.claude-code` (2.1.345, CI's pin), and
+its harness refuses the mod's hooks module on `main` too (a nested hook
+redeclaring `$` and `next`, a `Button` with a child). So the plugin test
+was run here only with a throwaway patch of those (not committed): the
+new test passed, and `map.test.ts` passes as it is. CI's `studio` job
+runs them at 2.1.345.
+
+Coordinated: told 0083 (`local_1a06dfac-0152-4fbc-9db9-e9136891c228`), 0079 (`local_6c205062-1afc-4fc7-9316-f936f8e6af3c`) and 0081 (`local_d9e97e83-eeb4-4661-91a6-e7c1fa093859`) before the first edit
+Coordinated: 0084 (CHANGELOG.md: 0080 lands first; 0084 lands after, keeping both bullets)
+
+Follow-ups: none.

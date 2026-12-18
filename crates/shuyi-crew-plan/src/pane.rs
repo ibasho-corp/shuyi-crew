@@ -368,6 +368,9 @@ pub struct PaneInput {
     pub ids: Vec<String>,
     /// The run branches.
     pub branches: Vec<String>,
+    /// The item of the open run on the branch of the worktree the command
+    /// runs in (ticket 0080), if one is.
+    pub me: Option<String>,
 }
 
 /// One run on the board.
@@ -427,11 +430,15 @@ pub struct Pane {
     pub groups: Vec<GroupCount>,
     /// The journal events since the last plan written, `null` when none was.
     pub plan_age: Option<u64>,
+    /// The `item` of the run of the worktree the command runs in (ticket
+    /// 0080): a key, never drawn; `null` when no run on the board is its.
+    pub me: Option<String>,
 }
 
 /// The snapshot of `input`. Every user string (the goal, a title, a
 /// group's name or line, a reason) passes [`check`] against the input's
-/// ids and branches, or is `null`.
+/// ids and branches, or is `null`. `me` names a run on the board, or is
+/// `null`.
 pub fn pane(input: &PaneInput) -> Pane {
     let known = Known {
         ids: &input.ids,
@@ -442,7 +449,7 @@ pub fn pane(input: &PaneInput) -> Pane {
             .map(ToOwned::to_owned)
     };
     let grouping = &input.grouping;
-    let runs = input
+    let runs: Vec<PaneRun> = input
         .items
         .iter()
         .filter_map(|item| {
@@ -456,6 +463,11 @@ pub fn pane(input: &PaneInput) -> Pane {
             })
         })
         .collect();
+    let me = input
+        .me
+        .as_ref()
+        .filter(|me| runs.iter().any(|r| r.item == **me))
+        .cloned();
     let tallies: Vec<(String, Option<Tally>)> = input
         .items
         .iter()
@@ -479,6 +491,7 @@ pub fn pane(input: &PaneInput) -> Pane {
         reviews: Reviews::default(),
         groups,
         plan_age: input.plan_age,
+        me,
     }
 }
 
@@ -842,5 +855,23 @@ mod tests {
         assert_eq!(p.groups[1].name, None);
         assert_eq!((p.questions, p.reviews), (0, Reviews::default()));
         assert!(p.runs.iter().all(|r| r.review.is_none()));
+        assert_eq!(p.me, None);
+    }
+
+    /// `me` names this worktree's run when it is on the board, else `null`.
+    #[test]
+    fn me_names_a_run_on_the_board_or_nothing() {
+        let input = |me: Option<&str>| PaneInput {
+            items: vec![PaneItem {
+                id: "0001".to_owned(),
+                title: None,
+                signals: with(None, "o"),
+            }],
+            me: me.map(ToOwned::to_owned),
+            ..PaneInput::default()
+        };
+        assert_eq!(pane(&input(Some("0001"))).me.as_deref(), Some("0001"));
+        assert_eq!(pane(&input(Some("0009"))).me, None);
+        assert_eq!(pane(&input(None)).me, None);
     }
 }

@@ -1,6 +1,7 @@
 // Shuyi Studio's state contract: what the mod keeps in `$.state` for the
 // session. The snapshot is the CLI's answer, kept as it came; the mod
-// holds no state of its own beyond what it last read (ADR-0187 §6).
+// holds no state of its own beyond what it last read (ADR-0187 §6), and
+// the one fact no snapshot can carry: this session's last refused edit.
 
 /** A run's state, as the snapshot gives it. */
 export type RunState = 'working' | 'needs-you' | 'waiting' | 'snag' | 'landed' | 'queued'
@@ -51,7 +52,16 @@ export type Snapshot = {
   reviews: { waiting: number; batch: number }
   groups: Group[]
   plan_age: number | null
+  /** The `item` of this worktree's run, a key never drawn (0080); absent from a CLI before it. */
+  me?: string | null
 }
+
+/**
+ * This session's last refused edit (0080), which the CLI's snapshot can't
+ * show, as a refused check writes no journal event: the refresh it came
+ * after, and the timer's ticks left before the map stops drawing it.
+ */
+export type Refusal = { since: number; ticks: number }
 
 /** What the mod found when the session started in a Crew repository. */
 export type Cli = {
@@ -72,6 +82,8 @@ declare module 'claude-code' {
       cli: Shaped<Cli | null>
       /** The CLI's user text of each refused edit, by its tool call's id. */
       refused: Shaped<Record<string, string>>
+      /** This session's last refused edit, while the map still draws it amber. */
+      refusal: Shaped<Refusal | null>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
     }
