@@ -1219,6 +1219,69 @@ fn the_pane_names_this_worktrees_run_as_me() {
     let _ = fs::remove_dir_all(&wt);
 }
 
+/// Ticket 0086: each run's `session` is the handle `journal start
+/// --session` recorded for its open start, a successor's once one came;
+/// `null` with no handle, while idle, and for a queued or a landed run.
+#[test]
+fn the_pane_names_each_open_runs_session_and_none_for_the_rest() {
+    let dir = folder("pane-session");
+    project(&dir, 3);
+    apart(&dir, 3);
+    ok(&dir, &["plan", "--agents", "3"]);
+    let t1 = worktree(&dir, "t0001-a");
+    let t2 = worktree(&dir, "t0002-b");
+    ok(&t1, &["journal", "start", "0001", "--session", "a1"]);
+    ok(&t2, &["journal", "start", "0002"]);
+    let (snapshot, _) = pane(&dir, &[]);
+    assert_eq!(run_of(&snapshot, "0001")["session"], "a1", "{snapshot}");
+    // A start with no handle.
+    assert_eq!(run_of(&snapshot, "0002")["session"], Value::Null);
+    // Queued: no session at work.
+    assert_eq!(run_of(&snapshot, "0003")["state"], "queued");
+    assert_eq!(run_of(&snapshot, "0003")["session"], Value::Null);
+
+    // Its session ended unfinished: idle, a successor due, so none.
+    ok(
+        &dir,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "ended-unfinished",
+            "--branch",
+            "t0001-a",
+        ],
+    );
+    let (idle, _) = pane(&dir, &[]);
+    assert_eq!(run_of(&idle, "0001")["session"], Value::Null, "{idle}");
+    // `session` is in the digest.
+    assert_ne!(idle["digest"], snapshot["digest"]);
+
+    // The successor's handle wins over the start's.
+    ok(&t1, &["journal", "start", "0001", "--session", "a2"]);
+    let (resumed, _) = pane(&dir, &[]);
+    assert_eq!(run_of(&resumed, "0001")["session"], "a2", "{resumed}");
+
+    // Landed: none.
+    ok(
+        &dir,
+        &["journal", "finish", "0001", "landed", "--branch", "t0001-a"],
+    );
+    let (landed, _) = pane(&dir, &[]);
+    assert_eq!(run_of(&landed, "0001")["state"], "landed", "{landed}");
+    assert_eq!(run_of(&landed, "0001")["session"], Value::Null);
+
+    // The board's other runs: no start recorded a handle.
+    let other = folder("pane-session-board");
+    board(&other);
+    let (b, _) = pane(&other, &[]);
+    for run in b["runs"].as_array().into_iter().flatten() {
+        assert_eq!(run["session"], Value::Null, "{run}");
+    }
+    let _ = fs::remove_dir_all(&t1);
+    let _ = fs::remove_dir_all(&t2);
+}
+
 #[test]
 fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
     let dir = folder("pane-groups");

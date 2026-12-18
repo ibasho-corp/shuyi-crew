@@ -164,13 +164,24 @@ The answer, its schema
 | `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
-| `runs` | each piece on the board (the course's items, or the last plan's, then the open runs' and, with no course, those landed in this stretch): its `item` (a key, never drawn), `title`, `group`, `state`, `reason` and `review` |
+| `runs` | each piece on the board (the course's items, or the last plan's, then the open runs' and, with no course, those landed in this stretch): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review` and `session` |
 | `threads` | each pair of runs that talk and its unread count (3730): `[]` until 3730 |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
 | `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a run open, held in the last plan, and landed in this stretch; the items in no group count under `name: null` |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
+
+**A run's `session`** (ticket 0086) is the journal's handle for the
+item's open start: the one `journal start <item> --session <handle>`
+recorded, a successor's once one came. The conductor records its
+sub-agent tool's own id there (in Claude Code the Agent tool's
+`agentId`, the `id` `$.agent.list()` gives), so the mod opens that
+worker when the person clicks it on the map. It is `null` with no
+handle, when the run is idle (a session of it ended and a successor is
+due: opening the old one could resume a cut-off turn), and for a queued
+or a landed run, none of which has a session at work. Like `item`, a key:
+never drawn, never in a user string, and in the digest.
 
 **`me`** is how the mod knows which worker is this session's without
 working it out from a branch's name or the journal (ADR-0187 §6). A

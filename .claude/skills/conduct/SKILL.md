@@ -108,7 +108,10 @@ degrades to the CLI's own check, never to no check.
      background, its prompt starting with `/work-ticket <item>`, then
      its `shuyi-crew context <item>` pack, then the brief. Record its
      handle: `shuyi-crew journal start <item> --session <handle>` in its
-     worktree.
+     worktree. The handle is the sub-agent tool's own id for the worker
+     (in Claude Code, the Agent tool's `agentId`, the `id`
+     `$.agent.list()` gives), never a name of your own: the studio pane
+     opens the worker you click on its map by it.
 4. **Wait on the journal, not on a return.** Where the harness notifies
    on a background command's exit, run `shuyi-crew watch --until-event
    --after E<n>` in the background (`--fetch` too for a project landing

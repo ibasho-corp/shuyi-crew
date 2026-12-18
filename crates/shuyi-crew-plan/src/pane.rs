@@ -348,6 +348,12 @@ pub struct PaneItem {
     pub title: Option<String>,
     /// What the store says of it.
     pub signals: Signals,
+    /// The handle the journal holds for its open start (ticket 0086): a
+    /// successor's when one came, else the start's own; `None` without one.
+    pub session: Option<String>,
+    /// Its open start is idle: a session of it ended and a successor is
+    /// due, so opening the recorded one could resume a cut-off turn.
+    pub idle: bool,
 }
 
 /// What the program read, for [`pane`].
@@ -388,6 +394,10 @@ pub struct PaneRun {
     pub reason: Option<String>,
     /// The review it waits for (0054's): `null` until 0054.
     pub review: Option<String>,
+    /// The session working it (ticket 0086): the journal's handle for its
+    /// open start, the id the harness opens it by. A key, never drawn;
+    /// `null` with no handle, when the run is idle, queued or landed.
+    pub session: Option<String>,
 }
 
 /// Two runs that talk, and the unread messages between them (3730's):
@@ -435,6 +445,16 @@ pub struct Pane {
     pub me: Option<String>,
 }
 
+/// The session a run's worker can be opened by (ticket 0086): its open
+/// start's handle, unless the run is idle (its session ended and a
+/// successor is due), queued or landed, none of which has a session at
+/// work to open.
+fn session(item: &PaneItem, state: RunState) -> Option<String> {
+    let opens =
+        item.signals.open && !item.idle && !matches!(state, RunState::Queued | RunState::Landed);
+    item.session.clone().filter(|_| opens)
+}
+
 /// The snapshot of `input`. Every user string (the goal, a title, a
 /// group's name or line, a reason) passes [`check`] against the input's
 /// ids and branches, or is `null`. `me` names a run on the board, or is
@@ -453,13 +473,15 @@ pub fn pane(input: &PaneInput) -> Pane {
         .items
         .iter()
         .filter_map(|item| {
+            let state = run_state(&item.signals)?;
             Some(PaneRun {
-                state: run_state(&item.signals)?,
+                state,
                 item: item.id.clone(),
                 title: plain(item.title.as_deref()),
                 group: plain(grouping.group_of(&item.id).map(|g| g.name.as_str())),
                 reason: plain(grouping.line_of(&item.id)),
                 review: None,
+                session: session(item, state),
             })
         })
         .collect();
@@ -824,6 +846,7 @@ mod tests {
             id: id.to_owned(),
             title: Some(title.to_owned()),
             signals: signals(Some(row)),
+            ..PaneItem::default()
         };
         let input = PaneInput {
             goal: Some("3D rendering".to_owned()),
@@ -866,6 +889,7 @@ mod tests {
                 id: "0001".to_owned(),
                 title: None,
                 signals: with(None, "o"),
+                ..PaneItem::default()
             }],
             me: me.map(ToOwned::to_owned),
             ..PaneInput::default()
@@ -873,5 +897,44 @@ mod tests {
         assert_eq!(pane(&input(Some("0001"))).me.as_deref(), Some("0001"));
         assert_eq!(pane(&input(Some("0009"))).me, None);
         assert_eq!(pane(&input(None)).me, None);
+    }
+
+    /// Ticket 0086: a run's `session` is its open start's handle, and
+    /// `null` with none, when the run is idle, queued or landed.
+    #[test]
+    fn session_is_the_open_starts_handle_unless_idle_queued_or_landed() {
+        let item = |facts: &str, row: Option<Row>, session: Option<&str>, idle: bool| PaneItem {
+            id: "0001".to_owned(),
+            title: None,
+            signals: with(row, facts),
+            session: session.map(ToOwned::to_owned),
+            idle,
+        };
+        let session_of = |i: PaneItem| {
+            pane(&PaneInput {
+                items: vec![i],
+                ..PaneInput::default()
+            })
+            .runs
+            .first()
+            .and_then(|r| r.session.clone())
+        };
+        let s = Some("a1");
+        let want = Some("a1".to_owned());
+        // Open, in any state a worker is at: working, waiting, needs-you, snag.
+        assert_eq!(session_of(item("o", None, s, false)), want);
+        assert_eq!(session_of(item("or", None, s, false)), want);
+        assert_eq!(session_of(item("oq", None, s, false)), want);
+        assert_eq!(session_of(item("oc", None, s, false)), want);
+        // No handle, idle, queued (no run open) or landed: none.
+        assert_eq!(session_of(item("o", None, None, false)), None);
+        assert_eq!(session_of(item("o", None, s, true)), None);
+        assert_eq!(session_of(item("", Some(Row::Run), s, false)), None);
+        assert_eq!(session_of(item("l", None, s, false)), None);
+        // A hold with no run open: no session at work.
+        assert_eq!(
+            session_of(item("", Some(Row::Held(Code::Human)), s, false)),
+            None
+        );
     }
 }
