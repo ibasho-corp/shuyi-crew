@@ -10,6 +10,16 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `shuyi-crew fix claim|who|release|wait` gives a check that fails on
+  `main` one owner: a claim, `refs/shuyi-crew/fixes/<key>`, keyed by the
+  check's name as CI prints it, that every later session finds. The
+  first claim wins (exit 3 `taken` names the owner), a branch whose pull
+  request merged can't claim, a stale claim is taken over with a leased
+  push, and `wait` returns 0 when the fix lands, 5 when nobody fixes it
+  any more. `announce` prints the open claims in its text and its JSON
+  (`fixes`), and `announce --step` says a landed session takes no new
+  work, a red check is claimed or waited on, and the pull request agreed
+  to land second is a draft until the first lands (0084).
 - Shuyi Studio for Claude Code ships beside it, in `studio/`: the
   plugin `shuyi-studio`, whose settings hooks call `shuyi-crew hook
   claude-code` before an edit, a `git` command and the conductor's

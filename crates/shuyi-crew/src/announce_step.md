@@ -50,7 +50,8 @@ repository's `shuyi-crew.ron` names its own `commands.sessions`.
   line: `[shuyi-reply] <your item> → <its item>: me too: <files,
   what>`. On **me too** the two agree who builds the shared piece (by
   default the one further along; a tie goes to the lower id) and its
-  shape; the other writes against it and lands after. On **tell me**
+  shape; the other writes against it and lands second, and the answer
+  names which lands second (*An agreement names its order*, below). On **tell me**
   the owner sends the choice when it is made. On **concern** the
   receiver answers before its next commit to that file, saying what it
   does.
@@ -62,4 +63,61 @@ repository's `shuyi-crew.ron` names its own `commands.sessions`.
 - **The record:** one `Coordinated:` line per agreement in the pull
   request's body and the completion notes, `Coordinated: <its item>
   (<who builds the shared piece; who writes against it and lands
-  after>)`.
+  second>)`.
+
+### An agreement names its order
+
+- **Which lands second** is named in the agreement, by the default
+  owner above: the owner lands first. An agreement such as "whichever
+  lands second does X" is refused: a session that receives one answers
+  with the order.
+- **The pull request that lands second is a draft** when its session
+  has work to do once the first lands (copy a file, regenerate one,
+  adapt to a signature): it opens it with `gh pr create --draft` and a
+  line `Waits on: #N (builds-on)` in its body, and sends the first's
+  session `[shuyi-reply] <your item> → <its item>: waits for yours to
+  land`. On `[shuyi-landed] <its item> merged <sha>` it runs `git merge
+  origin/main` and the checks, pushes, then `gh pr ready`. The user
+  merges whatever is green and never picks an order.
+- **An agreement that leaves neither side work** after the other lands
+  makes no draft: two green pull requests merge in any order.
+
+### A check that fails on main: claim it or wait for it
+
+A check that fails on `main` has one owner, a claim every session finds
+without a message (`shuyi-crew fix`). `<check>` is the failing check's
+own name, as CI or the test runner prints it.
+
+- **Before** writing, suggesting or asking for a fix of a check that
+  fails on `main` too, run `shuyi-crew fix who <check>`. `announce`
+  prints the open claims too.
+- **Someone owns it:** make your pull request a draft with `Waits on:
+  #<pr> (fixes: <check>)` in its body, run `shuyi-crew fix wait <check>`
+  in the background, and suggest no session to fix it. Its exit wakes
+  you: 0, the fix landed (`git merge origin/main`, the checks, push,
+  `gh pr ready`); 5, nobody fixes it any more (claim it).
+- **Nobody owns it:** the session that will write the fix claims it
+  from the fix's own branch, `shuyi-crew fix claim <check> --seen <the
+  main commit it fails on> --why <text> [--pr <n>]`: a fresh session,
+  on its own ticket and a branch from the current `origin/main`, or this
+  session when the fix is its own next step. Never ask the session whose
+  pull request broke `main`: who broke it says nothing of who fixes it.
+- **While you own a claim**, answer every `[shuyi-intent]` you receive,
+  whatever its files, in one line: `[shuyi-fix] <owner item> fixing
+  <check> on main since <sha> (#<pr>): your push fails it until #<pr>
+  lands; don't fix or suggest it; fix wait <check>`. The claim is the
+  truth and this line a courtesy: a session that never gets it still
+  finds the claim. Once the fix lands, `shuyi-crew fix release <check>
+  --landed <its merge commit>`; if you stop first, `--gave-up`.
+
+### A landed session stays done
+
+- Once your item has landed and its `[shuyi-landed]` lines are sent,
+  you take no new work from a peer: no fix, no new ticket, no new
+  branch. Only the user gives you new work.
+- A peer's request then gets one line and nothing more: `[shuyi-reply]
+  <item>: done, merged <sha>; I take no new work: run shuyi-crew fix
+  who <check>, and claim it in a fresh session if nobody has`.
+- A promise you made that still needed work after your landing goes to
+  whoever owns the fix. It never brings you back. `fix claim` refuses a
+  branch whose pull request merged.

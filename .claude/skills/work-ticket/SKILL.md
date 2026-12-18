@@ -220,23 +220,39 @@ this worktree's own build, never a global install (`AGENTS.md`,
    **Keep the other sessions told** as that step says: a file your
    opening message didn't name, a choice a session asked to hear, and
    an answer to each incoming `[shuyi-intent]` that overlaps yours.
-   On a **me too**, the side that writes against the shared piece and
-   lands after subscribes to the other the same way (step 1, *Waiting on
-   an overlap*: `waits for yours to land`), and makes its rebase on
-   `origin/main` and its PR's last push on `[shuyi-landed]`, rather than
-   waiting to be told by the user.
+   On a **me too**, the answer names which side lands second (the owner
+   of the shared piece lands first: that step's *An agreement names its
+   order*); "whichever lands second does X" is refused, and answered
+   with the order. The side that writes against the shared piece and
+   lands second subscribes to the other the same way (step 1, *Waiting
+   on an overlap*: `waits for yours to land`). When it has work to do
+   once the first lands (copy a file, regenerate one, adapt to a
+   signature), its PR is a draft, `gh pr create --draft` with `Waits on:
+   #N (builds-on)` (step 6); on `[shuyi-landed]` it merges `origin/main`,
+   runs step 4's checks, pushes, then `gh pr ready`, rather than waiting
+   to be told by the user. The user merges whatever is green and never
+   picks an order. An agreement that leaves neither side such work makes
+   no draft.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the
    acceptance criteria and tick each box honestly.
-   A check that fails on `main` too isn't this ticket's: before you
-   ticket it, check the work in flight, since another session may be
-   fixing it already (ticket 0067). `gh run list --branch main` says
-   since when `main` fails; `gh pr list --state open` and `cargo xtask
-   next-id ticket --dry-run` (its skipped ids, each with its branch)
-   say who is on it. One already being fixed is named in the completion
-   notes, not ticketed again; otherwise `write-ticket`, whose first step
-   searches the same.
+   A check that fails on `main` too isn't this ticket's. Before you
+   write, suggest or ask for anything about it, run `shuyi-crew fix who
+   <check>`, `<check>` its name as CI prints it (ticket 0084; `announce`
+   prints the open claims too). A claim, not a guess from the open PRs,
+   says who fixes it:
+   - **Someone owns it:** your PR waits as a draft, `Waits on: #<pr>
+     (fixes: <check>)` (step 6), `shuyi-crew fix wait <check>` runs in
+     the background, and no session is asked to fix it. Name the claim
+     in the completion notes; don't ticket it again.
+   - **Nobody owns it:** the session that will write the fix claims it
+     from the fix's own branch, `shuyi-crew fix claim <check> --seen <the
+     main commit it fails on> --why <text>`: a fresh session on its own
+     ticket (`write-ticket`, whose first step searches the work in
+     flight, 0067), its branch from the current `origin/main`; or this
+     session, on such a branch, when the fix is its own next step. Never
+     ask the session whose PR broke `main`.
 5. **Archive** in the same PR: fill in the completion notes, then run
    `cargo xtask ticket done <NNNN>`. It sets `status: done` and
    `completed:` to today (UTC; `--date YYYY-MM-DD` names another day),
@@ -301,10 +317,19 @@ this worktree's own build, never a global install (`AGENTS.md`,
    - **A PR that is red because of a failure another PR #N fixes** (a
      check failing on `main`, or one another PR's change breaks): it
      waits as a draft, with `Waits on: #N (fixes: <the failing check>)`
-     in its body. One message goes to the session that owns #N (or must
-     write the fix), naming the failing check, unless that is this
-     session. Once #N merges: `git merge origin/main`, step 4's checks,
-     push, `gh pr ready <this PR>`.
+     in its body, and `shuyi-crew fix wait <check>` in the background.
+     #N is the PR of the check's claim (`shuyi-crew fix who <check>`,
+     step 4): no session is asked to fix it, and the claim's owner
+     answers your `[shuyi-intent]` with a `[shuyi-fix]` line. Once #N
+     merges: `git merge origin/main`, step 4's checks, push, `gh pr
+     ready <this PR>`.
+   - **Your PR merged** and its `[shuyi-landed]` lines are sent: this
+     session takes no new work from a peer (no fix, no new ticket, no new
+     branch), only from the user. A peer's request gets one line,
+     `[shuyi-reply] <NNNN>: done, merged <sha>; I take no new work: run
+     shuyi-crew fix who <check>, and claim it in a fresh session if
+     nobody has`. A promise that still needed work after the landing goes
+     to the fix's owner; `fix claim` refuses a merged branch.
    - **The suffix** is `(builds-on)` or `(fixes: <check>)`, the words
      3752 gives a wait's reason. Read a `Waits on` line without one as
      `builds-on`: a `fixes` wait names its failure.
