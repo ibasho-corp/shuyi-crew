@@ -170,6 +170,14 @@ The answer, its schema
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
 | `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a run open, held in the last plan, and landed in this stretch; the items in no group count under `name: null` |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
+| `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
+
+**`me`** is how the mod knows which worker is this session's without
+working it out from a branch's name or the journal (ADR-0187 §6). A
+refused edit (`claim --check`) claims nothing and writes no journal
+event, so that run's `state` stays `working`; the mod keeps the refusal's
+time itself and draws the `me` run's worker amber, in the waiting pose,
+while it is recent.
 
 **A run's state** is the first that holds of needs-you (a hold for the
 user, `human` or `question`, or a posted question), snag (a failing
@@ -193,6 +201,9 @@ names that run by its group.
 
 **No clock.** Ages are event counts, as in `status`. The `digest` is
 SHA-256 of the answer's JSON without `schema`, `digest` and `cap`'s
-`usage` and `why`; two calls on one store give the same bytes, and
-`--since <digest>` answers `{"unchanged":"<digest>"}` when nothing
-changed.
+`usage` and `why`; two calls on one store from one worktree give the
+same bytes, and `--since <digest>` answers `{"unchanged":"<digest>"}`
+when nothing changed. `me` is in the digest: a branch switched in a
+worktree changes it with no journal event, and `--since` must not hide
+that. So two worktrees of one store may give two digests; nothing
+compares them, as each session's pane asks with its own.

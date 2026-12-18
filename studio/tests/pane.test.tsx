@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { LARGEST, NO_GOAL, SKETCH } from './fixtures'
+import { LARGEST, MINE, NO_GOAL, SKETCH } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -234,6 +234,42 @@ test('a refused edit\'s row shows the CLI\'s user text, display-only', async ($,
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()
   }
+})
+
+test('a refused edit draws this session\'s worker amber, waiting, until the next snapshot that changes', async ($, on) => {
+  const m: Machine = { board: MINE, ran: [], said: [] }
+  machine(on, m)
+  let id = ''
+  on('tool.call', (_: unknown, e: { tool_use_id: string }) => {
+    id = e.tool_use_id
+    return { deny: 'refused: this write needs what another run holds:\n  own:rules.txt is held exclusively' }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  const map = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    const source = String((await ui.findAll({ type: 'Svg' }))[0]?.props.source)
+    await ui.unmount()
+    return source
+  }
+  const mine = /style="color:(#[0-9A-F]+)[^"]*"><title>Shared shader<\/title><use[^>]*href="#([\w-]+?)(?:-a)?"/
+  expect((await map()).match(mine)?.slice(1)).toEqual(['#378ADD', 'chibi-w1-type'])
+  await $.tool.call({ tool: 'Edit', file_path: 'rules.txt', old_string: 'a', new_string: 'b' } as any)
+  expect((await map()).match(mine)?.slice(1)).toEqual(['#EF9F27', 'chibi-w3-wait'])
+  // The row keeps the CLI's user text.
+  const row = {
+    plugin: 'shuyi-studio',
+    component: 'ToolUse',
+    requestId: id,
+    props: { tool_use_id: id, tool: 'Edit', input: { file_path: 'rules.txt' }, isRunning: false, isErrored: true, isInterrupted: false },
+  } as const
+  const ui = await $.ui.mount({ ...row, surface: 'desktop' } as any)
+  expect(await ui.find({ type: 'Text', text: /Nothing for you to do/ })).not.toBe(undefined)
+  await ui.unmount()
+  // A changed snapshot ends it: the worker is at work again.
+  m.board = { ...MINE, digest: `sha256:${'1'.repeat(64)}`, plan_age: 4 }
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  expect((await map()).match(mine)?.slice(1)).toEqual(['#378ADD', 'chibi-w1-type'])
 })
 
 test('an edit the CLI let through keeps its own row', async ($, on) => {

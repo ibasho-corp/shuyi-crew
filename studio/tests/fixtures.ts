@@ -82,6 +82,9 @@ export const LARGEST: Snapshot = {
   ],
 }
 
+/** The sketch from the worktree of 0103's run, at work on the shared shader: `me` names it (0080). */
+export const MINE: Snapshot = { ...SKETCH, me: '0103' }
+
 /** A board with no course: no goal, no groups named, nothing landed yet. */
 export const NO_GOAL: Snapshot = {
   ...SKETCH,

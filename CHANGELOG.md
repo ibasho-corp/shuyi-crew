@@ -10,6 +10,11 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `status --pane --json` names the run of the worktree it runs in as
+  `me` (its `item`), `null` on a branch with no open run or a detached
+  `HEAD`; `me` is in the digest. Shuyi Studio's map draws that run's
+  worker amber, in the waiting pose, after a refused edit, until the
+  next snapshot that changes or about a minute (0080).
 - Shuyi Studio for Claude Code ships beside it, in `studio/`: the
   plugin `shuyi-studio`, whose settings hooks call `shuyi-crew hook
   claude-code` before an edit, a `git` command and the conductor's
