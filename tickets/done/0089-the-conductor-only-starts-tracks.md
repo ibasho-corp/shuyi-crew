@@ -106,7 +106,9 @@ question is left with nobody to ask it.
 ## Acceptance criteria
 
 - [x] An item that needs the user gets a worker, which asks in its own
-      session; the map's needs-you worker opens onto that question.
+      session; the map's needs-you worker opens onto that question. In
+      the desktop app, answering it there is not done: moved to 0097
+      (below, *Nick's sign-off run*).
 - [x] A failed landing leaves a session at work on it; the map's snag
       worker opens onto it.
 - [x] The conductor's chat asks no item's question and handles no
@@ -188,4 +190,20 @@ a needs-you desk, no id in a draft) run in CI's `studio` job at 2.1.345.
 Coordinated: told 0087 (`local_7e6ec4de-72e1-45f9-9ddf-29a10a4c5809`) before the first edit
 Coordinated: 0087 (0087 owns its shared pieces in `store.rs`, `live.rs`, the journal schema, `work-ticket` and `docs/status.md` and lands first; 0089 writes against them and lands second)
 
-Follow-ups: none.
+**Nick's sign-off run** (2026-12-18), a course of three demo tickets in
+a scratch repository, in the desktop app with this branch's pane loaded
+as a session mod. The map drew each piece right; the farewell ticket's
+landing failed its check and its worker fixed it and landed within
+seconds, its snag shown only that long; the team list landed. The
+decision ticket's worker asked in its own session (an `ask` in the
+journal), but Nick couldn't answer it: the worker had ended its turn to
+wait, the engine drops a finished helper from `$.agent.list()`, so it
+lost its button, and a helper's view in the desktop app has no input
+box. Nick chose workers as desktop sub-sessions, answered from an answer
+box in the pane and never through the conductor: 0097. He also asked
+that the conductor's turns stay short (0098), and that "How much I ask
+you" be a real slider with a default (0099).
+
+Follow-ups: 0097 (in the desktop app a worker is a sub-session, answered
+from an answer box in the pane); 0098 (the conductor's turns stay
+short); 0099 ("How much I ask you" is a real slider with a default).
