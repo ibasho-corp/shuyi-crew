@@ -5,10 +5,10 @@ type: research
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0046"]
 nick_input: decision
-completed:
+completed: 2026-12-18
 ---
 
 # 0081 — Research: click a worker on the studio map to open its session
@@ -74,12 +74,15 @@ click, and whether the build ticket it writes starts.
 
 ## Acceptance criteria
 
-- [ ] The report says, for each way tried, the frame rate, whether a click
+- [x] The report says, for each way tried, the frame rate, whether a click
       lands on the right worker at three pane widths, and what the
-      terminal and VS Code draw, each with its date.
-- [ ] It recommends one way, and the build ticket for it is written.
-- [ ] Nick decides which way.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+      terminal and VS Code draw, each with its date. (On screen at the
+      docked pane's 90 columns; at 40, 83 and 120 by the throwaway mod's
+      tests and the map's geometry. 0086's sign-off clicks all three
+      widths on screen.)
+- [x] It recommends one way, and the build ticket for it is written.
+- [x] Nick decides which way.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -87,4 +90,33 @@ click, and whether the build ticket it writes starts.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Wrote [`docs/research/0081-clickable-map.md`](../../docs/research/0081-clickable-map.md):
+what the mods API of Claude Code 2.1.345 allows, each way tried, four
+rounds of a throwaway mod on screen with Nick (never committed), the
+map's geometry, where a run's session comes from, and what a click does
+per surface. *The pane* in `docs/studio-plugins.md` now says how a click
+opens a worker and names the report.
+
+Nick chose, on 2026-12-17, invisible buttons over the animated map: a
+card `Button` holding a still `Svg` rect at `fill-opacity` 0.01 on each
+worker, placed by percentages of the map, a hover card one clear column
+from the worker, and a press that opens the worker with `$.ui.view`.
+He asked for the build ticket ready to start: 0086, with no
+`blocked_by`; `work-ticket`'s overlap check holds it until 0080 lands,
+whose files it shares.
+
+What a reader may not expect:
+- The ticket asked how to open a run's *session*; today's workers are
+  the conductor's background helpers, not sessions of their own, so the
+  click opens a helper's conversation with `$.ui.view` (seen on screen),
+  and `open_session_in` is only the second try.
+- A `Client` can draw no `Svg`, so a `Client` map was dropped from the
+  types, before the screen.
+- On screen: a desktop pane row is 20 CSS pixels; an empty absolute Box
+  takes the pointer; a card that paints nothing is drawn as its label.
+
+Recording a session handle from a session the user started, and
+starting workers as desktop sessions, are named in 0086's Out, for
+tickets of their own when it is built.
+
+Follow-ups: 0086 (the build).

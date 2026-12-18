@@ -140,10 +140,17 @@ a hold code: a test checks every string the pane draws.
   is skipped alone.
 - **No thread button.** The map draws the talking thread; the pane draws
   no button under it (Nick's review, 2026-12-17, in place of 0046's
-  thread buttons). Opening a worker's session by clicking it on the map
-  is ticket 0081's research: the map is an `Svg`, which takes no press,
-  and the snapshot names runs, not sessions, though a mod can reach the
-  app's `open_session_in` (the spike).
+  thread buttons).
+- **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
+  0086). The map is an `Svg`, which takes no press, so on the desktop
+  one invisible `Button` lies over each worker, placed by percentages
+  of the map from the same layout that draws it. A press puts that
+  worker's conversation in view (`$.ui.view`), else opens its session
+  beside the chat (`open_session_in`), else drafts `open the session of
+  <its title>` in the prompt box. A hover card, clear of the worker,
+  carries the words the map's own hover text did. The terminal's dots
+  do the same; VS Code's map takes no click. How each way fared on
+  screen: [`research/0081-clickable-map.md`](research/0081-clickable-map.md).
 - **A refused edit's row.** The edit's hook denies with the CLI's agent
   text; the mod then asks `claim --check <path> --json` for the user's
   text and draws the row with it, display-only, in amber. Turning the
