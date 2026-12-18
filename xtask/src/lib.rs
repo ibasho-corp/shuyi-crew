@@ -14,9 +14,12 @@
 //! `crew` ([`crew`]) builds this checkout's own `shuyi-crew` and prints
 //! its path or runs it (ticket 0064). `ticket` ([`ticket`]) starts,
 //! claims and archives a ticket with the exact git steps (ticket 0027).
+//! `copies` ([`copies`]) fails on a tracked file that is a copy of another
+//! (ticket 0085).
 
 pub mod answer_schema;
 pub mod changelog;
+pub mod copies;
 pub mod crew;
 pub mod ids;
 pub mod ticket;

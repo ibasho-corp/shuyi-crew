@@ -42,8 +42,9 @@ Engine's ADR-0187 §6).
    or a Team or Enterprise login) a user's mod hooks on settings events
    don't run, which is why the rails are part 1 and not the mod.
 3. **Skills.** Shuyi Crew's `conduct` skill, shipped in the plugin, so
-   a project that installs the plugin has it. A test keeps the
-   plugin's copy equal to `.claude/skills/conduct/`.
+   a project that installs the plugin has it. It lives there once:
+   this repository's `.claude/skills/conduct/SKILL.md` only points at
+   it, so there is no copy to keep equal (ticket 0085).
 
 ## The rails
 

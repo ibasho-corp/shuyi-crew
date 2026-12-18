@@ -15,6 +15,16 @@ section (`docs/releasing.md`).
   none, while idle, and for a queued or a landed run; a key, never
   drawn, in the digest. Shuyi Studio opens a worker clicked on the
   desktop map, or its dot on the terminal, by it (0086).
+- `shuyi-crew fix claim|who|release|wait` gives a check that fails on
+  `main` one owner: a claim, `refs/shuyi-crew/fixes/<key>`, keyed by the
+  check's name as CI prints it, that every later session finds. The
+  first claim wins (exit 3 `taken` names the owner), a branch whose pull
+  request merged can't claim, a stale claim is taken over with a leased
+  push, and `wait` returns 0 when the fix lands, 5 when nobody fixes it
+  any more. `announce` prints the open claims in its text and its JSON
+  (`fixes`), and `announce --step` says a landed session takes no new
+  work, a red check is claimed or waited on, and the pull request agreed
+  to land second is a draft until the first lands (0084).
 - `status --pane --json` names the run of the worktree it runs in as
   `me` (its `item`), `null` on a branch with no open run or a detached
   `HEAD`; `me` is in the digest. Shuyi Studio's map draws that run's

@@ -3,7 +3,7 @@
 Ticket 3732. The conductor's loop runs without the user: it doesn't end
 while anything is ready, it follows a course the user set, and it asks
 the user only what their level says to. This page is the design; the
-`conduct` skill (`.claude/skills/conduct/`) is how a conductor uses it.
+`conduct` skill (`studio/skills/conduct/`) is how a conductor uses it.
 
 It departs from Shuyi Engine's ADR-0187 in two places, said where they
 come: §2's planner gains a course, holds for the user and a retry bound

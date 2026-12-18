@@ -28,6 +28,19 @@ tracks and `cargo clean` doesn't touch:
 A file here can be lost without harm to the repository: the journal is
 the record of the runs, not the source of an item or a decision.
 
+Its refs live under `refs/shuyi-crew/` (`AGENTS.md` rule 5), on
+`origin`, so every clone sees them. In a clone with no remote, a
+reservation and a fix's claim are local refs, which every worktree
+shares; an exclusive claim stays in `claims.ron`, and the land lock is
+`land.lock`:
+
+| Ref | What |
+|---|---|
+| `refs/shuyi-crew/claims/res/<h>` | an exclusive claim's ref, so a run in another clone is refused too (below) |
+| `refs/shuyi-crew/land` | the land lock of a project landing by pull request ([`land.md`](land.md)) |
+| `refs/shuyi-crew/ids/<kind>/<number>` | a reserved id ([`ids.md`](ids.md)) |
+| `refs/shuyi-crew/fixes/<key>` | the one owner of a check that fails on `main`: its branch, pull request, the commit it was seen on (`shuyi-crew fix`, ticket 0084, [`fix.md`](fix.md)) |
+
 ### The lock's bound
 
 Every writer and reader of the journal and the claims takes `lock`:
@@ -141,7 +154,7 @@ Each line is a JSON object, its schema
   absent, never 0. Beside it, Shuyi Crew's version, the effort, and the
   digests of `shuyi-crew.ron` and `harnesses.ron`. It is written apart
   from the `finish`, so a usage write that fails never fails one.
-- `report` (`shuyi-crew report`, [`conduct`](../.claude/skills/conduct/SKILL.md))
+- `report` (`shuyi-crew report`, [`conduct`](../studio/skills/conduct/SKILL.md))
   and `problem` and `resolved` (`shuyi-crew problem`) are a conductor's
   run's: see their help.
 - `land-step` carries `ms`, the step's wall-clock milliseconds, from
@@ -580,7 +593,7 @@ of a file conflict in content, the rebase stops on it, and no step of
 `land` resolves it. A `resources` command that fails is a note, and no
 path is marked: a conflict is never hidden. The conductor pauses a run
 only on a conflict with a path that isn't mechanical
-([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 
 **Submodules.** When both sides move a submodule, `merge-tree`
 fast-forwards it only if this clone has both commits, and otherwise
@@ -612,7 +625,7 @@ teammate) on `origin`, read-only:
 Nothing is pushed, and nothing crosses clones but what `origin` already
 holds: the journal, messaging and the `path:` claims stay per clone
 (3730). The conductor pauses nothing on such a conflict
-([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 
 A pass whose reads and fetch all succeed writes `cleared`, with `why`
 `remote run gone`, for each pair still in conflict with another clone's

@@ -302,7 +302,7 @@ fn without_gh_ready_answers_from_the_branches_and_warns_once() {
 #[test]
 fn the_conduct_skill_checks_before_it_makes_a_worktree() {
     let skill = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.claude/skills/conduct/SKILL.md"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../studio/skills/conduct/SKILL.md"),
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let step = skill

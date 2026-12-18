@@ -69,7 +69,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/stack.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew-plan/src/land.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `.claude/skills/conduct/SKILL.md`, `docs/stacking.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/stack.rs`
+**Touches:** `crates/shuyi-crew/src/stack.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew-plan/src/land.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `studio/skills/conduct/SKILL.md`, `docs/stacking.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `crates/shuyi-crew/tests/stack.rs`
 
 **In:**
 - `shuyi-crew stack <item> --on <blocker>`: a branch from the blocker's

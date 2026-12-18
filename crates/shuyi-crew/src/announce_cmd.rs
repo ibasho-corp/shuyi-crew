@@ -4,7 +4,8 @@
 //! item its sessions work (`commands.sessions`), and prints who to tell
 //! what, by `shuyi_crew::announce`'s rule. `announce --step` prints the
 //! step a project's `work-ticket` follows; `main` answers it at once, as
-//! it needs no `shuyi-crew.ron`.
+//! it needs no `shuyi-crew.ron`. It prints the open claims of checks that
+//! fail on `main` too (`shuyi-crew fix`, ticket 0084).
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ pub const HELP: &str = "\
                                   and why each other one is left out (another
                                   repository, no item, done, itself); the
                                   `Coordinated:` lines for the pull request,
+                                  and each claimed fix of a check failing on
+                                  main (`fix who`), to wait for and never fix;
                                   --failed a send the harness refused twice.
                                   Which item a session works is its project's
                                   `commands.sessions`, or its journal's start.
@@ -181,13 +184,23 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             verdicts.unknown.len()
         ));
     }
-    let report = announce::report(
+    let mut report = announce::report(
         &intent,
         args.sessions.is_some(),
         &repositories,
         verdicts,
         &args.failed,
     )?;
+    // The claims of checks failing on `main` (ticket 0084): a session that
+    // starts after a claim learns it here, with no message. No lock is
+    // held: they are read from `origin`.
+    match crate::fix_cmd::claims(root, config) {
+        Ok(fixes) => report.fixes = fixes,
+        Err(e) => warnings.push(format!(
+            "the fix claims can't be read ({e}): run `shuyi-crew fix who` before fixing a check \
+             that fails on main"
+        )),
+    }
     if args.json {
         let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         println!("{text}");

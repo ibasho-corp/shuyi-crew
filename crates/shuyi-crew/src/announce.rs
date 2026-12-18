@@ -837,6 +837,13 @@ pub struct AnnounceV1 {
     pub unknown: Vec<Line>,
     /// The lines for the pull request's body and the completion notes.
     pub coordinated: Vec<String>,
+    /// The claims of checks that fail on `main` (`shuyi-crew fix`, ticket
+    /// 0084): each one's owner fixes it, so this session waits for it and
+    /// never fixes or suggests it. Facts, not a peer's text: the message
+    /// gains no line for them. Empty when none, or when they can't be read
+    /// (a warning says so).
+    #[serde(default)]
+    pub fixes: Vec<crate::fix::FixClaim>,
 }
 
 /// The report of announcing `intent`: `listed` says a session list was
@@ -887,6 +894,7 @@ pub fn report(
         left_out: verdicts.left_out,
         unknown: verdicts.unknown,
         coordinated,
+        fixes: Vec::new(),
     })
 }
 
@@ -995,6 +1003,19 @@ pub fn render(report: &AnnounceV1) -> String {
             "\nno session list (--sessions): no session is told; send the message by hand only \
              to a session the user names\n",
         );
+    }
+    if report.fixes.is_empty() {
+        out.push_str("\nfixes on main: none claimed (`shuyi-crew fix who`)\n");
+    } else {
+        let _ = writeln!(
+            out,
+            "\nfixes on main ({}), each claimed: wait for it (`shuyi-crew fix wait <check>`), \
+             never fix or suggest it:",
+            report.fixes.len()
+        );
+        for fix in &report.fixes {
+            let _ = writeln!(out, "  {}", escaped(&fix.line()));
+        }
     }
     out.push('\n');
     for line in &report.coordinated {

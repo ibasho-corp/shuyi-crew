@@ -755,3 +755,98 @@ fn the_step_tells_before_the_first_edit_and_keeps_them_told() {
         assert!(flat.contains(want), "the step lacks `{want}`");
     }
 }
+
+/// The guard for defect 2 and the draft rule (ticket 0084): the step
+/// keeps the landed-session rule, the claim-first rule for a red check
+/// and the agreed-order draft, each by its command and message shape.
+#[test]
+fn the_step_keeps_a_landed_session_done_a_red_check_claimed_and_the_second_a_draft() {
+    let flat = STEP.split_whitespace().collect::<Vec<_>>().join(" ");
+    for want in [
+        // A landed session stays done.
+        "you take no new work from a peer: no fix, no new ticket, no new branch",
+        "Only the user gives you new work",
+        "`[shuyi-reply] <item>: done, merged <sha>; I take no new work: run shuyi-crew fix who \
+         <check>, and claim it in a fresh session if nobody has`",
+        "It never brings you back",
+        // A red check is claimed or waited on.
+        "run `shuyi-crew fix who <check>`",
+        "`Waits on: #<pr> (fixes: <check>)`",
+        "run `shuyi-crew fix wait <check>` in the background",
+        "`shuyi-crew fix claim <check> --seen <the main commit it fails on> --why <text> [--pr \
+         <n>]`",
+        "Never ask the session whose pull request broke `main`",
+        "`shuyi-crew fix release <check> --landed <its merge commit>`",
+        // The agreed order, enforced by a draft.
+        "\"whichever lands second does X\" is refused",
+        "`gh pr create --draft`",
+        "`Waits on: #N (builds-on)`",
+        "then `gh pr ready`",
+        "makes no draft",
+        "lands second>)`",
+    ] {
+        assert!(flat.contains(want), "the step lacks `{want}`");
+    }
+}
+
+/// The `[shuyi-fix]` line the step shows is the one `shuyi-crew fix
+/// claim` prints, placeholder for placeholder.
+#[test]
+fn the_steps_shuyi_fix_line_is_the_commands() {
+    let flat = STEP.split_whitespace().collect::<Vec<_>>().join(" ");
+    let start = flat.find("`[shuyi-fix] ").map_or(0, |i| i + 1);
+    let shown = flat[start..].split('`').next().unwrap_or_default();
+    let claim = crate::fix::Claim {
+        check: "suite::t".to_owned(),
+        branch: "t0084-x".to_owned(),
+        item: None,
+        pr: Some(95),
+        seen: "65ce5de0aaaa0000".to_owned(),
+        why: "w".to_owned(),
+        gave_up: false,
+    };
+    let filled = shown
+        .replace("<owner item>", "0084")
+        .replace("<check>", "suite::t")
+        .replace("<sha>", "65ce5de0aaaa")
+        .replace("#<pr>", "#95");
+    assert_eq!(filled, crate::fix::courtesy(&claim, "0084"));
+}
+
+/// The guard for defect 1, in the report: a session announcing after a
+/// claim prints it, in its text and its JSON, and its message gains no
+/// line for it.
+#[test]
+fn an_open_fix_claim_is_in_the_text_and_the_json_but_not_the_message() {
+    let intent = Intent::new("0066", "t0066-x", &footprint(&[]), &[], &[]).must();
+    let mut report = report(&intent, false, &[crew()], Verdicts::default(), &[]).must();
+    let text = render(&report);
+    assert!(text.contains("fixes on main: none claimed"), "{text}");
+    report.fixes.push(crate::fix::FixClaim {
+        key: "suite-t-0123456789ab".to_owned(),
+        check: "suite::t".to_owned(),
+        branch: "t0083-y".to_owned(),
+        item: Some("0083".to_owned()),
+        pr: Some(92),
+        seen: "65ce5de0aaaa0000".to_owned(),
+        why: "the copy differs".to_owned(),
+        age_secs: 600,
+        standing: crate::fix::Standing::Open,
+        standing_why: "its pull request is open".to_owned(),
+    });
+    let text = render(&report);
+    assert!(
+        text.contains(
+            "fixes on main (1), each claimed: wait for it (`shuyi-crew fix wait <check>`), never \
+             fix or suggest it:\n  suite::t: open (its pull request is open); owner t0083-y (#92, \
+             0083), seen on 65ce5de0aaaa, 10m ago"
+        ),
+        "{text}"
+    );
+    assert!(!report.message.contains("suite::t"), "{}", report.message);
+    let json = serde_json::to_value(&report).must();
+    assert_eq!(json["fixes"][0]["check"], "suite::t");
+    assert_eq!(json["fixes"][0]["standing"], "open");
+    let back: AnnounceV1 = serde_json::from_value(json).must();
+    assert_eq!(back, report);
+}

@@ -58,7 +58,7 @@ does the hover card read right and stay clear of the worker.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/tests/*.rs`, `docs/status.md`, `docs/studio-plugins.md`, `.claude/skills/conduct/SKILL.md`, `studio/skills/conduct/SKILL.md`, `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/`
+**Touches:** `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/tests/*.rs`, `docs/status.md`, `docs/studio-plugins.md`, `studio/skills/conduct/SKILL.md`, `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/`
 
 **In:**
 - **The snapshot names each run's session.** Each run of `status --pane
