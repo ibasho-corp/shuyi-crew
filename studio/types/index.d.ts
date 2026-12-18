@@ -20,6 +20,12 @@ export type Run = {
    * Absent from a CLI before it.
    */
   session?: string | null
+  /**
+   * Whether a session is at work on it (0089): a run of it is open and
+   * not idle. A piece at a desk with none draws as an empty desk. Absent
+   * from a CLI before it, read as at work.
+   */
+  at_work?: boolean
 }
 
 /** One of the conductor's groups, with the CLI's counts. */

@@ -63,6 +63,11 @@ pub const HELP: &str = "\
                                   harnesses.ron row doesn't report is refused
   shuyi-crew journal rework <item> --caused-by <id>
                                   <item> is redone because of <id>
+  shuyi-crew journal ask <item>   this run's worker put a question to the
+                                  user in its own session and waits: the
+                                  run reads needs-you (ticket 0089)
+  shuyi-crew journal answered <item>
+                                  the user answered it: at work again
   shuyi-crew claim <path>...      claim the resources these paths write,
                                   before you write them: an agent's choice,
                                   so it quotes --ack; refused (exit 3),
@@ -174,6 +179,9 @@ pub enum Note {
     Start(String, StartWith),
     Finish(String, Outcome, FinishBy, Option<String>),
     Rework(String, String),
+    /// `journal ask <item>` (false) or `journal answered <item>` (true),
+    /// ticket 0089.
+    Ask(String, bool),
 }
 
 /// `journal usage`'s arguments.
@@ -402,12 +410,19 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "rework", item, "--caused-by", by] => {
             id(item).and_then(|i| Ok(Live::Note(Note::Rework(i, id(by)?))))
         }
+        ["journal", "ask", item] => id(item).map(|i| Live::Note(Note::Ask(i, false))),
+        ["journal", "answered", item] => id(item).map(|i| Live::Note(Note::Ask(i, true))),
+        ["journal", "ask" | "answered", ..] => {
+            Err("`journal ask` and `journal answered` take the item alone".to_owned())
+        }
         ["journal", "--compacted"] => Ok(Live::Compacted(None)),
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
         }
         ["journal", ..] => Err(
-            "`journal` takes nothing, or start, finish, usage, rework or --compacted".to_owned(),
+            "`journal` takes nothing, or start, finish, usage, rework, ask, answered or \
+             --compacted"
+                .to_owned(),
         ),
         ["claim", "--staged"] => Ok(Live::Claim {
             paths: None,
@@ -679,6 +694,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 Note::Rework(item, caused_by) => {
                     lock.append(Kind::Rework { item, caused_by }, &writer)?
                 }
+                Note::Ask(item, answered) => lock.ask(&item, answered, &writer)?,
             };
             println!("{}", event.id);
         }

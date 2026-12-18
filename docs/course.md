@@ -65,18 +65,27 @@ answer's `human`: `decision`, `setup` or `sign-off` (an engine ticket's
 `nick_input`; a game's open `AskBlocking` question or floor class,
 3712), and `parked`. `plan` reads them whether a course is set or not.
 
-| Need | Held | Code, attended | Code, hands-off | Freed by |
-|---|---|---|---|---|
-| `decision` | before its work starts | `human` | `hands-off` | the user's answer: the project no longer says it needs one |
-| `setup` | before its work starts | `human` | `hands-off` | the user's steps, done: likewise |
-| `sign-off` | once worked (its run wrote its report), before it lands | `human` | `hands-off` | `shuyi-crew sign-off <item> --ack R<n>`, at its patch now |
-| parked | always; never started | `parked` | `parked` | the user unparks it (`AGENTS.md` rule 3) |
+Attended, a `decision`, a `setup` or a `sign-off` item isn't held: it
+runs as any other, and its worker asks the user in its own session
+(`journal ask`, then `journal answered`), which the studio map draws
+needs-you and opens with a click (ticket 0089). The conductor only
+starts tracks; it asks no item's question. A sign-off item's worker
+records the user's word there (`shuyi-crew sign-off`) before it lands,
+keeping its slot while it waits. Hands-off, nothing is asked, and each
+is held:
 
-A hold for the user comes after an item's blockers: an item is asked
-once it would otherwise run, and `blocked` is its code until then. A
-parked item's code is `parked` first, blocked or not: unparking is a
-question whenever it is asked. The rest of the graph runs meanwhile; the
-loop waits on the user only when nothing else is ready.
+| Need | Held, hands-off | Code | Freed by |
+|---|---|---|---|
+| `decision` | before its work starts | `hands-off` | the mode back to attended, or the user's answer: the project no longer says it needs one |
+| `setup` | before its work starts | `hands-off` | the mode back to attended, or the user's steps, done: likewise |
+| `sign-off` | once worked (its run wrote its report), before it lands, its slot free | `hands-off` | the mode back to attended, or `shuyi-crew sign-off <item> --ack R<n>`, at its patch now |
+| parked | always, in either mode; never started | `parked` | the user unparks it (`AGENTS.md` rule 3) |
+
+A hold for the user comes after an item's blockers: `blocked` is its
+code until it would otherwise run. A parked item's code is `parked`
+first, blocked or not. The rest of the graph runs meanwhile. A plan
+written before ticket 0089 may hold an item with code `human`, which no
+plan writes now.
 
 ### The sign-off and the patch's identity
 
@@ -189,7 +198,8 @@ parameters. `shuyi-crew-plan` (pure, `no_std`, `AGENTS.md` rule 7) adds:
   sign-off items `worked` and those `signed_off` at their patch now, and
   the items the project says `not_ready` for a reason the graph doesn't
   hold;
-- the codes `human`, `hands-off`, `parked`, `failed` and `off-course`,
+- the codes `hands-off`, `parked`, `failed` and `off-course` (and
+  `human`, read in a plan written before ticket 0089, written by none),
   pure data in plan/v1 ([`schemas/plan.v1.json`](schemas/plan.v1.json));
 - `unfold`, the course's closure, which refuses a cycle.
 

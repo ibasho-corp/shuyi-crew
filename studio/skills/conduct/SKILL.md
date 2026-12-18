@@ -1,12 +1,21 @@
 ---
 name: conduct
-description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, read their reports and the journal, land what passes, and stop when nothing is ready and nothing is running. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
+description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, record each one's handle, read the journal, and stop when nothing is ready and nothing is running; each worker asks the user in its own session and lands its own item. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
 ---
 
 # Conduct
 
 **Goal:** land every ready item the plan offers, each by a fresh worker
 of its own, without the chat holding anything the journal doesn't.
+
+**You only start tracks** (ticket 0089): you plan, start a worker per
+item, record each one's handle, and read the journal. What needs the
+user and what goes wrong are each owned by a live session, which the
+studio map opens with a click: a worker asks the user its item's
+question in its own session, and lands its own item, fixing a failed
+landing there. This chat asks no item's question and handles no
+landing failure; it starts a fresh worker only where no session is at
+work on an item.
 
 `shuyi-crew <args>` below is run as `cargo xtask crew --run <args>`, in
 the worktree it acts for: that worktree's own build, never a global
@@ -132,19 +141,20 @@ degrades to the CLI's own check, never to no check.
    start a second worker on its item. Its
    waited ticket's session wakes it; name the wait in the end report if
    it still holds then.
-6. **Land what passes.** For a worker that wrote its report: `shuyi-crew
-   report <item> --file <its report> --agents <slots> --branch <branch>`,
-   then `shuyi-crew journal usage ...` for its session, then `shuyi-crew
-   land <item> --ack R<n>`; on exit 0 (landed, or pushed for its pull
-   request), `shuyi-crew journal finish <item> landed --branch
-   <branch>`, and if its PR body has a `Waited on by:` line, send each
-   session it names `[shuyi-landed] <item> merged <sha>` at once (the
-   `work-ticket` skill, step 6, *Waited on*). Exit 3 is queued or held, never a failure: it returns at
-   once, and its last line says when to land again (ticket 0031); go on
-   with the next item, and land this one again then. Only after
-   `landed`, remove its worktree with
-   `git worktree remove <path>`, never `--force`: one with uncommitted
-   changes stays. Keep its record and report.
+6. **Its worker lands it** (ticket 0089): the worker runs `shuyi-crew
+   report`, then `shuyi-crew land`, in its own session, and stays until
+   it lands or hands back (the worker's brief). A failed landing is its
+   worker's to fix there, `land`'s queue serializing the landings as
+   before; you neither land nor retry an item whose session is at work.
+   The worker sends `[shuyi-landed] <item> merged <sha>` to each session
+   its PR body's `Waited on by:` line names (the `work-ticket` skill,
+   step 6, *Waited on*). A worker that handed back, its session ended,
+   is an item with no session at work: start a fresh worker on it
+   (`retry`, `journal-events.md`), which lands it.
+   On its `finish landed`: `shuyi-crew journal usage ...` for each of
+   its sessions, then remove its worktree with `git worktree remove
+   <path>`, never `--force`: one with uncommitted changes stays. Keep
+   its record and report.
 7. **Again** from 1, until the stop condition.
 
 When the environment or the ticket, not the code, is what's wrong,
@@ -152,7 +162,8 @@ report it (`shuyi-crew problem <item> --kind env|tool|ticket|other
 --what <text>`), and carry on with what doesn't depend on it, unless it
 is blocking (`--blocking --ack R<n>`), which stops its worker at its
 next checkpoint. A problem that needs the user (an account, a
-credential) is asked through the questions channel, not settled here.
+credential) is asked by the worker of its item, in its own session, not
+settled here.
 
 **`release --holder --force` is the user's.** You never pass `--force`
 to `release`, nor offer it to a worker: it frees a run the user says is
@@ -169,10 +180,12 @@ read at the step that names them:
 [`references/course.md`](references/course.md),
 [`references/hands-off.md`](references/hands-off.md),
 [`references/retro.md`](references/retro.md). Attended is the default:
-an item that needs the user (a decision, a setup, a sign-off, a parked
-ticket) is asked as it is ready, at most three at a time, while the rest
-runs; you wait on the user only when nothing else is ready. The level
-still rules what is asked: never less than it says.
+an item that needs the user (a decision, a setup, a sign-off) is
+offered to run as any other, and its worker asks in its own session,
+the map drawing it needs-you; you never ask it here. The level still
+rules what the worker asks: never less than it says. A parked ticket
+isn't started: whether to unpark it is the user's call, named in the
+end report.
 
 ## Deliverables
 

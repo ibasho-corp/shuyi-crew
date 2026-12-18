@@ -514,6 +514,24 @@ pub enum Kind {
         /// The lines it writes.
         lines: Vec<Wording>,
     },
+    /// The worker of the open start `start` put a question to the user in
+    /// its own session and waits for the answer (ticket 0089): its run
+    /// reads needs-you until an `answered` of it, a `session` of it (a
+    /// successor took over) or a `finish` of it.
+    Ask {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+    },
+    /// The user answered the question the worker of `start` asked (ticket
+    /// 0089): its run is at work again.
+    Answered {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
@@ -1550,6 +1568,38 @@ impl Locked<'_> {
         Ok((event, true))
     }
 
+    /// Journals that the worker of `item`'s open start on the writer's
+    /// branch asks the user (`answered` false) or has the answer (true)
+    /// (ticket 0089). Refused with no open start of `item` there: only a
+    /// run's own worker asks in its session.
+    pub fn ask(&self, item: &str, answered: bool, writer: &Writer) -> Result<Event, String> {
+        let events = self.events()?;
+        let branch = writer.read_branch()?;
+        let start = Replay::of(&events)
+            .open
+            .into_iter()
+            .find(|s| {
+                start_item(s).map(String::as_str) == Some(item) && s.branch.as_deref() == branch
+            })
+            .ok_or_else(|| {
+                let on = branch.map_or_else(
+                    || "here: HEAD is detached".to_owned(),
+                    |b| format!("on this branch, `{b}`"),
+                );
+                refused(&format!(
+                    "`{item}` has no open start {on}: a question is journaled by the worker \
+                     of the run, in its own worktree"
+                ))
+            })?;
+        let (item, start) = (item.to_owned(), start.id.clone());
+        let kind = if answered {
+            Kind::Answered { item, start }
+        } else {
+            Kind::Ask { item, start }
+        };
+        self.append(kind, writer)
+    }
+
     /// Journals that `item` ended with `outcome`, closing the open start
     /// `by` names: `writer`'s branch's by default. `FinishBy::Start` may
     /// also name a start the sweep closed as `outcome-unknown`, to record
@@ -2002,6 +2052,31 @@ pub fn session_of(events: &[Event], start: &Event) -> Option<String> {
             Kind::Start { session, .. } => session.clone(),
             _ => None,
         })
+}
+
+/// Whether the worker of `start` waits on the user's answer (ticket
+/// 0089): an `ask` of it came after its start, and no `answered`,
+/// `session`, `own-session` (ticket 0087) or `finish` of it since.
+pub fn asking(events: &[Event], start: &Event) -> bool {
+    let Some(from) = events.iter().position(|e| e.id == start.id) else {
+        return false;
+    };
+    let mut asking = false;
+    for e in &events[from..] {
+        match &e.kind {
+            Kind::Ask { start: s, .. } if *s == start.id => asking = true,
+            Kind::Answered { start: s, .. }
+            | Kind::Session { start: s, .. }
+            | Kind::OwnSession { start: s, .. }
+                if *s == start.id =>
+            {
+                asking = false;
+            }
+            Kind::Finish { start: Some(s), .. } if *s == start.id => asking = false,
+            _ => {}
+        }
+    }
+    asking
 }
 
 /// Whether `start`'s run records its own session's handle (ticket 0087):
@@ -2459,6 +2534,61 @@ mod tests {
         assert!(!other.alive(), "{other:?}");
     }
 
+    /// Ticket 0089: a start's `ask` is open until an `answered`, a
+    /// `session`, an `own-session` (0087) or a `finish` of it; another
+    /// start's events leave it.
+    #[test]
+    fn an_ask_is_open_until_answered_or_its_session_changes_or_ends() {
+        let event = |id: &str, kind: Kind| Event {
+            v: VERSION,
+            id: id.to_owned(),
+            at: 0,
+            branch: Some("a".to_owned()),
+            head: None,
+            kind,
+        };
+        let (s, w) = (|| "E1".to_owned(), || "w".to_owned());
+        let ask = || {
+            event(
+                "E2",
+                Kind::Ask {
+                    item: w(),
+                    start: s(),
+                },
+            )
+        };
+        let after = |kind: Kind| [event("E1", start("1")), ask(), event("E3", kind)];
+        let asking_after = |kind: Kind| {
+            let events = after(kind);
+            asking(&events, &events[0])
+        };
+        let events = [event("E1", start("1")), ask()];
+        assert!(asking(&events, &events[0]));
+        assert!(!asking(&events[..1], &events[0]));
+        assert!(asking_after(Kind::Answered {
+            item: w(),
+            start: "E9".to_owned()
+        }));
+        assert!(!asking_after(Kind::Answered {
+            item: w(),
+            start: s()
+        }));
+        assert!(!asking_after(Kind::Session {
+            start: s(),
+            session: w()
+        }));
+        assert!(!asking_after(Kind::OwnSession {
+            start: s(),
+            session: w()
+        }));
+        assert!(!asking_after(Kind::Finish {
+            item: w(),
+            outcome: "ended-unfinished".to_owned(),
+            start: Some(s()),
+            why: None,
+        }));
+    }
+
     #[test]
     fn a_start_is_open_until_its_finish_or_outcome_unknown() {
         let event = |id: &str, branch: &str, kind: Kind| Event {
@@ -2667,6 +2797,14 @@ mod tests {
     fn samples_3708() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
+            Kind::Ask {
+                item: w(),
+                start: w(),
+            },
+            Kind::Answered {
+                item: w(),
+                start: w(),
+            },
             Kind::Session {
                 start: w(),
                 session: w(),

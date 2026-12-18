@@ -29,10 +29,16 @@ it), then the item's `shuyi-crew context <item>` pack, then:
   goes on from your progress note and your branch.
 - **Progress:** keep the ticket's `## Progress` current at each commit
   and before a hand-off, not after every step.
-- **Nobody answers during the run.** A last paragraph that is a plan
-  or a promise means the work isn't done. When something only the user
-  can settle stops you, ask through `shuyi-crew ask` (3712, once it
-  exists) or report a `problem`.
+- **The user answers in your session** (ticket 0089). What only the
+  user can settle (the ticket's decision, setup or sign-off, or one that
+  comes up) you ask yourself, as the level says (product classes and the
+  floor; the technical ones are yours): run `shuyi-crew journal ask
+  <item>`, then end your turn on the question, written for the user
+  alone (no item id, branch or path). The map draws you needs-you and a
+  click opens your session, where the user answers. Your next turn
+  begins with the answer: run `shuyi-crew journal answered <item>`, and
+  go on. The conductor never asks it for you. A last paragraph that is a
+  plan or a promise, with no `ask`, means the work isn't done.
 - **Problems:** when the environment or the ticket, not the code, is
   what's wrong, report it with `shuyi-crew problem <item> --kind
   env|tool|ticket|other --what <text>`, and carry on with what doesn't
@@ -43,7 +49,7 @@ it), then the item's `shuyi-crew context <item>` pack, then:
 - **No secrets in what you write:** in a problem, your report or any
   `--why`, name what is broken, never a secret value or a file's
   contents; a text with a known credential shape is refused.
-- **Your report**, last, as `work-report/v1` JSON (at most 4,096 bytes;
+- **Your report**, once the work is done, as `work-report/v1` JSON (at most 4,096 bytes;
   `crates/shuyi-crew/schemas/work-report.v1.json`): it opens with what
   failed or was skipped, what is unverified, and what changed outside
   the Scope; then the resources changed, each acceptance line with its
@@ -51,6 +57,20 @@ it), then the item's `shuyi-crew context <item>` pack, then:
   changed if you list them (the conductor computes them anyway), the
   sub-agents used (the total and the most at once) and the problems you
   wrote. Write it to `<path>/work-report.json`, uncommitted.
+- **You land your own item** (ticket 0089), and stay until it lands or
+  you hand it back: `shuyi-crew report <item> --file
+  <path>/work-report.json --agents <slots> --branch <branch>`; for a
+  sign-off item, ask for the sign-off as above, and on the user's yes in
+  your session `shuyi-crew sign-off <item> --ack R<n>`; then
+  `shuyi-crew land <item> --ack R<n>`. Exit 3 is queued or held, never
+  a failure: land again when its last line says. A failed step is
+  yours: fix it on your branch and land again, the map drawing you snag
+  meanwhile. On exit 0, `shuyi-crew journal finish <item> landed
+  --branch <branch>`, and send your `[shuyi-landed]` lines (the
+  `work-ticket` skill, step 6). Hand it back only when you can't make it
+  land (its checks keep failing past the retry bound, or a blocking
+  `problem`): `shuyi-crew journal finish <item> ended-unfinished
+  --branch <branch> --why <what is left>`, and end.
 
 ## A retry's brief (3732)
 

@@ -63,10 +63,11 @@
 //!
 //! - [`unfold`] is a goal's course: its items and every open item they
 //!   wait on, transitively, in waves; a cycle is refused.
-//! - [`plan`] takes the course ([`Params::course`]) first, holds what
-//!   needs the user ([`Item::human`], [`Item::parked`]) with
-//!   [`Code::Human`], [`Code::HandsOff`] or [`Code::Parked`] as the user's
-//!   [`Attention`] says, an item past its retry bound with
+//! - [`plan`] takes the course ([`Params::course`]) first, holds a parked
+//!   item ([`Item::parked`]) with [`Code::Parked`], what needs the user
+//!   ([`Item::human`]) with [`Code::HandsOff`] only when the user's
+//!   [`Attention`] is hands-off (attended, it runs and its worker asks in
+//!   its own session, ticket 0089), an item past its retry bound with
 //!   [`Code::Failed`], and, on a course that doesn't fill, an item off it
 //!   with [`Code::OffCourse`].
 //!

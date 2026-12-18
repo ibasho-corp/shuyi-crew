@@ -97,7 +97,7 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086); hovering a room, a worker or a thread says what it is |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on a snag's empty desk drafts a question (0089); hovering a room, a worker or a thread says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the pane, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider of four labelled, colour-coded stops | `status` (3710's `direction`) | puts "set the level to …" in the chat |
@@ -166,7 +166,20 @@ a hold code: a test checks every string the pane draws.
   terminal's dots are buttons that do the same, with a toast on how to
   come back, as the viewed worker takes the prompt's next Enter; VS
   Code draws the map as before, with no click. The landed crates and
-  the queued pieces take no click. How each way fared on screen:
+  the queued pieces take no click.
+- **Every piece that needs attention is a live session** (Nick's
+  choice, 2026-12-18; built by 0089). The conductor only starts tracks.
+  A piece that needs the user runs like any other, and its worker asks
+  in its own session (`journal ask`), so its needs-you worker opens onto
+  the question, answered there; a worker lands its own item and fixes a
+  failed landing in its session, so its snag worker opens onto that.
+  Between sessions (the snapshot's `at_work` false: a run idle, or a
+  hold with no run open) the piece is an empty desk (`chibi-desk`) in its
+  state's colour with its state's mark, never a person, placed by
+  `placeMap` like a worker so 0086's guard holds it. A press on a snag's
+  empty desk drafts `What went wrong with <its title, else its group>?`
+  in the prompt box; a needs-you desk takes no press. A CLI before 0089
+  says nothing of `at_work`, and every piece is drawn a person. How each way fared on screen:
   [`research/0081-clickable-map.md`](research/0081-clickable-map.md).
 - **A refused edit's row.** The edit's hook denies with the CLI's agent
   text; the mod then asks `claim --check <path> --json` for the user's

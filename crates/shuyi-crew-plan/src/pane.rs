@@ -77,7 +77,9 @@ pub struct Signals {
     pub blocking_problem: bool,
     /// A claim its run made was refused, and the refusal is open.
     pub refused_claim: bool,
-    /// A question it waits on is posted for the user (3751's).
+    /// It waits on the user's answer to a question: its worker put one to
+    /// the user in its own session (`journal ask`, ticket 0089), or one is
+    /// posted for the user (3751's).
     pub question: bool,
 }
 
@@ -398,6 +400,11 @@ pub struct PaneRun {
     /// open start, the id the harness opens it by. A key, never drawn;
     /// `null` with no handle, when the run is idle, queued or landed.
     pub session: Option<String>,
+    /// Whether a session is at work on it (ticket 0089): a run of it is
+    /// open and not idle. A run with none draws as an empty desk. Not
+    /// `session` alone: a run whose start recorded no handle (a session
+    /// the user started that passed no `--own`) is at work all the same.
+    pub at_work: bool,
 }
 
 /// Two runs that talk, and the unread messages between them (3730's):
@@ -445,14 +452,17 @@ pub struct Pane {
     pub me: Option<String>,
 }
 
+/// Whether a session is at work on `item` in `state` (ticket 0089): a run
+/// of it is open, not idle (its session ended and a successor is due),
+/// and neither queued nor landed.
+const fn at_work(item: &PaneItem, state: RunState) -> bool {
+    item.signals.open && !item.idle && !matches!(state, RunState::Queued | RunState::Landed)
+}
+
 /// The session a run's worker can be opened by (ticket 0086): its open
-/// start's handle, unless the run is idle (its session ended and a
-/// successor is due), queued or landed, none of which has a session at
-/// work to open.
+/// start's handle, while a session is at work on it ([`at_work`]).
 fn session(item: &PaneItem, state: RunState) -> Option<String> {
-    let opens =
-        item.signals.open && !item.idle && !matches!(state, RunState::Queued | RunState::Landed);
-    item.session.clone().filter(|_| opens)
+    item.session.clone().filter(|_| at_work(item, state))
 }
 
 /// The snapshot of `input`. Every user string (the goal, a title, a
@@ -482,6 +492,7 @@ pub fn pane(input: &PaneInput) -> Pane {
                 reason: plain(grouping.line_of(&item.id)),
                 review: None,
                 session: session(item, state),
+                at_work: at_work(item, state),
             })
         })
         .collect();
@@ -574,7 +585,11 @@ mod tests {
                 with(held(Code::Question), ""),
                 Some(NeedsYou),
             ),
-            ("a posted question", with(None, "oq"), Some(NeedsYou)),
+            (
+                "a question asked or posted",
+                with(None, "oq"),
+                Some(NeedsYou),
+            ),
             ("a failing check", with(None, "oc"), Some(Snag)),
             (
                 "a blocking problem",
@@ -936,5 +951,53 @@ mod tests {
             session_of(item("", Some(Row::Held(Code::Human)), s, false)),
             None
         );
+    }
+
+    /// Ticket 0089: a run has a session at work when a run of it is open
+    /// and not idle, a handle recorded or not; a needs-you or a snag with
+    /// none draws as an empty desk.
+    #[test]
+    fn at_work_is_an_open_run_not_idle_a_handle_or_not() {
+        use RunState::*;
+        let run = |facts: &str, row: Option<Row>, session: Option<&str>, idle: bool| {
+            pane(&PaneInput {
+                items: vec![PaneItem {
+                    id: "0001".to_owned(),
+                    title: None,
+                    signals: with(row, facts),
+                    session: session.map(ToOwned::to_owned),
+                    idle,
+                }],
+                ..PaneInput::default()
+            })
+            .runs
+            .first()
+            .map(|r| (r.state, r.at_work, r.session.is_some()))
+        };
+        let s = Some("a1");
+        // Its worker asks in its own session, or fixes its failed landing:
+        // at work, and opened by its handle.
+        assert_eq!(run("oq", None, s, false), Some((NeedsYou, true, true)));
+        assert_eq!(run("oc", None, s, false), Some((Snag, true, true)));
+        // A run whose start recorded no handle (a session that passed no
+        // `--own`, ticket 0087) is at work all the same.
+        assert_eq!(run("o", None, None, false), Some((Working, true, false)));
+        // Its session ended, a successor due: no session at work.
+        assert_eq!(run("oc", None, s, true), Some((Snag, false, false)));
+        // A hold with no run open: none.
+        let held = |c| Some(Row::Held(c));
+        assert_eq!(
+            run("", held(Code::Question), s, false),
+            Some((NeedsYou, false, false))
+        );
+        assert_eq!(
+            run("", held(Code::Failed), s, false),
+            Some((Snag, false, false))
+        );
+        assert_eq!(
+            run("", Some(Row::Run), s, false),
+            Some((Queued, false, false))
+        );
+        assert_eq!(run("l", None, s, false), Some((Landed, false, false)));
     }
 }

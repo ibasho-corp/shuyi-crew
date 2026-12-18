@@ -75,6 +75,23 @@ export function needsYou(snapshot: Snapshot): number {
   return Math.max(countStates(snapshot.runs)['needs-you'], snapshot.questions)
 }
 
+/**
+ * Whether a session is at work on `run` (0089): the snapshot's `at_work`,
+ * read as yes from a CLI before it, which drew every piece as a person.
+ */
+export function atWork(run: Run): boolean {
+  return run.at_work !== false
+}
+
+/**
+ * The words a press on a snag's empty desk drafts in the prompt box
+ * (0089): no session is at work on it to open. Named by its title, else
+ * its group, never its id.
+ */
+export function snagDraft(run: Run): string {
+  return `What went wrong with ${runName(run)}?`
+}
+
 /** The band's words: "3 of 13 landed". */
 export function landedLine(snapshot: Snapshot): string {
   return `${countStates(snapshot.runs).landed} of ${snapshot.runs.length} landed`

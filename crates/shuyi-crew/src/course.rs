@@ -640,8 +640,10 @@ pub struct Planning {
     pub attention: Attention,
     /// The items past their bound.
     pub failed: Vec<Failed>,
-    /// The sign-off items worked and not signed off at their patch now:
-    /// their slot is free, and they are held for the user.
+    /// Hands-off, the sign-off items worked and not signed off at their
+    /// patch now: their slot is free, and they are held for the user.
+    /// Attended, none (ticket 0089): the worker asks for the sign-off in
+    /// its own session and keeps its slot until it lands.
     pub awaiting: Vec<String>,
     /// The sign-off items signed off at their patch now.
     pub signed: Vec<String>,
@@ -656,9 +658,11 @@ impl Planning {
                 .and_then(|l| l.items.iter().find(|i| i.id == id))
                 .and_then(|i| i.human)
         };
+        let attention = attention(events);
         let mut awaiting = Vec::new();
         let mut signed = Vec::new();
-        for item in worked(events) {
+        let held = attention == Attention::HandsOff;
+        for item in worked(events).into_iter().filter(|_| held) {
             if human(&item) != Some(HumanV1::SignOff) {
                 continue;
             }
@@ -674,7 +678,7 @@ impl Planning {
         Self {
             listing,
             course: now(events),
-            attention: attention(events),
+            attention,
             failed: failed(events, config.retry.bound),
             awaiting,
             signed,

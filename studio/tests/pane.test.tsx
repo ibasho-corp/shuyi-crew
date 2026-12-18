@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { hitMap, mapAspect, placeMap } from '../hooks/map'
-import { LARGEST, MINE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
+import { BETWEEN, LARGEST, MINE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -599,4 +599,39 @@ test('a press on a run the user\'s own session works opens it with the split vie
     await ui.unmount()
   }
   for (const text of m.toasts!) expect(text.includes(OWN)).toBe(false)
+})
+
+test('a press on a snag\'s empty desk drafts the question; a needs-you desk takes no press; no id in a draft (0089)', async ($, on) => {
+  const listed = BETWEEN.runs.filter(r => r.session != null).map(r => r.session as string)
+  const m = clicks({ board: BETWEEN, agents: listed })
+  machine(on, m)
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    m.filled = []
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    // The snag's desk takes a press, which drafts the question by its title
+    // and opens nothing; the needs-you desk has no button.
+    expect(await ui.find({ type: 'Button', key: 'open-0105' })).toBe(undefined)
+    await ui.press({ key: 'open-0109' })
+    expect(m.filled).toEqual(['What went wrong with Lighting tests?'])
+    expect(m.views).toEqual([])
+    // A worker at work opens as before.
+    expect(await ui.find({ type: 'Button', key: 'open-0103' })).not.toBe(undefined)
+    await ui.unmount()
+  }
+  // With no title, by its group.
+  m.filled = []
+  m.board = { ...BETWEEN, digest: `sha256:${'3'.repeat(64)}`, runs: BETWEEN.runs.map(r => (r.item === '0109' ? { ...r, title: null } : r)) }
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ui.press({ key: 'open-0109' })
+  await ui.unmount()
+  expect(m.filled).toEqual(['What went wrong with Tests?'])
+  for (const text of [...m.filled!, 'What went wrong with Lighting tests?']) {
+    for (const r of BETWEEN.runs) {
+      expect(text.includes(r.item)).toBe(false)
+      if (r.session != null) expect(text.includes(r.session)).toBe(false)
+    }
+  }
 })

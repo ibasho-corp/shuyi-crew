@@ -13,8 +13,11 @@
 //   controls change only what the person sees. A click on a worker on the
 //   desktop map, or on its dot on the terminal, opens that worker (0086):
 //   `$.ui.view`, else the app's split view, else a drafted line in the
-//   prompt box; it changes nothing in the store. The pane draws no thread
-//   button (Nick, 2026-12-17). A session's id is never drawn or said.
+//   prompt box; it changes nothing in the store. A piece with no session
+//   at work is an empty desk (0089): a press on a snag's drafts `What
+//   went wrong with <title, else group>?`, and a needs-you desk takes no
+//   press. The pane draws no thread button (Nick, 2026-12-17). A
+//   session's id is never drawn or said.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
 //   answers no tool call itself, and never allows one or sets a mode.
 
@@ -45,6 +48,7 @@ import {
   EDIT_TOOLS,
   LEVELS,
   REFUSED,
+  atWork,
   capLine,
   crewVersion,
   groupCounts,
@@ -55,6 +59,7 @@ import {
   needsYou,
   parseSnapshot,
   runName,
+  snagDraft,
 } from './model'
 
 /** The pane's id, and the command that opens it. */
@@ -279,6 +284,22 @@ async function open($: any, run: Run, surface: string): Promise<void> {
   await $.prompt.fill({ text: `open the session of ${name}` })
 }
 
+/**
+ * A press on a piece (0089): the worker of one that can be opened is
+ * opened; a snag's empty desk, with no session at work to open, drafts the
+ * question in the prompt box, naming it by its title or group, never its
+ * id. Nothing else takes a press.
+ */
+async function press($: any, run: Run, surface: string, canOpen: (run: Run) => boolean): Promise<void> {
+  if (canOpen(run)) return open($, run, surface)
+  if (isSnagDesk(run)) await $.prompt.fill({ text: snagDraft(run) })
+}
+
+/** A snag with no session at work (0089): its empty desk drafts the question. */
+function isSnagDesk(run: Run): boolean {
+  return run.state === 'snag' && !atWork(run)
+}
+
 /** Puts the person's words in the chat, and does nothing else. */
 async function say($: any, text: string, pressed: string): Promise<void> {
   await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
@@ -435,14 +456,16 @@ export const register: Register = on => {
       const isSplit: boolean = await read($, canSplit)
       const canOpen = (run: Run) =>
         typeof run.session === 'string' && run.session !== '' && (isSplit || openable.has(run.session))
+      // What takes a press: a worker to open, or a snag's empty desk.
+      const pressable = (run: Run) => canOpen(run) || isSnagDesk(run)
       if (e.surface === 'terminal') {
         return (
           <Box flexDirection="column">
             {head}
             <Box flexDirection="row">
               {now.runs.map((run: Run, i: number) =>
-                canOpen(run) ? (
-                  <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => open($, run, 'terminal')}>
+                pressable(run) ? (
+                  <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => press($, run, 'terminal', canOpen)}>
                     <Text color={COLOR[run.state]}>●</Text>
                   </Button>
                 ) : (
@@ -459,7 +482,7 @@ export const register: Register = on => {
                 {g.line === null ? '' : ` · ${g.line}`}
               </Text>
             ))}
-            {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: the question is in the chat.</Text>}
+            {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: its worker asks in its own session.</Text>}
           </Box>
         )
       }
@@ -473,7 +496,7 @@ export const register: Register = on => {
       const mapHeight = Math.round(mapWidth * mapAspect(now))
       // On the desktop only, an invisible button over each worker that can
       // be opened (0086): VS Code would draw a card as its label over the map.
-      const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, canOpen) : []
+      const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, pressable) : []
       return (
         <Box flexDirection="column" gap={1}>
           {head}
@@ -493,7 +516,7 @@ export const register: Register = on => {
                   alignItems="flex-end"
                 >
                   <Box key={`worker-${b.item}`}>
-                    <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => open($, b.run, 'desktop')}>
+                    <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => press($, b.run, 'desktop', canOpen)}>
                       <Svg source={cardSvg(b.card.width, b.card.height)} alt={runName(b.run)} width={b.card.width} height={b.card.height} />
                     </Button>
                     <Box
