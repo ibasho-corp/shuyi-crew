@@ -231,8 +231,7 @@ order is a draft.
 - The guard for the class behind this `main` failure: a check that
   compares two files two pull requests can each change, which two green
   pull requests break together (engine#3906's class). 0083 (#92) copied
-  the file again and guards only that instance, so the class needs a
-  ticket of its own.
+  the file again and guards only that instance; the class is 0085's.
 - Merging or marking a pull request ready for the user: `land` and
   0053 do that.
 
