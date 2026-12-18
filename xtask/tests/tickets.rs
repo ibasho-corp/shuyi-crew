@@ -2,7 +2,7 @@
 //! Shuyi Crew, over the fixture folder `fixtures/crew-tickets`. Shuyi
 //! Engine's done tickets are a fixed list here, never the network.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde_json::json;
@@ -39,7 +39,8 @@ fn ids(answer: &[(String, String)]) -> Vec<&str> {
 
 #[test]
 fn ready_is_todo_unparked_and_every_blocker_done() {
-    let answer = ready(&fixture(), &Engine(&["3757"])).unwrap_or_else(|e| panic!("{e}"));
+    let answer =
+        ready(&fixture(), &Engine(&["3757"]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     // 0003's blocker 0004 is done; 0006's 0001 is open; 0007 is parked;
     // 0009 is in progress; 0010's game# can't be checked here; 0011 needs
     // a decision, which `graph` says and `plan` holds; 0012 is blocked.
@@ -59,9 +60,11 @@ fn ready_is_todo_unparked_and_every_blocker_done() {
 
 #[test]
 fn an_engine_blocker_not_done_or_unreadable_is_not_ready() {
-    let answer = ready(&fixture(), &Engine(&[])).unwrap_or_else(|e| panic!("{e}"));
+    let answer =
+        ready(&fixture(), &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&answer.value).contains(&"0008"));
-    let answer = ready(&fixture(), &Unreachable).unwrap_or_else(|e| panic!("{e}"));
+    let answer =
+        ready(&fixture(), &Unreachable, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&answer.value).contains(&"0008"));
     assert!(
         answer
@@ -225,7 +228,8 @@ fn assert_graph_v1(answer: &serde_json::Value) {
 
 #[test]
 fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
-    let answer = graph(&fixture(), &Engine(&[])).unwrap_or_else(|e| panic!("{e}"));
+    let answer =
+        graph(&fixture(), &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     assert_graph_v1(&answer.value);
     assert_eq!(
         answer.value,
@@ -261,7 +265,8 @@ fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
 
 #[test]
 fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
-    let done = graph(&fixture(), &Engine(&["3757"])).unwrap_or_else(|e| panic!("{e}"));
+    let done =
+        graph(&fixture(), &Engine(&["3757"]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     let item = |answer: &serde_json::Value| {
         answer["items"]
             .as_array()
@@ -269,7 +274,8 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
             .unwrap_or_else(|| panic!("no 0008 in {answer}"))
     };
     assert_eq!(item(&done.value).get("waits_for"), None);
-    let unreadable = graph(&fixture(), &Unreachable).unwrap_or_else(|e| panic!("{e}"));
+    let unreadable =
+        graph(&fixture(), &Unreachable, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     assert_graph_v1(&unreadable.value);
     assert_eq!(item(&unreadable.value)["waits_for"], json!(["engine#3757"]));
     assert!(
@@ -284,8 +290,12 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
 #[test]
 fn graph_answers_for_this_repositorys_own_tickets() {
     // Engine blockers read as not done: no network in a test.
-    let answer =
-        graph(&repository().join("tickets"), &Unreachable).unwrap_or_else(|e| panic!("{e}"));
+    let answer = graph(
+        &repository().join("tickets"),
+        &Unreachable,
+        &BTreeMap::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_graph_v1(&answer.value);
     assert!(
         !answer.value["items"].as_array().is_none_or(Vec::is_empty),
