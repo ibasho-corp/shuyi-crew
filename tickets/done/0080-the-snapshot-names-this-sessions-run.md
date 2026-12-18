@@ -65,10 +65,9 @@ None.
       `me`, and in a worktree with no open run `me` is `null`.
 - [x] After a refused edit, the studio map draws that session's worker
       amber, in the waiting pose, and the row keeps the CLI's user text.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
-      studio`. (All pass but `the_plugin_ships_the_conduct_skill_…`,
-      which fails on `main` too and 0083 fixes; `claude plugin test
-      studio` is left to CI's `studio` job, see the notes.)
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+      studio` (CI's `studio` job, at the pinned Claude Code; see the
+      notes).
 
 ## Tests required
 
