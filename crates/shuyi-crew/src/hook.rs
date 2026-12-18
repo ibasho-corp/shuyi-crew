@@ -333,11 +333,16 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         commands: &config.commands,
     };
     let done = match event {
-        Event::Stop => {
+        Event::Stop => stophook::wakes_on_background_exit(harness.word()).and_then(|wakes| {
+            // A harness that wakes the session on a background exit holds
+            // no turn: the conductor's watcher wakes it (ticket 0098).
+            if wakes {
+                return Ok(Answer::Nothing);
+            }
             let active = input["stop_hook_active"].as_bool().unwrap_or(false);
             stophook::answer_in(&root, &session, active)
                 .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
-        }
+        }),
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
         Event::PreToolUse => {
             let tool = input["tool_name"].as_str().unwrap_or_default();

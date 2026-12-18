@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-18
 ---
 
 # 0098 — The conductor's turns stay short
@@ -74,15 +74,15 @@ end without you?
 
 ## Acceptance criteria
 
-- [ ] In Claude Code, the `Stop` hook continues no conductor turn, and
+- [x] In Claude Code, the `Stop` hook continues no conductor turn, and
       a course still runs to its end: each event the watcher prints
       starts a short turn.
-- [ ] Where the harness doesn't wake the session, the hook continues the
+- [x] Where the harness doesn't wake the session, the hook continues the
       turn as before.
-- [ ] The conduct skill takes one step a turn and ends it, the watcher
+- [x] The conduct skill takes one step a turn and ends it, the watcher
       running in the background.
 - [ ] Nick signs off.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -94,4 +94,25 @@ end without you?
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`hook <harness> Stop` now reads the harness's matrix row: where
+`NotifiesOnBackgroundExit` is `Known` (Claude Code), it continues no
+turn, before it reads the store or plans; elsewhere (Codex, Grok Build,
+a bare client) it continues as before. `stop-hook`, the old name of
+`hook claude-code Stop`, follows it. The conduct skill takes one step a
+turn: it starts `watch --until-event` in the background after the last
+event the turn handled and ends, and answers the user between turns.
+
+The existing stop-hook tests in `tests/course.rs` (not `tests/hook.rs`,
+where the ticket's Scope put them) now run through `hook codex Stop`,
+the harness with no wake; two new ones there show Claude Code holding no
+turn with an event waiting and a free slot, and a `finish` ending the
+background watcher so that `plan` admits the next item at that wake.
+
+Nick's sign-off (a course run in the desktop app, talked to while it
+runs) is asked in the PR, as this session can't run his course.
+
+Coordinated: told 0096 (`local_335af73c-aefd-43a3-a5fa-d5af7ae917cb`)
+and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first
+edit.
+
+Follow-ups: none.

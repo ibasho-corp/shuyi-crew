@@ -35,13 +35,21 @@ brief a course writes.
 
 - **The loop doesn't end while anything is ready.** After each wave,
   plan again; stop only when `plan` has nothing to run and nothing runs.
-- **The stop hook** (Shuyi Studio's mod, `shuyi-crew stop-hook`)
-  continues your turn when `plan` admits an item into a free slot, or an
-  event the journal-event table acts on comes after the one you last
-  handled (the `--after E<n>` you gave `watch --until-event`). With the
-  cap full, it lets your turn end: the harness's notification of a
-  worker's end resumes you. It continues once per reason, so a reason
-  you don't act on ends the turn; act on what it names.
+- **One step a turn** (ticket 0098): plan and start what is admitted,
+  act on the events the watcher printed, start `watch --until-event
+  --after E<n>` again in the background, and end the turn, so the user
+  can talk to you between turns. Where the harness wakes the session on
+  a background exit (Claude Code), the watcher's exit starts the next
+  turn, a `finish` that frees a slot among the events it ends on, and
+  the stop hook continues no turn.
+- **The stop hook** (Shuyi Studio's mod, `shuyi-crew hook <harness>
+  Stop`), only where the harness has no such wake, continues your turn
+  when `plan` admits an item into a free slot, or an event the
+  journal-event table acts on comes after the one you last handled (the
+  `--after E<n>` you gave `watch --until-event`). With the cap full, it
+  lets your turn end: the harness's notification of a worker's end
+  resumes you. It continues once per reason, so a reason you don't act
+  on ends the turn; act on what it names.
 - **What needs the user**, attended (ticket 0089): `plan` offers the
   item to run, and you start it as any other. Its worker asks in its
   own session, which the map draws needs-you and opens with a click: a

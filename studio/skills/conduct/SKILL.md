@@ -24,10 +24,21 @@ install (`AGENTS.md`, *Environment*).
 **Stop condition:** nothing is ready and nothing is running (`shuyi-crew
 status` lists no `run`, no `speculative` and no `running` row). Then
 write the end report (below) and stop. A held item doesn't keep you
-going: name it in the report. Until then the loop goes on after each
-wave without the user; where the harness has a `Stop` hook, Shuyi
-Studio's mod continues your turn when `plan` admits an item into a free
-slot or an event waits unhandled ([`references/course.md`](references/course.md)).
+going: name it in the report. Until then the loop goes on without the
+user, one step a turn (below).
+
+**Your turns stay short** (ticket 0098), so the user can talk to you at
+any time: what they type waits while a turn runs. Each turn does what is
+due, starts the watcher in the background (step 4), and ends. Never
+sleep, poll or wait in a turn. Where the harness wakes the session when
+a background command exits (`shuyi-crew harness <name>`'s row
+`NotifiesOnBackgroundExit` is `known`: Claude Code), the watcher's exit
+starts your next turn, and Shuyi Studio's `Stop` hook continues none.
+Where it doesn't, the hook continues your turn when `plan` admits an
+item into a free slot or an event waits unhandled
+([`references/course.md`](references/course.md)). A message from the
+user between turns is answered first, in that turn, with the watcher
+still running; then the turn ends as any other.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
@@ -121,15 +132,20 @@ degrades to the CLI's own check, never to no check.
      (in Claude Code, the Agent tool's `agentId`, the `id`
      `$.agent.list()` gives), never a name of your own: the studio pane
      opens the worker you click on its map by it.
-4. **Wait on the journal, not on a return.** Where the harness notifies
-   on a background command's exit, run `shuyi-crew watch --until-event
-   --after E<n>` in the background (`--fetch` too for a project landing
-   by pull request, so a landing made elsewhere and other clones' runs
-   are seen; the base is the
-   `main` `land` lands on), `E<n>` your last handled event; handle what
-   it prints, then start it again. Where it
-   doesn't, run `shuyi-crew watch --once` at each step you take anyway,
-   add no polling of your own, and know a conflict is seen a step late.
+4. **End the turn on the watcher, never on a wait.** Where the harness
+   notifies on a background command's exit, run `shuyi-crew watch
+   --until-event --after E<n>` in the background (`--fetch` too for a
+   project landing by pull request, so a landing made elsewhere and
+   other clones' runs are seen; the base is the `main` `land` lands on),
+   `E<n>` the last event this turn handled, and end the turn. One
+   watcher runs at a time: start it only when none of yours is running.
+   Its exit wakes you with the events it printed: that turn acts on them
+   (step 5), plans and starts what is admitted (steps 2 and 3; a
+   `finish` frees a slot, so the next item starts at that wake), starts
+   the watcher again after the last event it handled, and ends. Where
+   the harness doesn't notify, run `shuyi-crew watch --once` at each
+   step you take anyway, add no polling of your own, and know a conflict
+   is seen a step late.
 5. **Act on each event and each return** by
    [`references/journal-events.md`](references/journal-events.md), read
    at the step. A worker's session returning is never the item being
@@ -155,7 +171,9 @@ degrades to the CLI's own check, never to no check.
    its sessions, then remove its worktree with `git worktree remove
    <path>`, never `--force`: one with uncommitted changes stays. Keep
    its record and report.
-7. **Again** from 1, until the stop condition.
+7. **Again** from 1 at the next wake, until the stop condition. A turn
+   that has started what is admitted and acted on what the watcher
+   printed has done its step: it ends.
 
 When the environment or the ticket, not the code, is what's wrong,
 report it (`shuyi-crew problem <item> --kind env|tool|ticket|other

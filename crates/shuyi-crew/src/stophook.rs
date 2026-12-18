@@ -3,8 +3,17 @@
 //! which Shuyi Studio's plugin registers on the harness (never a project's
 //! tracked settings, ADR-0210). `hook` reads its JSON (Claude Code's and
 //! Codex's shape: `session_id`, `cwd`, `stop_hook_active`) and finds the
-//! root; this continues the conductor's turn with its next action only
-//! when there is one:
+//! root.
+//!
+//! Where the harness wakes the session when a background command exits
+//! (its matrix row `NotifiesOnBackgroundExit` is `Known`: Claude Code),
+//! it continues no turn (ticket 0098): the conductor runs `watch
+//! --until-event` in the background and ends each turn, the watcher's exit
+//! starts the next, and the user's messages fit in between. A `finish`
+//! that frees a slot is an event the watcher ends on, so the item `plan`
+//! then admits starts at that wake. Elsewhere, so a harness with no wake
+//! still runs the loop, this continues the conductor's turn with its next
+//! action only when there is one:
 //!
 //! - `plan` admits an item into a free slot now (ready items a full cap
 //!   holds are no reason: the turn ends, and the harness's notification of
@@ -30,6 +39,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use shuyi_crew::harness::{self, Row};
 
 use crate::config;
 use crate::course;
@@ -44,6 +54,16 @@ pub const HELP: &str = "\
                                   kept until the mod's hooks file names
                                   the new one
 ";
+
+/// Whether the harness `name` wakes its session when a background command
+/// exits: its matrix's `NotifiesOnBackgroundExit` row is `Known` (ticket
+/// 0098). There the hook holds no turn; the conductor's watcher, running
+/// in the background, wakes it.
+pub fn wakes_on_background_exit(name: &str) -> Result<bool, String> {
+    Ok(harness::load()?
+        .harness(name)?
+        .has(Row::NotifiesOnBackgroundExit))
+}
 
 /// One reason to continue the turn: its key in the record, and the next
 /// action it gives the conductor.
@@ -217,6 +237,14 @@ mod tests {
     #[test]
     fn no_reason_lets_the_turn_end() {
         assert_eq!(decide(&[], false, Vec::new()), (None, Vec::new()));
+    }
+
+    #[test]
+    fn only_a_harness_that_wakes_on_a_background_exit_holds_no_turn() {
+        assert_eq!(wakes_on_background_exit("claude-code"), Ok(true));
+        for name in ["codex", "grok-build", "cursor", "bare-mcp"] {
+            assert_eq!(wakes_on_background_exit(name), Ok(false), "{name}");
+        }
     }
 
     #[test]

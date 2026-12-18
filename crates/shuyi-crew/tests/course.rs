@@ -448,9 +448,16 @@ fn a_sign_off_item_is_worked_then_held_for_the_user_before_it_lands() {
     );
 }
 
-/// Runs the stop hook in `dir` with `active`, its JSON on standard input;
-/// what it printed.
+/// Runs the stop hook of a harness that doesn't wake the session on a
+/// background exit (Codex's row says `ToVerify`), in `dir` with `active`,
+/// its JSON on standard input; what it printed. That harness still runs
+/// the loop through the hook (ticket 0098).
 fn stop_hook(dir: &Path, active: bool) -> String {
+    harness_stop_hook(dir, "codex", active)
+}
+
+/// [`stop_hook`] for `harness`.
+fn harness_stop_hook(dir: &Path, harness: &str, active: bool) -> String {
     let input = json!({
         "session_id": "conductor",
         "hook_event_name": "Stop",
@@ -458,7 +465,7 @@ fn stop_hook(dir: &Path, active: bool) -> String {
         "stop_hook_active": active,
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
-        .arg("stop-hook")
+        .args(["hook", harness, "Stop"])
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -585,7 +592,68 @@ fn the_old_stop_hook_name_reads_empty_input_as_no_input() {
         .stdin(Stdio::null())
         .output()
         .unwrap_or_else(|e| panic!("{e}"));
+    // It is `hook claude-code Stop`, which holds no turn (ticket 0098).
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "", "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "", "{out:?}");
+}
+
+/// Claude Code wakes the session when a background command exits, so its
+/// `Stop` hook continues no turn, with an event waiting and a free slot
+/// both; Codex's row has no wake, and the same input continues it (ticket
+/// 0098).
+#[test]
+fn where_the_harness_wakes_the_session_the_stop_hook_holds_no_turn() {
+    let dir = folder("stop-wakes");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(&dir, &["course", "0001,0004"]);
+    ok(&dir, &["problem", "0001", "--kind", "env", "--what", "a"]);
+    assert_eq!(harness_stop_hook(&dir, "claude-code", false), "");
+    assert_eq!(harness_stop_hook(&dir, "claude-code", true), "");
+    let said = harness_stop_hook(&dir, "codex", false);
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert_eq!(v["decision"], "block", "{said}");
+    // The free slot alone, the event handled: still nothing for Claude
+    // Code, and Codex goes on to start the admitted item.
+    let last = events(&dir)
+        .last()
+        .and_then(|e| e["id"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    waits_past(&dir, &last);
+    assert_eq!(harness_stop_hook(&dir, "claude-code", false), "");
+    let said = harness_stop_hook(&dir, "codex", false);
+    assert!(said.contains("admits 0001 into a free slot"), "{said}");
+}
+
+/// With no held turn, nothing is missed: a `finish` that frees a slot is
+/// an event the conductor's background `watch --until-event` ends on, so
+/// the session wakes, and `plan` then admits the next item (ticket 0098).
+#[test]
+fn a_finish_that_frees_a_slot_wakes_the_watcher_and_plan_admits_the_next() {
+    let dir = folder("finish-wakes");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(&dir, &["course", "0001,0004"]);
+    ok(&dir, &["journal", "start", "0001"]);
+    ready_now(&dir, &["0004"]);
+    assert_eq!(plan(&dir, "1")["run"], json!([]), "the one slot is 0001's");
+    let last = events(&dir)
+        .last()
+        .and_then(|e| e["id"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let watcher = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["watch", "--until-event", "--after", &last, "--every", "1"])
+        .current_dir(&dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    let out = watcher.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
     assert!(out.status.success(), "{out:?}");
     let said = String::from_utf8_lossy(&out.stdout);
-    assert!(said.contains("journal event E"), "{out:?}");
+    assert!(
+        said.contains("finish"),
+        "the watcher ended on the finish: {said}"
+    );
+    assert_eq!(plan(&dir, "1")["run"], json!(["0004"]));
 }
