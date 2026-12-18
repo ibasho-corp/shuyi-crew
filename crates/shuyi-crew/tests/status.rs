@@ -1021,7 +1021,8 @@ fn board(dir: &Path) {
         {"id": "0008", "title": "Merge t0001-a"},
     ]});
     write(dir, "graph.json", &graph.to_string());
-    let ready = ["0001", "0002", "0004", "0005", "0008"];
+    // 0002 is started after the plan (below), so it isn't ready here.
+    let ready = ["0001", "0004", "0005", "0008"];
     write(dir, "items.txt", &(ready.join("\n") + "\n"));
     for id in [
         "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008",
@@ -1057,9 +1058,6 @@ fn board(dir: &Path) {
     assert!(out.status.success(), "{out:?}");
     start(dir, "0001", "t0001-a");
     start(dir, "0004", "t0004-a");
-    // The decision runs, and its worker asks the user in its own session
-    // (ticket 0089).
-    asks(dir, "0002", "t0002-a", "agent-2");
     append(
         dir,
         "t0004-a",
@@ -1095,7 +1093,11 @@ fn board(dir: &Path) {
         ],
     );
     assert!(out.status.success(), "{out:?}");
-    ok(dir, &["plan", "--agents", "4"]);
+    ok(dir, &["plan", "--agents", "3"]);
+    // The decision runs, and its worker asks the user in its own session
+    // (ticket 0089). Started after the plan, so the plan's free slot goes
+    // to 0008 on any runner: a 3-core one fits three runs.
+    asks(dir, "0002", "t0002-a", "agent-2");
 }
 
 /// `status --pane --json`'s answer, checked against its schema.
@@ -1145,7 +1147,8 @@ fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     assert_eq!(snapshot["threads"], json!([]));
     assert_eq!(snapshot["questions"], 0);
     assert_eq!(snapshot["reviews"], json!({"waiting": 0, "batch": 0}));
-    assert_eq!(snapshot["plan_age"], 0);
+    // The asking worker's start and its `ask` came after the plan.
+    assert_eq!(snapshot["plan_age"], 2);
 
     // Every state, each hold its own; the reason is the conductor's line
     // where it wrote one, else `null`.
@@ -1434,7 +1437,7 @@ fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
     assert_eq!(later["groups"][2]["line"], "after the checks pass");
     assert_eq!(run_of(&later, "0004")["reason"], "after the sky is lit");
     // `status` gives them back, and the held item no line words.
-    let status = ok(&dir, &["status", "--agents", "4"]);
+    let status = ok(&dir, &["status", "--agents", "3"]);
     assert!(
         status.contains(
             "groups       lighting (0001, 0002): after your answer; shadows (0004, 0005, 0003); \
@@ -1446,7 +1449,8 @@ fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
         status.contains("line         0004: after the sky is lit\n"),
         "{status}"
     );
-    assert!(status.contains("unworded     0005 0003: "), "{status}");
+    // With the cap at 3 and three runs open, 0008 is held too.
+    assert!(status.contains("unworded     0005 0008 0003: "), "{status}");
 
     // Without a fresh read id, refused.
     let out = crew(&dir, &["groups", "--line", "tests=soon"]);
@@ -1541,7 +1545,7 @@ fn two_pane_calls_on_one_store_are_the_same_bytes_and_since_says_unchanged() {
     assert_eq!(same, json!({ "unchanged": digest }));
     ok(&dir, &["journal", "--compacted"]);
     let (changed, _) = pane(&dir, &["--since", digest]);
-    assert_eq!(changed["plan_age"], 1, "{changed}");
+    assert_eq!(changed["plan_age"], 3, "{changed}");
     assert_ne!(changed["digest"], a["digest"]);
 
     // `--pane` is JSON only: bad usage, exit 2.
