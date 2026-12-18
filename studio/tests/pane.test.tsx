@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { LARGEST, MINE, NO_GOAL, SKETCH } from './fixtures'
+import { hitMap, mapAspect, placeMap } from '../hooks/map'
+import { LARGEST, MINE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -39,6 +40,18 @@ type Machine = {
   ran: string[][]
   /** Every prompt the mod submitted. */
   said: { text: string; asUser?: boolean }[]
+  /** This session's agents' ids, as `$.agent.list()` answers (0086). */
+  agents?: string[]
+  /** Every `$.ui.view` call's agent, and whether the view is denied. */
+  views?: (string | undefined)[]
+  isViewDenied?: boolean
+  /** The tools `$.tool.list()` answers; whether the split view refuses. */
+  tools?: string[]
+  isSplitRefused?: boolean
+  /** Every split view asked for, every draft filled, every toast raised. */
+  splits?: unknown[]
+  filled?: string[]
+  toasts?: string[]
 }
 
 /** Stands for the engine and the machine beneath the mod. */
@@ -46,7 +59,22 @@ function machine(on: any, m: Machine) {
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'studio' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_: unknown, e: { text?: string }) => {
+    m.toasts?.push(String(e.text ?? JSON.stringify(e)))
+    return { value: undefined }
+  })
+  on('agent.list', () => ({
+    value: (m.agents ?? []).map(id => ({ id, description: 'a worker', isTeammate: false, isRunning: true })),
+  }))
+  on('ui.view', (_: unknown, e: { agentId?: string }) => {
+    m.views?.push(e.agentId)
+    return { value: m.isViewDenied === true ? { deny: 'the app had no Button pressed in it' } : {} }
+  })
+  on('tool.list', () => ({ value: (m.tools ?? []).map(name => ({ name, description: 'a tool', isMcp: true })) }))
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    m.filled?.push(e.text)
+    return { isFilled: true }
+  })
   on('clock.every', () => ({ value: {} }))
   on('session.usage', () => ({ value: {} }))
   on('fs.read', () => ({ value: '{"version":"0.2.0"}' }))
@@ -304,4 +332,209 @@ test('the map takes the pane\'s width; the bar and the slider stretch; the chips
     expect(chip.props.isInteractive).toBe(undefined)
   }
   await ui.unmount()
+})
+
+/** The app's split-view tool (0086's second way). */
+const SPLIT = 'mcp__ccd_window__open_session_in'
+
+/** Every element of a drawn tree, each with its parent's chain of keys. */
+function elements(node: unknown, path: string[] = []): { type?: string; key?: string; props: any; path: string[]; children: unknown[] }[] {
+  const out: { type?: string; key?: string; props: any; path: string[]; children: unknown[] }[] = []
+  const walk = (value: unknown, chain: string[]): void => {
+    if (Array.isArray(value)) {
+      value.forEach(v => walk(v, chain))
+      return
+    }
+    if (typeof value !== 'object' || value === null) return
+    const el = value as { type?: string; key?: string; props?: any; children?: unknown[] }
+    const props = el.props ?? {}
+    const key = el.key ?? props.key
+    const children = [...(Array.isArray(props.children) ? props.children : props.children === undefined ? [] : [props.children]), ...(el.children ?? [])]
+    out.push({ type: el.type, key, props, path: chain, children })
+    const next = key === undefined ? chain : [...chain, String(key)]
+    children.forEach(c => walk(c, next))
+  }
+  walk(node, path)
+  return out
+}
+
+/** The sketch with sessions, all of whose workers are this session's agents but the snag's (0109). */
+const CLICKS = withSessions(SKETCH)
+const LISTED = CLICKS.runs.filter(r => r.session != null && r.item !== '0109').map(r => r.session as string)
+
+/** A machine with the sketch's workers and the stubs 0086 reads. */
+function clicks(extra: Partial<Machine> = {}): Machine {
+  return { board: CLICKS, ran: [], said: [], agents: LISTED, views: [], tools: [], splits: [], filled: [], toasts: [], ...extra }
+}
+
+test('the desktop map lays one keyed button over each worker it can open, placed from the map\'s own layout', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  await start($)
+  for (const columns of [40, 83, 120]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const mapWidth = Math.max(240, Math.floor(columns * 7.5))
+    const mapHeight = Math.round(mapWidth * mapAspect(CLICKS))
+    const place = placeMap(CLICKS)
+    const want = hitMap(CLICKS).filter(h => LISTED.includes(sessionOf(h.item)))
+    const buttons = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key ?? b.props.key).startsWith('open-'))
+    expect(buttons.map(b => String(b.key ?? b.props.key)).sort()).toEqual(want.map(h => `open-${h.item}`).sort())
+    // None for the run not listed, a queued or a landed one.
+    for (const item of ['0109', '0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
+    const tree = elements(await ui.drawn())
+    for (const { item, hit } of want) {
+      const span = tree.find(el => el.key === `hit-${item}`)
+      expect(span?.props.position).toBe('absolute')
+      expect(span?.path).toEqual(['map'])
+      const [across, down] = [Math.floor((100 * (hit.x + hit.w)) / place.width), Math.floor((100 * (hit.y + hit.h)) / place.height)]
+      expect(span?.props.width).toBe(`${across}%`)
+      expect(span?.props.height).toBe(`${down}%`)
+      const card = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
+      expect(card?.props.width).toBe(Math.max(1, Math.floor((across * mapWidth) / 100 - (hit.x * mapWidth) / place.width)))
+      expect(card?.props.height).toBe(Math.max(1, Math.floor((down * mapHeight) / 100 - (hit.y * mapHeight) / place.height)))
+      expect(card?.props.isInteractive).toBe(undefined)
+    }
+    // Painted farthest first: no Box covers the hit area of a button painted before it.
+    const order = tree.filter(el => String(el.key).startsWith('hit-')).map(el => String(el.key).slice(4))
+    const hits = new Map(want.map(h => [h.item, h.hit]))
+    order.forEach((item, i) => {
+      const span = hits.get(item)!
+      for (const earlier of order.slice(0, i)) {
+        const h = hits.get(earlier)!
+        const covers = h.x < span.x + span.w - 1e-9 && h.y < span.y + span.h - 1e-9
+        expect(covers).toBe(false)
+      }
+    })
+    // The map keeps its animation.
+    expect((await ui.findAll({ type: 'Svg' }))[0]?.props.isInteractive).toBe(true)
+    expect(leaks(strings(await ui.drawn()))).toEqual([])
+    await ui.unmount()
+  }
+  for (const surface of ['vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    expect(elements(await ui.drawn()).filter(el => String(el.key).startsWith('hit-'))).toEqual([])
+    if (surface === 'vscode') expect(await ui.find({ type: 'Button', key: 'open-0103' })).toBe(undefined)
+    await ui.unmount()
+  }
+})
+
+test('a press opens the worker: the view, else the split view, else a draft naming it', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  const tools: unknown[] = []
+  on('tool.call', (_: unknown, e: { tool: string }) => {
+    if (e.tool !== SPLIT) return { result: {}, text: '' }
+    tools.push(e)
+    return m.isSplitRefused === true ? { deny: 'refused' } : { result: {}, text: 'shown' }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  const press = async (key: string) => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    await ui.press({ key })
+    await ui.unmount()
+  }
+  // The view.
+  await press('open-0103')
+  expect(m.views).toEqual([sessionOf('0103')])
+  expect(tools).toEqual([])
+  expect(m.filled).toEqual([])
+  // Denied, with the split view listed: the split view.
+  m.isViewDenied = true
+  m.tools = [SPLIT]
+  await press('open-0104')
+  expect(tools).toHaveLength(1)
+  expect(tools[0]).toMatchObject({ tool: SPLIT, session_id: sessionOf('0104'), target: 'split' })
+  expect(m.filled).toEqual([])
+  // Refused: the draft, by its title.
+  m.isSplitRefused = true
+  await press('open-0105')
+  expect(m.filled).toEqual(['open the session of Jump shadow'])
+  // Absent: the draft; a run with no title is named by its group.
+  m.tools = []
+  m.filled = []
+  m.board = { ...CLICKS, digest: `sha256:${'2'.repeat(64)}`, runs: CLICKS.runs.map(r => (r.item === '0106' ? { ...r, title: null } : r)) }
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  await press('open-0106')
+  expect(m.filled).toEqual(['open the session of Materials'])
+  for (const text of [...m.filled!, ...m.toasts!]) {
+    for (const r of CLICKS.runs) if (r.session != null) expect(text.includes(r.session)).toBe(false)
+  }
+})
+
+test('a worker\'s hover card is hidden, beside its button, outside the card, a column clear', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 83 } } as any)
+  const tree = elements(await ui.drawn())
+  const mapWidth = Math.floor(83 * 7.5)
+  const place = placeMap(CLICKS)
+  for (const { item, hit } of hitMap(CLICKS).filter(h => LISTED.includes(sessionOf(h.item)))) {
+    const card = tree.find(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
+    // Drawn hidden (the kit's tree carries no `hover`, which the surface applies).
+    expect(card).not.toBe(undefined)
+    expect(card?.props.position).toBe('absolute')
+    // Not inside the button.
+    expect(card?.path.some(k => k.startsWith('open-'))).toBe(false)
+    const words = elements(card?.children).filter(el => el.type === 'Text').flatMap(el => el.children.filter(c => typeof c === 'string'))
+    const run = CLICKS.runs.find(r => r.item === item)!
+    expect(words.join('')).toContain(run.title ?? '')
+    // Its words wrap in a card no wider than the map leaves on its side.
+    expect(elements(card?.children).find(el => el.type === 'Text')?.props.wrap).toBe('wrap')
+    expect(typeof card?.props.width).toBe('number')
+    // One clear column from the hit area, on whichever side it sits: the
+    // card's Box ends at the span's far corner, in whole percent.
+    const kx = mapWidth / place.width
+    const farX = (Math.floor((100 * (hit.x + hit.w)) / place.width) * mapWidth) / 100
+    const button = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
+    const cardLeft = farX - Number(button?.props.width)
+    const gap =
+      card?.props.left !== undefined
+        ? cardLeft + card.props.left * 7.5 - (hit.x + hit.w) * kx
+        : hit.x * kx - (farX - card?.props.right * 7.5)
+    expect(gap).toBeGreaterThanOrEqual(7.5 - 1e-6)
+  }
+  await ui.unmount()
+})
+
+test('on the terminal a press on a run\'s dot opens its worker, and a toast says how to come back', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).length).toBe(CLICKS.runs.length)
+  await ui.press({ key: 'open-0103' })
+  expect(m.views).toEqual([sessionOf('0103')])
+  expect(m.toasts?.some(t => /main conversation/.test(t))).toBe(true)
+  expect(await ui.find({ type: 'Button', key: 'open-0109' })).toBe(undefined)
+  await ui.unmount()
+})
+
+test('no session id appears in anything the pane draws or says', async ($, on) => {
+  const m = clicks({ isViewDenied: true })
+  machine(on, m)
+  await start($)
+  const said: string[] = []
+  for (const surface of ['desktop', 'terminal', 'vscode'] as const) {
+    for (const columns of [40, 83, 120]) {
+      const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: columns } } as any)
+      const tree = await ui.drawn()
+      said.push(...strings(tree))
+      for (const el of elements(tree)) {
+        for (const name of ['source', 'alt', 'label', 'title']) if (typeof el.props[name] === 'string') said.push(el.props[name])
+      }
+      if (surface !== 'vscode') await ui.press({ key: 'open-0105' })
+      await ui.unmount()
+    }
+  }
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  said.push(...strings(await band.drawn()))
+  await band.unmount()
+  said.push(...m.filled!, ...m.toasts!, ...m.said.map(s => s.text))
+  expect(m.filled!.length).toBeGreaterThan(0)
+  for (const r of CLICKS.runs) {
+    if (r.session == null) continue
+    expect(said.filter(text => text.includes(r.session!))).toEqual([])
+  }
 })

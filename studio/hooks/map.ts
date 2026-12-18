@@ -63,7 +63,7 @@ function n(value: number): string {
 }
 
 /** A room: its group and the runs in it. */
-type Room = { name: string; line: string | null; runs: Run[]; index: number }
+export type Room = { name: string; line: string | null; runs: Run[]; index: number }
 
 /** The rooms, in the conductor's order; a run in no named group goes to "Other". */
 export function rooms(snapshot: Snapshot): Room[] {
@@ -98,24 +98,63 @@ function roomWords(room: Room): string {
 }
 
 /** A worker's hover: what the run is, and its line. */
-function workerWords(run: Run): string {
+export function workerWords(run: Run): string {
   return run.reason === null ? runName(run) : `${runName(run)}: ${run.reason}`
 }
 
-/** Where a room was drawn: its box. */
-type Box = { x: number; y: number; w: number; h: number }
+/** A box on the map, in its own units. */
+export type Box = { x: number; y: number; w: number; h: number }
 
-/** One worker at its desk, in its state's pose and colour. */
-function worker(run: Run, slot: number, x: number, y: number, w: number, name: Label): string {
-  const s = w / 68
-  const h = 56 * s
-  const title = `<title>${esc(workerWords(run))}</title>`
+/** Where a room's name is drawn: the foot of its row. */
+type Label = { bottom: number }
+
+/**
+ * One worker at its desk, as the map places it (ticket 0086): its run, its
+ * place among the room's desks, its body, the emote over its head (none
+ * while at work) and its hit area, the worker's whole slot, one worker
+ * wide from under the room's name to the room's floor. The drawing and
+ * the pane's buttons both read it, so a click lands on the worker drawn.
+ */
+export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; hit: Box }
+
+/** One room as the map places it: its box, its workers at desks and its landed crates. */
+export type PlacedRoom = { room: Room; box: Box; label: Label; workers: PlacedWorker[]; crates: { run: Run; box: Box }[]; more: number }
+
+/** Each emote's anchor over the worker (its centre across, in a worker's 68 units) and its size. */
+const EMOTE: Partial<Record<RunState, [number, number, number]>> = {
+  'needs-you': [51, 18, 20],
+  waiting: [36, 14, 18],
+  snag: [36, 26, 22],
+}
+
+/** Places the worker in `slot` of a room at `box`, each desk `ww` wide. */
+function placeWorker(run: Run, slot: number, box: Box, label: Label, ww: number): PlacedWorker {
+  const x = box.x + 4 + slot * ww
+  const y = box.y + box.h - 64 + (68 - ww) * (56 / 68)
+  const s = ww / 68
+  const body = { x, y, w: ww, h: 56 * s }
+  const anchor = EMOTE[run.state]
   // An emote sits just over its worker's head (or raised hand), and never
   // higher than the foot of the room's name row (Nick's review).
-  const over = (cx: number, ew: number, eh: number): [number, number] => [
-    x + cx * s - (ew * s) / 2,
-    Math.max(name.bottom + 1, y - eh * s - 1),
-  ]
+  const emote =
+    anchor === undefined
+      ? null
+      : {
+          x: x + anchor[0] * s - (anchor[1] * s) / 2,
+          y: Math.max(label.bottom + 1, y - anchor[2] * s - 1),
+          w: anchor[1] * s,
+          h: anchor[2] * s,
+        }
+  const top = label.bottom
+  const hit = { x, y: top, w: ww, h: box.y + box.h - 2 - top }
+  return { item: run.item, run, slot, body, emote, hit }
+}
+
+/** One worker at its desk, in its state's pose and colour, where `placed` puts it. */
+function worker(placed: PlacedWorker): string {
+  const { run, slot, body, emote } = placed
+  const { x, y, w, h } = body
+  const title = `<title>${esc(workerWords(run))}</title>`
   switch (run.state) {
     case 'working': {
       const pose = TYPISTS[slot % TYPISTS.length]
@@ -127,27 +166,27 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
       )
     }
     case 'needs-you': {
-      const [ex, ey] = over(51, 18, 20)
+      const e = emote!
       return (
         `<g style="color:${COLOR['needs-you']};--chibi-screen:${COLOR['needs-you']}">${title}` +
         `<use href="#chibi-w5-needs" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
-        `<use class="chibi-bob" href="#chibi-em-needs" x="${n(ex)}" y="${n(ey)}" width="${n(18 * s)}" height="${n(20 * s)}"/>`
+        `<use class="chibi-bob" href="#chibi-em-needs" x="${n(e.x)}" y="${n(e.y)}" width="${n(e.w)}" height="${n(e.h)}"/>`
       )
     }
     case 'waiting': {
-      const [ex, ey] = over(36, 14, 18)
+      const e = emote!
       return (
         `<g style="color:${COLOR.waiting};--chibi-screen:#854F0B">${title}` +
         `<use href="#chibi-w3-wait" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
-        `<g transform="translate(${n(ex)} ${n(ey)})"><use class="chibi-turn" href="#chibi-em-wait" width="${n(14 * s)}" height="${n(18 * s)}"/></g>`
+        `<g transform="translate(${n(e.x)} ${n(e.y)})"><use class="chibi-turn" href="#chibi-em-wait" width="${n(e.w)}" height="${n(e.h)}"/></g>`
       )
     }
     case 'snag': {
-      const [ex, ey] = over(36, 26, 22)
+      const e = emote!
       return (
         `<g style="color:${COLOR.snag};--chibi-screen:${COLOR.snag}">${title}` +
         `<use href="#chibi-w1-snag" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>` +
-        `<use class="chibi-drift" href="#chibi-em-snag" x="${n(ex)}" y="${n(ey)}" width="${n(26 * s)}" height="${n(22 * s)}"/>`
+        `<use class="chibi-drift" href="#chibi-em-snag" x="${n(e.x)}" y="${n(e.y)}" width="${n(e.w)}" height="${n(e.h)}"/>`
       )
     }
     default:
@@ -155,11 +194,27 @@ function worker(run: Run, slot: number, x: number, y: number, w: number, name: L
   }
 }
 
-/** Where a room's name is drawn: the foot of its row. */
-type Label = { bottom: number }
+/** Places a room at `box`: its workers at desks and its landed crates. */
+function placeRoom(r: Room, box: Box): PlacedRoom {
+  const { x, y, w, h } = box
+  const label: Label = { bottom: y + 20 }
+  const desk = r.runs.filter(atDesk)
+  const landed = r.runs.filter(run => run.state === 'landed')
+  const count = Math.min(landed.length, 4)
+  const crateW = count === 0 ? 0 : Math.min(20, (w - 8) / (count + 1))
+  const room = w - 8 - count * (crateW + 1)
+  const ww = desk.length === 0 ? 0 : Math.min(68, room / desk.length)
+  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, ww))
+  const crates = landed.slice(0, count).map((run, i) => ({
+    run,
+    box: { x: x + w - 4 - (count - i) * (crateW + 1), y: y + h - 6 - crateW * 1.25, w: crateW, h: crateW * 1.25 },
+  }))
+  return { room: r, box, label, workers, crates, more: landed.length - count }
+}
 
-/** A room, its workers and its landed crates. */
-function room(r: Room, box: Box): string {
+/** A room, its workers and its landed crates, as `placed` puts them. */
+function room(placed: PlacedRoom): string {
+  const { room: r, box } = placed
   const style = roomStyle(r.index)
   const { x, y, w, h } = box
   const floorY = y + h - 34
@@ -172,22 +227,13 @@ function room(r: Room, box: Box): string {
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${h}" rx="8" fill="none" stroke="${style.edge}"/>` +
     `<use href="#${style.icon}" x="${n(x + 7)}" y="${n(y + 6)}" width="12" height="12"/>` +
     `<text x="${n(x + 23)}" y="${n(y + 16)}" font-size="11" font-weight="500" fill="${style.text}">${esc(r.name)}</text></g>`
-  const label: Label = { bottom: y + 20 }
-  const desk = r.runs.filter(atDesk)
-  const landed = r.runs.filter(run => run.state === 'landed')
-  const crates = Math.min(landed.length, 4)
-  const crateW = crates === 0 ? 0 : Math.min(20, (w - 8) / (crates + 1))
-  const room = w - 8 - crates * (crateW + 1)
-  const ww = desk.length === 0 ? 0 : Math.min(68, room / desk.length)
-  desk.forEach((run, slot) => {
-    out += worker(run, slot, x + 4 + slot * ww, y + h - 64 + (68 - ww) * (56 / 68), ww, label)
-  })
-  landed.slice(0, crates).forEach((run, i) => {
-    const cx = x + w - 4 - (crates - i) * (crateW + 1)
-    out += `<use href="#shuyi-landed" x="${n(cx)}" y="${n(y + h - 6 - crateW * 1.25)}" width="${n(crateW)}" height="${n(crateW * 1.25)}"><title>${esc(runName(run))}</title></use>`
-  })
-  if (landed.length > crates) {
-    out += `<text x="${n(x + w - 6)}" y="${n(y + 30)}" font-size="9" fill="${style.text}" text-anchor="end">+${landed.length - crates} landed</text>`
+  for (const placedWorker of placed.workers) out += worker(placedWorker)
+  for (const crate of placed.crates) {
+    const c = crate.box
+    out += `<use href="#shuyi-landed" x="${n(c.x)}" y="${n(c.y)}" width="${n(c.w)}" height="${n(c.h)}"><title>${esc(runName(crate.run))}</title></use>`
+  }
+  if (placed.more > 0) {
+    out += `<text x="${n(x + w - 6)}" y="${n(y + 30)}" font-size="9" fill="${style.text}" text-anchor="end">+${placed.more} landed</text>`
   }
   return out
 }
@@ -298,15 +344,129 @@ export function mapAspect(snapshot: Snapshot): number {
   return heights(snapshot).height / WIDTH
 }
 
+/**
+ * The map's layout (ticket 0086): its size in its own units, the hub, and
+ * each room with its workers at desks. `mapSvg` draws only from it, and
+ * the pane places each worker's button from it, so the two never differ.
+ */
+export type MapPlace = { width: number; height: number; hubY: number; rooms: PlacedRoom[] }
+
+/** Where everything on the map goes, a pure function of the snapshot. */
+export function placeMap(snapshot: Snapshot): MapPlace {
+  const { top, bottom } = layout(snapshot)
+  const { topY, hubY, bottomY, height } = heights(snapshot)
+  const rooms = [...row(top, topY), ...row(bottom, bottomY)].map(([r, box]) => placeRoom(r, box))
+  return { width: WIDTH, height, hubY, rooms }
+}
+
+/** Each worker at a desk and its hit area, in the map's own units: what the pane lays a button over. */
+export function hitMap(snapshot: Snapshot): { item: string; hit: Box }[] {
+  return placeMap(snapshot).rooms.flatMap(r => r.workers.map(w => ({ item: w.item, hit: w.hit })))
+}
+
+/** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
+export const PX_PER_COLUMN = 7.5
+
+/** The narrowest a hover card is drawn, in columns, its border and padding included. */
+export const HOVER_MIN = 12
+
+/** A worker's words on its hover card (0086): its map title's, and its state's legend words. */
+export function hoverWords(run: Run): string {
+  const state = LEGEND.find(([s]) => s === run.state)?.[1] ?? run.state
+  return `${workerWords(run)} · ${state}`
+}
+
+/**
+ * One worker's button over the map (0086), placed by percentages of the
+ * map so it holds at any width: a Box from the map's top-left to the far
+ * corner of the worker's hit area (`span`), in whole percentages, the only
+ * kind a Box takes, rounded down so the button never reaches past its
+ * worker's slot; the card at that corner, in CSS pixels, back to the hit
+ * area's near edges; and the hover card's side and its offset in columns
+ * from the card, one clear column away, and its width in columns: the
+ * words' or the room the map leaves on that side, whichever is less.
+ */
+export type HitButton = {
+  item: string
+  run: Run
+  span: { width: string; height: string }
+  card: { width: number; height: number }
+  hover: { side: 'left' | 'right'; offset: number; width: number; words: string }
+}
+
+/** A share of the map in whole percent, rounded down (a Box takes `/^\d{1,3}%$/`). */
+function percent(part: number, whole: number): number {
+  return Math.max(0, Math.min(100, Math.floor((100 * part) / whole + 1e-9)))
+}
+
+/**
+ * The buttons over a map drawn `mapWidth` by `mapHeight` CSS pixels, one
+ * per worker at a desk that `canOpen` allows, in the order they are
+ * painted: farthest from the map's top-left first (the lower row of rooms,
+ * then the right), so no Box, which takes the pointer over all it spans,
+ * covers a button painted before it.
+ */
+export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number, canOpen: (run: Run) => boolean): HitButton[] {
+  const place = placeMap(snapshot)
+  const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
+  const columns = mapWidth / PX_PER_COLUMN
+  return place.rooms
+    .flatMap(r => r.workers)
+    .filter(w => canOpen(w.run))
+    .sort((a, b) => b.hit.y + b.hit.h - (a.hit.y + a.hit.h) || b.hit.x + b.hit.w - (a.hit.x + a.hit.w))
+    .map(({ item, run, hit }) => {
+      const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]
+      const card = {
+        width: Math.max(1, Math.floor((across * mapWidth) / 100 - hit.x * kx)),
+        height: Math.max(1, Math.floor((down * mapHeight) / 100 - hit.y * ky)),
+      }
+      const words = hoverWords(run)
+      // The card's border and padding, then the words on one line.
+      const need = words.length + 4
+      const left = (hit.x * kx) / PX_PER_COLUMN
+      const right = columns - ((hit.x + hit.w) * kx) / PX_PER_COLUMN
+      const side = right - 1 >= need || right >= left ? 'right' : 'left'
+      const far = (across * mapWidth) / 100
+      const offset = hoverOffset(side, hit, kx, far, card.width)
+      // As wide as the words, or as the map leaves on its side, the words
+      // wrapping (Nick's review: one line was cut off in a narrow pane).
+      const start = side === 'right' ? far - card.width + offset * PX_PER_COLUMN : far - offset * PX_PER_COLUMN
+      const room = Math.floor((side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
+      const width = Math.max(HOVER_MIN, Math.min(need, room))
+      return {
+        item,
+        run,
+        span: { width: `${across}%`, height: `${down}%` },
+        card,
+        hover: { side, offset, width, words },
+      }
+    })
+}
+
+/**
+ * The hover card's offset in columns from the edge of its Box that it
+ * counts from (`left` from the card's left edge, `right` from its right
+ * edge, the card ending at `far`): past the far side of the worker's hit
+ * area, and one clear column more, so the two never share a border.
+ */
+function hoverOffset(side: 'left' | 'right', hit: Box, kx: number, far: number, width: number): number {
+  const reach = side === 'right' ? (hit.x + hit.w) * kx - (far - width) : far - hit.x * kx
+  return Math.ceil(reach / PX_PER_COLUMN - 1e-9) + 1
+}
+
+/** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */
+export function cardSvg(width: number, height: number): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#FFFFFF" fill-opacity="0.01"/></svg>`
+}
+
 /** The studio map, as one SVG document. */
 export function mapSvg(snapshot: Snapshot): string {
-  const { top, bottom } = layout(snapshot)
+  const place = placeMap(snapshot)
+  const { height, hubY, rooms: placed } = place
   const cx = WIDTH / 2
-  const { topY, hubY, bottomY, height } = heights(snapshot)
-  const placed = [...row(top, topY), ...row(bottom, bottomY)]
-  const boxes = new Map(placed.map(([r, box]) => [r.name, box]))
+  const boxes = new Map(placed.map(p => [p.room.name, p.box]))
   const spokes = placed
-    .map(([r, box]) => {
+    .map(({ room: r, box }) => {
       const end = box.y < hubY ? box.y + box.h - 2 : box.y + 2
       const weight = Math.min(6, 2 + r.runs.filter(run => run.state !== 'queued').length)
       return `<line x1="${cx}" y1="${hubY}" x2="${n(box.x + box.w / 2)}" y2="${n(end)}" stroke-width="${weight}"/>`
@@ -318,7 +478,7 @@ export function mapSvg(snapshot: Snapshot): string {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
     `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${LANDED}</defs>` +
     `<g stroke="#5F5E5A" stroke-linecap="round">${spokes}</g>` +
-    placed.map(([r, box]) => room(r, box)).join('') +
+    placed.map(room).join('') +
     snapshot.threads.map(t => thread(t, snapshot.runs, boxes)).join('') +
     hub(snapshot, cx, hubY) +
     '</svg>'

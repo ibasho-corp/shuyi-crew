@@ -25,7 +25,7 @@ use crate::charter;
 use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, open_item, open_refusals, open_starts};
+use crate::store::{Event, Kind, Store, idle, open_item, open_refusals, open_starts, session_of};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -864,6 +864,9 @@ struct Board<'a> {
     rows: BTreeMap<&'a str, &'a plan::PlanRow>,
     /// The items with a run open.
     open: BTreeSet<&'a str>,
+    /// Each open run's session (ticket 0086): the journal's handle for its
+    /// start, and whether the run is idle.
+    sessions: BTreeMap<&'a str, (Option<String>, bool)>,
     /// The items landed in this stretch of work.
     landed: BTreeSet<&'a str>,
     /// The items whose last checks failed.
@@ -915,6 +918,15 @@ impl<'a> Board<'a> {
                 _ => None,
             })
             .collect();
+        let sessions: BTreeMap<&str, (Option<String>, bool)> = starts
+            .iter()
+            .filter_map(|s| match &s.kind {
+                Kind::Start {
+                    item, parent: None, ..
+                } => Some((item.as_str(), (session_of(events, s), idle(events, s)))),
+                _ => None,
+            })
+            .collect();
         let rows: BTreeMap<&str, &plan::PlanRow> = last
             .iter()
             .flat_map(|p| &p.items)
@@ -942,6 +954,7 @@ impl<'a> Board<'a> {
             order,
             rows,
             open,
+            sessions,
             landed,
             failing: failing_checks(events).into_iter().map(|c| c.item).collect(),
             problems: crate::problem::open_problems(events)
@@ -969,6 +982,7 @@ impl<'a> Board<'a> {
             .iter()
             .map(|id| {
                 let row = self.rows.get(id.as_str());
+                let (session, idle) = self.sessions.get(id.as_str()).cloned().unwrap_or_default();
                 PaneItem {
                     id: id.clone(),
                     title: row
@@ -983,6 +997,8 @@ impl<'a> Board<'a> {
                         refused_claim: self.refused.contains(id),
                         question: false,
                     },
+                    session,
+                    idle,
                 }
             })
             .collect()

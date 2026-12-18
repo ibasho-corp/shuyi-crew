@@ -14,6 +14,12 @@ export type Run = {
   state: RunState
   reason: string | null
   review: 'sign-off' | 'batch' | null
+  /**
+   * The session working it (0086): the id the harness opens its worker by,
+   * a key never drawn nor said; null with none, or idle, queued or landed.
+   * Absent from a CLI before it.
+   */
+  session?: string | null
 }
 
 /** One of the conductor's groups, with the CLI's counts. */
@@ -84,6 +90,8 @@ declare module 'claude-code' {
       refused: Shaped<Record<string, string>>
       /** This session's last refused edit, while the map still draws it amber. */
       refusal: Shaped<Refusal | null>
+      /** The ids of this session's agents (`$.agent.list()`): the workers the map may open (0086). Keys, never drawn. */
+      agents: Shaped<string[]>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
     }

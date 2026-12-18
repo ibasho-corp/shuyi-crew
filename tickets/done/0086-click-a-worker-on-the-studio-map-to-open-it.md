@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-18
 ---
 
 # 0086 — Click a worker on the studio map to open it
@@ -140,22 +140,22 @@ drawing still while the clicks are added.
 
 ## Acceptance criteria
 
-- [ ] `status --pane --json` gives each open run the handle its
+- [x] `status --pane --json` gives each open run the handle its
       `journal start --session` recorded, and `null` for an idle,
       queued or landed run and for a run with no handle.
-- [ ] Every worker the map draws at a desk has a hit area from the same
+- [x] Every worker the map draws at a desk has a hit area from the same
       layout that drew it, and a test fails if the two ever differ.
-- [ ] On the desktop, a click on a worker opens that worker at about 40,
+- [x] On the desktop, a click on a worker opens that worker at about 40,
       83 and 120 columns, and the map keeps its animation.
-- [ ] A worker that can't be opened puts `open the session of <title or
+- [x] A worker that can't be opened puts `open the session of <title or
       group>` in the prompt box, never its id.
-- [ ] The hover card shows the worker's words and never shares a border
+- [x] The hover card shows the worker's words and never shares a border
       with the worker.
-- [ ] On the terminal, a press on a run's dot opens its worker. VS Code
+- [x] On the terminal, a press on a run's dot opens its worker. VS Code
       draws the map as before.
-- [ ] No session id appears in anything the pane draws or says.
-- [ ] Nick signs off.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+- [x] No session id appears in anything the pane draws or says.
+- [x] Nick signs off.
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 ## Tests required
@@ -192,4 +192,80 @@ drawing still while the clicks are added.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**What was done.**
+- **The snapshot.** Each run of `status --pane --json` carries `session`
+  (required, nullable, in the digest). The rule is the planner's
+  (`pane.rs`): the CLI hands each item its open start's handle
+  (`store::session_of`) and whether it is idle (`store::idle`), and the
+  planner keeps the handle only for a run with a start open that isn't
+  idle, queued or landed. The `conduct` skill says the
+  handle is the sub-agent tool's own id, the Agent tool's `agentId`.
+  That this is `$.agent.list()`'s `id` is the types' own word (Claude
+  Code 2.1.345, `AgentCallRecord.agentId` and `AgentInfo.id`); a
+  conducted run's check on screen is part of Nick's sign-off.
+- **One layout.** `placeMap` places each room, and each worker's body,
+  emote and hit area (its slot, from under the room's name to two units
+  above the room's bottom edge, inside its border); `mapSvg` draws only
+  from it, and `hitMap` is its workers' hit areas. The map's existing
+  tests passed unchanged after the split. Guard: the layout test reads
+  every worker's `<use>` and emote out of `mapSvg` and checks them
+  against `placeMap`, for the sketch, the largest board, no goal and a
+  crowded room of twelve.
+- **The clicks.** On the desktop the map's `Svg` sits in a Box its own
+  size (`alignSelf: flex-start`). Over it go one absolute Box per
+  openable worker, from the map's top-left to the far corner of its hit
+  area in percentages, painted lower row first, then right to left
+  (`hitButtons`, pure, in `map.ts`), and in it a keyed Box holding the
+  plain card `Button` (a still `Svg` rect at 0.01 opacity) and the
+  hidden hover card. A press runs `open(run)`: `$.ui.view`, else
+  `open_session_in` with `split` when listed, else
+  `$.prompt.fill("open the session of <title, else group>")`. The
+  terminal's dots for an openable run are buttons, with a toast on how
+  to come back.
+- **Placement: by percentages** (step 5), as 0081 chose; whether they
+  land at 40, 83 and 120 columns on screen is Nick's sign-off.
+
+**Choices a reader wouldn't expect.**
+- The ids of `$.agent.list()` are kept in a `$.state` value, `agents`,
+  read again with the snapshot (on the timer and at each turn's end),
+  not called while drawing, so the pane redraws when they change.
+- The hover card says the map's own words for the worker and its state's
+  legend words ("Cascaded shadows: after lighting finishes the shared
+  shader · waiting"). It sits right of the worker, or left where the
+  map's right edge leaves too little room, one clear column past the
+  worker's slot. Not on one line, as Scope says: on screen (Nick,
+  2026-12-18) one line ran off a narrow pane, so the card is as wide as
+  its words or as the room the map leaves on its side, whichever is
+  less (12 columns at the least), and its words wrap.
+- A Box takes only whole percentages (`/^\d{1,3}%$/`, the harness's
+  check), so each span is rounded down to one and its card is cut back
+  by what that takes off: the button stays inside its worker's slot,
+  short of its far edges by under 1% of the map.
+- `CHANGELOG.md` has the `session` line (0071), though Scope's Touches
+  didn't name it.
+
+**The plugin test, locally.** This machine's Claude Code is 2.1.291, which
+refuses the hooks module on `main` too (as 0080 found) and has no
+`ui.view` event at all. So locally the map tests run (15 pass, the guard
+and `hitButtons` included), and the pane tests (buttons at three widths,
+`open`, the hover card, the terminal's dots, privacy) run in CI's
+`studio` job at 2.1.345.
+
+Coordinated: told 0084 (`local_0ebd80b7-8f07-49ff-8d50-033172eb7388`) before the first edit
+Coordinated: 0084 (`crates/shuyi-crew/tests/*.rs`: 0084 adds its own test files, 0086 only `tests/status.rs`; 0084 lands first, 0086 after, merging `origin/main`)
+Coordinated: waited for 0080 to land (merged 0db25fdc7fb09e2698bd80b610a12791e88efd0d), told the peers again
+
+**Nick's sign-off** (2026-12-18), on a preview of this branch's pane in
+his desktop app (a throwaway mod over a scratch board, four idle helpers
+recorded as its runs' sessions): a click opens the worker clicked, in the
+Background tasks tab, at about 40, 83 and 120 columns; the hover card
+reads right and stays clear of the worker. He asked that it not cut its
+words off in a narrow pane, so it wraps (above). He asked why a
+needs-you and a snag piece with no session draw as a worker that takes no
+click. They are the conductor's: it asks an item's question in its own
+chat before any worker starts, and lands after the worker's session has
+ended. He chose that the conductor only start tracks, each piece that
+needs him or hits a snag owned by a live session the map opens, and an
+empty desk only for the moments between sessions: ticket 0089.
+
+Follow-ups: 0087 (a session the user started records its own handle, and a helper never takes its conductor's place); 0089 (the conductor only starts tracks: a piece that needs the user or hits a snag is owned by a live session the map opens; an empty desk between sessions).

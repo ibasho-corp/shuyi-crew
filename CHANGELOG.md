@@ -10,6 +10,11 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `status --pane --json` gives each run its `session`: the journal's
+  handle for its open start (a successor's once one came), `null` with
+  none, while idle, and for a queued or a landed run; a key, never
+  drawn, in the digest. Shuyi Studio opens a worker clicked on the
+  desktop map, or its dot on the terminal, by it (0086).
 - `shuyi-crew fix claim|who|release|wait` gives a check that fails on
   `main` one owner: a claim, `refs/shuyi-crew/fixes/<key>`, keyed by the
   check's name as CI prints it, that every later session finds. The

@@ -97,7 +97,7 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | nothing (hovering a room, a worker or a thread says what it is; a click on a worker is 0081's) |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086); hovering a room, a worker or a thread says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the pane, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider of four labelled, colour-coded stops | `status` (3710's `direction`) | puts "set the level to …" in the chat |
@@ -143,15 +143,28 @@ a hold code: a test checks every string the pane draws.
   no button under it (Nick's review, 2026-12-17, in place of 0046's
   thread buttons).
 - **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
-  0086). The map is an `Svg`, which takes no press, so on the desktop
-  one invisible `Button` lies over each worker, placed by percentages
-  of the map from the same layout that draws it. A press puts that
-  worker's conversation in view (`$.ui.view`), else opens its session
-  beside the chat (`open_session_in`), else drafts `open the session of
-  <its title>` in the prompt box. A hover card, clear of the worker,
-  carries the words the map's own hover text did. The terminal's dots
-  do the same; VS Code's map takes no click. How each way fared on
-  screen: [`research/0081-clickable-map.md`](research/0081-clickable-map.md).
+  0086). Each run in the snapshot carries `session`, the handle the
+  conductor recorded for its worker (the Agent tool's `agentId`), a key
+  never drawn. The map is an `Svg`, which takes no press, so on the
+  desktop it sits in a Box its own size, and over it lies one
+  near-invisible card `Button` per worker whose `session` is among
+  `$.agent.list()`'s ids: a still `Svg` of one rect at 0.01 opacity, the
+  size of the worker's slot. Each hangs at the far corner of an absolute
+  Box placed by percentages of the map, from `hitMap`, the same layout
+  (`placeMap`) the map is drawn from; a test fails if the two ever
+  differ. An absolute Box takes the pointer over all it spans, so they
+  are painted from the map's far corner first and none covers a button
+  painted before it. A press puts that worker's conversation in view
+  (`$.ui.view`), else opens its session beside the chat
+  (`open_session_in`, when listed), else drafts `open the session of
+  <its title, else its group>` in the prompt box; a session's id is in
+  no text. A hover card one clear column beside the worker, never
+  inside the button, says the map's words for it and its state. The
+  terminal's dots are buttons that do the same, with a toast on how to
+  come back, as the viewed worker takes the prompt's next Enter; VS
+  Code draws the map as before, with no click. The landed crates and
+  the queued pieces take no click. How each way fared on screen:
+  [`research/0081-clickable-map.md`](research/0081-clickable-map.md).
 - **A refused edit's row.** The edit's hook denies with the CLI's agent
   text; the mod then asks `claim --check <path> --json` for the user's
   text and draws the row with it, display-only, in amber. Turning the

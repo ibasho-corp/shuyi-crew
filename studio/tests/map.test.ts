@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, afterRefusal, chipSvg, chipWords, chips, legendItems, mapAlt, mapSvg, nextBarSvg, sliderSvg } from '../hooks/map'
+import { HOVER_MIN, PX_PER_COLUMN, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
+import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
-import { LARGEST, LEAKY, MINE, NO_GOAL, SKETCH } from './fixtures'
+import { CROWDED, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -133,4 +134,130 @@ test('an emote sits over its worker, under its room\'s name; the talk bubble ove
   const [y1, top, y2] = [Number(arc![1]), Number(arc![2]), Number(arc![3])]
   expect(Number(bubble![1]) + 16).toBeLessThanOrEqual((y1 + y2 + 6 * top) / 8)
   expect(Number(bubble![1])).toBeGreaterThanOrEqual(0)
+})
+
+/** A number as the drawing rounds it. */
+const round = (v: number) => Math.round(v * 100) / 100
+
+/** A box as the drawing writes it. */
+const drawn = (b: Box) => [round(b.x), round(b.y), round(b.w), round(b.h)]
+
+/** Each worker's body, in the order `mapSvg` draws them: its pose's `<use>` (a typist's first frame). */
+function bodiesIn(source: string): number[][] {
+  const found = source.matchAll(/<use (?:class="chibi-fa" )?href="#chibi-w\d-[a-z]+(?:-a)?" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g)
+  return [...found].map(m => m.slice(1, 5).map(Number))
+}
+
+/** Each emote over a worker, in the order `mapSvg` draws them (the talk bubble is a thread's). */
+function emotesIn(source: string): number[][] {
+  const found = source.matchAll(
+    /href="#chibi-em-(?:needs|snag)" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"|translate\(([\d.-]+) ([\d.-]+)\)"><use class="chibi-turn" href="#chibi-em-wait" width="([\d.-]+)" height="([\d.-]+)"/g,
+  )
+  return [...found].map(m => (m[1] !== undefined ? m.slice(1, 5) : m.slice(5, 9)).map(Number))
+}
+
+/** Whether `inner` lies in `outer`, give or take the drawing's rounding. */
+const within = (inner: Box, outer: Box) =>
+  inner.x >= outer.x - 0.01 && inner.y >= outer.y - 0.01 && inner.x + inner.w <= outer.x + outer.w + 0.01 && inner.y + inner.h <= outer.y + outer.h + 0.01
+
+/** Whether two boxes share any area (touching edges is not overlapping). */
+const overlaps = (a: Box, b: Box) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9
+
+test('one layout draws the workers and places their hit areas (0086\'s guard)', async () => {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, CROWDED]) {
+    const place = placeMap(board)
+    const source = mapSvg(board)
+    const workers = place.rooms.flatMap(r => r.workers)
+    // Every worker the map draws is one `placeMap` placed, where it placed it.
+    expect(workers.length).toBe(board.runs.filter(r => r.state !== 'queued' && r.state !== 'landed').length)
+    expect(bodiesIn(source)).toEqual(workers.map(w => drawn(w.body)))
+    expect(emotesIn(source)).toEqual(workers.flatMap(w => (w.emote === null ? [] : [drawn(w.emote)])))
+    // `hitMap` is the same workers' hit areas.
+    expect(hitMap(board)).toEqual(workers.map(w => ({ item: w.item, hit: w.hit })))
+    const map: Box = { x: 0, y: 0, w: WIDTH, h: place.height }
+    for (const room of place.rooms) {
+      for (const w of room.workers) {
+        expect(within(w.hit, map)).toBe(true)
+        expect(within(w.hit, room.box)).toBe(true)
+        expect(within(w.body, w.hit)).toBe(true)
+        if (w.emote !== null) expect(within(w.emote, w.hit)).toBe(true)
+        // From under the room's name.
+        expect(w.hit.y).toBeGreaterThanOrEqual(room.label.bottom)
+      }
+    }
+    for (const [i, a] of workers.entries()) {
+      for (const b of workers.slice(i + 1)) expect(overlaps(a.hit, b.hit)).toBe(false)
+    }
+  }
+})
+
+test('the guard fails a worker moved without its hit area', async () => {
+  const workers = placeMap(CROWDED).rooms.flatMap(r => r.workers)
+  const moved = { ...workers[3]!.body, x: workers[3]!.body.x + workers[3]!.hit.w }
+  expect(within(moved, workers[3]!.hit)).toBe(false)
+  expect(bodiesIn(mapSvg(CROWDED))[3]).not.toEqual(drawn(moved))
+})
+
+test('each button over the map is its hit area scaled, painted so none covers another\'s (0086)', async () => {
+  for (const board of [SKETCH, LARGEST, CROWDED].map(withSessions)) {
+    for (const columns of [40, 83, 120]) {
+      const mapWidth = Math.max(240, Math.floor(columns * PX_PER_COLUMN))
+      const place = placeMap(board)
+      const mapHeight = Math.round((mapWidth * place.height) / WIDTH)
+      const buttons = hitButtons(board, mapWidth, mapHeight, run => run.session != null)
+      const hits = new Map(hitMap(board).map(h => [h.item, h.hit]))
+      expect(buttons.map(b => b.item).sort()).toEqual([...hits.keys()].sort())
+      buttons.forEach((b, i) => {
+        const hit = hits.get(b.item)!
+        // Whole percentages, the only kind a Box takes, rounded down.
+        expect(b.span.width).toMatch(/^\d{1,3}%$/)
+        expect(b.span.height).toMatch(/^\d{1,3}%$/)
+        expect(parseInt(b.span.width, 10)).toBe(Math.floor((100 * (hit.x + hit.w)) / place.width))
+        expect(parseInt(b.span.height, 10)).toBe(Math.floor((100 * (hit.y + hit.h)) / place.height))
+        // The card, from the span's far corner back, lies in the hit area
+        // scaled to the map, and covers all but the last percent of it.
+        const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
+        const [farX, farY] = [(parseInt(b.span.width, 10) * mapWidth) / 100, (parseInt(b.span.height, 10) * mapHeight) / 100]
+        expect(farX - b.card.width).toBeGreaterThanOrEqual(hit.x * kx - 1e-6)
+        expect(farY - b.card.height).toBeGreaterThanOrEqual(hit.y * ky - 1e-6)
+        expect(farX).toBeLessThanOrEqual((hit.x + hit.w) * kx + 1e-6)
+        expect(farY).toBeLessThanOrEqual((hit.y + hit.h) * ky + 1e-6)
+        expect(b.card.width).toBeGreaterThan(hit.w * kx - mapWidth / 100 - 1)
+        expect(b.card.height).toBeGreaterThan(hit.h * ky - mapHeight / 100 - 1)
+        // A Box spans from the map's top-left to its worker's far corner and
+        // takes the pointer there: none covers a button painted before it
+        // (neighbours' slots touch, which is no cover).
+        for (const earlier of buttons.slice(0, i)) {
+          const h = hits.get(earlier.item)!
+          const covers = h.x < hit.x + hit.w - 1e-9 && h.y < hit.y + hit.h - 1e-9
+          expect(covers).toBe(false)
+        }
+        // The hover card: one clear column past the card, the worker's words.
+        const cardLeft = farX - b.card.width
+        const gap =
+          b.hover.side === 'right'
+            ? cardLeft + b.hover.offset * PX_PER_COLUMN - (hit.x + hit.w) * kx
+            : hit.x * kx - (farX - b.hover.offset * PX_PER_COLUMN)
+        expect(gap).toBeGreaterThanOrEqual(PX_PER_COLUMN - 1e-6)
+        expect(b.hover.words).toBe(hoverWords(b.run))
+        // As wide as its words, or as the room the map leaves on its side.
+        const start = b.hover.side === 'right' ? cardLeft + b.hover.offset * PX_PER_COLUMN : farX - b.hover.offset * PX_PER_COLUMN
+        const room = Math.floor((b.hover.side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
+        expect(b.hover.width).toBe(Math.max(HOVER_MIN, Math.min(b.hover.words.length + 4, room)))
+        if (room >= HOVER_MIN) expect(b.hover.width).toBeLessThanOrEqual(room)
+      })
+    }
+  }
+  // Only the workers `canOpen` allows.
+  expect(hitButtons(SKETCH, 600, 500, () => false)).toEqual([])
+  const card = cardSvg(40, 90)
+  expect(card).toContain('fill-opacity="0.01"')
+  expect(svgWords(card)).toEqual([])
+})
+
+test('a hover card says the worker\'s map words and its state', async () => {
+  const run = SKETCH.runs.find(r => r.item === '0104')!
+  expect(hoverWords(run)).toBe('Cascaded shadows: after lighting finishes the shared shader · waiting')
+  expect(hoverWords({ ...run, title: null, reason: null, state: 'working' })).toBe('Shadows · at work')
+  expect(leaks([...SKETCH.runs, ...LARGEST.runs].map(hoverWords))).toEqual([])
 })
