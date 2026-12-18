@@ -486,6 +486,7 @@ export const register: Register = on => {
                       position="absolute"
                       top={0}
                       {...(b.hover.side === 'right' ? { left: b.hover.offset } : { right: b.hover.offset })}
+                      width={b.hover.width}
                       display="none"
                       hover={{ display: 'flex' }}
                       borderStyle="round"
@@ -493,7 +494,7 @@ export const register: Register = on => {
                       backgroundColor="#2C2C2A"
                       paddingX={1}
                     >
-                      <Text color="#F1EFE8" wrap="truncate-end">
+                      <Text color="#F1EFE8" wrap="wrap">
                         {b.hover.words}
                       </Text>
                     </Box>

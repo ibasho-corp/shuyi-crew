@@ -480,7 +480,9 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
     const words = elements(card?.children).filter(el => el.type === 'Text').flatMap(el => el.children.filter(c => typeof c === 'string'))
     const run = CLICKS.runs.find(r => r.item === item)!
     expect(words.join('')).toContain(run.title ?? '')
-    expect(card?.props.wrap ?? elements(card?.children).find(el => el.type === 'Text')?.props.wrap).toBe('truncate-end')
+    // Its words wrap in a card no wider than the map leaves on its side.
+    expect(elements(card?.children).find(el => el.type === 'Text')?.props.wrap).toBe('wrap')
+    expect(typeof card?.props.width).toBe('number')
     // One clear column from the hit area, on whichever side it sits: the
     // card's Box ends at the span's far corner, in whole percent.
     const kx = mapWidth / place.width

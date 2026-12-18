@@ -233,7 +233,10 @@ drawing still while the clicks are added.
   legend words ("Cascaded shadows: after lighting finishes the shared
   shader · waiting"). It sits right of the worker, or left where the
   map's right edge leaves too little room, one clear column past the
-  card, on one line (`truncate-end`).
+  worker's slot. Not on one line, as Scope says: on screen (Nick,
+  2026-12-18) one line ran off a narrow pane, so the card is as wide as
+  its words or as the room the map leaves on its side, whichever is
+  less (12 columns at the least), and its words wrap.
 - A Box takes only whole percentages (`/^\d{1,3}%$/`, the harness's
   check), so each span is rounded down to one and its card is cut back
   by what that takes off: the button stays inside its worker's slot,

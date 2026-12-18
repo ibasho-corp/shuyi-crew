@@ -367,6 +367,9 @@ export function hitMap(snapshot: Snapshot): { item: string; hit: Box }[] {
 /** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
 export const PX_PER_COLUMN = 7.5
 
+/** The narrowest a hover card is drawn, in columns, its border and padding included. */
+export const HOVER_MIN = 12
+
 /** A worker's words on its hover card (0086): its map title's, and its state's legend words. */
 export function hoverWords(run: Run): string {
   const state = LEGEND.find(([s]) => s === run.state)?.[1] ?? run.state
@@ -380,14 +383,15 @@ export function hoverWords(run: Run): string {
  * kind a Box takes, rounded down so the button never reaches past its
  * worker's slot; the card at that corner, in CSS pixels, back to the hit
  * area's near edges; and the hover card's side and its offset in columns
- * from the card, one clear column away.
+ * from the card, one clear column away, and its width in columns: the
+ * words' or the room the map leaves on that side, whichever is less.
  */
 export type HitButton = {
   item: string
   run: Run
   span: { width: string; height: string }
   card: { width: number; height: number }
-  hover: { side: 'left' | 'right'; offset: number; words: string }
+  hover: { side: 'left' | 'right'; offset: number; width: number; words: string }
 }
 
 /** A share of the map in whole percent, rounded down (a Box takes `/^\d{1,3}%$/`). */
@@ -422,12 +426,19 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
       const left = (hit.x * kx) / PX_PER_COLUMN
       const right = columns - ((hit.x + hit.w) * kx) / PX_PER_COLUMN
       const side = right - 1 >= need || right >= left ? 'right' : 'left'
+      const far = (across * mapWidth) / 100
+      const offset = hoverOffset(side, hit, kx, far, card.width)
+      // As wide as the words, or as the map leaves on its side, the words
+      // wrapping (Nick's review: one line was cut off in a narrow pane).
+      const start = side === 'right' ? far - card.width + offset * PX_PER_COLUMN : far - offset * PX_PER_COLUMN
+      const room = Math.floor((side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
+      const width = Math.max(HOVER_MIN, Math.min(need, room))
       return {
         item,
         run,
         span: { width: `${across}%`, height: `${down}%` },
         card,
-        hover: { side, offset: hoverOffset(side, hit, kx, (across * mapWidth) / 100, card.width), words },
+        hover: { side, offset, width, words },
       }
     })
 }

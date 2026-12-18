@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { PX_PER_COLUMN, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
+import { HOVER_MIN, PX_PER_COLUMN, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
 import { CROWDED, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
@@ -240,6 +240,11 @@ test('each button over the map is its hit area scaled, painted so none covers an
             : hit.x * kx - (farX - b.hover.offset * PX_PER_COLUMN)
         expect(gap).toBeGreaterThanOrEqual(PX_PER_COLUMN - 1e-6)
         expect(b.hover.words).toBe(hoverWords(b.run))
+        // As wide as its words, or as the room the map leaves on its side.
+        const start = b.hover.side === 'right' ? cardLeft + b.hover.offset * PX_PER_COLUMN : farX - b.hover.offset * PX_PER_COLUMN
+        const room = Math.floor((b.hover.side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
+        expect(b.hover.width).toBe(Math.max(HOVER_MIN, Math.min(b.hover.words.length + 4, room)))
+        if (room >= HOVER_MIN) expect(b.hover.width).toBeLessThanOrEqual(room)
       })
     }
   }
