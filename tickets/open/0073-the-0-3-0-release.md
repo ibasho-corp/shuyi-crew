@@ -43,6 +43,12 @@ the engine's to do, and its pin moves to 0.3.0 as the engine moves its
 pins; neither is a blocker here, since a `crew#` release never waits on
 the engine (`AGENTS.md`, rule 8).
 
+A course on the engine also needs the engine's `shuyi-crew.ron` to name
+a `graph` command (graph v1, from 3732), and the engine to take up
+`shuyi-crew announce` (0066). Moving the pin doesn't do either: both
+are engine tickets, not yet written (2026-12-17), and 0074 waits on the
+first. Neither holds this release.
+
 3737 (a goal becomes tickets) stays in `Engine: studio`: a course over
 tickets that already exist needs only 3732.
 
