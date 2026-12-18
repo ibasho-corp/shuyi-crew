@@ -364,6 +364,73 @@ export function hitMap(snapshot: Snapshot): { item: string; hit: Box }[] {
   return placeMap(snapshot).rooms.flatMap(r => r.workers.map(w => ({ item: w.item, hit: w.hit })))
 }
 
+/** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
+export const PX_PER_COLUMN = 7.5
+
+/** A worker's words on its hover card (0086): its map title's, and its state's legend words. */
+export function hoverWords(run: Run): string {
+  const state = LEGEND.find(([s]) => s === run.state)?.[1] ?? run.state
+  return `${workerWords(run)} · ${state}`
+}
+
+/**
+ * One worker's button over the map (0086), placed by percentages of the
+ * map so it holds at any width: a Box from the map's top-left to the far
+ * corner of the worker's hit area (`span`), the card the hit area's size in
+ * CSS pixels at its far corner, and the hover card's side and its offset
+ * in columns from the card, one clear column away.
+ */
+export type HitButton = {
+  item: string
+  run: Run
+  span: { width: string; height: string }
+  card: { width: number; height: number }
+  hover: { side: 'left' | 'right'; offset: number; words: string }
+}
+
+/** A share of the map, as a percentage the pane lays out. */
+function pct(part: number, whole: number): string {
+  return `${Math.round((part / whole) * 1e6) / 1e4}%`
+}
+
+/**
+ * The buttons over a map drawn `mapWidth` by `mapHeight` CSS pixels, one
+ * per worker at a desk that `canOpen` allows, in the order they are
+ * painted: farthest from the map's top-left first (the lower row of rooms,
+ * then the right), so no Box, which takes the pointer over all it spans,
+ * covers a button painted before it.
+ */
+export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number, canOpen: (run: Run) => boolean): HitButton[] {
+  const place = placeMap(snapshot)
+  const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
+  const columns = mapWidth / PX_PER_COLUMN
+  return place.rooms
+    .flatMap(r => r.workers)
+    .filter(w => canOpen(w.run))
+    .sort((a, b) => b.hit.y + b.hit.h - (a.hit.y + a.hit.h) || b.hit.x + b.hit.w - (a.hit.x + a.hit.w))
+    .map(({ item, run, hit }) => {
+      const card = { width: Math.max(1, Math.floor(hit.w * kx)), height: Math.max(1, Math.floor(hit.h * ky)) }
+      const words = hoverWords(run)
+      // The card's border and padding, then the words on one line.
+      const need = words.length + 4
+      const left = (hit.x * kx) / PX_PER_COLUMN
+      const right = columns - ((hit.x + hit.w) * kx) / PX_PER_COLUMN
+      const side = right - 1 >= need || right >= left ? 'right' : 'left'
+      return {
+        item,
+        run,
+        span: { width: pct(hit.x + hit.w, place.width), height: pct(hit.y + hit.h, place.height) },
+        card,
+        hover: { side, offset: Math.ceil(card.width / PX_PER_COLUMN) + 1, words },
+      }
+    })
+}
+
+/** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */
+export function cardSvg(width: number, height: number): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#FFFFFF" fill-opacity="0.01"/></svg>`
+}
+
 /** The studio map, as one SVG document. */
 export function mapSvg(snapshot: Snapshot): string {
   const place = placeMap(snapshot)

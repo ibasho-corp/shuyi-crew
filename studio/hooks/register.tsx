@@ -10,9 +10,11 @@
 //   command.
 // - A press that would change the studio's state (the level) puts the
 //   person's words in the chat and does nothing else. The viewing
-//   controls change only what the person sees. The map takes no press,
-//   and the pane draws no thread button (Nick, 2026-12-17): opening a
-//   worker's session from the map is ticket 0081's research.
+//   controls change only what the person sees. A click on a worker on the
+//   desktop map, or on its dot on the terminal, opens that worker (0086):
+//   `$.ui.view`, else the app's split view, else a drafted line in the
+//   prompt box; it changes nothing in the store. The pane draws no thread
+//   button (Nick, 2026-12-17). A session's id is never drawn or said.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
 //   answers no tool call itself, and never allows one or sets a mode.
 
@@ -20,7 +22,24 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { Cli, Refusal, Run, Snapshot } from '../types'
-import { BAR_HEIGHT, CHIP_HEIGHT, afterRefusal, chipSvg, chipWords, chips, legendItems, mapAlt, mapAspect, mapSvg, nextBarSvg, sliderSvg, upNextAlt } from './map'
+import {
+  BAR_HEIGHT,
+  CHIP_HEIGHT,
+  PX_PER_COLUMN,
+  afterRefusal,
+  cardSvg,
+  chipSvg,
+  chipWords,
+  chips,
+  hitButtons,
+  legendItems,
+  mapAlt,
+  mapAspect,
+  mapSvg,
+  nextBarSvg,
+  sliderSvg,
+  upNextAlt,
+} from './map'
 import {
   COLOR,
   EDIT_TOOLS,
@@ -35,6 +54,7 @@ import {
   levelIndex,
   needsYou,
   parseSnapshot,
+  runName,
 } from './model'
 
 /** The pane's id, and the command that opens it. */
@@ -52,8 +72,8 @@ const REFUSAL_TICKS = 12
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
 
-/** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
-const PX_PER_COLUMN = 7.5
+/** The app's tool that shows a desktop session beside this one (0081): the second way to open a worker. */
+const OPEN_SESSION = 'mcp__ccd_window__open_session_in'
 
 /** The narrowest the map is drawn. */
 const MAP_MIN = 240
@@ -65,6 +85,7 @@ const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null
 const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-1' })
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
 const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
+const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 
 /** The folder above `dir`, or `dir` at the top. */
@@ -193,6 +214,61 @@ async function userText($: any, root: string, path: string): Promise<string | nu
   }
 }
 
+/**
+ * Reads this session's agents again (0086): the ids `$.agent.list()` gives,
+ * which a worker's `session` must be among for the map to open it.
+ */
+async function refreshAgents($: any): Promise<void> {
+  try {
+    const ids = ((await $.agent.list()) as { id: string }[]).map(a => a.id).sort()
+    const before: string[] = await read($, agents)
+    if (ids.join('\n') !== before.join('\n')) await update($, agents, () => ids)
+  } catch {
+    // No list: no worker is drawn as one to open.
+  }
+}
+
+/**
+ * Opens the worker of `run` (0086), on a press: its conversation in view
+ * (`$.ui.view`, which only a press may move); on a deny, the app's split
+ * view where the tool is listed; else, or when that fails, a draft in the
+ * prompt box naming the worker by its title or group, never its id. On
+ * the terminal a toast says how to come back, as the viewed worker takes
+ * the prompt's next Enter.
+ */
+async function open($: any, run: Run, surface: string): Promise<void> {
+  const name = runName(run)
+  const session = run.session
+  if (typeof session === 'string' && session !== '') {
+    try {
+      const viewed = await $.ui.view({ agentId: session })
+      if (viewed?.deny === undefined) {
+        if (surface === 'terminal') {
+          $.ui.toast(`Showing ${name}: your next prompt goes to it. Pick the main conversation in the tasks list to come back.`)
+        }
+        return
+      }
+    } catch {
+      // Not viewed: the next way.
+    }
+    try {
+      const tools = (await $.tool.list()) as { name: string }[]
+      if (tools.some(t => t.name === OPEN_SESSION)) {
+        const ran = await $.tool.call({
+          tool: OPEN_SESSION,
+          session_id: session,
+          target: 'split',
+          consent: `Pressed ${name} on the Shuyi Studio map`,
+        })
+        if (ran?.deny === undefined && ran?.isError !== true) return
+      }
+    } catch {
+      // Refused or failed: the draft.
+    }
+  }
+  await $.prompt.fill({ text: `open the session of ${name}` })
+}
+
 /** Puts the person's words in the chat, and does nothing else. */
 async function say($: any, text: string, pressed: string): Promise<void> {
   await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
@@ -228,12 +304,15 @@ export const register: Register = on => {
       $.clock.every(EVERY_MS, () => {
         void tick($)
         void refresh($, root)
+        void refreshAgents($)
       })
       void refresh($, root)
+      void refreshAgents($)
 
       on('turn.complete', async ($, e, next) => {
         const done = await next(e)
         void refresh($, root)
+        void refreshAgents($)
         return done
       })
 
@@ -318,7 +397,7 @@ export const register: Register = on => {
     })
 
     on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-      const { Box, Text } = $.ui.resolve(e)
+      const { Box, Text, Button } = $.ui.resolve(e)
       if (e.surface === 'mobile') return <Box />
       const fresh: Snapshot | null = await read($, snapshot)
       const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
@@ -338,16 +417,26 @@ export const register: Register = on => {
         </Box>
       )
       const asks = needsYou(now)
+      // The workers the map may open: a run whose session is one of this
+      // session's agents (0086). The ids are keys, never drawn.
+      const openable = new Set<string>(await read($, agents))
+      const canOpen = (run: Run) => typeof run.session === 'string' && openable.has(run.session)
       if (e.surface === 'terminal') {
         return (
           <Box flexDirection="column">
             {head}
             <Box flexDirection="row">
-              {now.runs.map((run: Run, i: number) => (
-                <Text key={`dot-${i}`} color={COLOR[run.state]}>
-                  ●
-                </Text>
-              ))}
+              {now.runs.map((run: Run, i: number) =>
+                canOpen(run) ? (
+                  <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => open($, run, 'terminal')}>
+                    <Text color={COLOR[run.state]}>●</Text>
+                  </Button>
+                ) : (
+                  <Text key={`dot-${i}`} color={COLOR[run.state]}>
+                    ●
+                  </Text>
+                ),
+              )}
               <Text dimColor> {landedLine(now)}</Text>
             </Box>
             {now.groups.map((g, i) => (
@@ -360,7 +449,7 @@ export const register: Register = on => {
           </Box>
         )
       }
-      const { Svg, Button } = $.ui.resolve(e)
+      const { Svg } = $.ui.resolve(e)
       const level = levelIndex(now.level)
       // An interactive Svg's frame is as tall as its `height`, else a
       // default the drawing shrinks into, so each is given one: the map
@@ -368,11 +457,50 @@ export const register: Register = on => {
       // their fixed thickness (the size probes and Nick's review).
       const mapWidth = Math.max(MAP_MIN, Math.floor((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
       const mapHeight = Math.round(mapWidth * mapAspect(now))
+      // On the desktop only, an invisible button over each worker that can
+      // be opened (0086): VS Code would draw a card as its label over the map.
+      const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, canOpen) : []
       return (
         <Box flexDirection="column" gap={1}>
           {head}
           <Box flexDirection="column">
-            <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+            <Box key="map" alignSelf="flex-start" flexDirection="column">
+              <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+              {buttons.map(b => (
+                <Box
+                  key={`hit-${b.item}`}
+                  position="absolute"
+                  top={0}
+                  left={0}
+                  width={b.span.width}
+                  height={b.span.height}
+                  flexDirection="column"
+                  justifyContent="flex-end"
+                  alignItems="flex-end"
+                >
+                  <Box key={`worker-${b.item}`}>
+                    <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => open($, b.run, 'desktop')}>
+                      <Svg source={cardSvg(b.card.width, b.card.height)} alt={runName(b.run)} width={b.card.width} height={b.card.height} />
+                    </Button>
+                    <Box
+                      position="absolute"
+                      top={0}
+                      {...(b.hover.side === 'right' ? { left: b.hover.offset } : { right: b.hover.offset })}
+                      display="none"
+                      hover={{ display: 'flex' }}
+                      borderStyle="round"
+                      borderColor={COLOR[b.run.state]}
+                      backgroundColor="#2C2C2A"
+                      paddingX={1}
+                    >
+                      <Text color="#F1EFE8" wrap="truncate-end">
+                        {b.hover.words}
+                      </Text>
+                    </Box>
+                  </Box>
+                </Box>
+              ))}
+            </Box>
             <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0}>
               {legendItems(now).map((item, i) => (
                 <Svg key={`legend-${i}`} source={item.source} alt={item.alt} width={item.width} height={CHIP_HEIGHT} />

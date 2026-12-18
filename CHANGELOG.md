@@ -10,6 +10,11 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `status --pane --json` gives each run its `session`: the journal's
+  handle for its open start (a successor's once one came), `null` with
+  none, while idle, and for a queued or a landed run; a key, never
+  drawn, in the digest. Shuyi Studio opens a worker clicked on the
+  desktop map, or its dot on the terminal, by it (0086).
 - `status --pane --json` names the run of the worktree it runs in as
   `me` (its `item`), `null` on a branch with no open run or a detached
   `HEAD`; `me` is in the digest. Shuyi Studio's map draws that run's

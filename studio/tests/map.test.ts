@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SVG_LIMIT, WIDTH, afterRefusal, chipSvg, chipWords, chips, hitMap, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
+import { PX_PER_COLUMN, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelIndex, parseSnapshot } from '../hooks/model'
-import { CROWDED, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH } from './fixtures'
+import { CROWDED, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -196,4 +196,47 @@ test('the guard fails a worker moved without its hit area', async () => {
   const moved = { ...workers[3]!.body, x: workers[3]!.body.x + workers[3]!.hit.w }
   expect(within(moved, workers[3]!.hit)).toBe(false)
   expect(bodiesIn(mapSvg(CROWDED))[3]).not.toEqual(drawn(moved))
+})
+
+test('each button over the map is its hit area scaled, painted so none covers another\'s (0086)', async () => {
+  for (const board of [SKETCH, LARGEST, CROWDED].map(withSessions)) {
+    for (const columns of [40, 83, 120]) {
+      const mapWidth = Math.max(240, Math.floor(columns * PX_PER_COLUMN))
+      const place = placeMap(board)
+      const mapHeight = Math.round((mapWidth * place.height) / WIDTH)
+      const buttons = hitButtons(board, mapWidth, mapHeight, run => run.session != null)
+      const hits = new Map(hitMap(board).map(h => [h.item, h.hit]))
+      expect(buttons.map(b => b.item).sort()).toEqual([...hits.keys()].sort())
+      buttons.forEach((b, i) => {
+        const hit = hits.get(b.item)!
+        expect(Math.abs(parseFloat(b.span.width) - (100 * (hit.x + hit.w)) / place.width)).toBeLessThan(0.001)
+        expect(Math.abs(parseFloat(b.span.height) - (100 * (hit.y + hit.h)) / place.height)).toBeLessThan(0.001)
+        expect(b.card.width).toBe(Math.max(1, Math.floor((hit.w * mapWidth) / place.width)))
+        expect(b.card.height).toBe(Math.max(1, Math.floor((hit.h * mapHeight) / place.height)))
+        // A Box spans from the map's top-left to its worker's far corner and
+        // takes the pointer there: none covers a button painted before it
+        // (neighbours' slots touch, which is no cover).
+        for (const earlier of buttons.slice(0, i)) {
+          const h = hits.get(earlier.item)!
+          const covers = h.x < hit.x + hit.w - 1e-9 && h.y < hit.y + hit.h - 1e-9
+          expect(covers).toBe(false)
+        }
+        // The hover card: one clear column past the card, the worker's words.
+        expect(b.hover.offset - b.card.width / PX_PER_COLUMN).toBeGreaterThanOrEqual(1)
+        expect(b.hover.words).toBe(hoverWords(b.run))
+      })
+    }
+  }
+  // Only the workers `canOpen` allows.
+  expect(hitButtons(SKETCH, 600, 500, () => false)).toEqual([])
+  const card = cardSvg(40, 90)
+  expect(card).toContain('fill-opacity="0.01"')
+  expect(svgWords(card)).toEqual([])
+})
+
+test('a hover card says the worker\'s map words and its state', async () => {
+  const run = SKETCH.runs.find(r => r.item === '0104')!
+  expect(hoverWords(run)).toBe('Cascaded shadows: after lighting finishes the shared shader · waiting')
+  expect(hoverWords({ ...run, title: null, reason: null, state: 'working' })).toBe('Shadows · at work')
+  expect(leaks([...SKETCH.runs, ...LARGEST.runs].map(hoverWords))).toEqual([])
 })

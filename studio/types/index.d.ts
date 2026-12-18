@@ -90,6 +90,8 @@ declare module 'claude-code' {
       refused: Shaped<Record<string, string>>
       /** This session's last refused edit, while the map still draws it amber. */
       refusal: Shaped<Refusal | null>
+      /** The ids of this session's agents (`$.agent.list()`): the workers the map may open (0086). Keys, never drawn. */
+      agents: Shaped<string[]>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
     }
