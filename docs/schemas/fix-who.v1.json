@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shuyi-crew/fix-who/v1",
+  "description": "`fix who --json`.",
+  "type": "object",
+  "properties": {
+    "check": {
+      "description": "The check asked about, when one was.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "claims": {
+      "description": "The claims: every one, or the asked check's (none: nobody).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FixClaim"
+      }
+    },
+    "schema": {
+      "description": "`shuyi-crew/fix-who/v1`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "claims"
+  ],
+  "$defs": {
+    "FixClaim": {
+      "description": "One claim as `fix who` and `announce` show it.",
+      "type": "object",
+      "properties": {
+        "age_secs": {
+          "description": "Seconds since it was claimed or renewed, or its branch pushed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "branch": {
+          "description": "The owner's branch.",
+          "type": "string"
+        },
+        "check": {
+          "description": "The check's name.",
+          "type": "string"
+        },
+        "item": {
+          "description": "The owner's item, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The check's key.",
+          "type": "string"
+        },
+        "pr": {
+          "description": "The owner's pull request, when it named one.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "seen": {
+          "description": "The `main` commit the failure was seen on.",
+          "type": "string"
+        },
+        "standing": {
+          "description": "Open, stale or landed.",
+          "$ref": "#/$defs/Standing"
+        },
+        "standing_why": {
+          "description": "Why it stands so.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why the owner claims it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "check",
+        "branch",
+        "seen",
+        "why",
+        "age_secs",
+        "standing",
+        "standing_why"
+      ]
+    },
+    "Standing": {
+      "description": "Where a claim stands.",
+      "oneOf": [
+        {
+          "description": "Its owner fixes the check: wait for it.",
+          "type": "string",
+          "const": "open"
+        },
+        {
+          "description": "Nobody fixes it any more: claim it.",
+          "type": "string",
+          "const": "stale"
+        },
+        {
+          "description": "The fix landed, the claim not released yet: merge `main`.",
+          "type": "string",
+          "const": "landed"
+        }
+      ]
+    }
+  }
+}

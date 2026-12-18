@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use schemars::{JsonSchema, schema_for};
 use shuyi_crew::announce::{AnnounceV1, SessionItemsV1, SessionsV1};
 use shuyi_crew::answers::{Conflicts, Footprint, GraphV1, ItemV1};
+use shuyi_crew::fix::FixWhoV1;
 use shuyi_crew::wave::PlanV1;
 
 fn schemas() -> PathBuf {
@@ -39,6 +40,11 @@ fn same_as_file<T: JsonSchema>(file: &str) {
         "docs/schemas/{file} isn't the schema of its type: run this test with \
          SHUYI_CREW_BLESS=1 and review the diff.\nThe type's:\n{want}"
     );
+}
+
+#[test]
+fn the_fix_who_schema_is_its_types() {
+    same_as_file::<FixWhoV1>("fix-who.v1.json");
 }
 
 #[test]
