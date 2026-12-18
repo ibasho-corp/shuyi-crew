@@ -198,7 +198,7 @@ drawing still while the clicks are added.
   (`pane.rs`): the CLI hands each item its open start's handle
   (`store::session_of`) and whether it is idle (`store::idle`), and the
   planner keeps the handle only for a run with a start open that isn't
-  idle, queued or landed. The `conduct` skill (both copies) says the
+  idle, queued or landed. The `conduct` skill says the
   handle is the sub-agent tool's own id, the Agent tool's `agentId`.
   That this is `$.agent.list()`'s `id` is the types' own word (Claude
   Code 2.1.345, `AgentCallRecord.agentId` and `AgentInfo.id`); a
