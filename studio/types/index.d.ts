@@ -92,6 +92,8 @@ declare module 'claude-code' {
       refusal: Shaped<Refusal | null>
       /** The ids of this session's agents (`$.agent.list()`): the workers the map may open (0086). Keys, never drawn. */
       agents: Shaped<string[]>
+      /** Whether the app lists `mcp__ccd_window__open_session_in`: the map then opens a worker of any handle (0096). */
+      canSplit: boolean
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
     }

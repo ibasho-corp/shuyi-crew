@@ -68,7 +68,10 @@ function machine(on: any, m: Machine) {
   }))
   on('ui.view', (_: unknown, e: { agentId?: string }) => {
     m.views?.push(e.agentId)
-    return { value: m.isViewDenied === true ? { deny: 'the app had no Button pressed in it' } : {} }
+    if (m.isViewDenied === true) return { value: { deny: 'the app had no Button pressed in it' } }
+    // As Claude Code answers an id no agent holds (`UiViewResult`, 0096).
+    if (e.agentId !== undefined && !(m.agents ?? []).includes(e.agentId)) return { value: { deny: 'no agent holds the id' } }
+    return { value: {} }
   })
   on('tool.list', () => ({ value: (m.tools ?? []).map(name => ({ name, description: 'a tool', isMcp: true })) }))
   on('prompt.fill', (_: unknown, e: { text: string }) => {
@@ -537,4 +540,63 @@ test('no session id appears in anything the pane draws or says', async ($, on) =
     if (r.session == null) continue
     expect(said.filter(text => text.includes(r.session!))).toEqual([])
   }
+})
+
+/** A desktop session's id, as `get_session` of `self` gives it to `journal start --own` (0087). */
+const OWN = 'local_0b5e3c1d-7a2f-4e19-9c6d-2f8a4b1e7d30'
+
+/** The sketch with the snag's run worked by a session the user started, which no agent of this session is. */
+const OWNED = { ...CLICKS, runs: CLICKS.runs.map(r => (r.item === '0109' ? { ...r, session: OWN } : r)) }
+
+for (const tools of [[SPLIT], []]) {
+  const listed = tools.length > 0
+  test(`a run the user's own session works ${listed ? 'draws as one to open where the split view is listed' : 'draws none where the split view isn\'t listed'}`, async ($, on) => {
+    const m = clicks({ board: OWNED, tools })
+    machine(on, m)
+    await start($)
+    for (const surface of ['desktop', 'terminal'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface } as any)
+      const button = await ui.find({ type: 'Button', key: 'open-0109' })
+      if (listed) expect(button).not.toBe(undefined)
+      else expect(button).toBe(undefined)
+      // A helper's run draws as one to open either way.
+      expect(await ui.find({ type: 'Button', key: 'open-0103' })).not.toBe(undefined)
+      // Never a queued or a landed one.
+      for (const item of ['0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
+      const said = strings(await ui.drawn())
+      for (const el of elements(await ui.drawn())) {
+        for (const name of ['source', 'alt', 'label', 'title']) if (typeof el.props[name] === 'string') said.push(el.props[name])
+      }
+      expect(said.filter(text => text.includes(OWN))).toEqual([])
+      await ui.unmount()
+    }
+  })
+}
+
+test('a press on a run the user\'s own session works opens it with the split view, and a helper\'s still with the view', async ($, on) => {
+  const m = clicks({ board: OWNED, tools: [SPLIT] })
+  machine(on, m)
+  const tools: unknown[] = []
+  on('tool.call', (_: unknown, e: { tool: string }) => {
+    if (e.tool !== SPLIT) return { result: {}, text: '' }
+    tools.push(e)
+    return { result: {}, text: 'shown' }
+  })
+  await start($)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    m.views = []
+    tools.length = 0
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    // The user's own session: the view denies an id no agent holds, the split view opens it.
+    await ui.press({ key: 'open-0109' })
+    expect(tools).toHaveLength(1)
+    expect(tools[0]).toMatchObject({ tool: SPLIT, session_id: OWN, target: 'split' })
+    // A helper's: the view, as before.
+    await ui.press({ key: 'open-0103' })
+    expect(m.views?.at(-1)).toBe(sessionOf('0103'))
+    expect(tools).toHaveLength(1)
+    expect(m.filled).toEqual([])
+    await ui.unmount()
+  }
+  for (const text of m.toasts!) expect(text.includes(OWN)).toBe(false)
 })
