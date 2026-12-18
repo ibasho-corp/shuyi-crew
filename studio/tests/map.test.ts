@@ -233,7 +233,12 @@ test('each button over the map is its hit area scaled, painted so none covers an
           expect(covers).toBe(false)
         }
         // The hover card: one clear column past the card, the worker's words.
-        expect(b.hover.offset - b.card.width / PX_PER_COLUMN).toBeGreaterThanOrEqual(1)
+        const cardLeft = farX - b.card.width
+        const gap =
+          b.hover.side === 'right'
+            ? cardLeft + b.hover.offset * PX_PER_COLUMN - (hit.x + hit.w) * kx
+            : hit.x * kx - (farX - b.hover.offset * PX_PER_COLUMN)
+        expect(gap).toBeGreaterThanOrEqual(PX_PER_COLUMN - 1e-6)
         expect(b.hover.words).toBe(hoverWords(b.run))
       })
     }

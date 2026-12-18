@@ -427,9 +427,20 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
         run,
         span: { width: `${across}%`, height: `${down}%` },
         card,
-        hover: { side, offset: Math.ceil(card.width / PX_PER_COLUMN) + 1, words },
+        hover: { side, offset: hoverOffset(side, hit, kx, (across * mapWidth) / 100, card.width), words },
       }
     })
+}
+
+/**
+ * The hover card's offset in columns from the edge of its Box that it
+ * counts from (`left` from the card's left edge, `right` from its right
+ * edge, the card ending at `far`): past the far side of the worker's hit
+ * area, and one clear column more, so the two never share a border.
+ */
+function hoverOffset(side: 'left' | 'right', hit: Box, kx: number, far: number, width: number): number {
+  const reach = side === 'right' ? (hit.x + hit.w) * kx - (far - width) : far - hit.x * kx
+  return Math.ceil(reach / PX_PER_COLUMN - 1e-9) + 1
 }
 
 /** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */

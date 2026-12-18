@@ -481,10 +481,17 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
     const run = CLICKS.runs.find(r => r.item === item)!
     expect(words.join('')).toContain(run.title ?? '')
     expect(card?.props.wrap ?? elements(card?.children).find(el => el.type === 'Text')?.props.wrap).toBe('truncate-end')
-    // One clear column from the hit area, on whichever side it sits.
-    const cardColumns = (hit.w * mapWidth) / place.width / 7.5
-    const offset = card?.props.left ?? card?.props.right
-    expect(offset - cardColumns).toBeGreaterThanOrEqual(1)
+    // One clear column from the hit area, on whichever side it sits: the
+    // card's Box ends at the span's far corner, in whole percent.
+    const kx = mapWidth / place.width
+    const farX = (Math.floor((100 * (hit.x + hit.w)) / place.width) * mapWidth) / 100
+    const button = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
+    const cardLeft = farX - Number(button?.props.width)
+    const gap =
+      card?.props.left !== undefined
+        ? cardLeft + card.props.left * 7.5 - (hit.x + hit.w) * kx
+        : hit.x * kx - (farX - card?.props.right * 7.5)
+    expect(gap).toBeGreaterThanOrEqual(7.5 - 1e-6)
   }
   await ui.unmount()
 })
