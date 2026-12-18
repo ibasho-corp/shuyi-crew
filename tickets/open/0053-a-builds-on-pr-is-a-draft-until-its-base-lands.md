@@ -104,9 +104,12 @@ None.
     the day for that case).
 - **`land <item>` with an open `builds-on` wait** (said by the run, or
   implied by a `Waits on: #N` line, 3752), whose base has not landed.
-  An `agree`'s implied `builds-on` wait (3730, 0052) makes no draft:
-  it says who builds a shared piece, not a base the run chose to see
-  first; a run that wants one says the wait itself.
+  An `agree`'s implied `builds-on` wait (3730, 0052) makes a draft
+  when it leaves the non-owner work after the owner lands (copy a file,
+  regenerate one, adapt to a signature): Nick merges what is green in
+  any order, so only a draft keeps the agreed order (0084, Nick
+  2026-12-17). One that leaves no such work makes none: it says who
+  builds a shared piece, not a base the run chose to see first.
   - with `land.to: PullRequest` and `land.draft` named: no lock, no
     steps, no checks. The branch is pushed alone (`--force-with-lease`
     on what this clone last pushed of it), then `land.draft` runs; the

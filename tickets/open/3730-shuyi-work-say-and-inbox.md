@@ -118,6 +118,12 @@ none). It names no resource, so it is addressed to every live run that
 3754's filter keeps; if not, nothing to do: the engine never writes
 this journal, so the event waits for a Crew ticket after it.
 
+**Either order with 0084:** if 0084 is done, add a `fix { key, check,
+owner, state }` event for each claim and release of `shuyi-crew fix`,
+addressed to every live run and to every run that starts while the
+claim is open: a claim is a standing fact, so a run that starts later
+reads it in its inbox too. If not, nothing to do: 0084 adds it.
+
 **From 3754 (done):** the addressing below, for every event `fix`
 included, leaves out the runs `peers::eligible` leaves out (another
 repository not listed in `shuyi.peers.repository`, an item done on
