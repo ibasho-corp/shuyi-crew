@@ -277,27 +277,32 @@ fn needs_the_user() -> Value {
     ]})
 }
 
+/// The items `p` offers to run, in id order.
+fn runs(p: &Value) -> Vec<String> {
+    let mut run: Vec<String> = p["run"].as_array().map_or_default(|r| {
+        r.iter()
+            .filter_map(|i| i.as_str().map(str::to_owned))
+            .collect()
+    });
+    run.sort();
+    run
+}
+
+/// Ticket 0089: attended, an item that needs a decision or a setup is
+/// offered to run as any other, its worker asking the user in its own
+/// session; the conductor holds nothing to ask.
 #[test]
-fn attended_a_decision_is_asked_once_and_held_while_the_rest_runs() {
+fn attended_an_item_that_needs_the_user_runs_and_its_worker_asks() {
     let dir = folder("attended");
     project(&dir, &needs_the_user(), &["0001", "0002", "0005"]);
     acked(&dir, &["course", "0001,0002,0003,0004,0005"]);
     let p = plan(&dir, "4");
-    assert_eq!(p["run"], json!(["0001"]));
-    assert_eq!(code(&p, "0002"), "human");
-    assert_eq!(code(&p, "0005"), "human");
+    assert_eq!(runs(&p), ["0001", "0002", "0005"]);
     assert_eq!(code(&p, "0003"), "blocked");
     // Parked: held with its own code, whatever the mode.
     assert_eq!(code(&p, "0004"), "parked");
-    // Once answered (the project's graph no longer says it needs the
-    // user), it runs.
-    let mut answered = needs_the_user();
-    if let Some(item) = answered["items"][1].as_object_mut() {
-        item.remove("human");
-    }
-    write(&dir, "graph.json", &answered.to_string());
-    let p = plan(&dir, "4");
-    assert_eq!(p["run"], json!(["0002", "0001"]));
+    let held: Vec<&Value> = p["held"].as_array().map_or_default(|h| h.iter().collect());
+    assert!(held.iter().all(|h| h["why"]["code"] != "human"), "{p}");
 }
 
 #[test]
@@ -333,9 +338,9 @@ fn hands_off_holds_every_item_that_needs_the_user_and_the_end_report_lists_them(
         "{report}"
     );
     assert!(report.contains("Hands-off mode is on"), "{report}");
-    // Back to attended: asked again (code human).
+    // Back to attended: they run, and their workers ask (ticket 0089).
     acked(&dir, &["mode", "attended"]);
-    assert_eq!(code(&plan(&dir, "4"), "0002"), "human");
+    assert_eq!(runs(&plan(&dir, "4")), ["0001", "0002", "0005"]);
 }
 
 /// Appends `kind` (with its fields) to the journal, as a run would.
@@ -392,6 +397,9 @@ fn an_item_failing_past_its_bound_is_held_failed_until_the_user_clears_it() {
     assert_eq!(failures, 3);
 }
 
+/// Attended, a worked sign-off item keeps its slot and isn't held: its
+/// worker asks for the sign-off in its own session before it lands
+/// (ticket 0089). Hands-off, it is held and its slot free.
 #[test]
 fn a_sign_off_item_is_worked_then_held_for_the_user_before_it_lands() {
     let dir = folder("sign-off");
@@ -417,7 +425,16 @@ fn a_sign_off_item_is_worked_then_held_for_the_user_before_it_lands() {
                 "paths": "out/y", "changed": 1, "outside": 0, "first": [], "most_at_once": 1}),
     );
     let p = plan(&dir, "1");
-    assert_eq!(code(&p, "0003"), "human");
+    assert!(
+        p["held"]
+            .as_array()
+            .is_some_and(|h| h.iter().all(|h| h["item"] != "0003")),
+        "{p}"
+    );
+    assert_eq!(p["run"], json!([]));
+    acked(&dir, &["mode", "hands-off"]);
+    let p = plan(&dir, "1");
+    assert_eq!(code(&p, "0003"), "hands-off");
     assert_eq!(p["run"], json!(["0001"]));
     let why = p["held"]
         .as_array()

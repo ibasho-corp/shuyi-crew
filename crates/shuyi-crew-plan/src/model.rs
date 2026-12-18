@@ -270,9 +270,11 @@ pub struct Item {
     /// item whose ticket has no `agents:` key.
     #[serde(default = "one")]
     pub agents: u32,
-    /// What it needs of the user (ticket 3732), as the project says: a
-    /// [`Human::Decision`] or [`Human::Setup`] is held before its work
-    /// starts, a [`Human::SignOff`] once it is worked, before it lands.
+    /// What it needs of the user (ticket 3732), as the project says.
+    /// Attended, it runs as any item, and its worker asks the user in its
+    /// own session (ticket 0089); hands-off, a [`Human::Decision`] or
+    /// [`Human::Setup`] is held before its work starts, a
+    /// [`Human::SignOff`] once it is worked, before it lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human: Option<Human>,
     /// Parked (ticket 3732): starting it is the user's call, so it is held
@@ -874,8 +876,8 @@ impl Course {
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum Attention {
-    /// Each item that needs the user is asked as it becomes ready, and
-    /// held with [`Code::Human`] until answered.
+    /// Each item that needs the user runs as any other, and its worker
+    /// asks the user in its own session (ticket 0089).
     #[default]
     Attended,
     /// The user is away: each item that needs them is held with
@@ -1081,7 +1083,9 @@ pub enum Code {
     #[serde(rename = "no-footprint")]
     NoFootprint,
     /// It needs the user (ticket 3732): a decision or a setup before its
-    /// work starts, a sign-off before it lands. Attended, it is asked.
+    /// work starts, a sign-off before it lands. No plan holds an item with
+    /// it since ticket 0089 (attended, the item runs and its worker asks);
+    /// it is read in a plan written before.
     Human,
     /// It needs the user, who is away (hands-off, ticket 3732): nothing is
     /// asked, and it waits for the mode to return to attended.

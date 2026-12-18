@@ -42,22 +42,25 @@ brief a course writes.
   cap full, it lets your turn end: the harness's notification of a
   worker's end resumes you. It continues once per reason, so a reason
   you don't act on ends the turn; act on what it names.
-- **What needs the user**, attended: ask each item as `plan` holds it
-  with code `human`, as it becomes ready: a decision in `ask-nick`'s
-  shape, at most three at a time; a setup as a checklist run in order,
-  each step with what it produces and how to confirm it (you never run
-  it); a sign-off as the thing to look at (its branch, what changed).
-  The rest of the graph runs meanwhile. On the user's sign-off, run
-  `shuyi-crew sign-off <item> --ack R<n>`, then land it. A parked ticket
-  (code `parked`) is a question: ask whether to unpark it; unparking is
-  the user's.
-- **A failure** (a landing step that failed, a refused `done`): `shuyi-crew
-  retry <item> --ack R<n>` before you hand out a fix attempt; it prints
-  the lines the retry's brief carries ([`worker-brief.md`](worker-brief.md),
-  *A retry's brief*). Past the bound it refuses, and `plan` holds the
-  item with code `failed` while the rest goes on. Clear a `failed` hold
-  only on the user's word, once its cause is fixed: `shuyi-crew
-  clear-failed <item> --ack R<n>`.
+- **What needs the user**, attended (ticket 0089): `plan` offers the
+  item to run, and you start it as any other. Its worker asks in its
+  own session, which the map draws needs-you and opens with a click: a
+  decision in `ask-nick`'s shape; a setup as a checklist run in order,
+  each step with what it produces and how to confirm it (the worker
+  never runs it); a sign-off as the thing to look at (its branch, what
+  changed), the worker recording the user's word there with
+  `shuyi-crew sign-off` before it lands. You ask none of them here. A
+  parked ticket (code `parked`) isn't started: the end report names it,
+  and unparking is the user's.
+- **A failure** (a landing step that failed, a refused `done`) is its
+  worker's, which fixes it in its own session and lands again. Only when
+  its session has ended (the run idle): `shuyi-crew retry <item> --ack
+  R<n>` before you start a fresh worker on it; it prints the lines the
+  retry's brief carries ([`worker-brief.md`](worker-brief.md), *A
+  retry's brief*). Past the bound it refuses, and `plan` holds the item
+  with code `failed` while the rest goes on. Clear a `failed` hold only
+  on the user's word, once its cause is fixed: `shuyi-crew clear-failed
+  <item> --ack R<n>`.
 - **The course is fixed** when set; a new `course` replaces it, and
   `course --end` ends it.
 

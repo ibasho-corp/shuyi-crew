@@ -80,13 +80,13 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["item", "title", "group", "state", "reason", "review", "session"],
+            "required": ["item", "title", "group", "state", "reason", "review", "session", "at_work"],
             "properties": {
               "item": { "type": "string", "description": "A key, never drawn." },
               "title": { "$ref": "#/$defs/words" },
               "group": { "$ref": "#/$defs/words" },
               "state": {
-                "description": "needs-you before snag before waiting before working before queued; landed when it landed in this stretch and no run of it is open.",
+                "description": "needs-you before snag before waiting before working before queued; landed when it landed in this stretch and no run of it is open. Needs-you while its worker waits on the user's answer in its own session (`journal ask`, ticket 0089), or a hold for the user; snag while its landing's checks fail, its worker fixing them in its session.",
                 "enum": ["working", "needs-you", "waiting", "snag", "landed", "queued"]
               },
               "reason": {
@@ -100,6 +100,10 @@
               "session": {
                 "description": "The session working it (ticket 0086): the journal's handle for the item's open start, a successor's when one came (`journal start --session`), which the conductor records as its sub-agent tool's own id. A key, never drawn and never in a user string; null with no handle, when the run is idle (its session ended and a successor is due), queued or landed.",
                 "type": ["string", "null"]
+              },
+              "at_work": {
+                "description": "Whether a session is at work on it (ticket 0089): a run of it is open and not idle, so it is neither queued nor landed. A run at a desk with none draws as an empty desk. Not `session` alone: a run in a session the user started records no handle, and is at work. `session` is null whenever this is false.",
+                "type": "boolean"
               }
             }
           }

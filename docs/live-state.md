@@ -76,6 +76,8 @@ shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>] [--why 
 shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e> --file <json>
                                                   one session's usage, keyed to the start
 shuyi-crew journal rework <item> --caused-by <id> <item> is redone because of <id>
+shuyi-crew journal ask <item>                     this run's worker asks the user in its own session
+shuyi-crew journal answered <item>                ... and has the answer (ticket 0089)
 shuyi-crew journal --compacted [--as <worker>]   <worker>'s chat was compacted (charter.md)
 ```
 
@@ -99,7 +101,10 @@ Each line is a JSON object, its schema
   3708, below), and `course`, `course-ended`, `mode`, `sign-off`,
   `retry`, `failed-cleared` and `done-refused`, a course's and the
   user's ([`course.md`](course.md), ticket 3732), and `groups`, the
-  conductor's groups and lines (below, ticket 0045), each with its own
+  conductor's groups and lines (below, ticket 0045), and `ask` and
+  `answered`, a worker's question to the user in its own session (ticket
+  0089: its run reads needs-you on the pane from an `ask` until an
+  `answered`, a `session` or a `finish` of its start), each with its own
   fields (the schema).
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that

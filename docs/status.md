@@ -164,7 +164,7 @@ The answer, its schema
 | `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
-| `runs` | each piece on the board (the course's items, or the last plan's, then the open runs' and, with no course, those landed in this stretch): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review` and `session` |
+| `runs` | each piece on the board (the course's items, or the last plan's, then the open runs' and, with no course, those landed in this stretch): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work` |
 | `threads` | each pair of runs that talk and its unread count (3730): `[]` until 3730 |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
@@ -183,6 +183,14 @@ due: opening the old one could resume a cut-off turn), and for a queued
 or a landed run, none of which has a session at work. Like `item`, a key:
 never drawn, never in a user string, and in the digest.
 
+**A run's `at_work`** (ticket 0089) says whether a session is at work on
+it: a run of it is open and not idle, and it is neither queued nor
+landed. The map draws a piece at a desk with none as an empty desk with
+its state's mark, never a person. It isn't `session === null`: a run in a
+session the user started records no handle (until 0087) and is at work
+all the same. `session` is `null` whenever `at_work` is false. In the
+digest.
+
 **`me`** is how the mod knows which worker is this session's without
 working it out from a branch's name or the journal (ADR-0187 §6). A
 refused edit (`claim --check`) claims nothing and writes no journal
@@ -190,8 +198,11 @@ event, so that run's `state` stays `working`; the mod keeps the refusal's
 time itself and draws the `me` run's worker amber, in the waiting pose,
 while it is recent.
 
-**A run's state** is the first that holds of needs-you (a hold for the
-user, `human` or `question`, or a posted question), snag (a failing
+**A run's state** is the first that holds of needs-you (its worker asks
+the user in its own session, `journal ask` with no `answered`, `session`
+or `finish` of its start since, ticket 0089; a hold for the user,
+`question`, or `human` in a plan written before 0089; or a posted
+question), snag (a failing
 check, a blocking problem, a `failed` or `problem` hold), waiting (a
 refused claim still open, any other hold), working (a run open) and
 queued (to run, or speculative); an item landed in this stretch with no

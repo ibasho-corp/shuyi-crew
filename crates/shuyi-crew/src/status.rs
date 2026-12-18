@@ -25,7 +25,9 @@ use crate::charter;
 use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Store, idle, open_item, open_refusals, open_starts, session_of};
+use crate::store::{
+    Event, Kind, Store, asking, idle, open_item, open_refusals, open_starts, session_of,
+};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -393,6 +395,8 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::Finish { item, .. }
         | Kind::OutcomeUnknown { item, .. }
         | Kind::Rework { item, .. }
+        | Kind::Ask { item, .. }
+        | Kind::Answered { item, .. }
         | Kind::LandLock { item, .. }
         | Kind::LandQueued { item, .. }
         | Kind::LandReleased { item, .. }
@@ -867,6 +871,9 @@ struct Board<'a> {
     /// Each open run's session (ticket 0086): the journal's handle for its
     /// start, and whether the run is idle.
     sessions: BTreeMap<&'a str, (Option<String>, bool)>,
+    /// The items whose open run's worker asks the user and waits (ticket
+    /// 0089).
+    asking: BTreeSet<&'a str>,
     /// The items landed in this stretch of work.
     landed: BTreeSet<&'a str>,
     /// The items whose last checks failed.
@@ -927,6 +934,16 @@ impl<'a> Board<'a> {
                 _ => None,
             })
             .collect();
+        let asking: BTreeSet<&str> = starts
+            .iter()
+            .filter(|s| asking(events, s))
+            .filter_map(|s| match &s.kind {
+                Kind::Start {
+                    item, parent: None, ..
+                } => Some(item.as_str()),
+                _ => None,
+            })
+            .collect();
         let rows: BTreeMap<&str, &plan::PlanRow> = last
             .iter()
             .flat_map(|p| &p.items)
@@ -955,6 +972,7 @@ impl<'a> Board<'a> {
             rows,
             open,
             sessions,
+            asking,
             landed,
             failing: failing_checks(events).into_iter().map(|c| c.item).collect(),
             problems: crate::problem::open_problems(events)
@@ -995,7 +1013,7 @@ impl<'a> Board<'a> {
                         failing_check: self.failing.contains(id),
                         blocking_problem: self.problems.contains(id),
                         refused_claim: self.refused.contains(id),
-                        question: false,
+                        question: self.asking.contains(id.as_str()),
                     },
                     session,
                     idle,
