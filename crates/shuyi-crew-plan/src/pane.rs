@@ -402,8 +402,8 @@ pub struct PaneRun {
     pub session: Option<String>,
     /// Whether a session is at work on it (ticket 0089): a run of it is
     /// open and not idle. A run with none draws as an empty desk. Not
-    /// `session` alone: a run in a session the user started has none
-    /// recorded, and is at work.
+    /// `session` alone: a run whose start recorded no handle (a session
+    /// the user started that passed no `--own`) is at work all the same.
     pub at_work: bool,
 }
 
@@ -979,8 +979,8 @@ mod tests {
         // at work, and opened by its handle.
         assert_eq!(run("oq", None, s, false), Some((NeedsYou, true, true)));
         assert_eq!(run("oc", None, s, false), Some((Snag, true, true)));
-        // A run in a session the user started records no handle (until
-        // 0087), and is at work all the same.
+        // A run whose start recorded no handle (a session that passed no
+        // `--own`, ticket 0087) is at work all the same.
         assert_eq!(run("o", None, None, false), Some((Working, true, false)));
         // Its session ended, a successor due: no session at work.
         assert_eq!(run("oc", None, s, true), Some((Snag, false, false)));

@@ -102,7 +102,7 @@
                 "type": ["string", "null"]
               },
               "at_work": {
-                "description": "Whether a session is at work on it (ticket 0089): a run of it is open and not idle, so it is neither queued nor landed. A run at a desk with none draws as an empty desk. Not `session` alone: a run in a session the user started records no handle, and is at work. `session` is null whenever this is false.",
+                "description": "Whether a session is at work on it (ticket 0089): a run of it is open and not idle, so it is neither queued nor landed. A run at a desk with none draws as an empty desk. Not `session` alone: a run whose start recorded no handle (a session the user started that passed no `journal start --own`, ticket 0087) is at work all the same. `session` is null whenever this is false.",
                 "type": "boolean"
               }
             }

@@ -18,6 +18,13 @@ section (`docs/releasing.md`).
   in the digest; Shuyi Studio draws a piece with none as an empty desk.
   Attended, `plan` keeps a worked sign-off item's slot rather than
   freeing it: its worker asks for the sign-off and lands it (0089).
+- `journal start <item> --own <handle>`: a session the user started
+  records its own handle, as a new journal kind, `own-session`, which
+  `status --pane --json` gives as the run's `session`. It is journaled
+  only on a run started with `--own` that no conductor's handle is on,
+  so a conductor's worker that passes one never replaces or pre-empts
+  its conductor's `--session`, in either order: it says "`--own`
+  journaled nothing", exit 0 (0087).
 - `status --pane --json` gives each run its `session`: the journal's
   handle for its open start (a successor's once one came), `null` with
   none, while idle, and for a queued or a landed run; a key, never

@@ -336,6 +336,18 @@ pub enum Kind {
         /// The successor's session handle.
         session: String,
     },
+    /// The session working the open start `start` recorded its own handle
+    /// `session` (ticket 0087): a session the user started, in the desktop
+    /// app its own session id, never a conductor's helper, whose handle is
+    /// the conductor's to record ([`Kind::Session`]). Written only on a run
+    /// no conductor's handle is on, that its own session started, so a
+    /// helper's own handle never replaces or pre-empts its conductor's.
+    OwnSession {
+        /// The `start` event of the run.
+        start: String,
+        /// The session's own handle.
+        session: String,
+    },
     /// A run or the conductor reported a problem with `item`'s task or its
     /// environment (ticket 3708): information, never approval. A blocking
     /// one holds the item (plan reason `problem`) until it is resolved.
@@ -1436,8 +1448,11 @@ impl Locked<'_> {
     /// [`Locked::start`], with the worker's session handle and, for a
     /// sub-agent's branch, its parent's branch: refused unless the parent
     /// has an open start of `item`, and the child's own start of it is
-    /// the child's. A start again with a session handle the open start
-    /// lacks journals nothing either: the handle of the open start stands.
+    /// the child's. A start again with a session handle new to the open
+    /// start journals a `session` event: a successor took the run over.
+    /// A session's own handle (`with.own`, ticket 0087) is journaled as an
+    /// `own-session` event on a start it makes, and on an open start only
+    /// when [`owns_its_handle`]; otherwise nothing.
     pub fn start_with(
         &self,
         item: &str,
@@ -1476,6 +1491,23 @@ impl Locked<'_> {
                 _ => "",
             };
             if other == item && at == worktree {
+                // A session's own handle, new to the run, is journaled only
+                // on a run its own session started and no conductor's handle
+                // is on (ticket 0087): a helper's, on its conductor's run,
+                // journals nothing, whichever of the two comes first.
+                if let Some(handle) = &with.own
+                    && session_of(&events, open).as_deref() != Some(handle.as_str())
+                    && owns_its_handle(&events, open)
+                {
+                    self.append_any(
+                        Kind::OwnSession {
+                            start: open.id.clone(),
+                            session: handle.clone(),
+                        },
+                        writer,
+                    )?;
+                    return Ok((open.clone(), false));
+                }
                 // A successor's session handle, new to the run, is
                 // journaled: the run is live again (ticket 3708). The same
                 // handle again journals nothing.
@@ -1522,6 +1554,17 @@ impl Locked<'_> {
             },
             writer,
         )?;
+        // A session the user started records its own handle on the start
+        // it makes, which marks the run as its own (ticket 0087).
+        if let Some(handle) = &with.own {
+            self.append_any(
+                Kind::OwnSession {
+                    start: event.id.clone(),
+                    session: handle.clone(),
+                },
+                writer,
+            )?;
+        }
         Ok((event, true))
     }
 
@@ -1827,8 +1870,11 @@ fn last_id(line: &[u8]) -> Result<u64, String> {
 /// What a start carries beside its item and worktree (ticket 3708).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartWith {
-    /// The worker's session handle.
+    /// The worker's session handle, as its conductor records it.
     pub session: Option<String>,
+    /// The session's own handle, as a session the user started records it
+    /// (ticket 0087): never with `session` or `parent`.
+    pub own: Option<String>,
     /// A sub-agent branch's parent branch.
     pub parent: Option<String>,
 }
@@ -1988,14 +2034,18 @@ pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     Replay::of(events).open
 }
 
-/// The session handle `start`'s run has now: the last `session` event's,
-/// or the start's own.
+/// The session handle `start`'s run has now: the last `session` or
+/// `own-session` event's, or the start's own.
 pub fn session_of(events: &[Event], start: &Event) -> Option<String> {
     events
         .iter()
         .rev()
         .find_map(|e| match &e.kind {
-            Kind::Session { start: s, session } if *s == start.id => Some(session.clone()),
+            Kind::Session { start: s, session } | Kind::OwnSession { start: s, session }
+                if *s == start.id =>
+            {
+                Some(session.clone())
+            }
             _ => None,
         })
         .or_else(|| match &start.kind {
@@ -2006,7 +2056,7 @@ pub fn session_of(events: &[Event], start: &Event) -> Option<String> {
 
 /// Whether the worker of `start` waits on the user's answer (ticket
 /// 0089): an `ask` of it came after its start, and no `answered`,
-/// `session` or `finish` of it since.
+/// `session`, `own-session` (ticket 0087) or `finish` of it since.
 pub fn asking(events: &[Event], start: &Event) -> bool {
     let Some(from) = events.iter().position(|e| e.id == start.id) else {
         return false;
@@ -2015,7 +2065,11 @@ pub fn asking(events: &[Event], start: &Event) -> bool {
     for e in &events[from..] {
         match &e.kind {
             Kind::Ask { start: s, .. } if *s == start.id => asking = true,
-            Kind::Answered { start: s, .. } | Kind::Session { start: s, .. } if *s == start.id => {
+            Kind::Answered { start: s, .. }
+            | Kind::Session { start: s, .. }
+            | Kind::OwnSession { start: s, .. }
+                if *s == start.id =>
+            {
                 asking = false;
             }
             Kind::Finish { start: Some(s), .. } if *s == start.id => asking = false,
@@ -2023,6 +2077,32 @@ pub fn asking(events: &[Event], start: &Event) -> bool {
         }
     }
     asking
+}
+
+/// Whether `start`'s run records its own session's handle (ticket 0087):
+/// its own session started it (an `own-session` event names it), and no
+/// conductor's handle is on it (none on the start, no `session` event). A
+/// run its conductor started has no `own-session` event, so a helper's own
+/// handle is never journaled on it, before its conductor's record or after.
+pub fn owns_its_handle(events: &[Event], start: &Event) -> bool {
+    if matches!(
+        &start.kind,
+        Kind::Start {
+            session: Some(_),
+            ..
+        }
+    ) {
+        return false;
+    }
+    let mut own = false;
+    for e in events {
+        match &e.kind {
+            Kind::Session { start: s, .. } if *s == start.id => return false,
+            Kind::OwnSession { start: s, .. } if *s == start.id => own = true,
+            _ => {}
+        }
+    }
+    own
 }
 
 /// Whether `start`'s run is idle: a session of it ended (a finish that
@@ -2035,7 +2115,11 @@ pub fn idle(events: &[Event], start: &Event) -> bool {
     let mut idle = false;
     for e in &events[from..] {
         match &e.kind {
-            Kind::Session { start: s, .. } if *s == start.id => idle = false,
+            Kind::Session { start: s, .. } | Kind::OwnSession { start: s, .. }
+                if *s == start.id =>
+            {
+                idle = false;
+            }
             Kind::Finish {
                 start: Some(s),
                 outcome,
@@ -2450,6 +2534,61 @@ mod tests {
         assert!(!other.alive(), "{other:?}");
     }
 
+    /// Ticket 0089: a start's `ask` is open until an `answered`, a
+    /// `session`, an `own-session` (0087) or a `finish` of it; another
+    /// start's events leave it.
+    #[test]
+    fn an_ask_is_open_until_answered_or_its_session_changes_or_ends() {
+        let event = |id: &str, kind: Kind| Event {
+            v: VERSION,
+            id: id.to_owned(),
+            at: 0,
+            branch: Some("a".to_owned()),
+            head: None,
+            kind,
+        };
+        let (s, w) = (|| "E1".to_owned(), || "w".to_owned());
+        let ask = || {
+            event(
+                "E2",
+                Kind::Ask {
+                    item: w(),
+                    start: s(),
+                },
+            )
+        };
+        let after = |kind: Kind| [event("E1", start("1")), ask(), event("E3", kind)];
+        let asking_after = |kind: Kind| {
+            let events = after(kind);
+            asking(&events, &events[0])
+        };
+        let events = [event("E1", start("1")), ask()];
+        assert!(asking(&events, &events[0]));
+        assert!(!asking(&events[..1], &events[0]));
+        assert!(asking_after(Kind::Answered {
+            item: w(),
+            start: "E9".to_owned()
+        }));
+        assert!(!asking_after(Kind::Answered {
+            item: w(),
+            start: s()
+        }));
+        assert!(!asking_after(Kind::Session {
+            start: s(),
+            session: w()
+        }));
+        assert!(!asking_after(Kind::OwnSession {
+            start: s(),
+            session: w()
+        }));
+        assert!(!asking_after(Kind::Finish {
+            item: w(),
+            outcome: "ended-unfinished".to_owned(),
+            start: Some(s()),
+            why: None,
+        }));
+    }
+
     #[test]
     fn a_start_is_open_until_its_finish_or_outcome_unknown() {
         let event = |id: &str, branch: &str, kind: Kind| Event {
@@ -2667,6 +2806,10 @@ mod tests {
                 start: w(),
             },
             Kind::Session {
+                start: w(),
+                session: w(),
+            },
+            Kind::OwnSession {
                 start: w(),
                 session: w(),
             },
@@ -3675,8 +3818,8 @@ mod tests {
         let store = temp("parent");
         let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
         let child = StartWith {
-            session: None,
             parent: Some("a".to_owned()),
+            ..StartWith::default()
         };
         assert!(
             lock.start_with("0001", "w2".to_owned(), &child, &here("a-sub"))
@@ -3687,7 +3830,7 @@ mod tests {
             "w".to_owned(),
             &StartWith {
                 session: Some("task-7".to_owned()),
-                parent: None,
+                ..StartWith::default()
             },
             &here("a"),
         )

@@ -14,7 +14,9 @@ use crate::git;
 use crate::others;
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{FinishBy, Kind, Outcome, StartWith, Store, WHY_BYTES, Writer};
+use crate::store::{
+    Event, FinishBy, Kind, Locked, Outcome, StartWith, Store, WHY_BYTES, Writer, session_of,
+};
 use crate::watch;
 
 /// The help lines of these subcommands.
@@ -22,12 +24,18 @@ pub const HELP: &str = "\
 \x20 shuyi-crew journal              print the journal, one event a line (JSON)
   shuyi-crew journal start <item> [--session <handle>] [--parent <branch>]
                                   a worker starts <item> on this branch, its
-                                  harness session <handle>; again, it prints
-                                  the open start's id and journals nothing;
+                                  harness session <handle> (its conductor's
+                                  record); again, it prints the open start's
+                                  id and journals nothing but a new handle;
                                   --parent: a sub-agent's branch, one holder
                                   and one run with <branch>; refused (exit 3)
                                   while this branch has another item's start
                                   open, or <item>'s in another worktree
+  shuyi-crew journal start <item> --own <handle>
+                                  ... a session the user started, recording
+                                  its own <handle>; journals it only on a run
+                                  it started so and no conductor's handle is
+                                  on: never a conductor's worker's to pass
   shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
             [--why <text>]
                                   ... and ends it. <outcome> is one of:
@@ -321,7 +329,20 @@ fn start_flags(item: String, mut flags: &[&str]) -> Result<Live, String> {
     let mut with = StartWith::default();
     loop {
         flags = match flags {
+            [] if with.own.is_some() && (with.session.is_some() || with.parent.is_some()) => {
+                return Err(
+                    "`--own` is a session the user started, recording its own handle: \
+                     it goes without `--session` (a conductor's record of its worker) and \
+                     `--parent` (a sub-agent's branch)"
+                        .to_owned(),
+                );
+            }
             [] => return Ok(Live::Note(Note::Start(item, with))),
+            ["--own", h, rest @ ..] if with.own.is_none() => {
+                check_id(h).map_err(|e| format!("`--own`: {e}"))?;
+                with.own = Some((*h).to_owned());
+                rest
+            }
             ["--session", h, rest @ ..] if with.session.is_none() => {
                 check_id(h).map_err(|e| format!("`--session`: {e}"))?;
                 with.session = Some((*h).to_owned());
@@ -333,7 +354,7 @@ fn start_flags(item: String, mut flags: &[&str]) -> Result<Live, String> {
             }
             _ => {
                 return Err("`journal start <item>` takes nothing more, or \
-                     `--session <handle>` and `--parent <branch>`"
+                     `--session <handle>` and `--parent <branch>`, or `--own <handle>`"
                     .to_owned());
             }
         };
@@ -604,6 +625,46 @@ impl Live {
     }
 }
 
+/// `journal start <item>`: starts or resumes `item` on this branch, and
+/// says on standard error what it journaled when it isn't a new start.
+fn start(
+    root: &Path,
+    lock: &Locked<'_>,
+    item: &str,
+    with: &StartWith,
+    writer: &Writer,
+) -> Result<Event, String> {
+    let before = lock.events()?.len();
+    let (event, new) = lock.start_with(item, git::toplevel(root)?, with, writer)?;
+    if new {
+        return Ok(event);
+    }
+    let after = lock.events()?;
+    let handle = with.own.as_deref().or(with.session.as_deref());
+    if after.len() > before {
+        eprintln!(
+            "shuyi-crew: `{item}` resumes its open start ({}) with session {}",
+            event.id,
+            handle.unwrap_or_default()
+        );
+    } else if with.own.is_some() && session_of(&after, &event).as_deref() != handle {
+        // A helper's own handle on its conductor's run, or a run started
+        // without one (ticket 0087).
+        eprintln!(
+            "shuyi-crew: `{item}` is already started on this branch ({}), and not by a \
+             session that records its own handle: `--own` journaled nothing. A conductor's \
+             worker never passes `--own`; its conductor records its handle with `--session`",
+            event.id
+        );
+    } else {
+        eprintln!(
+            "shuyi-crew: `{item}` is already started on this branch ({}): nothing journaled",
+            event.id
+        );
+    }
+    Ok(event)
+}
+
 /// Runs `live` in the worktree `root`, the project's `config` at hand.
 pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String> {
     let commands = &config.commands;
@@ -626,26 +687,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                     let kind = usage_event(root, &args, &lock.events()?, &writer)?;
                     lock.append(kind, &writer)?
                 }
-                Note::Start(item, with) => {
-                    let before = lock.events()?.len();
-                    let (event, new) =
-                        lock.start_with(&item, git::toplevel(root)?, &with, &writer)?;
-                    let resumed = !new && lock.events()?.len() > before;
-                    if resumed {
-                        eprintln!(
-                            "shuyi-crew: `{item}` resumes its open start ({}) with session {}",
-                            event.id,
-                            with.session.as_deref().unwrap_or_default()
-                        );
-                    } else if !new {
-                        eprintln!(
-                            "shuyi-crew: `{item}` is already started on this branch ({}): \
-                             nothing journaled",
-                            event.id
-                        );
-                    }
-                    event
-                }
+                Note::Start(item, with) => start(root, &lock, &item, &with, &writer)?,
                 Note::Finish(item, outcome, by, why) => {
                     lock.finish(&item, &outcome, why.as_deref(), &by, &writer)?
                 }

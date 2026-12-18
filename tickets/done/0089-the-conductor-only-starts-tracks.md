@@ -163,8 +163,10 @@ question is left with nobody to ask it.
   item.
 - **The empty desk.** Each run of the pane gains `at_work` (required, in
   the digest): a run open and not idle, neither queued nor landed.
-  `session` is null whenever it is false, and a run in a session the
-  user started is at work with no handle (until 0087). `placeMap` marks
+  `session` is null whenever it is false, and a run whose start recorded
+  no handle (a session the user started that passed no `--own`, 0087) is
+  at work all the same. An `ask` closes on 0087's `own-session` as on a
+  `session`. `placeMap` marks
   such a piece `desk` and places `chibi-desk` on the person's floor line,
   its state's mark centred over it; 0086's guard now reads desks too and
   runs over a board between sessions and a crowded room of people and
