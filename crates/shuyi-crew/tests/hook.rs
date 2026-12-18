@@ -777,3 +777,259 @@ fn a_commit_whose_claim_times_out_is_denied_and_its_json_says_so() {
         "{v}"
     );
 }
+
+// Shuyi Studio's Claude Code plugin (ticket 0046): its hooks file, each
+// entry run as Claude Code runs it, fed Claude Code's documented input.
+
+/// A file of the repository, read.
+fn repo_file(path: &str) -> String {
+    let at = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path);
+    fs::read_to_string(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display()))
+}
+
+/// One hook of the plugin's hooks file: `(event, matcher, if, args, timeout)`.
+type PluginHook = (String, String, Option<String>, Vec<String>, u64);
+
+/// The plugin's hooks file, a hook at a time.
+fn plugin_hooks() -> Vec<PluginHook> {
+    let file: Value = serde_json::from_str(&repo_file("studio/hooks/claude-code.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut found = Vec::new();
+    let events = file["hooks"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no hooks"));
+    for (event, entries) in events {
+        for entry in entries.as_array().unwrap_or_else(|| panic!("{event}")) {
+            let matcher = entry["matcher"].as_str().unwrap_or("").to_owned();
+            for hook in entry["hooks"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{event}"))
+            {
+                assert_eq!(hook["type"], "command", "{hook}");
+                assert_eq!(hook["command"], "shuyi-crew", "exec form: {hook}");
+                let args: Vec<String> = hook["args"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("exec form: {hook}"))
+                    .iter()
+                    .map(|a| a.as_str().unwrap_or_default().to_owned())
+                    .collect();
+                let timeout = hook["timeout"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("a timeout: {hook}"));
+                let condition = hook["if"].as_str().map(str::to_owned);
+                found.push((event.clone(), matcher.clone(), condition, args, timeout));
+            }
+        }
+    }
+    found
+}
+
+/// Runs one of the plugin's hooks as Claude Code would: its own args.
+fn plugin_hook(dir: &Path, args: &[String], input: &Value) -> String {
+    let event = args.get(2).map_or("", String::as_str);
+    assert_eq!(
+        args.get(..2),
+        Some(&["hook".to_owned(), "claude-code".to_owned()][..])
+    );
+    hook(dir, "claude-code", event, input)
+}
+
+#[test]
+fn the_plugins_hooks_file_calls_one_command_with_short_timeouts_and_never_loosens() {
+    let text = repo_file("studio/hooks/claude-code.json");
+    for banned in [
+        "PermissionRequest",
+        "\"allow\"",
+        "setMode",
+        "updatedPermissions",
+    ] {
+        assert!(!text.contains(banned), "{banned}");
+    }
+    let hooks = plugin_hooks();
+    let find = |event: &str, matcher: &str| {
+        hooks
+            .iter()
+            .find(|h| h.0 == event && h.1 == matcher)
+            .unwrap_or_else(|| panic!("no {event} {matcher}"))
+    };
+    let commit = find("PreToolUse", "Bash");
+    assert_eq!(commit.2.as_deref(), Some("Bash(git *)"));
+    assert_eq!(commit.4, 30, "a commit's claim is pushed");
+    assert_eq!(commit.3, ["hook", "claude-code", "PreToolUse"]);
+    let edit = find("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit");
+    assert_eq!(edit.4, 5);
+    assert_eq!(edit.3, ["hook", "claude-code", "PreToolUse"]);
+    let stop = find("Stop", "");
+    assert_eq!(stop.3, ["hook", "claude-code", "Stop"]);
+    let file: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(file["modules"], json!(["./register.tsx"]));
+}
+
+#[test]
+fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_says_nothing_without_a_ron()
+ {
+    let hooks = plugin_hooks();
+    let edit = |cwd: &Path, tool: &str, path: &str| {
+        let input = if tool == "NotebookEdit" {
+            json!({"notebook_path": path, "new_source": "x"})
+        } else {
+            json!({"file_path": path, "old_string": "a", "new_string": "b", "content": "b"})
+        };
+        json!({
+            "session_id": "s1",
+            "transcript_path": "t.jsonl",
+            "hook_event_name": "PreToolUse",
+            "permission_mode": "default",
+            "cwd": cwd.to_string_lossy(),
+            "tool_name": tool,
+            "tool_input": input,
+            "tool_use_id": "toolu_1",
+        })
+    };
+    let bash = |cwd: &Path, command: &str| {
+        json!({
+            "session_id": "s1",
+            "transcript_path": "t.jsonl",
+            "hook_event_name": "PreToolUse",
+            "permission_mode": "default",
+            "cwd": cwd.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": command, "description": "commit"},
+            "tool_use_id": "toolu_2",
+        })
+    };
+    let stop = |cwd: &Path| {
+        json!({
+            "session_id": "s1",
+            "transcript_path": "t.jsonl",
+            "hook_event_name": "Stop",
+            "cwd": cwd.to_string_lossy(),
+            "stop_hook_active": false,
+        })
+    };
+    let input_for = |cwd: &Path, event: &str, matcher: &str| match (event, matcher) {
+        ("PreToolUse", "Bash") => vec![bash(cwd, "git commit -m x")],
+        ("PreToolUse", _) => matcher
+            .split('|')
+            .map(|tool| edit(cwd, tool, "rules.txt"))
+            .collect(),
+        _ => vec![stop(cwd)],
+    };
+
+    // No shuyi-crew.ron: every hook, every input, prints nothing.
+    let plain = folder("plugin/no-ron");
+    git(&plain, &["init", "--quiet"]);
+    for (event, matcher, _, args, _) in &hooks {
+        for input in input_for(&plain, event, matcher) {
+            assert_eq!(plugin_hook(&plain, args, &input), "", "{event} {matcher}");
+        }
+    }
+
+    // A Crew project: `a` commits `rules.txt` through the commit hook,
+    // which claims it; `b`'s edit of it is denied with the CLI's two
+    // texts, and `b`'s commit of it too.
+    let main = folder("plugin/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    let (.., commit, _) = hooks
+        .iter()
+        .find(|h| h.0 == "PreToolUse" && h.1 == "Bash")
+        .unwrap_or_else(|| panic!("no commit hook"));
+    fs::write(a.join("rules.txt"), "one, by a\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&a, &["add", "rules.txt"]);
+    assert_eq!(plugin_hook(&a, commit, &bash(&a, "git commit -m x")), "");
+    let claims = fs::read_to_string(store(&a).join("claims.ron")).unwrap_or_default();
+    assert!(claims.contains("own:rules.txt"), "{claims}");
+    for (event, matcher, _, args, _) in &hooks {
+        if event != "PreToolUse" {
+            continue;
+        }
+        if matcher == "Bash" {
+            fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+            git(&b, &["add", "rules.txt"]);
+        }
+        for input in input_for(&b, event, matcher) {
+            let said = plugin_hook(&b, args, &input);
+            assert!(is_deny("claude-code", &said), "{matcher}: {said}");
+            let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
+            let user = v["systemMessage"].as_str().unwrap_or_default();
+            assert!(user.ends_with("Nothing for you to do."), "{user}");
+            for leak in ["rules.txt", "own:", "`a`", "E1", "R1"] {
+                assert!(!user.contains(leak), "{leak} in {user}");
+            }
+        }
+    }
+    // The Stop hook on a chat with no course says nothing.
+    assert_eq!(
+        plugin_hook(
+            &b,
+            &["hook".into(), "claude-code".into(), "Stop".into()],
+            &stop(&b)
+        ),
+        ""
+    );
+}
+
+#[test]
+fn the_plugin_ships_the_conduct_skill_as_it_is_and_its_version_is_the_crates() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let ours = root.join(".claude/skills/conduct");
+    let shipped = root.join("studio/skills/conduct");
+    let list = |dir: &Path| {
+        let mut files = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            for entry in fs::read_dir(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display())) {
+                let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    let name = path
+                        .strip_prefix(dir)
+                        .unwrap_or_else(|e| panic!("{e}"))
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    files.push((name, fs::read(&path).unwrap_or_else(|e| panic!("{e}"))));
+                }
+            }
+        }
+        files.sort();
+        files
+    };
+    let (a, b) = (list(&ours), list(&shipped));
+    assert_eq!(
+        a.iter().map(|f| &f.0).collect::<Vec<_>>(),
+        b.iter().map(|f| &f.0).collect::<Vec<_>>(),
+        "studio/skills/conduct/ lists the files .claude/skills/conduct/ does"
+    );
+    for ((name, x), (_, y)) in a.iter().zip(&b) {
+        assert!(
+            x == y,
+            "studio/skills/conduct/{name} differs from .claude/skills/conduct/{name}: copy it again"
+        );
+    }
+
+    let manifest: Value = serde_json::from_str(&repo_file("studio/.claude-plugin/plugin.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(manifest["name"], "shuyi-studio");
+    assert_eq!(manifest["license"], "MIT OR Apache-2.0");
+    assert_eq!(
+        manifest["version"],
+        env!("CARGO_PKG_VERSION"),
+        "the plugin's version moves with shuyi-crew's"
+    );
+    assert_eq!(manifest["network"], json!({"hosts": []}));
+    assert_eq!(manifest["hooks"], "./hooks/claude-code.json");
+    assert!(
+        manifest["engines"]["claude-code"]
+            .as_str()
+            .is_some_and(|v| v.starts_with(">="))
+    );
+    let market: Value = serde_json::from_str(&repo_file(".claude-plugin/marketplace.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(market["plugins"][0]["name"], "shuyi-studio");
+    assert_eq!(market["plugins"][0]["source"], "./studio");
+}

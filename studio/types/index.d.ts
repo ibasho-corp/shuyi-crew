@@ -1,0 +1,79 @@
+// Shuyi Studio's state contract: what the mod keeps in `$.state` for the
+// session. The snapshot is the CLI's answer, kept as it came; the mod
+// holds no state of its own beyond what it last read (ADR-0187 §6).
+
+/** A run's state, as the snapshot gives it. */
+export type RunState = 'working' | 'needs-you' | 'waiting' | 'snag' | 'landed' | 'queued'
+
+/** One piece on the board; `item` is a key, never drawn. */
+export type Run = {
+  item: string
+  title: string | null
+  group: string | null
+  state: RunState
+  reason: string | null
+  review: 'sign-off' | 'batch' | null
+}
+
+/** One of the conductor's groups, with the CLI's counts. */
+export type Group = {
+  name: string | null
+  ready: number
+  running: number
+  waiting: number
+  landed: number
+  line: string | null
+}
+
+/** Two runs that talk (3730). */
+export type Thread = { runs: string[]; unread: number }
+
+/** The run's cap, as `status` gives it (0003, 0050). */
+export type Cap = {
+  cap: number
+  agents: number | null
+  sessions: number
+  bound: 'agents' | 'machine' | 'usage'
+  sessions_bound: 'cores' | 'memory' | 'disk'
+  why?: string
+}
+
+/** The answer of `shuyi-crew status --pane --json` (`shuyi-crew/status-pane/v1`). */
+export type Snapshot = {
+  schema: 'shuyi-crew/status-pane/v1'
+  digest: string
+  cap: Cap | null
+  goal: string | null
+  level: string | null
+  runs: Run[]
+  threads: Thread[]
+  questions: number
+  reviews: { waiting: number; batch: number }
+  groups: Group[]
+  plan_age: number | null
+}
+
+/** What the mod found when the session started in a Crew repository. */
+export type Cli = {
+  /** The repository's root, which holds `shuyi-crew.ron`. */
+  root: string
+  /** Whether `shuyi-crew --version` ran. */
+  canRun: boolean
+  /** Its version, when it ran. */
+  crewVersion: string | null
+  /** This plugin's own version. */
+  pluginVersion: string | null
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'shuyi-studio': {
+      snapshot: Shaped<Snapshot | null>
+      cli: Shaped<Cli | null>
+      /** The CLI's user text of each refused edit, by its tool call's id. */
+      refused: Shaped<Record<string, string>>
+      /** Whether the person hid the band's notice. */
+      isNoticeHidden: boolean
+    }
+  }
+}

@@ -61,7 +61,7 @@
                 (row: NotifiesOnBackgroundExit, cell: Known("Bash `run_in_background` wakes the session when the command exits (its tool's description, 2026-12-15)")),
                 (row: UnansweredPermissionPrompt, cell: ToVerify("whether an unattended sub-agent's prompt denies or pauses")),
                 (row: ReportsWaitingForInput, cell: ToVerify("whether a waiting sub-agent is reported")),
-                (row: ListAndStopSessions, cell: ToVerify("background agents have ids and a stop tool; listing them to verify")),
+                (row: ListAndStopSessions, cell: Known("`claude agents --json` lists the sessions, `claude stop <id>` stops one; the agent view is a research preview (its agent view docs, 2026-12-15, research 3721 §3)")),
             ],
             usage: [Tokens, ToolCalls, WallMs],
             budget: None,

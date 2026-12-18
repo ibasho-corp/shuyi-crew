@@ -1,0 +1,43 @@
+{
+  "description": "Shuyi Studio's rails (docs/studio-plugins.md). Each hook is one call, `shuyi-crew hook claude-code <event>`, which prints nothing in a repository without a shuyi-crew.ron. The mod draws only.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git *)",
+            "command": "shuyi-crew",
+            "args": ["hook", "claude-code", "PreToolUse"],
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "shuyi-crew",
+            "args": ["hook", "claude-code", "PreToolUse"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "shuyi-crew",
+            "args": ["hook", "claude-code", "Stop"],
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  },
+  "modules": ["./register.tsx"]
+}

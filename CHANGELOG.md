@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- Shuyi Studio for Claude Code ships beside it, in `studio/`: the
+  plugin `shuyi-studio`, whose settings hooks call `shuyi-crew hook
+  claude-code` before an edit, a `git` command and the conductor's
+  stop, and whose mod docks the studio pane, the band and a refused
+  edit's row from `status --pane --json`; this repository's
+  `.claude-plugin/marketplace.json` lists it. `harness claude-code`
+  says it can list and stop its sessions (0046).
 - Stopping a command at its deadline (a `land.pr_state` look, a project
   command, a network git) ends on any process table: on Windows a
   reused process id could loop the walk for its descendants until memory

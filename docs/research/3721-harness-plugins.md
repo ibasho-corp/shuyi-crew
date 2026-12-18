@@ -157,6 +157,26 @@ says yes to each time. The Claude Code build ticket's first step is a
 throwaway mod that checks the three *unverified* cells and measures the
 rates.
 
+**The spike (ticket 0046, 2026-12-17).** A throwaway mod in the desktop
+app's Code tab on Windows 11, Claude Code 2.1.345 (built 2026-12-10),
+app 19.9903.1 (Chromium 156), never committed. What it found, each cell
+made known or no:
+
+| Cell | Found | How |
+| --- | --- | --- |
+| A mod's `$.tool.call` reaches the built-in browser | **known, yes**: `mcp__Claude_Browser__preview_start` opened `http://127.0.0.1:8765/` and answered `navOk: true`; `mcp__ccd_view__show_pane` answered (it moves nothing while the session isn't on screen) | the mod's `session.start`, `$.tool.list()` and `$.tool.call` |
+| A `127.0.0.1` page needs an approval | **known, no**: the page opened with no prompt, from a mod's call | the same call; the server's log shows the page's request |
+| Which codecs play | **known**: WebM VP8, VP9 and AV1, MP4 H.264, HEVC and AV1 answer `probably`; Ogg Theora `no` | `canPlayType` in that page |
+| A mod can open another session | **known, yes, by id**: `mcp__ccd_window__open_session_in` is on a mod's `$.tool.list()` and answers its call (its rules: `split` for another session, which the app may ask the user about first) | the mod's call; the snapshot names runs, not sessions, so the pane's thread button puts `open the session of <group>` in the chat |
+| `shuyi-crew` not on `PATH` | **known**: `$.process.run` rejects with `ENOENT` | the mod's `session.start` |
+| The rate an `isInteractive` `Svg` plays CSS and SMIL at | **known: the screen's rate**, 240 a second on this machine's display; a linear CSS move, a SMIL move and a 240-step CSS move all ran smooth in the pane, with a rare micro-stutter under load | the frame is script-less, so the rate was measured with `requestAnimationFrame` in the same app's Chromium (240.3 over 3 s), and the pane's three moves were watched on screen (Nick) |
+| Raster frames (`<image>`, `data:`) in a pane `Svg` | **known: no in an `isInteractive` `Svg`, yes in a still one.** A `data:` PNG draws in a still pane `Svg` and not in an interactive one; in the app's browser a script-less sandboxed frame draws it, so it is the pane's own frame that refuses it | the spike's pane, on screen (Nick) |
+| How a pane `Svg` is sized | **known**: an interactive `Svg` whose markup says `width="100%"` (or any width past the pane's) spans the pane and follows a resize at once; one given a `width` prop follows it a beat late. Its frame is as tall as its `height` prop, else a default the drawing shrinks into, so each needs one. A still `Svg` grows to the pane's width unless given a `width` prop, which it keeps. A pane column is about 7.5 CSS pixels (83 columns, about 630 pixels) | labelled bars and a ruler in the spike's pane, watched on screen while the pane was resized (Nick) |
+
+So a clip's frames in the pane are vector shapes moved by CSS or SMIL
+(the plan above), never raster frames in an interactive `Svg`; a still
+picture may be a raster in a still `Svg`.
+
 **Mobile draws nothing.** No mod pane or band draws on mobile, and under
 Remote Control from a phone the mod draws only in the host's terminal
 ([mods overview][cc-mods]). The fallback there is the session's own
