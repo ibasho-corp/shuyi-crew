@@ -13,6 +13,7 @@
 //! which releases the projects that pin Shuyi Crew are green on (ticket
 //! 0006). `announce` says which sessions to tell what an item starts on,
 //! and prints the step a project's `work-ticket` follows (ticket 0066).
+//! `fix` gives a check that fails on `main` one owner (ticket 0084).
 
 mod announce_cmd;
 mod charter;
@@ -21,6 +22,7 @@ mod config;
 mod context;
 mod course;
 mod endreport;
+mod fix_cmd;
 mod groups;
 mod harness_cmd;
 mod hook;
@@ -90,7 +92,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{USAGE}{HARNESS}{COURSE}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -149,6 +151,10 @@ const SUBCOMMANDS: &[&str] = &[
     "report",
     "announce",
     "announce --step",
+    "fix claim",
+    "fix who",
+    "fix release",
+    "fix wait",
     "usage record",
     "course",
     "course --end",
@@ -188,6 +194,7 @@ fn help() -> String {
         .replace("{PROBLEM}", problem::HELP)
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
+        .replace("{FIX}", fix_cmd::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{GROUPS}", groups::HELP)
@@ -212,6 +219,7 @@ enum Subcommand {
     Problem(problem::Args),
     Report(report::Args),
     Announce(announce_cmd::Args),
+    Fix(fix_cmd::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Groups(groups::Args),
@@ -265,6 +273,7 @@ fn main() -> ExitCode {
         Subcommand::Live(live) => live.no_credential(),
         Subcommand::Course(args) => args.no_credential(),
         Subcommand::Announce(args) => args.no_credential(),
+        Subcommand::Fix(args) => args.no_credential(),
         Subcommand::Groups(args) => args.no_credential(),
         _ => Ok(()),
     };
@@ -294,6 +303,7 @@ fn main() -> ExitCode {
         Subcommand::Problem(args) => problem::run(root, args),
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
+        Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Groups(args) => groups::run(root, &args),
@@ -397,6 +407,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
+        | Subcommand::Fix(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Groups(_) => &[],
@@ -419,6 +430,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = announce_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Announce));
+    }
+    if let Some(parsed) = fix_cmd::parse(words) {
+        return Some(parsed.map(Subcommand::Fix));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
@@ -476,6 +490,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Problem(_)
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
+        | Subcommand::Fix(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Groups(_) => {
@@ -661,6 +676,7 @@ mod tests {
             problem::HELP,
             report::HELP,
             announce_cmd::HELP,
+            fix_cmd::HELP,
             usage_cmd::HELP,
             harness_cmd::HELP,
             course::HELP,
@@ -697,8 +713,9 @@ mod tests {
                 e.contains("<text>") || e.contains("<reason>") || e.contains("report <item> --file")
             })
             .collect();
-        // problem, its resolve, journal finish, release --force, report.
-        assert_eq!(writers.len(), 5, "{writers:#?}");
+        // problem, its resolve, journal finish, release --force, report,
+        // fix claim.
+        assert_eq!(writers.len(), 6, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),
@@ -790,6 +807,10 @@ mod tests {
             &["problem", "0001", "--kind", "env", "--what", "w"],
             &["report", "0001", "--file", "r.json"],
             &["announce", "0001", "--me", "local_a", "--sessions", "-"],
+            &["fix", "claim", "a::b", "--seen", "abc", "--why", "w"],
+            &["fix", "who"],
+            &["fix", "release", "a::b", "--gave-up"],
+            &["fix", "wait", "a::b"],
             &["usage", "record", "--harness", "claude-code"],
             &["course", "3D", "--fill"],
             &["course", "--end"],

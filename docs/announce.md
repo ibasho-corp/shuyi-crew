@@ -74,7 +74,10 @@ shuyi-crew announce <item> --me <session> --sessions <file>|- [--json]
   `Coordinated:` line.
 
 It prints the message, then each session to tell, each left out with its
-reason, each it couldn't place, and the `Coordinated:` lines; `--json`
+reason, each it couldn't place, each claimed fix of a check that fails
+on `main` (`shuyi-crew fix`, [`fix.md`](fix.md): a session that starts
+after a claim learns it here, with no message, and the message gains no
+line for it), and the `Coordinated:` lines; `--json`
 prints [`schemas/announce.v1.json`](schemas/announce.v1.json):
 
 ```json
@@ -90,7 +93,10 @@ prints [`schemas/announce.v1.json`](schemas/announce.v1.json):
   "left_out": [{ "reason": "done", "address": "local_…", "name": "…", "item": "0064",
                  "why": "its PR #68 is merged" }],
   "unknown": [{ "address": "local_…", "name": "…", "why": "no cwd" }],
-  "coordinated": ["Coordinated: told 0071 (`local_…`) before the first edit"]
+  "coordinated": ["Coordinated: told 0071 (`local_…`) before the first edit"],
+  "fixes": [{ "key": "suite-a_test-…", "check": "suite::a_test", "branch": "t0083-…",
+              "item": "0083", "pr": 92, "seen": "65ce5de…", "why": "the copy differs",
+              "age_secs": 600, "standing": "open", "standing_why": "its pull request is open" }]
 }
 ```
 
