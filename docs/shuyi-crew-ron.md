@@ -563,40 +563,20 @@ project sets its own when its calls are slower.
 ## Example: Shuyi Engine's profile
 
 Shuyi Engine's commands, as they are on its `main` today
-(2026-12-16). Its items are `tickets/open/` (`cargo xtask tickets
-ready` lists the ready ones). The engine keeps its own `shuyi-crew.ron`,
-the same commands run as `cargo xtask-process`; this profile is
-[`profiles/shuyi-engine.ron`](profiles/shuyi-engine.ron), which the
-nightly job `engine-profile.yml` writes over it in a checkout of the
-engine's `main` and runs `items`, `footprint`, `conflicts`, `plan` and
-`context` on, so a change to
-the engine's commands shows here first, red in Shuyi Crew's CI only. A
-test keeps the block below and that file the same.
-
-```ron
-(
-    version: 1,
-    commands: (
-        items: "cargo xtask tickets ready",
-        items_none: Some("No ticket is ready."),
-        footprint: "cargo xtask tickets footprint {id} --json",
-        conflicts: "cargo xtask tickets conflicts {ids} --json",
-        doubts: Some("cargo xtask tickets doubt --json"),
-        new_id: Some("cargo xtask next-id ticket {block}"),
-        charter: Some("cargo xtask charter"),
-        checks: ["cargo xtask gates --fast"],
-    ),
-    land: (
-        to: PullRequest,
-    ),
-    context: Some((
-        item: Some("cargo xtask tickets show {id} --json"),
-        decisions: Some("cargo xtask adrs-for {paths}"),
-        outlines: Some("cargo xtask outline"),
-        docs: Some("cargo xtask tickets docs {id}"),
-    )),
-)
-```
+(2026-12-16), are [`profiles/shuyi-engine.ron`](profiles/shuyi-engine.ron).
+Its items are `tickets/open/` (`cargo xtask tickets ready` lists the
+ready ones), and each of its commands is one of the engine's `cargo
+xtask` commands: `tickets footprint`, `tickets conflicts` and `tickets
+doubt` (as JSON), `next-id ticket` for a new id, `charter`, `gates
+--fast` as its checks, and a context pack's sections from `tickets
+show`, `adrs-for`, `outline` and `tickets docs`. The engine keeps its own
+`shuyi-crew.ron`, the same commands run as `cargo xtask-process`; the
+nightly job `engine-profile.yml` writes this profile over it in a
+checkout of the engine's `main` and runs `items`, `footprint`,
+`conflicts`, `plan` and `context` on it, so a change to the engine's
+commands shows here first, red in Shuyi Crew's CI only. A test keeps
+that it parses and reads as said below. The page links the file and
+copies none of it, so there is one profile to change (ticket 0085).
 
 It lands by pull request, with its checks alone: its `renumber`,
 `regenerate` and `bless` are the engine's to write

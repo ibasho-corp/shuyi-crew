@@ -138,7 +138,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `.claude/skills/work-ticket/SKILL.md`, `.claude/skills/conduct/references/worker-brief.md`, `docs/messages.md`, `crates/shuyi-crew/tests/hook.rs`
+**Touches:** `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `.claude/skills/work-ticket/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `docs/messages.md`, `crates/shuyi-crew/tests/hook.rs`
 
 **In:**
 - **Claude Code**, in Shuyi Studio's mod (`studio/`), never in a

@@ -54,7 +54,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `.claude/skills/conduct/references/course.md`, `.claude/skills/conduct/references/worker-brief.md`, `.claude/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `studio/skills/conduct/references/course.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/course.md`, `docs/shuyi-crew-ron.md`
 
 **In:**
 - **What a follow-up is.** An entry of a course item's report

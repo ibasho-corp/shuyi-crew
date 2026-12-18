@@ -1,5 +1,5 @@
 //! The conductor's rule for a `conflict` event, as the conduct skill's
-//! journal-event table states it (`.claude/skills/conduct/references/
+//! journal-event table states it (`studio/skills/conduct/references/
 //! journal-events.md`, tickets 3708 and 0019), for a conductor and the
 //! tests that stand in for one.
 

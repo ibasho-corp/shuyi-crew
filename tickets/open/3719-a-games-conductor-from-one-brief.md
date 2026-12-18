@@ -97,7 +97,7 @@ None. Nick's answers of 2026-11-28 (above, and `docs/decisions.md`,
 
 ## Scope
 
-**Touches:** `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/course.md`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `docs/shuyi-crew-ron.md`, `docs/status.md`
+**Touches:** `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/course.md`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/hook.rs`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `docs/shuyi-crew-ron.md`, `docs/status.md`
 
 **In:**
 - In Shuyi Crew's own conductor skill (its `.claude/skills/`; the

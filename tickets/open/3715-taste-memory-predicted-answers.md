@@ -61,7 +61,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/taste.rs`, `crates/shuyi-crew-plan/src/route.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/design.rs`, `crates/shuyi-crew/src/check.rs`, `.claude/skills/conduct/SKILL.md`, `docs/taste.md`
+**Touches:** `crates/shuyi-crew-plan/src/taste.rs`, `crates/shuyi-crew-plan/src/route.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/design.rs`, `crates/shuyi-crew/src/check.rs`, `studio/skills/conduct/SKILL.md`, `docs/taste.md`
 
 **In:**
 - `design/taste.ron`: rules with the decisions they came from, a

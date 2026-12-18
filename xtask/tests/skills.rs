@@ -21,7 +21,7 @@ use std::fs;
 use std::path::Path;
 
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
-const CONDUCT: &str = ".claude/skills/conduct/SKILL.md";
+const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
 
 /// The rule, word for word in both skills.

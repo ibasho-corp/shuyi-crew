@@ -139,7 +139,7 @@ technical.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/address.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/harnesses.ron`, `.claude/skills/conduct/SKILL.md`, `docs/waiting.md`, `docs/course.md`, `crates/shuyi-crew/tests/questions.rs`
+**Touches:** `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/address.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/harnesses.ron`, `studio/skills/conduct/SKILL.md`, `docs/waiting.md`, `docs/course.md`, `crates/shuyi-crew/tests/questions.rs`
 
 **In:**
 - **Two phases of a human item**, in `shuyi-work` (pure, golden
