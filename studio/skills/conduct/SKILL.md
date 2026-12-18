@@ -90,9 +90,16 @@ degrades to the CLI's own check, never to no check.
      error names the ticket and the known words: stop that item, and
      say so; never guess an argument or take the harness's default.
    - An open start of the item (`status`, `journal`) is resumed, never
-     started anew: launch into its worktree and branch. Else make the
-     worktree and branch, and run `shuyi-crew journal start <item>` in
-     it **before** you launch the worker.
+     started anew: launch into its worktree and branch. Else, first ask
+     whether another session has taken it, as `plan` can't see a start
+     another clone pushed (ticket 0078): in this repository `git fetch
+     --prune origin`, then `cargo xtask ticket taken <item>`. Exit 3
+     prints why (`taken: origin/<branch>` or `in review: #<n>`): hold the
+     item with that reason, start nothing for it, and name it in the
+     report. A warning that the PRs weren't checked is said to the user;
+     the branch check still holds. Only on `free` make the worktree and
+     branch, and run `shuyi-crew journal start <item>` in it **before**
+     you launch the worker.
    - Where the harness can list its sessions, a live worker on that
      start is reattached to, or stopped and waited for, first; where it
      can't, launch nothing for that item until the user says the old
