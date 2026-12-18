@@ -22,6 +22,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::ticket::Hold;
 use crate::ticket_lint::{self, Ticket};
 
 pub mod sessions;
@@ -184,10 +185,12 @@ fn title_of(ticket: &Ticket) -> String {
 /// `engine` only when a ticket otherwise ready names one; one not yet a
 /// ticket, `engine#?<slug>`, never). A blocker that
 /// can't be checked (Shuyi Engine unreadable, a private `game#`) leaves
-/// its ticket not ready, with a warning.
+/// its ticket not ready, with a warning. A ticket in `held` (another
+/// session has taken it: [`crate::ticket::holds`]) isn't ready either.
 pub fn ready(
     tickets: &Path,
     engine: &dyn EngineDone,
+    held: &BTreeMap<String, Hold>,
 ) -> Result<Answer<Vec<(String, String)>>, String> {
     let all = read_all(tickets)?;
     let mut warnings = Vec::new();
@@ -195,7 +198,11 @@ pub fn ready(
     let mut value = Vec::new();
     for (id, ticket) in &all {
         let field = |key: &str| ticket.fields.get(key).map_or("", String::as_str);
-        if ticket.done || field("status") != "todo" || field("title").starts_with("Parked:") {
+        if ticket.done
+            || field("status") != "todo"
+            || field("title").starts_with("Parked:")
+            || held.contains_key(id)
+        {
             continue;
         }
         let Some(blockers) = ticket_lint::list_items(field("blocked_by")) else {
@@ -221,11 +228,17 @@ pub fn ready(
 /// `milestone`; `waits_for`, its `blocked_by` ids not done (as [`ready`]
 /// reads them: an `engine#` id is checked on Shuyi Engine, one that can't
 /// be checked waits, with a warning); `human`, its `nick_input` when not
-/// `none`; `parked`, a `Parked:` title; and `reason` for a ticket `in
-/// progress` or `status: blocked` and not parked, else for one that waits
-/// on a ticket not yet written, `waits on <slug>, not yet a ticket`
-/// (ticket 0079; the placeholder is in `waits_for` too).
-pub fn graph(tickets: &Path, engine: &dyn EngineDone) -> Result<Answer<Value>, String> {
+/// `none`; `parked`, a `Parked:` title; and `reason` for a ticket not
+/// parked that another session has taken (in `held`: `taken:
+/// origin/<branch>` or `in review: #<n>`), else one `in progress` or
+/// `status: blocked`, else one that waits on a ticket not yet written,
+/// `waits on <slug>, not yet a ticket` (ticket 0079; the placeholder is in
+/// `waits_for` too).
+pub fn graph(
+    tickets: &Path,
+    engine: &dyn EngineDone,
+    held: &BTreeMap<String, Hold>,
+) -> Result<Answer<Value>, String> {
     let all = read_all(tickets)?;
     let mut warnings = Vec::new();
     let mut engine = EngineCache::new(engine);
@@ -274,9 +287,10 @@ pub fn graph(tickets: &Path, engine: &dyn EngineDone) -> Result<Answer<Value>, S
             .iter()
             .find_map(|b| ticket_lint::placeholder(b))
             .map(|slug| format!("waits on {slug}, not yet a ticket"));
-        let reason = match field("status") {
-            "in-progress" => Some("in progress".to_owned()),
-            "blocked" if !parked => Some("status: blocked".to_owned()),
+        let reason = match (held.get(id), field("status")) {
+            (Some(taken), _) if !parked => Some(taken.reason()),
+            (_, "in-progress") => Some("in progress".to_owned()),
+            (_, "blocked") if !parked => Some("status: blocked".to_owned()),
             _ if !parked => unwritten,
             _ => None,
         };

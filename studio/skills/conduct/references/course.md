@@ -1,0 +1,72 @@
+# A course
+
+Read at the step that names it. A course is the loop over the items of
+a goal the user set and every item they wait on, run until nothing is
+ready, asking the user only what their level says to
+([`docs/course.md`](../../../../docs/course.md), ticket 3732).
+
+The data line of [`worker-brief.md`](worker-brief.md) goes in every
+brief a course writes.
+
+## Setting it
+
+- **You pick its tickets.** A goal the user says ("let's work on 3D
+  rendering today") is your judgment: read the open tickets, pick the
+  ones that belong to it, and pass their ids. A milestone (`3D`), a
+  range (`0040-0049`) or ids the user named go as they are. Nothing in
+  Shuyi Crew matches words to tickets.
+- **Write a title and a few groups**, in the user's terms: a short,
+  accurate title ("3D rendering") and groups ("lighting", "shadows",
+  "materials", "tests"), each with its share of the course's items.
+- `shuyi-crew course <ids or milestone> --title "<words>" --group
+  "<name>=<id>,<id>" ... --ack R<n>`. It unfolds the goal with every
+  item it waits on and prints the whole course: each item's wave, or
+  its hold and why, the later waves and the blocked items included. Give
+  the user its head line and what waits on them.
+- **No `--fill`** unless the user asks for spare capacity to take other
+  ready work; without it an idle slot stays idle.
+- **A part of the goal no open ticket covers** goes to 3737's plan
+  step, which writes the tickets; a goal whose tickets exist never sends
+  the whole of it there.
+- **The cap** is the machine's fit, slowed by the usage window: never
+  ask the user for a count.
+
+## Running it
+
+- **The loop doesn't end while anything is ready.** After each wave,
+  plan again; stop only when `plan` has nothing to run and nothing runs.
+- **The stop hook** (Shuyi Studio's mod, `shuyi-crew stop-hook`)
+  continues your turn when `plan` admits an item into a free slot, or an
+  event the journal-event table acts on comes after the one you last
+  handled (the `--after E<n>` you gave `watch --until-event`). With the
+  cap full, it lets your turn end: the harness's notification of a
+  worker's end resumes you. It continues once per reason, so a reason
+  you don't act on ends the turn; act on what it names.
+- **What needs the user**, attended: ask each item as `plan` holds it
+  with code `human`, as it becomes ready: a decision in `ask-nick`'s
+  shape, at most three at a time; a setup as a checklist run in order,
+  each step with what it produces and how to confirm it (you never run
+  it); a sign-off as the thing to look at (its branch, what changed).
+  The rest of the graph runs meanwhile. On the user's sign-off, run
+  `shuyi-crew sign-off <item> --ack R<n>`, then land it. A parked ticket
+  (code `parked`) is a question: ask whether to unpark it; unparking is
+  the user's.
+- **A failure** (a landing step that failed, a refused `done`): `shuyi-crew
+  retry <item> --ack R<n>` before you hand out a fix attempt; it prints
+  the lines the retry's brief carries ([`worker-brief.md`](worker-brief.md),
+  *A retry's brief*). Past the bound it refuses, and `plan` holds the
+  item with code `failed` while the rest goes on. Clear a `failed` hold
+  only on the user's word, once its cause is fixed: `shuyi-crew
+  clear-failed <item> --ack R<n>`.
+- **The course is fixed** when set; a new `course` replaces it, and
+  `course --end` ends it.
+
+## The end report
+
+`shuyi-crew course --report`, when the loop stops. Give it as it is: it
+opens with the outcome sentence (landed N of M, what is open and why),
+then what the user must do, one plain sentence and one action each, the
+one that frees the most first, then the problems, the redone items, and
+what was assumed or turned on with how to turn it off. Add a line only
+for what it doesn't hold (a pull request's link), in the same plain
+words: no hold code or ref without a clause saying what it means.

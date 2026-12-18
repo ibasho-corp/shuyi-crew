@@ -1,0 +1,14 @@
+{
+  "name": "shuyi-studio",
+  "version": "0.2.0",
+  "description": "Shuyi Studio: Shuyi Crew's pane beside the chat, and the hooks that hold its claims before an edit or a commit.",
+  "author": { "name": "ibasho-corp" },
+  "homepage": "https://github.com/ibasho-corp/shuyi-crew/tree/main/studio",
+  "repository": "https://github.com/ibasho-corp/shuyi-crew",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["shuyi-crew", "studio", "claims", "pane"],
+  "engines": { "claude-code": ">=2.1.345" },
+  "network": { "hosts": [] },
+  "hooks": "./hooks/claude-code.json",
+  "types": "./types/index.d.ts"
+}

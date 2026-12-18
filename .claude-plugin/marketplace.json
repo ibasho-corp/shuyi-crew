@@ -1,0 +1,12 @@
+{
+  "name": "shuyi-crew",
+  "owner": { "name": "ibasho-corp", "url": "https://github.com/ibasho-corp" },
+  "description": "Shuyi Crew's plugins: Shuyi Studio for Claude Code.",
+  "plugins": [
+    {
+      "name": "shuyi-studio",
+      "source": "./studio",
+      "description": "Shuyi Crew's pane beside the chat, and the hooks that hold its claims before an edit or a commit."
+    }
+  ]
+}

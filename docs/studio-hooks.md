@@ -28,8 +28,9 @@ The event word is the harness's own name for it. A harness or an event
 it doesn't know prints nothing, exits 0, and says one line on standard
 error. `cursor` is Grok Build's old name (until 2026-11-30): `harness`
 and `harness launch` take it, `hook` takes `grok-build` only.
-`shuyi-crew stop-hook` is the old name of `hook claude-code Stop`, kept
-until the Claude Code plugin's hooks file names the new one (0046).
+`shuyi-crew stop-hook` is the old name of `hook claude-code Stop`; the
+Claude Code plugin's hooks file names the new one (0046), and the old
+name stays an alias.
 
 ## What it reads
 

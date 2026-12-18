@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-18
 ---
 
 # 0078 — A taken ticket is held, not offered
@@ -88,18 +88,18 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a fixture origin holding `t0002-x` and no local worktree on
+- [x] With a fixture origin holding `t0002-x` and no local worktree on
       it, `tickets ready` leaves 0002 out and `tickets graph` gives it
       `reason: "taken: origin/t0002-x"`.
-- [ ] With a fake `gh` listing an open `[0003] …` pull request, 0003 is
+- [x] With a fake `gh` listing an open `[0003] …` pull request, 0003 is
       left out with `reason: "in review: #<n>"`.
-- [ ] With `t0002-x` checked out in a worktree of the same clone, 0002
+- [x] With `t0002-x` checked out in a worktree of the same clone, 0002
       is still ready.
-- [ ] With `gh` failing, `ready` answers from the branches and warns
+- [x] With `gh` failing, `ready` answers from the branches and warns
       once.
-- [ ] The `conduct` skill's step 3 runs the check before it makes a
+- [x] The `conduct` skill's step 3 runs the check before it makes a
       worktree.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -108,9 +108,33 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+One rule, `ticket::holds` (all tickets) and `ticket::taken` (one), in
+`xtask/src/ticket.rs`: origin's `t<NNNN>-*` branches as last fetched and
+the open PRs titled `[NNNN] …` (one `gh pr list` for all of them), less
+any whose branch is checked out in a worktree of this clone; a branch
+holds before a PR. `ticket start` now calls it in place of its own
+checks, and keeps its `taken by <what>` line. `tickets ready` leaves a
+held ticket out; `tickets graph` gives it `reason` `taken:
+origin/<branch>` or `in review: #<n>`, ahead of a status reason, never
+on a parked one. Both fail open: without `gh` one warning, and a
+repository git can't read leaves nothing held, with a warning.
+
+The check for one ticket is a new command, `cargo xtask ticket taken
+<NNNN>`: the reason and exit 3, or `free`. The `conduct` skill's step 3
+fetches and runs it before it makes an item's worktree, and holds an
+item it names. `docs/shuyi-crew-ron.md` says both.
+
+The tests give the fake `gh` through `XTASK_GH`, the program the
+commands already run in `gh`'s place, rather than on `PATH`: on Windows
+a script on `PATH` isn't found as `gh`.
+
+Coordinated: told 0046 (`local_c9bc03ef-bb15-471b-afc7-808111572af2`) and 0079 (`local_6c205062-1afc-4fc7-9316-f936f8e6af3c`) before the first edit
+
+Follow-ups: none here; the engine's `tickets ready` has the same gap,
+which is the engine's ticket to write (Out).
+
+Guard: `xtask/tests/taken.rs` fails if `tickets ready` offers, or
+`tickets graph` gives no reason for, a ticket with a branch on origin or
+an open PR, if a branch in this clone's own worktree holds its ticket,
+if `gh` failing stalls `ready` or warns more than once, or if the
+`conduct` skill's step 3 makes a worktree before `ticket taken`.

@@ -38,11 +38,12 @@ usage:
       the nightly run's check of the engine's answers; exit 1 when one fails
   cargo xtask tickets ready [--dir <tickets dir>]
       the ready tickets, one a line, its id first (tickets/README.md,
-      Blockers), or `No ticket is ready.`: this repository's `items`
+      Blockers), or `No ticket is ready.`: this repository's `items`.
+      A ticket another session has taken (see `ticket taken`) is left out
   cargo xtask tickets graph [--dir <tickets dir>]
       every open ticket, ready or not, as graph v1 JSON: what it waits
-      for, what it needs of Nick, whether it is parked: this repository's
-      `graph`
+      for, what it needs of Nick, whether it is parked or taken: this
+      repository's `graph`
   cargo xtask tickets footprint <NNNN> [--dir <tickets dir>]
       the ticket's `**Touches:**` paths and the exclusive resources they
       write, as footprint v1 JSON: this repository's `footprint`
@@ -74,6 +75,12 @@ usage:
       t<NNNN>-<slug> from origin/main with `status: in-progress` committed
       with a claim token. --named (a ticket the user named) skips the
       origin and PR checks and resumes on origin's branch
+  cargo xtask ticket taken <NNNN>
+      `taken: origin/<branch>` or `in review: #<n>` (exit 3) when origin
+      has a branch t<NNNN>-* (as last fetched) or an open PR is titled
+      [NNNN], unless that branch is checked out in a worktree of this
+      clone; else `free`. Without `gh`, the PRs go unchecked, with a
+      warning (the conduct skill's step 3, ticket 0078)
   cargo xtask ticket claim <NNNN>
       the claiming push, after AGENTS.md rule 9's checks: creates this
       worktree's ticket branch on origin only if origin has none of its
@@ -156,7 +163,7 @@ fn crew_command(crew: &xtask::crew::Crew) -> ExitCode {
     }
 }
 
-/// `cargo xtask ticket start|claim|done ...` in the current directory's
+/// `cargo xtask ticket start|taken|claim|done ...` in the current directory's
 /// worktree; `None` on bad usage.
 fn ticket(rest: &[&str]) -> Option<ExitCode> {
     use xtask::ticket::{self, Claim, Start, TAKEN_EXIT};
@@ -189,6 +196,25 @@ fn ticket(rest: &[&str]) -> Option<ExitCode> {
                     match start {
                         Start::Taken(_) => ExitCode::from(TAKEN_EXIT),
                         _ => ExitCode::SUCCESS,
+                    }
+                }
+                Err(e) => failed(e),
+            }
+        }
+        ["taken", id] => {
+            // A test names another program; `gh` otherwise.
+            let gh = std::env::var("XTASK_GH").unwrap_or_else(|_| "gh".to_owned());
+            match ticket::taken(&dir, id, &gh) {
+                Ok((hold, warnings)) => {
+                    for warning in warnings {
+                        eprintln!("warning: {warning}");
+                    }
+                    if let Some(hold) = hold {
+                        println!("{}", hold.reason());
+                        ExitCode::from(TAKEN_EXIT)
+                    } else {
+                        println!("free");
+                        ExitCode::SUCCESS
                     }
                 }
                 Err(e) => failed(e),
@@ -304,6 +330,25 @@ fn wait_landed(rest: &[&str], args: &[String]) -> ExitCode {
     ExitCode::from(outcome.code)
 }
 
+/// The tickets another session has taken (ticket 0078), read in the
+/// repository `root`, the tickets folder's. It fails open: what can't be
+/// read is one warning on standard error, never a stalled plan.
+fn held(root: &Path) -> std::collections::BTreeMap<String, xtask::ticket::Hold> {
+    let gh = std::env::var("XTASK_GH").unwrap_or_else(|_| "gh".to_owned());
+    match xtask::ticket::holds(root, &gh) {
+        Ok((held, warnings)) => {
+            for warning in warnings {
+                eprintln!("warning: {warning}");
+            }
+            held
+        }
+        Err(e) => {
+            eprintln!("warning: the taken tickets weren't checked: {e}");
+            std::collections::BTreeMap::new()
+        }
+    }
+}
+
 /// `cargo xtask tickets ...`; `None` on bad usage.
 fn tickets(rest: &[&str]) -> Option<ExitCode> {
     use xtask::tickets;
@@ -328,7 +373,7 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
         .to_path_buf();
     let is_id = |w: &str| ids::parse_id(w).is_some();
     let result: Result<(Vec<String>, Vec<String>, bool), String> = match words.as_slice() {
-        ["ready"] => tickets::ready(&dir, &GhEngineTickets::default()).map(|a| {
+        ["ready"] => tickets::ready(&dir, &GhEngineTickets::default(), &held(&root)).map(|a| {
             let lines = if a.value.is_empty() {
                 vec![tickets::NONE_READY.to_owned()]
             } else {
@@ -339,7 +384,7 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             };
             (lines, a.warnings, true)
         }),
-        ["graph"] => tickets::graph(&dir, &GhEngineTickets::default())
+        ["graph"] => tickets::graph(&dir, &GhEngineTickets::default(), &held(&root))
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),

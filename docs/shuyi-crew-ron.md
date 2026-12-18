@@ -620,7 +620,15 @@ Shuyi Crew plans its own tickets (ticket 0022): its root's
 commands and `AGENTS.md` rule 9's checks, and lands by pull request.
 
 - `tickets ready` lists the ready tickets by `tickets/README.md`'s
-  *Blockers*, or `No ticket is ready.`
+  *Blockers*, or `No ticket is ready.`, leaving out a ticket another
+  session has taken (ticket 0078): origin has a branch `t<NNNN>-*` (as
+  last fetched) or an open pull request is titled `[NNNN] …` (`gh pr
+  list`), unless that branch is checked out in a worktree of this clone,
+  which is this clone's own run. `plan` sees only this clone's runs, so
+  this is what keeps another clone's start out of its wave. Without
+  `gh`, it answers from the branches with one warning: it fails open.
+  `cargo xtask ticket taken <id>` answers the same rule for one ticket,
+  and the `conduct` skill runs it before it makes an item's worktree.
 - `tickets footprint <id>` is the ticket's `**Touches:**` line (the
   top of its Scope: the files, folders and globs it expects to change),
   each path mapped through the resources below. A ticket without the
@@ -639,11 +647,12 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   `tickets ready` reads them (an `engine#` id stays as written until
   Shuyi Engine's `main` has it done; one that can't be checked waits,
   with a warning); `human` is its `nick_input` other than `none`;
-  `parked` a `Parked:` title; and `reason` is `in progress` or `status:
-  blocked` for a ticket with that status and not parked, else `waits on
-  <slug>, not yet a ticket` for one whose `blocked_by` names a ticket not
-  yet written (`engine#?<slug>`, ticket 0079), which stays in its
-  `waits_for` too. So `course`
+  `parked` a `Parked:` title; and `reason`, for a ticket not parked, is
+  `taken: origin/<branch>` or `in review: #<n>` for one another session
+  has taken (as `tickets ready` reads it), else `in progress` or
+  `status: blocked` for one with that status, else `waits on <slug>, not
+  yet a ticket` for one whose `blocked_by` names a ticket not yet written
+  (`engine#?<slug>`, ticket 0079), which stays in its `waits_for` too. So `course`
   sets a course on this repository's tickets, and `plan` holds one that
   needs Nick.
 - `tickets sessions` names the ticket each session works for
