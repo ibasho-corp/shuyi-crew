@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-18
 ---
 
 # 0084 — A landed session stays done, and a red `main` has one owner
@@ -255,32 +255,32 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] `fix claim` from two worktrees on one check: one wins, the other
+- [x] `fix claim` from two worktrees on one check: one wins, the other
       exits 3 naming the winner's branch and pull request.
-- [ ] `fix claim` from a branch whose pull request has merged is
+- [x] `fix claim` from a branch whose pull request has merged is
       refused, naming the merge and saying to claim from a new branch.
-- [ ] `fix who` with no check lists every open claim; with a check, the
+- [x] `fix who` with no check lists every open claim; with a check, the
       owner or `nobody`; a stale claim says `stale` and why.
-- [ ] A stale claim is taken over with a leased push; of two takers one
+- [x] A stale claim is taken over with a leased push; of two takers one
       wins, and a renewal that lands first makes the takeover fail.
-- [ ] `fix wait` returns on release, on the fix's commit reaching
+- [x] `fix wait` returns on release, on the fix's commit reaching
       `origin/main`, and on staleness, each with its next step; exit 0
       only when the fix landed.
-- [ ] `fix release --landed <sha>` refuses a `<sha>` not on
+- [x] `fix release --landed <sha>` refuses a `<sha>` not on
       `origin/main`.
-- [ ] `announce` run by a session that starts after a claim lists that
+- [x] `announce` run by a session that starts after a claim lists that
       claim in its text and `--json`. This is the guard for defect 1.
-- [ ] `announce --step` prints the landed-session rule, the claim-first
+- [x] `announce --step` prints the landed-session rule, the claim-first
       rule for a red check, and the agreed-order draft rule. A test
       pins each by its command and message shape, so a step that drops
       one fails. This is the guard for defect 2 and the draft rule.
-- [ ] `work-ticket` steps 3, 4 and 6 follow the step: step 6 no longer
+- [x] `work-ticket` steps 3, 4 and 6 follow the step: step 6 no longer
       says "(or must write the fix)", and step 4 runs `fix who` before
       it writes or asks for anything.
-- [ ] 0053's exception reads as Scope says.
-- [ ] No network call runs under the store's lock.
-- [ ] Works in a clone without a remote (local refs), as reservations do.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] 0053's exception reads as Scope says.
+- [x] No network call runs under the store's lock.
+- [x] Works in a clone without a remote (local refs), as reservations do.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -296,10 +296,51 @@ A suggested plan; say where order matters and why.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`shuyi-crew fix claim|who|release|wait` gives a check that fails on
+`main` one owner: the ref `refs/shuyi-crew/fixes/<key>`, on `origin` or
+local in a clone with no remote, keyed by the check's name as the caller
+gives it (`crates/shuyi-crew/src/fix.rs`: the key, the claim's message
+written and read back, the staleness rule, the leased ref I/O and the
+wait's loop, all unit-tested). `announce` prints the claims in its text
+and its JSON (`fixes`); its message gains no line for them. The announce
+step now says a landed session takes no new work, a red check is
+claimed or waited on and never asked of the session that broke `main`,
+and an agreement names its order, the second's pull request a draft
+when it has work left once the first lands. `work-ticket` steps 3, 4 and
+6 follow it; step 6's "(or must write the fix)" is gone. Docs:
+`docs/fix.md`, a refs table in `docs/live-state.md`, `fixes` in
+`docs/announce.md`, `docs/schemas/fix-who.v1.json`.
+
+Choices a reader wouldn't expect:
+
+- The commands are in a new binary module, `fix_cmd.rs`: reading a pull
+  request's state runs the project's `land.pr_state` (a binary-side
+  `ProjectCommand`), else `gh pr list --head <branch>` when `origin` is
+  on GitHub. For `fix`, `land.pr_state` may also print `none` (no pull
+  request); a failure leaves the state unknown and the claim open.
+- `fix wait` exits 0 when the fix landed, **5** when nobody fixes it any
+  more (stale, given up, or never claimed: claim it), 4 at `--timeout`,
+  1 after three failed looks. Exit 3 is kept for refusals.
+- `release --gave-up` keeps the ref, its commit marked `Gave-up: yes`,
+  rather than deleting it, so `wait` tells a give-up (exit 5) from a
+  landing (the ref deleted after it was seen held, exit 0).
+- A claim whose pull request merged, or whose branch's tip is on `main`
+  past the commit it was seen on, stands **landed**, and the next
+  `claim` takes it over at once, as it does a stale one.
+- 0053's exception was already amended as Scope says by the pull request
+  that wrote this ticket (#91); this one changes nothing there.
+- 3730 is still open: no journal `fix` event (its clause names these
+  claims as its source).
+
+Coordinated: told 0080 (`local_e54578e9-f63a-458e-85a7-cc0f4d483ea8`) and 0085 (`local_7ed260da-88a6-400d-9a5a-5c8403b24667`) before the first edit
+Coordinated: 0080 (CHANGELOG.md, adjacent bullets: 0080 lands first, 0084 second; no draft, nothing left after it lands)
+Coordinated: 0085 (docs/live-state.md, separate sections: 0085 lands first, 0084 second; no draft, nothing left after it lands)
+
+Guard: `a_session_announcing_after_a_claim_lists_it_in_its_text_and_json`
+(defect 1) and `the_step_keeps_a_landed_session_done_a_red_check_claimed_and_the_second_a_draft`
+(defect 2 and the draft rule), with
+`of_two_claims_one_wins_and_the_other_is_taken_naming_the_winner` and
+`a_claim_from_a_branch_whose_pull_request_merged_is_refused`.
+
+Follow-ups: none (the engine consuming `shuyi-crew fix` from its pinned
+release is a request for Shuyi Engine to ticket, as Out says).

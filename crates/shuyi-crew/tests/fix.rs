@@ -6,6 +6,7 @@
 //! `pr.<branch> = <state>`, with git itself, so it prints one word on
 //! every platform (as `land.rs`'s tests do).
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -93,7 +94,7 @@ impl Prs {
     fn set(&self, states: &[(&str, &str)]) {
         let mut text = "[fp]\n\tx0001 = {\\\"paths\\\":[],\\\"resources\\\":[]}\n[pr]\n".to_owned();
         for (branch, state) in states {
-            text.push_str(&format!("\t{branch} = {state}\n"));
+            let _ = writeln!(text, "\t{branch} = {state}");
         }
         fs::write(&self.0, text).unwrap_or_else(|e| panic!("{e}"));
     }

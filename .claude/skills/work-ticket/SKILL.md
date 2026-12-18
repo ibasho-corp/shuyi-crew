@@ -240,12 +240,13 @@ this worktree's own build, never a global install (`AGENTS.md`,
    A check that fails on `main` too isn't this ticket's. Before you
    write, suggest or ask for anything about it, run `shuyi-crew fix who
    <check>`, `<check>` its name as CI prints it (ticket 0084; `announce`
-   prints the open claims too). A claim, not a guess from the open PRs,
-   says who fixes it:
+   prints the open claims too). `gh run list --branch main` says since
+   when `main` fails. A claim, not a guess from the open PRs, says who
+   fixes it:
    - **Someone owns it:** your PR waits as a draft, `Waits on: #<pr>
      (fixes: <check>)` (step 6), `shuyi-crew fix wait <check>` runs in
-     the background, and no session is asked to fix it. Name the claim
-     in the completion notes; don't ticket it again.
+     the background, and no session is asked to fix it. One already
+     being fixed is named in the completion notes, not ticketed again.
    - **Nobody owns it:** the session that will write the fix claims it
      from the fix's own branch, `shuyi-crew fix claim <check> --seen <the
      main commit it fails on> --why <text>`: a fresh session on its own
