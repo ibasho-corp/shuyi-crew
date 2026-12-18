@@ -262,7 +262,10 @@ Background tasks tab, at about 40, 83 and 120 columns; the hover card
 reads right and stays clear of the worker. He asked that it not cut its
 words off in a narrow pane, so it wraps (above). He asked why a
 needs-you and a snag piece with no session draw as a worker that takes no
-click, and chose that such a piece draw as an empty desk, a click on a
-snag's drafting a question about it: ticket 0089.
+click. They are the conductor's: it asks an item's question in its own
+chat before any worker starts, and lands after the worker's session has
+ended. He chose that the conductor only start tracks, each piece that
+needs him or hits a snag owned by a live session the map opens, and an
+empty desk only for the moments between sessions: ticket 0089.
 
-Follow-ups: 0087 (a session the user started records its own handle, and a helper never takes its conductor's place); 0089 (a piece with no session at work draws as an empty desk, and a click on a snag's drafts a question).
+Follow-ups: 0087 (a session the user started records its own handle, and a helper never takes its conductor's place); 0089 (the conductor only starts tracks: a piece that needs the user or hits a snag is owned by a live session the map opens; an empty desk between sessions).
