@@ -239,5 +239,6 @@ Guard: `xtask/tests/copies.rs`'s
 both paths, when a tracked file is a copy of another again.
 
 Coordinated: told 0084 (`local_0ebd80b7-8f07-49ff-8d50-033172eb7388`) and 0080 (`local_e54578e9-f63a-458e-85a7-cc0f4d483ea8`) before the first edit
+Coordinated: 0084 (docs/live-state.md, different sections: 0085 changes three conduct links, 0084 adds a refs table at the top; no shared piece, no order, the second to land merges origin/main)
 
 Follow-ups: none
