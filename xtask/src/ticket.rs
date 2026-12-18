@@ -9,6 +9,9 @@
 //!   `t<NNNN>-<slug>` from `origin/main` and commit `status: in-progress`
 //!   with a claim token. `named` (a ticket the user named) skips the
 //!   origin-branch and PR checks and resumes on the pushed branch.
+//! - [`holds`] and [`taken`]: the one rule of a taken ticket, which
+//!   `start`, `ticket taken`, `tickets ready` and `tickets graph` share
+//!   (ticket 0078).
 //! - [`claim`]: the leased push that creates the branch on origin only if
 //!   origin has none of that name.
 //! - [`done`]: `status: done`, `completed:`, `git mv` into
@@ -17,6 +20,7 @@
 //! Each works on the worktree it is run in, not on this checkout: a
 //! session runs it from its own worktree.
 
+use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
@@ -132,11 +136,100 @@ fn same_path(a: &str, b: &str) -> bool {
     }
 }
 
-/// The open PRs titled `[<id>] …`, each `open PR #N (<head branch>)`,
-/// read with the program `gh` on origin's repository.
-fn open_prs(dir: &Path, id: &str, gh: &str) -> Result<Vec<String>, String> {
+/// What holds a ticket another session has taken (ticket 0078).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hold {
+    /// Origin has this branch `t<NNNN>-*`.
+    Branch(String),
+    /// An open PR titled `[NNNN] …`: its number and head branch.
+    Review {
+        /// The PR's number.
+        number: u64,
+        /// Its head branch.
+        head: String,
+    },
+}
+
+impl Hold {
+    /// Why the ticket isn't ready, as `tickets graph`'s `reason` and
+    /// `ticket taken` say it: `taken: origin/<branch>` or `in review: #<n>`.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Branch(branch) => format!("taken: origin/{branch}"),
+            Self::Review { number, .. } => format!("in review: #{number}"),
+        }
+    }
+
+    /// What holds it, as `ticket start`'s `taken by <what>` says it.
+    fn what(&self) -> String {
+        match self {
+            Self::Branch(branch) => format!("origin/{branch}"),
+            Self::Review { number, head } => format!("open PR #{number} ({head})"),
+        }
+    }
+}
+
+/// The ticket id of a branch `t<NNNN>-…`.
+fn id_of_branch(branch: &str) -> Option<&str> {
+    let (number, rest) = branch.strip_prefix('t')?.split_once('-')?;
+    (number.len() == 4 && parse_id(number).is_some() && !rest.is_empty()).then_some(number)
+}
+
+/// The ticket id of a PR title `[NNNN] …`.
+fn id_of_title(title: &str) -> Option<&str> {
+    let (number, _) = title.strip_prefix('[')?.split_once(']')?;
+    (number.len() == 4 && parse_id(number).is_some()).then_some(number)
+}
+
+/// Every ticket another session has taken, by id: the one rule `tickets
+/// ready`, `tickets graph`, `ticket taken` and `ticket start` share
+/// (ticket 0078). A ticket is taken when origin has a branch `t<NNNN>-*`
+/// (read as last fetched) or an open PR is titled `[NNNN] …` (read with
+/// the program `gh`), unless that branch is checked out in a worktree of
+/// this clone: this clone's own run, a conductor's worker or one that
+/// crashed and will be resumed. A branch holds before a PR. When `gh`
+/// can't answer, the PRs go unchecked with one warning: it fails open.
+pub fn holds(dir: &Path, gh: &str) -> Result<(BTreeMap<String, Hold>, Vec<String>), String> {
+    let mine: Vec<String> = worktrees(dir)?.into_iter().filter_map(|(_, b)| b).collect();
+    let mut held = BTreeMap::new();
+    for branch in refs(dir, "refs/remotes/origin/t*", "refs/remotes/origin/")? {
+        if mine.contains(&branch) {
+            continue;
+        }
+        if let Some(id) = id_of_branch(&branch) {
+            held.entry(id.to_owned())
+                .or_insert_with(|| Hold::Branch(branch.clone()));
+        }
+    }
+    let mut warnings = Vec::new();
+    match open_prs(dir, gh) {
+        Ok(prs) => {
+            for (number, title, head) in prs {
+                if mine.contains(&head) {
+                    continue;
+                }
+                if let Some(id) = id_of_title(&title) {
+                    held.entry(id.to_owned())
+                        .or_insert(Hold::Review { number, head });
+                }
+            }
+        }
+        Err(e) => warnings.push(format!("the open PRs weren't checked: {e}")),
+    }
+    Ok((held, warnings))
+}
+
+/// What holds ticket `id`, by [`holds`]' rule, and its warnings.
+pub fn taken(dir: &Path, id: &str, gh: &str) -> Result<(Option<Hold>, Vec<String>), String> {
+    parse_id(id).ok_or_else(|| format!("`{id}` isn't a ticket id"))?;
+    let (mut held, warnings) = holds(dir, gh)?;
+    Ok((held.remove(id), warnings))
+}
+
+/// The open PRs of origin's repository, each `(number, title, head
+/// branch)`, read with the program `gh`.
+fn open_prs(dir: &Path, gh: &str) -> Result<Vec<(u64, String, String)>, String> {
     let repo = repo_of(&git(dir, &["remote", "get-url", "origin"])?);
-    let search = format!("[{id}] in:title");
     let out = Command::new(gh)
         .args([
             "pr",
@@ -145,8 +238,8 @@ fn open_prs(dir: &Path, id: &str, gh: &str) -> Result<Vec<String>, String> {
             &repo,
             "--state",
             "open",
-            "--search",
-            &search,
+            "--limit",
+            "1000",
             "--json",
             "number,title,headRefName",
         ])
@@ -161,25 +254,21 @@ fn open_prs(dir: &Path, id: &str, gh: &str) -> Result<Vec<String>, String> {
     }
     let prs: serde_json::Value = serde_json::from_slice(&out.stdout)
         .map_err(|e| format!("`{gh} pr list` answered no JSON: {e}"))?;
-    let title = format!("[{id}]");
     Ok(prs
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|pr| {
-            pr.get("title")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|t| t.starts_with(&title))
-        })
-        .map(|pr| {
-            let number = pr
-                .get("number")
-                .map_or_else(String::new, ToString::to_string);
-            let head = pr
-                .get("headRefName")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            format!("open PR #{number} ({head})")
+        .filter_map(|pr| {
+            let text = |key: &str| {
+                pr.get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            Some((
+                pr.get("number")?.as_u64()?,
+                text("title")?,
+                text("headRefName").unwrap_or_default(),
+            ))
         })
         .collect())
 }
@@ -286,16 +375,10 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
         return Ok((Start::Resumed(here), warnings));
     }
     if !named {
-        if let Some(branch) = remote.first() {
-            return Ok((Start::Taken(format!("origin/{branch}")), warnings));
-        }
-        match open_prs(dir, id, gh) {
-            Ok(prs) => {
-                if let Some(pr) = prs.into_iter().next() {
-                    return Ok((Start::Taken(pr), warnings));
-                }
-            }
-            Err(e) => warnings.push(format!("the open PRs weren't checked: {e}")),
+        let (hold, found) = taken(dir, id, gh)?;
+        warnings.extend(found);
+        if let Some(hold) = hold {
+            return Ok((Start::Taken(hold.what()), warnings));
         }
     }
     clean(dir)?;
