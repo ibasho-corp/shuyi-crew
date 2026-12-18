@@ -45,6 +45,9 @@ What 0081 found (Claude Code 2.1.345, the desktop app's Code tab):
 this ticket's, so `work-ticket`'s overlap check holds this one until it
 lands. This ticket leaves `me` as it is.
 
+**Ready on landing:** Nick chose this way in 0081 on 2026-12-17 and
+asked for this ticket ready to start; 0081's research is all it needed.
+
 ## Nick input
 
 **Sign-off:** in the desktop app, open the studio pane in the chat that

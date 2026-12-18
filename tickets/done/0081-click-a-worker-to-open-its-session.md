@@ -115,6 +115,8 @@ What a reader may not expect:
 - On screen: a desktop pane row is 20 CSS pixels; an empty absolute Box
   takes the pointer; a card that paints nothing is drawn as its label.
 
-Follow-ups: 0086 (the build). Recording a session handle from a session
-the user started, and starting workers as desktop sessions, are named
-in 0086's Out for tickets of their own when it is built.
+Recording a session handle from a session the user started, and
+starting workers as desktop sessions, are named in 0086's Out, for
+tickets of their own when it is built.
+
+Follow-ups: 0086 (the build).
