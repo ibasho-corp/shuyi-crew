@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-18
 ---
 
 # 0085 — No tracked file is a copy of another
@@ -168,24 +168,24 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] `.claude/skills/conduct/` holds only a `SKILL.md` that points at
+- [x] `.claude/skills/conduct/` holds only a `SKILL.md` that points at
       `studio/skills/conduct/SKILL.md`; the skill's text and
       `references/` exist only under `studio/skills/conduct/`.
-- [ ] A session in this repository that invokes `conduct` is led to the
+- [x] A session in this repository that invokes `conduct` is led to the
       plugin's text (the pointer names the path, and a test pins it).
-- [ ] No test, code or doc reads or links `.claude/skills/conduct/`
+- [x] No test, code or doc reads or links `.claude/skills/conduct/`
       for the skill's text; the open tickets' `Touches` lines name
       `studio/skills/conduct/SKILL.md`.
-- [ ] `docs/shuyi-crew-ron.md` links the engine's profile and embeds
+- [x] `docs/shuyi-crew-ron.md` links the engine's profile and embeds
       no copy; the profile test checks only that it parses and what it
       says.
-- [ ] `cargo xtask copies` fails on a fixture repository with two equal
+- [x] `cargo xtask copies` fails on a fixture repository with two equal
       files, naming both, and passes on this repository; each exception
       in `xtask/src/copies.rs` has its reason.
-- [ ] `claude plugin validate --strict studio` and `claude plugin test
+- [x] `claude plugin validate --strict studio` and `claude plugin test
       studio` pass (CI's `studio` job).
-- [ ] The docs section names the class, its kinds and each member's.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The docs section names the class, its kinds and each member's.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -202,10 +202,43 @@ and docs.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+- **The conduct skill lives once**, in `studio/skills/conduct/` with its
+  `references/`. `.claude/skills/conduct/` holds only a `SKILL.md` that
+  keeps the skill's name, words its description for this repository,
+  and says to read and follow `studio/skills/conduct/SKILL.md`, its
+  references beside it. Its readers follow it: `tests/conduct.rs`,
+  `xtask/tests/skills.rs`, `xtask/tests/taken.rs`, `src/conduct.rs`'s
+  doc, `docs/course.md`, `docs/live-state.md`, `docs/studio-plugins.md`
+  and `studio/README.md`. Sixteen open tickets' `**Touches:**` lines
+  name `studio/skills/conduct/` now; 0086 named both paths, so it names
+  the one.
+- **The hook test** (`the_plugin_ships_the_conduct_skill_and_its_version_is_the_crates`)
+  checks the plugin's skill has `name: conduct` and a description, and
+  the manifest as before; the copy half is gone. A new test in
+  `tests/conduct.rs` pins the pointer: it names the plugin's file, is
+  under 1500 bytes, holds no step, and is its folder's only file.
+- **The engine's profile** is linked from `docs/shuyi-crew-ron.md`,
+  which says what its commands are; the test is now
+  `the_engine_profile_parses_and_reads`.
+- **`cargo xtask copies`** (`xtask/src/copies.rs`) groups `git
+  ls-files` by content, CRLF read as LF, and fails on a group over 64
+  bytes that no exception covers; an exception is a glob that must
+  match every path of the group (`**/LICENSE-MIT`, `**/LICENSE-APACHE`,
+  the hook goldens, `xtask/tests/fixtures/**`), each with its reason.
+  `xtask/tests/copies.rs` runs it on scratch repositories and on this
+  one, so `cargo nextest run` and CI fail on a new copy.
+- **The docs section** is `tickets/README.md`, *A check over two
+  tracked files*: no page describes this repository's checks yet.
+
+Locally, `claude plugin validate --strict studio` (Claude Code 2.1.291)
+refuses `studio/hooks/register.tsx`, which this branch doesn't change
+and which is the same as on `main`; CI's `studio` job is the check.
+
+Guard: `xtask/tests/copies.rs`'s
+`no_tracked_file_of_this_repository_is_a_copy_of_another` fails, naming
+both paths, when a tracked file is a copy of another again.
+
+Coordinated: told 0084 (`local_0ebd80b7-8f07-49ff-8d50-033172eb7388`) and 0080 (`local_e54578e9-f63a-458e-85a7-cc0f4d483ea8`) before the first edit
+Coordinated: 0084 (docs/live-state.md, different sections: 0085 changes three conduct links, 0084 adds a refs table at the top; no shared piece, no order, the second to land merges origin/main)
+
+Follow-ups: none

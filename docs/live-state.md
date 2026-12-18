@@ -141,7 +141,7 @@ Each line is a JSON object, its schema
   absent, never 0. Beside it, Shuyi Crew's version, the effort, and the
   digests of `shuyi-crew.ron` and `harnesses.ron`. It is written apart
   from the `finish`, so a usage write that fails never fails one.
-- `report` (`shuyi-crew report`, [`conduct`](../.claude/skills/conduct/SKILL.md))
+- `report` (`shuyi-crew report`, [`conduct`](../studio/skills/conduct/SKILL.md))
   and `problem` and `resolved` (`shuyi-crew problem`) are a conductor's
   run's: see their help.
 - `land-step` carries `ms`, the step's wall-clock milliseconds, from
@@ -580,7 +580,7 @@ of a file conflict in content, the rebase stops on it, and no step of
 `land` resolves it. A `resources` command that fails is a note, and no
 path is marked: a conflict is never hidden. The conductor pauses a run
 only on a conflict with a path that isn't mechanical
-([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 
 **Submodules.** When both sides move a submodule, `merge-tree`
 fast-forwards it only if this clone has both commits, and otherwise
@@ -612,7 +612,7 @@ teammate) on `origin`, read-only:
 Nothing is pushed, and nothing crosses clones but what `origin` already
 holds: the journal, messaging and the `path:` claims stay per clone
 (3730). The conductor pauses nothing on such a conflict
-([`journal-events.md`](../.claude/skills/conduct/references/journal-events.md)).
+([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 
 A pass whose reads and fetch all succeed writes `cleared`, with `why`
 `remote run gone`, for each pair still in conflict with another clone's

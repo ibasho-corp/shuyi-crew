@@ -973,44 +973,29 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
     );
 }
 
+/// The plugin as it ships: its skill and its manifest. The skill's text
+/// lives only under `studio/skills/conduct/` (ticket 0085), so there is no
+/// copy to compare here; `conduct.rs` checks this repository's pointer.
 #[test]
-fn the_plugin_ships_the_conduct_skill_as_it_is_and_its_version_is_the_crates() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ours = root.join(".claude/skills/conduct");
-    let shipped = root.join("studio/skills/conduct");
-    let list = |dir: &Path| {
-        let mut files = Vec::new();
-        let mut stack = vec![dir.to_path_buf()];
-        while let Some(at) = stack.pop() {
-            for entry in fs::read_dir(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display())) {
-                let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else {
-                    let name = path
-                        .strip_prefix(dir)
-                        .unwrap_or_else(|e| panic!("{e}"))
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    files.push((name, fs::read(&path).unwrap_or_else(|e| panic!("{e}"))));
-                }
-            }
-        }
-        files.sort();
-        files
-    };
-    let (a, b) = (list(&ours), list(&shipped));
-    assert_eq!(
-        a.iter().map(|f| &f.0).collect::<Vec<_>>(),
-        b.iter().map(|f| &f.0).collect::<Vec<_>>(),
-        "studio/skills/conduct/ lists the files .claude/skills/conduct/ does"
-    );
-    for ((name, x), (_, y)) in a.iter().zip(&b) {
-        assert!(
-            x == y,
-            "studio/skills/conduct/{name} differs from .claude/skills/conduct/{name}: copy it again"
+fn the_plugin_ships_the_conduct_skill_and_its_version_is_the_crates() {
+    let skill = repo_file("studio/skills/conduct/SKILL.md").replace("\r\n", "\n");
+    let front = skill
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map_or_else(
+            || panic!("studio/skills/conduct/SKILL.md has no frontmatter"),
+            |(front, _)| front,
         );
-    }
+    assert!(
+        front.lines().any(|l| l == "name: conduct"),
+        "the plugin's skill is named conduct: {front}"
+    );
+    assert!(
+        front.lines().any(|l| l
+            .strip_prefix("description: ")
+            .is_some_and(|d| !d.trim().is_empty())),
+        "the plugin's skill has a description: {front}"
+    );
 
     let manifest: Value = serde_json::from_str(&repo_file("studio/.claude-plugin/plugin.json"))
         .unwrap_or_else(|e| panic!("{e}"));

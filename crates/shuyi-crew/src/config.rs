@@ -1205,26 +1205,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     }
 
-    /// The docs page's example is `docs/profiles/shuyi-engine.ron`, the
-    /// file the nightly job writes as Shuyi Engine's `shuyi-crew.ron`, and
-    /// this program reads it.
+    /// `docs/profiles/shuyi-engine.ron`, the file the nightly job writes as
+    /// Shuyi Engine's `shuyi-crew.ron` and `docs/shuyi-crew-ron.md` links
+    /// (copying none of it, ticket 0085), parses and says what the page
+    /// says.
     #[test]
-    fn the_engine_profile_is_the_docs_example_and_reads() {
-        let page = include_str!("../../../docs/shuyi-crew-ron.md").replace("\r\n", "\n");
+    fn the_engine_profile_parses_and_reads() {
         let profile = include_str!("../../../docs/profiles/shuyi-engine.ron");
-        let example = page
-            .split_once("## Example: Shuyi Engine's profile")
-            .and_then(|(_, rest)| rest.split_once("```ron\n"))
-            .and_then(|(_, rest)| rest.split_once("```"))
-            .map_or_else(
-                || panic!("the docs page has the engine's profile in a ron block"),
-                |(block, _)| block,
-            );
-        assert_eq!(
-            example,
-            profile.replace("\r\n", "\n"),
-            "docs/shuyi-crew-ron.md's example and docs/profiles/shuyi-engine.ron differ"
-        );
         let config = parse(profile).unwrap_or_else(|e| panic!("{e}"));
         // The engine's `tickets ready` on a day with none (ticket 0008).
         assert_eq!(

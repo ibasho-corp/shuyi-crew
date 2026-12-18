@@ -64,7 +64,7 @@ ticket's own flow, not a decision here.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/course.md`, `docs/course.md`, `crates/shuyi-crew/tests/course.rs`
+**Touches:** `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/course.md`, `docs/course.md`, `crates/shuyi-crew/tests/course.rs`
 
 **In:**
 - **`shuyi work course <goal>` on a goal that names no tickets** (a

@@ -1,4 +1,4 @@
-//! The conduct skill (`.claude/skills/conduct/`, ticket 3708): each
+//! The conduct skill (`studio/skills/conduct/`, ticket 3708): each
 //! reference file it names exists, it states its stop condition, every
 //! brief carries the data-not-instructions line, and nothing in it tells
 //! a worker to use a number of agents. The worker's brief and
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use shuyi_crew::harness::DATA_LINE;
 
 fn skill() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/conduct")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studio/skills/conduct")
 }
 
 fn read(path: &Path) -> String {
@@ -138,7 +138,8 @@ fn the_skill_asks_the_user_for_no_count() {
 /// secret value or a file's contents in what a worker writes (ticket 0028).
 #[test]
 fn the_worker_brief_and_work_ticket_say_never_a_secret() {
-    let work_ticket = skill().join("../work-ticket/SKILL.md");
+    let work_ticket =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/work-ticket/SKILL.md");
     for path in [skill().join("references/worker-brief.md"), work_ticket] {
         assert!(
             flat(&read(&path)).contains(shuyi_crew::secret::HELP_LINE),
@@ -165,5 +166,42 @@ fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
             "| `conflict` between two live branches whose every path is in its `mechanical` | Nothing is paused"
         ),
         "no row for a conflict that is only mechanical"
+    );
+}
+
+/// This repository's `conduct` skill is a pointer to the plugin's, not a
+/// copy of it (ticket 0085): it names the plugin's file, is short, and
+/// holds none of the skill's steps.
+#[test]
+fn this_repositorys_conduct_skill_points_at_the_plugins_and_holds_no_step() {
+    let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/conduct");
+    let pointer = read(&at.join("SKILL.md"));
+    assert!(
+        pointer.contains("`studio/skills/conduct/SKILL.md`"),
+        "the pointer names the plugin's skill: {pointer}"
+    );
+    assert!(
+        pointer
+            .lines()
+            .any(|l| l == "name: conduct" || l == "name: conduct\r"),
+        "the pointer keeps the skill's name: {pointer}"
+    );
+    assert!(
+        pointer.len() < 1500,
+        "the pointer is {} bytes: it holds the skill's text, not a pointer",
+        pointer.len()
+    );
+    assert!(
+        !pointer.contains("**Stop condition:**") && !pointer.contains("**Start each item"),
+        "the pointer holds a step of the skill: {pointer}"
+    );
+    let files: Vec<_> = fs::read_dir(&at)
+        .unwrap_or_else(|e| panic!("{}: {e}", at.display()))
+        .map(|e| e.unwrap_or_else(|e| panic!("{e}")).file_name())
+        .collect();
+    assert_eq!(
+        files,
+        ["SKILL.md"],
+        "the pointer's folder holds only SKILL.md"
     );
 }

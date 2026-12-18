@@ -47,8 +47,8 @@ checks before an edit and a commit are off.
   question arrives, and a refused edit's row in the CLI's plain words. A
   press that would change the studio's state (the level) puts your words
   in the chat and does nothing else.
-- **The `conduct` skill**, the same as this repository's
-  `.claude/skills/conduct/` (a test keeps them equal).
+- **The `conduct` skill**, `skills/conduct/`. It is the skill's one
+  text: this repository's `.claude/skills/conduct/SKILL.md` points here.
 
 **It fails open.** In a repository without a `shuyi-crew.ron`, every
 hook prints nothing and the mod draws nothing, so it can never stall a

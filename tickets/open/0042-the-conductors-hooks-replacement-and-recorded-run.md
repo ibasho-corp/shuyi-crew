@@ -124,7 +124,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/harnesses.ron`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `studio/hooks/grok-build.json`, `.claude/skills/conduct/SKILL.md`, `.claude/skills/conduct/references/worker-brief.md`, `.claude/skills/conduct/scripts/`, `docs/live-state.md`, `docs/land.md`, `docs/status.md`, `crates/shuyi-crew/tests/conduct.rs`
+**Touches:** `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/charter.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/harnesses.ron`, `studio/hooks/claude-code.json`, `studio/hooks/codex.json`, `studio/hooks/grok-build.json`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/scripts/`, `docs/live-state.md`, `docs/land.md`, `docs/status.md`, `crates/shuyi-crew/tests/conduct.rs`
 
 **In:** the bullets above.
 

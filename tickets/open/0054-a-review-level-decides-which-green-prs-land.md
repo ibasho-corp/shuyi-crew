@@ -120,7 +120,7 @@ answer to 3712's question; this ticket asks nothing new.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/review.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `.claude/skills/conduct/SKILL.md`, `docs/shuyi-crew-ron.md`, `docs/land.md`, `docs/live-state.md`, `crates/shuyi-crew/tests/land.rs`
+**Touches:** `crates/shuyi-crew-plan/src/review.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/questions.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `studio/skills/conduct/SKILL.md`, `docs/shuyi-crew-ron.md`, `docs/land.md`, `docs/live-state.md`, `crates/shuyi-crew/tests/land.rs`
 
 **In:**
 - **`direction.review`** in `shuyi-crew.ron` (3710's `direction:`):

@@ -88,6 +88,11 @@ usage:
   cargo xtask ticket done <NNNN> [--date <YYYY-MM-DD>]
       `status: done`, `completed:` (today, UTC), `git mv` into
       tickets/done/, then the ticket lint on this worktree's tickets/
+  cargo xtask copies
+      fail on two tracked files whose contents (line endings normalised)
+      are equal and longer than 64 bytes, naming both: keep one and point
+      at it. The files equal on purpose are listed in xtask/src/copies.rs
+      with their reasons (ticket 0085)
   cargo xtask crew [--run <args>...]
       build this checkout's own `shuyi-crew` (`cargo build --locked`) and
       print its absolute path, one line; --run runs it with <args> instead
@@ -120,6 +125,7 @@ fn main() -> ExitCode {
             Some(crew) => crew_command(&crew),
             None => usage(&args),
         },
+        ["copies"] => copies(),
         ["answer-schema", dir, files @ ..] if !files.is_empty() => answer_schema(dir, files),
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
@@ -449,6 +455,28 @@ fn usage(args: &[String]) -> ExitCode {
         args.join(" ")
     );
     ExitCode::from(2)
+}
+
+/// `cargo xtask copies`: each copy no exception covers, on standard error;
+/// exit 1 when there is one.
+fn copies() -> ExitCode {
+    use xtask::copies::{EXCEPTIONS, find};
+    match find(&repository_root(), EXCEPTIONS) {
+        Ok(copies) if copies.is_empty() => {
+            println!("copies: no tracked file is a copy of another");
+            ExitCode::SUCCESS
+        }
+        Ok(copies) => {
+            for copy in &copies {
+                eprintln!("error: {copy}");
+            }
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// The workspace root: the folder above this crate's.

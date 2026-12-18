@@ -113,6 +113,51 @@ it until Nick unparks it, which sets `status: todo` and removes
   ticket lists the exact steps.
 - `sign-off`: Nick looks at the result and approves or comments.
 
+## A check over two tracked files
+
+A check whose answer depends on two tracked files that two pull requests
+can change separately, one side each, with no textual conflict for git
+to report, breaks `main` the first time two pull requests cross: each is
+green on its own base, and no pull request here runs on its base again
+before it merges (`AGENTS.md` rule 14; 0085, after #87 and #88 crossed
+on 2026-12-17). Shuyi Engine found the same class (engine#3906) and
+sorts each such check into one of three kinds:
+
+1. **Written by a bot on `main`**: the second file is generated from
+   the first after each merge (the engine's `adr-index`). It needs a
+   deploy key only Nick can add, and leaves `main` red between the merge
+   and the bot's commit. None here.
+2. **Tolerant within a margin**: the check accepts a drift up to a
+   bound, so one side's change alone doesn't fail it. None here.
+3. **One only a person can settle**: a crossing names the two files, and
+   fixing it is an edit a person makes. Here: the ticket lint's rules
+   across tickets, which read several tickets at once. An "Either order
+   with B" clause needs its other half (0025), `blocked_by` must name a
+   ticket that exists, and a new ticket can't be ready only because its
+   own pull request finished its blockers (0079). They stay errors: a
+   crossing points at the two tickets, and the fix is an edit to one.
+
+Its other members here were removed, not synced (0085):
+
+- **The conduct skill** lives once, in `studio/skills/conduct/`, where
+  the plugin ships it; this repository's `.claude/skills/conduct/SKILL.md`
+  only points at it.
+- **The engine's profile**, `docs/profiles/shuyi-engine.ron`, is linked
+  from `docs/shuyi-crew-ron.md`, not embedded in it.
+- **The plugin's version, equal to `shuyi-crew`'s**, is not this class:
+  both change only in a release's preparing pull request
+  (`docs/releasing.md`), on lines two releases would conflict on. Its
+  test stays.
+
+**The rule.** Never keep a copy: keep one source and point at it (a link
+in a doc, a short skill that names the file). `cargo xtask copies`, run
+by a test, fails on two tracked files whose contents are equal and
+longer than 64 bytes; the few equal on purpose (licenses, goldens,
+fixtures) are listed in `xtask/src/copies.rs` with why. It sees a
+whole-file copy, not a block of one file embedded in another: don't
+write one, and don't write a test that compares one. A check across
+tickets is kind 3: a person's to settle, never a bot's.
+
 ## Pull requests
 
 The PR's title is `[NNNN] <the ticket's title>`. A PR that only writes or
