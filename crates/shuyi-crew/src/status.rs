@@ -807,6 +807,16 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         }
     };
     let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
+    // The run of the worktree this command runs in (ticket 0080): the open
+    // run on its branch. A detached `HEAD` names none; a git failure is a
+    // warning, as the snapshot still draws without it.
+    let me = match crate::git::current_branch(root) {
+        Ok(branch) => branch.and_then(|b| open_item(&open_starts(&events), &b).cloned()),
+        Err(e) => {
+            eprintln!("shuyi-crew: warning: the pane's `me` is left out: {e}");
+            None
+        }
+    };
     let input = PaneInput {
         cap: cap.map(cap_line),
         goal: course.as_ref().and_then(|c| c.title.clone()),
@@ -815,10 +825,13 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         plan_age: last.as_ref().map(|p| now.saturating_sub(p.events)),
         ids,
         branches,
+        me,
     };
     let snapshot = shuyi_crew_plan::pane(&input);
     let mut value = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
-    // The digest covers the snapshot, not the usage window's moving ages.
+    // The digest covers the snapshot, `me` included (a branch switched in
+    // this worktree changes it with no journal event, and `--since` must
+    // not hide that), not the usage window's moving ages.
     let digest = charter::digest(&serde_json::to_string(&value).map_err(|e| e.to_string())?);
     if args.since.as_deref() == Some(digest.as_str()) {
         println!("{}", serde_json::json!({ "unchanged": digest }));

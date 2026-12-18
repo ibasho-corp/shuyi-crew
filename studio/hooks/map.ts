@@ -236,6 +236,22 @@ function thread(t: Thread, runs: Run[], boxes: Map<string, Box>): string {
   )
 }
 
+/**
+ * The snapshot as the map draws it just after a refused edit of this
+ * session's (0080): its own run (`me`), while at work, waits, in the
+ * waiting pose and amber. A refused check claims nothing and writes no
+ * journal event, so the CLI still says `working`; a needs-you or a snag
+ * outranks waiting and stays as it is.
+ */
+export function afterRefusal(snapshot: Snapshot): Snapshot {
+  const me = snapshot.me
+  if (me === null || me === undefined) return snapshot
+  return {
+    ...snapshot,
+    runs: snapshot.runs.map(run => (run.item === me && run.state === 'working' ? { ...run, state: 'waiting' } : run)),
+  }
+}
+
 /** The map's height for a snapshot. */
 function layout(snapshot: Snapshot) {
   const list = rooms(snapshot)

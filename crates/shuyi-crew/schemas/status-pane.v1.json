@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/status-pane.v1.json",
   "title": "shuyi-crew/status-pane/v1: the answer of `shuyi-crew status --pane --json`",
-  "description": "Everything Shuyi Studio's pane draws, in one answer read from the store alone: the journal, the last plan `plan` or `status` wrote (`<git common dir>/shuyi-crew/pane/plan.json`), `shuyi-crew.ron` and the machine for the cap. It runs no project command and fetches nothing (ticket 0045, docs/status.md). No clock: an age is a count of journal events. Every user string (`goal`, a run's `title` and `reason`, a group's `name` and `line`) passes `plain::check`: no item id, branch, file path or hold code; a title that doesn't is null. `item` is a key, never drawn. `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and the `usage` and `why` of `cap`: two calls on one store give the same digest. With `--since <digest>` and nothing changed, the answer is `{\"unchanged\": <digest>}` alone. A test checks real answers against this file.",
+  "description": "Everything Shuyi Studio's pane draws, in one answer read from the store alone: the journal, the last plan `plan` or `status` wrote (`<git common dir>/shuyi-crew/pane/plan.json`), `shuyi-crew.ron` and the machine for the cap. It runs no project command and fetches nothing (ticket 0045, docs/status.md). No clock: an age is a count of journal events. Every user string (`goal`, a run's `title` and `reason`, a group's `name` and `line`) passes `plain::check`: no item id, branch, file path or hold code; a title that doesn't is null. `item` is a key, never drawn. `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and the `usage` and `why` of `cap`: two calls on one store from one worktree give the same digest; `me` is in it, so two worktrees of one store may give two (ticket 0080). With `--since <digest>` and nothing changed, the answer is `{\"unchanged\": <digest>}` alone. A test checks real answers against this file.",
   "oneOf": [
     { "$ref": "#/$defs/answer" },
     { "$ref": "#/$defs/unchanged" }
@@ -24,7 +24,7 @@
     "answer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "digest", "cap", "goal", "level", "runs", "threads", "questions", "reviews", "groups", "plan_age"],
+      "required": ["schema", "digest", "cap", "goal", "level", "runs", "threads", "questions", "reviews", "groups", "plan_age", "me"],
       "properties": {
         "schema": { "const": "shuyi-crew/status-pane/v1" },
         "digest": { "$ref": "#/$defs/digest" },
@@ -149,6 +149,10 @@
           "description": "The journal events since the last plan was written; null when none was.",
           "type": ["integer", "null"],
           "minimum": 0
+        },
+        "me": {
+          "description": "The `item` of the open run on the branch of the worktree the command runs in, `null` when none is (`main`, a detached HEAD, a branch with no open run): a key, never drawn (ticket 0080). The mod draws that run's worker in the waiting pose after a refused edit, since a refused `claim --check` writes no journal event.",
+          "type": ["string", "null"]
         }
       }
     }

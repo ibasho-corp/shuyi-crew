@@ -1176,6 +1176,49 @@ fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     }
 }
 
+/// Ticket 0080: `me` is the item of the open run on the branch of the
+/// worktree the command runs in, else `null`, and it is in the digest.
+#[test]
+fn the_pane_names_this_worktrees_run_as_me() {
+    let dir = folder("pane-me");
+    board(&dir);
+    // On `main`: no run of this worktree.
+    let (on_main, _) = pane(&dir, &[]);
+    assert_eq!(on_main["me"], Value::Null, "{on_main}");
+
+    // In the worktree of 0001's run (a run's branch), `me` is 0001; one
+    // store, so the runs are the same.
+    let wt = dir.with_file_name(format!(
+        "{}-wt",
+        dir.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("pane-me")
+    ));
+    let _ = fs::remove_dir_all(&wt);
+    let path = wt.to_string_lossy().into_owned();
+    git(
+        &dir,
+        &["worktree", "add", "--quiet", "-b", "t0001-a", &path],
+    );
+    let (in_run, _) = pane(&wt, &[]);
+    assert_eq!(in_run["me"], "0001", "{in_run}");
+    assert_eq!(in_run["runs"], on_main["runs"]);
+    // `me` is in the digest: the two worktrees' answers differ, and
+    // `--since` the main worktree's digest is no `unchanged` here.
+    assert_ne!(in_run["digest"], on_main["digest"]);
+    let since = on_main["digest"].as_str().unwrap_or_default();
+    let (here, _) = pane(&wt, &["--since", since]);
+    assert_eq!(here["me"], "0001", "{here}");
+
+    // A branch with no open run (0007's landed) and a detached `HEAD`
+    // name none.
+    git(&wt, &["switch", "--quiet", "-c", "t0007-a"]);
+    assert_eq!(pane(&wt, &[]).0["me"], Value::Null);
+    git(&wt, &["switch", "--quiet", "--detach"]);
+    assert_eq!(pane(&wt, &[]).0["me"], Value::Null);
+    let _ = fs::remove_dir_all(&wt);
+}
+
 #[test]
 fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
     let dir = folder("pane-groups");
