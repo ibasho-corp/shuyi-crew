@@ -19,7 +19,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 
 | `<harness>` | `<event>` | When | What it does |
 | --- | --- | --- | --- |
-| `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash`: the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
+| `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash` (and Claude Code's `PowerShell`, 0105): the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
 | `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098) |
 | `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
 | `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
@@ -56,6 +56,20 @@ name stays an alias.
   an earlier `&&` (`false && cd w; git commit`), leaves where the call
   runs unknown; so does one the reader can't follow (`cd` alone, `cd -`,
   `popd`, `~`, a variable), until an absolute `cd`.
+- **PowerShell's quoting** (ticket 0105), for Claude Code's `PowerShell`
+  tool, whose hooks file entry is the `Bash` one's twin (`matcher:
+  "PowerShell"`, `if: "PowerShell(git *)"`, a 30 s timeout: an `if`
+  names one tool, so each has its own handler). Its segments split as
+  above. `\` is never an escape: on Windows it is a path's separator,
+  so `git add src\a.rs` adds `src/a.rs`; a backtick escapes the next
+  character, outside quotes and in `"..."`, and before a newline
+  continues the line; `''` in `'...'` and `""` in `"..."` are the quote
+  itself; a here-string (`@'` or `@"`, a newline, its text, a newline
+  and `'@` or `"@`) is one word, so a commit message's `;` or `&&`
+  splits nothing.
+  A `$` in `"..."` is left as written, as no variable is expanded: a
+  `cd` to one is lost, as in a POSIX shell. A script the command calls
+  is not read, nor is `--%`.
 - **An edit's paths**: `tool_input.file_path` (Claude Code's `Edit`,
   `Write`, `MultiEdit`; Grok Build's `Write`), `notebook_path`
   (`NotebookEdit`), or the file headers of Codex's `apply_patch` patch

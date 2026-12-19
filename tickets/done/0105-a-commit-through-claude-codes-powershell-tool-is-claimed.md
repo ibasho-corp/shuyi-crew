@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0105 — A commit run through Claude Code's PowerShell tool is claimed and checked
@@ -61,12 +61,12 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A `git commit` through Claude Code's `PowerShell` tool over a path
+- [x] A `git commit` through Claude Code's `PowerShell` tool over a path
       another run holds is denied, with the CLI's two texts.
-- [ ] One over a free path claims it for the worktree's branch.
-- [ ] The hooks file still never loosens a permission (the existing
+- [x] One over a free path claims it for the worktree's branch.
+- [x] The hooks file still never loosens a permission (the existing
       test holds).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -76,4 +76,35 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Shuyi Studio's hooks file has a `PowerShell` entry, the `Bash` one's
+twin: `matcher: "PowerShell"`, `if: "PowerShell(git *)"`, timeout 30.
+Claude Code's hooks docs give the tool's `tool_name` as `PowerShell`,
+its command in `tool_input.command`, and say an `if` names one tool, so
+each gets its own handler. `hook::run` reads that tool's command for
+`claude-code` through `Call::shell_in`, which is `Call::shell` with a
+`Shell` (POSIX or PowerShell) for the reader.
+
+The quoting decided (`docs/studio-hooks.md`, *What it reads*): `\` is
+never an escape (a Windows path's separator), a backtick escapes outside
+quotes and in `"..."` and continues a line before a newline, `''` and
+`""` are the quote itself, a here-string is one word, and `$` is left as
+written. Without that, `git add src\a.rs` read as POSIX lost its
+separators, and a here-string message's `;` split it into segments.
+
+Tests: the reader's PowerShell cases (unit); a `PowerShell` commit
+claimed for its worktree's branch, then denied over that held path with
+the CLI's two texts (CLI); and the plugin's hooks-file tests find and
+run the new entry, never-loosens included.
+
+The overlap check named `CHANGELOG.md` with 0102 (PR #103): one line
+under Unreleased, so it was started without waiting. Its claiming push
+came after the first edits, not before.
+
+Coordinated: told 0102 (`local_345a2157-a450-4312-a155-ab4113270c96`) and 0108 (`local_d9e4e423-a90c-49f5-a716-cb8f7897434f`) before the first edit
+
+Guard: `a_commit_through_the_powershell_tool_is_claimed_or_denied_as_through_bash`
+(`tests/hook.rs`), `powershell_is_read_with_its_own_quotes_and_escapes`
+(`src/hook.rs`), and the plugin's hooks-file tests, which run every
+entry the file has.
+
+Follow-ups: none.
