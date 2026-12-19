@@ -81,7 +81,7 @@ end without you?
       turn as before.
 - [x] The conduct skill takes one step a turn and ends it, the watcher
       running in the background.
-- [ ] Nick signs off.
+- [x] Nick signs off.
 - [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -127,6 +127,9 @@ seconds and the start 49 before his first question was answered; the
 conductor still looked up a command the skill gives. The rest of the
 bookkeeping moves off the conductor's turn, into Shuyi Crew run by the
 background watcher: 0102.
+
+Nick signed off on 2026-12-19, after the second try, with 0102 taking up
+the rest.
 
 Coordinated: told 0096 (`local_335af73c-aefd-43a3-a5fa-d5af7ae917cb`)
 and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first
