@@ -103,6 +103,11 @@ choice in the chat?
   the default line shows with `level: null`; the buttons' places match
   the drawn stops at three widths.
 
+## Progress
+
+Coordinated: told 0098 (`local_b5b0c020-4b7e-4b71-bedd-1c010dd201cc`) and 0096 (`local_335af73c-aefd-43a3-a5fa-d5af7ae917cb`) before the first edit
+Coordinated: 0096 (`studio/hooks/register.tsx`, `studio/tests/pane.test.tsx`, `docs/studio-plugins.md`, separate spots: 0096 lands first, 0099 lands second and merges `origin/main` before its push; a text merge, no draft)
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*
