@@ -825,7 +825,12 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         cap: cap.map(cap_line),
         goal: course.as_ref().and_then(|c| c.title.clone()),
         items,
-        grouping: crate::groups::in_force(&events),
+        // No course, no piece on the board and no group (ticket 0110).
+        grouping: if course.is_some() {
+            crate::groups::in_force(&events)
+        } else {
+            shuyi_crew_plan::Grouping::default()
+        },
         plan_age: last.as_ref().map(|p| now.saturating_sub(p.events)),
         ids,
         branches,
@@ -861,8 +866,8 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
 
 /// What the store says of the pane's items (ticket 0045).
 struct Board<'a> {
-    /// The items, in the board's order: the course's, or the last plan's,
-    /// then the open runs' and (with no course) the landed ones', each once.
+    /// The items, in the board's order: the course's, and none without a
+    /// course in force (ticket 0110).
     order: Vec<String>,
     /// Each item's row in the last plan.
     rows: BTreeMap<&'a str, &'a plan::PlanRow>,
@@ -895,13 +900,9 @@ impl<'a> Board<'a> {
         course: Option<&crate::course::Now>,
         now: u64,
     ) -> Self {
-        // This stretch of work's landings: the course's, else since the
-        // last plan's window; with no plan written, none.
-        let window = match (course, last) {
-            (Some(c), _) => number_of(&c.id),
-            (None, Some(p)) => p.window,
-            (None, None) => now,
-        };
+        // The course's landings, those after its event; with no course in
+        // force the board holds no item (ticket 0110), so none.
+        let window = course.map_or(now, |c| number_of(&c.id));
         let landed: BTreeSet<&str> = events
             .iter()
             .filter(|e| number(e) > window)
@@ -949,24 +950,10 @@ impl<'a> Board<'a> {
             .flat_map(|p| &p.items)
             .map(|r| (r.id.as_str(), r))
             .collect();
-        let mut order: Vec<String> = match course {
-            Some(c) => c.items.clone(),
-            None => last
-                .iter()
-                .flat_map(|p| &p.items)
-                .map(|r| r.id.clone())
-                .collect(),
-        };
-        let more: Vec<&str> = if course.is_some() {
-            open.iter().copied().collect()
-        } else {
-            open.iter().chain(&landed).copied().collect()
-        };
-        for item in more {
-            if !order.iter().any(|i| i == item) {
-                order.push(item.to_owned());
-            }
-        }
+        // The studio is the conductor's view (ticket 0110): the board holds
+        // the course's items only, and with no course in force none, however
+        // many runs the journal holds open.
+        let order: Vec<String> = course.map_or_else(Vec::new, |c| c.items.clone());
         Self {
             order,
             rows,

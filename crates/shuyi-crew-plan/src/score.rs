@@ -392,7 +392,7 @@ fn literal(entry: &str) -> &str {
 }
 
 /// Whether entries `x` and `y` can name one file.
-fn overlap(x: &str, y: &str) -> bool {
+pub fn overlap(x: &str, y: &str) -> bool {
     match (is_file(x), is_file(y)) {
         (true, true) => x == y,
         (true, false) => holds(y, x),

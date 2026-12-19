@@ -6,10 +6,10 @@ milestone: "Engine: studio"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["3701", "3703", "engine#3758"]
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 3709 — A game's work items and decisions
@@ -102,8 +102,8 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A cycle between two items fails `shuyi-crew check`, naming both.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+- [x] A cycle between two items fails `shuyi-crew check`, naming both.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -118,3 +118,37 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   repository.
 
 ## Completion notes
+
+- **Done.** `crates/shuyi-crew/src/game.rs` holds both formats, their
+  parsers and writers, the lint and `ready`; `game_cmd.rs` the commands
+  `new work <title>`, `new decision <rule> --by <who> --words <said>`,
+  `list`, `ready` and `check`. A new entry's id is reserved by the ids
+  library (0034) as kind `work` or `decision`, four digits, its paths
+  read by `game::id_of` (`id.rs`'s `game_origin`): local refs in a game
+  with no remote. The lint is `shuyi_crew_plan::check` (cycles, unknown
+  blockers, dangling `assumes`, `agents: 0`) plus this module's: a file
+  that doesn't read or is misnamed, an id that isn't its file's, two
+  entries with one id, an empty title, rule, `words` or `by`, a dangling
+  `supersedes`, a superseded decision still standing. Each code is in
+  `docs/game-items.md`; README and CHANGELOG name them.
+- **Choices a reader wouldn't expect.** The commands live in
+  `game_cmd.rs`, not a new `check.rs` (the binary's modules are named
+  by command group, as `id.rs` and `fix_cmd.rs` are), and `ids.rs` is
+  unchanged: its `ByPath` and `GitOrigin` took the game's kinds as they
+  were. The item format adds `agents:` (the field `engine#3733` gives the
+  engine's tickets), as Context says. `blocked_by` takes `W-NNNN` ids
+  only. The game's commands need a `shuyi-crew.ron`, as every subcommand
+  does.
+- **Step 4, the engine's half**, is filed as engine#4049
+  (ibasho-corp/shuyi-engine#1069), narrower than this ticket asked: the
+  engine's ADR-0214 (2026-12-12) has `check-siblings` fail a template
+  `shuyi new` writes that names Shuyi Crew, so `shuyi new` gives a game
+  only `work/` and `decisions/` with READMEs saying the formats, and
+  `shuyi check` lints nothing of them (`shuyi-crew check` does). Writing
+  a game's `shuyi-crew.ron` moved to this repository, ticket 0111.
+- Coordinated: told 0109 (`local_a52a14e0-c898-4a55-94d4-ee30d014f3e0`)
+  before the first edit.
+
+Follow-ups: 0111 (`shuyi-crew init game` writes a game's
+`shuyi-crew.ron`, with game commands for `footprint` and `conflicts`);
+engine#4049 (the folders and READMEs in `shuyi new`).

@@ -365,8 +365,8 @@ pub struct PaneInput {
     pub cap: Option<CapLine>,
     /// The course's title in the user's words, if a course is in force.
     pub goal: Option<String>,
-    /// The board's items: the course's, or the last plan's, then the open
-    /// runs' and the landed ones', each once.
+    /// The board's items: the course's, and none without a course in force
+    /// (ticket 0110).
     pub items: Vec<PaneItem>,
     /// The groups and lines in force.
     pub grouping: Grouping,

@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0110 — The studio shows only the conductor's course
@@ -84,12 +84,12 @@ None: the decision is above, in his words.
 
 ## Acceptance criteria
 
-- [ ] In a repository with a `shuyi-crew.ron`, a journal holding open
+- [x] In a repository with a `shuyi-crew.ron`, a journal holding open
       runs and no course, the band draws nothing and the pane draws its
       whole UI with no worker and every count 0.
-- [ ] With a course in force, the band's "N of M" and the pane's counts
+- [x] With a course in force, the band's "N of M" and the pane's counts
       are the course's items only, whatever else the journal holds.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -100,3 +100,22 @@ None: the decision is above, in his words.
 
 ## Completion notes
 
+`status --pane --json` builds its board from the course alone: with a
+course in force its items, and no open run or landing outside it; with
+none, no runs and, as no group is in force without one, no groups. The
+other fields (`cap`, `level`, `plan_age`) answer as before, and the
+schema's shape is unchanged, so it stays `v1`. The plan's landed window
+is still written and kept by `plan` and `status`; the pane no longer
+reads it.
+
+In the mod, `hasPieces` gates the band, which draws nothing on an empty
+board (a stale plugin's warning still shows), and the map draws its one
+room, empty, when the board has none, so the pane draws whole: the map
+at "0/0", the legend, up next, the cap and the slider. Tests: a `status
+--pane` test (open and landed runs without a course give an empty board;
+a course gives its items only, an open run outside it left out), the
+pane and band tests on each surface with the new `NO_COURSE` fixture,
+and the earlier pane tests that read a board without a course now
+journal one.
+
+Follow-ups: none.

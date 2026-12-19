@@ -126,7 +126,8 @@ pub use pane::{
 pub use plain::check as check_plain;
 pub use plan::{WHY_BYTES, no_footprint, plan};
 pub use score::{
-    CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use, pair, score,
+    CI, FOLDER, Hold, MARKDOWN, OTHER_FILE, RS, Verdict, holds_of, lift_words_in_use,
+    overlap as paths_overlap, pair, score,
 };
 pub use status::{
     BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, ItemLine, Limits,

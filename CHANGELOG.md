@@ -10,6 +10,29 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A game keeps its work items (`work/W-NNNN.md`) and decisions
+  (`decisions/D-NNNN.ron`) one file per entry. `new work <title>` and
+  `new decision <rule> --by <who> --words <said>` write one, its id
+  reserved as `id new` reserves one (local refs in a game with no
+  remote); `list` prints them all, `ready` the items that can start;
+  `check` lints both (a file that doesn't read, an id that isn't its
+  file's, two entries with one id, a cycle, a blocker that is no item, a
+  dangling `assumes` or `supersedes`, an item with no agent, a
+  superseded decision still standing) and exits 1 on a problem (3709).
+- `init game` writes a game's `shuyi-crew.ron` where none is, and its
+  `work/` and `decisions/` folders: its `items` is `ready`, its
+  `footprint` the new `touches <id>` (an item's own file and its
+  `touches`), its `conflicts` the new `overlaps <id>...` (two items
+  apart, trusted, when their `touches` can name one file), and its
+  `checks` empty for the game to name. With a `shuyi-crew.ron` there it
+  refuses, exit 1, writing nothing. It is the one subcommand of a project
+  that runs without the file (0111).
+- `status --pane --json` shows only the conductor's course: with a
+  course in force its `runs` and `groups` are the course's items alone,
+  whatever else the journal holds; with none, both are empty (the
+  schema stays `v1`). Shuyi Studio's band draws nothing until the board
+  holds a piece, and its pane draws its whole UI with no one at work
+  (0110).
 - `land <item>` holds an item whose open start on its branch journaled
   no `report` (exit 3, landing nothing, no retry counted), its last
   line naming `shuyi-crew report <item> --file <json>` to run first; an

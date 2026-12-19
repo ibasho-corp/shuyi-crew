@@ -92,6 +92,15 @@ export function snagDraft(run: Run): string {
   return `What went wrong with ${runName(run)}?`
 }
 
+/**
+ * Whether the board holds a piece (0110): the studio is the conductor's
+ * view, and the CLI answers an empty board while no course is in force.
+ * The band, which only counts pieces, draws nothing until then.
+ */
+export function hasPieces(snapshot: Snapshot): boolean {
+  return snapshot.runs.length > 0
+}
+
 /** The band's words: "3 of 13 landed". */
 export function landedLine(snapshot: Snapshot): string {
   return `${countStates(snapshot.runs).landed} of ${snapshot.runs.length} landed`
