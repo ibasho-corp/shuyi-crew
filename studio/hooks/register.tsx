@@ -94,6 +94,7 @@ const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape:
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
 const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
+const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 
 /** The folder above `dir`, or `dir` at the top. */
@@ -223,8 +224,10 @@ async function userText($: any, root: string, path: string): Promise<string | nu
 }
 
 /**
- * Reads this session's agents again (0086): the ids `$.agent.list()` gives,
- * which a worker's `session` must be among for the map to open it.
+ * Reads this session's agents again (0086), the ids `$.agent.list()` gives,
+ * and whether the app lists its split view (0096): a worker opens when its
+ * `session` is among the agents, or, with the split view listed, when it is
+ * any other handle, such as a desktop session the user started.
  */
 async function refreshAgents($: any): Promise<void> {
   try {
@@ -232,14 +235,21 @@ async function refreshAgents($: any): Promise<void> {
     const before: string[] = await read($, agents)
     if (ids.join('\n') !== before.join('\n')) await update($, agents, () => ids)
   } catch {
-    // No list: no worker is drawn as one to open.
+    // No list: no helper is drawn as one to open.
+  }
+  try {
+    const listed = ((await $.tool.list()) as { name: string }[]).some(t => t.name === OPEN_SESSION)
+    if (listed !== (await read($, canSplit))) await update($, canSplit, () => listed)
+  } catch {
+    // No list: only a helper is drawn as one to open.
   }
 }
 
 /**
  * Opens the worker of `run` (0086), on a press: its conversation in view
  * (`$.ui.view`, which only a press may move); on a deny, the app's split
- * view where the tool is listed; else, or when that fails, a draft in the
+ * view where the tool is listed (a desktop session's id, which no agent
+ * holds, is denied the view: Claude Code's `UiViewResult`, 0096); else, or when that fails, a draft in the
  * prompt box naming the worker by its title or group, never its id. On
  * the terminal a toast says how to come back, as the viewed worker takes
  * the prompt's next Enter.
@@ -463,9 +473,13 @@ export const register: Register = on => {
       )
       const asks = needsYou(now)
       // The workers the map may open: a run whose session is one of this
-      // session's agents (0086). The ids are keys, never drawn.
+      // session's agents (0086), or any other, such as a desktop session the
+      // user started, where the app lists its split view (0096). The ids are
+      // keys, never drawn.
       const openable = new Set<string>(await read($, agents))
-      const canOpen = (run: Run) => typeof run.session === 'string' && openable.has(run.session)
+      const isSplit: boolean = await read($, canSplit)
+      const canOpen = (run: Run) =>
+        typeof run.session === 'string' && run.session !== '' && (isSplit || openable.has(run.session))
       // What takes a press: a worker to open, or a snag's empty desk.
       const pressable = (run: Run) => canOpen(run) || isSnagDesk(run)
       if (e.surface === 'terminal') {

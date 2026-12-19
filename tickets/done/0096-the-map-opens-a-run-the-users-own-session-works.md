@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-18
 ---
 
 # 0096 — The studio map opens a run the user's own session works
@@ -71,11 +71,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A run whose `session` is a desktop session's id draws as one to
+- [x] A run whose `session` is a desktop session's id draws as one to
       open where `open_session_in` is listed, and a press opens it with
       `open_session_in`.
-- [ ] A helper's run opens as before, with `$.ui.view`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A helper's run opens as before, with `$.ui.view`.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -85,4 +85,26 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`$.ui.view` answers an id no agent holds with `{ deny }`: Claude Code
+2.1.352's `UiViewResult` and its `plugin-authoring` reference say so
+("no agent holds the id"). It neither throws nor returns silently, so
+`open` already goes on to `open_session_in` for a desktop session's id
+and is unchanged: skipping the view for a handle not among the agents
+would also have sent a helper spawned since the last 5 s refresh to
+the split view, which can't open it.
+
+The pane now reads, with the agents, whether `$.tool.list()` lists
+`mcp__ccd_window__open_session_in`, kept in a new `canSplit` atom, so
+`studio/types/index.d.ts` (the mod's state contract) gains one line,
+beyond Scope's *Touches*, announced. `canOpen` draws a run as one to
+open when its `session` is among the agents or, with the split view
+listed, any non-empty handle, on the desktop map and the terminal's
+dots alike. The plugin's stub of `ui.view` now denies an id no agent
+holds, as the engine does, and three tests cover the button with and
+without the split view listed and a press on each kind of run. Run
+locally with the desktop app's Claude Code 2.1.352: 35 pass.
+
+Overlaps 0089 (#98, a draft) on `studio/hooks/register.tsx`, `studio/tests/`
+and the two docs: a merge to resolve, as the ticket says.
+
+Follow-ups: none.
