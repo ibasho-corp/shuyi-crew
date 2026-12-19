@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049"]
+blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115"]
 nick_input: setup
 completed:
 ---
@@ -37,6 +37,9 @@ On Crew's side that needs:
   on the engine, a cap of 3 over at least six tickets.
 - **The other harnesses (0048, 0049)**: Codex and Grok Build get the
   same rails.
+- **A one-step install (0115)**: Studio installs from the plugin channel
+  in one step, gets its `shuyi-crew` by itself and updates through that
+  channel (Nick, 2026-12-19: "not a multi-prompt setup").
 
 On the engine's side, `engine#3777` (hard rule 1 holds per worker) is
 the engine's to do, and its pin moves to 0.3.0 as the engine moves its
