@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0109 — The studio pane draws in the desktop app with its level knob
@@ -75,13 +75,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In the desktop app, `/studio` in a repository with a course in
+- [x] In the desktop app, `/studio` in a repository with a course in
       force draws the map, up next and the slider with its knob; a drag
       and a drop still put the stop's words in the chat.
-- [ ] Where the knob's module can't start, the rest of the pane still
+- [x] Where the knob's module can't start, the rest of the pane still
       draws, with the stops' buttons.
-- [ ] The completion notes name the cause and a `Guard:` line.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The completion notes name the cause and a `Guard:` line.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -90,3 +90,57 @@ None.
 
 ## Completion notes
 
+**The cause was not the knob.** Since 0108 every hook hands its event on
+until `session.start` has found `shuyi-crew.ron`, and the Pane hook
+tested that on a module variable (`active`) before reading any state.
+When the desktop draws the pane before the start has finished (a pane
+restored with the window, or open across a reload, which starts the
+module's variables over), the hook answers nothing and reads nothing,
+and the app keeps that answer: no write it read can draw it again, and
+closing and reopening the tab never calls the hook. Whether the pane
+drew was a race. A desktop session reproduced it: the only draw after a
+reload came 64 ms before the start, and `/studio` after closing the
+tab raised no draw at all. Nick's "knob off" edit drew because that
+reload won the race. 0099's preview had no such gate; 0108 added it,
+after 0099's sign-off.
+
+Bisected first in the desktop app: the knob as `main` draws it, with
+and without its `./map` type import, 0099's preview knob, the region
+Box, and `main`'s whole desktop tree with and without the knob, the hit
+buttons, the legend, up next and the map, all drew and all posted their
+drops.
+
+What changed in `studio/hooks/register.tsx`:
+- The drawing hooks (Pane, band, tool row) gate on `started($)`, the
+  `cli` state `session.start` writes, read through the engine: a site
+  drawn before the start is drawn again by that write, and a reload
+  draws at once, as `$.state` outlives the module. The other hooks keep
+  `active`. In a repository without a `shuyi-crew.ron` `cli` stays null,
+  so the mod still does nothing there (0108's test).
+- A `ui.fault` hook: a failed knob region (`level-knob`) sets
+  `isKnobDown` (a new state key in `types/index.d.ts`), and the pane
+  then draws the slider with its knob and the stops' buttons under it,
+  as VS Code does; each load starts the knob afresh.
+
+The knob's props, its `ui.message` and `knob.tsx` are as 0099 and 0103
+built them. Checked in the desktop app (Claude Code 2.1.352) with this
+branch's mod: the pane draws the map, up next and the slider, a drop
+puts "Set the level to Designer." in the chat, a reload draws at once,
+and a knob made to throw is reported (`ui.fault`, phase `render`) and
+the pane draws again with the stops' buttons, a press on one putting
+its words in the chat.
+
+Guard: `studio/tests/pane.test.tsx`, "a pane or band the app draws
+before the start has found shuyi-crew.ron is drawn again once it has,
+the knob with it (0109)" mounts both before the start and fails on the
+old gate; "a knob whose region fails on the desktop leaves the rest of
+the pane drawn, with the stops' buttons in its place (0109)" fails if
+the pane draws the knob after a fault or loses the rest. Both fail on
+`main`'s `register.tsx`.
+
+Coordinated: told 0110 (`local_5cfe1997-8133-448f-bdce-2c42fa796b15`)
+before the first edit. It answered "me too" on `register.tsx` and
+`pane.test.tsx`: 0110 lands first, 0109 second, with no draft, as
+neither side has work to do once the other lands beyond the merge.
+
+Follow-ups: none.
