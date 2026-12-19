@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { hitMap, mapAspect, placeMap } from '../hooks/map'
+import { CELL_PX, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, placeMap } from '../hooks/map'
+import { LEVELS } from '../hooks/model'
 import { BETWEEN, LARGEST, MINE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
@@ -143,7 +144,11 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
     expect(svgs.length).toBeGreaterThan(2)
     expect(svgs[0]?.props.isInteractive).toBe(true)
     expect((await ui.find({ type: 'Text', text: /feel and direction/ }))?.text).toBe('I ask only about feel and direction.')
-    expect(await ui.find({ type: 'Button', key: 'level-director' })).not.toBe(undefined)
+    // The level: the desktop's knob is a region over the slider (0099); VS Code, which has none, has the stops' buttons.
+    const knob = elements(await ui.drawn()).find(el => el.key === 'level-knob')
+    if (surface === 'desktop') expect(knob?.props.module).toBe('hooks/knob.tsx')
+    else expect(knob).toBe(undefined)
+    expect(await ui.find({ type: 'Button', key: 'level-director' }) !== undefined).toBe(surface === 'vscode')
     expect(await ui.find({ type: 'Button', key: 'thread-0' })).toBe(undefined)
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()
@@ -199,18 +204,138 @@ test('where shuyi-crew can\'t run, the band says which checks are off', async ($
   await ui.unmount()
 })
 
-test('a level press puts the person\'s words in the chat and runs nothing', async ($, on) => {
+test('with no level set, Director shows as the default; a press on a stop puts the person\'s words in the chat and runs nothing', async ($, on) => {
   const m: Machine = { board: NO_GOAL, ran: [], said: [] }
   machine(on, m)
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
-  expect((await ui.find({ type: 'Text', text: /No level is set yet/ }))?.text).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Today's goal/ })).toBe(undefined)
+  for (const surface of ['desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    expect((await ui.find({ type: 'Text', text: /^Director is the default until you set a level/ }))?.text).toMatch(/Press another stop to change it\.$/)
+    expect(await ui.find({ type: 'Text', text: /No level is set yet/ })).toBe(undefined)
+    const slider = (await ui.findAll({ type: 'Svg' })).find(svg => String(svg.props.alt).startsWith('How much I ask you'))
+    expect(slider?.props.alt).toBe('How much I ask you: Director, the default')
+    expect(String(slider?.props.source)).toContain('>default<')
+    expect(await ui.find({ type: 'Text', text: /Today's goal/ })).toBe(undefined)
+    await ui.unmount()
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' } as any)
   const before = m.ran.length
   await ui.press({ key: 'level-designer' })
   expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
   expect(m.ran.slice(before).filter(argv => argv[0] === 'shuyi-crew' && argv[1] !== 'status' && argv[1] !== 'usage')).toEqual([])
   await ui.unmount()
+})
+
+test('a level that is set shows as set: the knob on it, no default', async ($, on) => {
+  const m: Machine = { board: { ...SKETCH, level: 'one-shot' }, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    expect((await ui.find({ type: 'Text', text: /I decide and tell you after/ }))?.text).toBe("I don't ask. I decide and tell you after.")
+    expect(await ui.find({ type: 'Text', text: /default/ })).toBe(undefined)
+    if (surface !== 'terminal') {
+      const slider = (await ui.findAll({ type: 'Svg' })).find(svg => String(svg.props.alt).startsWith('How much I ask you'))
+      expect(slider?.props.alt).toBe('How much I ask you: One-shot')
+      expect(String(slider?.props.source)).not.toContain('>default<')
+    } else {
+      expect(await ui.find({ type: 'Text', text: /^How much I ask you: One-shot$/ })).not.toBe(undefined)
+    }
+    if (surface === 'desktop') {
+      const knob = elements(await ui.drawn()).find(el => el.key === 'level-knob')
+      expect(knob?.props.props.index).toBe(3)
+      expect(knob?.props.props.isDefault).toBe(false)
+    }
+    await ui.unmount()
+  }
+})
+
+test('the desktop slider is the control: its knob\'s region reads the stops drawn, at 40, 83 and 120 columns (0099)', async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const columns of [40, 83, 120]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const width = Math.max(240, Math.floor(columns * 7.5))
+    const tree = elements(await ui.drawn())
+    const slider = tree.find(el => el.type === 'Svg' && String(el.props.alt).startsWith('How much I ask you'))
+    expect(slider?.props.width).toBe(width)
+    expect(slider?.props.height).toBe(SLIDER_HEIGHT)
+    expect(slider?.path).toEqual(['slider'])
+    // The drawing leaves the knob to the region: a ring on every stop, no dot.
+    const rings = [...String(slider?.props.source).matchAll(/<circle cx="([\d.]+)" cy="12" r="4"/g)].map(f => Number(f[1]))
+    expect(rings).toHaveLength(LEVELS.length)
+    expect(String(slider?.props.source).includes(' r="6"')).toBe(false)
+    // The region lies over the slider and reads the stops the drawing draws: the guard.
+    const knob = tree.find(el => el.key === 'level-knob')
+    expect(knob?.path).toEqual(['slider', 'knob-over'])
+    expect(knob?.props.module).toBe('hooks/knob.tsx')
+    expect(knob?.props.props).toEqual(knobProps(width, 2, true))
+    ;(knob?.props.props.stops as number[]).forEach((x, i) => expect(Math.abs(x - rings[i]!)).toBeLessThan(0.01))
+    // No row of buttons: no level button on the desktop.
+    expect(tree.filter(el => el.type === 'Button' && String(el.key).startsWith('level-'))).toEqual([])
+    expect(leaks(strings(await ui.drawn()))).toEqual([])
+    await ui.unmount()
+  }
+})
+
+test('dragging the desktop knob and letting go puts the nearest stop in the chat; a drop on the level in force says nothing (0099)', async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  // The test kit drives a Client's pointer and posts on 2.1.345, CI's pin,
+  // but its Mounted type declares them only from a later build.
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as any)) as any as {
+    pointer: (event: { type: string; x: number; y: number; button?: string }) => Promise<void>
+    post: (data: unknown) => Promise<void>
+    unmount: () => Promise<void>
+  }
+  const stops = knobProps(450, 2, true).stops
+  // A cell whose middle lies a little past a stop, so the drop is nearest that stop.
+  const cell = (i: number) => Math.floor(stops[i]! / CELL_PX)
+  const drag = async (from: number, to: number) => {
+    await ui.pointer({ type: 'down', x: cell(from), y: 0, button: 'left' })
+    await ui.pointer({ type: 'move', x: Math.floor((cell(from) + cell(to)) / 2), y: 0, button: 'left' })
+    await ui.pointer({ type: 'move', x: cell(to), y: 0, button: 'left' })
+    await ui.pointer({ type: 'up', x: cell(to), y: 0, button: 'left' })
+  }
+  // Onto Director, the default in force: nothing.
+  await drag(3, 2)
+  expect(m.said).toEqual([])
+  // Onto Designer: its words, as the person's.
+  const before = m.ran.length
+  await drag(2, 1)
+  expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
+  // Onto Designer again: nothing more.
+  await drag(0, 1)
+  expect(m.said).toHaveLength(1)
+  // A plain press on One-shot's quarter of the bar picks it.
+  await ui.pointer({ type: 'down', x: cell(3), y: 0, button: 'left' })
+  await ui.pointer({ type: 'up', x: cell(3), y: 0, button: 'left' })
+  expect(m.said.map(s => s.text)).toEqual(['Set the level to Designer.', 'Set the level to One-shot.'])
+  expect(m.ran.slice(before).filter(argv => argv[0] === 'shuyi-crew' && argv[1] !== 'status' && argv[1] !== 'usage')).toEqual([])
+  // A post that isn't a stop says nothing.
+  await ui.post({ type: 'drop', stop: 9 })
+  await ui.post({ type: 'drop', stop: 'Designer' })
+  expect(m.said).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('the terminal shows the level in force as text and its four stops; VS Code a row of stops under the slider (0099)', async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(await term.find({ type: 'Text', text: /^How much I ask you: Director \(the default\)$/ })).not.toBe(undefined)
+  await term.press({ key: 'level-one-shot' })
+  expect(m.said).toEqual([{ text: 'Set the level to One-shot.', asUser: true }])
+  expect(leaks(strings(await term.drawn()))).toEqual([])
+  await term.unmount()
+  const vscode = await $.ui.mount({ ...PANE, surface: 'vscode' } as any)
+  const tree = elements(await vscode.drawn())
+  expect(tree.filter(el => el.key === 'level-knob')).toEqual([])
+  expect(tree.filter(el => el.type === 'Button' && String(el.key).startsWith('level-'))).toHaveLength(LEVELS.length)
+  await vscode.unmount()
 })
 
 test('the largest board draws whole and leaks nothing', async ($, on) => {
@@ -312,7 +437,7 @@ test('an edit the CLI let through keeps its own row', async ($, on) => {
   expect(m.ran.some(argv => argv[1] === 'claim')).toBe(false)
 })
 
-test('the map takes the pane\'s width; the bar and the slider stretch; the chips keep their own small size and wrap', async ($, on) => {
+test('the map takes the pane\'s width; the bar stretches; the chips keep their own small size and wrap', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)
   await start($)

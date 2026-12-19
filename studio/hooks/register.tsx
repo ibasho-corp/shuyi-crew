@@ -9,7 +9,9 @@
 //   the store-only `shuyi-crew status --pane --json`, never a project
 //   command.
 // - A press that would change the studio's state (the level) puts the
-//   person's words in the chat and does nothing else. The viewing
+//   person's words in the chat and does nothing else; so does a drop of
+//   the desktop's level knob (0099), whose words go in without the
+//   engine's consent, as a drag is no press it counts. The viewing
 //   controls change only what the person sees. A click on a worker on the
 //   desktop map, or on its dot on the terminal, opens that worker (0086):
 //   `$.ui.view`, else the app's split view, else a drafted line in the
@@ -39,7 +41,9 @@ import {
   mapAlt,
   mapAspect,
   mapSvg,
+  knobProps,
   nextBarSvg,
+  SLIDER_HEIGHT,
   sliderSvg,
   upNextAlt,
 } from './map'
@@ -55,7 +59,8 @@ import {
   groupName,
   isOlder,
   landedLine,
-  levelIndex,
+  levelInForce,
+  levelLine,
   needsYou,
   parseSnapshot,
   runName,
@@ -305,6 +310,67 @@ async function say($: any, text: string, pressed: string): Promise<void> {
   await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
 }
 
+/**
+ * The four stops as a row of plain buttons, the level in force lit: the
+ * terminal's, which has no `Svg`, and VS Code's under the slider, where a
+ * card over the bar would draw as its label (0099).
+ */
+function stopButtons(ui: { Box: any; Text: any; Button: any }, $: any, level: string | null) {
+  const { Box, Text, Button } = ui
+  const { index } = levelInForce(level)
+  return (
+    <Box flexDirection="row" columnGap={2}>
+      {LEVELS.map((stop, i) => (
+        <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
+          <Text color={i === index ? stop.color : 'text-secondary'} bold={i === index}>
+            {stop.label}
+          </Text>
+        </Button>
+      ))}
+    </Box>
+  )
+}
+
+/**
+ * The level the person last dropped the desktop's knob on (0099), and the
+ * snapshot's level then: a drop on the level in force, or on this one while
+ * the snapshot hasn't changed, says nothing.
+ */
+let dropped: { level: string | null; index: number } | null = null
+
+/** The latest choice not yet sent, and whether a send is on its way in. */
+let waiting: string | null = null
+let isSending = false
+
+/**
+ * Puts the person's latest choice in the chat (0099). A drop isn't a press
+ * the engine counts as the person's act, so the words go in as the person's
+ * (`asUser`) with no `consent`: the transcript names the plugin. A send
+ * waits while a turn is under way; drops made meanwhile replace one
+ * another, so a run of them comes in as one line, not a queue.
+ */
+function choose($: any, text: string): Promise<void> {
+  waiting = text
+  if (isSending) return Promise.resolve()
+  isSending = true
+  return (async () => {
+    try {
+      while (waiting !== null) {
+        const next = waiting
+        waiting = null
+        await $.prompt.submit({ text: next, asUser: true })
+      }
+    } catch {
+      waiting = null
+    } finally {
+      isSending = false
+    }
+  })()
+}
+
+/** How long the knob's drop waits on its words before it answers, in milliseconds: under a hook's time. */
+const DROP_WAIT_MS = 2000
+
 let isOpen = false
 let hasOpenedPane = false
 
@@ -427,6 +493,24 @@ export const register: Register = on => {
       )
     })
 
+    // The desktop knob's drop (0099): the stop it lands on, as the region
+    // posts it. Plain data from code, so checked; a stop that isn't one, or
+    // the level already in force, says nothing.
+    on('ui.message', async ($, e) => {
+      if (e.element !== 'level-knob') return {}
+      const data = e.data as { type?: unknown; stop?: unknown }
+      const stop = typeof data?.stop === 'number' && Number.isInteger(data.stop) ? LEVELS[data.stop] : undefined
+      if (data?.type !== 'drop' || stop === undefined) return {}
+      const now: Snapshot | null = await read($, snapshot)
+      const level = now?.level ?? null
+      const inForce = dropped !== null && dropped.level === level ? dropped.index : levelInForce(level).index
+      if (data.stop === inForce) return {}
+      dropped = { level, index: data.stop as number }
+      // Answer once the words are in, or after a moment if a turn holds them.
+      await Promise.race([choose($, `Set the level to ${stop.label}.`), $.clock.sleep(DROP_WAIT_MS)])
+      return {}
+    })
+
     on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
       const { Box, Text, Button } = $.ui.resolve(e)
       if (e.surface === 'mobile') return <Box />
@@ -483,11 +567,14 @@ export const register: Register = on => {
               </Text>
             ))}
             {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: its worker asks in its own session.</Text>}
+            <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
+            {stopButtons({ Box, Text, Button }, $, now.level)}
+            <Text dimColor>{levelLine(now.level)}</Text>
           </Box>
         )
       }
-      const { Svg } = $.ui.resolve(e)
-      const level = levelIndex(now.level)
+      const { Svg, Client } = $.ui.resolve(e) as any
+      const level = levelInForce(now.level)
       // An interactive Svg's frame is as tall as its `height`, else a
       // default the drawing shrinks into, so each is given one: the map
       // the pane's width and its own proportion, the bar and the slider
@@ -559,19 +646,27 @@ export const register: Register = on => {
           </Box>
           <Box flexDirection="column">
             <Text dimColor>How much I ask you</Text>
-            <Svg source={sliderSvg(level)} alt="How much I ask you" isInteractive height={20} />
-            <Box flexDirection="row">
-              {LEVELS.map((stop, i) => (
-                <Box key={`stop-${stop.word}`} width="25%" alignItems="center">
-                  <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
-                    <Text color={i === level ? stop.color : 'text-secondary'} bold={i === level}>
-                      {stop.label}
-                    </Text>
-                  </Button>
+            {/* The bar is the control (0099). On the desktop the drawing has
+                no knob: a region over it (knob.tsx) draws the knob and the
+                fill, follows the pointer, and posts the stop it is dropped
+                on. VS Code has no such region, so its drawing has the knob and
+                a row of the stops' buttons under it. */}
+            <Box key="slider" alignSelf="flex-start" flexDirection="column">
+              <Svg
+                source={sliderSvg(mapWidth, level.index, level.isDefault, e.surface !== 'desktop')}
+                alt={`How much I ask you: ${LEVELS[level.index]!.label}${level.isDefault ? ', the default' : ''}`}
+                isInteractive
+                width={mapWidth}
+                height={SLIDER_HEIGHT}
+              />
+              {e.surface === 'desktop' && Client !== undefined && (
+                <Box key="knob-over" position="absolute" top={0} left={0} width="100%" height="100%">
+                  <Client key="level-knob" module="./knob.tsx" props={knobProps(mapWidth, level.index, level.isDefault)} width="100%" height={2} />
                 </Box>
-              ))}
+              )}
             </Box>
-            <Text dimColor>{level === -1 ? 'No level is set yet.' : LEVELS[level]!.means}</Text>
+            {e.surface !== 'desktop' && stopButtons({ Box, Text, Button }, $, now.level)}
+            <Text dimColor>{levelLine(now.level)}</Text>
           </Box>
         </Box>
       )
