@@ -10,6 +10,14 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `announce --step` says every session watches its own pull request once
+  it opens it, waiter or not (`gh event listen --resource <its url>
+  --event com.github.pull_request.state.changed.v1`), sends
+  `[shuyi-landed]` to every session it told when it merges, and then
+  answers no `[shuyi-intent]` and no `[shuyi-reply]` that asks nothing;
+  a peer stops telling a session whose item landed and checks a peer's
+  item before a follow-up; a non-overlapping `[shuyi-intent]` gets no
+  answer (0113).
 - A game keeps its work items (`work/W-NNNN.md`) and decisions
   (`decisions/D-NNNN.ron`) one file per entry. `new work <title>` and
   `new decision <rule> --by <who> --words <said>` write one, its id

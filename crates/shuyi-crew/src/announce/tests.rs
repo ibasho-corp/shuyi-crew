@@ -789,6 +789,38 @@ fn the_step_keeps_a_landed_session_done_a_red_check_claimed_and_the_second_a_dra
     }
 }
 
+/// The guard for ticket 0113: every session watches its own pull request
+/// and says when it lands, a landed session answers no message that asks
+/// nothing, and a peer stops telling a landed session. Each rule is pinned
+/// by its command or its message shape, so a step that drops one fails.
+#[test]
+fn the_step_watches_its_own_pr_and_a_landed_session_goes_quiet() {
+    let flat = STEP.split_whitespace().collect::<Vec<_>>().join(" ");
+    for want in [
+        // Every session watches its own pull request, waiter or not.
+        "Every session watches its own pull request",
+        "whether or not a peer waits on it",
+        "`gh event listen --resource <its url> --event \
+         com.github.pull_request.state.changed.v1`",
+        "`gh pr view <its number> --json state,mergeCommit`",
+        "`cargo xtask tickets watch-own <item>`",
+        // On the merge, every session it told hears it.
+        "send `[shuyi-landed] <item> merged <sha>`",
+        "to every session you told",
+        "not only those that wait on you",
+        // A landed session answers no message that asks nothing.
+        "You answer no `[shuyi-intent]`, and no `[shuyi-reply]` that asks nothing",
+        // A peer drops a landed session, and checks before a follow-up.
+        "On a peer's `[shuyi-landed]`**, take that peer off the list you keep telling",
+        "check that each peer's item is still open",
+        "send nothing to one whose pull request merged or closed",
+        // A non-overlapping intent gets no answer.
+        "An `[shuyi-intent]` whose files don't overlap yours gets no answer",
+    ] {
+        assert!(flat.contains(want), "the step lacks `{want}`");
+    }
+}
+
 /// The `[shuyi-fix]` line the step shows is the one `shuyi-crew fix
 /// claim` prints, placeholder for placeholder.
 #[test]

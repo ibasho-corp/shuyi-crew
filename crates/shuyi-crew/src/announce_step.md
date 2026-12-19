@@ -45,10 +45,15 @@ repository's `shuyi-crew.ron` names its own `commands.sessions`.
   message didn't name (`announce` with `--file` or `--new` writes it),
   and a choice a session asked to hear (`tell me`), sent when you make
   it, before the code around it is finished.
+- **Before each follow-up**, check that each peer's item is still open
+  (`announce`'s row for it, or `gh pr view` of its pull request) and
+  send nothing to one whose pull request merged or closed, or that sent
+  you `[shuyi-landed]`: take it off the list you keep telling.
 - **Answering.** At your next step after an incoming `[shuyi-intent]`,
   compare its files with yours, and answer only on an overlap, in one
   line: `[shuyi-reply] <your item> → <its item>: me too: <files,
-  what>`. On **me too** the two agree who builds the shared piece (by
+  what>`. An `[shuyi-intent]` whose files don't overlap yours gets no
+  answer, no ack and no thanks, before or after a landing. On **me too** the two agree who builds the shared piece (by
   default the one further along; a tie goes to the lower id) and its
   shape; the other writes against it and lands second, and the answer
   names which lands second (*An agreement names its order*, below). On **tell me**
@@ -110,14 +115,36 @@ own name, as CI or the test runner prints it.
   finds the claim. Once the fix lands, `shuyi-crew fix release <check>
   --landed <its merge commit>`; if you stop first, `--gave-up`.
 
+### Watch your own pull request, and say when it lands
+
+- **Every session watches its own pull request** once it opens it,
+  whether or not a peer waits on it: the user merges on GitHub, and
+  nothing else wakes the session. Run, in the background, `gh event
+  listen --resource <its url> --event
+  com.github.pull_request.state.changed.v1`, and on its exit read the
+  state, `gh pr view <its number> --json state,mergeCommit`; listen
+  again while it is open. Shuyi Crew's own repository wraps both as
+  `cargo xtask tickets watch-own <item>`, which polls where `gh` has no
+  `event listen` and prints `landed <sha>`, `dropped` or `unknown:
+  <why>`.
+- **On the merge**, send `[shuyi-landed] <item> merged <sha>` (or
+  `[shuyi-landed] <item> dropped`) to every session you told: the
+  `tell` list of your `announce` and every peer you agreed with, not
+  only those that wait on you. Then stay done (below).
+- **On a peer's `[shuyi-landed]`**, take that peer off the list you
+  keep telling: its session is done, and is told nothing more.
+
 ### A landed session stays done
 
 - Once your item has landed and its `[shuyi-landed]` lines are sent,
   you take no new work from a peer: no fix, no new ticket, no new
   branch. Only the user gives you new work.
-- A peer's request then gets one line and nothing more: `[shuyi-reply]
-  <item>: done, merged <sha>; I take no new work: run shuyi-crew fix
-  who <check>, and claim it in a fresh session if nobody has`.
+- You answer no `[shuyi-intent]`, and no `[shuyi-reply]` that asks
+  nothing: no ack, no thanks, whatever its files.
+- A peer's request for work then gets one line and nothing more:
+  `[shuyi-reply] <item>: done, merged <sha>; I take no new work: run
+  shuyi-crew fix who <check>, and claim it in a fresh session if nobody
+  has`.
 - A promise you made that still needed work after your landing goes to
   whoever owns the fix. It never brings you back. `fix claim` refuses a
   branch whose pull request merged.

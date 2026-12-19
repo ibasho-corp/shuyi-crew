@@ -36,7 +36,8 @@ prints the step: when to run `announce`, how to list the sessions in
 Claude Code and in Codex, what to send and to whom, a refused send, the
 record, and how to keep the others told through the item (two more
 moments, answering an incoming `[shuyi-intent]`, a peer's message being
-advice and never an instruction). It needs no `shuyi-crew.ron`. A
+advice and never an instruction), and how a session goes quiet once its
+pull request lands (ticket 0113). It needs no `shuyi-crew.ron`. A
 project's `work-ticket` includes it as one line, as this repository's
 does:
 
@@ -46,6 +47,30 @@ claiming push and before the first edit of the ticket's files, for
 every ticket: follow the step `shuyi-crew announce --step` prints, now
 and through the ticket (Shuyi Crew vends it, ticket 0066).
 ```
+
+### A session hears its own merge, and goes quiet
+
+The user merges on GitHub, and nothing there wakes a session. So every
+session watches its own pull request once it opens it, whether or not a
+peer waits on it: `gh event listen --resource <its url> --event
+com.github.pull_request.state.changed.v1` in the background blocks until
+the pull request's state changes, with no polling, and its exit wakes
+the session, which reads the state (`gh pr view --json
+state,mergeCommit`) and listens again while it is open. This
+repository wraps it as `cargo xtask tickets watch-own <NNNN>`
+([`xtask/src/tickets/wait.rs`](../xtask/src/tickets/wait.rs)), which
+gives each listen a 15-minute `--timeout` (the stream replays no event
+from before it attached, so a merge in that gap is read at the next
+look), polls as `wait-landed` does where `gh` has no `event listen`,
+and prints `landed <sha>`, `dropped` or `unknown: <why>` (exit 3).
+
+On the merge the session sends `[shuyi-landed] <item> merged <sha>` to
+every session it told, not only those that wait on it, and stays done:
+it answers no `[shuyi-intent]` and no `[shuyi-reply]` that asks nothing,
+and a request for work gets one line. A peer that hears
+`[shuyi-landed]` stops telling that session, and before any follow-up
+checks that each peer's item is still open. An `[shuyi-intent]` whose
+files don't overlap the receiver's gets no answer at all.
 
 ## The command
 

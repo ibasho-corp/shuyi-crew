@@ -48,6 +48,7 @@ impl Runner for Fake {
         self.ran.borrow_mut().push(command.clone());
         let ok = |stdout: String| Ran {
             ok: true,
+            code: Some(0),
             stdout,
             stderr: String::new(),
         };
@@ -64,6 +65,7 @@ impl Runner for Fake {
         } else {
             Ran {
                 ok: false,
+                code: Some(1),
                 stdout: String::new(),
                 stderr: format!("not faked: {command}"),
             }

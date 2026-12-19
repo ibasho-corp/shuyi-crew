@@ -90,11 +90,13 @@ impl Runner for Fake {
         let command = format!("{program} {}", args.join(" "));
         let ok = |stdout: String| Ran {
             ok: true,
+            code: Some(0),
             stdout,
             stderr: String::new(),
         };
         let failed = |stderr: &str| Ran {
             ok: false,
+            code: Some(1),
             stdout: String::new(),
             stderr: stderr.to_owned(),
         };

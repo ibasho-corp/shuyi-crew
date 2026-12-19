@@ -243,7 +243,8 @@ this worktree's own build, never a global install (`AGENTS.md`,
 
    **Keep the other sessions told** as that step says: a file your
    opening message didn't name, a choice a session asked to hear, and
-   an answer to each incoming `[shuyi-intent]` that overlaps yours.
+   an answer to each incoming `[shuyi-intent]` that overlaps yours (one
+   that doesn't overlap gets no answer).
    On a **me too**, the answer names which side lands second (the owner
    of the shared piece lands first: that step's *An agreement names its
    order*); "whichever lands second does X" is refused, and answered
@@ -320,17 +321,28 @@ this worktree's own build, never a global install (`AGENTS.md`,
      line, not your memory, keeps them: it outlives a context compaction
      and is there for whoever lands the PR. Answer `[shuyi-reply] <yours>
      → <theirs>: ack waits`.
-   - **Watch your own PR** once it is open and has a `Waited on by:`
-     line: `cargo xtask tickets wait-landed <your id>` in the background.
-     Its exit wakes you when the user merges the PR on GitHub, which
-     wakes no session on its own.
-   - **Publish** when it lands: send each subscriber `[shuyi-landed]
-     <your id> merged <merge commit>`, or `[shuyi-landed] <your id>
-     dropped` when the PR closed unmerged, then clear the line. A
-     landing the session makes itself (`shuyi-crew land`, a conductor)
-     publishes at once. Exit 3: tell each subscriber
-     `[shuyi-landed] <your id> unknown: <what failed>`, which its step 1
-     reads as an exit 3.
+   - **Watch your own PR** once it is open, every PR, waiter or not
+     (ticket 0113): `cargo xtask tickets watch-own <your id>` in the
+     background. It waits on GitHub's event stream (`gh event listen
+     --resource <its url> --event
+     com.github.pull_request.state.changed.v1`), reads the state on each
+     event (`gh pr view --json state,mergeCommit`), listens again while
+     it is open, and polls as `wait-landed` does where `gh` has no
+     `event listen`. Its exit wakes you when the user merges the PR on
+     GitHub, which wakes no session on its own: it prints `landed
+     <sha>`, `dropped`, or `unknown: <why>` (exit 3).
+   - **Publish** when it lands: send `[shuyi-landed] <your id> merged
+     <merge commit>`, or `[shuyi-landed] <your id> dropped` when the PR
+     closed unmerged, to every session you told (step 2's `tell` list
+     and every peer you agreed with), not only the `Waited on by:` ones,
+     then clear that line. A landing the session makes itself
+     (`shuyi-crew land`, a conductor) publishes at once. Exit 3: tell
+     each subscriber `[shuyi-landed] <your id> unknown: <what failed>`,
+     which its step 1 reads as an exit 3.
+   - **A peer's `[shuyi-landed]`**: take that peer off the sessions you
+     keep telling. Before any follow-up `[shuyi-intent]`, check each
+     peer's item is still open (`announce`'s row, or `gh pr view` of its
+     PR), and send nothing to one that merged or closed.
 
    **Merge order** (0056). Merge order matters only when one PR fixes
    another's failure. A failure is a check that fails on `main`, on
@@ -358,7 +370,9 @@ this worktree's own build, never a global install (`AGENTS.md`,
      ready <this PR>`.
    - **Your PR merged** and its `[shuyi-landed]` lines are sent: this
      session takes no new work from a peer (no fix, no new ticket, no new
-     branch), only from the user. A peer's request gets one line,
+     branch), only from the user. It answers no `[shuyi-intent]`, and no
+     `[shuyi-reply]` that asks nothing. A peer's request for work gets
+     one line,
      `[shuyi-reply] <NNNN>: done, merged <sha>; I take no new work: run
      shuyi-crew fix who <check>, and claim it in a fresh session if
      nobody has`. A promise that still needed work after the landing goes

@@ -16,6 +16,13 @@
 //! this repository's branch `t<NNNN>-…` (after any `…/` prefix). A
 //! `Ticket NNNN: …` pull request writes the ticket and is not its work.
 //!
+//! `cargo xtask tickets watch-own` (ticket 0113) is a session's watch on
+//! its own pull request, waiter or not ([`watch_own`]): it waits on
+//! GitHub's event stream (`gh event listen`) rather than polling, and
+//! falls back to [`wait_landed`]'s poll where `gh` has no `event listen`.
+//! Its exit wakes the session at the merge, to send `[shuyi-landed]` to
+//! every session it told and then stay done.
+//!
 //! The rule ([`settle`]) is pure; the loop ([`wait_landed`]) reads through
 //! a [`Runner`] and a [`Clock`], so the tests fake both and never sleep.
 
@@ -299,9 +306,9 @@ impl Outcome {
     }
 }
 
-/// One poll: `git fetch origin main`, then `origin/main`'s tickets and
-/// every pull request of `origin`'s repository.
-fn poll(root: &Path, runner: &dyn Runner) -> Result<(Tickets, Vec<LandPr>), String> {
+/// One poll: `git fetch origin main`, then `origin/main`'s tickets, every
+/// pull request of `origin`'s repository, and its `owner/name`.
+fn poll(root: &Path, runner: &dyn Runner) -> Result<(Tickets, Vec<LandPr>, String), String> {
     git(runner, root, &["fetch", "--quiet", "origin", "main"])?;
     let tree = git(
         runner,
@@ -318,7 +325,7 @@ fn poll(root: &Path, runner: &dyn Runner) -> Result<(Tickets, Vec<LandPr>), Stri
     )?;
     let slug = repo_of(&git(runner, root, &["remote", "get-url", "origin"])?);
     let prs = read_prs(runner, root, &slug)?;
-    Ok((Tickets::from_tree(&tree), prs))
+    Ok((Tickets::from_tree(&tree), prs, slug))
 }
 
 /// `git <args>` in `dir`: its stdout, or why it failed.
@@ -417,7 +424,7 @@ pub fn wait_landed(
     loop {
         polls += 1;
         match poll(root, runner) {
-            Ok((on_main, prs)) => {
+            Ok((on_main, prs, _)) => {
                 failures = 0;
                 tickets = options
                     .ids
@@ -461,6 +468,285 @@ pub fn wait_landed(
             None => interval,
         };
         clock.sleep(pause);
+    }
+}
+
+// -- `watch-own` (ticket 0113) --
+
+/// The event `gh event listen` waits for: a pull request merged, closed,
+/// reopened, marked ready or made a draft.
+pub const PR_STATE_CHANGED: &str = "com.github.pull_request.state.changed.v1";
+
+/// How long one `gh event listen` waits, as its `--timeout`. The stream
+/// replays no event from before it attached, so a merge between the state
+/// read and the attach is heard only at the next read: this bounds that
+/// gap, and outlives no subscription (they expire after 24 hours).
+pub const LISTEN_TIMEOUT: &str = "900s";
+
+/// `gh event listen`'s exit code when its `--timeout` ran out first.
+pub const LISTEN_TIMED_OUT: i32 = 8;
+
+/// What `watch-own` was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchOptions {
+    /// The ticket whose pull request it watches.
+    pub id: String,
+    /// Seconds between two polls when it falls back to polling, and
+    /// between two failed tries.
+    pub interval: u64,
+}
+
+impl WatchOptions {
+    /// Reads `watch-own`'s arguments (after the words `tickets
+    /// watch-own`).
+    ///
+    /// # Errors
+    ///
+    /// Not exactly one id, a word that is neither, an `--interval`
+    /// without a number or below [`MIN_INTERVAL`]: why, for the usage
+    /// error.
+    pub fn parse(args: &[&str]) -> Result<Self, String> {
+        let mut id = None;
+        let mut interval = DEFAULT_INTERVAL;
+        let mut it = args.iter();
+        while let Some(word) = it.next() {
+            match *word {
+                "--interval" => {
+                    interval = it
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or("--interval takes a number of seconds")?;
+                }
+                word if word.len() == 4 && word.bytes().all(|b| b.is_ascii_digit()) => {
+                    if id.replace(word.to_owned()).is_some() {
+                        return Err("name one ticket id: a session watches its own".to_owned());
+                    }
+                }
+                other => return Err(format!("`{other}` is neither a ticket id nor a flag")),
+            }
+        }
+        let id = id.ok_or("name the ticket id whose pull request it watches")?;
+        if interval < MIN_INTERVAL {
+            return Err(format!(
+                "--interval {interval} is below {MIN_INTERVAL} s: one poll every {MIN_INTERVAL} s at most"
+            ));
+        }
+        Ok(Self { id, interval })
+    }
+}
+
+/// How `watch-own` ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Watched {
+    /// The pull request merged, at this commit when it is known.
+    Landed(Option<String>),
+    /// The pull request closed unmerged.
+    Dropped,
+    /// It couldn't watch: why.
+    Unknown(String),
+}
+
+impl Watched {
+    /// Its line: `landed <sha>`, `dropped` or `unknown: <why>`.
+    pub fn line(&self) -> String {
+        match self {
+            Self::Landed(Some(sha)) => format!("landed {sha}"),
+            Self::Landed(None) => "landed".to_owned(),
+            Self::Dropped => "dropped".to_owned(),
+            Self::Unknown(why) => format!("unknown: {why}"),
+        }
+    }
+
+    /// Its exit code: 0, or [`EXIT_UNKNOWN`].
+    pub fn code(&self) -> u8 {
+        match self {
+            Self::Unknown(_) => EXIT_UNKNOWN,
+            _ => 0,
+        }
+    }
+}
+
+/// Counts one failed try: `warn`s it, and gives up after [`FAILURES`] in a
+/// row; else sleeps `interval` before the next.
+fn failed(
+    failures: &mut u32,
+    why: &str,
+    interval: Duration,
+    clock: &dyn Clock,
+    warn: &mut dyn FnMut(&str),
+) -> Option<Watched> {
+    *failures += 1;
+    warn(&format!("try failed ({failures} in a row): {why}"));
+    if *failures >= FAILURES {
+        return Some(Watched::Unknown(format!(
+            "{FAILURES} tries in a row failed, the last: {why}"
+        )));
+    }
+    clock.sleep(interval);
+    None
+}
+
+/// Whether `gh` refused `event listen` as a command it doesn't know.
+fn no_event_listen(stderr: &str) -> bool {
+    stderr.contains("unknown command")
+}
+
+/// A pull request's state, from `gh pr view --json state,mergeCommit`.
+fn read_state(
+    runner: &dyn Runner,
+    root: &Path,
+    slug: &str,
+    number: u32,
+) -> Result<Watched, String> {
+    #[derive(Deserialize)]
+    struct Commit {
+        oid: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct View {
+        state: String,
+        merge_commit: Option<Commit>,
+    }
+    let number = number.to_string();
+    let args = [
+        "pr",
+        "view",
+        number.as_str(),
+        "--repo",
+        slug,
+        "--json",
+        "state,mergeCommit",
+    ];
+    let ran = runner.run(root, "gh", &args)?;
+    if !ran.ok {
+        return Err(format!(
+            "`gh pr view {number}` failed: {}",
+            ran.stderr.trim()
+        ));
+    }
+    let view: View = serde_json::from_str(&ran.stdout)
+        .map_err(|e| format!("`gh pr view {number}` gave no state ({e})"))?;
+    Ok(match view.state.as_str() {
+        "MERGED" => Watched::Landed(view.merge_commit.map(|c| c.oid)),
+        "CLOSED" => Watched::Dropped,
+        // Still open: [`watch_own`] listens again.
+        _ => Watched::Unknown(format!("PR #{number} is {}", view.state)),
+    })
+}
+
+/// Watches ticket `options.id`'s own pull request, in the repository at
+/// `root`, until it merges or closes. It finds the pull request as
+/// `wait-landed` does ([`settle`]: one already merged or closed answers at
+/// once), then waits on GitHub's event stream, `gh event listen --resource
+/// <its url> --event` [`PR_STATE_CHANGED`], which blocks until the state
+/// changes or [`LISTEN_TIMEOUT`] runs out, and reads the state then (`gh
+/// pr view`). A change that leaves it open, or no change, listens again,
+/// at most once every [`MIN_INTERVAL`] seconds.
+/// Where `gh` has no `event listen`, it polls as [`wait_landed`] does.
+/// [`FAILURES`] failed tries in a row, or no pull request to watch, are
+/// [`Watched::Unknown`].
+pub fn watch_own(
+    root: &Path,
+    options: &WatchOptions,
+    runner: &dyn Runner,
+    clock: &dyn Clock,
+    warn: &mut dyn FnMut(&str),
+) -> Watched {
+    let id = options.id.as_str();
+    let interval = Duration::from_secs(options.interval);
+    let mut failures = 0;
+    let (slug, number) = loop {
+        match poll(root, runner) {
+            Ok((on_main, prs, slug)) => {
+                let settled = settle(id, on_main.done.contains(id), &prs);
+                match (settled.state, settled.pr) {
+                    (State::Landed, _) => return Watched::Landed(settled.merge_commit),
+                    (State::Dropped, _) => return Watched::Dropped,
+                    (State::Waiting, Some(number)) => break (slug, number),
+                    _ => {
+                        return Watched::Unknown(format!(
+                            "{id} has no pull request to watch ({}): open it first",
+                            settled.why
+                        ));
+                    }
+                }
+            }
+            Err(why) => {
+                if let Some(out) = failed(&mut failures, &why, interval, clock, warn) {
+                    return out;
+                }
+            }
+        }
+    };
+    failures = 0;
+    let url = format!("https://github.com/{slug}/pull/{number}");
+    let listen = [
+        "event",
+        "listen",
+        "--resource",
+        url.as_str(),
+        "--event",
+        PR_STATE_CHANGED,
+        "--timeout",
+        LISTEN_TIMEOUT,
+    ];
+    loop {
+        let started = clock.now();
+        let heard = match runner.run(root, "gh", &listen) {
+            Ok(ran) if ran.ok || ran.code == Some(LISTEN_TIMED_OUT) => Ok(()),
+            Ok(ran) if no_event_listen(&ran.stderr) => {
+                warn(&format!(
+                    "gh has no `event listen`: polling PR #{number} every {} s",
+                    options.interval
+                ));
+                return fallback(root, options, runner, clock, warn);
+            }
+            Ok(ran) => Err(format!("`gh event listen` failed: {}", ran.stderr.trim())),
+            Err(why) => Err(why),
+        };
+        let state = heard.and_then(|()| read_state(runner, root, &slug, number));
+        match state {
+            Ok(Watched::Unknown(still)) => {
+                failures = 0;
+                warn(&format!("open: {still}, listening again"));
+                let spent = clock.now().saturating_sub(started);
+                let rest = Duration::from_secs(MIN_INTERVAL).saturating_sub(spent);
+                if !rest.is_zero() {
+                    clock.sleep(rest);
+                }
+            }
+            Ok(settled) => return settled,
+            Err(why) => {
+                if let Some(out) = failed(&mut failures, &why, interval, clock, warn) {
+                    return out;
+                }
+            }
+        }
+    }
+}
+
+/// `watch-own` without `gh event listen`: [`wait_landed`]'s poll, on the
+/// one id.
+fn fallback(
+    root: &Path,
+    options: &WatchOptions,
+    runner: &dyn Runner,
+    clock: &dyn Clock,
+    warn: &mut dyn FnMut(&str),
+) -> Watched {
+    let polling = Options {
+        ids: vec![options.id.clone()],
+        interval: options.interval,
+        timeout: None,
+        json: false,
+    };
+    let outcome = wait_landed(root, &polling, runner, clock, warn);
+    match outcome.tickets.into_iter().next() {
+        Some(t) if t.state == State::Landed => Watched::Landed(t.merge_commit),
+        Some(t) if t.state == State::Dropped => Watched::Dropped,
+        Some(t) => Watched::Unknown(t.why),
+        None => Watched::Unknown("the poll read no ticket".to_owned()),
     }
 }
 
