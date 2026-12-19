@@ -60,13 +60,22 @@ type Machine = {
   splits?: unknown[]
   filled?: string[]
   toasts?: string[]
+  /** Every command the mod registered, and every pane it opened (0108). */
+  commands?: string[]
+  opened?: string[]
 }
 
 /** Stands for the engine and the machine beneath the mod. */
 function machine(on: any, m: Machine) {
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('command.register', () => ({ value: { command: 'studio' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', (_: unknown, e: { name?: string }) => {
+    m.commands?.push(String(e.name))
+    return { value: { command: 'studio' } }
+  })
+  on('ui.open', (_: unknown, e: { id?: string }) => {
+    m.opened?.push(String(e.id))
+    return { value: { isPlaced: true } }
+  })
   on('ui.toast', (_: unknown, e: { text?: string }) => {
     m.toasts?.push(String(e.text ?? JSON.stringify(e)))
     return { value: undefined }
@@ -187,6 +196,41 @@ test('in a repository without shuyi-crew.ron the plugin draws nothing and runs n
       await ui.unmount()
     }
   }
+})
+
+test('in a repository without shuyi-crew.ron no hook does anything: no /studio, no shuyi-crew on a turn\'s end or a refused edit, no row, no knob to drop (0108)', async ($, on) => {
+  const m: Machine = { hasRon: false, ran: [], said: [], commands: [], opened: [] }
+  machine(on, m)
+  let id = ''
+  on('tool.call', (_: unknown, e: { tool_use_id: string }) => {
+    id = e.tool_use_id
+    return { deny: 'refused: this write needs what another run holds:\n  own:rules.txt is held exclusively' }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  on('command.run', () => ({ text: 'the engine answers' }))
+  await start($)
+  expect(m.commands).toEqual([])
+  expect(((await $.command.run({ command: 'studio', args: '' } as any)) as { text?: string }).text).toBe('the engine answers')
+  expect(m.opened).toEqual([])
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  await $.tool.call({ tool: 'Edit', file_path: 'rules.txt', old_string: 'a', new_string: 'b' } as any)
+  expect(m.ran.filter(argv => argv[0] === 'shuyi-crew')).toEqual([])
+  expect(m.said).toEqual([])
+  const row = {
+    plugin: 'shuyi-studio',
+    component: 'ToolUse',
+    requestId: id,
+    props: { tool_use_id: id, tool: 'Edit', input: { file_path: 'rules.txt' }, isRunning: false, isErrored: true, isInterrupted: false },
+  } as const
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...row, surface } as any)
+    expect(await ui.find({ type: 'Text' })).toBe(undefined)
+    await ui.unmount()
+  }
+  // A knob's drop comes only from its region on the pane, and none is drawn.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(elements(await pane.drawn()).find(el => el.key === 'level-knob')).toBe(undefined)
+  await pane.unmount()
 })
 
 test('the pane draws the goal, the map, up next and the level on desktop and VS Code', async ($, on) => {
