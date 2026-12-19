@@ -10,6 +10,11 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A `git commit` through Claude Code's `PowerShell` tool is claimed and
+  checked before it runs, as one through `Bash` is: Shuyi Studio's hooks
+  file runs `hook claude-code PreToolUse` for it, and the command is
+  read with PowerShell's quoting (`\` in a path, backtick escapes,
+  here-strings) (0105).
 - `hook`'s claims and checks are for the worktree a path is in, never
   the checkout the session's `cwd` names: an edit of a file under
   another worktree is checked for that worktree's branch, a commit's

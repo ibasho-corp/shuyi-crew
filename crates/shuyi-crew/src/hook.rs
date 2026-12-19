@@ -351,6 +351,11 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
                 (Harness::ClaudeCode | Harness::Codex, "Bash") | (Harness::GrokBuild, "Shell") => {
                     call.shell(tool_input["command"].as_str().unwrap_or_default())
                 }
+                // Claude Code's PowerShell tool, on Windows (ticket 0105).
+                (Harness::ClaudeCode, "PowerShell") => call.shell_in(
+                    tool_input["command"].as_str().unwrap_or_default(),
+                    Shell::PowerShell,
+                ),
                 (Harness::Codex, "apply_patch") => call.edit(&patch_paths(tool_input)),
                 (
                     Harness::ClaudeCode | Harness::Codex,
@@ -417,10 +422,15 @@ struct Call<'a> {
 }
 
 impl Call<'_> {
-    /// A shell command: a `git commit` in it claims, in process, every
-    /// path the worktree would commit, and a refusal denies it.
+    /// A POSIX shell command: see [`Call::shell_in`].
     fn shell(&self, command: &str) -> Result<Answer, String> {
-        let calls = git_calls(command);
+        self.shell_in(command, Shell::Posix)
+    }
+
+    /// A `shell` command: a `git commit` in it claims, in process, every
+    /// path the worktree would commit, and a refusal denies it.
+    fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
+        let calls = git_calls_in(command, shell);
         let Some(commit) = calls.iter().find(|c| c.sub == "commit") else {
             // A push serves nothing yet (3719's).
             return Ok(Answer::Nothing);
@@ -828,9 +838,29 @@ pub struct GitCall {
 /// `echo git commit` isn't one. A `cd` segment (`cd`, `pushd`,
 /// `Set-Location`...) moves the calls after it that run only where it ran
 /// ([`cd_sure`]); one they may run without leaves them `lost` (ticket
-/// 0101).
-pub fn git_calls(command: &str) -> Vec<GitCall> {
-    let segments = segments(command);
+/// 0101). Read as a POSIX shell reads it; [`git_calls_in`] names the shell.
+#[cfg(test)]
+fn git_calls(command: &str) -> Vec<GitCall> {
+    git_calls_in(command, Shell::Posix)
+}
+
+/// The shell a command is read as: its quotes and escapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    /// `sh`/`bash`: `\` escapes, `'...'` is literal, `"..."` takes `\`.
+    Posix,
+    /// PowerShell (ticket 0105): `\` is a path's separator, never an
+    /// escape; a backtick escapes, outside quotes and in `"..."`; `''` in
+    /// `'...'` and `""` in `"..."` are the quote itself; a here-string
+    /// (`@'` or `@"`, a newline, ..., a newline and `'@` or `"@`) is one
+    /// word. A `$` in `"..."` is left as written: the reader expands no
+    /// variable, and a `cd` to one is lost.
+    PowerShell,
+}
+
+/// [`git_calls`] of a command read as `shell` reads it.
+pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
+    let segments = segments(command, shell);
     let mut calls = Vec::new();
     for (j, (words, _)) in segments.iter().enumerate() {
         let Some(mut call) = git_call(words) else {
@@ -972,48 +1002,45 @@ fn is_assignment(word: &str) -> bool {
 }
 
 /// `command`'s segments, each its words, quotes taken off, and what
-/// follows it. A newline after `&&`, `||` or `|` continues the line.
-fn segments(command: &str) -> Vec<(Vec<String>, Sep)> {
+/// follows it, read as `shell` reads it. A newline after `&&`, `||` or `|`
+/// continues the line.
+fn segments(command: &str, shell: Shell) -> Vec<(Vec<String>, Sep)> {
     let mut segments = Vec::new();
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
-    let mut chars = command.chars().peekable();
+    let mut chars = command.chars().collect::<Vec<_>>().into_iter().peekable();
     let end_word = |words: &mut Vec<String>, word: &mut String, in_word: &mut bool| {
         if *in_word {
             words.push(std::mem::take(word));
             *in_word = false;
         }
     };
+    // The escape character: `\` in a POSIX shell, a backtick in PowerShell.
+    let escape = match shell {
+        Shell::Posix => '\\',
+        Shell::PowerShell => '`',
+    };
+    let ps = shell == Shell::PowerShell;
     while let Some(c) = chars.next() {
         match c {
-            '\'' => {
+            // A PowerShell here-string: `@'` or `@"`, then a newline, to a
+            // line that starts with the quote and `@`.
+            '@' if ps && !in_word && here_string(&chars).is_some() => {
                 in_word = true;
-                for q in chars.by_ref() {
-                    if q == '\'' {
-                        break;
-                    }
-                    word.push(q);
-                }
+                chars = read_here_string(chars, &mut word);
             }
-            '"' => {
+            '\'' | '"' => {
                 in_word = true;
-                while let Some(q) = chars.next() {
-                    match q {
-                        '"' => break,
-                        '\\' => {
-                            if let Some(n) = chars.next() {
-                                word.push(n);
-                            }
-                        }
-                        _ => word.push(q),
-                    }
-                }
+                read_quoted(&mut chars, &mut word, c, shell, escape);
             }
-            '\\' => {
-                in_word = true;
-                // A `\` and a newline is a line continuation.
+            c if c == escape => {
+                // An escape and a newline is a line continuation.
+                if chars.peek() == Some(&'\r') {
+                    chars.next();
+                }
                 if let Some(n) = chars.next().filter(|n| *n != '\n') {
+                    in_word = true;
                     word.push(n);
                 }
             }
@@ -1050,6 +1077,60 @@ fn segments(command: &str) -> Vec<(Vec<String>, Sep)> {
         segments.push((words, Sep::Then));
     }
     segments
+}
+
+/// The characters of a shell command still to read.
+type Chars = std::iter::Peekable<std::vec::IntoIter<char>>;
+
+/// Reads a quoted text into `word`, its opening `quote` read: `'...'` is
+/// literal, `"..."` takes `escape`; PowerShell's `''` and `""` are the
+/// quote itself.
+fn read_quoted(chars: &mut Chars, word: &mut String, quote: char, shell: Shell, escape: char) {
+    let ps = shell == Shell::PowerShell;
+    while let Some(q) = chars.next() {
+        match q {
+            q if q == quote && ps && chars.peek() == Some(&quote) => {
+                chars.next();
+                word.push(quote);
+            }
+            q if q == quote => break,
+            q if q == escape && quote == '"' => {
+                if let Some(n) = chars.next() {
+                    word.push(n);
+                }
+            }
+            _ => word.push(q),
+        }
+    }
+}
+
+/// Reads the PowerShell here-string `chars` opens after its `@` (its
+/// quote, blanks and a newline, its text, a newline and the quote and
+/// `@`) into `word`, and returns what follows it.
+fn read_here_string(chars: Chars, word: &mut String) -> Chars {
+    let rest: String = chars.collect();
+    let quote = rest.chars().next().unwrap_or('\'');
+    let body = rest[quote.len_utf8()..].trim_start_matches([' ', '\t', '\r']);
+    let body = body.strip_prefix('\n').unwrap_or(body);
+    let close = format!("\n{quote}@");
+    let (text, after) = match body.find(&close) {
+        Some(at) => (&body[..at], &body[at + close.len()..]),
+        // Unclosed: it runs to the end.
+        None => (body, ""),
+    };
+    word.push_str(text.strip_suffix('\r').unwrap_or(text));
+    after.chars().collect::<Vec<_>>().into_iter().peekable()
+}
+
+/// The quote of the PowerShell here-string that `rest`, the text after an
+/// `@`, opens: `'` or `"`, then only blanks to a newline.
+fn here_string(rest: &Chars) -> Option<char> {
+    let mut ahead = rest.clone();
+    let quote = ahead.next().filter(|q| matches!(q, '\'' | '"'))?;
+    ahead
+        .find(|c| !matches!(c, ' ' | '\t' | '\r'))
+        .filter(|c| *c == '\n')
+        .map(|_| quote)
 }
 
 /// A `git add`'s pathspecs: the words of `args` that aren't options, and
@@ -1339,6 +1420,45 @@ mod tests {
             git_calls("git commit -m \"a && b\"")[0].args,
             ["-m", "a && b"]
         );
+    }
+
+    #[test]
+    fn powershell_is_read_with_its_own_quotes_and_escapes() {
+        let ps = |command: &str| git_calls_in(command, Shell::PowerShell);
+        // `\` is a path's separator, never an escape.
+        assert_eq!(
+            ps(r"git add crates\a\b.rs; git commit -m x")[0].args,
+            [r"crates\a\b.rs"]
+        );
+        let calls = ps(r"Set-Location ..\w; git commit");
+        assert_eq!(
+            (calls[0].dirs.clone(), calls[0].lost),
+            (vec![r"..\w".to_owned()], false)
+        );
+        // A backtick escapes, outside quotes and in `"..."`; `$` stays.
+        assert_eq!(ps("git add a` b.rs")[0].args, ["a b.rs"]);
+        assert_eq!(
+            ps("git commit -m \"a `\"b`\" \"\"c\"\" $x; d\"")[0].args,
+            ["-m", "a \"b\" \"c\" $x; d"]
+        );
+        assert_eq!(ps("git commit -m 'it''s; ok'")[0].args, ["-m", "it's; ok"]);
+        // A backtick at a line's end continues it.
+        assert_eq!(ps("git commit `\r\n  -m x")[0].args, ["-m", "x"]);
+        // A here-string is one word, its quotes and separators kept.
+        let message = "git commit -m @'\r\nit's; a && b\r\ngit push\r\n'@; git status";
+        let calls = ps(message);
+        assert_eq!(
+            calls.iter().map(|c| c.sub.as_str()).collect::<Vec<_>>(),
+            ["commit", "status"]
+        );
+        assert_eq!(calls[0].args, ["-m", "it's; a && b\r\ngit push"]);
+        assert_eq!(ps("git commit -m @\"\nx\n\"@")[0].args, ["-m", "x"]);
+        // Not a here-string: `@` then a quoted word.
+        assert_eq!(ps("git commit -m @'x'")[0].args, ["-m", "@x"]);
+        // A `cd` to a variable is lost, as in a POSIX shell.
+        assert!(ps("Set-Location $env:W; git commit")[0].lost);
+        // The POSIX reader still takes `\` as an escape.
+        assert_eq!(git_calls(r"git add a\ b.rs")[0].args, ["a b.rs"]);
     }
 
     #[test]

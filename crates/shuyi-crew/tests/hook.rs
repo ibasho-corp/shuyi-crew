@@ -415,6 +415,69 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
     );
 }
 
+/// A commit through Claude Code's `PowerShell` tool is read with
+/// PowerShell's quoting, claimed when free and denied when held, as one
+/// through `Bash` is (ticket 0105).
+#[test]
+fn a_commit_through_the_powershell_tool_is_claimed_or_denied_as_through_bash() {
+    let main = folder("powershell/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    let ps = |cwd: &Path, command: &str| {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "cwd": cwd.to_string_lossy(),
+            "tool_name": "PowerShell",
+            "tool_input": {"command": command, "description": "commit"},
+        })
+    };
+    // A PowerShell path: `\` between its parts on Windows, where git takes
+    // it so; `/` elsewhere.
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    // `a` commits `new.rs`, added from `sub` with a here-string message:
+    // it is free, so the hook claims it, for `a`'s branch, and passes.
+    fs::write(a.join("new.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    let command =
+        format!("Set-Location sub; git add ..{sep}new.rs; git commit -m @'\nit's new\n'@");
+    assert_eq!(hook(&a, "claude-code", "PreToolUse", &ps(&a, &command)), "");
+    let claims = fs::read_to_string(store(&a).join("claims.ron")).unwrap_or_default();
+    assert!(claims.contains("own:new.rs"), "{claims}");
+    assert!(
+        claims.contains("branch: \"a\""),
+        "for `a`'s branch: {claims}"
+    );
+    // `b`'s commit of the same path, through PowerShell, is denied with
+    // the CLI's two texts.
+    fs::write(b.join("new.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    let said = hook(
+        &b,
+        "claude-code",
+        "PreToolUse",
+        &ps(
+            &b,
+            &format!("git add .{sep}new.rs; git commit -m \"b's `\"new`\"\""),
+        ),
+    );
+    assert!(is_deny("claude-code", &said), "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
+    assert!(
+        v["systemMessage"]
+            .as_str()
+            .is_some_and(|s| s.ends_with("Nothing for you to do.")),
+        "{said}"
+    );
+    // What isn't a commit passes.
+    for command in ["git status", "Write-Output 'git commit'"] {
+        assert_eq!(
+            hook(&b, "claude-code", "PreToolUse", &ps(&b, command)),
+            "",
+            "{command}"
+        );
+    }
+}
+
 /// The journal's events of `kind`, read from `dir`'s store.
 fn events_of(dir: &Path, kind: &str) -> Vec<Value> {
     fs::read_to_string(store(dir).join("journal.jsonl"))
@@ -1070,6 +1133,10 @@ fn the_plugins_hooks_file_calls_one_command_with_short_timeouts_and_never_loosen
     assert_eq!(commit.2.as_deref(), Some("Bash(git *)"));
     assert_eq!(commit.4, 30, "a commit's claim is pushed");
     assert_eq!(commit.3, ["hook", "claude-code", "PreToolUse"]);
+    // Claude Code's PowerShell tool, the Bash hook's twin (ticket 0105).
+    let ps = find("PreToolUse", "PowerShell");
+    assert_eq!(ps.2.as_deref(), Some("PowerShell(git *)"));
+    assert_eq!((&ps.3, ps.4), (&commit.3, commit.4));
     let edit = find("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit");
     assert_eq!(edit.4, 5);
     assert_eq!(edit.3, ["hook", "claude-code", "PreToolUse"]);
@@ -1100,18 +1167,19 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
             "tool_use_id": "toolu_1",
         })
     };
-    let bash = |cwd: &Path, command: &str| {
+    let shell = |tool: &str, cwd: &Path, command: &str| {
         json!({
             "session_id": "s1",
             "transcript_path": "t.jsonl",
             "hook_event_name": "PreToolUse",
             "permission_mode": "default",
             "cwd": cwd.to_string_lossy(),
-            "tool_name": "Bash",
+            "tool_name": tool,
             "tool_input": {"command": command, "description": "commit"},
             "tool_use_id": "toolu_2",
         })
     };
+    let bash = |cwd: &Path, command: &str| shell("Bash", cwd, command);
     let stop = |cwd: &Path| {
         json!({
             "session_id": "s1",
@@ -1123,6 +1191,11 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
     };
     let input_for = |cwd: &Path, event: &str, matcher: &str| match (event, matcher) {
         ("PreToolUse", "Bash") => vec![bash(cwd, "git commit -m x")],
+        ("PreToolUse", "PowerShell") => vec![shell(
+            "PowerShell",
+            cwd,
+            "Set-Location .; git commit -m @'\nit's x\n'@",
+        )],
         ("PreToolUse", _) => matcher
             .split('|')
             .map(|tool| edit(cwd, tool, "rules.txt"))
@@ -1159,7 +1232,7 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
         if event != "PreToolUse" {
             continue;
         }
-        if matcher == "Bash" {
+        if matcher == "Bash" || matcher == "PowerShell" {
             fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
             git(&b, &["add", "rules.txt"]);
         }
