@@ -10,6 +10,11 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A `git commit` through Claude Code's `PowerShell` tool is claimed and
+  checked before it runs, as one through `Bash` is: Shuyi Studio's hooks
+  file runs `hook claude-code PreToolUse` for it, and the command is
+  read with PowerShell's quoting (`\` in a path, backtick escapes,
+  here-strings) (0105).
 - `step --harness <h>` does the conductor's bookkeeping in one call,
   safe to repeat: it removes the landed items' worktrees (never forced),
   plans, and for each item admitted makes its worktree `.worktrees/<item>`
