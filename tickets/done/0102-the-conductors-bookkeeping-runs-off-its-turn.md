@@ -111,11 +111,8 @@ you?
 
 ## Completion notes
 
-`shuyi-crew step --harness <h>` is the step: it journals the handles
-(`--handle <item>=<handle>`, a `session` event) and the usage
-(`--usage <handle> --tokens --tool-calls --wall-ms`) it is given, all
-checked before any is written; fetches `origin` for a project landing by
-pull request; removes the worktrees of the starts it made whose item
+`shuyi-crew step --harness <h>` is the step: it fetches `origin` for a
+project landing by pull request; removes the worktrees of the starts it made whose item
 landed (`git worktree remove`, never forced: one git refuses is `kept`
 and tried again); plans; and for each item admitted makes
 `.worktrees/<item>` in the conductor's checkout (the folder ignores
@@ -127,17 +124,25 @@ worker's whole prompt (`conduct::worker_prompt`, the brief of
 left to the skill's judgment), `unlaunched` (starts with no handle yet),
 `not_started` with why, `removed`, `kept` and `notes`. A lock in the
 store keeps two steps of one clone from both starting an item. `watch
---until-event --harness <h>` runs it before it exits and `course
---harness <h>` after it answers, each printing its answer as the last
-line, a failed step as a line with `error`. The conduct skill's wake
-turn is now the user, the launches, one `step` call with the handles and
-usage, and the watcher; it reads `journal-events.md` only for an event
-the step doesn't settle.
+--until-event --harness <h>` runs it before it exits, and `course
+--harness <h>` runs it and answers with its plan (one plan, not two),
+each printing its answer as the last line, a failed step as a line with
+`error`. `shuyi-crew journal sessions` journals the handles (`--handle
+<item>=<handle>`, a `session` event) and the usage (`--usage <handle>
+--tokens --tool-calls --wall-ms`) it is given, all checked before any
+is written, and plans nothing. The conduct skill's wake turn is now the
+user, the launches, `journal sessions`, and the watcher; the start runs
+`course` in the background; it reads `journal-events.md` only for an
+event the step doesn't settle.
 
 Choices a reader wouldn't expect:
-- **The handles and usage call is `step` itself**, with flags: it
-  records them, then takes the step, so a slot freed meanwhile is filled
-  in the same call. A usage is keyed by the session's handle to the
+- **The handles and usage call is `journal sessions`, and plans
+  nothing.** A first cut had it as `step` with flags, but on the demo a
+  plan takes about 14 seconds (each project command starts PowerShell),
+  all of it inside the conductor's turn; the watcher's step fills a slot
+  freed meanwhile instead. For the same reason the skill runs `course`
+  in the background, and `course --harness` answers with the step's plan
+  rather than planning twice (41 seconds before, on the demo). A usage is keyed by the session's handle to the
   start that handle is on, open or closed, and carries the handle
   (`usage.session`), so it is journaled once however late it comes; the
   role is the worker's for a start's first handle, a successor's after.

@@ -1,11 +1,14 @@
 //! `shuyi-crew step` (ticket 0102): the conductor's bookkeeping, one
 //! command safe to repeat, so a conductor's turn only answers the user and
-//! launches. It records the sub-agents' handles and each ended session's
-//! usage it is given, removes the worktrees of the items that landed,
-//! plans, and for each item admitted makes its worktree and branch and
-//! journals its start; then it prints each launch ready to send, as
-//! `shuyi-crew/step/v1` JSON on one line (`schemas/step.v1.json`).
-//! `watch --until-event` and `course` run it when given `--harness`.
+//! launches. It removes the worktrees of the items that landed, plans, and
+//! for each item admitted makes its worktree and branch and journals its
+//! start; then it prints each launch ready to send, as `shuyi-crew/step/v1`
+//! JSON on one line (`schemas/step.v1.json`). `watch --until-event` and
+//! `course` run it when given `--harness`, in the conductor's background.
+//!
+//! `shuyi-crew journal sessions` is the one call the conductor's turn makes
+//! itself: it journals the sub-agents' handles and each ended session's
+//! usage, and plans nothing, so it takes no time of the turn.
 //!
 //! Only the conductor's session launches a sub-agent: this command never
 //! does, and never resumes an idle run on its own (its `resume` rows are
@@ -36,23 +39,38 @@ use crate::store::{
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew step --harness <h> [--agents <n>] [--handle <item>=<handle>]...
-            [--usage <handle> [--tokens <n>] [--tool-calls <n>] [--wall-ms <n>]]...
+\x20 shuyi-crew step --harness <h> [--agents <n>]
                                   the conductor's bookkeeping, safe to repeat
-                                  (docs/course.md): journal each sub-agent's
-                                  <handle> on <item>'s open start, and each
-                                  ended session's usage, keyed to the start
-                                  its <handle> is on, given late or not;
-                                  remove the worktrees of the items that
-                                  landed (never forced); plan; and for each
-                                  item admitted make its worktree and branch
-                                  and journal its start. Prints each launch
-                                  ready to send, with the worker's prompt
-                                  (shuyi-crew/step/v1 JSON, one line)
+                                  (docs/course.md): remove the worktrees of
+                                  the items that landed (never forced); plan;
+                                  and for each item admitted make its
+                                  worktree and branch and journal its start.
+                                  Prints each launch ready to send, with the
+                                  worker's prompt (shuyi-crew/step/v1 JSON,
+                                  one line)
+  shuyi-crew journal sessions [--handle <item>=<handle>]...
+            [--usage <handle> [--tokens <n>] [--tool-calls <n>] [--wall-ms <n>]]...
+            [--harness <h>]
+                                  journal each sub-agent's <handle> on
+                                  <item>'s open start, and each ended
+                                  session's usage, only what its harness
+                                  reported, keyed to the start its <handle>
+                                  is on, given late or not, once; plans
+                                  nothing. --harness: for a start no `step`
+                                  made
 ";
 
 /// The folder of the worktrees `step` makes, in the conductor's checkout.
 pub const WORKTREES: &str = ".worktrees";
+
+/// What this module runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed {
+    /// `step`.
+    Step(Args),
+    /// `journal sessions`.
+    Sessions(Sessions),
+}
 
 /// `step`'s arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +79,13 @@ pub struct Args {
     pub harness: String,
     /// The user's agent count.
     pub agents: Option<u32>,
+}
+
+/// `journal sessions`'s arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sessions {
+    /// The harness of a start no `step` made.
+    pub harness: Option<String>,
     /// Each sub-agent's handle, by item.
     pub handles: Vec<(String, String)>,
     /// Each ended session's numbers, by its handle.
@@ -81,22 +106,25 @@ pub struct Given {
     pub wall_ms: Option<u64>,
 }
 
-/// `words` as `step`'s arguments: `None` when they are another
-/// subcommand's.
-pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
-    let ["step", flags @ ..] = words else {
-        return None;
-    };
-    Some(flags_of(flags))
+/// `words` as `step`'s or `journal sessions`'s arguments: `None` when
+/// they are another subcommand's.
+pub fn parse(words: &[&str]) -> Option<Result<Parsed, String>> {
+    match words {
+        ["step", flags @ ..] => Some(step_flags(flags).map(Parsed::Step)),
+        ["journal", "sessions", flags @ ..] => Some(sessions_flags(flags).map(Parsed::Sessions)),
+        _ => None,
+    }
 }
 
-/// A whole number of `flag`'s.
-fn number(flag: &str, n: &str) -> Result<u64, String> {
+/// `--agents <n>`'s count.
+fn count(n: &str) -> Result<u32, String> {
     n.parse()
-        .map_err(|_| format!("`{flag}` takes a whole number, not `{n}`"))
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("`--agents` takes a whole number from 1, not `{n}`"))
 }
 
-fn flags_of(mut flags: &[&str]) -> Result<Args, String> {
+fn step_flags(mut flags: &[&str]) -> Result<Args, String> {
     let mut args = Args::default();
     let mut harness = None;
     loop {
@@ -107,10 +135,30 @@ fn flags_of(mut flags: &[&str]) -> Result<Args, String> {
                 rest
             }
             ["--agents", n, rest @ ..] if args.agents.is_none() => {
-                args.agents =
-                    Some(n.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
-                        format!("`--agents` takes a whole number from 1, not `{n}`")
-                    })?);
+                args.agents = Some(count(n)?);
+                rest
+            }
+            [other, ..] => return Err(format!("`step` doesn't take `{other}`")),
+        };
+    }
+    args.harness = harness
+        .ok_or_else(|| "`step` takes `--harness <h>`: the harness the workers run in".to_owned())?;
+    Ok(args)
+}
+
+/// A whole number of `flag`'s.
+fn number(flag: &str, n: &str) -> Result<u64, String> {
+    n.parse()
+        .map_err(|_| format!("`{flag}` takes a whole number, not `{n}`"))
+}
+
+fn sessions_flags(mut flags: &[&str]) -> Result<Sessions, String> {
+    let mut args = Sessions::default();
+    loop {
+        flags = match flags {
+            [] => break,
+            ["--harness", h, rest @ ..] if args.harness.is_none() => {
+                args.harness = Some((*h).to_owned());
                 rest
             }
             ["--handle", pair, rest @ ..] => {
@@ -148,11 +196,12 @@ fn flags_of(mut flags: &[&str]) -> Result<Args, String> {
                 }
                 rest
             }
-            [other, ..] => return Err(format!("`step` doesn't take `{other}`")),
+            [other, ..] => return Err(format!("`journal sessions` doesn't take `{other}`")),
         };
     }
-    args.harness = harness
-        .ok_or_else(|| "`step` takes `--harness <h>`: the harness the workers run in".to_owned())?;
+    if args.handles.is_empty() && args.usage.is_empty() {
+        return Err("`journal sessions` takes a `--handle` or a `--usage`".to_owned());
+    }
     Ok(args)
 }
 
@@ -161,8 +210,6 @@ fn flags_of(mut flags: &[&str]) -> Result<Args, String> {
 pub struct StepV1 {
     /// `shuyi-crew/step/v1`.
     pub schema: &'static str,
-    /// The handles and the usage this call journaled.
-    pub recorded: Recorded,
     /// The landed items' worktrees removed.
     pub removed: Vec<Removed>,
     /// The landed items' worktrees kept, each with why (git's reason).
@@ -264,10 +311,42 @@ pub struct LaunchRow {
     pub ended: Option<String>,
 }
 
-/// Runs `step` in the conductor's checkout `root`, printing its answer.
-pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
-    let answer = step(root, config, args)?;
-    println!("{}", line(&answer)?);
+/// Runs `step` or `journal sessions` in the conductor's checkout `root`,
+/// printing its answer.
+pub fn run(root: &Path, config: &Config, parsed: &Parsed) -> Result<ExitCode, String> {
+    match parsed {
+        Parsed::Step(args) => {
+            let (answer, _) = step(root, config, args)?;
+            println!("{}", line(&answer)?);
+        }
+        Parsed::Sessions(args) => {
+            let recorded = record(root, &Store::open(root)?, args)?;
+            for h in &recorded.handles {
+                println!(
+                    "handle  {} {} on {}: {}",
+                    h.item,
+                    h.session,
+                    h.start,
+                    h.event
+                        .as_ref()
+                        .map_or_else(|| "on it already".to_owned(), |e| format!("journaled {e}"))
+                );
+            }
+            for u in &recorded.usage {
+                println!(
+                    "usage   {} {} ({}) on {}: {}",
+                    u.item,
+                    u.session,
+                    u.role,
+                    u.start,
+                    u.event.as_ref().map_or_else(
+                        || "journaled before".to_owned(),
+                        |e| format!("journaled {e}")
+                    )
+                );
+            }
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -280,28 +359,44 @@ pub fn line(answer: &StepV1) -> Result<String, String> {
 /// answer, or, when it failed, a line naming why (also said on standard
 /// error), so the conductor sees a failure where it reads the launches.
 pub fn after(root: &Path, config: &Config, harness: &str, agents: Option<u32>) -> String {
+    after_with(root, config, harness, agents).0
+}
+
+/// [`after`], and the plan the step made, when it got that far (`course`
+/// answers with it, so it plans once).
+pub fn after_with(
+    root: &Path,
+    config: &Config,
+    harness: &str,
+    agents: Option<u32>,
+) -> (String, Option<plan::Planned>) {
     let args = Args {
         harness: harness.to_owned(),
         agents,
-        ..Args::default()
     };
-    let answer = step(root, config, &args).unwrap_or_else(|e| {
-        eprintln!("shuyi-crew: the step failed: {e}");
-        StepV1 {
-            schema: SCHEMA,
-            error: Some(e),
-            ..StepV1::default()
+    let (answer, planned) = match step(root, config, &args) {
+        Ok((answer, planned)) => (answer, Some(planned)),
+        Err(e) => {
+            eprintln!("shuyi-crew: the step failed: {e}");
+            let failed = StepV1 {
+                schema: SCHEMA,
+                error: Some(e),
+                ..StepV1::default()
+            };
+            (failed, None)
         }
-    });
-    line(&answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"))
+    };
+    let line =
+        line(&answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"));
+    (line, planned)
 }
 
 /// The answer's schema name.
 pub const SCHEMA: &str = "shuyi-crew/step/v1";
 
-/// The step, its answer returned: what `watch --until-event` and `course`
-/// print after their own.
-pub fn step(root: &Path, config: &Config, args: &Args) -> Result<StepV1, String> {
+/// The step, its answer and the plan it made returned: what `watch
+/// --until-event` and `course` print after their own.
+pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::Planned), String> {
     let matrix = harness::load()?;
     let name = harness::canonical(&args.harness).to_owned();
     matrix.harness(&name)?;
@@ -313,7 +408,6 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<StepV1, String>
         schema: SCHEMA,
         ..StepV1::default()
     };
-    answer.recorded = record(root, &store, &matrix, &name, args)?;
     if let Some(note) = fetch(root, config) {
         answer.notes.push(note);
     }
@@ -368,7 +462,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<StepV1, String>
             )),
         }
     }
-    Ok(answer)
+    Ok((answer, planned))
 }
 
 /// The clone's step lock, held until dropped.
@@ -399,17 +493,10 @@ impl Drop for StepLock {
 /// any is written: a handle on its item's open start, a usage on the
 /// start its handle is on, open or closed, so one given after its
 /// `finish` is keyed to it too.
-fn record(
-    root: &Path,
-    store: &Store,
-    matrix: &Harnesses,
-    name: &str,
-    args: &Args,
-) -> Result<Recorded, String> {
+fn record(root: &Path, store: &Store, args: &Sessions) -> Result<Recorded, String> {
     let mut recorded = Recorded::default();
-    if args.handles.is_empty() && args.usage.is_empty() {
-        return Ok(recorded);
-    }
+    let matrix = &harness::load()?;
+    let name = args.harness.as_deref().map(harness::canonical);
     let lock = store.lock()?;
     let events = lock.events()?;
     let open = open_starts(&events);
@@ -508,7 +595,7 @@ fn checked<'e>(
     events: &'e [Event],
     given_on: &[(&str, &str)],
     matrix: &Harnesses,
-    name: &str,
+    name: Option<&str>,
     given: &'e Given,
 ) -> Result<Checked<'e>, String> {
     let named = |s: &&Event| {
@@ -542,7 +629,16 @@ fn checked<'e>(
             start.id, start.id
         )
     })?;
-    let harness = harness.clone().unwrap_or_else(|| name.to_owned());
+    let harness = harness
+        .clone()
+        .or_else(|| name.map(str::to_owned))
+        .ok_or_else(|| {
+            format!(
+                "{item}'s start {} names no harness (`step` didn't start it): give \
+                 `--harness <h>`; nothing journaled",
+                start.id
+            )
+        })?;
     let reported = reported(matrix, &harness, given)?;
     Ok(Checked {
         item: item.clone(),
@@ -979,16 +1075,19 @@ fn last_end(events: &[Event], start: &Event) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn parsed(words: &[&str]) -> Result<Args, String> {
-        parse(words).unwrap_or_else(|| Err("not step".to_owned()))
+    fn sessions(words: &[&str]) -> Result<Sessions, String> {
+        match parse(words) {
+            Some(Ok(Parsed::Sessions(args))) => Ok(args),
+            Some(Ok(Parsed::Step(_))) | None => Err("not journal sessions".to_owned()),
+            Some(Err(e)) => Err(e),
+        }
     }
 
     #[test]
     fn usage_numbers_follow_their_handle() {
-        let args = parsed(&[
-            "step",
-            "--harness",
-            "claude-code",
+        let args = sessions(&[
+            "journal",
+            "sessions",
             "--handle",
             "0001=a1",
             "--usage",
@@ -1022,34 +1121,38 @@ mod tests {
             ]
         );
         for bad in [
+            &["journal", "sessions"][..],
+            &["journal", "sessions", "--tokens", "1"],
+            &["journal", "sessions", "--usage", "a", "--tokens", "x"],
+            &[
+                "journal", "sessions", "--usage", "a", "--tokens", "1", "--tokens", "2",
+            ],
+            &["journal", "sessions", "--handle", "0001"],
+            &["journal", "sessions", "--handle", "0001=a b"],
+            &["journal", "sessions", "--handle", "0001=a", "--agents", "2"],
+        ] {
+            assert!(sessions(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_step_takes_its_harness_and_a_count_alone() {
+        assert_eq!(
+            parse(&["step", "--harness", "claude-code", "--agents", "2"]),
+            Some(Ok(Parsed::Step(Args {
+                harness: "claude-code".to_owned(),
+                agents: Some(2),
+            })))
+        );
+        for bad in [
             &["step"][..],
-            &["step", "--harness", "claude-code", "--tokens", "1"],
-            &[
-                "step",
-                "--harness",
-                "claude-code",
-                "--usage",
-                "a",
-                "--tokens",
-                "x",
-            ],
-            &[
-                "step",
-                "--harness",
-                "claude-code",
-                "--usage",
-                "a",
-                "--tokens",
-                "1",
-                "--tokens",
-                "2",
-            ],
-            &["step", "--harness", "claude-code", "--handle", "0001"],
-            &["step", "--harness", "claude-code", "--handle", "0001=a b"],
+            &["step", "--harness", "claude-code", "--handle", "0001=a"],
+            &["step", "--harness", "claude-code", "--agents", "0"],
             &["step", "--harness", "claude-code", "--json"],
         ] {
-            assert!(parsed(bad).is_err(), "{bad:?}");
+            assert!(matches!(parse(bad), Some(Err(_))), "{bad:?}");
         }
         assert!(parse(&["plan"]).is_none());
+        assert!(parse(&["journal", "start", "0001"]).is_none());
     }
 }

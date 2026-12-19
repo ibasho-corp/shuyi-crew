@@ -170,11 +170,11 @@ Each line is a JSON object, its schema
   absent, never 0. Beside it, Shuyi Crew's version, the effort, and the
   digests of `shuyi-crew.ron` and `harnesses.ron`. It is written apart
   from the `finish`, so a usage write that fails never fails one.
-- `step` (ticket 0102, [`course.md`](course.md)) writes the conductor's
-  side of these: a `start` it makes carries the `harness` and the
-  `effort` its worker is launched at; each handle it is given is a
-  `session` event on the item's open start; and each usage it is given
-  is a `usage` event keyed by the session's handle to that handle's
+- `step` and `journal sessions` (ticket 0102, [`course.md`](course.md))
+  write the conductor's side of these: a `start` `step` makes carries
+  the `harness` and the `effort` its worker is launched at; each handle
+  `journal sessions` is given is a `session` event on the item's open
+  start; and each usage it is given is a `usage` event keyed by the session's handle to that handle's
   start, open or closed, carrying the handle as `session`, so one
   session's usage is journaled once.
 - `report` (`shuyi-crew report`, [`conduct`](../studio/skills/conduct/SKILL.md))

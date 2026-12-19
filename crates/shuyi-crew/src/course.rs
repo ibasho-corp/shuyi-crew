@@ -315,14 +315,25 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 },
                 &writer,
             )?;
-            let planned = plan::wave(root, config, None, None)?;
+            // The start is one call and the launches (ticket 0102): the step
+            // plans, and the course answers with its plan.
+            let (step, planned) = match harness {
+                Some((harness, agents)) => {
+                    let (line, planned) = crate::step::after_with(root, config, &harness, agents);
+                    (Some(line), planned)
+                }
+                None => (None, None),
+            };
+            let planned = match planned {
+                Some(planned) => planned,
+                None => plan::wave(root, config, None, None)?,
+            };
             print!(
                 "{}",
                 answer(&event, &unfolded.waves, &planned.plan, &listing)
             );
-            // The start is one call and the launches (ticket 0102).
-            if let Some((harness, agents)) = harness {
-                println!("{}", crate::step::after(root, config, &harness, agents));
+            if let Some(line) = step {
+                println!("{line}");
             }
         }
         Args::End => {

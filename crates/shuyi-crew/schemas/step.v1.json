@@ -2,48 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/step.v1.json",
   "title": "shuyi-crew/step/v1: the answer of `shuyi-crew step`",
-  "description": "The conductor's bookkeeping, one call safe to repeat (ticket 0102, docs/course.md): the handles and usage it journaled, the landed items' worktrees removed or kept, and each worker to launch, its prompt ready to send. `step` prints it on one line; `watch --until-event --harness` and `course --harness` print it as their last line. A step that failed is this object with `error` and nothing else filled.",
+  "description": "The conductor's bookkeeping, one call safe to repeat (ticket 0102, docs/course.md): the landed items' worktrees removed or kept, and each worker to launch, its prompt ready to send; the handles and usage go in `journal sessions`. `step` prints it on one line; `watch --until-event --harness` and `course --harness` print it as their last line. A step that failed is this object with `error` and nothing else filled.",
   "type": "object",
   "required": ["schema"],
   "additionalProperties": false,
   "properties": {
     "schema": { "const": "shuyi-crew/step/v1" },
-    "recorded": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["handles", "usage"],
-      "properties": {
-        "handles": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["item", "start", "session", "event"],
-            "properties": {
-              "item": { "type": "string" },
-              "start": { "$ref": "#/$defs/event" },
-              "session": { "type": "string" },
-              "event": { "description": "The `session` event that journaled it; null when the start had that handle already.", "oneOf": [{ "$ref": "#/$defs/event" }, { "type": "null" }] }
-            }
-          }
-        },
-        "usage": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["item", "start", "session", "role", "event"],
-            "properties": {
-              "item": { "type": "string" },
-              "start": { "$ref": "#/$defs/event", "description": "The start its handle is on, open or closed: a usage given after its `finish` is keyed to it too." },
-              "session": { "type": "string" },
-              "role": { "enum": ["worker", "successor"] },
-              "event": { "description": "The `usage` event; null when that session's usage was journaled before.", "oneOf": [{ "$ref": "#/$defs/event" }, { "type": "null" }] }
-            }
-          }
-        }
-      }
-    },
     "removed": {
       "description": "The worktrees of landed items `step` made, removed with `git worktree remove`, never forced.",
       "type": "array",

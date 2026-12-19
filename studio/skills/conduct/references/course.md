@@ -19,7 +19,8 @@ brief a course writes.
   accurate title ("3D rendering") and groups ("lighting", "shadows",
   "materials", "tests"), each with its share of the course's items.
 - `shuyi-crew course <ids or milestone> --title "<words>" --group
-  "<name>=<id>,<id>" ... --harness <h> --ack R<n>`. It unfolds the goal
+  "<name>=<id>,<id>" ... --harness <h> --ack R<n>`, in the background
+  (ticket 0102): the user can talk to you while it runs. It unfolds the goal
   with every item it waits on and prints the whole course: each item's
   wave, or its hold and why, the later waves and the blocked items
   included; its last line is the step's answer, the first launches

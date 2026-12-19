@@ -429,8 +429,9 @@ pub enum Kind {
         harness: String,
         /// The effort the session ran at.
         effort: String,
-        /// The session's handle, when the usage was given by it (`step
-        /// --usage`, ticket 0102): one session's usage is journaled once.
+        /// The session's handle, when the usage was given by it (`journal
+        /// sessions --usage`, ticket 0102): one session's usage is
+        /// journaled once.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
         /// Shuyi Crew's version.

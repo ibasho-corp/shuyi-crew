@@ -132,6 +132,7 @@ const SUBCOMMANDS: &[&str] = &[
     "journal rework",
     "journal ask",
     "journal answered",
+    "journal sessions",
     "journal --compacted",
     "claim",
     "claim --staged",
@@ -227,7 +228,7 @@ enum Subcommand {
     Fix(fix_cmd::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
-    Step(step::Args),
+    Step(step::Parsed),
     Groups(groups::Args),
 }
 

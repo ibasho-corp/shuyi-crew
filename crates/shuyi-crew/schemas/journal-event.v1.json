@@ -336,7 +336,7 @@
         "role": { "enum": ["worker", "successor", "sub-agent", "validator"] },
         "harness": { "type": "string" },
         "effort": { "type": "string" },
-        "session": { "type": "string", "description": "The session's handle, when `step --usage` gave it (ticket 0102): one session's usage is journaled once." },
+        "session": { "type": "string", "description": "The session's handle, when `journal sessions --usage` gave it (ticket 0102): one session's usage is journaled once." },
         "crew": { "type": "string", "description": "Shuyi Crew's version." },
         "config": { "type": "string", "description": "sha256 of the project's shuyi-crew.ron." },
         "harnesses": { "type": "string", "description": "sha256 of harnesses.ron." },

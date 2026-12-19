@@ -686,6 +686,13 @@ fn step_answer(line: &str) -> Value {
     value
 }
 
+/// `journal sessions`'s answer, given `args`.
+fn sessions(dir: &Path, args: &[&str]) -> String {
+    let mut all = vec!["journal", "sessions"];
+    all.extend(args);
+    ok(dir, &all)
+}
+
 /// `step`'s answer, its arguments after `--harness claude-code`.
 fn step(dir: &Path, args: &[&str]) -> Value {
     let mut all = vec!["step", "--harness", "claude-code"];
@@ -705,8 +712,9 @@ fn items_of(rows: &Value) -> Vec<String> {
 
 /// A course of four items and two slots: `course --harness` makes two
 /// worktrees and starts and prints their launches; `step` again makes
-/// nothing new; their handles go in one call; and after a `finish landed`
-/// the step removes that worktree and starts the next (ticket 0102).
+/// nothing new; their handles go in one call, which plans nothing; and
+/// after a `finish landed` the step removes that worktree and starts the
+/// next (ticket 0102).
 #[test]
 fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
     let dir = folder("step");
@@ -757,22 +765,19 @@ fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
         2
     );
 
-    // The handles, in one call: recorded, and nothing left unlaunched.
-    let handles = step(
-        &dir,
-        &[
-            "--agents", "2", "--handle", "0001=a1", "--handle", "0002=a2",
-        ],
-    );
-    assert_eq!(items_of(&handles["recorded"]["handles"]), ["0001", "0002"]);
+    // The handles, in one call that starts nothing: recorded, and nothing
+    // left unlaunched at the next step.
+    let said = sessions(&dir, &["--handle", "0001=a1", "--handle", "0002=a2"]);
+    assert_eq!(said.matches(": journaled E").count(), 2, "{said}");
+    let handles = step(&dir, &["--agents", "2"]);
     assert_eq!(
         items_of(&handles["unlaunched"]),
         Vec::<String>::new(),
         "{handles}"
     );
     // Given again, journaled once.
-    let twice = step(&dir, &["--agents", "2", "--handle", "0001=a1"]);
-    assert_eq!(twice["recorded"]["handles"][0]["event"], Value::Null);
+    let twice = sessions(&dir, &["--handle", "0001=a1"]);
+    assert!(twice.contains("on it already"), "{twice}");
 
     // 0001 lands: its worktree goes, and 0003 takes the free slot.
     ok(&worktree, &["journal", "finish", "0001", "landed"]);
@@ -801,7 +806,7 @@ fn a_usage_given_after_its_finish_is_keyed_to_its_start() {
             .as_str()
             .unwrap_or_default(),
     );
-    step(&dir, &["--agents", "1", "--handle", "0001=a1"]);
+    sessions(&dir, &["--handle", "0001=a1"]);
     ok(&worktree, &["journal", "finish", "0001", "landed"]);
     ready_now(&dir, &[]);
     let usage = [
@@ -814,10 +819,8 @@ fn a_usage_given_after_its_finish_is_keyed_to_its_start() {
         "--wall-ms",
         "912000",
     ];
-    let given = step(&dir, &usage);
-    let row = &given["recorded"]["usage"][0];
-    assert_eq!(row["start"], start, "{given}");
-    assert_eq!(row["role"], "worker");
+    let given = sessions(&dir, &usage);
+    assert!(given.contains("(worker) on "), "{given}");
     let journaled: Vec<Value> = events(&dir)
         .into_iter()
         .filter(|e| e["kind"] == "usage")
@@ -830,20 +833,12 @@ fn a_usage_given_after_its_finish_is_keyed_to_its_start() {
     assert_eq!(journaled[0]["tool_calls"], 40);
     assert_eq!(journaled[0]["wall_ms"], 912_000);
     // Again: journaled once.
-    let again = step(&dir, &usage);
-    assert_eq!(again["recorded"]["usage"][0]["event"], Value::Null);
+    let again = sessions(&dir, &usage);
+    assert!(again.contains("journaled before"), "{again}");
     let n = events(&dir).len();
     let out = crew(
         &dir,
-        &[
-            "step",
-            "--harness",
-            "claude-code",
-            "--usage",
-            "nobody",
-            "--tokens",
-            "1",
-        ],
+        &["journal", "sessions", "--usage", "nobody", "--tokens", "1"],
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(

@@ -42,8 +42,9 @@ item into a free slot or an event waits unhandled
 `shuyi-crew step` removes the landed items' worktrees, plans, makes
 each admitted item's worktree and branch, journals its start, and
 prints each launch with the worker's whole prompt; the watcher runs it
-before it wakes you, and `course` before it answers. Your turn answers
-the user and launches: the only things only your session can do.
+before it wakes you, and `course` before it answers, both in your
+background. Your turn answers the user, launches and records the
+handles: the only things only your session can do, each in moments.
 
 **A wake turn, in this order**, each part one tool call or one message:
 1. **The user first.** A message from them that waits is answered
@@ -52,12 +53,13 @@ the user and launches: the only things only your session can do.
    line), side by side in one message, each sub-agent in the background
    with its row's `prompt` as it is and its `model` (step 3). Write
    nothing of your own into a launch.
-3. **One call** for the handles and the usage: `shuyi-crew step
-   --harness <h> --handle <item>=<handle>... --usage <handle> --tokens
-   <n> --tool-calls <n> --wall-ms <n>...`, a `--handle` for each worker
-   you just launched and a `--usage` for each worker whose end the
-   harness reported since your last call (step 6). If it prints
-   `launches`, launch those too and give their handles to one more call.
+3. **One call** for the handles and the usage: `shuyi-crew journal
+   sessions --handle <item>=<handle>... --usage <handle> --tokens <n>
+   --tool-calls <n> --wall-ms <n>...`, a `--handle` for each worker you
+   just launched and a `--usage` for each worker whose end the harness
+   reported since your last call (step 6). It journals them and plans
+   nothing, so it returns at once; the watcher's step fills a slot freed
+   meanwhile.
 4. **The watcher** again, in the background (step 4), and end the turn.
 
 Read a reference only for an event the step doesn't settle (step 5):
@@ -106,12 +108,15 @@ degrades to the CLI's own check, never to no check.
    code. Read the open tickets, pick the ones that belong to the goal,
    write a short title in the user's words and a few groups, then
    `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
-   --harness <h> --ack R<n>`, every item of the course in one group; a
-   milestone or ids the user named go as they are. Its last line is the
-   step's answer, the first launches: the start is that one call, the
-   launches and the handles' call (step 3), and the watcher after the
-   course's event (its first line names it). Read
-   [`references/course.md`](references/course.md) once the watcher runs.
+   --harness <h> --ack R<n>` **in the background**, every item of the
+   course in one group; a milestone or ids the user named go as they
+   are. End the turn: it plans and makes the first worktrees, which
+   takes a while, and the user can talk to you meanwhile. Its exit wakes
+   you: give the user its head line, then that turn is a wake turn on its
+   last line, the step's answer (the first launches, the handles' call,
+   and the watcher after the course's event, which its first line
+   names). Read [`references/course.md`](references/course.md) once the
+   watcher runs.
    **The groups and their lines are yours, for the user's pane** (ticket
    0045): the CLI counts per group and draws your words, never its own.
    When a hold appears or changes (`status`'s `unworded` lists each held
@@ -143,8 +148,9 @@ degrades to the CLI's own check, never to no check.
      tool, in the background, side by side, with its `prompt` as it is
      (it starts `/work-ticket <item>`, then the worker's brief of
      [`references/worker-brief.md`](references/worker-brief.md); the
-     worker reads its own pack) and its `model`. Then record every handle in one call, `step --handle
-     <item>=<handle>...`: the sub-agent tool's own id for the worker (in
+     worker reads its own pack) and its `model`. Then record every
+     handle in one call, `journal sessions --handle <item>=<handle>...`:
+     the sub-agent tool's own id for the worker (in
      Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`
      gives), never a name of your own; the studio pane opens the worker
      you click by it.
