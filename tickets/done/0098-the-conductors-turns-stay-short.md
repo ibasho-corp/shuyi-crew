@@ -122,8 +122,14 @@ the user's message first, the bookkeeping in one shell call, every
 launch side by side, then the watcher. The same course showed a run on
 `main` left holding the workers' paths: 0101.
 
+His second try (same day): more responsive, the slowest wake turn 55
+seconds and the start 49 before his first question was answered; the
+conductor still looked up a command the skill gives. The rest of the
+bookkeeping moves off the conductor's turn, into Shuyi Crew run by the
+background watcher: 0102.
+
 Coordinated: told 0096 (`local_335af73c-aefd-43a3-a5fa-d5af7ae917cb`)
 and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first
 edit.
 
-Follow-ups: 0101 (a worker's claims made a run of the conductor's `main`).
+Follow-ups: 0101 (a worker's claims made a run of the conductor's `main`), 0102 (the conductor's bookkeeping runs off its turn).
