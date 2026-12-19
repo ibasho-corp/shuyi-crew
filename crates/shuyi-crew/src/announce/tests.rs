@@ -756,9 +756,10 @@ fn the_step_tells_before_the_first_edit_and_keeps_them_told() {
     }
 }
 
-/// The guard for defect 2 and the draft rule (ticket 0084): the step
-/// keeps the landed-session rule, the claim-first rule for a red check
-/// and the agreed-order draft, each by its command and message shape.
+/// The guard for defect 2 and the draft rule (tickets 0084 and 0114): the
+/// step keeps the landed-session rule, the claim-first rule for a red
+/// check and the agreed-order draft, each by its command and message
+/// shape, and the draft is unconditional: every agreed order makes one.
 #[test]
 fn the_step_keeps_a_landed_session_done_a_red_check_claimed_and_the_second_a_draft() {
     let flat = STEP.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -782,10 +783,18 @@ fn the_step_keeps_a_landed_session_done_a_red_check_claimed_and_the_second_a_dra
         "`gh pr create --draft`",
         "`Waits on: #N (builds-on)`",
         "then `gh pr ready`",
-        "makes no draft",
+        "a draft, whatever its work after the first lands",
+        "even when its only work after the first lands is the merge",
         "lands second>)`",
     ] {
         assert!(flat.contains(want), "the step lacks `{want}`");
+    }
+    for unwanted in ["makes no draft", "leaves neither side work"] {
+        assert!(
+            !flat.contains(unwanted),
+            "the step says `{unwanted}`: an agreed order always makes the second a draft (ticket \
+             0114)"
+        );
     }
 }
 

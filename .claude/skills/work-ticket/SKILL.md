@@ -250,14 +250,17 @@ this worktree's own build, never a global install (`AGENTS.md`,
    order*); "whichever lands second does X" is refused, and answered
    with the order. The side that writes against the shared piece and
    lands second subscribes to the other the same way (step 1, *Waiting
-   on an overlap*: `waits for yours to land`). When it has work to do
-   once the first lands (copy a file, regenerate one, adapt to a
-   signature), its PR is a draft, `gh pr create --draft` with `Waits on:
-   #N (builds-on)` (step 6); on `[shuyi-landed]` it merges `origin/main`,
-   runs step 4's checks, pushes, then `gh pr ready`, rather than waiting
-   to be told by the user. The user merges whatever is green and never
-   picks an order. An agreement that leaves neither side such work makes
-   no draft.
+   on an overlap*: `waits for yours to land`). The side of an
+   agreed order that lands second opens its PR as a draft, whatever its
+   work after the first lands (ticket 0114): `gh pr create --draft` with
+   `Waits on: #N (builds-on)` (step 6), even when that work is only the
+   merge. On `[shuyi-landed]` it merges `origin/main`, does the rest of
+   its work if it has any (copy a file, regenerate one, adapt to a
+   signature), runs step 4's checks, pushes, then `gh pr ready`, rather
+   than waiting to be told by the user. The user merges whatever is
+   green and never picks an order, so an agreed order holds only through
+   the draft: its checks have only run against a `main` without the
+   first.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the
@@ -344,14 +347,16 @@ this worktree's own build, never a global install (`AGENTS.md`,
      peer's item is still open (`announce`'s row, or `gh pr view` of its
      PR), and send nothing to one that merged or closed.
 
-   **Merge order** (0056). Merge order matters only when one PR fixes
-   another's failure. A failure is a check that fails on `main`, on
+   **Merge order** (0056). Merge order matters when one PR fixes
+   another's failure, or when two sessions agreed an order (step 3,
+   ticket 0114). A failure is a check that fails on `main`, on
    another open PR, or on this branch because of another PR's change.
    Every other pair of PRs (two features, a feature and a refactor, a PR
    that only reads another's code) merges in whatever order the user
    merges them, once each is green.
-   - **Green features:** no message to another session about which
-     merges first. Overlapping files are a merge to resolve on the
+   - **Green features** that agreed no order: no message to another
+     session about which merges first; the ones that agreed an order
+     follow step 3. Overlapping files are a merge to resolve on the
      branch, not an order to agree.
    - **A PR that builds on another's open PR #N** (it needs to see, call
      or follow its code): open it as a draft, `gh pr create --draft`,

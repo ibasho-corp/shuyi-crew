@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0114 — An agreed landing order always makes the second PR a draft
@@ -143,21 +143,21 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `grep -rn -i "makes no draft\|no draft is needed"` over
+- [x] `grep -rn -i "makes no draft\|no draft is needed"` over
       `.claude/skills/`, `studio/skills/` and `crates/` finds nothing
       outside the tests' own lists.
-- [ ] `work-ticket` step 3, the announce step and `conduct` each say
+- [x] `work-ticket` step 3, the announce step and `conduct` each say
       that the side of an agreed order that lands second opens its PR as
       a draft with `Waits on: #N (builds-on)`, whatever its work after
       the first lands, then merges `origin/main`, runs the checks,
       pushes and runs `gh pr ready`.
-- [ ] Neither skill says merge order matters *only* when one PR fixes
+- [x] Neither skill says merge order matters *only* when one PR fixes
       another's failure.
-- [ ] Putting back "An agreement that leaves neither side such work
+- [x] Putting back "An agreement that leaves neither side such work
       makes no draft." in any of the three files makes `cargo nextest
       run --workspace` fail, naming the file and 0114.
-- [ ] `CHANGELOG.md` has the 0114 line under `## Unreleased`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `CHANGELOG.md` has the 0114 line under `## Unreleased`.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -170,11 +170,25 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+The side of an agreed order that lands second is now a draft whatever
+its work after the first lands, in `work-ticket` step 3, the announce
+step and `conduct`; step 6's and `conduct`'s *Merge order* say order
+also matters when two sessions agreed one, and the green-features rules
+cover only PRs that agreed no order. The three texts share the phrase
+"a draft, whatever its work after the first lands", which the tests
+require in each.
+
+`xtask/tests/skills.rs` now also reads `announce_step.md` and has a
+`FORBIDDEN` list, matched without regard to case as well as whitespace
+(so "Makes no draft" at a sentence start is caught too).
+
+Coordinated: no peers
+
+Guard: `xtask/tests/skills.rs` fails, naming the file, the phrase and
+0114, when "makes no draft", "no draft is needed", "no draft is made",
+"needs no draft" or the old "Merge order matters only when one PR fixes
+another's failure" appears in either skill or the announce step, or
+when the unconditional draft phrase goes missing; the announce test
+asserts the same of the step `shuyi-crew announce` prints.
+
+Follow-ups: none
