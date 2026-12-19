@@ -121,6 +121,18 @@ the commands themselves couldn't be read back.
   path it names in a nested `.worktrees/<id>` is never the outer
   checkout's.
 
+**After CodeRabbit's review** (PR #102): a `cd` counts only for a call
+that runs once the `cd` has run. The reader now keeps each segment's
+separator, so `false && cd w; git commit` and `a || cd w && git commit`
+leave the commit's folder unknown. An add's folder is resolved by git
+(`rev-parse --show-prefix`), so a link into another worktree is that
+worktree's. Only this clone's worktrees, those with one git common dir,
+are checked, so another clone's `shuyi-crew.ron` never runs from here.
+An edit across worktrees checks each one, and a refusal wins over
+another's failure. Its finding that `if: "Bash(git *)"` misses `cd x &&
+git commit` doesn't hold: Claude Code matches `if` per subcommand, any
+one of which may match (code.claude.com/docs/en/hooks).
+
 Coordinated: told 0102 (`local_345a2157-a450-4312-a155-ab4113270c96`) and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first edit.
 
 Coordinated: 0102 (`local_345a2157-a450-4312-a155-ab4113270c96`) also writes `CHANGELOG.md`; agreed that 0101 lands second and resolves that one-line merge, with no draft.

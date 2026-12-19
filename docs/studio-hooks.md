@@ -48,10 +48,14 @@ name stays an alias.
   <k=v>`, `--no-pager`). A segment whose first word isn't `git` is no git
   call: `echo git commit` isn't a commit. A `git push` serves nothing yet
   (3719's). A segment that changes folder (`cd`, `chdir`, `pushd`,
-  `Set-Location`, `sl`, `Push-Location`) moves the git calls after it,
-  and their `-C` is taken from there (ticket 0101). One the reader can't
-  follow (`cd` alone, `cd -`, `popd`, `~`, a variable) leaves where the
-  calls after it run unknown, until an absolute `cd`.
+  `Set-Location`, `sl`, `Push-Location`) moves the git calls after it
+  that run only where it ran, and their `-C` is taken from there (ticket
+  0101). `&&` and `||` are read left to right at one precedence, as a
+  shell does. A `cd` that follows an `||`, `|` or `&`, or has one
+  between it and the call, or has a `;` between them while it ran on
+  an earlier `&&` (`false && cd w; git commit`), leaves where the call
+  runs unknown; so does one the reader can't follow (`cd` alone, `cd -`,
+  `popd`, `~`, a variable), until an absolute `cd`.
 - **An edit's paths**: `tool_input.file_path` (Claude Code's `Edit`,
   `Write`, `MultiEdit`; Grok Build's `Write`), `notebook_path`
   (`NotebookEdit`), or the file headers of Codex's `apply_patch` patch
@@ -67,7 +71,11 @@ sub-agent of the conductor's session, so its hooks get the conductor's
 of `.worktrees/<id>/x` is checked for its own branch, with that
 worktree's `shuyi-crew.ron`, and its `cd .worktrees/<id> && git add x &&
 git commit` claims for that branch. A session's `cwd` alone never makes
-its checkout a run.
+its checkout a run. Only this clone's worktrees (one git common dir) are
+checked: a path or a commit in another clone's checkout runs none of its
+`shuyi-crew.ron`'s commands and is not checked. An edit over several
+worktrees checks each, so one whose check fails never hides another's
+refusal.
 
 ## The rails
 
@@ -84,7 +92,9 @@ the whole tree for `-fA`), as git matches them (`git ls-files --others
 --ignored`, which only reads). A commit whose `cd` or `-C` names another
 worktree is checked in that worktree, with its `shuyi-crew.ron`; one
 that names no Crew worktree is not checked, nor one whose folder is
-unknown. A `git add` counts only for the worktree it runs in, and a path
+unknown. A `git add` counts only for the worktree it runs in, as git
+resolves its folder (`rev-parse --show-toplevel --show-prefix`, a link
+included), and a path
 it names in another worktree (a nested `.worktrees/<id>`) is never this
 commit's. The claim is made, as the
 commit would make it. A refusal denies the call, and so does a claim
