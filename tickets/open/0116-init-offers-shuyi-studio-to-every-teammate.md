@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
-blocked_by: ["0115"]
+blocked_by: []
 nick_input: none
 completed:
 ---
@@ -41,6 +41,9 @@ then never asks for auto-update (0115's `asksAutoUpdate`). Nick wants no
 multi-prompt setup (2026-12-19). `shuyi-crew init game` (0111) already
 writes a game's `shuyi-crew.ron`, so it is where these lines are written
 too.
+
+**Ready on landing:** its one blocker, 0115, lands in the same pull
+request that writes it (117).
 
 ## Nick input
 

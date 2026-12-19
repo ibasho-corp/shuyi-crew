@@ -117,9 +117,11 @@ fn a_missing_build_says_how_to_make_it_and_the_installed_one_answers() {
 #[test]
 fn a_source_newer_than_the_build_is_said_and_the_build_still_runs() {
     let dir = folder("stale");
-    // The build: a copy of git, older than the source written after it.
+    // The build: a file of our own, older than the source written after
+    // it. What is said comes before it runs, so it needn't run; a copy of
+    // a program keeps its read-only mode on macOS, and can't be dated.
     let build = dir.join(format!("build{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(git_path(), &build).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&build, "").unwrap_or_else(|e| panic!("{e}"));
     let old = SystemTime::now() - Duration::from_secs(3600);
     fs::File::options()
         .write(true)
