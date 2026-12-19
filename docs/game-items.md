@@ -101,7 +101,7 @@ that no longer holds is superseded, and its `standing` set to `false`.
 
 The game's `shuyi-crew.ron` is read as for any project
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)): without one, each command
-says so and exits 0.
+but `init game` says so and exits 0.
 
 | Command | What it does |
 |---|---|
@@ -110,6 +110,9 @@ says so and exits 0.
 | `shuyi-crew list` | every item (`open`, or `done` and the day) and every decision (`standing`, `provisional` or `not standing`), one a line, its id first |
 | `shuyi-crew ready` | the items that can start: not done, every blocker done; by rank, then id; one a line, `W-NNNN  <title>`, or `No work item is ready.` |
 | `shuyi-crew check` | the lint, below: each problem a line, `<code>  <what>`, and exit 1; or `check: passes` |
+| `shuyi-crew touches <id>` | the item's footprint, footprint v1 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)): its own `work/W-NNNN.md`, then each of its `touches`, and no resource; a file path not in the folder yet is `planned` |
+| `shuyi-crew overlaps <id>...` | conflicts v1: a row for each pair of the items, trusted, `together: false` at 1000‰ when a path one writes and a path the other writes can name one file (the planner's glob match: a file, a folder `a/`, a glob with `*` or `**`), each such pair a reason; else `together: true` at 0 |
+| `shuyi-crew init game` | writes the game's `shuyi-crew.ron` (below) and its `work/` and `decisions/` folders; the one command that needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there |
 
 A text with a credential's shape is refused, and nothing is written
 (ticket 0028). A file that doesn't read is left out of `list` and
@@ -153,20 +156,28 @@ a done item's id is known to them as done.
 
 ## A game's `shuyi-crew.ron`
 
-So `shuyi-crew plan` plans a game's items, its `items` command is
-`ready`:
+`shuyi-crew init game`, in the game's root, writes it (ticket 0111), so
+`shuyi-crew plan` plans the game's items with no file written by hand:
 
 ```ron
 commands: (
     items: "shuyi-crew ready",
     items_none: Some("No work item is ready."),
-    // ...
+    footprint: "shuyi-crew touches {id}",
+    conflicts: "shuyi-crew overlaps {ids}",
+    checks: [],
 ),
 ```
 
-A game writes this file by hand for now; `shuyi-crew init game` will
-write it (ticket 0111). Shuyi Engine's `shuyi new` gives a new game the
-two folders, each with a README saying its format (engine#4049), and
-nothing more: the engine ships nothing that names Shuyi Crew (its
-ADR-0214), so the file is Shuyi Crew's to write and the lint is
-`shuyi-crew check`, not `shuyi check`.
+Its commands run `shuyi-crew` from the `PATH`. `checks` is left `[]`,
+with a comment saying so: they are the game's own build and tests, which
+Shuyi Crew can't know, and the game names them. Two items whose
+`touches` can name one file are held apart, so `plan` starts one and
+holds the other until it lands; an item with no `touches` shares only
+its own file. A footprint from the game's asset graph is the engine's to
+give later (engine#3711).
+
+Shuyi Engine's `shuyi new` gives a new game the two folders, each with a
+README saying its format (engine#4049), and nothing more: the engine
+ships nothing that names Shuyi Crew (its ADR-0214), so the file is Shuyi
+Crew's to write and the lint is `shuyi-crew check`, not `shuyi check`.

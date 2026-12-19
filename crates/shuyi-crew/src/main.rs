@@ -180,6 +180,9 @@ const SUBCOMMANDS: &[&str] = &[
     "list",
     "ready",
     "check",
+    "touches",
+    "overlaps",
+    "init game",
 ];
 
 /// Whether `words` start with a subcommand [`SUBCOMMANDS`] lists, the
@@ -361,6 +364,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
             });
         }
         ["pinned-by", flags @ ..] => return Err(pinned_by(flags)),
+        ["init", rest @ ..] => return Err(init(rest)),
         // The old name of the conductor's `Stop` hook (ticket 3732), kept until
         // the mod's hooks file names `hook` (ticket 0044).
         ["stop-hook"] => return Err(hook::legacy_stop()),
@@ -440,6 +444,15 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         }
     }
     Ok(subcommand)
+}
+
+/// `init <rest>`: `init game` writes the `shuyi-crew.ron` every other
+/// subcommand reads, so it needs none (ticket 0111).
+fn init(rest: &[&str]) -> ExitCode {
+    match rest {
+        ["game"] => game_cmd::init(Path::new(".")).unwrap_or_else(|e| error(&e)),
+        _ => usage("`init` takes `game`"),
+    }
 }
 
 /// `words` as a subcommand a module parses: `None` when none takes them.
@@ -857,6 +870,8 @@ mod tests {
             &["list"],
             &["ready"],
             &["check"],
+            &["touches", "W-0001"],
+            &["overlaps", "W-0001", "W-0002"],
         ] {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             assert!(subcommand(words, &args).is_ok(), "{words:?}");

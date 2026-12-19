@@ -5,10 +5,10 @@ type: feature
 milestone: "Engine: studio"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0111 — shuyi-crew init writes a game's shuyi-crew.ron
@@ -73,11 +73,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a temporary repository with no `shuyi-crew.ron`, `shuyi-crew
+- [x] In a temporary repository with no `shuyi-crew.ron`, `shuyi-crew
       init game`, then `new work` twice with overlapping `touches`, then
       `plan` holds the second item off the first's wave on a conflict.
-- [ ] A second `init game` refuses and leaves the file as it was.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A second `init game` refuses and leaves the file as it was.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -85,3 +85,25 @@ None.
 - Integration: the first two acceptance criteria.
 
 ## Completion notes
+
+`shuyi-crew init game` writes a game's `shuyi-crew.ron` (items `ready`,
+footprint `touches {id}`, conflicts `overlaps {ids}`, `checks: []` with
+a comment saying the game names its own) with `create_new`, so a file
+there is never replaced, then the `work/` and `decisions/` folders that
+aren't there. It is dispatched with the subcommands that need no
+`shuyi-crew.ron`. The two game commands are `touches <id>` (footprint
+v1: the item's own file, then its `touches`, no resource; a file path
+not there yet is `planned`) and `overlaps <id>...` (conflicts v1, a
+trusted row for every pair: apart at 1000 permille when the planner's
+overlap says two of their paths can name one file, else together).
+The file's commands run `shuyi-crew` from the `PATH`, as a game's user
+runs it; the integration test puts this build first on it.
+
+Outside the Touches line: `shuyi-crew-plan`'s private `overlap`
+(`score.rs`) is now public, exported as `paths_overlap`, so the
+conflicts are the planner's own glob match rather than a copy; and the
+`CHANGELOG.md` line.
+
+Coordinated: told 0109 (`local_a52a14e0-c898-4a55-94d4-ee30d014f3e0`), late: after the first edits, before any push
+
+Follow-ups: none.

@@ -1,6 +1,7 @@
 //! A game's work items and decisions against real git (ticket 3709):
 //! `shuyi-crew new`, `list`, `ready` and `check` in a temporary
-//! repository with no remote, whose ids are reserved as local refs.
+//! repository with no remote, whose ids are reserved as local refs; and
+//! `init game`, whose file plans them (ticket 0111).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -217,4 +218,152 @@ fn a_superseded_decision_still_standing_fails_the_check() {
         stdout(&check).contains("superseded-standing  D-0001 is superseded by D-0002"),
         "{check:?}"
     );
+}
+
+/// `shuyi-crew` run in `dir` with this build first on `PATH`, as a game
+/// whose `shuyi-crew.ron` `init game` wrote runs it.
+fn crew_on_path(dir: &Path, args: &[&str]) -> Output {
+    let exe = PathBuf::from(env!("CARGO_BIN_EXE_shuyi-crew"));
+    let bin = exe.parent().map_or_else(PathBuf::new, Path::to_path_buf);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(paths).unwrap_or_else(|e| panic!("{e}"));
+    Command::new(&exe)
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+/// A git repository on `main` with one commit and no `shuyi-crew.ron`.
+fn bare_game(name: &str) -> Scratch {
+    let dir = scratch(name);
+    git(&dir.0, &["init", "--quiet", "--initial-branch=main"]);
+    git(&dir.0, &["config", "user.name", "Test"]);
+    git(&dir.0, &["config", "user.email", "test@example.com"]);
+    git(&dir.0, &["config", "core.autocrlf", "false"]);
+    fs::write(dir.0.join("README.md"), "a game\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&dir.0, &["add", "--all"]);
+    git(&dir.0, &["commit", "--quiet", "-m", "start"]);
+    dir
+}
+
+/// Sets `touches` of the item at `path`.
+fn touch(dir: &Path, path: &str, touches: &str) {
+    let file = dir.join(path);
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    let text = text.replacen("touches: []", &format!("touches: {touches}"), 1);
+    assert!(text.contains(touches), "{text}");
+    fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn init_game_writes_a_file_whose_plan_holds_two_items_that_touch_one_file_apart() {
+    let dir = bare_game("init");
+    let dir = &dir.0;
+    // With no shuyi-crew.ron, a game command does nothing.
+    let none = crew(dir, &["ready"]);
+    assert!(none.status.success(), "{none:?}");
+    assert!(stdout(&none).is_empty(), "{none:?}");
+
+    let init = crew(dir, &["init", "game"]);
+    assert!(init.status.success(), "{init:?}");
+    assert_eq!(
+        stdout(&init),
+        "shuyi-crew.ron\nwork/\ndecisions/\nname this game's build and tests in `checks`\n"
+    );
+    assert!(dir.join("work").is_dir() && dir.join("decisions").is_dir());
+    // A session needs 1 core and 1 MiB, as in `tests/plan.rs`, so the cap
+    // is the two agents asked on any machine of two cores (a macOS runner
+    // fits one session at the default need).
+    let ron = dir.join("shuyi-crew.ron");
+    let text = fs::read_to_string(&ron).unwrap_or_else(|e| panic!("{e}"));
+    let (head, _) = text.rsplit_once(')').unwrap_or_else(|| panic!("{text}"));
+    let text = format!("{head}    session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n)\n");
+    fs::write(&ron, text).unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["add", "--all"]);
+    git(dir, &["commit", "--quiet", "-m", "init game"]);
+
+    assert_eq!(
+        new_entry(dir, &["new", "work", "The player jumps"]),
+        "work/W-0001.md"
+    );
+    assert_eq!(
+        new_entry(dir, &["new", "work", "Springs"]),
+        "work/W-0002.md"
+    );
+    touch(dir, "work/W-0001.md", r#"["src/player/**"]"#);
+    touch(
+        dir,
+        "work/W-0002.md",
+        r#"["src/player/jump.rs", "assets/spring/"]"#,
+    );
+
+    let footprint = crew_on_path(dir, &["footprint", "W-0002"]);
+    assert!(footprint.status.success(), "{footprint:?}");
+    let said = stdout(&footprint);
+    for path in ["work/W-0002.md", "src/player/jump.rs", "assets/spring/"] {
+        assert!(said.contains(&format!("\"path\": \"{path}\"")), "{said}");
+    }
+    let conflicts = crew_on_path(dir, &["conflicts", "W-0001", "W-0002"]);
+    assert!(conflicts.status.success(), "{conflicts:?}");
+    assert!(
+        stdout(&conflicts).contains("\"together\": false"),
+        "{conflicts:?}"
+    );
+
+    let plan = crew_on_path(dir, &["plan", "--agents", "2"]);
+    assert!(plan.status.success(), "{plan:?}");
+    let said = stdout(&plan);
+    assert!(said.starts_with("run          W-0001\n"), "{said}");
+    assert!(
+        said.contains(
+            "held         W-0002 waits: apart from W-0001: 1000‰ (W-0001 touches src/player/**, \
+             W-0002 touches src/player/jump.rs)"
+        ),
+        "{said}"
+    );
+
+    // Apart once they touch nothing in common.
+    let file = dir.join("work/W-0002.md");
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&file, text.replace("src/player/jump.rs", "src/spring.rs"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let said = stdout(&crew_on_path(dir, &["plan", "--agents", "2"]));
+    assert!(
+        said.starts_with("run          W-0001\nrun          W-0002\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_second_init_game_refuses_and_leaves_the_file_as_it_was() {
+    let dir = bare_game("init-again");
+    let dir = &dir.0;
+    assert!(crew(dir, &["init", "game"]).status.success());
+    let ron = dir.join("shuyi-crew.ron");
+    let text = fs::read_to_string(&ron).unwrap_or_else(|e| panic!("{e}"));
+    let mine = text.replace("checks: [],", "checks: [\"cargo test\"],");
+    assert_ne!(mine, text);
+    fs::write(&ron, &mine).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_dir(dir.join("decisions")).unwrap_or_else(|e| panic!("{e}"));
+
+    let again = crew(dir, &["init", "game"]);
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert!(stdout(&again).is_empty(), "{again:?}");
+    let said = String::from_utf8_lossy(&again.stderr);
+    assert!(
+        said.contains("is here already: nothing is written"),
+        "{said}"
+    );
+    assert_eq!(
+        fs::read_to_string(&ron).ok().as_deref(),
+        Some(mine.as_str())
+    );
+    // Nothing written: not even the folder that was missing.
+    assert!(!dir.join("decisions").exists());
+
+    let bad = crew(dir, &["init", "engine"]);
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
 }

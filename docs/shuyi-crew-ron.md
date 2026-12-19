@@ -7,7 +7,9 @@ nothing there, and Shuyi Studio's hooks exit 0 (rule 6).
 
 `shuyi-crew` reads it from the current folder, the project's root
 (ticket 0002). With no `shuyi-crew.ron` there, every subcommand says so
-on standard error and exits 0, doing nothing.
+on standard error and exits 0, doing nothing, but those that need none:
+`init game` writes a game's (ticket 0111), and the help, `cap`, `harness`,
+`pinned-by`, `hook`, `studio` and `announce --step` read none.
 
 ## The schema, version 1
 
@@ -217,6 +219,7 @@ line (ticket 0018).
 | `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
+| `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
 
 Output that isn't JSON where JSON is read is an error naming the
 command. `footprint` and `conflicts` print the project's JSON as it is;

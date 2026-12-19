@@ -1,9 +1,13 @@
 //! `shuyi-crew new`, `list`, `ready` and `check`: a game's work items and
-//! decisions (ticket 3709, `docs/game-items.md`). The formats and the lint
-//! are the library's ([`shuyi_crew::game`]); this module reads the
-//! arguments, reserves a new entry's id as every project's are
-//! ([`shuyi_crew::ids`]), writes and prints.
+//! decisions (ticket 3709, `docs/game-items.md`); `touches` and
+//! `overlaps`, their footprint and conflicts, and `init game`, which
+//! writes a game's `shuyi-crew.ron` naming these (ticket 0111). The
+//! formats, the lint, the footprint and the conflicts are the library's
+//! ([`shuyi_crew::game`]); this module reads the arguments, reserves a
+//! new entry's id as every project's are ([`shuyi_crew::ids`]), writes and
+//! prints.
 
+use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -11,7 +15,7 @@ use shuyi_crew::game::{self, Decision, Entry, Work};
 use shuyi_crew::ids::{Ids, Says};
 use shuyi_crew::secret;
 
-use crate::config::Config;
+use crate::config::{Config, FILE};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -32,7 +36,41 @@ pub const HELP: &str = "\
                                   dangling `assumes` and `supersedes`, a
                                   superseded decision still standing; exit 1
                                   on a problem
+  shuyi-crew touches <id>         a work item's footprint (JSON): its own
+                                  file and its `touches`; a game's
+                                  `footprint` command. To see what `plan`
+                                  reads, use `footprint`
+  shuyi-crew overlaps <id>...     which work items may run together (JSON):
+                                  apart when their `touches` can name one
+                                  file; a game's `conflicts` command
+  shuyi-crew init game            write a game's shuyi-crew.ron, naming the
+                                  game commands above, and its work/ and
+                                  decisions/ folders. Needs no
+                                  shuyi-crew.ron; exit 1, writing nothing,
+                                  when one is there
 ";
+
+/// The `shuyi-crew.ron` `init game` writes: Shuyi Crew's own game
+/// commands, and no check, which are the game's own (ticket 0111).
+pub const GAME_RON: &str = r#"// A game's Shuyi Crew profile, written by `shuyi-crew init game`
+// (Shuyi Crew's docs/game-items.md and docs/shuyi-crew-ron.md).
+(
+    version: 1,
+    commands: (
+        // The work items ready to start, from work/W-NNNN.md.
+        items: "shuyi-crew ready",
+        items_none: Some("No work item is ready."),
+        // An item's footprint: its own file and its `touches`.
+        footprint: "shuyi-crew touches {id}",
+        // Two items are apart when their `touches` can name one file.
+        conflicts: "shuyi-crew overlaps {ids}",
+        // The checks a branch passes before it lands, each a command
+        // whose exit 0 is a pass: this game's own build and tests, which
+        // Shuyi Crew can't know. Name them here, e.g. "cargo test".
+        checks: [],
+    ),
+)
+"#;
 
 /// What `ready` prints when no item is ready: a game's `items_none`.
 pub const NONE_READY: &str = "No work item is ready.";
@@ -59,6 +97,10 @@ pub enum Args {
     Ready,
     /// `check`.
     Check,
+    /// `touches <id>`.
+    Touches(String),
+    /// `overlaps <id>...`.
+    Overlaps(Vec<String>),
 }
 
 impl Args {
@@ -69,7 +111,7 @@ impl Args {
             Self::NewDecision { rule, by, words } => secret::refuse("the rule", rule)
                 .and_then(|()| secret::refuse("`--by`", by))
                 .and_then(|()| secret::refuse("`--words`", words)),
-            Self::List | Self::Ready | Self::Check => Ok(()),
+            Self::List | Self::Ready | Self::Check | Self::Touches(_) | Self::Overlaps(_) => Ok(()),
         }
     }
 }
@@ -93,6 +135,14 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
         ["list", rest @ ..] => nothing("list", rest, Args::List),
         ["ready", rest @ ..] => nothing("ready", rest, Args::Ready),
         ["check", rest @ ..] => nothing("check", rest, Args::Check),
+        ["touches", id] => crate::run::check_id(id).map(|()| Args::Touches((*id).to_owned())),
+        ["touches", ..] => Err("`touches` takes one work item's id".to_owned()),
+        ["overlaps", ids @ ..] if !ids.is_empty() => ids
+            .iter()
+            .map(|id| crate::run::check_id(id).map(|()| (*id).to_owned()))
+            .collect::<Result<_, _>>()
+            .map(Args::Overlaps),
+        ["overlaps"] => Err("`overlaps` takes one work item's id or more".to_owned()),
         _ => return None,
     })
 }
@@ -189,7 +239,70 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
                 ExitCode::FAILURE
             })
         }
+        Args::Touches(id) => {
+            let game = read(root)?;
+            let work = item(&game, id)?;
+            json(&game::footprint(work, |path| root.join(path).exists()))
+        }
+        Args::Overlaps(ids) => {
+            let game = read(root)?;
+            let items = ids
+                .iter()
+                .map(|id| item(&game, id))
+                .collect::<Result<Vec<_>, _>>()?;
+            json(&game::conflicts(&items))
+        }
     }
+}
+
+/// The work item `id` of `game`.
+fn item<'g>(game: &'g game::Game, id: &str) -> Result<&'g Work, String> {
+    game.work
+        .iter()
+        .map(|(_, w)| w)
+        .find(|w| w.id == id)
+        .ok_or_else(|| format!("no work item {id} in work/"))
+}
+
+/// Prints `value` as JSON, pretty.
+fn json(value: &impl serde::Serialize) -> Result<ExitCode, String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    println!("{text}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `init game` in `root`: writes [`GAME_RON`] where no `shuyi-crew.ron`
+/// is, then the `work/` and `decisions/` folders that aren't there; with
+/// one there, an error that writes nothing (ticket 0111).
+pub fn init(root: &Path) -> Result<ExitCode, String> {
+    let file = root.join(FILE);
+    // `create_new`: a file another run writes meanwhile is never replaced.
+    let mut out = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&file)
+    {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(format!(
+                "`{FILE}` is here already: nothing is written (edit it, or remove it first)"
+            ));
+        }
+        Err(e) => return Err(format!("`{FILE}` can't be written: {e}")),
+    };
+    out.write_all(GAME_RON.as_bytes())
+        .map_err(|e| format!("`{FILE}` can't be written: {e}"))?;
+    println!("{FILE}");
+    for entry in [Entry::Work, Entry::Decision] {
+        let folder = entry.folder();
+        let path = root.join(folder);
+        if !path.is_dir() {
+            std::fs::create_dir_all(&path).map_err(|e| format!("{folder}/ can't be made: {e}"))?;
+            println!("{folder}/");
+        }
+    }
+    println!("name this game's build and tests in `checks`");
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The game at `root`, each file that didn't read a warning.
@@ -273,6 +386,40 @@ mod tests {
         assert!(matches!(parsed(&["ready"]), Ok(Args::Ready)));
         assert!(matches!(parsed(&["check"]), Ok(Args::Check)));
         assert!(parsed(&["check", "--json"]).is_err());
+        assert!(matches!(parsed(&["touches", "W-0001"]), Ok(Args::Touches(id)) if id == "W-0001"));
+        assert!(parsed(&["touches"]).is_err());
+        assert!(parsed(&["touches", "W-0001", "W-0002"]).is_err());
+        assert!(parsed(&["touches", "a b"]).is_err());
+        assert!(matches!(
+            parsed(&["overlaps", "W-0001", "W-0002"]),
+            Ok(Args::Overlaps(ids)) if ids == ["W-0001", "W-0002"]
+        ));
+        assert!(parsed(&["overlaps"]).is_err());
+        assert!(parsed(&["overlaps", "W-0001", "$x"]).is_err());
+    }
+
+    #[test]
+    fn the_file_init_writes_reads_and_names_the_game_commands() {
+        let config = crate::config::parse(GAME_RON).unwrap_or_else(|e| panic!("{e}"));
+        let c = &config.commands;
+        assert_eq!(c.items, "shuyi-crew ready");
+        assert_eq!(c.items_none.as_deref(), Some(NONE_READY));
+        assert_eq!(c.footprint, "shuyi-crew touches {id}");
+        assert_eq!(c.conflicts, "shuyi-crew overlaps {ids}");
+        assert_eq!(c.checks.len(), 0);
+        // Each command it names is one this module takes.
+        for line in [&c.items, &c.footprint, &c.conflicts] {
+            let words: Vec<&str> = line
+                .strip_prefix("shuyi-crew ")
+                .unwrap_or_default()
+                .split(' ')
+                .map(|w| match w {
+                    "{id}" | "{ids}" => "W-0001",
+                    w => w,
+                })
+                .collect();
+            assert!(matches!(parse(&words), Some(Ok(_))), "{line}");
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use shuyi_crew_plan::{DecisionId, Graph, Item, ItemId};
 
+use crate::answers::{Conflicts, Footprint, MAX_PERMILLE, PathEntry, Row};
 use crate::ids;
 
 /// The folder of the work items, at the project's root.
@@ -685,6 +686,78 @@ pub fn ready(game: &Game) -> Vec<&Work> {
     ready
 }
 
+/// The paths `work` writes: its own file, then its `touches`, each once
+/// (ticket 0111).
+fn written(work: &Work) -> Vec<String> {
+    let own = Entry::Work
+        .number(&work.id)
+        .map_or_else(|| format!("work/{}.md", work.id), |n| Entry::Work.path(n));
+    let mut paths = vec![own];
+    for path in &work.touches {
+        if !paths.contains(path) {
+            paths.push(path.clone());
+        }
+    }
+    paths
+}
+
+/// `work`'s footprint, footprint v1 (`docs/shuyi-crew-ron.md`): its own
+/// file and its `touches`, and no resource (ticket 0111). A file path
+/// `exists` says isn't there is `planned`; a folder or a glob never is.
+pub fn footprint(work: &Work, exists: impl Fn(&str) -> bool) -> Footprint {
+    let paths = written(work)
+        .into_iter()
+        .enumerate()
+        .map(|(at, path)| {
+            let file = !path.ends_with('/') && !path.contains('*');
+            PathEntry {
+                planned: file && !exists(&path),
+                reasons: vec![if at == 0 { "its work item" } else { "touches" }.to_owned()],
+                path,
+            }
+        })
+        .collect();
+    Footprint {
+        paths,
+        resources: Vec::new(),
+    }
+}
+
+/// Which of `items` may run together, conflicts v1: a row for each pair,
+/// in the order given, apart (`together: false`, trusted) when a path one
+/// writes and a path the other writes can name one file (the planner's
+/// glob match, [`shuyi_crew_plan::paths_overlap`]), else together
+/// (ticket 0111).
+pub fn conflicts(items: &[&Work]) -> Conflicts {
+    let written: Vec<Vec<String>> = items.iter().map(|w| written(w)).collect();
+    let mut pairs = Vec::new();
+    for (i, a) in items.iter().enumerate() {
+        for (j, b) in items.iter().enumerate().skip(i + 1) {
+            let reasons: Vec<String> = written[i]
+                .iter()
+                .flat_map(|x| written[j].iter().map(move |y| (x, y)))
+                .filter(|(x, y)| shuyi_crew_plan::paths_overlap(x, y))
+                .map(|(x, y)| {
+                    if x == y {
+                        format!("both touch {x}")
+                    } else {
+                        format!("{} touches {x}, {} touches {y}", a.id, b.id)
+                    }
+                })
+                .collect();
+            pairs.push(Row {
+                a: a.id.clone(),
+                b: b.id.clone(),
+                together: reasons.is_empty(),
+                score_permille: if reasons.is_empty() { 0 } else { MAX_PERMILLE },
+                reasons,
+                trusted: true,
+            });
+        }
+    }
+    Conflicts { pairs }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,5 +1007,74 @@ mod tests {
         assert!(got[0].starts_with("bad-name  work/W-2.md"), "{got:#?}");
         assert!(got[1].starts_with("unreadable  work/W-0003.md"), "{got:#?}");
         assert!(read(&dir).is_ok_and(|g| g.work.is_empty()));
+    }
+
+    #[test]
+    fn an_items_footprint_is_its_own_file_and_its_touches() {
+        let mut w = work("W-0003");
+        w.touches = vec![
+            "src/jump.rs".to_owned(),
+            "src/new.rs".to_owned(),
+            "assets/**".to_owned(),
+            "levels/".to_owned(),
+            "src/jump.rs".to_owned(),
+        ];
+        let fp = footprint(&w, |p| p != "src/new.rs");
+        let got: Vec<(&str, bool, &str)> = fp
+            .paths
+            .iter()
+            .map(|p| (p.path.as_str(), p.planned, p.reasons[0].as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("work/W-0003.md", false, "its work item"),
+                ("src/jump.rs", false, "touches"),
+                ("src/new.rs", true, "touches"),
+                ("assets/**", false, "touches"),
+                ("levels/", false, "touches"),
+            ]
+        );
+        assert_eq!(fp.resources.len(), 0);
+        // It reads as footprint v1.
+        let json = serde_json::to_string(&fp).unwrap_or_default();
+        assert!(serde_json::from_str::<Footprint>(&json).is_ok(), "{json}");
+    }
+
+    #[test]
+    fn two_items_conflict_when_their_touches_can_name_one_file() {
+        let mut a = work("W-0001");
+        a.touches = vec!["src/player/**".to_owned()];
+        let mut b = work("W-0002");
+        b.touches = vec!["src/player/jump.rs".to_owned()];
+        let mut c = work("W-0003");
+        c.touches = vec!["src/enemy/*.rs".to_owned(), "README.md".to_owned()];
+        let got = conflicts(&[&a, &b, &c]);
+        let rows: Vec<(&str, &str, bool, u16)> = got
+            .pairs
+            .iter()
+            .map(|r| (r.a.as_str(), r.b.as_str(), r.together, r.score_permille))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("W-0001", "W-0002", false, 1000),
+                ("W-0001", "W-0003", true, 0),
+                ("W-0002", "W-0003", true, 0),
+            ]
+        );
+        assert!(got.pairs.iter().all(|r| r.trusted));
+        assert_eq!(
+            got.pairs[0].reasons,
+            ["W-0001 touches src/player/**, W-0002 touches src/player/jump.rs"]
+        );
+        // One file both touch says so once; an item's own file is its own.
+        c.touches = vec!["src/player/jump.rs".to_owned()];
+        assert_eq!(
+            conflicts(&[&b, &c]).pairs[0].reasons,
+            ["both touch src/player/jump.rs"]
+        );
+        assert!(conflicts(&[&work("W-0004"), &work("W-0005")]).pairs[0].together);
+        assert_eq!(conflicts(&[&a]).pairs.len(), 0);
     }
 }
