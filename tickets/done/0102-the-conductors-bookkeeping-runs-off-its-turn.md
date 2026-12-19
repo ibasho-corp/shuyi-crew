@@ -172,5 +172,6 @@ Nick's sign-off (the demo course run again) is asked in this session
 once the PR is open: only he can run his course.
 
 Coordinated: told 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) and 0101 (`local_64739b5c-db6a-4202-a2d7-5a25b39fa611`) before the first edit
+Coordinated: 0101 (no shared piece; 0102 lands first, 0101 lands second and resolves the one-line CHANGELOG.md merge; no draft)
 
 Follow-ups: none.
