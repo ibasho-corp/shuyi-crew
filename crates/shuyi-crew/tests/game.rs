@@ -274,6 +274,14 @@ fn init_game_writes_a_file_whose_plan_holds_two_items_that_touch_one_file_apart(
         "shuyi-crew.ron\nwork/\ndecisions/\nname this game's build and tests in `checks`\n"
     );
     assert!(dir.join("work").is_dir() && dir.join("decisions").is_dir());
+    // A session needs 1 core and 1 MiB, as in `tests/plan.rs`, so the cap
+    // is the two agents asked on any machine of two cores (a macOS runner
+    // fits one session at the default need).
+    let ron = dir.join("shuyi-crew.ron");
+    let text = fs::read_to_string(&ron).unwrap_or_else(|e| panic!("{e}"));
+    let (head, _) = text.rsplit_once(')').unwrap_or_else(|| panic!("{text}"));
+    let text = format!("{head}    session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n)\n");
+    fs::write(&ron, text).unwrap_or_else(|e| panic!("{e}"));
     git(dir, &["add", "--all"]);
     git(dir, &["commit", "--quiet", "-m", "init game"]);
 
