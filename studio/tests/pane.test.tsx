@@ -256,6 +256,53 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
   }
 })
 
+test('a pane or band the app draws before the start has found shuyi-crew.ron is drawn again once it has, the knob with it (0109)', async ($, on) => {
+  // The desktop restores an open pane with the window, and reopens it after
+  // a reload, before `session.start` has run git and `shuyi-crew --version`.
+  // A drawing hook that hands that first draw on without reading the state
+  // `session.start` writes is never asked again: the pane stays blank.
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect(await pane.find({ type: 'Svg' })).toBe(undefined)
+  await start($)
+  await until(() => m.ran.some(argv => argv[1] === 'status'), 'the first snapshot read')
+  let drawn: any[] = []
+  for (let i = 0; i < 100 && drawn.length === 0; i++) {
+    drawn = await pane.findAll({ type: 'Svg' })
+    if (drawn.length === 0) await new Promise<void>(r => ((globalThis as any).setTimeout as (run: () => void, ms: number) => unknown)(r, 10))
+  }
+  expect(drawn.length).toBeGreaterThan(2)
+  expect((await pane.find({ type: 'Text', text: /^3D rendering$/ }))?.text).toBe('3D rendering')
+  expect(elements(await pane.drawn()).find(el => el.key === 'level-knob')?.props.module).toBe('hooks/knob.tsx')
+  expect((await band.find({ type: 'Text', text: /landed/ })) !== undefined).toBe(true)
+  await pane.unmount()
+  await band.unmount()
+})
+
+test('a knob whose region fails on the desktop leaves the rest of the pane drawn, with the stops\' buttons in its place (0109)', async ($, on) => {
+  // What the mod's `ui.fault` hook stores when the app reports the knob's
+  // region failed (its module didn't load, its drawing or code failed); the
+  // test kit raises no `ui.fault`, so the store answers it, as after one.
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  let isFaulted = false
+  on('state.get', ($: any, e: { key?: string }, next: any) =>
+    isFaulted && e.key === 'isKnobDown' ? { value: { value: true, version: 1 } } : next(e),
+  )
+  await start($)
+  isFaulted = true
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(elements(await ui.drawn()).find(el => el.key === 'level-knob')).toBe(undefined)
+  expect((await ui.findAll({ type: 'Svg' })).length).toBeGreaterThan(2)
+  expect((await ui.find({ type: 'Text', text: /^3D rendering$/ }))?.text).toBe('3D rendering')
+  for (const stop of LEVELS) expect(await ui.find({ type: 'Button', key: `level-${stop.word}` })).not.toBe(undefined)
+  await ui.press({ key: 'level-designer' })
+  expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
+  await ui.unmount()
+})
+
 test('the terminal draws the dots, a line per group and the question as text, and mobile nothing', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)

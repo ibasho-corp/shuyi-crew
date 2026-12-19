@@ -102,6 +102,8 @@ declare module 'claude-code' {
       canSplit: boolean
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
+      /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
+      isKnobDown: boolean
     }
   }
 }

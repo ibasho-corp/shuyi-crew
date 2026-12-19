@@ -100,6 +100,19 @@ const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, 
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
+const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
+
+/**
+ * What a drawing hook goes by (0109): `cli`, which `session.start` writes
+ * once it has found a `shuyi-crew.ron`, null until then and for good
+ * elsewhere. Read through the engine, so a site the app draws before the
+ * start has finished, a pane restored with the window or reopened after a
+ * reload, is drawn again by that write. A gate on a module variable reads
+ * nothing: the app keeps the empty answer, and the pane stays blank.
+ */
+async function started($: any): Promise<Cli | null> {
+  return read($, cli)
+}
 
 /** The folder above `dir`, or `dir` at the top. */
 function parentOf(dir: string): string {
@@ -419,7 +432,9 @@ let hasOpenedPane = false
 // Every hook is registered here, at the top of `register` (0108): a hook
 // registered in another's body declares `$`, `e` and `next` again, which
 // Claude Code's checker refuses. Each one but `session.start` hands its
-// event on untouched until `session.start` has found a `shuyi-crew.ron`.
+// event on untouched until `session.start` has found a `shuyi-crew.ron`;
+// the drawing hooks know it by `started` (0109), so the start's write
+// draws again a site drawn before it.
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -435,6 +450,8 @@ export const register: Register = on => {
       pluginVersion: await ownVersion($),
     }
     active = found
+    // A load starts the knob afresh: a module that failed may load now.
+    await update($, isKnobDown, () => false)
     await update($, cli, () => found)
     await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat' })
     if (found.canRun) {
@@ -486,7 +503,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    if (active === null || e.surface === 'mobile' || e.props.isExpanded === true) return next(e)
+    if ((await started($)) === null || e.surface === 'mobile' || e.props.isExpanded === true) return next(e)
     const text = (await read($, refused))[e.requestId]
     if (text === undefined) return next(e)
     const { Box, Text } = $.ui.resolve(e)
@@ -499,9 +516,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (active === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
-    const state: Cli | null = await read($, cli)
-    if (state === null) return next(e)
+    const state = await started($)
+    if (state === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     if (!state.canRun) {
       if (await read($, isNoticeHidden)) return next(e)
@@ -572,15 +588,24 @@ export const register: Register = on => {
     return {}
   })
 
+  // The knob's region failed on a surface (0109): its module didn't load,
+  // or its drawing or code failed. The app then draws the pane again, and
+  // the pane draws the stops' buttons in the knob's place, so the rest of
+  // it still draws.
+  on('ui.fault', async ($, e, next) => {
+    if (e.element === 'level-knob' && (await started($)) !== null) await update($, isKnobDown, () => true)
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    if (active === null) return next(e)
+    const state = await started($)
+    if (state === null) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
     if (e.surface === 'mobile') return <Box />
     const fresh: Snapshot | null = await read($, snapshot)
     const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
-    const state: Cli | null = await read($, cli)
     if (now === null) {
-      const why = state?.canRun === false ? "shuyi-crew can't run here." : 'Reading the studio…'
+      const why = state.canRun ? 'Reading the studio…' : "shuyi-crew can't run here."
       return <Text dimColor>{why}</Text>
     }
     const cap = capLine(now.cap)
@@ -637,6 +662,9 @@ export const register: Register = on => {
     }
     const { Svg, Client } = $.ui.resolve(e) as any
     const level = levelInForce(now.level)
+    // The knob's region, on the desktop while it hasn't failed (0109);
+    // anywhere else the drawing has the knob and the stops' buttons under it.
+    const hasKnob = e.surface === 'desktop' && Client !== undefined && !(await read($, isKnobDown))
     // An interactive Svg's frame is as tall as its `height`, else a
     // default the drawing shrinks into, so each is given one: the map
     // the pane's width and its own proportion, the bar and the slider
@@ -711,23 +739,24 @@ export const register: Register = on => {
           {/* The bar is the control (0099). On the desktop the drawing has
               no knob: a region over it (knob.tsx) draws the knob and the
               fill, follows the pointer, and posts the stop it is dropped
-              on. VS Code has no such region, so its drawing has the knob and
-              a row of the stops' buttons under it. */}
+              on. VS Code has no such region, nor has a desktop whose region
+              failed (0109), so that drawing has the knob and a row of the
+              stops' buttons under it. */}
           <Box key="slider" alignSelf="flex-start" flexDirection="column">
             <Svg
-              source={sliderSvg(mapWidth, level.index, level.isDefault, e.surface !== 'desktop')}
+              source={sliderSvg(mapWidth, level.index, level.isDefault, !hasKnob)}
               alt={`How much I ask you: ${LEVELS[level.index]!.label}${level.isDefault ? ', the default' : ''}`}
               isInteractive
               width={mapWidth}
               height={SLIDER_HEIGHT}
             />
-            {e.surface === 'desktop' && Client !== undefined && (
+            {hasKnob && (
               <Box key="knob-over" position="absolute" top={0} left={0} width="100%" height="100%">
                 <Client key="level-knob" module="./knob.tsx" props={knobProps(mapWidth, level.index, level.isDefault)} width="100%" height={2} />
               </Box>
             )}
           </Box>
-          {e.surface !== 'desktop' && stopButtons({ Box, Text, Button }, $, now.level)}
+          {!hasKnob && stopButtons({ Box, Text, Button }, $, now.level)}
           <Text dimColor>{levelLine(now.level)}</Text>
         </Box>
       </Box>
