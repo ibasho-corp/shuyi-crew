@@ -2,9 +2,10 @@
 // The rails are the settings hooks in claude-code.json, which run under
 // the mods guard too; this module only reads `shuyi-crew` and draws.
 //
-// - It fails open: `register` hooks only `session.start`, which looks for
-//   `shuyi-crew.ron` at the repository's root and only then opens the
-//   rest. Elsewhere it draws nothing, denies nothing and prints nothing.
+// - It fails open: `session.start` looks for `shuyi-crew.ron` at the
+//   repository's root, and every other hook hands its event on untouched
+//   until it has found one (0108). Elsewhere it draws nothing, denies
+//   nothing and prints nothing.
 // - It refreshes on a 5 s timer and at each turn's end, each time calling
 //   the store-only `shuyi-crew status --pane --json`, never a project
 //   command.
@@ -403,16 +404,28 @@ const DROP_WAIT_MS = 2000
 /** How long a press waits on its words before it answers, in milliseconds: under a hook's time (0103). */
 const PRESS_WAIT_MS = DROP_WAIT_MS
 
-let isOpen = false
+/**
+ * What `session.start` found (0108): the repository's root with its
+ * `shuyi-crew.ron`, and whether `shuyi-crew` runs there. Null until then,
+ * and for good in any other repository, where every hook hands its event on
+ * untouched.
+ */
+let active: Cli | null = null
+/** Set as `session.start` finds the root, before its awaits, so a second start opens nothing twice. */
+let isStarting = false
 let hasOpenedPane = false
 
+// Every hook is registered here, at the top of `register` (0108): a hook
+// registered in another's body declares `$`, `e` and `next` again, which
+// Claude Code's checker refuses. Each one but `session.start` hands its
+// event on untouched until `session.start` has found a `shuyi-crew.ron`.
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    if (isOpen) return started
+    if (isStarting) return started
     const root = await crewRoot($, e.cwd)
-    if (root === null) return started
-    isOpen = true
+    if (root === null || isStarting) return started
+    isStarting = true
     const version = await crewRuns($, root)
     const found: Cli = {
       root,
@@ -420,15 +433,9 @@ export const register: Register = on => {
       crewVersion: version === '' ? null : version,
       pluginVersion: await ownVersion($),
     }
+    active = found
     await update($, cli, () => found)
-
     await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat' })
-
-    on('command.run', { command: 'studio' }, async $ => {
-      await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
-      return { text: 'The studio pane is open.' }
-    })
-
     if (found.canRun) {
       $.clock.every(EVERY_MS, () => {
         void tick($)
@@ -437,273 +444,282 @@ export const register: Register = on => {
       })
       void refresh($, root)
       void refreshAgents($)
-
-      on('turn.complete', async ($, e, next) => {
-        const done = await next(e)
-        void refresh($, root)
-        void refreshAgents($)
-        return done
-      })
-
-      on('tool.call', async ($, e, next) => {
-        const ran = await next(e)
-        if (!EDIT_TOOLS.includes(String(e.tool))) return ran
-        const result = ran as { isError?: boolean; text?: string; deny?: string }
-        const said = result.deny ?? result.text ?? ''
-        if (result.isError !== true && result.deny === undefined) return ran
-        if (!said.includes(REFUSED)) return ran
-        const input = e as { file_path?: string; notebook_path?: string }
-        const path = input.file_path ?? input.notebook_path
-        if (path === undefined) return ran
-        // The map draws this session's worker amber, waiting, until the
-        // next snapshot that changes or its ticks run out (0080).
-        await update($, refusal, () => ({ since: refreshes, ticks: REFUSAL_TICKS }))
-        const text = await userText($, root, path)
-        if (text !== null) {
-          await update($, refused, rows => ({ ...Object.fromEntries(Object.entries(rows).slice(-49)), [e.tool_use_id]: text }))
-        }
-        return ran
-      }).catch(($, e, next) => next(e))
     }
+    return started
+  })
 
-    on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-      if (e.surface === 'mobile' || e.props.isExpanded === true) return next(e)
-      const text = (await read($, refused))[e.requestId]
-      if (text === undefined) return next(e)
-      const { Box, Text } = $.ui.resolve(e)
+  on('command.run', { command: 'studio' }, async ($, e, next) => {
+    if (active === null) return next(e)
+    await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+    return { text: 'The studio pane is open.' }
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (active?.canRun !== true) return done
+    void refresh($, active.root)
+    void refreshAgents($)
+    return done
+  })
+
+  on('tool.call', async ($, e, next) => {
+    const ran = await next(e)
+    const found = active
+    if (found?.canRun !== true) return ran
+    if (!EDIT_TOOLS.includes(String(e.tool))) return ran
+    const result = ran as { isError?: boolean; text?: string; deny?: string }
+    const said = result.deny ?? result.text ?? ''
+    if (result.isError !== true && result.deny === undefined) return ran
+    if (!said.includes(REFUSED)) return ran
+    const input = e as { file_path?: string; notebook_path?: string }
+    const path = input.file_path ?? input.notebook_path
+    if (path === undefined) return ran
+    // The map draws this session's worker amber, waiting, until the
+    // next snapshot that changes or its ticks run out (0080).
+    await update($, refusal, () => ({ since: refreshes, ticks: REFUSAL_TICKS }))
+    const text = await userText($, found.root, path)
+    if (text !== null) {
+      await update($, refused, rows => ({ ...Object.fromEntries(Object.entries(rows).slice(-49)), [e.tool_use_id]: text }))
+    }
+    return ran
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    if (active === null || e.surface === 'mobile' || e.props.isExpanded === true) return next(e)
+    const text = (await read($, refused))[e.requestId]
+    if (text === undefined) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="row">
+        <Text color={COLOR.waiting}>⧗ </Text>
+        <Text dimColor>{text}</Text>
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (active === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
+    const state: Cli | null = await read($, cli)
+    if (state === null) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    if (!state.canRun) {
+      if (await read($, isNoticeHidden)) return next(e)
       return (
         <Box flexDirection="row">
-          <Text color={COLOR.waiting}>⧗ </Text>
-          <Text dimColor>{text}</Text>
+          <Text color={COLOR.waiting}>
+            Shuyi Crew's checks before an edit and a commit are off: shuyi-crew can't run here (is it on PATH?).{' '}
+          </Text>
+          <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
         </Box>
       )
-    })
+    }
+    const now: Snapshot | null = await read($, snapshot)
+    if (now === null) return next(e)
+    const wide = e.viewport?.isFullscreen === true && (e.viewport?.columns ?? 0) >= WIDE
+    if (wide && !hasOpenedPane) {
+      hasOpenedPane = true
+      void $.ui.open({ id: PANE, title: 'Shuyi Studio' })
+    }
+    const asks = needsYou(now)
+    const isStale =
+      state.crewVersion !== null && state.pluginVersion !== null && isOlder(state.pluginVersion, state.crewVersion)
+    return (
+      <Box flexDirection="row">
+        {now.runs.map((run: Run, i: number) => (
+          <Text key={`dot-${i}`} color={COLOR[run.state]}>
+            ●
+          </Text>
+        ))}
+        <Text dimColor> {landedLine(now)} </Text>
+        {asks > 0 && (
+          <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
+            <Text color={COLOR['needs-you']}>✋ {asks} needs you</Text>
+          </Button>
+        )}
+        {isStale && (
+          <Text color={COLOR.waiting}> Shuyi Studio is older than the shuyi-crew it calls: update the plugin.</Text>
+        )}
+      </Box>
+    )
+  })
 
-    on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-      if (e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
-      const state: Cli | null = await read($, cli)
-      if (state === null) return next(e)
-      const { Box, Text, Button } = $.ui.resolve(e)
-      if (!state.canRun) {
-        if (await read($, isNoticeHidden)) return next(e)
-        return (
-          <Box flexDirection="row">
-            <Text color={COLOR.waiting}>
-              Shuyi Crew's checks before an edit and a commit are off: shuyi-crew can't run here (is it on PATH?).{' '}
-            </Text>
-            <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
-          </Box>
-        )
-      }
-      const now: Snapshot | null = await read($, snapshot)
-      if (now === null) return next(e)
-      const wide = e.viewport?.isFullscreen === true && (e.viewport?.columns ?? 0) >= WIDE
-      if (wide && !hasOpenedPane) {
-        hasOpenedPane = true
-        void $.ui.open({ id: PANE, title: 'Shuyi Studio' })
-      }
-      const asks = needsYou(now)
-      const isStale =
-        state.crewVersion !== null && state.pluginVersion !== null && isOlder(state.pluginVersion, state.crewVersion)
+  // The desktop knob's drop (0099): the stop it lands on, as the region
+  // posts it. Plain data from code, so checked; a stop that isn't one, or
+  // the level already in force, says nothing.
+  on('ui.message', async ($, e) => {
+    if (active === null || e.element !== 'level-knob') return {}
+    const data = e.data as { type?: unknown; stop?: unknown }
+    const stop = typeof data?.stop === 'number' && Number.isInteger(data.stop) ? LEVELS[data.stop] : undefined
+    if (data?.type !== 'drop' || stop === undefined) return {}
+    const now: Snapshot | null = await read($, snapshot)
+    const level = now?.level ?? null
+    const inForce = dropped !== null && dropped.level === level ? dropped.index : levelInForce(level).index
+    if (data.stop === inForce) return {}
+    dropped = { level, index: data.stop as number }
+    // Answer once the words are in, or after a moment if a turn holds them.
+    await Promise.race([choose($, `Set the level to ${stop.label}.`), $.clock.sleep(DROP_WAIT_MS)])
+    return {}
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (active === null) return next(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
+    if (e.surface === 'mobile') return <Box />
+    const fresh: Snapshot | null = await read($, snapshot)
+    const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
+    const state: Cli | null = await read($, cli)
+    if (now === null) {
+      const why = state?.canRun === false ? "shuyi-crew can't run here." : 'Reading the studio…'
+      return <Text dimColor>{why}</Text>
+    }
+    const cap = capLine(now.cap)
+    const head = (
+      <Box flexDirection="row" justifyContent="space-between">
+        <Box flexDirection="column">
+          {now.goal !== null && <Text dimColor>Today's goal</Text>}
+          {now.goal !== null && <Text bold>{now.goal}</Text>}
+        </Box>
+        {cap !== null && <Text dimColor>{cap}</Text>}
+      </Box>
+    )
+    const asks = needsYou(now)
+    // The workers the map may open: a run whose session is one of this
+    // session's agents (0086), or any other, such as a desktop session the
+    // user started, where the app lists its split view (0096). The ids are
+    // keys, never drawn.
+    const openable = new Set<string>(await read($, agents))
+    const isSplit: boolean = await read($, canSplit)
+    const canOpen = (run: Run) =>
+      typeof run.session === 'string' && run.session !== '' && (isSplit || openable.has(run.session))
+    // What takes a press: a worker to open, or a snag's empty desk.
+    const pressable = (run: Run) => canOpen(run) || isSnagDesk(run)
+    if (e.surface === 'terminal') {
       return (
-        <Box flexDirection="row">
-          {now.runs.map((run: Run, i: number) => (
-            <Text key={`dot-${i}`} color={COLOR[run.state]}>
-              ●
+        <Box flexDirection="column">
+          {head}
+          <Box flexDirection="row">
+            {now.runs.map((run: Run, i: number) =>
+              pressable(run) ? (
+                <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => press($, run, 'terminal', canOpen)}>
+                  <Text color={COLOR[run.state]}>●</Text>
+                </Button>
+              ) : (
+                <Text key={`dot-${i}`} color={COLOR[run.state]}>
+                  ●
+                </Text>
+              ),
+            )}
+            <Text dimColor> {landedLine(now)}</Text>
+          </Box>
+          {now.groups.map((g, i) => (
+            <Text key={`group-${i}`}>
+              {groupName(g.name)} · {groupCounts(g)}
+              {g.line === null ? '' : ` · ${g.line}`}
             </Text>
           ))}
-          <Text dimColor> {landedLine(now)} </Text>
-          {asks > 0 && (
-            <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
-              <Text color={COLOR['needs-you']}>✋ {asks} needs you</Text>
-            </Button>
-          )}
-          {isStale && (
-            <Text color={COLOR.waiting}> Shuyi Studio is older than the shuyi-crew it calls: update the plugin.</Text>
-          )}
+          {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: its worker asks in its own session.</Text>}
+          <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
+          {stopButtons({ Box, Text, Button }, $, now.level)}
+          <Text dimColor>{levelLine(now.level)}</Text>
         </Box>
       )
-    })
-
-    // The desktop knob's drop (0099): the stop it lands on, as the region
-    // posts it. Plain data from code, so checked; a stop that isn't one, or
-    // the level already in force, says nothing.
-    on('ui.message', async ($, e) => {
-      if (e.element !== 'level-knob') return {}
-      const data = e.data as { type?: unknown; stop?: unknown }
-      const stop = typeof data?.stop === 'number' && Number.isInteger(data.stop) ? LEVELS[data.stop] : undefined
-      if (data?.type !== 'drop' || stop === undefined) return {}
-      const now: Snapshot | null = await read($, snapshot)
-      const level = now?.level ?? null
-      const inForce = dropped !== null && dropped.level === level ? dropped.index : levelInForce(level).index
-      if (data.stop === inForce) return {}
-      dropped = { level, index: data.stop as number }
-      // Answer once the words are in, or after a moment if a turn holds them.
-      await Promise.race([choose($, `Set the level to ${stop.label}.`), $.clock.sleep(DROP_WAIT_MS)])
-      return {}
-    })
-
-    on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-      const { Box, Text, Button } = $.ui.resolve(e)
-      if (e.surface === 'mobile') return <Box />
-      const fresh: Snapshot | null = await read($, snapshot)
-      const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
-      const state: Cli | null = await read($, cli)
-      if (now === null) {
-        const why = state?.canRun === false ? "shuyi-crew can't run here." : 'Reading the studio…'
-        return <Text dimColor>{why}</Text>
-      }
-      const cap = capLine(now.cap)
-      const head = (
-        <Box flexDirection="row" justifyContent="space-between">
-          <Box flexDirection="column">
-            {now.goal !== null && <Text dimColor>Today's goal</Text>}
-            {now.goal !== null && <Text bold>{now.goal}</Text>}
-          </Box>
-          {cap !== null && <Text dimColor>{cap}</Text>}
-        </Box>
-      )
-      const asks = needsYou(now)
-      // The workers the map may open: a run whose session is one of this
-      // session's agents (0086), or any other, such as a desktop session the
-      // user started, where the app lists its split view (0096). The ids are
-      // keys, never drawn.
-      const openable = new Set<string>(await read($, agents))
-      const isSplit: boolean = await read($, canSplit)
-      const canOpen = (run: Run) =>
-        typeof run.session === 'string' && run.session !== '' && (isSplit || openable.has(run.session))
-      // What takes a press: a worker to open, or a snag's empty desk.
-      const pressable = (run: Run) => canOpen(run) || isSnagDesk(run)
-      if (e.surface === 'terminal') {
-        return (
-          <Box flexDirection="column">
-            {head}
-            <Box flexDirection="row">
-              {now.runs.map((run: Run, i: number) =>
-                pressable(run) ? (
-                  <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => press($, run, 'terminal', canOpen)}>
-                    <Text color={COLOR[run.state]}>●</Text>
+    }
+    const { Svg, Client } = $.ui.resolve(e) as any
+    const level = levelInForce(now.level)
+    // An interactive Svg's frame is as tall as its `height`, else a
+    // default the drawing shrinks into, so each is given one: the map
+    // the pane's width and its own proportion, the bar and the slider
+    // their fixed thickness (the size probes and Nick's review).
+    const mapWidth = Math.max(MAP_MIN, Math.floor((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
+    const mapHeight = Math.round(mapWidth * mapAspect(now))
+    // On the desktop only, an invisible button over each worker that can
+    // be opened (0086): VS Code would draw a card as its label over the map.
+    const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, pressable) : []
+    return (
+      <Box flexDirection="column" gap={1}>
+        {head}
+        <Box flexDirection="column">
+          <Box key="map" alignSelf="flex-start" flexDirection="column">
+            <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+            {buttons.map(b => (
+              <Box
+                key={`hit-${b.item}`}
+                position="absolute"
+                top={0}
+                left={0}
+                width={b.span.width}
+                height={b.span.height}
+                flexDirection="column"
+                justifyContent="flex-end"
+                alignItems="flex-end"
+              >
+                <Box key={`worker-${b.item}`}>
+                  <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => press($, b.run, 'desktop', canOpen)}>
+                    <Svg source={cardSvg(b.card.width, b.card.height)} alt={runName(b.run)} width={b.card.width} height={b.card.height} />
                   </Button>
-                ) : (
-                  <Text key={`dot-${i}`} color={COLOR[run.state]}>
-                    ●
-                  </Text>
-                ),
-              )}
-              <Text dimColor> {landedLine(now)}</Text>
-            </Box>
-            {now.groups.map((g, i) => (
-              <Text key={`group-${i}`}>
-                {groupName(g.name)} · {groupCounts(g)}
-                {g.line === null ? '' : ` · ${g.line}`}
-              </Text>
-            ))}
-            {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: its worker asks in its own session.</Text>}
-            <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
-            {stopButtons({ Box, Text, Button }, $, now.level)}
-            <Text dimColor>{levelLine(now.level)}</Text>
-          </Box>
-        )
-      }
-      const { Svg, Client } = $.ui.resolve(e) as any
-      const level = levelInForce(now.level)
-      // An interactive Svg's frame is as tall as its `height`, else a
-      // default the drawing shrinks into, so each is given one: the map
-      // the pane's width and its own proportion, the bar and the slider
-      // their fixed thickness (the size probes and Nick's review).
-      const mapWidth = Math.max(MAP_MIN, Math.floor((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
-      const mapHeight = Math.round(mapWidth * mapAspect(now))
-      // On the desktop only, an invisible button over each worker that can
-      // be opened (0086): VS Code would draw a card as its label over the map.
-      const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, pressable) : []
-      return (
-        <Box flexDirection="column" gap={1}>
-          {head}
-          <Box flexDirection="column">
-            <Box key="map" alignSelf="flex-start" flexDirection="column">
-              <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
-              {buttons.map(b => (
-                <Box
-                  key={`hit-${b.item}`}
-                  position="absolute"
-                  top={0}
-                  left={0}
-                  width={b.span.width}
-                  height={b.span.height}
-                  flexDirection="column"
-                  justifyContent="flex-end"
-                  alignItems="flex-end"
-                >
-                  <Box key={`worker-${b.item}`}>
-                    <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => press($, b.run, 'desktop', canOpen)}>
-                      <Svg source={cardSvg(b.card.width, b.card.height)} alt={runName(b.run)} width={b.card.width} height={b.card.height} />
-                    </Button>
-                    <Box
-                      position="absolute"
-                      top={0}
-                      {...(b.hover.side === 'right' ? { left: b.hover.offset } : { right: b.hover.offset })}
-                      width={b.hover.width}
-                      display="none"
-                      hover={{ display: 'flex' }}
-                      borderStyle="round"
-                      borderColor={COLOR[b.run.state]}
-                      backgroundColor="#2C2C2A"
-                      paddingX={1}
-                    >
-                      <Text color="#F1EFE8" wrap="wrap">
-                        {b.hover.words}
-                      </Text>
-                    </Box>
+                  <Box
+                    position="absolute"
+                    top={0}
+                    {...(b.hover.side === 'right' ? { left: b.hover.offset } : { right: b.hover.offset })}
+                    width={b.hover.width}
+                    display="none"
+                    hover={{ display: 'flex' }}
+                    borderStyle="round"
+                    borderColor={COLOR[b.run.state]}
+                    backgroundColor="#2C2C2A"
+                    paddingX={1}
+                  >
+                    <Text color="#F1EFE8" wrap="wrap">
+                      {b.hover.words}
+                    </Text>
                   </Box>
                 </Box>
-              ))}
-            </Box>
-            <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0}>
-              {legendItems(now).map((item, i) => (
-                <Svg key={`legend-${i}`} source={item.source} alt={item.alt} width={item.width} height={CHIP_HEIGHT} />
-              ))}
-            </Box>
+              </Box>
+            ))}
           </Box>
-          <Box flexDirection="column">
-            <Text dimColor>Up next</Text>
-            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
-            <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
-              {chips(now).map(({ group, index }) => {
-                // A still Svg keeps the width it is given: each chip stays
-                // its own small size, and the row wraps by the pane's width.
-                const chip = chipSvg(group, index)
-                return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
-              })}
-            </Box>
-          </Box>
-          <Box flexDirection="column">
-            <Text dimColor>How much I ask you</Text>
-            {/* The bar is the control (0099). On the desktop the drawing has
-                no knob: a region over it (knob.tsx) draws the knob and the
-                fill, follows the pointer, and posts the stop it is dropped
-                on. VS Code has no such region, so its drawing has the knob and
-                a row of the stops' buttons under it. */}
-            <Box key="slider" alignSelf="flex-start" flexDirection="column">
-              <Svg
-                source={sliderSvg(mapWidth, level.index, level.isDefault, e.surface !== 'desktop')}
-                alt={`How much I ask you: ${LEVELS[level.index]!.label}${level.isDefault ? ', the default' : ''}`}
-                isInteractive
-                width={mapWidth}
-                height={SLIDER_HEIGHT}
-              />
-              {e.surface === 'desktop' && Client !== undefined && (
-                <Box key="knob-over" position="absolute" top={0} left={0} width="100%" height="100%">
-                  <Client key="level-knob" module="./knob.tsx" props={knobProps(mapWidth, level.index, level.isDefault)} width="100%" height={2} />
-                </Box>
-              )}
-            </Box>
-            {e.surface !== 'desktop' && stopButtons({ Box, Text, Button }, $, now.level)}
-            <Text dimColor>{levelLine(now.level)}</Text>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0}>
+            {legendItems(now).map((item, i) => (
+              <Svg key={`legend-${i}`} source={item.source} alt={item.alt} width={item.width} height={CHIP_HEIGHT} />
+            ))}
           </Box>
         </Box>
-      )
-    })
-
-    return started
+        <Box flexDirection="column">
+          <Text dimColor>Up next</Text>
+          <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
+          <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
+            {chips(now).map(({ group, index }) => {
+              // A still Svg keeps the width it is given: each chip stays
+              // its own small size, and the row wraps by the pane's width.
+              const chip = chipSvg(group, index)
+              return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
+            })}
+          </Box>
+        </Box>
+        <Box flexDirection="column">
+          <Text dimColor>How much I ask you</Text>
+          {/* The bar is the control (0099). On the desktop the drawing has
+              no knob: a region over it (knob.tsx) draws the knob and the
+              fill, follows the pointer, and posts the stop it is dropped
+              on. VS Code has no such region, so its drawing has the knob and
+              a row of the stops' buttons under it. */}
+          <Box key="slider" alignSelf="flex-start" flexDirection="column">
+            <Svg
+              source={sliderSvg(mapWidth, level.index, level.isDefault, e.surface !== 'desktop')}
+              alt={`How much I ask you: ${LEVELS[level.index]!.label}${level.isDefault ? ', the default' : ''}`}
+              isInteractive
+              width={mapWidth}
+              height={SLIDER_HEIGHT}
+            />
+            {e.surface === 'desktop' && Client !== undefined && (
+              <Box key="knob-over" position="absolute" top={0} left={0} width="100%" height="100%">
+                <Client key="level-knob" module="./knob.tsx" props={knobProps(mapWidth, level.index, level.isDefault)} width="100%" height={2} />
+              </Box>
+            )}
+          </Box>
+          {e.surface !== 'desktop' && stopButtons({ Box, Text, Button }, $, now.level)}
+          <Text dimColor>{levelLine(now.level)}</Text>
+        </Box>
+      </Box>
+    )
   })
 }
