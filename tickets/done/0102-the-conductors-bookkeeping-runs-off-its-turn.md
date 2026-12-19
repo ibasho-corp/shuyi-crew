@@ -98,7 +98,7 @@ you?
       without a file, a late usage still keyed to its start.
 - [x] The conduct skill's wake turn is: the user, the launches, one
       call, the watcher.
-- [ ] Nick signs off.
+- [x] Nick signs off.
 - [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -182,6 +182,8 @@ seconds), and the step writes each worker's brief to the store's
 also journaled D01's usage empty before its numbers came, and refused
 the numbers as journaled before: an empty usage now gives way to the
 numbers that come later. And D03 landed before its report: 0107.
+
+Nick signed off on 2026-12-19 after his second run (`D:\shuyi-crew-demo-0102-2`): "much faster now".
 
 Coordinated: told 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) and 0101 (`local_64739b5c-db6a-4202-a2d7-5a25b39fa611`) before the first edit
 Coordinated: 0101 (no shared piece; 0102 lands first, 0101 lands second and resolves the one-line CHANGELOG.md merge; no draft)
