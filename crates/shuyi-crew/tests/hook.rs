@@ -1018,3 +1018,50 @@ fn the_plugin_ships_the_conduct_skill_and_its_version_is_the_crates() {
     assert_eq!(market["plugins"][0]["name"], "shuyi-studio");
     assert_eq!(market["plugins"][0]["source"], "./studio");
 }
+
+/// Shuyi Studio's mod registers every hook at the top of `register`
+/// (ticket 0108): a hook registered in another hook's body declares `$`,
+/// `e` and `next` again, which Claude Code's checker refuses on some of its
+/// builds (2.1.291) and not on CI's pin. A registration is a line that
+/// starts `on(`; the body of `register` is indented two spaces, so one
+/// indented deeper is inside a hook.
+#[test]
+fn the_studio_mod_registers_every_hook_at_the_top_of_register() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studio/hooks");
+    let mut registrations = 0;
+    for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let is_script = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ts") || ext.eq_ignore_ascii_case("tsx"));
+        if !is_script {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (n, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if !code.starts_with("on(") {
+                continue;
+            }
+            registrations += 1;
+            assert_eq!(
+                name,
+                "register.tsx",
+                "{name}:{}: a hook is registered outside register.tsx",
+                n + 1
+            );
+            assert_eq!(
+                line.len() - code.len(),
+                2,
+                "{name}:{}: a hook is registered inside another hook, not at the top of `register`: {line}",
+                n + 1
+            );
+        }
+    }
+    assert!(
+        registrations >= 8,
+        "the mod's hooks weren't found: {registrations}"
+    );
+}
