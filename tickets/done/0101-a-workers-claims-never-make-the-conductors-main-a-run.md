@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0101 — A worker's claims never make the conductor's main a run
@@ -76,13 +76,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] An edit of a file in another worktree, its hook's `cwd` the main
+- [x] An edit of a file in another worktree, its hook's `cwd` the main
       checkout, claims for that worktree's branch, never `main`.
-- [ ] A commit made in another worktree from the main checkout claims
+- [x] A commit made in another worktree from the main checkout claims
       for that worktree's branch.
-- [ ] After such a worker's item lands on the local `main`, `status`
+- [x] After such a worker's item lands on the local `main`, `status`
       lists no run on `main`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -93,4 +93,46 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+**Which calls wrote the claims.** The demo's commits, through the
+commit hook, as `cd .worktrees/<id> && git add <path> && git commit`
+run from the main checkout. Only the commit hook writes a `claim` in a
+session (an edit's check claims nothing, 0044), and of its forms only
+this one gives `main` a bare `farewell.txt`: the reader skipped the `cd`
+segment, so it took the main checkout as the commit's worktree (its
+status clean, `.worktrees/` ignored) and resolved the add's
+`farewell.txt` against it. A `-C` commit was already claimed in its
+own worktree. `D:\shuyi-crew-demo`'s journal shows the same shape (a
+single added path, at `main`'s head); its transcripts weren't kept, so
+the commands themselves couldn't be read back.
+
+**What changed** (`hook.rs`):
+- The shell reader follows `cd`, `chdir`, `pushd`, `Set-Location`, `sl`
+  and `Push-Location` segments: each later git call runs there, its
+  `-C` taken from there. A `cd` it can't follow (`cd` alone, `cd -`,
+  `popd`, `~`, a variable) marks the calls after it `lost`, until an
+  absolute `cd`. A commit whose folder is lost isn't claimed for any
+  checkout. The session's `cwd` never stands in for a folder the
+  reader can't follow, and `land`'s claim check still holds.
+- A path belongs to the worktree it is in: the nearest folder at or
+  above it with a `.git`, as `git` resolves it, read from the
+  filesystem, with no git call when that is the `cwd`'s own root. An
+  edit is checked per worktree with that worktree's `shuyi-crew.ron`
+  and branch. A `git add` counts only for the commit's worktree, and a
+  path it names in a nested `.worktrees/<id>` is never the outer
+  checkout's.
+
+Coordinated: told 0102 (`local_345a2157-a450-4312-a155-ab4113270c96`) and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first edit.
+
+Coordinated: 0102 (`local_345a2157-a450-4312-a155-ab4113270c96`) also writes `CHANGELOG.md`; agreed that 0101 lands second and resolves that one-line merge, with no draft.
+
+Follow-ups: 0105 (a commit through Claude Code's `PowerShell` tool runs
+no claim hook at all).
+
+Guard: `a_workers_edit_and_commit_from_the_main_checkout_are_its_worktrees_never_main`
+in `crates/shuyi-crew/tests/hook.rs` feeds the hooks the main
+checkout's `cwd` for an edit and a commit in `.worktrees/a` (every
+harness's edit, a `cd` commit and a `-C` commit), checks each claim's
+`branch` is `ta` and none is `main`, then lands `a` on the local `main`
+and checks `status` lists no run on `main`. It fails on the old
+`hook.rs`. The shell reader's unit test covers `cd`, `Set-Location`,
+`pushd`, a lost `cd` and an absolute one.

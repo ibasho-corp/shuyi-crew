@@ -425,34 +425,51 @@ impl Call<'_> {
             // A push serves nothing yet (3719's).
             return Ok(Answer::Nothing);
         };
-        // The worktree the commit runs in: the one its `-C` names, else
-        // this one.
+        // A `cd` the reader can't follow: where it commits is unknown, and
+        // the session's `cwd` alone never makes its checkout a run (ticket
+        // 0101). `land`'s claim check still holds.
+        if commit.lost {
+            return Ok(Answer::Nothing);
+        }
+        // The worktree the commit runs in: the one its `cd` and `-C` name,
+        // else this one.
         let other;
         let (root, commands): (&Path, &config::Commands) = if commit.dirs.is_empty() {
             (self.root, self.commands)
         } else {
-            let dir = commit
-                .dirs
-                .iter()
-                .fold(self.cwd.to_path_buf(), |b, d| b.join(d));
+            let dir = self.base(commit);
+            if !dir.is_dir() {
+                // The commit would fail: nothing to claim.
+                return Ok(Answer::Nothing);
+            }
             match find_root(&dir) {
-                Root::Found(r) if r.join(config::FILE).is_file() => match config::load(&r)? {
+                Root::Found(r) if r == self.root => (self.root, self.commands),
+                Root::Found(r) => match crew_config(&r)? {
                     Some(config) => {
                         other = (r, config);
                         (other.0.as_path(), &other.1.commands)
                     }
+                    // Not a Crew worktree: nothing of Shuyi Crew's to check.
                     None => return Ok(Answer::Nothing),
                 },
-                // Not a Crew worktree: nothing of Shuyi Crew's to check.
-                Root::Found(_) | Root::None => return Ok(Answer::Nothing),
+                Root::None => return Ok(Answer::Nothing),
                 Root::NoGit => return Err("`git` can't run".to_owned()),
             }
         };
         let mut paths = worktree_paths(root)?;
-        for c in calls.iter().filter(|c| c.sub == "add") {
-            let base = c.dirs.iter().fold(self.cwd.to_path_buf(), |b, d| b.join(d));
+        for c in calls.iter().filter(|c| c.sub == "add" && !c.lost) {
+            let base = self.base(c);
+            // An add that runs in another worktree stages nothing this
+            // commit takes.
+            if !matches!(self.owner(&base, ".")?, Some((r, _)) if r == root) {
+                continue;
+            }
             for p in added(&c.args) {
-                if let Some(p) = repo_relative(root, &base, &p) {
+                // A path in another worktree (a nested `.worktrees/<id>`) is
+                // that worktree's, never this commit's.
+                if let Some((r, Some(p))) = self.owner(&base, &p)?
+                    && r == root
+                {
                     paths.push(p);
                 }
             }
@@ -493,31 +510,154 @@ impl Call<'_> {
     }
 
     /// An edit of `paths`: denied only where a claim would be refused;
-    /// context when the check can't be made.
+    /// context when the check can't be made. Each path is checked for the
+    /// branch of the worktree it is in, not the one the `cwd` names (ticket
+    /// 0101): a file under another worktree is that worktree's.
     fn edit(&self, paths: &[String]) -> Result<Answer, String> {
-        let mut paths: Vec<String> = paths
-            .iter()
-            .filter_map(|p| repo_relative(self.root, self.cwd, p))
-            .collect();
-        paths.sort();
-        paths.dedup();
-        if paths.is_empty() {
-            return Ok(Answer::Nothing);
+        let mut by_root: Vec<(PathBuf, Vec<String>)> = Vec::new();
+        for p in paths {
+            let Some((root, Some(rel))) = self.owner(self.cwd, p)? else {
+                continue;
+            };
+            match by_root.iter_mut().find(|(r, _)| *r == root) {
+                Some((_, v)) => v.push(rel),
+                None => by_root.push((root, vec![rel])),
+            }
         }
-        let store = Store::open(self.root)?;
-        let writer = Writer::here(self.root);
-        let checked = live::check_paths(self.root, self.commands, &store, &writer, &paths)?;
-        Ok(match &checked.verdict {
-            claim::Verdict::Granted => Answer::Nothing,
-            claim::Verdict::Refused(_) => Answer::Deny {
-                agent: claim::check_agent(&checked),
-                user: claim::check_user(&checked),
-            },
-            claim::Verdict::Unknown(_) => Answer::Context {
-                agent: claim::check_agent(&checked),
-                user: None,
-            },
-        })
+        let mut answer = Answer::Nothing;
+        for (root, mut paths) in by_root {
+            paths.sort();
+            paths.dedup();
+            let other;
+            let commands = if root == self.root {
+                self.commands
+            } else {
+                match crew_config(&root)? {
+                    Some(config) => {
+                        other = config;
+                        &other.commands
+                    }
+                    None => continue,
+                }
+            };
+            let store = Store::open(&root)?;
+            let writer = Writer::here(&root);
+            let checked = live::check_paths(&root, commands, &store, &writer, &paths)?;
+            match &checked.verdict {
+                claim::Verdict::Granted => {}
+                claim::Verdict::Refused(_) => {
+                    return Ok(Answer::Deny {
+                        agent: claim::check_agent(&checked),
+                        user: claim::check_user(&checked),
+                    });
+                }
+                claim::Verdict::Unknown(_) => {
+                    answer = Answer::Context {
+                        agent: claim::check_agent(&checked),
+                        user: None,
+                    };
+                }
+            }
+        }
+        Ok(answer)
+    }
+
+    /// The folder `call` runs in: the hook's `cwd`, moved by its `cd`s and
+    /// `-C`s.
+    fn base(&self, call: &GitCall) -> PathBuf {
+        call.dirs
+            .iter()
+            .fold(self.cwd.to_path_buf(), |b, d| b.join(d))
+    }
+
+    /// The worktree `path` (absolute, or relative to `base`) is in: the
+    /// nearest folder at or above it that holds a `.git`, its root as `git`
+    /// gives it (this call's root when it is that folder), and the path
+    /// relative to it, `None` for the root itself (ticket 0101). With no
+    /// such folder, this call's root, as before. `None` in no repository.
+    fn owner(&self, base: &Path, path: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {
+        let full = normal(&{
+            let p = Path::new(path);
+            if p.is_absolute() || p.has_root() {
+                p.to_path_buf()
+            } else {
+                base.join(p)
+            }
+        });
+        let Some(top) = full.ancestors().find(|d| d.join(".git").exists()) else {
+            return Ok(Some((
+                self.root.to_path_buf(),
+                repo_relative(self.root, base, path),
+            )));
+        };
+        let rel = repo_relative(top, top, &full.to_string_lossy());
+        if same_dir(top, self.root) {
+            return Ok(Some((self.root.to_path_buf(), rel)));
+        }
+        match find_root(top) {
+            Root::Found(r) => Ok(Some((r, rel))),
+            Root::None => Ok(None),
+            Root::NoGit => Err("`git` can't run".to_owned()),
+        }
+    }
+}
+
+/// The `shuyi-crew.ron` of the worktree `root`, `None` when it has none.
+fn crew_config(root: &Path) -> Result<Option<config::Config>, String> {
+    if root.join(config::FILE).is_file() {
+        config::load(root)
+    } else {
+        Ok(None)
+    }
+}
+
+/// `path` with its `.` and `..` parts taken out, as written (no link is
+/// followed).
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(c);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether `a` and `b` name one folder as written: their parts alike, a
+/// drive's letter in any case, and on Windows every part in any case.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let (a, b) = (parts(a), parts(b));
+    a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| same_part(x, y))
+}
+
+/// `p`'s parts, `..` applied, a drive's prefix in lower case.
+fn parts(p: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in p.components() {
+        match c {
+            Component::Prefix(x) => out.push(x.as_os_str().to_string_lossy().to_lowercase()),
+            Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(n) => out.push(n.to_string_lossy().into_owned()),
+        }
+    }
+    out
+}
+
+/// Whether two parts of a path are one: in any case on Windows.
+fn same_part(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
     }
 }
 
@@ -572,8 +712,14 @@ pub fn render(harness: Harness, event: &str, answer: &Answer) -> Option<String> 
 /// A `git` call in a shell command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitCall {
-    /// Each `-C <dir>`, in order.
+    /// The folders it runs in, each relative to the last, the first to the
+    /// hook's `cwd`: every `cd` before it in the command, then each
+    /// `-C <dir>`, in order (ticket 0101).
     pub dirs: Vec<String>,
+    /// A `cd` before it that the reader can't follow (`cd -`, `popd`,
+    /// `cd ~`, a variable), with no absolute `cd` since: where it runs is
+    /// unknown.
+    pub lost: bool,
     /// The subcommand: `commit`, `push`, `add`...
     pub sub: String,
     /// The words after it.
@@ -584,12 +730,64 @@ pub struct GitCall {
 /// `||`, `;`, `|` and newlines, outside quotes; past the segment's env
 /// assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c <k=v>`,
 /// `--no-pager`). A segment whose first word isn't `git` is no call, so
-/// `echo git commit` isn't one.
+/// `echo git commit` isn't one. A `cd` segment (`cd`, `pushd`,
+/// `Set-Location`...) moves the calls after it (ticket 0101).
 pub fn git_calls(command: &str) -> Vec<GitCall> {
-    segments(command)
-        .into_iter()
-        .filter_map(|words| git_call(&words))
-        .collect()
+    let mut cds: Vec<String> = Vec::new();
+    let mut lost = false;
+    let mut calls = Vec::new();
+    for words in segments(command) {
+        match cd_target(&words) {
+            Cd::To(dir) => {
+                let p = Path::new(&dir);
+                if p.is_absolute() || p.has_root() {
+                    cds.clear();
+                    lost = false;
+                }
+                cds.push(dir);
+                continue;
+            }
+            Cd::Lost => {
+                lost = true;
+                continue;
+            }
+            Cd::Not => {}
+        }
+        if let Some(mut call) = git_call(&words) {
+            call.dirs.splice(0..0, cds.iter().cloned());
+            call.lost = lost;
+            calls.push(call);
+        }
+    }
+    calls
+}
+
+/// What a shell segment does to the folder.
+enum Cd {
+    /// Nothing: it changes no folder.
+    Not,
+    /// It goes to this folder.
+    To(String),
+    /// It goes where the reader can't follow (`cd` alone, `cd -`, `popd`,
+    /// `~`, a variable, more than one folder).
+    Lost,
+}
+
+/// What the segment `words` does to the folder.
+fn cd_target(words: &[String]) -> Cd {
+    let Some(first) = words.first().map(|w| w.to_ascii_lowercase()) else {
+        return Cd::Not;
+    };
+    match first.as_str() {
+        "cd" | "chdir" | "pushd" | "set-location" | "sl" | "push-location" => {}
+        "popd" | "pop-location" => return Cd::Lost,
+        _ => return Cd::Not,
+    }
+    let dirs: Vec<&String> = words[1..].iter().filter(|w| !w.starts_with('-')).collect();
+    match dirs.as_slice() {
+        [dir] if !dir.starts_with('~') && !dir.contains(['$', '%', '`']) => Cd::To((*dir).clone()),
+        _ => Cd::Lost,
+    }
 }
 
 fn git_call(words: &[String]) -> Option<GitCall> {
@@ -613,6 +811,7 @@ fn git_call(words: &[String]) -> Option<GitCall> {
             sub => {
                 return Some(GitCall {
                     dirs,
+                    lost: false,
                     sub: sub.to_owned(),
                     args: rest.map(str::to_owned).collect(),
                 });
@@ -882,29 +1081,8 @@ pub fn repo_relative(root: &Path, base: &Path, path: &str) -> Option<String> {
             base.join(p)
         }
     };
-    let parts = |p: &Path| -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for c in p.components() {
-            match c {
-                Component::Prefix(x) => out.push(x.as_os_str().to_string_lossy().to_lowercase()),
-                Component::RootDir | Component::CurDir => {}
-                Component::ParentDir => {
-                    out.pop();
-                }
-                Component::Normal(n) => out.push(n.to_string_lossy().into_owned()),
-            }
-        }
-        out
-    };
     let (root, full) = (parts(root), parts(&full));
-    let same = |a: &String, b: &String| {
-        if cfg!(windows) {
-            a.eq_ignore_ascii_case(b)
-        } else {
-            a == b
-        }
-    };
-    if full.len() <= root.len() || !root.iter().zip(&full).all(|(a, b)| same(a, b)) {
+    if full.len() <= root.len() || !root.iter().zip(&full).all(|(a, b)| same_part(a, b)) {
         return None;
     }
     Some(full[root.len()..].join("/"))
@@ -933,9 +1111,35 @@ mod tests {
             git_calls("git -C ../w -c user.name=x --no-pager commit")[0],
             GitCall {
                 dirs: vec!["../w".to_owned()],
+                lost: false,
                 sub: "commit".to_owned(),
                 args: Vec::new(),
             }
+        );
+        // A `cd` moves the calls after it, and an absolute one starts
+        // again; one the reader can't follow loses them (ticket 0101).
+        let calls = git_calls("cd .worktrees/a && git add x && git -C sub commit");
+        assert_eq!(calls[0].dirs, [".worktrees/a"]);
+        assert_eq!(calls[1].dirs, [".worktrees/a", "sub"]);
+        assert!(!calls[1].lost);
+        let calls = git_calls("Set-Location -Path w; pushd ../v; git commit");
+        assert_eq!(calls[0].dirs, ["w", "../v"]);
+        for command in [
+            "cd - && git commit",
+            "cd && git commit",
+            "cd $W && git commit",
+        ] {
+            assert!(git_calls(command)[0].lost, "{command}");
+        }
+        let calls = git_calls("popd; cd /w && git commit");
+        assert_eq!(
+            (calls[0].dirs.clone(), calls[0].lost),
+            (vec!["/w".to_owned()], false)
+        );
+        assert_eq!(subs("echo cd x && git commit"), ["commit"]);
+        assert_eq!(
+            git_calls("echo cd x && git commit")[0].dirs,
+            Vec::<String>::new()
         );
         assert_eq!(subs("/usr/bin/git commit"), ["commit"]);
         // Not commits.

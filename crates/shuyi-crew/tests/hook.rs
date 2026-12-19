@@ -415,6 +415,131 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
     );
 }
 
+/// The journal's events of `kind`, read from `dir`'s store.
+fn events_of(dir: &Path, kind: &str) -> Vec<Value> {
+    fs::read_to_string(store(dir).join("journal.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["kind"] == kind)
+        .collect()
+}
+
+/// Ticket 0101: a conductor's worker in `.worktrees/a`, its hooks fed the
+/// conductor's `cwd` (the main checkout), claims and checks for its own
+/// branch, never `main`, and a landing on the local `main` leaves no run
+/// there.
+#[test]
+fn a_workers_edit_and_commit_from_the_main_checkout_are_its_worktrees_never_main() {
+    let main = folder("worker/repo");
+    project(&main);
+    // `.worktrees/` ignored, as a conductor's project has it.
+    fs::write(main.join(".gitignore"), "ignored.rs\ngen/\n.worktrees/\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "-am", "ignore the worktrees"]);
+    git(&main, &["push", "--quiet", "origin", "main"]);
+    let a = main.join(".worktrees").join("a");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "ta",
+            &a.to_string_lossy(),
+        ],
+    );
+    // `b`, a sibling worktree, holds `rules.txt`.
+    let b = worktree(&main, "b");
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let out = crew(&b, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+
+    // An edit of a file in `a`, from the main checkout: checked as `a`'s
+    // `rules.txt` (held by `b`), not as `main`'s `.worktrees/a/rules.txt`.
+    for harness in HARNESSES {
+        for path in [
+            a.join("rules.txt").to_string_lossy().into_owned(),
+            ".worktrees/a/rules.txt".to_owned(),
+        ] {
+            let (event, input) = edit_input(harness, &main, &path);
+            let said = hook(&main, harness, event, &input);
+            assert!(is_deny(harness, &said), "{harness} {path}: {said}");
+            assert!(said.contains("own:rules.txt"), "{said}");
+        }
+        let (event, input) = edit_input(harness, &main, ".worktrees/a/free.txt");
+        assert_eq!(hook(&main, harness, event, &input), "", "{harness}");
+    }
+    // And one in `b` from `a`'s folder is `b`'s own: nothing to say.
+    let (event, input) = edit_input("claude-code", &a, &b.join("rules.txt").to_string_lossy());
+    assert_eq!(hook(&a, "claude-code", event, &input), "");
+
+    let bash = |command: &str| {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "cwd": main.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    // A commit in `a` run from the main checkout, with a `cd`: claimed for
+    // `ta`, and the commit made as the command would make it.
+    fs::write(a.join("new.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    let command = "cd .worktrees/a && git add new.rs && git commit -m new";
+    assert_eq!(hook(&main, "claude-code", "PreToolUse", &bash(command)), "");
+    git(&a, &["add", "new.rs"]);
+    git(&a, &["commit", "--quiet", "-m", "new"]);
+    // And with `-C`, a forced add of an ignored file.
+    fs::write(a.join("ignored.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    let command = "git -C .worktrees/a add -f ignored.rs && git -C .worktrees/a commit -m ign";
+    assert_eq!(hook(&main, "claude-code", "PreToolUse", &bash(command)), "");
+    git(&a, &["add", "-f", "ignored.rs"]);
+    git(&a, &["commit", "--quiet", "-m", "ign"]);
+    let claims = events_of(&main, "claim");
+    let of = |res: &str| {
+        claims
+            .iter()
+            .filter(|e| {
+                e["resources"]
+                    .as_array()
+                    .is_some_and(|r| r.contains(&json!(res)))
+            })
+            .map(|e| e["branch"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of("own:new.rs"), ["ta"], "{claims:#?}");
+    assert_eq!(of("own:ignored.rs"), ["ta"], "{claims:#?}");
+    assert!(claims.iter().all(|e| e["branch"] != "main"), "{claims:#?}");
+    // A `cd` the reader can't follow claims for no checkout.
+    let before = events_of(&main, "claim").len();
+    let command = "cd - && git add new.rs && git commit -m x";
+    assert_eq!(hook(&main, "claude-code", "PreToolUse", &bash(command)), "");
+    assert_eq!(events_of(&main, "claim").len(), before);
+
+    // `a` lands on the local `main`: no run is left on `main`. A landing
+    // acks a fresh read of the charter (ticket 3705).
+    let charter = stdout(&crew(&a, &["charter"]));
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {charter}"))
+        .to_owned();
+    let out = crew(&a, &["land", "0001", "--ack", &read]);
+    assert!(out.status.success(), "{out:?}");
+    let out = crew(&main, &["status"]);
+    let said = stdout(&out);
+    assert!(
+        !said
+            .lines()
+            .any(|l| l.starts_with("running") && l.contains("on main")),
+        "{said}"
+    );
+}
+
 /// The journal's lines, the claims, and the claim refs on `origin`: what
 /// a check never changes.
 fn state(dir: &Path) -> (String, String, String) {

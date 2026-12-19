@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `hook`'s claims and checks are for the worktree a path is in, never
+  the checkout the session's `cwd` names: an edit of a file under
+  another worktree is checked for that worktree's branch, a commit's
+  `cd` (`cd`, `pushd`, `Set-Location`...) moves it as `-C` does, and a
+  `git add` of another worktree's path is never this commit's. A
+  conductor's worker, whose hooks get the conductor's `cwd`, no longer
+  leaves claims, and a run, on the local `main` (0101).
 - `hook claude-code Stop` (and `stop-hook`, its old name) continues no
   conductor turn: Claude Code wakes the session when a background
   command exits, so the conductor's `watch --until-event` starts each
