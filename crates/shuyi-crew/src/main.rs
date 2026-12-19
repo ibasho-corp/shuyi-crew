@@ -14,6 +14,8 @@
 //! 0006). `announce` says which sessions to tell what an item starts on,
 //! and prints the step a project's `work-ticket` follows (ticket 0066).
 //! `fix` gives a check that fails on `main` one owner (ticket 0084).
+//! `new`, `list`, `ready` and `check` keep a game's work items and
+//! decisions, one file per entry (ticket 3709).
 
 mod announce_cmd;
 mod charter;
@@ -23,6 +25,7 @@ mod context;
 mod course;
 mod endreport;
 mod fix_cmd;
+mod game_cmd;
 mod groups;
 mod harness_cmd;
 mod hook;
@@ -93,7 +96,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -172,6 +175,11 @@ const SUBCOMMANDS: &[&str] = &[
     "hook",
     "studio install",
     "stop-hook",
+    "new work",
+    "new decision",
+    "list",
+    "ready",
+    "check",
 ];
 
 /// Whether `words` start with a subcommand [`SUBCOMMANDS`] lists, the
@@ -189,6 +197,7 @@ fn listed(words: &[&str]) -> bool {
 fn help() -> String {
     HELP_TEMPLATE
         .replace("{STATUS}", status::HELP)
+        .replace("{GAME}", game_cmd::HELP)
         .replace("{CONTEXT}", context::HELP)
         .replace("{CHARTER}", charter::HELP)
         .replace("{GATE}", charter::GATE_HELP)
@@ -230,6 +239,7 @@ enum Subcommand {
     Course(course::Args),
     Step(step::Parsed),
     Groups(groups::Args),
+    Game(game_cmd::Args),
 }
 
 fn main() -> ExitCode {
@@ -282,6 +292,7 @@ fn main() -> ExitCode {
         Subcommand::Announce(args) => args.no_credential(),
         Subcommand::Fix(args) => args.no_credential(),
         Subcommand::Groups(args) => args.no_credential(),
+        Subcommand::Game(args) => args.no_credential(),
         _ => Ok(()),
     };
     if let Err(e) = texts {
@@ -315,6 +326,7 @@ fn main() -> ExitCode {
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
         Subcommand::Groups(args) => groups::run(root, &args),
+        Subcommand::Game(args) => game_cmd::run(root, &config, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
     // Before the error, so a refusal's recovery stays the last line.
@@ -419,7 +431,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
-        | Subcommand::Groups(_) => &[],
+        | Subcommand::Groups(_)
+        | Subcommand::Game(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -460,6 +473,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = id::parse(words) {
         return Some(parsed.map(Subcommand::Id));
+    }
+    if let Some(parsed) = game_cmd::parse(words) {
+        return Some(parsed.map(Subcommand::Game));
     }
     live::parse(words).map(|parsed| parsed.map(Subcommand::Live))
 }
@@ -506,7 +522,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
-        | Subcommand::Groups(_) => {
+        | Subcommand::Groups(_)
+        | Subcommand::Game(_) => {
             unreachable!("run by their modules")
         }
     }
@@ -681,6 +698,7 @@ mod tests {
         }
         for block in [
             status::HELP,
+            game_cmd::HELP,
             context::HELP,
             charter::HELP,
             live::HELP,
@@ -834,6 +852,11 @@ mod tests {
             &["sign-off", "0001"],
             &["groups", "--group", "lighting=0001"],
             &["groups", "--line", "lighting=after your answer"],
+            &["new", "work", "Jump"],
+            &["new", "decision", "r", "--by", "Nick", "--words", "w"],
+            &["list"],
+            &["ready"],
+            &["check"],
         ] {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
             assert!(subcommand(words, &args).is_ok(), "{words:?}");

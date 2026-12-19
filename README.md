@@ -50,7 +50,10 @@ which releases each project that pins Shuyi Crew is green on, and
 [`docs/releasing.md`](docs/releasing.md) the order of a release.
 `shuyi-crew announce` tells the other sessions what an item starts on,
 and prints the step a project's skill follows to do it
-([`docs/announce.md`](docs/announce.md)). The work is in
+([`docs/announce.md`](docs/announce.md)). A game keeps its work items
+and decisions one file per entry, and `shuyi-crew new`, `list`, `ready`
+and `check` write, read and lint them
+([`docs/game-items.md`](docs/game-items.md)). The work is in
 [`tickets/open/`](tickets/open/).
 
 ## License
