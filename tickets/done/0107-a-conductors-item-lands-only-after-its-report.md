@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0107 — A conductor's item lands only after its report
@@ -59,11 +59,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `land` refuses a started item with no `report`, landing nothing,
+- [x] `land` refuses a started item with no `report`, landing nothing,
       and names `shuyi-crew report` in its last line.
-- [ ] After the report, the same call lands.
-- [ ] An item with no start lands as before.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] After the report, the same call lands.
+- [x] An item with no start lands as before.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -73,4 +73,27 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`land` checks for a report before taking any lock, right after the
+check for an item already on `main`. If the journal has an open start
+of the item on the branch being landed, and no `report` event names
+that start, `land` refuses with exit 3. The refusal's last line is
+"run `shuyi-crew report <item> --file <json>` first; land it again
+then". It refuses before any step or lock event is journaled, so no
+retry is counted. An item with no open start on its branch lands as
+before. `docs/land.md` (*The target's `shuyi-crew.ron` judges the
+item*) and `CHANGELOG.md` say so. The worker's brief already reads
+exit 3 as held and says to follow the last line, so it is unchanged.
+
+One file outside Touches: `crates/shuyi-crew/tests/watch.rs`. Two of
+its tests start items and land them without a report, so they now
+write one first. Its fixture's `footprint` command was a placeholder
+that never ran, and `report` reads the footprint, so it now prints an
+empty footprint.
+
+Guard: `a_started_item_with_no_report_is_held_and_lands_after_its_report`
+and `an_item_with_no_start_lands_with_no_report` in
+`crates/shuyi-crew/tests/land.rs`.
+
+Coordinated: told 0105 (`local_190754fb-a7c0-479a-b078-924fce5af2fe`) and 0108 (`local_d9e4e423-a90c-49f5-a716-cb8f7897434f`) before the first edit; waited for 0105 to land (merged 838bbb5530c03cbfd917a99fb2bdc796d8b1c2ec); no peers for the later `tests/watch.rs` notice.
+
+Follow-ups: none.

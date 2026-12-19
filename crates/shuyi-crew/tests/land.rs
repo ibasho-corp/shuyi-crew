@@ -636,6 +636,99 @@ fn a_sign_off_item_lands_only_at_the_patch_the_user_signed_off_rebased_or_not() 
     assert!(main.join("notes/c2").exists());
 }
 
+// ---- A started item lands after its report (ticket 0107) -----------------
+
+/// A `work-report/v1` of `item`, written in `dir`.
+fn work_report(dir: &Path, item: &str) -> PathBuf {
+    let value = serde_json::json!({
+        "schema": "shuyi-crew/work-report/v1",
+        "item": item,
+        "failed": [],
+        "skipped": [],
+        "unverified": [],
+        "outside_scope": [],
+        "changed": [],
+        "acceptance": [{"line": "it works", "result": "pass", "ref": "test a"}],
+        "questions": [],
+        "proposed": [],
+        "subagents": {"total": 0, "most_at_once": 0},
+        "problems": [],
+    });
+    let path = dir.with_extension("report.json");
+    fs::write(&path, value.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    path
+}
+
+#[test]
+fn a_started_item_with_no_report_is_held_and_lands_after_its_report() {
+    let main = folder("report/repo");
+    repo(&main, "LocalMain");
+    // `report` reads the item's footprint: a command that prints one.
+    let print = if cfg!(windows) {
+        "type {id}.json"
+    } else {
+        "cat {id}.json"
+    };
+    let ron = read(&main, "shuyi-crew.ron").replacen("\"x {id}\"", &format!("{print:?}"), 1);
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        main.join("0001.json"),
+        r#"{"paths":[{"path":"notes/a","planned":false,"reasons":[]}],"resources":[]}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "--quiet", "-m", "footprint"]);
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    ok(&a, &["journal", "start", "0001"]);
+    let main_before = git(&main, &["rev-parse", "main"]);
+    // No report: held, exit 3, `main` unchanged, no retry counted.
+    let out = crew(&a, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("journaled no report"), "{err}");
+    assert!(
+        err.trim_end()
+            .ends_with("run `shuyi-crew report 0001 --file <json>` first; land it again then"),
+        "{err}"
+    );
+    assert_eq!(git(&main, &["rev-parse", "main"]), main_before);
+    assert!(!main.join("notes/a").exists());
+    let all = events(&main);
+    assert!(
+        !all.iter()
+            .any(|e| e["kind"] == "land-lock" || e["kind"] == "land-step"),
+        "{all:?}"
+    );
+    // After the report, the same call lands.
+    let file = work_report(&a, "0001");
+    ok(&a, &["report", "0001", "--file", &file.to_string_lossy()]);
+    landed(&a, "0001");
+    assert!(main.join("notes/a").exists());
+}
+
+#[test]
+fn an_item_with_no_start_lands_with_no_report() {
+    let main = folder("report-none/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    landed(&a, "0001");
+    assert!(main.join("notes/a").exists());
+}
+
 #[test]
 fn on_a_local_main_the_users_sign_off_unlocks_an_item_changing_the_config() {
     let main = folder("config-signed/repo");

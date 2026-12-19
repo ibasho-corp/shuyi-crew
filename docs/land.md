@@ -54,6 +54,17 @@ change to the patch makes it stale, so a resumed run or a direct call
 can't land a result the user never saw. The patch's identity is
 [`course.md`](course.md)'s, *The sign-off and the patch's identity*.
 
+**A started item lands after its report** (ticket 0107). When the
+journal holds an open start of the item on this branch, and that run
+journaled no `report` event, `land` holds it before the lock, exit 3,
+landing nothing, its last line naming the call to run first:
+`shuyi-crew report <item> --file <json>`. The end report and the
+course's counts (the paths outside the footprint, the sub-agents'
+overrun) read that event, so the order is a guard, not a sentence in
+the worker's brief. A hold is a refusal, never a failure: no step ran,
+so no retry is counted. An item with no open start on its branch (a
+session the user runs by hand, with no journal) lands as before.
+
 A limit: a command of the target's config that runs a file of the
 item's own tree (a script the item changed) runs the item's version of
 that file. A project that wants its checks out of an item's reach names

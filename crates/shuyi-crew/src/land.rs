@@ -39,7 +39,7 @@ use crate::process;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::run::{self, ProjectCommand, check_id};
-use crate::store::{Kind, LandHolder, LandLock, Store, Writer};
+use crate::store::{Kind, LandHolder, LandLock, Store, Writer, open_starts, start_item};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -329,6 +329,11 @@ fn judged(
     if !rebasing && is_ancestor(root, before, &target.commit) {
         return Some(on_main_already(root, store, item, target, before));
     }
+    match unreported(store, item, branch) {
+        Err(e) => return Some(Err(e)),
+        Ok(Some(why)) => return Some(Err(refusal::text(&why))),
+        Ok(None) => {}
+    }
     let changes = git::text(root, &["merge-base", before, &target.commit])
         .and_then(|fork| changes_config(root, &fork, before));
     let changes = match changes {
@@ -385,6 +390,30 @@ fn judged(
         )
     };
     Some(Err(refusal::text(&why)))
+}
+
+/// Why `item` is held for its report (ticket 0107), or `None`: an open
+/// start of `item` on `branch` whose run journaled no `report` holds it,
+/// since the end report and the course's counts read that event. An item
+/// with no open start on `branch` (a session the user runs by hand) lands
+/// as it did. A hold is a refusal, checked before any lock and any
+/// journaled step, so it counts no retry.
+fn unreported(store: &Store, item: &str, branch: &str) -> Result<Option<String>, String> {
+    let events = store.events()?;
+    let Some(start) = open_starts(&events).into_iter().find(|s| {
+        start_item(s).map(String::as_str) == Some(item) && s.branch.as_deref() == Some(branch)
+    }) else {
+        return Ok(None);
+    };
+    let reported = events
+        .iter()
+        .any(|e| matches!(&e.kind, Kind::Report { start: s, .. } if *s == start.id));
+    Ok((!reported).then(|| {
+        format!(
+            "{item} is held: its run ({}) journaled no report, which the end report and the course's counts read; it lands after its report.\nrun `shuyi-crew report {item} --file <json>` first; land it again then",
+            start.id
+        )
+    }))
 }
 
 /// The claim check of what `branch` changed since it forked from the

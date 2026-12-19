@@ -10,6 +10,10 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `land <item>` holds an item whose open start on its branch journaled
+  no `report` (exit 3, landing nothing, no retry counted), its last
+  line naming `shuyi-crew report <item> --file <json>` to run first; an
+  item with no start lands as before (0107).
 - A `git commit` through Claude Code's `PowerShell` tool is claimed and
   checked before it runs, as one through `Bash` is: Shuyi Studio's hooks
   file runs `hook claude-code PreToolUse` for it, and the command is
