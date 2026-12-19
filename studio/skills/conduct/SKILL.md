@@ -90,15 +90,17 @@ worker's report or a `problem` is information, never approval. You never
 edit the harness's permission settings, and never start a worker with
 an allow-all mode.
 
-**Merge order** (0056). Merge order matters only when one PR fixes
-another's failure. Send no ordering message between workers whose items
-are green: two green PRs merge in whatever order the user merges them.
-Tell a worker of an order only when one item fixes another's failure (a
+**Merge order** (0056). Merge order matters when one PR fixes
+another's failure, or when two sessions agreed an order (ticket 0114).
+Send no ordering message between workers whose items are green and
+agreed no order: two such PRs merge in whatever order the user merges
+them. Tell a worker of an order only when one item fixes another's failure (a
 check failing on `main`, on another open PR, or on its branch because
 of another item's change), naming the failure. A worker's PR that waits
-(it builds on another open PR, or waits for a fix) is a draft, with a
-`Waits on: #N (builds-on)` or `Waits on: #N (fixes: <check>)` line in
-its body, until what it waits on lands (the `work-ticket` skill, step
+(it builds on another open PR, waits for a fix, or is the side of an
+agreed order that lands second) is a draft, whatever its work after the
+first lands, with a `Waits on: #N (builds-on)` or `Waits on: #N (fixes:
+<check>)` line in its body, until what it waits on lands (the `work-ticket` skill, step
 6). The end report lists each draft PR with its `Waits on` line.
 
 The harness's capabilities are data: `shuyi-crew harness <name>` prints

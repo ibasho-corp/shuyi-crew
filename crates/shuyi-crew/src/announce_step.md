@@ -76,16 +76,19 @@ repository's `shuyi-crew.ron` names its own `commands.sessions`.
   owner above: the owner lands first. An agreement such as "whichever
   lands second does X" is refused: a session that receives one answers
   with the order.
-- **The pull request that lands second is a draft** when its session
-  has work to do once the first lands (copy a file, regenerate one,
-  adapt to a signature): it opens it with `gh pr create --draft` and a
-  line `Waits on: #N (builds-on)` in its body, and sends the first's
-  session `[shuyi-reply] <your item> → <its item>: waits for yours to
-  land`. On `[shuyi-landed] <its item> merged <sha>` it runs `git merge
-  origin/main` and the checks, pushes, then `gh pr ready`. The user
-  merges whatever is green and never picks an order.
-- **An agreement that leaves neither side work** after the other lands
-  makes no draft: two green pull requests merge in any order.
+- **The pull request that lands second is a draft, whatever its work
+  after the first lands**: its session opens it with `gh pr create
+  --draft` and a line `Waits on: #N (builds-on)` in its body, and sends
+  the first's session `[shuyi-reply] <your item> → <its item>: waits for
+  yours to land`. It does so even when its only work after the first
+  lands is the merge: its checks have only run against a `main` without
+  the first. On
+  `[shuyi-landed] <its item> merged <sha>` it runs `git merge
+  origin/main`, does the rest of its work if it has any (copy a file,
+  regenerate one, adapt to a signature), runs the checks, pushes, then
+  `gh pr ready`. The user merges whatever is green and never picks an
+  order, so an agreed order holds only through the draft. Two pull
+  requests that agreed no order merge in any order.
 
 ### A check that fails on main: claim it or wait for it
 

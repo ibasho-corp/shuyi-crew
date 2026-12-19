@@ -10,6 +10,10 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `announce --step` says the pull request that lands second in an agreed
+  order is always a draft (`Waits on: #N (builds-on)`), even when its
+  only work after the first lands is merging `origin/main`; it no longer
+  says an agreement that leaves neither side work makes no draft (0114).
 - `announce --step` says every session watches its own pull request once
   it opens it, waiter or not (`gh event listen --resource <its url>
   --event com.github.pull_request.state.changed.v1`), sends

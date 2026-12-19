@@ -1,8 +1,11 @@
 //! Shuyi Crew's own skills keep the rules tickets rest on:
 //!
-//! - the merge-order rule (ticket 0056): merge order matters only when one
-//!   PR fixes another's failure, and a PR that waits on another is a draft
-//!   until it lands;
+//! - the merge-order rule (ticket 0056): merge order matters when one PR
+//!   fixes another's failure, or when two sessions agreed an order, and a
+//!   PR that waits on another is a draft until it lands;
+//! - the agreed-order draft (ticket 0114): the side of an agreed order
+//!   that lands second is a draft whatever its work after the first lands,
+//!   and no text says an agreement makes no draft (`FORBIDDEN`);
 //! - the in-flight search (ticket 0067): `write-ticket` searches the open
 //!   PRs and the ids `next-id` skipped, not only this checkout, and
 //!   `work-ticket` checks a failure `main` has too against them before it
@@ -15,7 +18,7 @@
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
-//! skill loses one.
+//! skill loses one or carries a forbidden one.
 
 use std::fs;
 use std::path::Path;
@@ -23,9 +26,14 @@ use std::path::Path;
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
 const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
+/// The step `shuyi-crew announce --step` prints.
+const ANNOUNCE_STEP: &str = "crates/shuyi-crew/src/announce_step.md";
 
 /// The rule, word for word in both skills.
-const RULE: &str = "Merge order matters only when one PR fixes another's failure.";
+const RULE: &str =
+    "Merge order matters when one PR fixes another's failure, or when two sessions agreed an order";
+/// The agreed-order draft, word for word in the three texts.
+const AGREED_DRAFT: &str = "a draft, whatever its work after the first lands";
 
 /// Why a merge-order phrase is kept.
 const MERGE_ORDER: &str = "the merge-order rule of ticket 0056";
@@ -33,6 +41,8 @@ const MERGE_ORDER: &str = "the merge-order rule of ticket 0056";
 const IN_FLIGHT: &str = "the in-flight search of ticket 0067";
 /// Why a wait phrase is kept.
 const WAIT: &str = "the wait on an overlap of ticket 0076";
+/// Why a phrase of the agreed-order draft is kept, or forbidden.
+const AGREED_ORDER: &str = "the agreed-order draft of ticket 0114";
 /// Why a phrase of a session's watch on its own merge is kept.
 const OWN_MERGE: &str = "the watch on its own merge of ticket 0113";
 
@@ -40,6 +50,9 @@ const OWN_MERGE: &str = "the watch on its own merge of ticket 0113";
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
     (WORK_TICKET, RULE, MERGE_ORDER),
+    (WORK_TICKET, AGREED_DRAFT, AGREED_ORDER),
+    (CONDUCT, AGREED_DRAFT, AGREED_ORDER),
+    (ANNOUNCE_STEP, AGREED_DRAFT, AGREED_ORDER),
     (WORK_TICKET, "gh pr create --draft", MERGE_ORDER),
     (WORK_TICKET, "Waits on: #N (builds-on)", MERGE_ORDER),
     (WORK_TICKET, "(fixes: ", MERGE_ORDER),
@@ -151,6 +164,34 @@ const PHRASES: &[(&str, &str, &str)] = &[
     (CONDUCT, "`Waited on by:` line", WAIT),
 ];
 
+/// Each `(file, phrase, why)` a text must not carry: the rule that an
+/// agreement leaves no draft, which ticket 0114 took back. Matched like
+/// `PHRASES`, without regard to case.
+const FORBIDDEN: &[(&str, &str, &str)] = &[
+    (WORK_TICKET, "makes no draft", AGREED_ORDER),
+    (WORK_TICKET, "no draft is needed", AGREED_ORDER),
+    (WORK_TICKET, "no draft is made", AGREED_ORDER),
+    (WORK_TICKET, "needs no draft", AGREED_ORDER),
+    (
+        WORK_TICKET,
+        "Merge order matters only when one PR fixes another's failure",
+        AGREED_ORDER,
+    ),
+    (CONDUCT, "makes no draft", AGREED_ORDER),
+    (CONDUCT, "no draft is needed", AGREED_ORDER),
+    (CONDUCT, "no draft is made", AGREED_ORDER),
+    (CONDUCT, "needs no draft", AGREED_ORDER),
+    (
+        CONDUCT,
+        "Merge order matters only when one PR fixes another's failure",
+        AGREED_ORDER,
+    ),
+    (ANNOUNCE_STEP, "makes no draft", AGREED_ORDER),
+    (ANNOUNCE_STEP, "no draft is needed", AGREED_ORDER),
+    (ANNOUNCE_STEP, "no draft is made", AGREED_ORDER),
+    (ANNOUNCE_STEP, "needs no draft", AGREED_ORDER),
+];
+
 /// Collapses every run of whitespace to one space, so a phrase matches a
 /// wrapped paragraph.
 fn squash(text: &str) -> String {
@@ -172,27 +213,44 @@ fn missing(file: &str, text: &str, phrases: &[(&str, &str)]) -> Vec<String> {
         .collect()
 }
 
+/// One message per `(phrase, why)` of `phrases` that `text` carries, each
+/// naming the file, the phrase and the ticket that forbids it.
+fn forbidden(file: &str, text: &str, phrases: &[(&str, &str)]) -> Vec<String> {
+    let text = squash(text).to_lowercase();
+    phrases
+        .iter()
+        .filter(|(phrase, _)| text.contains(&squash(phrase).to_lowercase()))
+        .map(|(phrase, why)| {
+            format!("{file} says \"{phrase}\": {why} forbids it (xtask/tests/skills.rs)")
+        })
+        .collect()
+}
+
+/// The `(phrase, why)` pairs of `list` for `file`.
+fn of<'a>(list: &[(&str, &'a str, &'a str)], file: &str) -> Vec<(&'a str, &'a str)> {
+    list.iter()
+        .filter(|(f, _, _)| *f == file)
+        .map(|(_, p, why)| (*p, *why))
+        .collect()
+}
+
 #[test]
 fn the_skills_keep_the_rules_tickets_rest_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut failures = Vec::new();
-    for file in [WORK_TICKET, CONDUCT, WRITE_TICKET] {
+    for file in [WORK_TICKET, CONDUCT, WRITE_TICKET, ANNOUNCE_STEP] {
         let text = fs::read_to_string(root.join(file))
             .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
-        let phrases: Vec<(&str, &str)> = PHRASES
-            .iter()
-            .filter(|(f, _, _)| *f == file)
-            .map(|(_, p, why)| (*p, *why))
-            .collect();
-        failures.extend(missing(file, &text, &phrases));
+        failures.extend(missing(file, &text, &of(PHRASES, file)));
+        failures.extend(forbidden(file, &text, &of(FORBIDDEN, file)));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn a_missing_phrase_is_named_with_its_file_and_the_ticket() {
-    let text = "Merge order matters only when one PR\n   fixes another's failure.\n\
-                Open it with `gh pr create --draft`.";
+    let text = "Merge order matters when one PR\n   fixes another's failure, or when two \
+                sessions agreed an order.\nOpen it with `gh pr create --draft`.";
     let found = missing(
         "skill.md",
         text,
@@ -207,6 +265,28 @@ fn a_missing_phrase_is_named_with_its_file_and_the_ticket() {
         vec![
             "skill.md no longer says \"gh pr ready\": the merge-order rule of ticket 0056 \
              keeps it there (xtask/tests/skills.rs)"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
+    let text = "On a me too, the second is a draft.\n   An agreement that leaves neither \
+                side such work makes\n   no draft.";
+    let found = forbidden(
+        "skill.md",
+        text,
+        &[
+            ("makes no draft", AGREED_ORDER),
+            ("needs no draft", AGREED_ORDER),
+        ],
+    );
+    assert_eq!(
+        found,
+        vec![
+            "skill.md says \"makes no draft\": the agreed-order draft of ticket 0114 forbids it \
+             (xtask/tests/skills.rs)"
                 .to_owned()
         ]
     );
