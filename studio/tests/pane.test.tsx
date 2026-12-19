@@ -41,6 +41,13 @@ type Machine = {
   ran: string[][]
   /** Every prompt the mod submitted. */
   said: { text: string; asUser?: boolean }[]
+  /**
+   * Where given, a turn is under way (0103): `TURN` holds each prompt until
+   * the test ends the turn, calling these.
+   */
+  turn?: (() => void)[]
+  /** The level presses whose `onPress` answered, in order (0103). */
+  answered?: string[]
   /** This session's agents' ids, as `$.agent.list()` answers (0086). */
   agents?: string[]
   /** Every `$.ui.view` call's agent, and whether the view is denied. */
@@ -80,8 +87,20 @@ function machine(on: any, m: Machine) {
     return { isFilled: true }
   })
   on('clock.every', () => ({ value: {} }))
+  on('clock.sleep', () => ({ value: undefined }))
   on('session.usage', () => ({ value: {} }))
-  on('fs.read', () => ({ value: '{"version":"0.2.0"}' }))
+  on('fs.read', (_: unknown, e: { path?: string }) => {
+    const path = String(e.path).replace(/\\/g, '/')
+    const answered = path.match(/\/answered-(.+)$/)
+    if (answered !== null) {
+      m.answered?.push(answered[1]!)
+      return { value: '' }
+    }
+    const turn = m.turn
+    if (!path.endsWith(`/${TURN_PATH}`)) return { value: '{"version":"0.2.0"}' }
+    if (turn === undefined) return { value: '' }
+    return new Promise(ended => turn.push(() => ended({ value: '' })))
+  })
   on('fs.stat', (_: unknown, e: { path: string }) => {
     // The engine resolves the path for this system (on Linux, `D:/game` is a
     // relative folder), so the stub matches its end.
@@ -107,6 +126,44 @@ function machine(on: any, m: Machine) {
     }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
+}
+
+/** What `TURN` reads to wait for the turn under way to end (0103); it reads `answered-<key>` when a press's handler answered. */
+const TURN_PATH = 'turn-under-way'
+
+/**
+ * The engine around the studio (0103), in the outermost tier. A plugin's
+ * prompt is let in once no turn runs, and only then heard by the plugins
+ * beneath, as a submit waits for idle: it holds on a read the test's
+ * machine answers when the turn ends. And a press's handler answering,
+ * which the kit's press doesn't show while work it started still runs, is
+ * told to the machine by a read.
+ */
+const TURN = {
+  name: 'turn',
+  tier: 'prepend',
+  register: (on: any) => {
+    on('prompt.submit', async ($: any, e: any, next: any) => {
+      // TURN_PATH, written out: an inline plugin closes over nothing of the file.
+      if (e.origin?.kind === 'plugin') await $.fs.read('turn-under-way')
+      return next(e)
+    })
+    on('ui.press', { plugin: '*' }, async ($: any, e: any, next: any) => {
+      const pressed = await next(e)
+      await $.fs.read(`answered-${e.key}`)
+      return pressed
+    })
+  },
+} as const
+
+/** Waits, in real time, until `isDone`, or fails after a moment (the test kit runs timers, which the hooks' types leave out). */
+async function until(isDone: () => boolean, what: string) {
+  const after = (globalThis as any).setTimeout as (run: () => void, ms: number) => unknown
+  for (let i = 0; i < 100; i++) {
+    if (isDone()) return
+    await new Promise<void>(r => after(r, 10))
+  }
+  throw new Error(`not within a second: ${what}`)
 }
 
 async function start($: any) {
@@ -336,6 +393,55 @@ test('the terminal shows the level in force as text and its four stops; VS Code 
   expect(tree.filter(el => el.key === 'level-knob')).toEqual([])
   expect(tree.filter(el => el.type === 'Button' && String(el.key).startsWith('level-'))).toHaveLength(LEVELS.length)
   await vscode.unmount()
+})
+
+test('a press on a stop while a turn runs answers within a moment, and its words come in once, when the turn ends (0103)', { plugins: [TURN as any] }, async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [], turn: [], answered: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['terminal', 'vscode'] as const) {
+    m.said.length = 0
+    m.answered!.length = 0
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    // The kit's press settles with the work it left running, the submit
+    // included; the press's own answer is the machine's `answered`.
+    const pressing = ui.press({ key: 'level-designer' })
+    await until(() => m.answered!.length === 1, 'the press answered while the turn runs')
+    expect(m.said).toEqual([])
+    for (const end of m.turn!.splice(0)) end()
+    await pressing
+    expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
+    await ui.unmount()
+  }
+})
+
+test('presses on the stops while a turn runs each answer at once and come in in order, so the latest decides; a repeat of the latest waiting adds nothing (0103)', { plugins: [TURN as any] }, async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [], turn: [], answered: [] }
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  const keys = ['level-designer', 'level-one-shot', 'level-one-shot', 'level-designer']
+  const pressing: Promise<unknown>[] = []
+  for (const key of keys) {
+    pressing.push(ui.press({ key }))
+    await until(() => m.answered!.length === pressing.length, `the press on ${key} answered while the turn runs`)
+  }
+  // Three submits wait on the turn: the repeated One-shot made none.
+  expect(m.turn).toHaveLength(3)
+  expect(m.said).toEqual([])
+  // The turn ends: the waiting words come in in the order pressed.
+  for (const end of m.turn!.splice(0)) {
+    const count = m.said.length
+    end()
+    await until(() => m.said.length === count + 1, 'the next waiting words came in')
+  }
+  await Promise.all(pressing)
+  expect(m.said.map(s => s.text)).toEqual(['Set the level to Designer.', 'Set the level to One-shot.', 'Set the level to Designer.'])
+  // With nothing waiting, a press on the stop just said comes in again.
+  m.turn = undefined
+  await ui.press({ key: 'level-designer' })
+  expect(m.said).toHaveLength(4)
+  await ui.unmount()
 })
 
 test('the largest board draws whole and leaks nothing', async ($, on) => {
