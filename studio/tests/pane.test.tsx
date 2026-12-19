@@ -146,7 +146,7 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
     expect((await ui.find({ type: 'Text', text: /feel and direction/ }))?.text).toBe('I ask only about feel and direction.')
     // The level: the desktop's knob is a region over the slider (0099); VS Code, which has none, has the stops' buttons.
     const knob = elements(await ui.drawn()).find(el => el.key === 'level-knob')
-    if (surface === 'desktop') expect(knob?.props.module).toBe('./knob.tsx')
+    if (surface === 'desktop') expect(knob?.props.module).toBe('hooks/knob.tsx')
     else expect(knob).toBe(undefined)
     expect(await ui.find({ type: 'Button', key: 'level-director' }) !== undefined).toBe(surface === 'vscode')
     expect(await ui.find({ type: 'Button', key: 'thread-0' })).toBe(undefined)
@@ -269,7 +269,7 @@ test('the desktop slider is the control: its knob\'s region reads the stops draw
     // The region lies over the slider and reads the stops the drawing draws: the guard.
     const knob = tree.find(el => el.key === 'level-knob')
     expect(knob?.path).toEqual(['slider', 'knob-over'])
-    expect(knob?.props.module).toBe('./knob.tsx')
+    expect(knob?.props.module).toBe('hooks/knob.tsx')
     expect(knob?.props.props).toEqual(knobProps(width, 2, true))
     ;(knob?.props.props.stops as number[]).forEach((x, i) => expect(Math.abs(x - rings[i]!)).toBeLessThan(0.01))
     // No row of buttons: no level button on the desktop.
@@ -283,7 +283,13 @@ test('dragging the desktop knob and letting go puts the nearest stop in the chat
   const m: Machine = { board: NO_GOAL, ran: [], said: [] }
   machine(on, m)
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  // The test kit drives a Client's pointer and posts on 2.1.345, CI's pin,
+  // but its Mounted type declares them only from a later build.
+  const ui = (await $.ui.mount({ ...PANE, surface: 'desktop' } as any)) as any as {
+    pointer: (event: { type: string; x: number; y: number; button?: string }) => Promise<void>
+    post: (data: unknown) => Promise<void>
+    unmount: () => Promise<void>
+  }
   const stops = knobProps(450, 2, true).stops
   // A cell whose middle lies a little past a stop, so the drop is nearest that stop.
   const cell = (i: number) => Math.floor(stops[i]! / CELL_PX)
