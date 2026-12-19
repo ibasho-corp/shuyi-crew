@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, PX_PER_COLUMN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, sliderButtons, sliderLayout, sliderSvg } from '../hooks/map'
+import { HOVER_MIN, PX_PER_COLUMN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
@@ -300,18 +300,14 @@ test('the slider\'s layout places each stop and the knob: on the level set, else
   for (const width of [240, 622, 900]) {
     const place = sliderLayout(width, 1, false)
     expect(place.stops.map(s => s.label)).toEqual(LEVELS.map(l => l.label))
-    place.stops.forEach((stop, i) => {
-      // Evenly spread, each in the middle of its quarter: the nearest stop to a point is the one whose segment holds it.
-      expect(Math.abs(stop.segment.x - (width * i) / 4)).toBeLessThan(1e-9)
-      expect(Math.abs(stop.segment.w - width / 4)).toBeLessThan(1e-9)
-      expect(Math.abs(stop.x - (stop.segment.x + stop.segment.w / 2))).toBeLessThan(1e-9)
-    })
+    // Evenly spread, each in the middle of its quarter: the nearest stop to a point is the one whose quarter holds it.
+    place.stops.forEach((stop, i) => expect(Math.abs(stop.x - (width * (2 * i + 1)) / 8)).toBeLessThan(1e-9))
     expect(place.knob.x).toBe(place.stops[1]!.x)
     const unset = levelInForce(null)
     const byDefault = sliderLayout(width, unset.index, unset.isDefault)
     expect(byDefault.knob.x).toBe(byDefault.stops[2]!.x)
     expect(byDefault.knob.isDefault).toBe(true)
-    // The drawing: the knob's dot where the layout puts it, every label, "default" only for the default.
+    // VS Code's drawing: the knob's dot where the layout puts it, every label, "default" only for the default.
     const set = sliderSvg(width, 1, false)
     expect(set).toContain(`width="${width}" height="${SLIDER_HEIGHT}"`)
     expect(set).toContain(`<circle cx="${Math.round(place.knob.x * 100) / 100}" cy="12" r="6"`)
@@ -321,26 +317,35 @@ test('the slider\'s layout places each stop and the knob: on the level set, else
     expect(svgWords(def)).toContain('default')
     expect(svgWords(def)).toContain('Director, the default')
     expect(def).toContain('stroke-dasharray')
+    // The desktop's drawing leaves the knob and the fill to its region: a ring on every stop, no dot, the default's mark kept.
+    const bare = sliderSvg(width, unset.index, true, false)
+    expect(bare.match(/ r="4"/g)).toHaveLength(LEVELS.length)
+    expect(bare.includes(' r="6"')).toBe(false)
+    expect(bare.includes('stroke-width="3"')).toBe(false)
+    expect(svgWords(bare)).toContain('default')
   }
 })
 
-test('the slider\'s buttons cover its segments, the farthest painted first, each card at its segment (0099)', async () => {
+test('the knob\'s region reads the stops the drawing draws, and the guard fails if they ever differ (0099)', async () => {
+  const ringsOf = (source: string) => [...source.matchAll(/<circle cx="([\d.]+)" cy="12" r="4"/g)].map(f => Number(f[1]))
   for (const width of [240, 622, 900]) {
-    const place = sliderLayout(width, 0, false)
-    const buttons = sliderButtons(width)
-    expect(buttons.map(b => b.label)).toEqual([...LEVELS].reverse().map(l => l.label))
-    for (const b of buttons) {
-      const stop = place.stops.find(s => s.word === b.word)!
-      const across = Math.floor((100 * (stop.segment.x + stop.segment.w)) / width + 1e-9)
-      expect(b.span.width).toBe(`${across}%`)
-      // The card ends where the span does and reaches back to the segment's near edge, the slider's height.
-      expect(b.card.width).toBe(Math.max(1, Math.floor((across * width) / 100 - stop.segment.x)))
-      expect(Math.abs(b.card.width - stop.segment.w)).toBeLessThan(1)
-      expect(b.card.height).toBe(SLIDER_HEIGHT)
-      // The stop drawn lies under its own card.
-      const cardLeft = (across * width) / 100 - b.card.width
-      expect(stop.x).toBeGreaterThanOrEqual(cardLeft)
-      expect(stop.x).toBeLessThanOrEqual((across * width) / 100)
+    for (const [chosen, isDefault] of [[2, true], [0, false], [3, false]] as const) {
+      const props = knobProps(width, chosen, isDefault)
+      const rings = ringsOf(sliderSvg(width, chosen, isDefault, false))
+      expect(rings).toHaveLength(props.stops.length)
+      props.stops.forEach((x, i) => expect(Math.abs(x - rings[i]!)).toBeLessThan(0.01))
+      expect(props.colors).toEqual(LEVELS.map(l => l.color))
+      expect(props.index).toBe(chosen)
+      expect(props.isDefault).toBe(isDefault)
+      expect(props.height).toBe(SLIDER_HEIGHT)
+      // The fill stops short of each ring: its gap is past a ring's radius and stroke.
+      expect(props.gap).toBeGreaterThan(4 + 0.75)
+      // Plain data, as a region's props must be.
+      expect(JSON.parse(JSON.stringify(props))).toEqual(props)
     }
   }
+  // The guard: a stop moved in the region's props and not in the drawing fails it.
+  const moved = { ...knobProps(622, 2, true), stops: knobProps(622, 2, true).stops.map((x, i) => (i === 1 ? x + 3 : x)) }
+  const rings = ringsOf(sliderSvg(622, 2, true, false))
+  expect(moved.stops.every((x, i) => Math.abs(x - rings[i]!) < 0.01)).toBe(false)
 })
