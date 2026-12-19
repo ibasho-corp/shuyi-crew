@@ -435,6 +435,15 @@ says, and nothing else is read of it.
   started.
 - `reason` is why it isn't ready when that is neither a wait nor
   parked, as the project says it.
+- `branch`, `model`, `effort` and `agents` say how `shuyi-crew step`
+  starts it (ticket 0102, [`course.md`](course.md)): the branch its
+  worker works on, made from the `main` it lands on; the model pair
+  (`<claude word> / <openai word>`) and the effort word `harness launch`
+  takes; and the slots it reserves, one when left out. An item without
+  `model` and `effort` is planned as any other, but `step` starts it
+  not, saying why; without `branch`, its branch is `crew/<id>`. For the
+  engine, a ticket's `model:`, `effort:` and `agents:` lines, and the
+  `t<NNNN>-<slug>` branch `cargo xtask ticket start` names.
 
 `course` needs it ([`course.md`](course.md)); without it, no item needs
 the user and no course can be set. `plan`, `status` and `land` run it

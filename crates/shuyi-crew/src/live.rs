@@ -118,13 +118,15 @@ pub const HELP: &str = "\
                                   one pass, then exit 0: to check now, from
                                   a script or between waves
   shuyi-crew watch --until-event --after E<n> [--every <seconds>] [--base <ref>]
-            [--fetch]
+            [--fetch] [--harness <h> [--agents <n>]]
                                   the loop, until the first pass after which
                                   the journal holds an event the conduct
                                   skill acts on with an id after E<n>,
                                   whoever wrote it: exit 0, printing them;
                                   E<n> is kept as the conductor's last
-                                  handled event, which the stop hook reads
+                                  handled event, which the stop hook reads;
+                                  --harness: before it exits, it runs `step`
+                                  and prints its answer as the last line
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -170,6 +172,9 @@ pub enum Live {
         fetch: bool,
         /// Until an event the conductor acts on comes after `E<n>`.
         until: Option<u64>,
+        /// With `until`, the harness `step` launches in, run before it
+        /// exits (ticket 0102), and the user's agent count.
+        step: Option<(String, Option<u32>)>,
     },
 }
 
@@ -310,6 +315,7 @@ fn usage_event(
         role: args.role.clone(),
         harness: args.harness.clone(),
         effort: args.effort.clone(),
+        session: None,
         crew: env!("CARGO_PKG_VERSION").to_owned(),
         config: charter::digest(&config),
         harnesses: charter::digest(shuyi_crew::harness::TEXT),
@@ -555,6 +561,7 @@ fn release_flags(mut flags: &[&str]) -> Result<Live, String> {
 fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
     let (mut every, mut once, mut base, mut fetch) = (60, false, None, false);
     let (mut until, mut after) = (false, None);
+    let (mut harness, mut agents) = (None, None);
     loop {
         flags = match flags {
             [] => {
@@ -567,13 +574,37 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
                             .to_owned());
                     }
                 };
+                let step = match (harness, agents) {
+                    (Some(h), agents) if until.is_some() => Some((h, agents)),
+                    (None, None) => None,
+                    (None, Some(_)) => {
+                        return Err("`--agents` goes with `--harness <h>`".to_owned());
+                    }
+                    (Some(_), _) => {
+                        return Err("`--harness` goes with `--until-event`: the step runs \
+                             before the watcher exits"
+                            .to_owned());
+                    }
+                };
                 return Ok(Live::Watch {
                     every,
                     once,
                     base,
                     fetch,
                     until,
+                    step,
                 });
+            }
+            ["--harness", h, rest @ ..] if harness.is_none() => {
+                harness = Some((*h).to_owned());
+                rest
+            }
+            ["--agents", n, rest @ ..] if agents.is_none() => {
+                agents =
+                    Some(n.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        format!("`--agents` takes a whole number from 1, not `{n}`")
+                    })?);
+                rest
             }
             ["--until-event", rest @ ..] => {
                 until = true;
@@ -710,6 +741,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             base,
             fetch,
             until,
+            step,
         } => loop {
             // The conductor's last handled event, for the stop hook (ticket
             // 3732): what it waits past is what it has handled.
@@ -743,6 +775,12 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 if !new.is_empty() {
                     for e in new {
                         println!("{}", serde_json::to_string(e).map_err(|e| e.to_string())?);
+                    }
+                    // The bookkeeping the events call for, done before the
+                    // session wakes, so it wakes with the launches ready
+                    // (ticket 0102).
+                    if let Some((harness, agents)) = &step {
+                        println!("{}", crate::step::after(root, config, harness, *agents));
                     }
                     break;
                 }

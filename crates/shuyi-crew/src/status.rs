@@ -1173,6 +1173,8 @@ mod tests {
                 worktree: "w".to_owned(),
                 session: None,
                 parent: None,
+                harness: None,
+                effort: None,
             };
             on(event(id, kind), b)
         };
@@ -1213,6 +1215,8 @@ mod tests {
             worktree: "w".to_owned(),
             session: None,
             parent: None,
+            harness: None,
+            effort: None,
         };
         on(event(id, kind), b)
     }

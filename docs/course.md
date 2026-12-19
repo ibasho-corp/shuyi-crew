@@ -217,8 +217,8 @@ worker is done, so its run isn't counted against the cap.
 
 The conduct skill's loop goes on after each wave until `plan` has
 nothing to run and nothing runs, one step a turn, so the user can talk
-to the conductor at any time (0098): each turn does what is due (plan
-and start what is admitted, record handles, act on the events the
+to the conductor at any time (0098): each turn does what is due (launch
+what the step admitted, record the handles, act on the events the
 watcher printed), starts `watch --until-event --after E<n>` again in the
 background, and ends; it never sleeps, polls or waits in the turn.
 
@@ -228,6 +228,61 @@ Code), the watcher's exit starts the next turn, and the `Stop` hook
 below continues none. Nothing is missed: a `finish` that frees a slot is
 an event `--until-event` ends on, so the item `plan` then admits starts
 at that wake.
+
+### The bookkeeping runs off the turn (0102)
+
+What only the conductor's session can do is small: answer the user,
+launch a sub-agent, and say which handle it got. The rest is
+deterministic, and is `shuyi-crew step --harness <h>`'s, one command
+safe to repeat, run in the conductor's background:
+
+1. For a project that lands by pull request it fetches `origin`
+   (`--prune`), so the project's `items` sees what another clone has
+   taken.
+2. It removes the worktree of each start it made whose item landed,
+   with `git worktree remove`, never forced: one git won't remove
+   (uncommitted changes, a process in it) is `kept`, with git's reason,
+   and tried again at the next step.
+3. It plans, and for each item admitted makes its worktree,
+   `.worktrees/<item>` in the conductor's checkout (the folder ignores
+   itself), on the branch the project's `graph` names (`crew/<id>`
+   without one), made from the `main` the item lands on unless it
+   exists; and journals its start there, with the harness and the
+   effort it is launched at. The model and effort come from the graph
+   (`docs/shuyi-crew-ron.md`); an item without them isn't started, and
+   is in `not_started` with why.
+4. It prints `shuyi-crew/step/v1` on one line
+   (`crates/shuyi-crew/schemas/step.v1.json`): each launch ready to
+   send: a prompt of a few lines (`/work-ticket <item>`, the data line,
+   and the file of the worker's brief, which it writes to the store's
+   `briefs/<start>.md`), so the conductor writes nothing of its own into
+   a launch, and little; the idle runs the plan offers again (`resume`), the starts
+   it made that have no handle yet (`unlaunched`), and what it removed,
+   kept or didn't start.
+
+Two steps never run at once in a clone (a lock in the store), so one
+item is never started twice. `watch --until-event --harness <h>` runs
+the step before it exits and prints its answer after the events, as its
+last line, so the session wakes with the launches ready; `course
+--harness <h>`, run in the background, runs it and answers with its
+plan, so the start is that call and the launches. A step that fails
+there is a line with `error`, never a silence.
+
+`shuyi-crew journal sessions` is the one call the turn makes itself,
+and it plans nothing, so it returns at once: it journals each sub-agent
+handle it is given (`--handle <item>=<handle>`, a `session` event on the
+item's open start), and each ended session's usage (`--usage <handle>`
+with `--tokens`, `--tool-calls` and `--wall-ms`, only what the harness
+reported), keyed to the start that handle is on, open or closed: a
+usage that comes in after its `finish` is still that start's, and one
+session's is journaled once (an empty one, given before the harness
+reported, gives way to the numbers that come later). A handle no start has, or a number the
+harness's `harnesses.ron` row doesn't report, refuses the call, and
+nothing of it is journaled.
+
+A wake turn is then: the user's message, the launches, `journal
+sessions` with their handles and the usage the harness reported, and
+the watcher again.
 
 Where it doesn't (every other harness today), the turn is continued by
 the `Stop` hook, so a harness with no wake still runs the loop. Where
