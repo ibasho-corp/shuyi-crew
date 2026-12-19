@@ -726,6 +726,18 @@ mod tests {
         }
     }
 
+    /// A start of `item` in the worktree `w`, with nothing more.
+    fn start(item: &str) -> Kind {
+        Kind::Start {
+            item: item.to_owned(),
+            worktree: "w".to_owned(),
+            session: None,
+            parent: None,
+            harness: None,
+            effort: None,
+        }
+    }
+
     #[test]
     fn the_journal_is_the_events_on_the_item_its_branches_and_its_resources() {
         let footprint: Footprint = answers::read(&serde_json::json!({
@@ -735,16 +747,7 @@ mod tests {
         }))
         .unwrap_or_else(|e| panic!("{e}"));
         let events = [
-            event(
-                1,
-                "t1",
-                Kind::Start {
-                    item: "0001".to_owned(),
-                    worktree: "w".to_owned(),
-                    session: None,
-                    parent: None,
-                },
-            ),
+            event(1, "t1", start("0001")),
             event(
                 2,
                 "t2",
@@ -775,16 +778,7 @@ mod tests {
                     why: None,
                 },
             ),
-            event(
-                6,
-                "main",
-                Kind::Start {
-                    item: "0002".to_owned(),
-                    worktree: "w".to_owned(),
-                    session: None,
-                    parent: None,
-                },
-            ),
+            event(6, "main", start("0002")),
             // Two other items' branches conflict on its path, then clear;
             // another pair clears that never conflicted on it.
             event(

@@ -310,13 +310,16 @@ fn the_conduct_skill_checks_before_it_makes_a_worktree() {
         .nth(1)
         .and_then(|rest| rest.split("\n4. ").next())
         .unwrap_or_else(|| panic!("the conduct skill has no step 3"));
-    // The words as they read, whatever the line breaks.
+    // The words as they read, whatever the line breaks. `shuyi-crew step`
+    // makes the worktrees (ticket 0102): it fetches `origin` first, so the
+    // project's `items` (`tickets ready`) leaves out what another clone
+    // has taken, and starts only what that plan admits.
     let step = step.split_whitespace().collect::<Vec<_>>().join(" ");
     let check = step
-        .find("`cargo xtask ticket taken <item>`")
-        .unwrap_or_else(|| panic!("step 3 doesn't run the taken check: {step}"));
+        .find("fetched `origin` (so another clone's taken ticket isn't offered)")
+        .unwrap_or_else(|| panic!("step 3 doesn't say the taken check runs: {step}"));
     let worktree = step
-        .find("make the worktree")
+        .find("made the worktree")
         .unwrap_or_else(|| panic!("step 3 makes no worktree: {step}"));
     assert!(
         check < worktree,

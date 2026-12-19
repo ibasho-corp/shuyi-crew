@@ -38,18 +38,32 @@ Where it doesn't, the hook continues your turn when `plan` admits an
 item into a free slot or an event waits unhandled
 ([`references/course.md`](references/course.md)).
 
-**A wake turn, in this order**, each part as few tool calls as it takes:
+**The bookkeeping is Shuyi Crew's, never your turn's** (ticket 0102):
+`shuyi-crew step` removes the landed items' worktrees, plans, makes
+each admitted item's worktree and branch, journals its start, and
+prints each launch with the worker's whole prompt; the watcher runs it
+before it wakes you, and `course` before it answers. Your turn answers
+the user and launches: the only things only your session can do.
+
+**A wake turn, in this order**, each part one tool call or one message:
 1. **The user first.** A message from them that waits is answered
    first, in a few lines, with the watcher still running.
-2. **Bookkeeping, one shell call** for every item the wake finished:
-   its `journal usage` (step 6, the exact line there) and its worktree's
-   removal. Never look up a command's help in a wake turn: the lines here
-   are exact.
-3. **Plan and start** what is admitted: every worktree and `journal
-   start` in one shell call, then every worker launched in one message
-   (the sub-agent calls side by side), then every handle recorded in one
-   shell call (step 3).
+2. **Launch** each row of the step's `launches` (the watcher's last
+   line), side by side in one message, each sub-agent in the background
+   with its row's `prompt` as it is and its `model` (step 3). Write
+   nothing of your own into a launch.
+3. **One call** for the handles and the usage: `shuyi-crew step
+   --harness <h> --handle <item>=<handle>... --usage <handle> --tokens
+   <n> --tool-calls <n> --wall-ms <n>...`, a `--handle` for each worker
+   you just launched and a `--usage` for each worker whose end the
+   harness reported since your last call (step 6). If it prints
+   `launches`, launch those too and give their handles to one more call.
 4. **The watcher** again, in the background (step 4), and end the turn.
+
+Read a reference only for an event the step doesn't settle (step 5):
+a `finish landed`, a `report`, an `ask` or `answered`, a `land-queued`,
+or a failed `land-step` of a worker at work needs nothing of you. Never
+look up a command's help in a wake turn: the lines here are exact.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
@@ -92,9 +106,12 @@ degrades to the CLI's own check, never to no check.
    code. Read the open tickets, pick the ones that belong to the goal,
    write a short title in the user's words and a few groups, then
    `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
-   --ack R<n>`, every item of the course in one group; a milestone or
-   ids the user named go as they are. Read
-   [`references/course.md`](references/course.md) now.
+   --harness <h> --ack R<n>`, every item of the course in one group; a
+   milestone or ids the user named go as they are. Its last line is the
+   step's answer, the first launches: the start is that one call, the
+   launches and the handles' call (step 3), and the watcher after the
+   course's event (its first line names it). Read
+   [`references/course.md`](references/course.md) once the watcher runs.
    **The groups and their lines are yours, for the user's pane** (ticket
    0045): the CLI counts per group and draws your words, never its own.
    When a hold appears or changes (`status`'s `unworded` lists each held
@@ -105,57 +122,62 @@ degrades to the CLI's own check, never to no check.
    "<name>=<ids>"` replaces its items (an item named moves), and
    `"<name>="` removes it. Names and lines carry no ticket id, branch,
    file path or hold code: the call refuses one, naming it.
-2. **Plan.** `shuyi-crew plan --json`: start each item of `run` (and of
+2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only to
+   see why an item is held. It starts each item of `run` (and of
    `speculative`, which lands after its edges' items). The cap already
    reads the usage window where the harness reports it (`shuyi-crew
    usage record`, kept by the mod or the harness's hooks): it slows from
    50% used and pauses at 100%, and `status`'s `cap.why` says so in
    plain words; tell the user that line when it slows or pauses the run.
    No budget question is asked: the runs use the user's subscription.
-3. **Start each item, safe to repeat.** Read
-   [`references/worker-brief.md`](references/worker-brief.md) now.
-   - `shuyi-crew harness launch <harness> <item> --model "<pair>"
-     --effort <word> [--agents <n>]` with the ticket's `model:`,
-     `effort:` and `agents:` lines (1 without one): the model argument,
-     the effort, the slots the item reserves and the brief's lines. An
-     error names the ticket and the known words: stop that item, and
-     say so; never guess an argument or take the harness's default.
-   - An open start of the item (`status`, `journal`) is resumed, never
-     started anew: launch into its worktree and branch. Else, first ask
-     whether another session has taken it, as `plan` can't see a start
-     another clone pushed (ticket 0078): in this repository `git fetch
-     --prune origin`, then `cargo xtask ticket taken <item>`. Exit 3
-     prints why (`taken: origin/<branch>` or `in review: #<n>`): hold the
-     item with that reason, start nothing for it, and name it in the
-     report. A warning that the PRs weren't checked is said to the user;
-     the branch check still holds. Only on `free` make the worktree and
-     branch, and run `shuyi-crew journal start <item>` in it **before**
-     you launch the worker.
-   - Where the harness can list its sessions, a live worker on that
-     start is reattached to, or stopped and waited for, first; where it
-     can't, launch nothing for that item until the user says the old
-     worker is gone.
-   - Launch the worker through the harness's own sub-agent tool, in the
-     background, its prompt starting with `/work-ticket <item>`, then
-     the brief, which tells it to read its own `shuyi-crew context
-     <item>` pack first: you never paste the pack, so a launch is a few
-     lines to write ([`references/worker-brief.md`](references/worker-brief.md)). Record its
-     handle: `shuyi-crew journal start <item> --session <handle>` in its
-     worktree. The handle is the sub-agent tool's own id for the worker
-     (in Claude Code, the Agent tool's `agentId`, the `id`
-     `$.agent.list()` gives), never a name of your own: the studio pane
-     opens the worker you click on its map by it.
+3. **Start each item: `step` does it, safe to repeat** (ticket 0102).
+   `shuyi-crew step --harness <h> [--agents <n>]` (or the watcher's or
+   `course`'s last line) prints `shuyi-crew/step/v1` JSON
+   (`crates/shuyi-crew/schemas/step.v1.json`). For each item `plan`
+   admits it has already fetched `origin` (so another clone's taken
+   ticket isn't offered), made the worktree `.worktrees/<item>` and its
+   branch from the `main` it lands on, and journaled its start; the
+   model and effort come from the project's `graph` (the ticket's
+   `model:` and `effort:` lines). Its rows:
+   - **`launches`**: launch each through the harness's own sub-agent
+     tool, in the background, side by side, with its `prompt` as it is
+     (it starts `/work-ticket <item>`, then the worker's brief of
+     [`references/worker-brief.md`](references/worker-brief.md); the
+     worker reads its own pack) and its `model`. Then record every handle in one call, `step --handle
+     <item>=<handle>...`: the sub-agent tool's own id for the worker (in
+     Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`
+     gives), never a name of your own; the studio pane opens the worker
+     you click by it.
+   - **`unlaunched`**: a start with no handle yet. Launch it only when
+     you hold no handle for it (a restart, a compaction): one you
+     launched just needs its `--handle`.
+   - **`resume`**: an idle run the plan offers again, with how its last
+     session `ended`: the journal-event table says whether to resume it
+     (once), and its row is the launch into its open start.
+   - **`not_started`**: an item not started, with why (no model or effort
+     in the graph, a word the harness doesn't know, git's refusal): stop
+     that item, and say so; never guess an argument or take the
+     harness's default.
+   - **`kept`**: a landed item's worktree git wouldn't remove: note it
+     for the end report; the next step tries again.
+   Where the harness can list its sessions, a live worker on an open
+   start is reattached to first; where it can't, launch nothing for that
+   item until the user says the old worker is gone.
 4. **End the turn on the watcher, never on a wait.** Where the harness
    notifies on a background command's exit, run `shuyi-crew watch
-   --until-event --after E<n>` in the background (`--fetch` too for a
-   project landing by pull request, so a landing made elsewhere and
+   --until-event --after E<n> --harness <h>` in the background
+   (`--agents <n>` with a count the user volunteered; `--fetch` too for
+   a project landing by pull request, so a landing made elsewhere and
    other clones' runs are seen; the base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One
    watcher runs at a time: start it only when none of yours is running.
-   Its exit wakes you with the events it printed: that turn acts on them
-   (step 5), plans and starts what is admitted (steps 2 and 3; a
-   `finish` frees a slot, so the next item starts at that wake), starts
-   the watcher again after the last event it handled, and ends. Where
+   Before it exits it runs `step`: it wakes you with the events, one
+   JSON line each, and the step's answer as its last line (a `finish`
+   frees a slot, so the next item's launch is there). That turn is the
+   wake turn above: the user, the launches, the one call, the watcher
+   again after the last event it printed. A step line with `error`
+   says the step failed: run `step` yourself once, and if it fails
+   again, say so to the user with its words. Where
    the harness doesn't notify, run `shuyi-crew watch --once` at each
    step you take anyway, add no polling of your own, and know a conflict
    is seen a step late.
@@ -180,17 +202,17 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
-   On its `finish landed`, in one shell call: for each of its sessions,
-   `shuyi-crew journal usage <item> --branch <its branch> --harness
-   <harness> --role worker --effort <its effort> --file <json>`, the
-   file holding only what the harness reported, in the fields its
-   `harnesses.ron` row lists (Claude Code: a sub-agent's end reports
-   `{"tokens": {"total": <total_tokens>}, "tool_calls": <tool_uses>,
-   "wall_ms": <duration_ms>}`; a field it didn't report is left out,
-   never made up, and `{}` when it reported none); `--branch`, as the
-   `finish` closed its start. Then remove its worktree with `git
-   worktree remove <path>`, never `--force`: one with uncommitted
-   changes stays. Keep its record and report.
+   On its `finish landed`, the step has removed its worktree (never
+   forced: one with uncommitted changes is `kept`) and started the next
+   item. **Each ended session's usage** goes in the handles' call, by
+   its handle, whenever the harness reports it, before or after the
+   `finish`: `--usage <handle>` followed by only what the harness
+   reported (Claude Code: a sub-agent's end gives `--tokens
+   <total_tokens> --tool-calls <tool_uses> --wall-ms <duration_ms>`); a
+   number it didn't report is left out, never made up, and a bare
+   `--usage <handle>` when it reported none. The step keys it to the
+   start that handle is on, with the effort it was launched at, and
+   journals one session's usage once. Keep its record and report.
 7. **Again** from 1 at the next wake, until the stop condition. A turn
    that has started what is admitted and acted on what the watcher
    printed has done its step: it ends.

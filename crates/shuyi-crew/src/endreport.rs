@@ -394,6 +394,7 @@ mod tests {
             human,
             parked: false,
             reason: None,
+            ..GraphItem::default()
         }
     }
 

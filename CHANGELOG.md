@@ -10,6 +10,19 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `step --harness <h>` does the conductor's bookkeeping in one call,
+  safe to repeat: it journals the sub-agents' handles (`--handle
+  <item>=<handle>`) and each ended session's usage (`--usage <handle>
+  --tokens <n> --tool-calls <n> --wall-ms <n>`, keyed to that handle's
+  start even after its `finish`), removes the landed items' worktrees
+  (never forced), plans, and for each item admitted makes its worktree
+  `.worktrees/<item>` and branch and journals its start; it prints each
+  launch with the worker's whole prompt (`shuyi-crew/step/v1`). `watch
+  --until-event --harness <h>` runs it before it exits and `course
+  --harness <h>` after it answers, each printing its answer last. The
+  `graph` JSON's items take `branch`, `model`, `effort` and `agents`; a
+  `start` event records the `harness` and `effort` its worker was
+  launched at, and a `usage` event the `session` that gave it (0102).
 - `hook claude-code Stop` (and `stop-hook`, its old name) continues no
   conductor turn: Claude Code wakes the session when a background
   command exits, so the conductor's `watch --until-event` starts each

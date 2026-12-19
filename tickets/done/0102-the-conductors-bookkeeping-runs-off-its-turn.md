@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0098"]
 nick_input: sign-off
-completed:
+completed: 2026-12-19
 ---
 
 # 0102 — The conductor's bookkeeping runs off its turn
@@ -90,16 +90,16 @@ you?
 
 ## Acceptance criteria
 
-- [ ] One command does a step's bookkeeping, safe to repeat, and prints
+- [x] One command does a step's bookkeeping, safe to repeat, and prints
       each launch ready to send.
-- [ ] `watch --until-event` and `course` print the launches the step
+- [x] `watch --until-event` and `course` print the launches the step
       made.
-- [ ] The handles and every ended session's usage go in one call,
+- [x] The handles and every ended session's usage go in one call,
       without a file, a late usage still keyed to its start.
-- [ ] The conduct skill's wake turn is: the user, the launches, one
+- [x] The conduct skill's wake turn is: the user, the launches, one
       call, the watcher.
 - [ ] Nick signs off.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -111,4 +111,61 @@ you?
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`shuyi-crew step --harness <h>` is the step: it journals the handles
+(`--handle <item>=<handle>`, a `session` event) and the usage
+(`--usage <handle> --tokens --tool-calls --wall-ms`) it is given, all
+checked before any is written; fetches `origin` for a project landing by
+pull request; removes the worktrees of the starts it made whose item
+landed (`git worktree remove`, never forced: one git refuses is `kept`
+and tried again); plans; and for each item admitted makes
+`.worktrees/<item>` in the conductor's checkout (the folder ignores
+itself) on its branch from the `main` it lands on, and journals its
+start. It prints `shuyi-crew/step/v1` on one line
+(`crates/shuyi-crew/schemas/step.v1.json`): `launches`, each with the
+worker's whole prompt (`conduct::worker_prompt`, the brief of
+`worker-brief.md` in code), `resume` (idle runs the plan offers again,
+left to the skill's judgment), `unlaunched` (starts with no handle yet),
+`not_started` with why, `removed`, `kept` and `notes`. A lock in the
+store keeps two steps of one clone from both starting an item. `watch
+--until-event --harness <h>` runs it before it exits and `course
+--harness <h>` after it answers, each printing its answer as the last
+line, a failed step as a line with `error`. The conduct skill's wake
+turn is now the user, the launches, one `step` call with the handles and
+usage, and the watcher; it reads `journal-events.md` only for an event
+the step doesn't settle.
+
+Choices a reader wouldn't expect:
+- **The handles and usage call is `step` itself**, with flags: it
+  records them, then takes the step, so a slot freed meanwhile is filled
+  in the same call. A usage is keyed by the session's handle to the
+  start that handle is on, open or closed, and carries the handle
+  (`usage.session`), so it is journaled once however late it comes; the
+  role is the worker's for a start's first handle, a successor's after.
+- **How an item starts comes from the project's `graph`**, which gains
+  optional `branch`, `model`, `effort` and `agents` (graph v1, additive;
+  `cargo xtask tickets graph` prints the ticket's lines and the
+  `t<NNNN>-<slug>` branch `ticket start` names), since Shuyi Crew reads
+  no ticket file (rule 4). An item without a model and effort is
+  `not_started`; without a branch, it works on `crew/<id>`. This touched
+  `answers.rs`, `xtask/src/tickets.rs`, `docs/schemas/graph.v1.json` and
+  `docs/shuyi-crew-ron.md`, beyond the Scope's list.
+- **A `start` records the `harness` and `effort`** it was launched at,
+  so a later usage needs neither (journal-event v1, additive).
+- **0078's taken check moved into the step**: the skill no longer runs
+  `cargo xtask ticket taken` before a worktree; the step fetches
+  `origin --prune`, and `tickets ready` leaves out what another clone
+  took. `xtask/tests/taken.rs`'s guard on the skill reads the new words,
+  and `a_step_fetches_origin_for_a_project_landing_by_pull_request`
+  guards the code.
+- `course` and `watch` take `--agents` beside `--harness`, for a count
+  the user volunteered.
+
+The stop hook's harnesses (Codex) keep the old path: without
+`--harness`, `watch` and `course` print what they did before.
+
+Nick's sign-off (the demo course run again) is asked in this session
+once the PR is open: only he can run his course.
+
+Coordinated: told 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) and 0101 (`local_64739b5c-db6a-4202-a2d7-5a25b39fa611`) before the first edit
+
+Follow-ups: none.

@@ -1,6 +1,9 @@
 # What the conductor does on each event
 
-Read at the loop's step 5. The journal is the state: read it
+Read at the loop's step 5, for an event `step` doesn't settle (ticket
+0102): a `finish landed`, a `report`, an `ask` or `answered`, a
+`land-queued` and a failed `land-step` of a worker at work need nothing
+of you. The journal is the state: read it
 (`shuyi-crew journal`, `status`), never wait for an edge. Rows other
 tickets add (0031, 3712, 3730, 3731, 3732, 3751, 3752) go here.
 
@@ -27,7 +30,8 @@ act on an item only when no session is at work on it.
 | A worker's session returned with no `finish` and no open `ask` (a plan, a promise, a crash, a landing it stopped on) | `shuyi-crew journal finish <item> ended-unfinished --branch <b> --why <what it ended on>`; the run is idle, the map draws an empty desk, and the plan offers it again. Resume it **once** in its open start (step 3), the brief stating the fact: the session ended with no `finish` and no open question, a question goes to the user in its own session (`journal ask`), and it lands its own item. On a second such end, write `shuyi-crew problem <item> --kind other --what <both ends> --blocking --ack R<n>`: the item is held and its slot free. Neither end is an attempt under 3732's bound. |
 | The harness ended a session at a limit (the backstop, the context, a call's time limit) | `finish <item> capped:<tool-calls|bytes|context|time>`: not a failure, not an attempt. A fresh worker resumes from the progress note and the branch. Capped calls past their own bound (3732's, counted apart): stop retrying, and write a blocking `tool` problem naming the step and its durations. |
 | A session ended on an error (the API, the usage limit, the harness crashed, the served model wasn't the one asked for, a tool) | `finish <item> errored:<api|usage-limit|harness-crash|model-mismatch|tool>`: not an attempt. Resume it; past its own bound (counted apart), write a blocking `env` problem. On `usage-limit`, start nothing until the window resets. |
-| Each session an item spawned ends (worker, successor, sub-agent, validator) | `shuyi-crew journal usage <item> --branch <its branch> --harness <h> --role <r> --effort <e> --file <json>`: the file holds only the fields the harness's `harnesses.ron` row lists, from its result, never the ticket (Claude Code: `{"tokens": {"total": <total_tokens>}, "tool_calls": <tool_uses>, "wall_ms": <duration_ms>}`), a field it didn't report left out. Never let it block the `finish`. |
+| A worker or successor `step` launched ends (ticket 0102) | Its usage goes in the next handles' call, by its handle: `step --harness <h> --usage <handle> --tokens <n> --tool-calls <n> --wall-ms <n>`, only what the harness reported (Claude Code: a sub-agent's `total_tokens`, `tool_uses`, `duration_ms`), a number it didn't report left out. Given before or after the `finish`, it is keyed to that handle's start, once. Never let it block the `finish`. |
+| Any other session an item spawned ends (a sub-agent, a validator, or a worker no `step` started) | `shuyi-crew journal usage <item> --branch <its branch> --harness <h> --role <r> --effort <e> --file <json>`: the file holds only the fields the harness's `harnesses.ron` row lists, from its result, never the ticket (Claude Code: `{"tokens": {"total": <total_tokens>}, "tool_calls": <tool_uses>, "wall_ms": <duration_ms>}`), a field it didn't report left out. |
 | `problem`, not blocking | Note it for the end report; the run goes on. |
 | `problem`, blocking | Its worker stops at its next checkpoint; once its session has ended (a `finish` that keeps the start open), its slot is free. Settle what it reports: a fix of the environment is yours when it is technical; a credential, an account or a premise of the ticket is the user's, asked by the worker you resume on it, in its own session. Then `shuyi-crew problem <item> --resolve E<n> --ack R<n> --why <how>`, and the plan offers the item again. A problem about a question resolves only once the question has its answer. |
 | A worker waiting at a permission prompt (where the harness reports it) | Write a blocking `tool` problem naming the prompt; stop the session where the harness can stop its sessions, and free the slot once it has ended; where it can't, the slot stays held and the end report names the waiting session for the user to end. Never answer the prompt yourself, never widen the allowlist. |
@@ -36,7 +40,8 @@ act on an item only when no session is at work on it.
 | An item that needs the user (a decision, a setup, a sign-off), attended | Start it as any item: its worker asks in its own session, and on a sign-off records the user's word there (`shuyi-crew sign-off`) before it lands. Hands-off, `plan` holds it with code `hands-off`: ask nothing. A plan written before ticket 0089 may hold one with code `human`: plan again. |
 | `land-queued` (a `land` that returned exit 3: another landing holds the lock) | Not a failure, and no retry is counted: its worker lands again when the refusal's last line says. |
 | `outcome-unknown` | The run's branch or worktree is gone: record how it really ended with `finish <item> <outcome> --start E<n>` if you know; else name it in the end report. |
-| `finish landed` | In one shell call: `journal usage` for its sessions (the line above), then remove its worktree (`git worktree remove <path>`, never `--force`). Its worker sent the `[shuyi-landed]` lines. |
+| `finish landed` | Nothing: the step the watcher ran removed its worktree (never forced; one it couldn't is in `kept`) and started the next item, whose launch is in `launches`. Its usage goes in the handles' call. Its worker sent the `[shuyi-landed]` lines. |
+| A step's `resume` row (an idle run the plan offers again) | As the row above for a session that returned with no `finish`: resume it **once**, with the row's `prompt`, then record its handle; on its second such end, the blocking `problem`. |
 
 You never pass `release --holder` for a live run (it refuses one), never
 pass its `--force`, which is the user's, and never remove a worktree

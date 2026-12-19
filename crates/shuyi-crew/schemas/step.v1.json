@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/step.v1.json",
+  "title": "shuyi-crew/step/v1: the answer of `shuyi-crew step`",
+  "description": "The conductor's bookkeeping, one call safe to repeat (ticket 0102, docs/course.md): the handles and usage it journaled, the landed items' worktrees removed or kept, and each worker to launch, its prompt ready to send. `step` prints it on one line; `watch --until-event --harness` and `course --harness` print it as their last line. A step that failed is this object with `error` and nothing else filled.",
+  "type": "object",
+  "required": ["schema"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "shuyi-crew/step/v1" },
+    "recorded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handles", "usage"],
+      "properties": {
+        "handles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "start", "session", "event"],
+            "properties": {
+              "item": { "type": "string" },
+              "start": { "$ref": "#/$defs/event" },
+              "session": { "type": "string" },
+              "event": { "description": "The `session` event that journaled it; null when the start had that handle already.", "oneOf": [{ "$ref": "#/$defs/event" }, { "type": "null" }] }
+            }
+          }
+        },
+        "usage": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "start", "session", "role", "event"],
+            "properties": {
+              "item": { "type": "string" },
+              "start": { "$ref": "#/$defs/event", "description": "The start its handle is on, open or closed: a usage given after its `finish` is keyed to it too." },
+              "session": { "type": "string" },
+              "role": { "enum": ["worker", "successor"] },
+              "event": { "description": "The `usage` event; null when that session's usage was journaled before.", "oneOf": [{ "$ref": "#/$defs/event" }, { "type": "null" }] }
+            }
+          }
+        }
+      }
+    },
+    "removed": {
+      "description": "The worktrees of landed items `step` made, removed with `git worktree remove`, never forced.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/worktree" }
+    },
+    "kept": {
+      "description": "The landed items' worktrees git didn't remove (uncommitted changes, a process in it), each with git's reason; tried again at the next step.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "worktree", "why"],
+        "properties": {
+          "item": { "type": "string" },
+          "worktree": { "type": "string" },
+          "why": { "type": "string" }
+        }
+      }
+    },
+    "launches": {
+      "description": "Each item this call started (its worktree and branch made, its start journaled): launch each, side by side, with its `prompt` as it is, then record its handle.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/launch" }
+    },
+    "resume": {
+      "description": "Each idle run the plan offers again (its session ended, its start open), with how it ended: the conduct skill's journal-event table says whether to resume it.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/launch" }
+    },
+    "unlaunched": {
+      "description": "Each start a `step` made whose worker's handle isn't journaled: launched already by a conductor that hasn't recorded its handle, or never launched (a restart, a compaction).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/launch" }
+    },
+    "not_started": {
+      "description": "Each item the plan admitted that `step` didn't start, with why (no model or effort in the project's graph, a model word the harness doesn't know, a folder in the way, git's refusal).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "why"],
+        "properties": {
+          "item": { "type": "string" },
+          "why": { "type": "string" }
+        }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } },
+    "error": { "type": "string", "description": "Why the step failed, when run by `watch` or `course`." }
+  },
+  "$defs": {
+    "event": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+    "worktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "worktree"],
+      "properties": {
+        "item": { "type": "string" },
+        "worktree": { "type": "string" }
+      }
+    },
+    "launch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "start", "branch", "worktree", "speculative", "harness", "model", "model_word", "effort", "slots", "prompt"],
+      "properties": {
+        "item": { "type": "string" },
+        "start": { "$ref": "#/$defs/event" },
+        "branch": { "type": "string" },
+        "worktree": { "type": "string" },
+        "speculative": { "type": "boolean", "description": "Admitted as speculative: it lands after the items it waits on." },
+        "harness": { "type": "string" },
+        "model": { "type": "string", "description": "The harness's model argument." },
+        "model_word": { "type": "string" },
+        "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+        "slots": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them." },
+        "prompt": { "type": "string", "description": "The worker's whole prompt: `/work-ticket <item>` and the brief's lines. Sent as it is." },
+        "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." }
+      }
+    }
+  }
+}

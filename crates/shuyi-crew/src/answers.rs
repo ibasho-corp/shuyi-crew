@@ -137,7 +137,7 @@ pub struct GraphV1 {
 }
 
 /// One open item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GraphItem {
     /// Its id, as `items` and `footprint` name it.
     pub id: String,
@@ -162,6 +162,22 @@ pub struct GraphItem {
     /// progress`, `status: blocked`), as the project says it.
     #[serde(default)]
     pub reason: Option<String>,
+    /// The branch its worker works on (ticket 0102): `step` makes it, from
+    /// the `main` the item lands on, when it starts the item.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Its model pair, `<claude word> / <openai word>`, as `harness launch
+    /// --model` takes it (ticket 0102).
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Its effort word, as `harness launch --effort` takes it (ticket 0102).
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The slots it reserves, its worker counted in them, as `harness
+    /// launch --agents` takes it; left out, one (ticket 0102).
+    #[serde(default)]
+    #[schemars(range(min = 1))]
+    pub agents: Option<u32>,
 }
 
 /// What an item needs of the user.

@@ -297,12 +297,35 @@ pub fn graph(
         if let Some(reason) = reason {
             item.insert("reason".into(), json!(reason));
         }
+        // How `shuyi-crew step` starts it (ticket 0102): the branch `ticket
+        // start` names, and the launch's model, effort and slots.
+        if let Some(branch) = branch_of(ticket, id) {
+            item.insert("branch".into(), json!(branch));
+        }
+        for key in ["model", "effort"] {
+            if !field(key).is_empty() {
+                item.insert(key.into(), json!(field(key)));
+            }
+        }
+        if let Ok(agents) = field("agents").parse::<u32>()
+            && agents > 0
+        {
+            item.insert("agents".into(), json!(agents));
+        }
         items.push(Value::Object(item));
     }
     Ok(Answer {
         value: json!({ "items": items }),
         warnings,
     })
+}
+
+/// The branch `cargo xtask ticket start` names for ticket `id`:
+/// `t<NNNN>-<slug>`, the slug its file's name after `NNNN-` (ticket 0102).
+fn branch_of(ticket: &Ticket, id: &str) -> Option<String> {
+    let file = ticket.name.rsplit(['/', '\\']).next()?;
+    let slug = file.strip_suffix(".md")?.strip_prefix(&format!("{id}-"))?;
+    (!slug.is_empty()).then(|| format!("t{id}-{slug}"))
 }
 
 /// The paths of a ticket body's `**Touches:**` line, each in backticks,

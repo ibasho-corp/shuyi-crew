@@ -42,7 +42,7 @@ use crate::store::{Event, Group, Kind, Store, Writer, open_starts, start_item};
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew course <goal>... [--fill] [--title <words>]
-            [--group <name>=<id>,<id>...]... --ack R<n>
+            [--group <name>=<id>,<id>...]... [--harness <h> [--agents <n>]] --ack R<n>
                                   set the course: <goal> is a milestone, an
                                   id, ids `a,b`, or a range `a-b` of the
                                   project's `graph` command, unfolded with
@@ -51,7 +51,10 @@ pub const HELP: &str = "\
                                   off it. --title and --group are the
                                   conductor's words for it (never a secret
                                   value or a file's contents). Prints the
-                                  course: each item's wave, or its hold
+                                  course: each item's wave, or its hold;
+                                  --harness: then runs `step` and prints its
+                                  answer, the first launches, as the last
+                                  line (ticket 0102)
   shuyi-crew course --end --ack R<n>
                                   end the course: every ready item again
   shuyi-crew course --report      the end report, for the user: what landed,
@@ -85,6 +88,9 @@ pub enum Args {
         fill: bool,
         title: Option<String>,
         groups: Vec<Group>,
+        /// The harness `step` launches the first workers in, when given,
+        /// and the user's agent count.
+        harness: Option<(String, Option<u32>)>,
     },
     /// End it.
     End,
@@ -185,9 +191,21 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 
 fn course_flags(mut words: &[&str]) -> Result<Args, String> {
     let (mut goal, mut fill, mut title, mut groups) = (Vec::new(), false, None, Vec::new());
+    let (mut harness, mut agents) = (None, None);
     loop {
         words = match words {
             [] => break,
+            ["--harness", h, rest @ ..] if harness.is_none() => {
+                harness = Some((*h).to_owned());
+                rest
+            }
+            ["--agents", n, rest @ ..] if agents.is_none() => {
+                agents =
+                    Some(n.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(|| {
+                        format!("`--agents` takes a whole number from 1, not `{n}`")
+                    })?);
+                rest
+            }
             ["--fill", rest @ ..] => {
                 fill = true;
                 rest
@@ -217,11 +235,15 @@ fn course_flags(mut words: &[&str]) -> Result<Args, String> {
     if goal.is_empty() {
         return Err("`course` takes a goal: a milestone, ids, or a range".to_owned());
     }
+    if agents.is_some() && harness.is_none() {
+        return Err("`--agents` goes with `--harness <h>`".to_owned());
+    }
     Ok(Args::Course {
         goal,
         fill,
         title,
         groups,
+        harness: harness.map(|h| (h, agents)),
     })
 }
 
@@ -260,6 +282,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             fill,
             title,
             groups,
+            harness,
         } => {
             let listing = listing(root, config)?.ok_or_else(|| {
                 format!(
@@ -297,6 +320,10 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 "{}",
                 answer(&event, &unfolded.waves, &planned.plan, &listing)
             );
+            // The start is one call and the launches (ticket 0102).
+            if let Some((harness, agents)) = harness {
+                println!("{}", crate::step::after(root, config, &harness, agents));
+            }
         }
         Args::End => {
             let event = store.lock()?.append(Kind::CourseEnded {}, &writer)?;
@@ -1184,6 +1211,7 @@ mod tests {
             human: None,
             parked: false,
             reason: None,
+            ..GraphItem::default()
         };
         let listing = GraphV1 {
             items: vec![
@@ -1231,6 +1259,7 @@ mod tests {
                     name: "lighting".to_owned(),
                     items: vec!["0040".to_owned(), "0041".to_owned()],
                 }],
+                harness: None,
             }))
         );
         assert!(matches!(parse(&["course"]), Some(Err(_))));

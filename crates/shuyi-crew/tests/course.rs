@@ -657,3 +657,323 @@ fn a_finish_that_frees_a_slot_wakes_the_watcher_and_plan_admits_the_next() {
     );
     assert_eq!(plan(&dir, "1")["run"], json!(["0004"]));
 }
+
+/// Four items a worker can be launched on, as the project's `graph` says
+/// (ticket 0102): each its branch, model pair and effort.
+fn launchable() -> Value {
+    let item = |id: &str, title: &str| {
+        json!({"id": id, "title": title, "branch": format!("t{id}-x"),
+               "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"})
+    };
+    json!({"items": [
+        item("0001", "one"), item("0002", "two"), item("0003", "three"), item("0004", "four"),
+    ]})
+}
+
+/// `line`, a `step` answer, read and checked against its schema.
+fn step_answer(line: &str) -> Value {
+    let value: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/step.v1.json");
+    let schema: Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator
+        .iter_errors(&value)
+        .map(|e| format!("at `{}`: {e}", e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?} in {value}");
+    value
+}
+
+/// `step`'s answer, its arguments after `--harness claude-code`.
+fn step(dir: &Path, args: &[&str]) -> Value {
+    let mut all = vec!["step", "--harness", "claude-code"];
+    all.extend(args);
+    let out = ok(dir, &all);
+    step_answer(out.trim_end())
+}
+
+/// The items of `rows` (a step's `launches`, `unlaunched`...).
+fn items_of(rows: &Value) -> Vec<String> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["item"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// A course of four items and two slots: `course --harness` makes two
+/// worktrees and starts and prints their launches; `step` again makes
+/// nothing new; their handles go in one call; and after a `finish landed`
+/// the step removes that worktree and starts the next (ticket 0102).
+#[test]
+fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
+    let dir = folder("step");
+    project(&dir, &launchable(), &["0001", "0002", "0003", "0004"]);
+    let said = acked(
+        &dir,
+        &[
+            "course",
+            "0001-0004",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+        ],
+    );
+    let first = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002"], "{first}");
+    let launch = &first["launches"][0];
+    assert_eq!(launch["branch"], "t0001-x");
+    assert_eq!(launch["effort"], "high");
+    let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
+    assert!(worktree.ends_with(".worktrees/0001"), "{launch}");
+    assert_eq!(git(&worktree, &["branch", "--show-current"]), "t0001-x");
+    let prompt = launch["prompt"].as_str().unwrap_or_default();
+    assert!(prompt.starts_with("/work-ticket 0001\n"), "{prompt}");
+    assert!(prompt.contains("Its start is written"), "{prompt}");
+    assert!(prompt.contains("shuyi-crew context 0001"), "{prompt}");
+    // The checkout stays clean: the worktrees' folder ignores itself.
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "");
+    let starts: Vec<Value> = events(&dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "start")
+        .collect();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0]["harness"], "claude-code");
+    assert_eq!(starts[0]["effort"], "high");
+
+    // Again: nothing new. The two starts have no handle yet.
+    let again = step(&dir, &["--agents", "2"]);
+    assert_eq!(
+        items_of(&again["launches"]),
+        Vec::<String>::new(),
+        "{again}"
+    );
+    assert_eq!(items_of(&again["unlaunched"]), ["0001", "0002"], "{again}");
+    assert_eq!(
+        events(&dir).iter().filter(|e| e["kind"] == "start").count(),
+        2
+    );
+
+    // The handles, in one call: recorded, and nothing left unlaunched.
+    let handles = step(
+        &dir,
+        &[
+            "--agents", "2", "--handle", "0001=a1", "--handle", "0002=a2",
+        ],
+    );
+    assert_eq!(items_of(&handles["recorded"]["handles"]), ["0001", "0002"]);
+    assert_eq!(
+        items_of(&handles["unlaunched"]),
+        Vec::<String>::new(),
+        "{handles}"
+    );
+    // Given again, journaled once.
+    let twice = step(&dir, &["--agents", "2", "--handle", "0001=a1"]);
+    assert_eq!(twice["recorded"]["handles"][0]["event"], Value::Null);
+
+    // 0001 lands: its worktree goes, and 0003 takes the free slot.
+    ok(&worktree, &["journal", "finish", "0001", "landed"]);
+    ready_now(&dir, &["0002", "0003", "0004"]);
+    let next = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&next["removed"]), ["0001"], "{next}");
+    assert!(!worktree.exists());
+    assert_eq!(items_of(&next["launches"]), ["0003"], "{next}");
+    // Repeated, it removes and starts nothing more.
+    let still = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&still["removed"]), Vec::<String>::new());
+    assert_eq!(items_of(&still["launches"]), Vec::<String>::new());
+}
+
+/// A session's usage, given after its `finish`, is keyed to its start by
+/// its handle, journaled once; a handle no start has is refused, and
+/// nothing of the call is journaled (ticket 0102).
+#[test]
+fn a_usage_given_after_its_finish_is_keyed_to_its_start() {
+    let dir = folder("step-usage");
+    project(&dir, &launchable(), &["0001"]);
+    let first = step(&dir, &["--agents", "1"]);
+    let start = first["launches"][0]["start"].clone();
+    let worktree = PathBuf::from(
+        first["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    step(&dir, &["--agents", "1", "--handle", "0001=a1"]);
+    ok(&worktree, &["journal", "finish", "0001", "landed"]);
+    ready_now(&dir, &[]);
+    let usage = [
+        "--usage",
+        "a1",
+        "--tokens",
+        "51234",
+        "--tool-calls",
+        "40",
+        "--wall-ms",
+        "912000",
+    ];
+    let given = step(&dir, &usage);
+    let row = &given["recorded"]["usage"][0];
+    assert_eq!(row["start"], start, "{given}");
+    assert_eq!(row["role"], "worker");
+    let journaled: Vec<Value> = events(&dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "usage")
+        .collect();
+    assert_eq!(journaled.len(), 1);
+    assert_eq!(journaled[0]["start"], start);
+    assert_eq!(journaled[0]["session"], "a1");
+    assert_eq!(journaled[0]["effort"], "high");
+    assert_eq!(journaled[0]["tokens"], json!({"total": 51234}));
+    assert_eq!(journaled[0]["tool_calls"], 40);
+    assert_eq!(journaled[0]["wall_ms"], 912_000);
+    // Again: journaled once.
+    let again = step(&dir, &usage);
+    assert_eq!(again["recorded"]["usage"][0]["event"], Value::Null);
+    let n = events(&dir).len();
+    let out = crew(
+        &dir,
+        &[
+            "step",
+            "--harness",
+            "claude-code",
+            "--usage",
+            "nobody",
+            "--tokens",
+            "1",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no start has the session `nobody`"),
+        "{out:?}"
+    );
+    assert_eq!(events(&dir).len(), n);
+}
+
+/// `watch --until-event --harness` that ends on a `finish` runs the step
+/// first: the slot it freed is taken, and the launch is its last line
+/// (ticket 0102).
+#[test]
+fn a_watcher_ending_on_a_finish_prints_the_next_launch() {
+    let dir = folder("step-watch");
+    project(&dir, &launchable(), &["0001", "0002"]);
+    let first = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&first["launches"]), ["0001"]);
+    let worktree = PathBuf::from(
+        first["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    let last = events(&dir)
+        .last()
+        .and_then(|e| e["id"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let watcher = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args([
+            "watch",
+            "--until-event",
+            "--after",
+            &last,
+            "--every",
+            "1",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "1",
+        ])
+        .current_dir(&dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    ready_now(&dir, &["0002"]);
+    ok(&worktree, &["journal", "finish", "0001", "landed"]);
+    let out = watcher.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    let lines: Vec<&str> = said.lines().collect();
+    assert!(
+        lines.iter().any(|l| l.contains("\"finish\"")),
+        "the watcher ended on the finish: {said}"
+    );
+    let answer = step_answer(lines.last().copied().unwrap_or_default());
+    assert_eq!(items_of(&answer["launches"]), ["0002"], "{answer}");
+    assert_eq!(items_of(&answer["removed"]), ["0001"], "{answer}");
+}
+
+/// An item the project's `graph` gives no model and effort is planned, but
+/// `step` starts it not, saying why, and makes nothing for it (ticket
+/// 0102).
+#[test]
+fn a_step_starts_no_item_without_its_model_and_effort() {
+    let dir = folder("step-no-model");
+    project(&dir, &milestone(), &["0001"]);
+    let answer = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&answer["launches"]), Vec::<String>::new());
+    assert_eq!(items_of(&answer["not_started"]), ["0001"], "{answer}");
+    let why = answer["not_started"][0]["why"].as_str().unwrap_or_default();
+    assert!(why.contains("no `model` and `effort`"), "{why}");
+    assert!(!dir.join(".worktrees/0001").exists());
+    assert!(events(&dir).iter().all(|e| e["kind"] != "start"));
+}
+
+/// For a project that lands by pull request, `step` fetches `origin`
+/// before it plans, so the project's `items` sees a branch another clone
+/// pushed (the ticket it has taken, ticket 0078), and branches a new item
+/// from `origin/<main>` (ticket 0102).
+#[test]
+fn a_step_fetches_origin_for_a_project_landing_by_pull_request() {
+    let dir = folder("step-fetch");
+    project(&dir, &launchable(), &["0001"]);
+    let ron = ron(1).replace("    session:", "    land: (to: PullRequest),\n    session:");
+    write(&dir, "shuyi-crew.ron", &ron);
+    git(&dir, &["commit", "--quiet", "-am", "by pull request"]);
+    let origin = dir.with_file_name("step-fetch-origin.git");
+    let other = dir.with_file_name("step-fetch-other");
+    for d in [&origin, &other] {
+        let _ = fs::remove_dir_all(d);
+    }
+    let origin_text = origin.to_string_lossy().into_owned();
+    git(&dir, &["init", "--quiet", "--bare", &origin_text]);
+    git(&dir, &["remote", "add", "origin", &origin_text]);
+    git(&dir, &["push", "--quiet", "origin", "main"]);
+    // Another clone pushes a branch this one hasn't fetched.
+    let other_text = other.to_string_lossy().into_owned();
+    git(&dir, &["clone", "--quiet", &origin_text, &other_text]);
+    git(
+        &other,
+        &[
+            "push",
+            "--quiet",
+            "origin",
+            "origin/main:refs/heads/t0009-taken",
+        ],
+    );
+    let seen = |dir: &Path| {
+        Command::new("git")
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "refs/remotes/origin/t0009-taken",
+            ])
+            .current_dir(dir)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    assert!(!seen(&dir));
+    let answer = step(&dir, &["--agents", "1"]);
+    assert!(seen(&dir), "the step fetched nothing: {answer}");
+    let worktree = PathBuf::from(
+        answer["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    assert_eq!(
+        git(&worktree, &["rev-parse", "HEAD"]),
+        git(&dir, &["rev-parse", "origin/main"])
+    );
+}

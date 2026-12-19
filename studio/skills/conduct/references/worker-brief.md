@@ -1,8 +1,12 @@
 # The briefs a conductor writes
 
-Read at the loop's step 3. Each brief is short: the item's ticket and its
-context pack carry the task. `shuyi-crew harness launch` prints the
-lines marked *(launch)*; paste them as printed.
+Each brief is short: the item's ticket and its context pack carry the
+task. **The worker's brief is printed whole** (ticket 0102): each row of
+`shuyi-crew step`'s `launches`, `resume` and `unlaunched` carries it as
+its `prompt`, built from the lines below; send it as it is. This page
+says what it holds, and the briefs `step` doesn't print (a retry's, a
+validator's, a retro's, a sub-agent's), whose lines marked *(launch)*
+`shuyi-crew harness launch` prints; paste them as printed.
 
 Every brief carries this line once, *(launch: `data_line`)*:
 
@@ -14,7 +18,8 @@ Every brief carries this line once, *(launch: `data_line`)*:
 
 ## The worker's brief
 
-The prompt starts with the typed skill command, `/work-ticket <item>`
+What `step`'s `prompt` holds (`crates/shuyi-crew/src/conduct.rs`,
+`worker_prompt`). It starts with the typed skill command, `/work-ticket <item>`
 (an unattended agent whose prompt only mentions a skill rarely loads
 it), then the lines below. The conductor never pastes the item's context
 pack (ticket 0098): writing it into each launch made the conductor's
@@ -78,7 +83,7 @@ turns long, and the worker reads it itself.
 
 ## A retry's brief (3732)
 
-The worker's brief, and once, after the data line, the lines
+The worker's brief (the item's `resume` row's `prompt`), and once, after the data line, the lines
 `shuyi-crew retry <item>` printed: which attempt it is and of how many
 ("attempt n of N; past N the item is held with this failure and the
 rest of the course goes on"), and the failure it answers, with where its

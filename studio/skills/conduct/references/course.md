@@ -19,10 +19,11 @@ brief a course writes.
   accurate title ("3D rendering") and groups ("lighting", "shadows",
   "materials", "tests"), each with its share of the course's items.
 - `shuyi-crew course <ids or milestone> --title "<words>" --group
-  "<name>=<id>,<id>" ... --ack R<n>`. It unfolds the goal with every
-  item it waits on and prints the whole course: each item's wave, or
-  its hold and why, the later waves and the blocked items included. Give
-  the user its head line and what waits on them.
+  "<name>=<id>,<id>" ... --harness <h> --ack R<n>`. It unfolds the goal
+  with every item it waits on and prints the whole course: each item's
+  wave, or its hold and why, the later waves and the blocked items
+  included; its last line is the step's answer, the first launches
+  (ticket 0102). Give the user its head line and what waits on them.
 - **No `--fill`** unless the user asks for spare capacity to take other
   ready work; without it an idle slot stays idle.
 - **A part of the goal no open ticket covers** goes to 3737's plan
@@ -35,10 +36,11 @@ brief a course writes.
 
 - **The loop doesn't end while anything is ready.** After each wave,
   plan again; stop only when `plan` has nothing to run and nothing runs.
-- **One step a turn** (ticket 0098): plan and start what is admitted,
-  act on the events the watcher printed, start `watch --until-event
-  --after E<n>` again in the background, and end the turn, so the user
-  can talk to you between turns. Where the harness wakes the session on
+- **One step a turn** (ticket 0098): launch what the step admitted,
+  record the handles in one call, act on the events the watcher printed,
+  start `watch --until-event --after E<n> --harness <h>` again in the
+  background, and end the turn, so the user can talk to you between
+  turns. The watcher runs `step` before it exits (ticket 0102). Where the harness wakes the session on
   a background exit (Claude Code), the watcher's exit starts the next
   turn, a `finish` that frees a slot among the events it ends on, and
   the stop hook continues no turn.

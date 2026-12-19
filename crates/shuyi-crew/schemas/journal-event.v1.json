@@ -58,7 +58,9 @@
         "item": { "type": "string" },
         "worktree": { "type": "string" },
         "session": { "type": "string", "description": "The worker's session handle (the harness's task or session id), when given." },
-        "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." }
+        "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." },
+        "harness": { "type": "string", "description": "The harness its worker was launched in, when `step` started it (ticket 0102)." },
+        "effort": { "type": "string", "description": "The effort its worker was launched at, when `step` started it (ticket 0102)." }
       }
     },
     "finish": {
@@ -334,6 +336,7 @@
         "role": { "enum": ["worker", "successor", "sub-agent", "validator"] },
         "harness": { "type": "string" },
         "effort": { "type": "string" },
+        "session": { "type": "string", "description": "The session's handle, when `step --usage` gave it (ticket 0102): one session's usage is journaled once." },
         "crew": { "type": "string", "description": "Shuyi Crew's version." },
         "config": { "type": "string", "description": "sha256 of the project's shuyi-crew.ron." },
         "harnesses": { "type": "string", "description": "sha256 of harnesses.ron." },
