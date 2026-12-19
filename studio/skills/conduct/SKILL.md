@@ -17,9 +17,9 @@ landing there. This chat asks no item's question and handles no
 landing failure; it starts a fresh worker only where no session is at
 work on an item.
 
-`shuyi-crew <args>` below is run as `cargo xtask crew --run <args>`, in
-the worktree it acts for: that worktree's own build, never a global
-install (`AGENTS.md`, *Environment*).
+`shuyi-crew <args>` below is plain `shuyi-crew`, run in the worktree it
+acts for: the one Shuyi Studio installs. A checkout of Shuyi Crew itself
+hands it to that worktree's own build, and it says when to rebuild it.
 
 **Stop condition:** nothing is ready and nothing is running (`shuyi-crew
 status` lists no `run`, no `speculative` and no `running` row). Then

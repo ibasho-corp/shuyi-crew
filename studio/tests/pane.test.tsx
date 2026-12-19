@@ -35,6 +35,10 @@ type Machine = {
   hasRon?: boolean
   /** Whether shuyi-crew starts. */
   canRun?: boolean
+  /** The version `shuyi-crew --version` prints; 0.2.0, the plugin's, when left out. */
+  crewVersion?: string
+  /** What `cargo` does (0115): installs, isn't there, or fails with its last line. */
+  cargo?: 'installs' | 'missing' | 'fails'
   /** The snapshot status answers. */
   board?: unknown
   /** Every command the mod ran. */
@@ -126,8 +130,23 @@ function machine(on: any, m: Machine) {
     m.ran.push([...e.argv])
     const [cmd, ...args] = e.argv
     if (cmd === 'git') return { value: { exitCode: 0, stdout: `${ROOT}\n`, stderr: '' } }
+    if (cmd === 'cargo') {
+      if (m.cargo === 'missing') throw new Error("failed to start: ENOENT: Command 'cargo' not found")
+      // `cargo install` (0115): installs shuyi-crew at the version asked,
+      // or fails with cargo's last line.
+      if (args[0] === 'install') {
+        if (m.cargo === 'fails') {
+          return { value: { exitCode: 101, stdout: '', stderr: '   Compiling shuyi-crew v0.2.0\nerror: linker `cc` not found\n' } }
+        }
+        m.canRun = true
+        const at = args.indexOf('--version')
+        if (at >= 0) m.crewVersion = args[at + 1]
+        return { value: { exitCode: 0, stdout: '', stderr: '  Installed package `shuyi-crew v0.2.0`\n' } }
+      }
+      return { value: { exitCode: 0, stdout: 'cargo 1.92.0\n', stderr: '' } }
+    }
     if (m.canRun === false) throw new Error("failed to start: ENOENT: Command 'shuyi-crew' not found")
-    if (args[0] === '--version') return { value: { exitCode: 0, stdout: 'shuyi-crew 0.2.0\n', stderr: '' } }
+    if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? '0.2.0'}\n`, stderr: '' } }
     if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(m.board ?? SKETCH), stderr: '' } }
     if (args[0] === 'claim') {
       const answer = { ok: false, unknown: false, last_fetch_secs: 4, refused: [], agent: 'refused', user: 'Shadows is waiting for lighting to finish the shared shader. Nothing for you to do.' }
@@ -405,6 +424,65 @@ test('where shuyi-crew can\'t run, the band says which checks are off', async ($
   await ui.press({ key: 'hide' })
   expect(await ui.find({ type: 'Text', text: /are off/ })).toBe(undefined)
   await ui.unmount()
+})
+
+test('where shuyi-crew isn\'t installed, one press in the band installs it at the plugin\'s version and the studio starts (0115)', async ($, on) => {
+  const m: Machine = { canRun: false, cargo: 'installs', ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface } as any)
+    expect((await ui.find({ type: 'Button', key: 'install' }))?.props.label).toBe('Install Shuyi Crew 0.2.0')
+    await ui.unmount()
+  }
+  expect(m.ran.some(argv => argv[0] === 'shuyi-crew' && argv[1] === 'status')).toBe(false)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  await ui.press({ key: 'install' })
+  await until(() => (m.toasts ?? []).some(t => /Shuyi Crew 0\.2\.0 is installed/.test(t)), 'the install toast')
+  expect(m.ran).toContainEqual(['cargo', 'install', 'shuyi-crew', '--version', '0.2.0', '--locked'])
+  await until(() => m.ran.some(argv => argv[0] === 'shuyi-crew' && argv[1] === 'status'), 'the studio reads its snapshot')
+  await ui.unmount()
+  const after = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect(await after.find({ type: 'Button', key: 'install' })).toBe(undefined)
+  expect(await after.find({ type: 'Text', text: /isn't installed/ })).toBe(undefined)
+  await after.unmount()
+})
+
+test('without cargo the band names rustup, and a failed install shows cargo\'s last line, each with the press again (0115)', async ($, on) => {
+  const m: Machine = { canRun: false, cargo: 'missing', ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  await ui.press({ key: 'install' })
+  await until(() => m.ran.some(argv => argv[0] === 'cargo'), 'cargo asked for')
+  await ui.unmount()
+  const again = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await again.find({ type: 'Text', text: /rustup\.rs/ }))?.text).toBeDefined()
+  expect((await again.find({ type: 'Button', key: 'install' }))?.props.label).toBe('Try again')
+  m.cargo = 'fails'
+  await again.press({ key: 'install' })
+  await until(() => m.ran.some(argv => argv[1] === 'install'), 'cargo install ran')
+  await again.unmount()
+  const failed = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await failed.find({ type: 'Text', text: /didn't install: error: linker `cc` not found/ }))?.text).toBeDefined()
+  expect((await failed.find({ type: 'Button', key: 'install' }))?.props.label).toBe('Try again')
+  await failed.unmount()
+})
+
+test('a shuyi-crew older than the plugin gets one press that updates it; the same version gets none (0115)', async ($, on) => {
+  const m: Machine = { crewVersion: '0.1.0', cargo: 'installs', board: NO_COURSE, ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await ui.find({ type: 'Text', text: /Shuyi Crew 0\.1\.0 is older than Shuyi Studio/ }))?.text).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'install' }))?.props.label).toBe('Update Shuyi Crew to 0.2.0')
+  await ui.press({ key: 'install' })
+  await until(() => (m.toasts ?? []).some(t => /installed/.test(t)), 'the update toast')
+  expect(m.ran).toContainEqual(['cargo', 'install', 'shuyi-crew', '--version', '0.2.0', '--locked'])
+  await ui.unmount()
+  const after = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect(await after.find({ type: 'Button', key: 'install' })).toBe(undefined)
+  await after.unmount()
 })
 
 test('with no level set, Director shows as the default; a press on a stop puts the person\'s words in the chat and runs nothing', async ($, on) => {

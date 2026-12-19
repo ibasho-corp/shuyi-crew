@@ -10,33 +10,42 @@ and Grok Build come next (tickets 0048 and 0049).
 
 ## Install
 
-In a terminal session of Claude Code 2.1.345 or later:
+One step, then one press. Studio comes from this repository's own
+marketplace, and installs and updates the `shuyi-crew` it calls itself.
 
-```text
-/plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
-```
+1. **Install the plugin** (Claude Code 2.1.345 or later). In a session:
 
-From a shell:
+   ```text
+   /plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
+   ```
 
-```sh
-claude plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
-```
+   From a shell, `claude plugin install shuyi-studio --marketplace
+   ibasho-corp/shuyi-crew`. In the desktop app: + next to the prompt box,
+   Plugins, Add marketplace with `ibasho-corp/shuyi-crew`, then Add
+   plugin. Each adds the marketplace and the plugin together.
+2. **Press *Install Shuyi Crew*** in the band above the prompt, in a
+   repository with a `shuyi-crew.ron`. It runs `cargo install shuyi-crew`
+   at the plugin's own version, and the studio starts once it is done.
+   Where Rust's cargo isn't installed, the band says so and names
+   rustup.rs.
 
-In the desktop app: + next to the prompt box, Plugins, Add marketplace
-with `ibasho-corp/shuyi-crew`, then Add plugin. Auto-update is off for a
-marketplace like this one: the band says when the plugin is older than
-the `shuyi-crew` it calls, and `claude plugin update shuyi-studio`
-updates it. `shuyi-crew studio install` prints the line for each harness
-it finds.
+**Updates.** Turn on auto-update once, and a new version of the plugin
+arrives by itself: `/plugin, Marketplaces, shuyi-crew, Enable
+auto-update` (Claude Code leaves it off for a marketplace like this one,
+and the band asks once). A project can turn it on for everyone in its
+`.claude/settings.json`: `extraKnownMarketplaces`, a `shuyi-crew` entry
+with `"autoUpdate": true`. When the plugin is newer than `shuyi-crew`,
+the band offers *Update Shuyi Crew*, one press again.
 
-`shuyi-crew` must be on `PATH`: every hook is one call,
-`shuyi-crew hook claude-code <event>`, and the pane reads `shuyi-crew
-status --pane --json`. Where it isn't, the band says once that the
-checks before an edit and a commit are off.
+Before `shuyi-crew` is installed, every hook does nothing and exits 0,
+and the band says the checks before an edit and a commit are off. `shuyi-crew
+studio install` prints the install line for each harness it finds.
 
 ## What it holds
 
-- **`hooks/claude-code.json`**, the settings hooks, each in exec form:
+- **`hooks/claude-code.json`**, the settings hooks, each in exec form,
+  started through git and `hooks/rail.sh`, which does nothing until
+  `shuyi-crew` is installed:
   before a `git` command (`claim --staged` for a commit, 30 s), before an
   edit (`claim --check`, 5 s), and `Stop` on the conductor's chat (the
   course's loop, 60 s). They only deny or add context, in the CLI's
@@ -54,7 +63,8 @@ checks before an edit and a commit are off.
 hook prints nothing and the mod draws nothing, so it can never stall a
 session on another project (`AGENTS.md`, rule 6). **It sends nothing
 anywhere:** no network, telemetry or model call (`network: { hosts: []
-}`); the only network use is git's own, the claim refs.
+}`); the only network use is git's own, the claim refs, and cargo's
+when you press *Install Shuyi Crew*.
 
 ## Develop
 

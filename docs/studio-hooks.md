@@ -165,11 +165,12 @@ mode stays the user's. It exits 0 always.
   and lets the call go. The session is the input's `session_id`,
   recorded under `<git common dir>/shuyi-crew/hooks/`; with git missing,
   or a record that can't be written, the line comes each time.
-- **The CLI can't start** (not on `PATH`): no line can be printed. In
-  Claude Code the mod's `session.start` runs `shuyi-crew --version` and
-  its band says which checks are off (0046); in Codex and Grok Build the
-  harness reports a hook that fails to start (Codex in its TUI, Grok
-  Build in its Hooks output channel).
+- **The CLI isn't installed**: no line can be printed. In Claude Code each
+  hook starts through the plugin's `hooks/rail.sh`, which exits 0 and
+  prints nothing while there is no `shuyi-crew` (0115), and the mod's
+  band says which checks are off, with the one press that installs it;
+  in Codex and Grok Build the harness reports a hook that fails to start
+  (Codex in its TUI, Grok Build in its Hooks output channel).
 
 ## It sends nothing
 

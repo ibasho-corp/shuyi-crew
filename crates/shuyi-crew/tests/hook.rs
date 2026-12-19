@@ -1064,8 +1064,14 @@ fn repo_file(path: &str) -> String {
     fs::read_to_string(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display()))
 }
 
-/// One hook of the plugin's hooks file: `(event, matcher, if, args, timeout)`.
+/// One hook of the plugin's hooks file: `(event, matcher, if, args, timeout)`,
+/// `args` the rail's own, after git's alias: the event.
 type PluginHook = (String, String, Option<String>, Vec<String>, u64);
+
+/// The alias each hook names: git runs the plugin's `hooks/rail.sh`, which
+/// runs `shuyi-crew hook claude-code <event>` or, with no `shuyi-crew`,
+/// nothing (ticket 0115).
+const RAIL: &str = "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"";
 
 /// The plugin's hooks file, a hook at a time.
 fn plugin_hooks() -> Vec<PluginHook> {
@@ -1083,32 +1089,120 @@ fn plugin_hooks() -> Vec<PluginHook> {
                 .unwrap_or_else(|| panic!("{event}"))
             {
                 assert_eq!(hook["type"], "command", "{hook}");
-                assert_eq!(hook["command"], "shuyi-crew", "exec form: {hook}");
+                assert_eq!(hook["command"], "git", "exec form, through git: {hook}");
                 let args: Vec<String> = hook["args"]
                     .as_array()
                     .unwrap_or_else(|| panic!("exec form: {hook}"))
                     .iter()
                     .map(|a| a.as_str().unwrap_or_default().to_owned())
                     .collect();
+                assert_eq!(
+                    args.get(..3),
+                    Some(
+                        &[
+                            "-c".to_owned(),
+                            RAIL.to_owned(),
+                            "shuyi-studio-rail".to_owned()
+                        ][..]
+                    ),
+                    "{hook}"
+                );
                 let timeout = hook["timeout"]
                     .as_u64()
                     .unwrap_or_else(|| panic!("a timeout: {hook}"));
                 let condition = hook["if"].as_str().map(str::to_owned);
-                found.push((event.clone(), matcher.clone(), condition, args, timeout));
+                found.push((
+                    event.clone(),
+                    matcher.clone(),
+                    condition,
+                    args[3..].to_vec(),
+                    timeout,
+                ));
             }
         }
     }
     found
 }
 
-/// Runs one of the plugin's hooks as Claude Code would: its own args.
+/// `PATH` with `first` ahead of this process's own.
+fn path_with(first: &Path) -> std::ffi::OsString {
+    let mut dirs = vec![first.to_path_buf()];
+    dirs.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    std::env::join_paths(dirs).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Runs one of the plugin's hooks as Claude Code would: git, its alias and
+/// the plugin's rail, `path` its `PATH`; what it printed, after checking
+/// it exited 0 and printed JSON or nothing.
+fn rail(dir: &Path, args: &[String], input: &Value, path: &std::ffi::OsStr) -> String {
+    let studio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studio");
+    let mut child = Command::new("git")
+        .args(["-c", RAIL, "shuyi-studio-rail"])
+        .args(args)
+        .current_dir(dir)
+        .env("CLAUDE_PLUGIN_ROOT", &studio)
+        .env("PATH", path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    let text = input.to_string();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+    });
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    let _ = writer.join();
+    assert!(out.status.success(), "rail {args:?}: {out:?}");
+    let said = stdout(&out);
+    if !said.is_empty() {
+        let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+        assert!(v.is_object(), "{said}");
+        for banned in ["\"allow\"", "\"ask\"", "updatedPermissions", "setMode"] {
+            assert!(!said.contains(banned), "{banned}: {said}");
+        }
+    }
+    said
+}
+
+/// Runs one of the plugin's hooks with this build's `shuyi-crew` first on
+/// `PATH`.
 fn plugin_hook(dir: &Path, args: &[String], input: &Value) -> String {
-    let event = args.get(2).map_or("", String::as_str);
-    assert_eq!(
-        args.get(..2),
-        Some(&["hook".to_owned(), "claude-code".to_owned()][..])
-    );
-    hook(dir, "claude-code", event, input)
+    let bin = Path::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .parent()
+        .unwrap_or_else(|| panic!("no bin folder"))
+        .to_path_buf();
+    rail(dir, args, input, &path_with(&bin))
+}
+
+/// The folders of this process's `PATH` that hold no `shuyi-crew`.
+fn path_without_crew() -> std::ffi::OsString {
+    let program = format!("shuyi-crew{}", std::env::consts::EXE_SUFFIX);
+    let dirs = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|d| !d.join(&program).exists())
+        .collect::<Vec<_>>();
+    std::env::join_paths(dirs).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn with_no_shuyi_crew_installed_every_plugin_hook_exits_0_and_says_nothing() {
+    let main = folder("plugin/uninstalled");
+    project(&main);
+    let input = json!({
+        "session_id": "s1",
+        "transcript_path": "t.jsonl",
+        "hook_event_name": "PreToolUse",
+        "cwd": main.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": {"command": "git commit -m x"},
+    });
+    let path = path_without_crew();
+    for (event, matcher, _, args, _) in plugin_hooks() {
+        assert_eq!(rail(&main, &args, &input, &path), "", "{event} {matcher}");
+    }
 }
 
 #[test]
@@ -1132,16 +1226,16 @@ fn the_plugins_hooks_file_calls_one_command_with_short_timeouts_and_never_loosen
     let commit = find("PreToolUse", "Bash");
     assert_eq!(commit.2.as_deref(), Some("Bash(git *)"));
     assert_eq!(commit.4, 30, "a commit's claim is pushed");
-    assert_eq!(commit.3, ["hook", "claude-code", "PreToolUse"]);
+    assert_eq!(commit.3, ["PreToolUse"]);
     // Claude Code's PowerShell tool, the Bash hook's twin (ticket 0105).
     let ps = find("PreToolUse", "PowerShell");
     assert_eq!(ps.2.as_deref(), Some("PowerShell(git *)"));
     assert_eq!((&ps.3, ps.4), (&commit.3, commit.4));
     let edit = find("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit");
     assert_eq!(edit.4, 5);
-    assert_eq!(edit.3, ["hook", "claude-code", "PreToolUse"]);
+    assert_eq!(edit.3, ["PreToolUse"]);
     let stop = find("Stop", "");
-    assert_eq!(stop.3, ["hook", "claude-code", "Stop"]);
+    assert_eq!(stop.3, ["Stop"]);
     let file: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(file["modules"], json!(["./register.tsx"]));
 }
@@ -1248,14 +1342,7 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
         }
     }
     // The Stop hook on a chat with no course says nothing.
-    assert_eq!(
-        plugin_hook(
-            &b,
-            &["hook".into(), "claude-code".into(), "Stop".into()],
-            &stop(&b)
-        ),
-        ""
-    );
+    assert_eq!(plugin_hook(&b, &["Stop".into()], &stop(&b)), "");
 }
 
 /// The plugin as it ships: its skill and its manifest. The skill's text

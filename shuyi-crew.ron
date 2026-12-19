@@ -29,4 +29,11 @@
     land: (
         to: PullRequest,
     ),
+    // `shuyi-crew` here runs this checkout's own build, so each worktree
+    // runs the code it is changing (ticket 0115, docs/shuyi-crew-ron.md).
+    crew: Some((
+        path: "target/debug/shuyi-crew",
+        sources: ["crates", "Cargo.toml", "Cargo.lock"],
+        build: "cargo xtask crew",
+    )),
 )

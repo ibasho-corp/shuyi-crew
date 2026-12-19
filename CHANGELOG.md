@@ -10,6 +10,26 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A project's `shuyi-crew.ron` may name `crew`, its checkout's own build
+  of `shuyi-crew` (`path`, `sources`, `build`): the installed
+  `shuyi-crew` then hands every call to that build, arguments, streams
+  and exit code as they are, so skills, hooks and Shuyi Studio run plain
+  `shuyi-crew` while each worktree of Shuyi Crew runs the code it is
+  changing. It never builds: where the build is missing it says so on
+  standard error, names `build`, and answers itself; where a file under
+  `sources` is newer, it says the build is older than its sources and
+  runs it. `--version`, the help and `studio` always answer for the
+  installed program (0115).
+- Shuyi Studio installs in one step and installs `shuyi-crew` itself: its
+  band offers *Install Shuyi Crew <version>* where it isn't there and
+  *Update Shuyi Crew to <version>* where it is older than the plugin, one
+  press each (`cargo install shuyi-crew --version <plugin's> --locked`);
+  it names rustup.rs where cargo is missing and shows cargo's last line
+  where the install fails. Its hooks start through git and the plugin's
+  `hooks/rail.sh`, which exits 0 and prints nothing until `shuyi-crew` is
+  installed, so no hook fails before. A copy installed from the
+  marketplace asks once for its auto-update, and the plugin has an icon
+  (0115).
 - `announce --step` says the pull request that lands second in an agreed
   order is always a draft (`Waits on: #N (builds-on)`), even when its
   only work after the first lands is merging `origin/main`; it no longer
