@@ -20,6 +20,32 @@
       "description": "One open item.",
       "type": "object",
       "properties": {
+        "agents": {
+          "description": "The slots it reserves, its worker counted in them, as `harness\nlaunch --agents` takes it; left out, one (ticket 0102).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 1
+        },
+        "branch": {
+          "description": "The branch its worker works on (ticket 0102): `step` makes it, from\nthe `main` the item lands on, when it starts the item.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "effort": {
+          "description": "Its effort word, as `harness launch --effort` takes it (ticket 0102).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "human": {
           "description": "What it needs of the user, if anything: `decision` or `setup`\nbefore its work starts, `sign-off` on its result before it lands.",
           "anyOf": [
@@ -38,6 +64,14 @@
         },
         "milestone": {
           "description": "Its milestone, which a course's goal may name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "model": {
+          "description": "Its model pair, `<claude word> / <openai word>`, as `harness launch\n--model` takes it (ticket 0102).",
           "type": [
             "string",
             "null"

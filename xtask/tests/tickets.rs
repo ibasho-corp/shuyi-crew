@@ -273,8 +273,29 @@ fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
     let answer =
         graph(&fixture(), &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     assert_graph_v1(&answer.value);
+    // How `shuyi-crew step` starts each (ticket 0102): the branch `ticket
+    // start` names, its model and effort, and its slots when given.
+    let mut value = answer.value.clone();
+    for item in value["items"].as_array_mut().into_iter().flatten() {
+        let Some(item) = item.as_object_mut() else {
+            continue;
+        };
+        let branch = item.remove("branch").unwrap_or_default();
+        let id = item["id"].as_str().unwrap_or_default().to_owned();
+        assert!(
+            branch
+                .as_str()
+                .is_some_and(|b| b.starts_with(&format!("t{id}-")) && b.len() > id.len() + 2),
+            "{id}: {branch}"
+        );
+        assert_eq!(item.remove("model"), Some(json!("opus-5.5 / gpt-6.1-sol")));
+        assert_eq!(item.remove("effort"), Some(json!("medium")));
+        let agents = item.remove("agents");
+        assert_eq!(agents, (id == "0003").then(|| json!(2)), "{id}");
+    }
+    assert_eq!(answer.value["items"][0]["branch"], "t0001-journal-kind");
     assert_eq!(
-        answer.value,
+        value,
         json!({"items": [
             {"id": "0001", "title": "Add a journal kind", "milestone": "0.2.0"},
             {"id": "0002", "title": "Change the journal schema", "milestone": "0.2.0"},

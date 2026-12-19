@@ -39,6 +39,7 @@ mod report;
 mod run;
 mod status;
 mod stderr;
+mod step;
 mod stophook;
 mod store;
 mod studio;
@@ -92,7 +93,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -131,6 +132,7 @@ const SUBCOMMANDS: &[&str] = &[
     "journal rework",
     "journal ask",
     "journal answered",
+    "journal sessions",
     "journal --compacted",
     "claim",
     "claim --staged",
@@ -165,6 +167,7 @@ const SUBCOMMANDS: &[&str] = &[
     "retry",
     "clear-failed",
     "sign-off",
+    "step",
     "groups",
     "hook",
     "studio install",
@@ -199,6 +202,7 @@ fn help() -> String {
         .replace("{FIX}", fix_cmd::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
+        .replace("{STEP}", step::HELP)
         .replace("{GROUPS}", groups::HELP)
         .replace("{HOOK}", hook::HELP)
         .replace("{STUDIO}", studio::HELP)
@@ -224,6 +228,7 @@ enum Subcommand {
     Fix(fix_cmd::Args),
     Usage(usage_cmd::Args),
     Course(course::Args),
+    Step(step::Parsed),
     Groups(groups::Args),
 }
 
@@ -308,6 +313,7 @@ fn main() -> ExitCode {
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
+        Subcommand::Step(args) => step::run(root, &config, &args),
         Subcommand::Groups(args) => groups::run(root, &args),
         subcommand => run(root, &config.commands, &subcommand),
     };
@@ -412,6 +418,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Fix(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
+        | Subcommand::Step(_)
         | Subcommand::Groups(_) => &[],
     };
     for id in ids {
@@ -444,6 +451,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = course::parse(words) {
         return Some(parsed.map(Subcommand::Course));
+    }
+    if let Some(parsed) = step::parse(words) {
+        return Some(parsed.map(Subcommand::Step));
     }
     if let Some(parsed) = groups::parse(words) {
         return Some(parsed.map(Subcommand::Groups));
@@ -495,6 +505,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Fix(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
+        | Subcommand::Step(_)
         | Subcommand::Groups(_) => {
             unreachable!("run by their modules")
         }

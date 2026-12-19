@@ -10,6 +10,21 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `step --harness <h>` does the conductor's bookkeeping in one call,
+  safe to repeat: it removes the landed items' worktrees (never forced),
+  plans, and for each item admitted makes its worktree `.worktrees/<item>`
+  and branch and journals its start; it prints each launch with a
+  short prompt naming the worker's brief, which it writes to the store
+  (`shuyi-crew/step/v1`). `watch --until-event
+  --harness <h>` runs it before it exits and `course --harness <h>`
+  answers with its plan, each printing its answer last. `journal
+  sessions` journals the sub-agents' handles (`--handle
+  <item>=<handle>`) and each ended session's usage (`--usage <handle>
+  --tokens <n> --tool-calls <n> --wall-ms <n>`, keyed to that handle's
+  start even after its `finish`), and plans nothing. The
+  `graph` JSON's items take `branch`, `model`, `effort` and `agents`; a
+  `start` event records the `harness` and `effort` its worker was
+  launched at, and a `usage` event the `session` that gave it (0102).
 - `hook`'s claims and checks are for the worktree a path is in, never
   the checkout the session's `cwd` names: an edit of a file under
   another worktree is checked for that worktree's branch, a commit's

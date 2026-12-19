@@ -5,6 +5,7 @@ type: feature
 milestone: "0.2.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
+agents: 2
 status: todo
 blocked_by: ["0004"]
 nick_input: none

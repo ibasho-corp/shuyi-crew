@@ -105,6 +105,13 @@ pub enum Kind {
         /// are one holder and one run (ticket 3708).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
+        /// The harness its worker was launched in, when `step` started it
+        /// (ticket 0102): a session's usage is keyed to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
+        /// The effort its worker was launched at, when `step` started it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
     },
     /// A session of `item` ended with `outcome`, one of [`Outcome`]'s
     /// words. Only `landed` and `abandoned` (and a word from an older
@@ -422,6 +429,11 @@ pub enum Kind {
         harness: String,
         /// The effort the session ran at.
         effort: String,
+        /// The session's handle, when the usage was given by it (`journal
+        /// sessions --usage`, ticket 0102): one session's usage is
+        /// journaled once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
         /// Shuyi Crew's version.
         crew: String,
         /// The digest of the project's `shuyi-crew.ron`.
@@ -1551,6 +1563,8 @@ impl Locked<'_> {
                 worktree,
                 session: with.session.clone(),
                 parent: with.parent.clone(),
+                harness: with.launch.as_ref().map(|(h, _)| h.clone()),
+                effort: with.launch.as_ref().map(|(_, e)| e.clone()),
             },
             writer,
         )?;
@@ -1877,6 +1891,9 @@ pub struct StartWith {
     pub own: Option<String>,
     /// A sub-agent branch's parent branch.
     pub parent: Option<String>,
+    /// The harness and the effort `step` launches its worker in and at
+    /// (ticket 0102).
+    pub launch: Option<(String, String)>,
 }
 
 /// Which open start a `finish` closes.
@@ -2281,6 +2298,8 @@ mod tests {
             worktree: "w".to_owned(),
             session: None,
             parent: None,
+            harness: None,
+            effort: None,
         }
     }
 
@@ -2844,6 +2863,7 @@ mod tests {
                 role: w(),
                 harness: w(),
                 effort: w(),
+                session: None,
                 crew: w(),
                 config: w(),
                 harnesses: w(),

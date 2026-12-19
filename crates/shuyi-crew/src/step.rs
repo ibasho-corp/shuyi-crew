@@ -1,0 +1,1183 @@
+//! `shuyi-crew step` (ticket 0102): the conductor's bookkeeping, one
+//! command safe to repeat, so a conductor's turn only answers the user and
+//! launches. It removes the worktrees of the items that landed, plans, and
+//! for each item admitted makes its worktree and branch and journals its
+//! start; then it prints each launch ready to send, as `shuyi-crew/step/v1`
+//! JSON on one line (`schemas/step.v1.json`). `watch --until-event` and
+//! `course` run it when given `--harness`, in the conductor's background.
+//!
+//! `shuyi-crew journal sessions` is the one call the conductor's turn makes
+//! itself: it journals the sub-agents' handles and each ended session's
+//! usage, and plans nothing, so it takes no time of the turn.
+//!
+//! Only the conductor's session launches a sub-agent: this command never
+//! does, and never resumes an idle run on its own (its `resume` rows are
+//! the conduct skill's to judge, `journal-events.md`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde::Serialize;
+use shuyi_crew::answers::GraphV1;
+use shuyi_crew::conduct::{Place, worker_brief, worker_prompt};
+use shuyi_crew::harness::{self, Harnesses};
+use shuyi_crew::roles::Role;
+use shuyi_crew_plan::Target;
+
+use crate::config::Config;
+use crate::course;
+use crate::git;
+use crate::plan;
+use crate::report;
+use crate::run::check_id;
+use crate::store::{
+    Event, Kind, Locked, Reported, StartWith, Store, Writer, idle, open_starts, session_of,
+    start_item,
+};
+
+/// The help lines of this subcommand.
+pub const HELP: &str = "\
+\x20 shuyi-crew step --harness <h> [--agents <n>]
+                                  the conductor's bookkeeping, safe to repeat
+                                  (docs/course.md): remove the worktrees of
+                                  the items that landed (never forced); plan;
+                                  and for each item admitted make its
+                                  worktree and branch and journal its start.
+                                  Prints each launch ready to send, with the
+                                  worker's prompt (shuyi-crew/step/v1 JSON,
+                                  one line)
+  shuyi-crew journal sessions [--handle <item>=<handle>]...
+            [--usage <handle> [--tokens <n>] [--tool-calls <n>] [--wall-ms <n>]]...
+            [--harness <h>]
+                                  journal each sub-agent's <handle> on
+                                  <item>'s open start, and each ended
+                                  session's usage, only what its harness
+                                  reported, keyed to the start its <handle>
+                                  is on, given late or not, once; plans
+                                  nothing. --harness: for a start no `step`
+                                  made
+";
+
+/// The folder of the worktrees `step` makes, in the conductor's checkout.
+pub const WORKTREES: &str = ".worktrees";
+
+/// What this module runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed {
+    /// `step`.
+    Step(Args),
+    /// `journal sessions`.
+    Sessions(Sessions),
+}
+
+/// `step`'s arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Args {
+    /// The harness the workers are launched in.
+    pub harness: String,
+    /// The user's agent count.
+    pub agents: Option<u32>,
+}
+
+/// `journal sessions`'s arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sessions {
+    /// The harness of a start no `step` made.
+    pub harness: Option<String>,
+    /// Each sub-agent's handle, by item.
+    pub handles: Vec<(String, String)>,
+    /// Each ended session's numbers, by its handle.
+    pub usage: Vec<Given>,
+}
+
+/// One ended session's numbers, as its harness reported them: a number it
+/// didn't report is left out, never made up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Given {
+    /// The session's handle.
+    pub session: String,
+    /// Its total tokens.
+    pub tokens: Option<u64>,
+    /// Its tool calls.
+    pub tool_calls: Option<u64>,
+    /// Its wall-clock milliseconds.
+    pub wall_ms: Option<u64>,
+}
+
+/// `words` as `step`'s or `journal sessions`'s arguments: `None` when
+/// they are another subcommand's.
+pub fn parse(words: &[&str]) -> Option<Result<Parsed, String>> {
+    match words {
+        ["step", flags @ ..] => Some(step_flags(flags).map(Parsed::Step)),
+        ["journal", "sessions", flags @ ..] => Some(sessions_flags(flags).map(Parsed::Sessions)),
+        _ => None,
+    }
+}
+
+/// `--agents <n>`'s count.
+fn count(n: &str) -> Result<u32, String> {
+    n.parse()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(|| format!("`--agents` takes a whole number from 1, not `{n}`"))
+}
+
+fn step_flags(mut flags: &[&str]) -> Result<Args, String> {
+    let mut args = Args::default();
+    let mut harness = None;
+    loop {
+        flags = match flags {
+            [] => break,
+            ["--harness", h, rest @ ..] if harness.is_none() => {
+                harness = Some((*h).to_owned());
+                rest
+            }
+            ["--agents", n, rest @ ..] if args.agents.is_none() => {
+                args.agents = Some(count(n)?);
+                rest
+            }
+            [other, ..] => return Err(format!("`step` doesn't take `{other}`")),
+        };
+    }
+    args.harness = harness
+        .ok_or_else(|| "`step` takes `--harness <h>`: the harness the workers run in".to_owned())?;
+    Ok(args)
+}
+
+/// A whole number of `flag`'s.
+fn number(flag: &str, n: &str) -> Result<u64, String> {
+    n.parse()
+        .map_err(|_| format!("`{flag}` takes a whole number, not `{n}`"))
+}
+
+fn sessions_flags(mut flags: &[&str]) -> Result<Sessions, String> {
+    let mut args = Sessions::default();
+    loop {
+        flags = match flags {
+            [] => break,
+            ["--harness", h, rest @ ..] if args.harness.is_none() => {
+                args.harness = Some((*h).to_owned());
+                rest
+            }
+            ["--handle", pair, rest @ ..] => {
+                let (item, handle) = pair
+                    .split_once('=')
+                    .ok_or_else(|| format!("`--handle` is `<item>=<handle>`, not `{pair}`"))?;
+                check_id(item)?;
+                check_id(handle).map_err(|e| format!("`--handle`: {e}"))?;
+                args.handles.push((item.to_owned(), handle.to_owned()));
+                rest
+            }
+            ["--usage", handle, rest @ ..] => {
+                check_id(handle).map_err(|e| format!("`--usage`: {e}"))?;
+                args.usage.push(Given {
+                    session: (*handle).to_owned(),
+                    ..Given::default()
+                });
+                rest
+            }
+            [
+                flag @ ("--tokens" | "--tool-calls" | "--wall-ms"),
+                n,
+                rest @ ..,
+            ] => {
+                let given = args.usage.last_mut().ok_or_else(|| {
+                    format!("`{flag}` follows the `--usage <handle>` it is a number of")
+                })?;
+                let slot = match *flag {
+                    "--tokens" => &mut given.tokens,
+                    "--tool-calls" => &mut given.tool_calls,
+                    _ => &mut given.wall_ms,
+                };
+                if slot.replace(number(flag, n)?).is_some() {
+                    return Err(format!("`{flag}` is given twice for `{}`", given.session));
+                }
+                rest
+            }
+            [other, ..] => return Err(format!("`journal sessions` doesn't take `{other}`")),
+        };
+    }
+    if args.handles.is_empty() && args.usage.is_empty() {
+        return Err("`journal sessions` takes a `--handle` or a `--usage`".to_owned());
+    }
+    Ok(args)
+}
+
+/// `step`'s answer, `shuyi-crew/step/v1`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StepV1 {
+    /// `shuyi-crew/step/v1`.
+    pub schema: &'static str,
+    /// The landed items' worktrees removed.
+    pub removed: Vec<Removed>,
+    /// The landed items' worktrees kept, each with why (git's reason).
+    pub kept: Vec<Kept>,
+    /// The workers to launch: each item this call started.
+    pub launches: Vec<LaunchRow>,
+    /// The idle runs the plan offers again (a session ended with the start
+    /// open): resume one as the conduct skill's journal-event table says.
+    pub resume: Vec<LaunchRow>,
+    /// The starts a `step` made whose worker's handle isn't journaled: a
+    /// conductor that holds no handle for one (after a restart or a
+    /// compaction) launches it; one that launched it records the handle.
+    pub unlaunched: Vec<LaunchRow>,
+    /// The items admitted but not started, each with why.
+    pub not_started: Vec<NotStarted>,
+    /// What else it found, in a line each.
+    pub notes: Vec<String>,
+    /// Why the step failed, when it did: run by `watch` or `course`, a
+    /// failed step is this line, never a silence (ticket 0102).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// What a call journaled of what it was given.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Recorded {
+    /// Each handle journaled.
+    pub handles: Vec<Handle>,
+    /// Each usage journaled.
+    pub usage: Vec<UsageRow>,
+}
+
+/// A handle journaled on a start.
+#[derive(Debug, Clone, Serialize)]
+pub struct Handle {
+    pub item: String,
+    pub start: String,
+    pub session: String,
+    /// The event that journaled it; `None` when it was already on.
+    pub event: Option<String>,
+}
+
+/// A usage journaled.
+#[derive(Debug, Clone, Serialize)]
+pub struct UsageRow {
+    pub item: String,
+    pub start: String,
+    pub session: String,
+    pub role: &'static str,
+    /// The `usage` event; `None` when that session's was journaled before.
+    pub event: Option<String>,
+}
+
+/// A worktree removed.
+#[derive(Debug, Clone, Serialize)]
+pub struct Removed {
+    pub item: String,
+    pub worktree: String,
+}
+
+/// A worktree kept.
+#[derive(Debug, Clone, Serialize)]
+pub struct Kept {
+    pub item: String,
+    pub worktree: String,
+    pub why: String,
+}
+
+/// An item admitted, not started.
+#[derive(Debug, Clone, Serialize)]
+pub struct NotStarted {
+    pub item: String,
+    pub why: String,
+}
+
+/// One worker to launch, ready to send.
+#[derive(Debug, Clone, Serialize)]
+pub struct LaunchRow {
+    pub item: String,
+    /// Its `start` event.
+    pub start: String,
+    pub branch: String,
+    pub worktree: String,
+    /// Admitted as speculative: it lands after the items it waits on.
+    pub speculative: bool,
+    pub harness: String,
+    /// The harness's model argument.
+    pub model: String,
+    /// The model word it maps.
+    pub model_word: String,
+    pub effort: &'static str,
+    /// The slots the item reserves, the worker counted in them.
+    pub slots: u32,
+    /// The worker's launch prompt: send it as it is. It is short, and
+    /// names `brief`.
+    pub prompt: String,
+    /// The file the worker's brief is in, in the store.
+    pub brief: String,
+    /// For a run to resume, how its last session ended (`E<n> <outcome>:
+    /// <why>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
+}
+
+/// Runs `step` or `journal sessions` in the conductor's checkout `root`,
+/// printing its answer.
+pub fn run(root: &Path, config: &Config, parsed: &Parsed) -> Result<ExitCode, String> {
+    match parsed {
+        Parsed::Step(args) => {
+            let (answer, _) = step(root, config, args)?;
+            println!("{}", line(&answer)?);
+        }
+        Parsed::Sessions(args) => {
+            let recorded = record(root, &Store::open(root)?, args)?;
+            for h in &recorded.handles {
+                println!(
+                    "handle  {} {} on {}: {}",
+                    h.item,
+                    h.session,
+                    h.start,
+                    h.event
+                        .as_ref()
+                        .map_or_else(|| "on it already".to_owned(), |e| format!("journaled {e}"))
+                );
+            }
+            for u in &recorded.usage {
+                println!(
+                    "usage   {} {} ({}) on {}: {}",
+                    u.item,
+                    u.session,
+                    u.role,
+                    u.start,
+                    u.event.as_ref().map_or_else(
+                        || "journaled before".to_owned(),
+                        |e| format!("journaled {e}")
+                    )
+                );
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The answer as the one line it is printed as.
+pub fn line(answer: &StepV1) -> Result<String, String> {
+    serde_json::to_string(answer).map_err(|e| e.to_string())
+}
+
+/// The step run for `watch` or `course`, as the line they print last: its
+/// answer, or, when it failed, a line naming why (also said on standard
+/// error), so the conductor sees a failure where it reads the launches.
+pub fn after(root: &Path, config: &Config, harness: &str, agents: Option<u32>) -> String {
+    after_with(root, config, harness, agents).0
+}
+
+/// [`after`], and the plan the step made, when it got that far (`course`
+/// answers with it, so it plans once).
+pub fn after_with(
+    root: &Path,
+    config: &Config,
+    harness: &str,
+    agents: Option<u32>,
+) -> (String, Option<plan::Planned>) {
+    let args = Args {
+        harness: harness.to_owned(),
+        agents,
+    };
+    let (answer, planned) = match step(root, config, &args) {
+        Ok((answer, planned)) => (answer, Some(planned)),
+        Err(e) => {
+            eprintln!("shuyi-crew: the step failed: {e}");
+            let failed = StepV1 {
+                schema: SCHEMA,
+                error: Some(e),
+                ..StepV1::default()
+            };
+            (failed, None)
+        }
+    };
+    let line =
+        line(&answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"));
+    (line, planned)
+}
+
+/// The answer's schema name.
+pub const SCHEMA: &str = "shuyi-crew/step/v1";
+
+/// The step, its answer and the plan it made returned: what `watch
+/// --until-event` and `course` print after their own.
+pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::Planned), String> {
+    let matrix = harness::load()?;
+    let name = harness::canonical(&args.harness).to_owned();
+    matrix.harness(&name)?;
+    let store = Store::open(root)?;
+    // One step at a time in a clone: two at once would both admit an item
+    // and both print its launch.
+    let _held = StepLock::take(&store)?;
+    let mut answer = StepV1 {
+        schema: SCHEMA,
+        ..StepV1::default()
+    };
+    if let Some(note) = fetch(root, config) {
+        answer.notes.push(note);
+    }
+    remove_landed(root, &store, &mut answer)?;
+
+    let planned = plan::wave(root, config, args.agents, None)?;
+    plan::write_pane(root, &planned);
+    let listing = course::listing(root, config)?;
+    let starter = Starter {
+        root,
+        config,
+        store: &store,
+        matrix: &matrix,
+        harness: &name,
+        listing: listing.as_ref(),
+    };
+    let admitted = planned
+        .plan
+        .run
+        .iter()
+        .map(|i| (i.0.clone(), false))
+        .chain(planned.plan.speculative.iter().map(|i| (i.0.clone(), true)));
+    let mut made = BTreeSet::new();
+    for (item, speculative) in admitted {
+        match starter.start(&item, speculative) {
+            Ok(Started::New(row)) => {
+                made.insert(row.start.clone());
+                answer.launches.push(*row);
+            }
+            Ok(Started::Resume(row)) => answer.resume.push(*row),
+            Err(why) => answer.not_started.push(NotStarted { item, why }),
+        }
+    }
+    let events = store.events()?;
+    for start in open_starts(&events) {
+        let Kind::Start {
+            harness: Some(_), ..
+        } = &start.kind
+        else {
+            continue;
+        };
+        if made.contains(&start.id) || idle(&events, start) || session_of(&events, start).is_some()
+        {
+            continue;
+        }
+        match starter.row_of(start, false, None) {
+            Ok(row) => answer.unlaunched.push(row),
+            Err(why) => answer.notes.push(format!(
+                "{}'s start {} has no handle, and no launch can be made of it: {why}",
+                start_item(start).map_or("", String::as_str),
+                start.id
+            )),
+        }
+    }
+    Ok((answer, planned))
+}
+
+/// The clone's step lock, held until dropped.
+struct StepLock(fs::File);
+
+impl StepLock {
+    fn take(store: &Store) -> Result<Self, String> {
+        let path = store.dir().join("step.lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        file.lock()
+            .map_err(|e| format!("{}: can't lock: {e}", path.display()))?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for StepLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Journals each handle and each usage `args` gives, all checked before
+/// any is written: a handle on its item's open start, a usage on the
+/// start its handle is on, open or closed, so one given after its
+/// `finish` is keyed to it too.
+fn record(root: &Path, store: &Store, args: &Sessions) -> Result<Recorded, String> {
+    let mut recorded = Recorded::default();
+    let matrix = &harness::load()?;
+    let name = args.harness.as_deref().map(harness::canonical);
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    let open = open_starts(&events);
+    let mut handles = Vec::new();
+    for (item, handle) in &args.handles {
+        // The item's run, never a sub-agent's branch under it.
+        let start = open
+            .iter()
+            .find(|s| matches!(&s.kind, Kind::Start { item: i, parent: None, .. } if i == item))
+            .ok_or_else(|| {
+                format!("`{item}` has no open start to record `{handle}` on: nothing journaled")
+            })?;
+        handles.push((item, handle, *start));
+    }
+    let given_on: Vec<(&str, &str)> = handles
+        .iter()
+        .map(|(_, h, s)| (s.id.as_str(), h.as_str()))
+        .collect();
+    let usage = args
+        .usage
+        .iter()
+        .map(|given| checked(&events, &given_on, matrix, name, given))
+        .collect::<Result<Vec<_>, String>>()?;
+
+    for (item, handle, start) in handles {
+        let event = if session_of(&events, start).as_deref() == Some(handle.as_str()) {
+            None
+        } else {
+            let kind = Kind::Session {
+                start: start.id.clone(),
+                session: handle.clone(),
+            };
+            Some(lock.append(kind, &writer_of(start))?.id)
+        };
+        recorded.handles.push(Handle {
+            item: item.clone(),
+            start: start.id.clone(),
+            session: handle.clone(),
+            event,
+        });
+    }
+    let events = lock.events()?;
+    for Checked {
+        item,
+        start,
+        harness,
+        effort,
+        reported,
+        given,
+    } in usage
+    {
+        let role = role_of(&events, start, &given.session);
+        // Journaled once: an earlier usage of this session with numbers
+        // stands, but an empty one, written before the harness reported
+        // them, takes the numbers that come later (ticket 0102).
+        let before = events.iter().any(|e| {
+            matches!(&e.kind, Kind::Usage { start: s, session: Some(h), reported, .. }
+                if *s == start.id && *h == given.session && !reported.given().is_empty())
+        });
+        let event = if before {
+            None
+        } else {
+            let usage = Usage {
+                item: &item,
+                start,
+                role,
+                harness: &harness,
+                effort: &effort,
+                session: &given.session,
+            };
+            Some(append_usage(root, &lock, &usage, reported)?.id)
+        };
+        recorded.usage.push(UsageRow {
+            item,
+            start: start.id.clone(),
+            session: given.session.clone(),
+            role,
+            event,
+        });
+    }
+    Ok(recorded)
+}
+
+/// A usage checked, ready to journal.
+struct Checked<'e> {
+    item: String,
+    start: &'e Event,
+    harness: String,
+    effort: String,
+    reported: Reported,
+    given: &'e Given,
+}
+
+/// `given` checked against `events` (and the handles `given_on` this call
+/// records, each `(start, handle)`): the start its handle is on, open or
+/// closed, the effort that start was launched at, and only numbers the
+/// harness reports.
+fn checked<'e>(
+    events: &'e [Event],
+    given_on: &[(&str, &str)],
+    matrix: &Harnesses,
+    name: Option<&str>,
+    given: &'e Given,
+) -> Result<Checked<'e>, String> {
+    let named = |s: &&Event| {
+        session_of_any(events, s).contains(&given.session.as_str())
+            || given_on.contains(&(s.id.as_str(), given.session.as_str()))
+    };
+    let start = events
+        .iter()
+        .filter(|e| start_item(e).is_some())
+        .find(named)
+        .ok_or_else(|| {
+            format!(
+                "no start has the session `{}`: record its handle (`--handle \
+                 <item>={0}`) to key its usage; nothing journaled",
+                given.session
+            )
+        })?;
+    let Kind::Start {
+        item,
+        harness,
+        effort,
+        ..
+    } = &start.kind
+    else {
+        return Err(format!("{} isn't a start", start.id));
+    };
+    let effort = effort.clone().ok_or_else(|| {
+        format!(
+            "{item}'s start {} names no effort (`step` didn't start it): journal its usage \
+             with `journal usage {item} --start {} --effort <e> ...`; nothing journaled",
+            start.id, start.id
+        )
+    })?;
+    let harness = harness
+        .clone()
+        .or_else(|| name.map(str::to_owned))
+        .ok_or_else(|| {
+            format!(
+                "{item}'s start {} names no harness (`step` didn't start it): give \
+                 `--harness <h>`; nothing journaled",
+                start.id
+            )
+        })?;
+    let reported = reported(matrix, &harness, given)?;
+    Ok(Checked {
+        item: item.clone(),
+        start,
+        harness,
+        effort,
+        reported,
+        given,
+    })
+}
+
+/// Who writes an event on `start`'s run: its worktree's writer, or, with
+/// the worktree gone, its branch as the start had it.
+fn writer_of(start: &Event) -> Writer {
+    match &start.kind {
+        Kind::Start { worktree, .. } if Path::new(worktree).is_dir() => {
+            Writer::here(Path::new(worktree))
+        }
+        _ => Writer {
+            branch: start.branch.clone(),
+            head: start.head.clone(),
+            unreadable: None,
+        },
+    }
+}
+
+/// Every session handle `start`'s run had: its own, and each `session` or
+/// `own-session` event's.
+fn session_of_any<'e>(events: &'e [Event], start: &'e Event) -> Vec<&'e str> {
+    let own = match &start.kind {
+        Kind::Start {
+            session: Some(s), ..
+        } => Some(s.as_str()),
+        _ => None,
+    };
+    own.into_iter()
+        .chain(events.iter().filter_map(|e| match &e.kind {
+            Kind::Session { start: s, session } | Kind::OwnSession { start: s, session }
+                if *s == start.id =>
+            {
+                Some(session.as_str())
+            }
+            _ => None,
+        }))
+        .collect()
+}
+
+/// The role of the session `handle` on `start`'s run: its first session's
+/// is the worker's, a later one a successor's.
+fn role_of(events: &[Event], start: &Event, handle: &str) -> &'static str {
+    match session_of_any(events, start).first() {
+        Some(first) if *first != handle => "successor",
+        _ => "worker",
+    }
+}
+
+/// What the harness reported of `given`, each field one its
+/// `harnesses.ron` row lists; any other is refused.
+fn reported(matrix: &Harnesses, harness: &str, given: &Given) -> Result<Reported, String> {
+    let row = matrix.harness(harness)?;
+    let reports: Vec<&str> = row.usage.iter().map(|u| u.name()).collect();
+    let mut out = Reported::default();
+    for (field, flag, value) in [
+        ("tokens", "--tokens", given.tokens),
+        ("tool_calls", "--tool-calls", given.tool_calls),
+        ("wall_ms", "--wall-ms", given.wall_ms),
+    ] {
+        let Some(value) = value else { continue };
+        if !reports.contains(&field) {
+            return Err(format!(
+                "`{flag}` for `{}`: harnesses.ron says `{harness}` doesn't report `{field}`: a \
+                 number the harness doesn't report is left out, never made up; nothing journaled",
+                given.session
+            ));
+        }
+        match field {
+            "tokens" => out.tokens = Some(BTreeMap::from([("total".to_owned(), value)])),
+            "tool_calls" => out.tool_calls = Some(value),
+            _ => out.wall_ms = Some(value),
+        }
+    }
+    Ok(out)
+}
+
+/// One session's usage to journal.
+struct Usage<'a> {
+    item: &'a str,
+    start: &'a Event,
+    role: &'a str,
+    harness: &'a str,
+    effort: &'a str,
+    session: &'a str,
+}
+
+/// Journals one session's usage, as `journal usage` does in the project
+/// `root`, its handle on it.
+fn append_usage(
+    root: &Path,
+    lock: &Locked<'_>,
+    usage: &Usage<'_>,
+    reported: Reported,
+) -> Result<Event, String> {
+    let config = fs::read_to_string(root.join(crate::config::FILE)).unwrap_or_default();
+    lock.append(
+        Kind::Usage {
+            item: usage.item.to_owned(),
+            start: usage.start.id.clone(),
+            role: usage.role.to_owned(),
+            harness: usage.harness.to_owned(),
+            effort: usage.effort.to_owned(),
+            session: Some(usage.session.to_owned()),
+            crew: env!("CARGO_PKG_VERSION").to_owned(),
+            config: crate::charter::digest(&config),
+            harnesses: crate::charter::digest(shuyi_crew::harness::TEXT),
+            reported: Box::new(reported),
+        },
+        &Writer::here(root),
+    )
+}
+
+/// For a project that lands by pull request, `origin` fetched and pruned,
+/// so its `items` command sees what another clone has taken (ticket
+/// 0078). A failure is a note: the plan reads what was last fetched.
+fn fetch(root: &Path, config: &Config) -> Option<String> {
+    if config.land.to != Target::PullRequest {
+        return None;
+    }
+    match git::has_remote(root, crate::refs::REMOTE) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => return Some(format!("{e}: nothing fetched")),
+    }
+    let args = ["fetch", "--prune", "--quiet", crate::refs::REMOTE];
+    match git::run(root, &args) {
+        Ok(out) if out.status.success() => None,
+        Ok(out) => Some(format!(
+            "`git fetch --prune origin` failed ({}): planned on what was last fetched",
+            git::reason(&out)
+        )),
+        Err(e) => Some(format!("{e}: planned on what was last fetched")),
+    }
+}
+
+/// Removes the worktree of each start `step` made whose item landed: with
+/// `git worktree remove`, never forced, so one with uncommitted changes,
+/// or in use, is kept with git's reason (and tried again next step).
+fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), String> {
+    let events = store.events()?;
+    let open = open_starts(&events);
+    let in_use: BTreeSet<&str> = open
+        .iter()
+        .filter_map(|s| match &s.kind {
+            Kind::Start { worktree, .. } => Some(worktree.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut seen = BTreeSet::new();
+    for start in &events {
+        let Kind::Start {
+            item,
+            worktree,
+            harness: Some(_),
+            ..
+        } = &start.kind
+        else {
+            continue;
+        };
+        if in_use.contains(worktree.as_str())
+            || !landed(&events, start)
+            || !Path::new(worktree).is_dir()
+            || !seen.insert(worktree.clone())
+        {
+            continue;
+        }
+        let out = git::run(root, &["worktree", "remove", worktree]);
+        match out {
+            Ok(out) if out.status.success() => answer.removed.push(Removed {
+                item: item.clone(),
+                worktree: worktree.clone(),
+            }),
+            Ok(out) => answer.kept.push(Kept {
+                item: item.clone(),
+                worktree: worktree.clone(),
+                why: git::reason(&out),
+            }),
+            Err(why) => answer.kept.push(Kept {
+                item: item.clone(),
+                worktree: worktree.clone(),
+                why,
+            }),
+        }
+    }
+    Ok(())
+}
+
+/// Whether a `finish landed` closed `start`.
+fn landed(events: &[Event], start: &Event) -> bool {
+    let item = start_item(start);
+    events.iter().any(|e| match &e.kind {
+        Kind::Finish {
+            item: i,
+            outcome,
+            start: s,
+            ..
+        } if outcome == "landed" && Some(i) == item => match s {
+            Some(s) => *s == start.id,
+            None => e.branch == start.branch,
+        },
+        _ => false,
+    })
+}
+
+/// What starting an item gave.
+enum Started {
+    /// A new start: launch it.
+    New(Box<LaunchRow>),
+    /// An idle run's open start: resume it as the skill says.
+    Resume(Box<LaunchRow>),
+}
+
+/// What starting an item needs.
+struct Starter<'a> {
+    root: &'a Path,
+    config: &'a Config,
+    store: &'a Store,
+    matrix: &'a Harnesses,
+    harness: &'a str,
+    listing: Option<&'a GraphV1>,
+}
+
+impl Starter<'_> {
+    /// Starts `item`: its idle run resumed, or its worktree and branch
+    /// made and its start journaled.
+    fn start(&self, item: &str, speculative: bool) -> Result<Started, String> {
+        let events = self.store.events()?;
+        let open = open_starts(&events);
+        if let Some(start) = open
+            .iter()
+            .find(|s| start_item(s).map(String::as_str) == Some(item))
+        {
+            let ended = last_end(&events, start);
+            return self
+                .row_of(start, speculative, ended)
+                .map(|row| Started::Resume(Box::new(row)));
+        }
+        let how = self.how(item)?;
+        let launch = harness::launch(
+            self.matrix,
+            self.harness,
+            item,
+            &how.model,
+            &how.effort,
+            how.agents,
+            Role::Worker,
+        )?;
+        let worktree = self.worktree(item, &how.branch)?;
+        let with = StartWith {
+            launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
+            ..StartWith::default()
+        };
+        let path = Path::new(&worktree);
+        let writer = Writer::here(path);
+        let (start, _) =
+            self.store
+                .lock()?
+                .start_with(item, git::toplevel(path)?, &with, &writer)?;
+        Ok(Started::New(Box::new(row(
+            self.store,
+            &start,
+            &worktree,
+            &how.branch,
+            speculative,
+            &launch,
+            None,
+        )?)))
+    }
+
+    /// The launch of `start`'s run, in its worktree and branch.
+    fn row_of(
+        &self,
+        start: &Event,
+        speculative: bool,
+        ended: Option<String>,
+    ) -> Result<LaunchRow, String> {
+        let Kind::Start { item, worktree, .. } = &start.kind else {
+            return Err("not a start".to_owned());
+        };
+        let branch = start.branch.clone().unwrap_or_default();
+        let how = self.how(item)?;
+        let launch = harness::launch(
+            self.matrix,
+            self.harness,
+            item,
+            &how.model,
+            &how.effort,
+            how.agents,
+            Role::Worker,
+        )?;
+        row(
+            self.store,
+            start,
+            worktree,
+            &branch,
+            speculative,
+            &launch,
+            ended,
+        )
+    }
+
+    /// How `item` starts, as the project's `graph` says.
+    fn how(&self, item: &str) -> Result<How, String> {
+        let entry = self
+            .listing
+            .and_then(|l| l.items.iter().find(|i| i.id == item))
+            .ok_or_else(|| {
+                format!(
+                    "the project's `graph` command lists no `{item}`: `step` starts an item by \
+                     its `model` and `effort` there (docs/shuyi-crew-ron.md)"
+                )
+            })?;
+        let (Some(model), Some(effort)) = (entry.model.clone(), entry.effort.clone()) else {
+            return Err(format!(
+                "the project's `graph` gives `{item}` no `model` and `effort`: `step` launches no \
+                 worker without them, nor guesses them (docs/shuyi-crew-ron.md)"
+            ));
+        };
+        Ok(How {
+            branch: entry
+                .branch
+                .clone()
+                .unwrap_or_else(|| format!("crew/{item}")),
+            model,
+            effort,
+            agents: entry.agents,
+        })
+    }
+
+    /// `item`'s worktree on `branch`, made from the `main` it lands on
+    /// unless the branch is there already; one made before on that branch
+    /// is taken as it is.
+    fn worktree(&self, item: &str, branch: &str) -> Result<String, String> {
+        let top = PathBuf::from(git::toplevel(self.root)?);
+        let folder = top.join(WORKTREES);
+        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        // The folder ignores itself, so the checkout's `git status` stays
+        // clean without a change to its `.gitignore`.
+        let ignore = folder.join(".gitignore");
+        if !ignore.exists() {
+            fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
+        }
+        let path = folder.join(item);
+        let text = path.to_string_lossy().replace('\\', "/");
+        if path.exists() {
+            let on = git::current_branch(&path).ok().flatten();
+            let top = git::toplevel(&path).ok().map(|t| t.replace('\\', "/"));
+            if on.as_deref() == Some(branch) && top.as_deref() == Some(text.as_str()) {
+                return Ok(text);
+            }
+            return Err(format!(
+                "`{text}` is there and isn't a worktree on `{branch}`: nothing made; remove it, \
+                 or finish what is in it"
+            ));
+        }
+        let out = if git::has_branch(self.root, branch)? {
+            git::run(self.root, &["worktree", "add", "--quiet", &text, branch])?
+        } else {
+            let base = report::target(self.config);
+            git::run(
+                self.root,
+                &["worktree", "add", "--quiet", "-b", branch, &text, &base],
+            )?
+        };
+        if !out.status.success() {
+            return Err(format!(
+                "`git worktree add` for `{branch}` failed: {}",
+                git::reason(&out)
+            ));
+        }
+        Ok(text)
+    }
+}
+
+/// How an item starts.
+struct How {
+    branch: String,
+    model: String,
+    effort: String,
+    agents: Option<u32>,
+}
+
+/// The launch row of `start`.
+fn row(
+    store: &Store,
+    start: &Event,
+    worktree: &str,
+    branch: &str,
+    speculative: bool,
+    launch: &harness::Launch,
+    ended: Option<String>,
+) -> Result<LaunchRow, String> {
+    let item = start_item(start).map_or("", String::as_str);
+    let text = worker_brief(
+        Place {
+            item,
+            start: &start.id,
+            worktree,
+            branch,
+        },
+        launch,
+    );
+    // The brief in a file of the store, named by its start, so the launch
+    // the conductor writes out is a few lines (ticket 0102).
+    let folder = store.dir().join("briefs");
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let path = folder.join(format!("{}.md", start.id));
+    fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
+    let brief = path.to_string_lossy().replace('\\', "/");
+    let prompt = worker_prompt(item, launch.data_line, &brief);
+    Ok(LaunchRow {
+        item: item.to_owned(),
+        start: start.id.clone(),
+        branch: branch.to_owned(),
+        worktree: worktree.to_owned(),
+        speculative,
+        harness: launch.harness.clone(),
+        model: launch.model.clone(),
+        model_word: launch.model_word.clone(),
+        effort: launch.effort,
+        slots: launch.slots,
+        prompt,
+        brief,
+        ended,
+    })
+}
+
+/// How `start`'s last session ended, `E<n> <outcome>: <why>`.
+fn last_end(events: &[Event], start: &Event) -> Option<String> {
+    events.iter().rev().find_map(|e| match &e.kind {
+        Kind::Finish {
+            outcome,
+            start: Some(s),
+            why,
+            ..
+        } if *s == start.id => Some(match why {
+            Some(why) => format!("{} {outcome}: {why}", e.id),
+            None => format!("{} {outcome}", e.id),
+        }),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sessions(words: &[&str]) -> Result<Sessions, String> {
+        match parse(words) {
+            Some(Ok(Parsed::Sessions(args))) => Ok(args),
+            Some(Ok(Parsed::Step(_))) | None => Err("not journal sessions".to_owned()),
+            Some(Err(e)) => Err(e),
+        }
+    }
+
+    #[test]
+    fn usage_numbers_follow_their_handle() {
+        let args = sessions(&[
+            "journal",
+            "sessions",
+            "--handle",
+            "0001=a1",
+            "--usage",
+            "a0",
+            "--tokens",
+            "12",
+            "--wall-ms",
+            "9",
+            "--usage",
+            "a1",
+            "--tool-calls",
+            "3",
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(args.handles, [("0001".to_owned(), "a1".to_owned())]);
+        assert_eq!(
+            args.usage,
+            [
+                Given {
+                    session: "a0".to_owned(),
+                    tokens: Some(12),
+                    tool_calls: None,
+                    wall_ms: Some(9),
+                },
+                Given {
+                    session: "a1".to_owned(),
+                    tokens: None,
+                    tool_calls: Some(3),
+                    wall_ms: None,
+                },
+            ]
+        );
+        for bad in [
+            &["journal", "sessions"][..],
+            &["journal", "sessions", "--tokens", "1"],
+            &["journal", "sessions", "--usage", "a", "--tokens", "x"],
+            &[
+                "journal", "sessions", "--usage", "a", "--tokens", "1", "--tokens", "2",
+            ],
+            &["journal", "sessions", "--handle", "0001"],
+            &["journal", "sessions", "--handle", "0001=a b"],
+            &["journal", "sessions", "--handle", "0001=a", "--agents", "2"],
+        ] {
+            assert!(sessions(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_step_takes_its_harness_and_a_count_alone() {
+        assert_eq!(
+            parse(&["step", "--harness", "claude-code", "--agents", "2"]),
+            Some(Ok(Parsed::Step(Args {
+                harness: "claude-code".to_owned(),
+                agents: Some(2),
+            })))
+        );
+        for bad in [
+            &["step"][..],
+            &["step", "--harness", "claude-code", "--handle", "0001=a"],
+            &["step", "--harness", "claude-code", "--agents", "0"],
+            &["step", "--harness", "claude-code", "--json"],
+        ] {
+            assert!(matches!(parse(bad), Some(Err(_))), "{bad:?}");
+        }
+        assert!(parse(&["plan"]).is_none());
+        assert!(parse(&["journal", "start", "0001"]).is_none());
+    }
+}
