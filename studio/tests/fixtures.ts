@@ -98,7 +98,10 @@ export const LARGEST: Snapshot = {
 /** The sketch from the worktree of 0103's run, at work on the shared shader: `me` names it (0080). */
 export const MINE: Snapshot = { ...SKETCH, me: '0103' }
 
-/** A board with no course: no goal, no groups named, nothing landed yet. */
+/**
+ * A course's board with no goal and no group named: its pieces all in the
+ * one room, nothing landed yet.
+ */
 export const NO_GOAL: Snapshot = {
   ...SKETCH,
   goal: null,
@@ -107,6 +110,23 @@ export const NO_GOAL: Snapshot = {
   threads: [],
   questions: 0,
   groups: [{ name: null, ready: 1, running: 1, waiting: 0, landed: 0, line: null }],
+}
+
+/**
+ * No course in force (0110): the CLI's empty board, whatever runs the
+ * journal holds open. The cap is there; no level is set.
+ */
+export const NO_COURSE: Snapshot = {
+  ...SKETCH,
+  goal: null,
+  level: null,
+  runs: [],
+  threads: [],
+  questions: 0,
+  reviews: { waiting: 0, batch: 0 },
+  groups: [],
+  plan_age: null,
+  me: null,
 }
 
 /** A board whose words would leak an id, a branch and a path: the guard must fail it. */

@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, placeMap } from '../hooks/map'
 import { LEVELS } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
+import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -292,6 +292,61 @@ test('the band: a dot per piece, "N of M landed" and the needs-you pill', async 
   const phone = await $.ui.mount({ ...BAND, surface: 'mobile' } as any)
   expect(await phone.find({ type: 'Text' })).toBe(undefined)
   await phone.unmount()
+})
+
+test('with no course in force the band draws nothing on any surface (0110)', async ($, on) => {
+  const m: Machine = { board: NO_COURSE, ran: [], said: [] }
+  machine(on, m)
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface } as any)
+    expect(await ui.find({ type: 'Text' })).toBe(undefined)
+    expect(await ui.find({ type: 'Button' })).toBe(undefined)
+    await ui.unmount()
+  }
+})
+
+test('a course\'s board with no goal and no group: the band counts its pieces (0110)', async ($, on) => {
+  const m: Machine = { board: NO_GOAL, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  expect((await ui.findAll({ type: 'Text', text: /^●$/ })).length).toBe(NO_GOAL.runs.length)
+  expect(await ui.find({ type: 'Text', text: /0 of 2 landed/ })).not.toBe(undefined)
+  await ui.unmount()
+})
+
+test('with no course in force the pane draws its whole UI with no one at work: the map\'s empty room, up next, the cap and the level (0110)', async ($, on) => {
+  const m: Machine = { board: NO_COURSE, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    expect(await ui.find({ type: 'Text', text: /Reading the studio/ })).toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: /Today's goal/ })).toBe(undefined)
+    expect((await ui.find({ type: 'Text', text: /Automatic/ }))?.text).toBe('Automatic, up to 10 at once')
+    const map = (await ui.findAll({ type: 'Svg' }))[0]
+    expect(map?.props.isInteractive).toBe(true)
+    expect(String(map?.props.alt)).toMatch(/^Studio map: 0 of 0 pieces landed/)
+    expect(String(map?.props.source)).toContain('0/0')
+    expect(await ui.find({ type: 'Text', text: /^Up next$/ })).not.toBe(undefined)
+    expect(await ui.find({ type: 'Text', text: /^Director is the default until you set a level/ })).not.toBe(undefined)
+    // No worker to open.
+    expect(elements(await ui.drawn()).filter(el => String(el.key).startsWith('open-'))).toEqual([])
+    const knob = elements(await ui.drawn()).find(el => el.key === 'level-knob')
+    if (surface === 'desktop') expect(knob?.props.module).toBe('hooks/knob.tsx')
+    expect(leaks(strings(await ui.drawn()))).toEqual([])
+    await ui.unmount()
+  }
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(await term.find({ type: 'Text', text: /^●$/ })).toBe(undefined)
+  expect(await term.find({ type: 'Text', text: /0 of 0 landed/ })).not.toBe(undefined)
+  expect(await term.find({ type: 'Text', text: /^How much I ask you: Director \(the default\)$/ })).not.toBe(undefined)
+  await term.unmount()
 })
 
 test('where shuyi-crew can\'t run, the band says which checks are off', async ($, on) => {

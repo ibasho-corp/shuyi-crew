@@ -152,8 +152,18 @@ renamed over, under the store's lock). Its **landed window** is where
 this stretch of work's landings start: the first plan written starts
 one; a plan written from idle (no run open, and the last plan queued
 nothing) that queues work starts a new one; any other keeps the last
-one's, so a stretch's landings stay counted while it ends. With a course
-in force, the window is the course: its event.
+one's, so a stretch's landings stay counted while it ends. `plan` and
+`status` keep it; the pane's board counts a course's landings, from its
+event (below).
+
+**The conductor's course only** (ticket 0110). The studio is the
+conductor's view: the board holds the course's items, and only them,
+whatever else the journal holds (a run open on another branch, one merged
+outside `land` that no landing was journaled for). With no course in
+force the board is empty: no runs and no groups, every count 0. The
+other fields answer as always (`cap`, `level`, `plan_age`), so the
+pane draws its whole UI, ready for a course to start, and the band, which
+only counts pieces, draws nothing.
 
 The answer, its schema
 [`crates/shuyi-crew/schemas/status-pane.v1.json`](../crates/shuyi-crew/schemas/status-pane.v1.json)
@@ -164,11 +174,11 @@ The answer, its schema
 | `cap` | the run's cap and what bound it, as `status` gives it; with a usage reading in force, its `usage` and `why` (ticket 0050), outside the digest |
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
-| `runs` | each piece on the board (the course's items, or the last plan's, then the open runs' and, with no course, those landed in this stretch): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work` |
+| `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work` |
 | `threads` | each pair of runs that talk and its unread count (3730): `[]` until 3730 |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
-| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a run open, held in the last plan, and landed in this stretch; the items in no group count under `name: null` |
+| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a run open, held in the last plan, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
 
@@ -230,8 +240,8 @@ or `finish` of its start since, ticket 0089; a hold for the user,
 question), snag (a failing
 check, a blocking problem, a `failed` or `problem` hold), waiting (a
 refused claim still open, any other hold), working (a run open) and
-queued (to run, or speculative); an item landed in this stretch with no
-run open is landed. Its `reason` is the conductor's line for the item,
+queued (to run, or speculative); an item landed since the course's event
+with no run open is landed. Its `reason` is the conductor's line for the item,
 else its group's, else `null`.
 
 **Plain words only.** The CLI counts and copies; it adds no word of its

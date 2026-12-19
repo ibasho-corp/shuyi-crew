@@ -10,6 +10,12 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `status --pane --json` shows only the conductor's course: with a
+  course in force its `runs` and `groups` are the course's items alone,
+  whatever else the journal holds; with none, both are empty (the
+  schema stays `v1`). Shuyi Studio's band draws nothing until the board
+  holds a piece, and its pane draws its whole UI with no one at work
+  (0110).
 - `land <item>` holds an item whose open start on its branch journaled
   no `report` (exit 3, landing nothing, no retry counted), its last
   line naming `shuyi-crew report <item> --file <json>` to run first; an
