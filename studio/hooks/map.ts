@@ -645,26 +645,115 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
   return items
 }
 
+/** The slider's height, in CSS pixels: the track, the stops' labels, and the default's mark. */
+export const SLIDER_HEIGHT = 46
+
+/** The slider's track and knob, down from its top. */
+export const TRACK_Y = 12
+
 /**
- * The level slider's track: four colour-coded stops spread evenly, the
- * chosen one lit and the track coloured up to it. Laid out in
- * percentages at a fixed height, so it stretches with the pane; each
- * stop's label is the Button under it.
+ * A desktop cell's true width in CSS pixels, as the knob's region counts
+ * cells (0099): measured against the drawing on Nick's desktop, where
+ * ticks placed at 7.5 drifted 0.54% right of the stops they marked. The
+ * map's buttons keep `PX_PER_COLUMN`, as they span whole percent.
  */
-export function sliderSvg(chosen: number): string {
-  const at = (i: number) => 12.5 + 25 * i
-  let out = `<line x1="12.5%" y1="10" x2="87.5%" y2="10" stroke="#B4B2A9" stroke-width="2" stroke-linecap="round" opacity=".6"/>`
-  if (chosen > 0) {
-    const stop = LEVELS[chosen]!
-    out += `<line x1="12.5%" y1="10" x2="${at(chosen)}%" y2="10" stroke="${stop.color}" stroke-width="3" stroke-linecap="round"/>`
+export const CELL_PX = 7.54
+
+/** How far the knob's fill stops short of a stop's centre, in CSS pixels: past its ring. */
+export const RING_GAP = 5.5
+
+/**
+ * One stop of the level slider (0099), as `sliderLayout` places it: its
+ * centre on the track. The stops are spread evenly, so the nearest stop to
+ * a point is the one whose quarter of the bar holds it.
+ */
+export type SliderStop = { word: string; label: string; color: string; x: number }
+
+/**
+ * The level slider's layout, `width` CSS pixels wide: the track, the
+ * four stops and the knob on the level in force (`chosen`, its index),
+ * marked when it is the default. The drawing (`sliderSvg`) and the
+ * desktop's knob (`knobProps`, which its region draws) both read it, so the
+ * knob lands on the stops drawn.
+ */
+export function sliderLayout(width: number, chosen: number, isDefault: boolean) {
+  const stops: SliderStop[] = LEVELS.map((stop, i) => ({
+    word: stop.word,
+    label: stop.label,
+    color: stop.color,
+    x: (width * (2 * i + 1)) / 8,
+  }))
+  const track = { x1: stops[0]!.x, x2: stops[stops.length - 1]!.x, y: TRACK_Y }
+  const knob = { index: chosen, x: stops[chosen]!.x, y: TRACK_Y, isDefault }
+  return { width, height: SLIDER_HEIGHT, track, stops, knob }
+}
+
+/**
+ * The level slider (0099): a track and the four stops in their colours
+ * with their labels under them; the default's stop has a dashed ring and
+ * "default" under its label. With `withKnob` (VS Code, which has no
+ * region to drag in) it draws the knob on the level in force and the
+ * track coloured up to it; without (the desktop), the knob's region draws
+ * those over it, so they follow the pointer.
+ */
+export function sliderSvg(width: number, chosen: number, isDefault: boolean, withKnob = true): string {
+  const place = sliderLayout(width, chosen, isDefault)
+  const { track, knob } = place
+  const lit = place.stops[knob.index]!
+  let out = `<line x1="${n(track.x1)}" y1="${track.y}" x2="${n(track.x2)}" y2="${track.y}" stroke="#B4B2A9" stroke-width="2" stroke-linecap="round" opacity=".6"/>`
+  if (withKnob && knob.x > track.x1) {
+    out += `<line x1="${n(track.x1)}" y1="${track.y}" x2="${n(knob.x)}" y2="${track.y}" stroke="${lit.color}" stroke-width="3" stroke-linecap="round"/>`
   }
-  LEVELS.forEach((stop, i) => {
-    out +=
-      i === chosen
-        ? `<circle cx="${at(i)}%" cy="10" r="9" fill="${stop.color}" opacity=".18"/><circle cx="${at(i)}%" cy="10" r="6" fill="${stop.color}"><title>${esc(stop.label)}</title></circle>`
-        : `<circle cx="${at(i)}%" cy="10" r="4" fill="#ffffff" stroke="${stop.color}" stroke-width="1.5"><title>${esc(stop.label)}</title></circle>`
+  if (knob.isDefault) {
+    out += `<circle cx="${n(knob.x)}" cy="${knob.y}" r="10" stroke="${lit.color}" stroke-width="1.5" stroke-dasharray="3 2" fill="none"/>`
+  }
+  place.stops.forEach((stop, i) => {
+    if (i !== knob.index || !withKnob) {
+      out += `<circle cx="${n(stop.x)}" cy="${track.y}" r="4" fill="#ffffff" stroke="${stop.color}" stroke-width="1.5"><title>${esc(stop.label)}</title></circle>`
+    }
+    const isLit = i === knob.index
+    out += `<text x="${n(stop.x)}" y="32" font-size="11" text-anchor="middle" fill="${isLit ? stop.color : '#B4B2A9'}"${isLit ? ' font-weight="600"' : ''}>${esc(stop.label)}</text>`
   })
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="20">${out}</svg>`
+  if (withKnob) {
+    if (!knob.isDefault) out += `<circle cx="${n(knob.x)}" cy="${knob.y}" r="10" fill="${lit.color}" opacity=".18"/>`
+    out += `<circle cx="${n(knob.x)}" cy="${knob.y}" r="6" fill="${lit.color}"><title>${esc(knob.isDefault ? `${lit.label}, the default` : lit.label)}</title></circle>`
+  }
+  if (knob.isDefault) out += `<text x="${n(knob.x)}" y="44" font-size="9" text-anchor="middle" fill="#B4B2A9">default</text>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n(width)} ${SLIDER_HEIGHT}" width="${n(width)}" height="${SLIDER_HEIGHT}"><style>text{font-family:system-ui,sans-serif}</style>${out}</svg>`
+}
+
+/**
+ * What the desktop's knob region (`knob.tsx`) is handed (0099): the
+ * slider's size, its track's height, each stop's centre and colour from
+ * `sliderLayout`, the same layout the drawing reads, a cell's width, and
+ * the level in force. Plain data, as a `Client`'s props must be.
+ */
+export type KnobProps = {
+  width: number
+  height: number
+  trackY: number
+  stops: number[]
+  colors: string[]
+  cellPx: number
+  gap: number
+  index: number
+  isDefault: boolean
+}
+
+/** The knob region's props for a slider `width` CSS pixels wide, the knob on `chosen`. */
+export function knobProps(width: number, chosen: number, isDefault: boolean): KnobProps {
+  const place = sliderLayout(width, chosen, isDefault)
+  return {
+    width,
+    height: SLIDER_HEIGHT,
+    trackY: TRACK_Y,
+    stops: place.stops.map(stop => stop.x),
+    colors: place.stops.map(stop => stop.color),
+    cellPx: CELL_PX,
+    gap: RING_GAP,
+    index: chosen,
+    isDefault,
+  }
 }
 
 /** The words "Up next" draws, for a reader that can't see it. */
