@@ -10,6 +10,15 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A game keeps its work items (`work/W-NNNN.md`) and decisions
+  (`decisions/D-NNNN.ron`) one file per entry. `new work <title>` and
+  `new decision <rule> --by <who> --words <said>` write one, its id
+  reserved as `id new` reserves one (local refs in a game with no
+  remote); `list` prints them all, `ready` the items that can start;
+  `check` lints both (a file that doesn't read, an id that isn't its
+  file's, two entries with one id, a cycle, a blocker that is no item, a
+  dangling `assumes` or `supersedes`, an item with no agent, a
+  superseded decision still standing) and exits 1 on a problem (3709).
 - `status --pane --json` shows only the conductor's course: with a
   course in force its `runs` and `groups` are the course's items alone,
   whatever else the journal holds; with none, both are empty (the

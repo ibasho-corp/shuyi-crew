@@ -224,6 +224,28 @@ pub fn origin(root: &Path, config: &Config, ids: &crate::config::Ids) -> Result<
     )
 }
 
+/// A game's checkout at `root` (ticket 3709): its work items and decisions
+/// are Shuyi Crew's own formats, so [`shuyi_crew::game::id_of`] names
+/// their paths; the open changes are the project's `ids.open`, when its
+/// `ids` names one.
+pub fn game_origin(root: &Path, config: &Config) -> Result<GitOrigin, String> {
+    GitOrigin::new(
+        root,
+        &config.land.main,
+        Box::new(ids::ByPath(shuyi_crew::game::id_of)),
+        config
+            .ids
+            .as_ref()
+            .and_then(|ids| ids.open.as_ref())
+            .map(|line| {
+                Box::new(CommandOpen {
+                    root: root.to_path_buf(),
+                    line: line.clone(),
+                }) as Box<dyn Open>
+            }),
+    )
+}
+
 /// Runs `args` in the project at `root`.
 pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String> {
     if let Args::New {

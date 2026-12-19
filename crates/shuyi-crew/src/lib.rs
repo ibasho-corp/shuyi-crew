@@ -8,6 +8,7 @@ pub mod cap;
 pub mod conduct;
 pub mod deadline;
 pub mod fix;
+pub mod game;
 pub mod git;
 pub mod harness;
 pub mod ids;
