@@ -111,8 +111,19 @@ background watcher so that `plan` admits the next item at that wake.
 Nick's sign-off (a course run in the desktop app, talked to while it
 runs) is asked in the PR, as this session can't run his course.
 
+Nick's first try (a demo course, 2026-12-19): no turn was continued by
+the hook, and the course ran to its end alone, but a wake turn still
+took 80 seconds, his messages waiting behind it. Half of it was the
+conductor working out `journal usage`'s file and flags (the skill gave
+`journal usage ...`), most of the rest writing each worker's context
+pack into its launch. The skill now gives the exact `journal usage`
+line, has the worker read its own pack, and sets a wake turn's order:
+the user's message first, the bookkeeping in one shell call, every
+launch side by side, then the watcher. The same course showed a run on
+`main` left holding the workers' paths: 0101.
+
 Coordinated: told 0096 (`local_335af73c-aefd-43a3-a5fa-d5af7ae917cb`)
 and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first
 edit.
 
-Follow-ups: none.
+Follow-ups: 0101 (a worker's claims made a run of the conductor's `main`).

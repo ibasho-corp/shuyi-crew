@@ -36,9 +36,20 @@ a background command exits (`shuyi-crew harness <name>`'s row
 starts your next turn, and Shuyi Studio's `Stop` hook continues none.
 Where it doesn't, the hook continues your turn when `plan` admits an
 item into a free slot or an event waits unhandled
-([`references/course.md`](references/course.md)). A message from the
-user between turns is answered first, in that turn, with the watcher
-still running; then the turn ends as any other.
+([`references/course.md`](references/course.md)).
+
+**A wake turn, in this order**, each part as few tool calls as it takes:
+1. **The user first.** A message from them that waits is answered
+   first, in a few lines, with the watcher still running.
+2. **Bookkeeping, one shell call** for every item the wake finished:
+   its `journal usage` (step 6, the exact line there) and its worktree's
+   removal. Never look up a command's help in a wake turn: the lines here
+   are exact.
+3. **Plan and start** what is admitted: every worktree and `journal
+   start` in one shell call, then every worker launched in one message
+   (the sub-agent calls side by side), then every handle recorded in one
+   shell call (step 3).
+4. **The watcher** again, in the background (step 4), and end the turn.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
@@ -126,7 +137,9 @@ degrades to the CLI's own check, never to no check.
      worker is gone.
    - Launch the worker through the harness's own sub-agent tool, in the
      background, its prompt starting with `/work-ticket <item>`, then
-     its `shuyi-crew context <item>` pack, then the brief. Record its
+     the brief, which tells it to read its own `shuyi-crew context
+     <item>` pack first: you never paste the pack, so a launch is a few
+     lines to write ([`references/worker-brief.md`](references/worker-brief.md)). Record its
      handle: `shuyi-crew journal start <item> --session <handle>` in its
      worktree. The handle is the sub-agent tool's own id for the worker
      (in Claude Code, the Agent tool's `agentId`, the `id`
@@ -167,10 +180,17 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
-   On its `finish landed`: `shuyi-crew journal usage ...` for each of
-   its sessions, then remove its worktree with `git worktree remove
-   <path>`, never `--force`: one with uncommitted changes stays. Keep
-   its record and report.
+   On its `finish landed`, in one shell call: for each of its sessions,
+   `shuyi-crew journal usage <item> --branch <its branch> --harness
+   <harness> --role worker --effort <its effort> --file <json>`, the
+   file holding only what the harness reported, in the fields its
+   `harnesses.ron` row lists (Claude Code: a sub-agent's end reports
+   `{"tokens": {"total": <total_tokens>}, "tool_calls": <tool_uses>,
+   "wall_ms": <duration_ms>}`; a field it didn't report is left out,
+   never made up, and `{}` when it reported none); `--branch`, as the
+   `finish` closed its start. Then remove its worktree with `git
+   worktree remove <path>`, never `--force`: one with uncommitted
+   changes stays. Keep its record and report.
 7. **Again** from 1 at the next wake, until the stop condition. A turn
    that has started what is admitted and acted on what the watcher
    printed has done its step: it ends.
