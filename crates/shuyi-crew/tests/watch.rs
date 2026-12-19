@@ -30,6 +30,9 @@ const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
 /// The fixture's `resources` answer, whatever the paths.
 const LISTING: &str = r#"{"resources":[{"id":"lock","regenerated":true,"paths":["lock.txt"]},{"id":"log","paths":["log.txt"]},{"id":"rules","exclusive":true,"paths":["other.txt"]}]}"#;
 
+/// The fixture's `footprint` answer: no paths, whatever the item.
+const FOOTPRINT: &str = r#"{"paths":[],"resources":[]}"#;
+
 // ---- The fixture's steps ------------------------------------------------
 
 fn as_step() -> bool {
@@ -247,9 +250,15 @@ fn ron(to: &str, main: &str) -> String {
     } else {
         format!("echo '{LISTING}'")
     };
+    // `report` reads the item's footprint: none, whatever the item.
+    let footprint = if cfg!(windows) {
+        format!("echo {FOOTPRINT}& rem {{id}}")
+    } else {
+        format!("echo '{FOOTPRINT}' # {{id}}")
+    };
     format!(
         "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
-         footprint: \"x {{id}}\",\n        conflicts: \"x {{ids}}\",\n        \
+         footprint: {footprint:?},\n        conflicts: \"x {{ids}}\",\n        \
          resources: Some({listing:?}),\n        checks: [{checks:?}],\n    ),\n    \
          land: (\n        to: {to},\n        main: {main:?},\n        \
          regenerate: Some({regenerate:?}),\n        mechanical: Some({mechanical:?}),\n    ),\n)\n",
@@ -274,6 +283,28 @@ fn repo(dir: &Path, to: &str, main: &str) {
     write(dir, "log.txt", "start\n");
     write(dir, "other.txt", "one\ntwo\nthree\n");
     commit(dir, "start");
+}
+
+/// Journals a worker's report on `item`, run in its worktree `dir`, which
+/// `land` asks of a started item before it lands it (ticket 0107).
+fn reported(dir: &Path, item: &str) {
+    let report = json!({
+        "schema": "shuyi-crew/work-report/v1",
+        "item": item,
+        "failed": [],
+        "skipped": [],
+        "unverified": [],
+        "outside_scope": [],
+        "changed": [],
+        "acceptance": [{"line": "it works", "result": "pass", "ref": "test a"}],
+        "questions": [],
+        "proposed": [],
+        "subagents": {"total": 0, "most_at_once": 0},
+        "problems": [],
+    });
+    let path = dir.with_extension("report.json");
+    fs::write(&path, report.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    ok(dir, &["report", item, "--file", &path.to_string_lossy()]);
 }
 
 /// A worktree of `main_dir` beside it, on a new branch `branch`, its item
@@ -530,6 +561,8 @@ fn a_regenerated_lockfile_is_mechanical_pauses_nothing_and_lands_with_both_entri
     assert_eq!(conflict["mechanical"], json!(["lock.txt"]));
     assert!(!pauses(&conflict, &RUNS), "{conflict}");
 
+    reported(&a, "0001");
+    reported(&b, "0002");
     let out = ok(&a, &["land", "0001"]);
     assert!(out.starts_with("landed 0001 on main"), "{out}");
     let out = ok(&b, &["land", "0002"]);
@@ -567,6 +600,8 @@ fn a_rebase_stop_with_a_regenerated_and_another_path_fails_and_main_stays() {
     assert_eq!(conflict["mechanical"], json!(["lock.txt"]));
     assert!(pauses(&conflict, &RUNS), "{conflict}");
 
+    reported(&a, "0001");
+    reported(&b, "0002");
     let out = ok(&a, &["land", "0001"]);
     assert!(out.starts_with("landed 0001 on main"), "{out}");
     let main_at = git(&main, &["rev-parse", "main"]);
