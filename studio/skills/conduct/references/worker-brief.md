@@ -16,8 +16,12 @@ Every brief carries this line once, *(launch: `data_line`)*:
 
 The prompt starts with the typed skill command, `/work-ticket <item>`
 (an unattended agent whose prompt only mentions a skill rarely loads
-it), then the item's `shuyi-crew context <item>` pack, then:
+it), then the lines below. The conductor never pastes the item's context
+pack (ticket 0098): writing it into each launch made the conductor's
+turns long, and the worker reads it itself.
 
+- **Your pack first:** run `shuyi-crew context <item>` in your worktree
+  before anything else, and work from what it prints.
 - **The data line**, once, as above.
 - **Where:** your worktree `<path>`, your branch `t<id>-<slug>`, your
   item `<item>`. Its start is written; never start another.

@@ -216,13 +216,28 @@ worker is done, so its run isn't counted against the cap.
 ## The loop doesn't end while anything is ready
 
 The conduct skill's loop goes on after each wave until `plan` has
-nothing to run and nothing runs. Where the harness has a `Stop` hook,
+nothing to run and nothing runs, one step a turn, so the user can talk
+to the conductor at any time (0098): each turn does what is due (plan
+and start what is admitted, record handles, act on the events the
+watcher printed), starts `watch --until-event --after E<n>` again in the
+background, and ends; it never sleeps, polls or waits in the turn.
+
+Where the harness wakes the session when a background command exits
+(`harnesses.ron`'s `NotifiesOnBackgroundExit` row is `Known`: Claude
+Code), the watcher's exit starts the next turn, and the `Stop` hook
+below continues none. Nothing is missed: a `finish` that frees a slot is
+an event `--until-event` ends on, so the item `plan` then admits starts
+at that wake.
+
+Where it doesn't (every other harness today), the turn is continued by
+the `Stop` hook, so a harness with no wake still runs the loop. Where
+the harness has a `Stop` hook,
 Shuyi Studio's plugin registers `shuyi-crew hook claude-code|codex Stop` (0044;
 `stop-hook` is its old name, kept as an alias) on the conductor's
 own chat (in the mod, never a project's tracked settings, ADR-0210). It
 reads the hook's JSON on its standard input (`session_id`, `cwd`,
-`stop_hook_active`) and continues the turn with the next action only
-when:
+`stop_hook_active`) and, on a harness with no wake, continues the turn
+with the next action only when:
 
 - `plan` admits an item into a free slot now: ready items a full cap
   holds are no reason, so the turn ends, and the harness's own

@@ -20,7 +20,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `<harness>` | `<event>` | When | What it does |
 | --- | --- | --- | --- |
 | `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash`: the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
-| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)) |
+| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098) |
 | `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
 | `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
 
@@ -95,7 +95,7 @@ write).
 | --- | --- | --- |
 | deny | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": <agent>}, "systemMessage": <user>}` | `{"permission": "deny", "user_message": <user>, "agent_message": <agent>}` |
 | context | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": <agent>}}`, with `"systemMessage": <user>` when there is a user line | `{"additional_context": <agent>}` |
-| continue (`Stop`) | `{"decision": "block", "reason": <next action>}` | none |
+| continue (`Stop`, Codex: Claude Code's continues none, 0098) | `{"decision": "block", "reason": <next action>}` | none |
 | nothing | no output | no output |
 
 On `Stop`, which takes no context, a failure line is `systemMessage`

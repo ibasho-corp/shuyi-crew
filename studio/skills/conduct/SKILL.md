@@ -24,10 +24,32 @@ install (`AGENTS.md`, *Environment*).
 **Stop condition:** nothing is ready and nothing is running (`shuyi-crew
 status` lists no `run`, no `speculative` and no `running` row). Then
 write the end report (below) and stop. A held item doesn't keep you
-going: name it in the report. Until then the loop goes on after each
-wave without the user; where the harness has a `Stop` hook, Shuyi
-Studio's mod continues your turn when `plan` admits an item into a free
-slot or an event waits unhandled ([`references/course.md`](references/course.md)).
+going: name it in the report. Until then the loop goes on without the
+user, one step a turn (below).
+
+**Your turns stay short** (ticket 0098), so the user can talk to you at
+any time: what they type waits while a turn runs. Each turn does what is
+due, starts the watcher in the background (step 4), and ends. Never
+sleep, poll or wait in a turn. Where the harness wakes the session when
+a background command exits (`shuyi-crew harness <name>`'s row
+`NotifiesOnBackgroundExit` is `known`: Claude Code), the watcher's exit
+starts your next turn, and Shuyi Studio's `Stop` hook continues none.
+Where it doesn't, the hook continues your turn when `plan` admits an
+item into a free slot or an event waits unhandled
+([`references/course.md`](references/course.md)).
+
+**A wake turn, in this order**, each part as few tool calls as it takes:
+1. **The user first.** A message from them that waits is answered
+   first, in a few lines, with the watcher still running.
+2. **Bookkeeping, one shell call** for every item the wake finished:
+   its `journal usage` (step 6, the exact line there) and its worktree's
+   removal. Never look up a command's help in a wake turn: the lines here
+   are exact.
+3. **Plan and start** what is admitted: every worktree and `journal
+   start` in one shell call, then every worker launched in one message
+   (the sub-agent calls side by side), then every handle recorded in one
+   shell call (step 3).
+4. **The watcher** again, in the background (step 4), and end the turn.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
@@ -115,21 +137,28 @@ degrades to the CLI's own check, never to no check.
      worker is gone.
    - Launch the worker through the harness's own sub-agent tool, in the
      background, its prompt starting with `/work-ticket <item>`, then
-     its `shuyi-crew context <item>` pack, then the brief. Record its
+     the brief, which tells it to read its own `shuyi-crew context
+     <item>` pack first: you never paste the pack, so a launch is a few
+     lines to write ([`references/worker-brief.md`](references/worker-brief.md)). Record its
      handle: `shuyi-crew journal start <item> --session <handle>` in its
      worktree. The handle is the sub-agent tool's own id for the worker
      (in Claude Code, the Agent tool's `agentId`, the `id`
      `$.agent.list()` gives), never a name of your own: the studio pane
      opens the worker you click on its map by it.
-4. **Wait on the journal, not on a return.** Where the harness notifies
-   on a background command's exit, run `shuyi-crew watch --until-event
-   --after E<n>` in the background (`--fetch` too for a project landing
-   by pull request, so a landing made elsewhere and other clones' runs
-   are seen; the base is the
-   `main` `land` lands on), `E<n>` your last handled event; handle what
-   it prints, then start it again. Where it
-   doesn't, run `shuyi-crew watch --once` at each step you take anyway,
-   add no polling of your own, and know a conflict is seen a step late.
+4. **End the turn on the watcher, never on a wait.** Where the harness
+   notifies on a background command's exit, run `shuyi-crew watch
+   --until-event --after E<n>` in the background (`--fetch` too for a
+   project landing by pull request, so a landing made elsewhere and
+   other clones' runs are seen; the base is the `main` `land` lands on),
+   `E<n>` the last event this turn handled, and end the turn. One
+   watcher runs at a time: start it only when none of yours is running.
+   Its exit wakes you with the events it printed: that turn acts on them
+   (step 5), plans and starts what is admitted (steps 2 and 3; a
+   `finish` frees a slot, so the next item starts at that wake), starts
+   the watcher again after the last event it handled, and ends. Where
+   the harness doesn't notify, run `shuyi-crew watch --once` at each
+   step you take anyway, add no polling of your own, and know a conflict
+   is seen a step late.
 5. **Act on each event and each return** by
    [`references/journal-events.md`](references/journal-events.md), read
    at the step. A worker's session returning is never the item being
@@ -151,11 +180,20 @@ degrades to the CLI's own check, never to no check.
    step 6, *Waited on*). A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
-   On its `finish landed`: `shuyi-crew journal usage ...` for each of
-   its sessions, then remove its worktree with `git worktree remove
-   <path>`, never `--force`: one with uncommitted changes stays. Keep
-   its record and report.
-7. **Again** from 1, until the stop condition.
+   On its `finish landed`, in one shell call: for each of its sessions,
+   `shuyi-crew journal usage <item> --branch <its branch> --harness
+   <harness> --role worker --effort <its effort> --file <json>`, the
+   file holding only what the harness reported, in the fields its
+   `harnesses.ron` row lists (Claude Code: a sub-agent's end reports
+   `{"tokens": {"total": <total_tokens>}, "tool_calls": <tool_uses>,
+   "wall_ms": <duration_ms>}`; a field it didn't report is left out,
+   never made up, and `{}` when it reported none); `--branch`, as the
+   `finish` closed its start. Then remove its worktree with `git
+   worktree remove <path>`, never `--force`: one with uncommitted
+   changes stays. Keep its record and report.
+7. **Again** from 1 at the next wake, until the stop condition. A turn
+   that has started what is admitted and acted on what the watcher
+   printed has done its step: it ends.
 
 When the environment or the ticket, not the code, is what's wrong,
 report it (`shuyi-crew problem <item> --kind env|tool|ticket|other

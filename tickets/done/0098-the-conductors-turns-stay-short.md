@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-18
 ---
 
 # 0098 — The conductor's turns stay short
@@ -74,15 +74,15 @@ end without you?
 
 ## Acceptance criteria
 
-- [ ] In Claude Code, the `Stop` hook continues no conductor turn, and
+- [x] In Claude Code, the `Stop` hook continues no conductor turn, and
       a course still runs to its end: each event the watcher prints
       starts a short turn.
-- [ ] Where the harness doesn't wake the session, the hook continues the
+- [x] Where the harness doesn't wake the session, the hook continues the
       turn as before.
-- [ ] The conduct skill takes one step a turn and ends it, the watcher
+- [x] The conduct skill takes one step a turn and ends it, the watcher
       running in the background.
-- [ ] Nick signs off.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] Nick signs off.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -94,4 +94,45 @@ end without you?
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`hook <harness> Stop` now reads the harness's matrix row: where
+`NotifiesOnBackgroundExit` is `Known` (Claude Code), it continues no
+turn, before it reads the store or plans; elsewhere (Codex, Grok Build,
+a bare client) it continues as before. `stop-hook`, the old name of
+`hook claude-code Stop`, follows it. The conduct skill takes one step a
+turn: it starts `watch --until-event` in the background after the last
+event the turn handled and ends, and answers the user between turns.
+
+The existing stop-hook tests in `tests/course.rs` (not `tests/hook.rs`,
+where the ticket's Scope put them) now run through `hook codex Stop`,
+the harness with no wake; two new ones there show Claude Code holding no
+turn with an event waiting and a free slot, and a `finish` ending the
+background watcher so that `plan` admits the next item at that wake.
+
+Nick's sign-off (a course run in the desktop app, talked to while it
+runs) is asked in the PR, as this session can't run his course.
+
+Nick's first try (a demo course, 2026-12-19): no turn was continued by
+the hook, and the course ran to its end alone, but a wake turn still
+took 80 seconds, his messages waiting behind it. Half of it was the
+conductor working out `journal usage`'s file and flags (the skill gave
+`journal usage ...`), most of the rest writing each worker's context
+pack into its launch. The skill now gives the exact `journal usage`
+line, has the worker read its own pack, and sets a wake turn's order:
+the user's message first, the bookkeeping in one shell call, every
+launch side by side, then the watcher. The same course showed a run on
+`main` left holding the workers' paths: 0101.
+
+His second try (same day): more responsive, the slowest wake turn 55
+seconds and the start 49 before his first question was answered; the
+conductor still looked up a command the skill gives. The rest of the
+bookkeeping moves off the conductor's turn, into Shuyi Crew run by the
+background watcher: 0102.
+
+Nick signed off on 2026-12-19, after the second try, with 0102 taking up
+the rest.
+
+Coordinated: told 0096 (`local_335af73c-aefd-43a3-a5fa-d5af7ae917cb`)
+and 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) before the first
+edit.
+
+Follow-ups: 0101 (a worker's claims made a run of the conductor's `main`), 0102 (the conductor's bookkeeping runs off its turn).

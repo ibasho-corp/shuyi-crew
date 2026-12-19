@@ -10,6 +10,12 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `hook claude-code Stop` (and `stop-hook`, its old name) continues no
+  conductor turn: Claude Code wakes the session when a background
+  command exits, so the conductor's `watch --until-event` starts each
+  short turn and the user can talk to it in between. A harness whose
+  matrix row `NotifiesOnBackgroundExit` isn't `Known` (Codex) is
+  continued as before (0098).
 - `journal ask <item>` and `journal answered <item>` record that a
   run's worker put a question to the user in its own session and has
   the answer (new journal kinds `ask` and `answered`); `status --pane
