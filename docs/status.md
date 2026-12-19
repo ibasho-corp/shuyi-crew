@@ -197,12 +197,12 @@ The mod opens the worker when the person clicks it on the map: with
 doesn't say which kind a handle is (the journal does: a `session` event
 or an `own-session` one), as the mod needs no kind to choose: it tries
 the two ways in that order, and a desktop session's id goes on to the
-second wherever `$.ui.view` refuses it or fails. Whether `$.ui.view`
-refuses an id it doesn't know is 0096's to check, with the
-button. The map draws a worker as one
-to open only when its handle is among `$.agent.list()`'s, so a run the
-user's own session works is not clickable yet (0096), though its `session` is
-here. It is `null` with no
+second wherever `$.ui.view` refuses it or fails, and `$.ui.view`
+refuses an id no agent holds (`{ deny }`, Claude Code's `UiViewResult`;
+checked by 0096). The map draws a worker as one to open when its handle
+is among `$.agent.list()`'s, or, where the app lists
+`open_session_in`, any handle at all, so a run the user's own session
+works opens in the desktop app's split view (0096). It is `null` with no
 handle, when the run is idle (a session of it ended and a successor is
 due: opening the old one could resume a cut-off turn), and for a queued
 or a landed run, none of which has a session at work. Like `item`, a key:

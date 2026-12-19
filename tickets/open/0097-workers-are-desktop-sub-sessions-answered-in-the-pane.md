@@ -59,6 +59,9 @@ works, not only a helper. 3751 builds a waiting item's question as data
 with 3751:** whichever lands second makes the card and this answer box
 one surface.
 
+**Ready on landing:** 0096 makes the map open a desktop session's run,
+which the sub-sessions here are.
+
 ## Nick input
 
 **Sign-off:** run a course in the desktop app with a ticket that needs a

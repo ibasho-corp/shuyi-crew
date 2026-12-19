@@ -148,7 +148,9 @@ a hold code: a test checks every string the pane draws.
   never drawn. The map is an `Svg`, which takes no press, so on the
   desktop it sits in a Box its own size, and over it lies one
   near-invisible card `Button` per worker whose `session` is among
-  `$.agent.list()`'s ids: a still `Svg` of one rect at 0.01 opacity, the
+  `$.agent.list()`'s ids, or, where the app lists `open_session_in`,
+  per worker with any `session`, such as a session the user started
+  with `/work-ticket` (0096): a still `Svg` of one rect at 0.01 opacity, the
   size of the worker's slot. Each hangs at the far corner of an absolute
   Box placed by percentages of the map, from `hitMap`, the same layout
   (`placeMap`) the map is drawn from; a test fails if the two ever
@@ -156,7 +158,8 @@ a hold code: a test checks every string the pane draws.
   are painted from the map's far corner first and none covers a button
   painted before it. A press puts that worker's conversation in view
   (`$.ui.view`), else opens its session beside the chat
-  (`open_session_in`, when listed), else drafts `open the session of
+  (`open_session_in`, when listed; `$.ui.view` denies an id no agent
+  holds, so a desktop session's goes on to it), else drafts `open the session of
   <its title, else its group>` in the prompt box; a session's id is in
   no text. A hover card one clear column beside the worker, never
   inside the button, says the map's words for it and its state. The
