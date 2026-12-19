@@ -1122,6 +1122,18 @@ fn a_git_that_cant_read_the_remote_doesnt_stop_the_watcher() {
     assert_eq!(cleared_of(&main, "b").len(), 1);
 }
 
+/// A course of `items` in `dir`'s journal, as `course` journals one: the
+/// pane shows a course's items only (ticket 0110).
+fn course(dir: &Path, items: &[&str]) {
+    let path = dir.join(".git").join("shuyi-crew").join("journal.jsonl");
+    let have = fs::read_to_string(&path).unwrap_or_default();
+    let id = format!("E{}", have.lines().count() + 1);
+    let event = serde_json::json!({"v": 1, "id": id, "at": 1, "branch": "main", "head": null,
+        "kind": "course", "goal": items.join(","), "items": items, "fill": false});
+    fs::create_dir_all(path.parent().unwrap_or(dir)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&path, format!("{have}{event}\n")).unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// The `session` the pane's snapshot gives `item`'s run (ticket 0086).
 fn pane_session(dir: &Path, item: &str) -> Value {
     let snapshot: Value = serde_json::from_str(&ok(dir, &["status", "--pane", "--json"]))
@@ -1153,6 +1165,7 @@ fn a_session_the_user_started_records_its_own_handle_and_the_pane_carries_it() {
     assert_eq!(own.len(), 1, "{journal:?}");
     assert_eq!(own[0]["start"], "E1");
     assert_eq!(own[0]["session"], "local_u1");
+    course(&main, &["0001"]);
     assert_eq!(pane_session(&main, "0001"), "local_u1");
 
     // The same handle again journals nothing.
@@ -1186,6 +1199,7 @@ fn a_session_the_user_started_records_its_own_handle_and_the_pane_carries_it() {
 fn a_helpers_own_handle_never_takes_its_conductors_place_in_either_order() {
     let main = folder("own-helper/repo");
     repo(&main);
+    course(&main, &["0001", "0002", "0003"]);
     let a = worktree(&main, "t0001-a");
     let b = worktree(&main, "t0002-b");
     let nothing = |out: &Output| {

@@ -112,6 +112,15 @@ a hold code: a test checks every string the pane draws.
   band above the prompt: one dot per piece in its state's colour,
   "3 of 13 landed", and a "1 needs you" pill. A toast when a question
   arrives.
+- **Only the conductor's course** (Nick, 2026-12-19; ticket 0110). The
+  studio is the conductor's view: its pieces are the course's items, and
+  only them, whatever else the journal holds. With no course in force the
+  CLI answers an empty board (no runs, no groups), and the pane draws its
+  whole UI with no one at work: the map's one room, empty, its hub at
+  "0/0", every count 0, up next empty, the cap and the level slider as
+  always, ready for a course to start, never "Reading the studio…" or a
+  blank. The band, which only counts pieces, draws nothing until a course
+  has one.
 - **How it draws.** The map, the clips and the slider are each one `Svg`
   with `isInteractive`, so CSS and SMIL animation run at the screen's
   rate. The sprites are `<symbol>`s drawn once and reused, since one

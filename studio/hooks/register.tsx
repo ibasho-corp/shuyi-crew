@@ -58,6 +58,7 @@ import {
   crewVersion,
   groupCounts,
   groupName,
+  hasPieces,
   isOlder,
   landedLine,
   levelInForce,
@@ -523,6 +524,16 @@ export const register: Register = on => {
     const asks = needsYou(now)
     const isStale =
       state.crewVersion !== null && state.pluginVersion !== null && isOlder(state.pluginVersion, state.crewVersion)
+    // No course, no piece (0110): the band counts nothing, so draws nothing
+    // but the stale plugin's warning.
+    if (!hasPieces(now)) {
+      if (!isStale) return next(e)
+      return (
+        <Box flexDirection="row">
+          <Text color={COLOR.waiting}>Shuyi Studio is older than the shuyi-crew it calls: update the plugin.</Text>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="row">
         {now.runs.map((run: Run, i: number) => (

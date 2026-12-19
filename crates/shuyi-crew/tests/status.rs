@@ -963,6 +963,16 @@ fn acked(dir: &Path, args: &[&str]) -> Output {
     crew(dir, &all)
 }
 
+/// A course of `items` in `dir`'s journal, as `course` writes one: the
+/// pane shows a course's items only (ticket 0110).
+fn course(dir: &Path, items: &[&str]) {
+    append(
+        dir,
+        "main",
+        &json!({"kind": "course", "goal": items.join(","), "items": items, "fill": false}),
+    );
+}
+
 /// The command that writes `marker` and fails.
 fn failing(marker: &str) -> String {
     if cfg!(windows) {
@@ -1197,6 +1207,60 @@ fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     }
 }
 
+/// Ticket 0110: the pane is the conductor's view. With no course in force
+/// its board is empty, however many runs the journal holds open or landed;
+/// with one, it holds the course's items only.
+#[test]
+fn the_pane_shows_the_courses_items_only_and_none_without_a_course() {
+    let dir = folder("pane-no-course");
+    project(&dir, 3);
+    apart(&dir, 3);
+    ok(&dir, &["plan", "--agents", "3"]);
+    start(&dir, "0001", "t0001-a");
+    start(&dir, "0002", "t0002-a");
+    let landed = start(&dir, "0003", "t0003-a");
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "finish", "item": "0003", "outcome": "landed", "start": landed}),
+    );
+    let (empty, _) = pane(&dir, &[]);
+    assert_eq!(empty["runs"], json!([]), "{empty}");
+    assert_eq!(empty["groups"], json!([]), "{empty}");
+    assert_eq!(empty["goal"], Value::Null, "{empty}");
+    assert_eq!(empty["me"], Value::Null, "{empty}");
+    // The rest of the pane is there to draw.
+    assert_eq!(empty["cap"]["cap"], 1, "{empty}");
+    assert!(empty["plan_age"].is_u64(), "{empty}");
+
+    // A course of 0002 alone: its item, none of the other open runs.
+    course(&dir, &["0002"]);
+    let (one, _) = pane(&dir, &[]);
+    let items: Vec<&Value> = one["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| &r["item"])
+        .collect();
+    assert_eq!(items, [&json!("0002")], "{one}");
+    assert_eq!(run_of(&one, "0002")["state"], "working");
+
+    // The board's course of eight: a run open outside it isn't drawn.
+    let other = folder("pane-course-only");
+    board(&other);
+    start(&other, "0042", "t0042-a");
+    let (b, _) = pane(&other, &[]);
+    assert_eq!(b["runs"].as_array().map(Vec::len), Some(8), "{b}");
+    assert!(
+        b["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|r| r["item"] != "0042"),
+        "{b}"
+    );
+}
+
 /// Ticket 0080: `me` is the item of the open run on the branch of the
 /// worktree the command runs in, else `null`, and it is in the digest.
 #[test]
@@ -1253,6 +1317,7 @@ fn the_pane_names_each_open_runs_session_and_none_for_the_rest() {
     let t2 = worktree(&dir, "t0002-b");
     ok(&t1, &["journal", "start", "0001", "--session", "a1"]);
     ok(&t2, &["journal", "start", "0002"]);
+    course(&dir, &["0001", "0002", "0003"]);
     let (snapshot, _) = pane(&dir, &[]);
     assert_eq!(run_of(&snapshot, "0001")["session"], "a1", "{snapshot}");
     // A start with no handle.
@@ -1324,6 +1389,7 @@ fn a_worker_that_asks_or_fixes_its_landing_is_a_session_at_work() {
     ok(&t1, &["journal", "start", "0001", "--session", "a1"]);
     // A run in a session the user started: no handle, at work all the same.
     ok(&t2, &["journal", "start", "0002"]);
+    course(&dir, &["0001", "0002", "0003"]);
     let state = |item: &str| {
         let (snapshot, _) = pane(&dir, &[]);
         let run = run_of(&snapshot, item);
@@ -1595,19 +1661,14 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     ready(&[]);
     ok(&dir, &["plan", "--agents", "1"]);
     assert_eq!(window(&dir), 0);
+    // The pane shows a course's items only (ticket 0110): with none in
+    // force, not the stretch's landing.
     let (snapshot, _) = pane(&dir, &[]);
-    assert_eq!(run_of(&snapshot, "0001")["state"], "landed");
+    assert_eq!(snapshot["runs"], json!([]), "{snapshot}");
     // A plan from idle that queues work starts a new stretch.
     ready(&["0002"]);
     ok(&dir, &["plan", "--agents", "1"]);
     assert_eq!(window(&dir), 2);
-    let (snapshot, _) = pane(&dir, &[]);
-    assert!(
-        !snapshot["runs"]
-            .as_array()
-            .is_some_and(|r| r.iter().any(|r| r["item"] == "0001")),
-        "{snapshot}"
-    );
     // One written while a run is open keeps it, after a plan that queued
     // nothing too.
     start(&dir, "0002", "t0002-a");

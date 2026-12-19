@@ -75,7 +75,7 @@
           "type": ["string", "null"]
         },
         "runs": {
-          "description": "Each piece on the board: the course's items, or the last plan's, then the open runs' and (with no course) those landed in this stretch of work.",
+          "description": "Each piece on the board: the course's items, and only them (ticket 0110); empty with no course in force, whatever runs the journal holds open.",
           "type": "array",
           "items": {
             "type": "object",
@@ -86,7 +86,7 @@
               "title": { "$ref": "#/$defs/words" },
               "group": { "$ref": "#/$defs/words" },
               "state": {
-                "description": "needs-you before snag before waiting before working before queued; landed when it landed in this stretch and no run of it is open. Needs-you while its worker waits on the user's answer in its own session (`journal ask`, ticket 0089), or a hold for the user; snag while its landing's checks fail, its worker fixing them in its session.",
+                "description": "needs-you before snag before waiting before working before queued; landed when it landed since the course's event and no run of it is open. Needs-you while its worker waits on the user's answer in its own session (`journal ask`, ticket 0089), or a hold for the user; snag while its landing's checks fail, its worker fixing them in its session.",
                 "enum": ["working", "needs-you", "waiting", "snag", "landed", "queued"]
               },
               "reason": {
@@ -137,7 +137,7 @@
           }
         },
         "groups": {
-          "description": "One per group the conductor named, in its order, then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a run open), waiting (held in the last plan) and landed (in this stretch).",
+          "description": "One per group the conductor named, in its order, then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a run open), waiting (held in the last plan) and landed (since the course's event). Empty with no course in force (ticket 0110).",
           "type": "array",
           "items": {
             "type": "object",

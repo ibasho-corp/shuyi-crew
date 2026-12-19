@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { HOVER_MIN, PX_PER_COLUMN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, capLine, crewVersion, isOlder, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
-import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_GOAL, SKETCH, withSessions } from './fixtures'
+import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_COURSE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -46,7 +46,7 @@ test('the map draws one ring segment per piece, a room per group, a thread per p
 })
 
 test('no word the drawings show leaks an id, a branch, a path or a hold code', async () => {
-  for (const board of [SKETCH, LARGEST, NO_GOAL]) {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE]) {
     const words = [
       ...svgWords(mapSvg(board)),
       ...svgWords(nextBarSvg(board)),
@@ -172,7 +172,7 @@ const within = (inner: Box, outer: Box) =>
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9
 
 test('one layout draws the workers and places their hit areas (0086\'s guard)', async () => {
-  for (const board of [SKETCH, LARGEST, NO_GOAL, CROWDED, BETWEEN, CROWDED_DESKS]) {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, CROWDED, BETWEEN, CROWDED_DESKS]) {
     const place = placeMap(board)
     const source = mapSvg(board)
     const workers = place.rooms.flatMap(r => r.workers)

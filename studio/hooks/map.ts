@@ -82,6 +82,9 @@ export function rooms(snapshot: Snapshot): Room[] {
     }
     room.runs.push(run)
   }
+  // An empty board (0110, no course in force) still draws its room, with
+  // no one in it, ready for a course to start.
+  if (list.length === 0) list.push({ name: groupName(null), line: null, runs: [], index: 0 })
   return list
 }
 
