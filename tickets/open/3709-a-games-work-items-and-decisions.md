@@ -6,7 +6,7 @@ milestone: "Engine: studio"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: in-progress
 blocked_by: ["3701", "3703", "engine#3758"]
 nick_input: none
 completed:
