@@ -13,8 +13,9 @@ section (`docs/releasing.md`).
 - `step --harness <h>` does the conductor's bookkeeping in one call,
   safe to repeat: it removes the landed items' worktrees (never forced),
   plans, and for each item admitted makes its worktree `.worktrees/<item>`
-  and branch and journals its start; it prints each launch with the
-  worker's whole prompt (`shuyi-crew/step/v1`). `watch --until-event
+  and branch and journals its start; it prints each launch with a
+  short prompt naming the worker's brief, which it writes to the store
+  (`shuyi-crew/step/v1`). `watch --until-event
   --harness <h>` runs it before it exits and `course --harness <h>`
   answers with its plan, each printing its answer last. `journal
   sessions` journals the sub-agents' handles (`--handle

@@ -48,16 +48,24 @@ handles: the only things only your session can do, each in moments.
 
 **A wake turn, in this order**, each part one tool call or one message:
 1. **The user first.** A message from them that waits is answered
-   first, in a few lines, with the watcher still running.
+   first, in a few lines, with the watcher still running. What the work
+   is at comes from `shuyi-crew status --pane --json`: it reads the store
+   alone and answers at once (each run's state, the groups, the cap).
+   Never run `status`, `plan` or `course --report` to answer the user
+   while the course runs: they run the project's commands, which take a
+   while.
 2. **Launch** each row of the step's `launches` (the watcher's last
    line), side by side in one message, each sub-agent in the background
-   with its row's `prompt` as it is and its `model` (step 3). Write
-   nothing of your own into a launch.
+   with its row's `prompt` as it is and its `model` (step 3). The prompt
+   is a few lines naming the file of the worker's brief (`brief`), which
+   the worker reads: write nothing of your own into a launch.
 3. **One call** for the handles and the usage: `shuyi-crew journal
    sessions --handle <item>=<handle>... --usage <handle> --tokens <n>
    --tool-calls <n> --wall-ms <n>...`, a `--handle` for each worker you
    just launched and a `--usage` for each worker whose end the harness
-   reported since your last call (step 6). It journals them and plans
+   reported since your last call (step 6), with its numbers: a worker's
+   hand-back message carries none; the harness's notice that it ended
+   does. It journals them and plans
    nothing, so it returns at once; the watcher's step fills a slot freed
    meanwhile.
 4. **The watcher** again, in the background (step 4), and end the turn.
@@ -146,9 +154,10 @@ degrades to the CLI's own check, never to no check.
    `model:` and `effort:` lines). Its rows:
    - **`launches`**: launch each through the harness's own sub-agent
      tool, in the background, side by side, with its `prompt` as it is
-     (it starts `/work-ticket <item>`, then the worker's brief of
-     [`references/worker-brief.md`](references/worker-brief.md); the
-     worker reads its own pack) and its `model`. Then record every
+     (it starts `/work-ticket <item>` and names the file of the worker's
+     brief of [`references/worker-brief.md`](references/worker-brief.md),
+     which the step wrote; the worker reads it and its own pack) and its
+     `model`. Then record every
      handle in one call, `journal sessions --handle <item>=<handle>...`:
      the sub-agent tool's own id for the worker (in
      Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`

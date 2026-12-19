@@ -1,9 +1,11 @@
 # The briefs a conductor writes
 
 Each brief is short: the item's ticket and its context pack carry the
-task. **The worker's brief is printed whole** (ticket 0102): each row of
-`shuyi-crew step`'s `launches`, `resume` and `unlaunched` carries it as
-its `prompt`, built from the lines below; send it as it is. This page
+task. **The worker's brief is written by Shuyi Crew** (ticket 0102): for
+each row of `shuyi-crew step`'s `launches`, `resume` and `unlaunched`
+it writes the brief, built from the lines below, to a file of the store
+(the row's `brief`), and the row's `prompt` is a few lines naming it,
+after `/work-ticket <item>` and the data line; send it as it is. This page
 says what it holds, and the briefs `step` doesn't print (a retry's, a
 validator's, a retro's, a sub-agent's), whose lines marked *(launch)*
 `shuyi-crew harness launch` prints; paste them as printed.
@@ -18,8 +20,8 @@ Every brief carries this line once, *(launch: `data_line`)*:
 
 ## The worker's brief
 
-What `step`'s `prompt` holds (`crates/shuyi-crew/src/conduct.rs`,
-`worker_prompt`). It starts with the typed skill command, `/work-ticket <item>`
+What `step`'s brief file holds (`crates/shuyi-crew/src/conduct.rs`,
+`worker_brief`). It starts with the typed skill command, `/work-ticket <item>`
 (an unattended agent whose prompt only mentions a skill rarely loads
 it), then the lines below. The conductor never pastes the item's context
 pack (ticket 0098): writing it into each launch made the conductor's

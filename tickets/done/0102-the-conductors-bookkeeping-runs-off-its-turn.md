@@ -171,7 +171,19 @@ The stop hook's harnesses (Codex) keep the old path: without
 Nick's sign-off (the demo course run again) is asked in this session
 once the PR is open: only he can run his course.
 
+His first run of it (2026-12-19, `D:\shuyi-crew-demo-0102`): "better...
+still some delays". Its transcript showed two: a question of his
+answered after 40 seconds, the conductor having run `status` (which runs
+the project's commands) to answer it; and each launch taking about 9
+seconds, the conductor writing out a 2.7 KB prompt. The skill now
+answers the user from `status --pane --json` (the store alone, 0.2
+seconds), and the step writes each worker's brief to the store's
+`briefs/<start>.md`, the launch prompt a few lines naming it. The run
+also journaled D01's usage empty before its numbers came, and refused
+the numbers as journaled before: an empty usage now gives way to the
+numbers that come later. And D03 landed before its report: 0107.
+
 Coordinated: told 0099 (`local_6be203b1-fdfb-492d-8a2a-524597a72a59`) and 0101 (`local_64739b5c-db6a-4202-a2d7-5a25b39fa611`) before the first edit
 Coordinated: 0101 (no shared piece; 0102 lands first, 0101 lands second and resolves the one-line CHANGELOG.md merge; no draft)
 
-Follow-ups: none.
+Follow-ups: 0107 (a conductor's item lands only after its report: in the sign-off demo, D03 landed before its worker's `report`).

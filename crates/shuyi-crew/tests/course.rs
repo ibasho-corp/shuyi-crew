@@ -738,10 +738,14 @@ fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
     let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
     assert!(worktree.ends_with(".worktrees/0001"), "{launch}");
     assert_eq!(git(&worktree, &["branch", "--show-current"]), "t0001-x");
+    // The launch is a few lines naming the brief's file (ticket 0102).
     let prompt = launch["prompt"].as_str().unwrap_or_default();
+    let brief = launch["brief"].as_str().unwrap_or_default();
     assert!(prompt.starts_with("/work-ticket 0001\n"), "{prompt}");
-    assert!(prompt.contains("Its start is written"), "{prompt}");
-    assert!(prompt.contains("shuyi-crew context 0001"), "{prompt}");
+    assert!(prompt.contains(brief), "{prompt}");
+    let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{brief}: {e}"));
+    assert!(brief.contains("Its start is written"), "{brief}");
+    assert!(brief.contains("shuyi-crew context 0001"), "{brief}");
     // The checkout stays clean: the worktrees' folder ignores itself.
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
     let starts: Vec<Value> = events(&dir)
@@ -809,6 +813,9 @@ fn a_usage_given_after_its_finish_is_keyed_to_its_start() {
     sessions(&dir, &["--handle", "0001=a1"]);
     ok(&worktree, &["journal", "finish", "0001", "landed"]);
     ready_now(&dir, &[]);
+    // Given empty before the harness reported its numbers: the numbers
+    // that come later are still journaled.
+    sessions(&dir, &["--usage", "a1"]);
     let usage = [
         "--usage",
         "a1",
@@ -825,13 +832,15 @@ fn a_usage_given_after_its_finish_is_keyed_to_its_start() {
         .into_iter()
         .filter(|e| e["kind"] == "usage")
         .collect();
-    assert_eq!(journaled.len(), 1);
-    assert_eq!(journaled[0]["start"], start);
-    assert_eq!(journaled[0]["session"], "a1");
-    assert_eq!(journaled[0]["effort"], "high");
-    assert_eq!(journaled[0]["tokens"], json!({"total": 51234}));
-    assert_eq!(journaled[0]["tool_calls"], 40);
-    assert_eq!(journaled[0]["wall_ms"], 912_000);
+    assert_eq!(journaled.len(), 2);
+    assert_eq!(journaled[0]["tokens"], Value::Null);
+    let full = &journaled[1];
+    assert_eq!(full["start"], start);
+    assert_eq!(full["session"], "a1");
+    assert_eq!(full["effort"], "high");
+    assert_eq!(full["tokens"], json!({"total": 51234}));
+    assert_eq!(full["tool_calls"], 40);
+    assert_eq!(full["wall_ms"], 912_000);
     // Again: journaled once.
     let again = sessions(&dir, &usage);
     assert!(again.contains("journaled before"), "{again}");

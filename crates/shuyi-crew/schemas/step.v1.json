@@ -72,7 +72,7 @@
     "launch": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["item", "start", "branch", "worktree", "speculative", "harness", "model", "model_word", "effort", "slots", "prompt"],
+      "required": ["item", "start", "branch", "worktree", "speculative", "harness", "model", "model_word", "effort", "slots", "prompt", "brief"],
       "properties": {
         "item": { "type": "string" },
         "start": { "$ref": "#/$defs/event" },
@@ -84,7 +84,8 @@
         "model_word": { "type": "string" },
         "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
         "slots": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them." },
-        "prompt": { "type": "string", "description": "The worker's whole prompt: `/work-ticket <item>` and the brief's lines. Sent as it is." },
+        "prompt": { "type": "string", "description": "The worker's launch prompt: `/work-ticket <item>`, the data line, and the file of its brief. Short on purpose; sent as it is." },
+        "brief": { "type": "string", "description": "The file in the store that holds the worker's brief, named by its start." },
         "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." }
       }
     }

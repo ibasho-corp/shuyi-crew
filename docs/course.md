@@ -253,9 +253,10 @@ safe to repeat, run in the conductor's background:
    is in `not_started` with why.
 4. It prints `shuyi-crew/step/v1` on one line
    (`crates/shuyi-crew/schemas/step.v1.json`): each launch ready to
-   send, the worker's whole prompt with it (`/work-ticket <item>` and
-   the brief's lines), so the conductor writes nothing of its own into
-   a launch; the idle runs the plan offers again (`resume`), the starts
+   send: a prompt of a few lines (`/work-ticket <item>`, the data line,
+   and the file of the worker's brief, which it writes to the store's
+   `briefs/<start>.md`), so the conductor writes nothing of its own into
+   a launch, and little; the idle runs the plan offers again (`resume`), the starts
    it made that have no handle yet (`unlaunched`), and what it removed,
    kept or didn't start.
 
@@ -274,7 +275,8 @@ item's open start), and each ended session's usage (`--usage <handle>`
 with `--tokens`, `--tool-calls` and `--wall-ms`, only what the harness
 reported), keyed to the start that handle is on, open or closed: a
 usage that comes in after its `finish` is still that start's, and one
-session's is journaled once. A handle no start has, or a number the
+session's is journaled once (an empty one, given before the harness
+reported, gives way to the numbers that come later). A handle no start has, or a number the
 harness's `harnesses.ron` row doesn't report, refuses the call, and
 nothing of it is journaled.
 

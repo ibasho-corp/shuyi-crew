@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 use shuyi_crew::answers::GraphV1;
-use shuyi_crew::conduct::{Place, worker_prompt};
+use shuyi_crew::conduct::{Place, worker_brief, worker_prompt};
 use shuyi_crew::harness::{self, Harnesses};
 use shuyi_crew::roles::Role;
 use shuyi_crew_plan::Target;
@@ -303,8 +303,11 @@ pub struct LaunchRow {
     pub effort: &'static str,
     /// The slots the item reserves, the worker counted in them.
     pub slots: u32,
-    /// The worker's whole prompt: send it as it is.
+    /// The worker's launch prompt: send it as it is. It is short, and
+    /// names `brief`.
     pub prompt: String,
+    /// The file the worker's brief is in, in the store.
+    pub brief: String,
     /// For a run to resume, how its last session ended (`E<n> <outcome>:
     /// <why>`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -549,9 +552,12 @@ fn record(root: &Path, store: &Store, args: &Sessions) -> Result<Recorded, Strin
     } in usage
     {
         let role = role_of(&events, start, &given.session);
+        // Journaled once: an earlier usage of this session with numbers
+        // stands, but an empty one, written before the harness reported
+        // them, takes the numbers that come later (ticket 0102).
         let before = events.iter().any(|e| {
-            matches!(&e.kind, Kind::Usage { start: s, session: Some(h), .. }
-                if *s == start.id && *h == given.session)
+            matches!(&e.kind, Kind::Usage { start: s, session: Some(h), reported, .. }
+                if *s == start.id && *h == given.session && !reported.given().is_empty())
         });
         let event = if before {
             None
@@ -906,13 +912,14 @@ impl Starter<'_> {
                 .lock()?
                 .start_with(item, git::toplevel(path)?, &with, &writer)?;
         Ok(Started::New(Box::new(row(
+            self.store,
             &start,
             &worktree,
             &how.branch,
             speculative,
             &launch,
             None,
-        ))))
+        )?)))
     }
 
     /// The launch of `start`'s run, in its worktree and branch.
@@ -936,7 +943,15 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        Ok(row(start, worktree, &branch, speculative, &launch, ended))
+        row(
+            self.store,
+            start,
+            worktree,
+            &branch,
+            speculative,
+            &launch,
+            ended,
+        )
     }
 
     /// How `item` starts, as the project's `graph` says.
@@ -1022,15 +1037,16 @@ struct How {
 
 /// The launch row of `start`.
 fn row(
+    store: &Store,
     start: &Event,
     worktree: &str,
     branch: &str,
     speculative: bool,
     launch: &harness::Launch,
     ended: Option<String>,
-) -> LaunchRow {
+) -> Result<LaunchRow, String> {
     let item = start_item(start).map_or("", String::as_str);
-    let prompt = worker_prompt(
+    let text = worker_brief(
         Place {
             item,
             start: &start.id,
@@ -1039,7 +1055,15 @@ fn row(
         },
         launch,
     );
-    LaunchRow {
+    // The brief in a file of the store, named by its start, so the launch
+    // the conductor writes out is a few lines (ticket 0102).
+    let folder = store.dir().join("briefs");
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let path = folder.join(format!("{}.md", start.id));
+    fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
+    let brief = path.to_string_lossy().replace('\\', "/");
+    let prompt = worker_prompt(item, launch.data_line, &brief);
+    Ok(LaunchRow {
         item: item.to_owned(),
         start: start.id.clone(),
         branch: branch.to_owned(),
@@ -1051,8 +1075,9 @@ fn row(
         effort: launch.effort,
         slots: launch.slots,
         prompt,
+        brief,
         ended,
-    }
+    })
 }
 
 /// How `start`'s last session ended, `E<n> <outcome>: <why>`.

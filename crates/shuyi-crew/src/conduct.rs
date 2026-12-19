@@ -1,8 +1,9 @@
 //! The conductor's rule for a `conflict` event, as the conduct skill's
 //! journal-event table states it (`studio/skills/conduct/references/
 //! journal-events.md`, tickets 3708 and 0019), for a conductor and the
-//! tests that stand in for one; and a worker's whole prompt, which
-//! `shuyi-crew step` prints with each launch (ticket 0102).
+//! tests that stand in for one; and a worker's brief and launch prompt,
+//! which `shuyi-crew step` writes and prints with each launch (ticket
+//! 0102).
 
 use serde_json::Value;
 
@@ -21,11 +22,22 @@ pub struct Place<'a> {
     pub branch: &'a str,
 }
 
-/// A worker's whole prompt (ticket 0102): the typed skill command, then
-/// the brief's lines (`studio/skills/conduct/references/worker-brief.md`,
-/// *The worker's brief*), `launch`'s own lines in their places. The
-/// conductor sends it as it is, and writes nothing of its own into it.
-pub fn worker_prompt(place: Place<'_>, launch: &Launch) -> String {
+/// A worker's launch prompt (ticket 0102): the typed skill command, the
+/// data line, and the file its brief is in. It is short on purpose: the
+/// conductor sends it as it is, and every word of it is written out in
+/// the conductor's turn, so the brief itself goes in a file.
+pub fn worker_prompt(item: &str, data_line: &str, brief: &str) -> String {
+    format!(
+        "/work-ticket {item}\n\n{data_line}\n\nYour brief, from your conductor: read the \
+         file `{brief}` whole before anything else, and follow it."
+    )
+}
+
+/// A worker's brief (ticket 0102): the typed skill command, then the
+/// brief's lines (`studio/skills/conduct/references/worker-brief.md`,
+/// *The worker's brief*), `launch`'s own lines in their places.
+/// `shuyi-crew step` writes it to a file its launch prompt names.
+pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
     let Place {
         item,
         start,
@@ -152,11 +164,12 @@ mod prompt_tests {
     use crate::harness::{self, DATA_LINE};
     use crate::roles::Role;
 
-    /// The worker's prompt carries the typed skill command first, the
+    /// The worker's brief carries the typed skill command first, the
     /// data line once, where it works and its start, the launch's lines,
-    /// and the rule against writing a secret (tickets 0028, 0102).
+    /// and the rule against writing a secret (tickets 0028, 0102); its
+    /// launch prompt, the command, the data line and the brief's file.
     #[test]
-    fn a_workers_prompt_is_the_brief_whole() {
+    fn a_workers_brief_is_whole_and_its_prompt_short() {
         let matrix = harness::load().unwrap_or_else(|e| panic!("{e}"));
         let launch = harness::launch(
             &matrix,
@@ -174,7 +187,7 @@ mod prompt_tests {
             worktree: "D:/r/.worktrees/0007",
             branch: "t0007-x",
         };
-        let prompt = worker_prompt(place, &launch);
+        let prompt = worker_brief(place, &launch);
         assert!(prompt.starts_with("/work-ticket 0007\n\n"), "{prompt}");
         assert_eq!(prompt.matches(DATA_LINE).count(), 1, "{prompt}");
         for want in [
@@ -189,5 +202,15 @@ mod prompt_tests {
         ] {
             assert!(prompt.contains(want), "no `{want}` in:\n{prompt}");
         }
+        let short = worker_prompt("0007", DATA_LINE, "D:/r/.git/shuyi-crew/briefs/E12.md");
+        assert!(short.starts_with("/work-ticket 0007\n\n"), "{short}");
+        assert_eq!(short.matches(DATA_LINE).count(), 1, "{short}");
+        assert!(
+            short.ends_with(
+                "`D:/r/.git/shuyi-crew/briefs/E12.md` whole before anything else, and follow it."
+            ),
+            "{short}"
+        );
+        assert!(short.len() < 700, "{} bytes: {short}", short.len());
     }
 }
