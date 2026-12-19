@@ -33,6 +33,8 @@ const MERGE_ORDER: &str = "the merge-order rule of ticket 0056";
 const IN_FLIGHT: &str = "the in-flight search of ticket 0067";
 /// Why a wait phrase is kept.
 const WAIT: &str = "the wait on an overlap of ticket 0076";
+/// Why a phrase of a session's watch on its own merge is kept.
+const OWN_MERGE: &str = "the watch on its own merge of ticket 0113";
 
 /// Each `(file, phrase, why)` the skills must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
@@ -118,8 +120,25 @@ const PHRASES: &[(&str, &str, &str)] = &[
     (WORK_TICKET, "`Waited on by:", WAIT),
     (
         WORK_TICKET,
-        "`cargo xtask tickets wait-landed <your id>` in the background",
-        WAIT,
+        "every PR, waiter or not (ticket 0113): `cargo xtask tickets watch-own <your id>` in the \
+         background",
+        OWN_MERGE,
+    ),
+    (
+        WORK_TICKET,
+        "to every session you told (step 2's `tell` list and every peer you agreed with), not \
+         only the `Waited on by:` ones",
+        OWN_MERGE,
+    ),
+    (
+        WORK_TICKET,
+        "It answers no `[shuyi-intent]`, and no `[shuyi-reply]` that asks nothing.",
+        OWN_MERGE,
+    ),
+    (
+        WORK_TICKET,
+        "take that peer off the sessions you keep telling",
+        OWN_MERGE,
     ),
     (
         WORK_TICKET,

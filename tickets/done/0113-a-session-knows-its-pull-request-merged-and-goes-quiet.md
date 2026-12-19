@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0113 — A session knows its pull request merged, and goes quiet
@@ -132,21 +132,21 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask tickets watch-own <id>` with a fake `gh` that
+- [x] `cargo xtask tickets watch-own <id>` with a fake `gh` that
       supports `event listen`: it waits on the event, then prints
       `landed <sha>` for a merged PR, `dropped` for one closed unmerged,
       and listens again on a change that is neither.
-- [ ] With a `gh` that has no `event listen`, it falls back to polling
+- [x] With a `gh` that has no `event listen`, it falls back to polling
       and prints the same answers.
-- [ ] `announce --step` and `work-ticket` step 6 say: every session runs
+- [x] `announce --step` and `work-ticket` step 6 say: every session runs
       `watch-own` once its PR is open; on `landed` it sends
       `[shuyi-landed]` to every session it told; a landed session
       answers no `[shuyi-intent]`; a peer drops a session on its
       `[shuyi-landed]` and checks a peer's item before a follow-up; a
       non-overlapping `[shuyi-intent]` gets no answer.
-- [ ] A test pins each of those rules by its command and message shape,
+- [x] A test pins each of those rules by its command and message shape,
       so a step that drops one fails.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -158,4 +158,49 @@ A suggested plan; say where order matters and why.
 **Estimated size:** about 350 lines, half of them tests and prose.
 
 ## Completion notes
+
+`cargo xtask tickets watch-own <NNNN> [--interval <secs>]`
+(`xtask/src/tickets/wait.rs`) finds the ticket's own pull request as
+`wait-landed` does (one already merged or closed answers at once), waits
+on `gh event listen --resource <url> --event
+com.github.pull_request.state.changed.v1`, reads the state with `gh pr
+view --json state,mergeCommit` after each exit, and listens again while
+the PR is open (at most once every 30 s). It prints `landed <sha>` or
+`dropped` (exit 0), or `unknown: <why>` (exit 3) after 3 failed tries in
+a row or when there is no PR. Where `gh` answers `event listen` with
+`unknown command`, it falls back to `wait-landed`'s poll.
+
+Choices a reader wouldn't expect:
+- Each listen carries `--timeout 900s`, and its timeout exit (8) reads
+  the state like an event. `gh event listen` replays no event from
+  before its stream attached, so a merge between the first state read
+  and the attach would otherwise be missed until the subscription
+  expires (24 h); the timeout bounds that gap to 15 minutes.
+- A change that leaves the PR open (ready for review, made a draft) is a
+  warning on standard error, `open: PR #N is OPEN, listening again`,
+  not a printed `open`: the command exits only on an answer the session
+  acts on.
+- `Ran` (`xtask/src/tickets/sessions.rs`) gained the exit `code`, to tell
+  gh's timeout from a failure; its other builders and tests set it.
+- `xtask/src/main.rs` carries the command and its usage line.
+
+The announce step and `work-ticket` step 6 now say: every session runs
+the watch once its PR is open; on the merge it sends `[shuyi-landed]` to
+every session it told; a landed session answers no `[shuyi-intent]` and
+no `[shuyi-reply]` that asks nothing; a peer drops a session on its
+`[shuyi-landed]` and checks a peer's item before a follow-up; a
+non-overlapping `[shuyi-intent]` gets no answer.
+
+Guard: `the_step_watches_its_own_pr_and_a_landed_session_goes_quiet`
+(`crates/shuyi-crew/src/announce/tests.rs`) pins each rule of the step by
+its command and message shape, and the `watch_own_*` tests in
+`xtask/src/tickets/wait/tests.rs` pin the watch: merged, closed, a change
+that is neither, a listen that times out, the fallback without `event
+listen`, an already merged PR, no PR, and gh's failure (exit 3).
+`xtask/tests/skills.rs` keeps `work-ticket`'s new phrases (the watch on
+every PR, `[shuyi-landed]` to every session told, the silence of a
+landed session, a peer dropped on its `[shuyi-landed]`), in place of its
+phrase for the old waiter-only `wait-landed <your id>` watch.
+
+Follow-ups: none.
 

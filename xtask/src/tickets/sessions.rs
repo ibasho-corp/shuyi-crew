@@ -36,6 +36,8 @@ use shuyi_crew::ids::repo_of;
 pub struct Ran {
     /// It exited 0.
     pub ok: bool,
+    /// Its exit code, when it exited with one.
+    pub code: Option<i32>,
     /// Its standard output.
     pub stdout: String,
     /// Its standard error.
@@ -61,6 +63,7 @@ impl Runner for System {
             .map_err(|e| format!("`{program}` didn't run: {e}"))?;
         Ok(Ran {
             ok: out.status.success(),
+            code: out.status.code(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         })

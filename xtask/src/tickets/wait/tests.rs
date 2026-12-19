@@ -178,12 +178,14 @@ impl Runner for Fixed {
     fn run(&self, _dir: &Path, program: &str, args: &[&str]) -> Result<Ran, String> {
         let ok = |stdout: &str| Ran {
             ok: true,
+            code: Some(0),
             stdout: stdout.to_owned(),
             stderr: String::new(),
         };
         let Some(prs) = self.prs else {
             return Ok(Ran {
                 ok: false,
+                code: Some(1),
                 stdout: String::new(),
                 stderr: "Could not resolve host: github.com".to_owned(),
             });
@@ -240,4 +242,244 @@ fn three_failed_polls_in_a_row_are_unknown_exit_3() {
         "{:?}",
         out.tickets[0]
     );
+}
+
+// -- `watch-own` (ticket 0113), over a scripted `gh` --
+
+/// `git` answering as [`Fixed`] does, and `gh` answering from scripts:
+/// `api` takes the next of `prs` (the last one again once alone),
+/// `event listen` and `pr view` the next of their queues.
+struct Script {
+    prs: RefCell<Vec<&'static str>>,
+    events: RefCell<Vec<Ran>>,
+    views: RefCell<Vec<&'static str>>,
+    calls: RefCell<Vec<String>>,
+}
+
+fn ok(stdout: &str) -> Ran {
+    Ran {
+        ok: true,
+        code: Some(0),
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    }
+}
+
+fn fail(stderr: &str) -> Ran {
+    Ran {
+        ok: false,
+        code: Some(1),
+        stdout: String::new(),
+        stderr: stderr.to_owned(),
+    }
+}
+
+fn script(prs: &[&'static str], events: Vec<Ran>, views: &[&'static str]) -> Script {
+    Script {
+        prs: RefCell::new(prs.to_vec()),
+        events: RefCell::new(events),
+        views: RefCell::new(views.to_vec()),
+        calls: RefCell::new(Vec::new()),
+    }
+}
+
+fn next<T: Clone>(queue: &RefCell<Vec<T>>, what: &str) -> T {
+    let mut queue = queue.borrow_mut();
+    match queue.len() {
+        0 => panic!("no {what} scripted"),
+        1 => queue[0].clone(),
+        _ => queue.remove(0),
+    }
+}
+
+impl Runner for Script {
+    fn run(&self, _dir: &Path, program: &str, args: &[&str]) -> Result<Ran, String> {
+        self.calls
+            .borrow_mut()
+            .push(format!("{program} {}", args.join(" ")));
+        Ok(match (program, args.first().copied()) {
+            ("git", Some("remote")) => ok("https://github.com/o/r.git\n"),
+            ("git", _) => ok("tickets/open/0113-quiet.md\n"),
+            ("gh", Some("api")) => {
+                let prs = next(&self.prs, "PR list");
+                if prs == "fail" {
+                    fail("Could not resolve host: github.com")
+                } else {
+                    ok(prs)
+                }
+            }
+            ("gh", Some("event")) => {
+                let mut events = self.events.borrow_mut();
+                assert!(!events.is_empty(), "an unscripted `gh event listen`");
+                events.remove(0)
+            }
+            ("gh", Some("pr")) => ok(next(&self.views, "PR view")),
+            other => panic!("an unscripted call {other:?}"),
+        })
+    }
+}
+
+impl Script {
+    fn count(&self, prefix: &str) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.starts_with(prefix))
+            .count()
+    }
+}
+
+const OWN_OPEN: &str = r#"{"number":120,"branch":"t0113-quiet","repo":"o/r","state":"open","merged":false,"merge_commit":null,"title":"[0113] Quiet"}"#;
+const OWN_MERGED: &str = r#"{"number":120,"branch":"t0113-quiet","repo":"o/r","state":"closed","merged":true,"merge_commit":"def456","title":"[0113] Quiet"}"#;
+const VIEW_MERGED: &str = r#"{"state":"MERGED","mergeCommit":{"oid":"abc123"}}"#;
+const VIEW_CLOSED: &str = r#"{"state":"CLOSED","mergeCommit":null}"#;
+const VIEW_OPEN: &str = r#"{"state":"OPEN","mergeCommit":null}"#;
+const NO_EVENT: &str = "unknown command \"event\" for \"gh\"\n\nDid you mean this?\n\tapi";
+
+fn watch(gh: &Script, clock: &FakeClock) -> (Watched, Vec<String>) {
+    let options = WatchOptions::parse(&["0113"]).unwrap_or_else(|e| panic!("{e}"));
+    let mut warnings = Vec::new();
+    let out = watch_own(&root(), &options, gh, clock, &mut |w| {
+        warnings.push(w.to_owned());
+    });
+    (out, warnings)
+}
+
+#[test]
+fn watch_own_waits_on_the_event_then_prints_landed_and_the_merge_commit() {
+    let gh = script(&[OWN_OPEN], vec![ok("")], &[VIEW_MERGED]);
+    let clock = FakeClock::default();
+    let (out, warnings) = watch(&gh, &clock);
+    assert_eq!(out, Watched::Landed(Some("abc123".to_owned())));
+    assert_eq!((out.line().as_str(), out.code()), ("landed abc123", 0));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(clock.slept.borrow().is_empty(), "it never polls");
+    assert!(
+        gh.calls.borrow().iter().any(|c| c
+            == "gh event listen --resource https://github.com/o/r/pull/120 --event \
+                com.github.pull_request.state.changed.v1 --timeout 900s"),
+        "{:?}",
+        gh.calls.borrow()
+    );
+    assert_eq!(
+        gh.count("gh pr view 120 --repo o/r --json state,mergeCommit"),
+        1
+    );
+}
+
+#[test]
+fn watch_own_reads_the_state_again_when_a_listen_times_out() {
+    // A merge before the stream attached sends no event: the listen times
+    // out (gh's exit 8), and the state read finds the merge.
+    let timed_out = Ran {
+        ok: false,
+        code: Some(LISTEN_TIMED_OUT),
+        stdout: String::new(),
+        stderr: String::new(),
+    };
+    let gh = script(&[OWN_OPEN], vec![timed_out], &[VIEW_MERGED]);
+    let (out, warnings) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.line(), "landed abc123");
+    assert!(warnings.is_empty(), "a timeout is no failure: {warnings:?}");
+}
+
+#[test]
+fn watch_own_prints_dropped_for_a_pr_closed_unmerged() {
+    let gh = script(&[OWN_OPEN], vec![ok("")], &[VIEW_CLOSED]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!((out.line().as_str(), out.code()), ("dropped", 0));
+}
+
+#[test]
+fn watch_own_listens_again_on_a_change_that_is_neither() {
+    let gh = script(&[OWN_OPEN], vec![ok(""), ok("")], &[VIEW_OPEN, VIEW_MERGED]);
+    let clock = FakeClock::default();
+    let (out, warnings) = watch(&gh, &clock);
+    assert_eq!(out.line(), "landed abc123");
+    assert_eq!(gh.count("gh event listen"), 2, "it listened again");
+    assert_eq!(
+        *clock.slept.borrow(),
+        [MIN_INTERVAL],
+        "an event at once waits out the floor"
+    );
+    assert_eq!(
+        warnings,
+        ["open: PR #120 is OPEN, listening again"],
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn watch_own_without_event_listen_falls_back_to_polling() {
+    let gh = script(&[OWN_OPEN, OWN_OPEN, OWN_MERGED], vec![fail(NO_EVENT)], &[]);
+    let clock = FakeClock::default();
+    let (out, warnings) = watch(&gh, &clock);
+    assert_eq!(out.line(), "landed def456");
+    assert_eq!(*clock.slept.borrow(), [DEFAULT_INTERVAL], "one poll waited");
+    assert!(warnings[0].contains("no `event listen`"), "{warnings:?}");
+    assert_eq!(gh.count("gh pr view"), 0);
+
+    let gh = script(
+        &[
+            OWN_OPEN,
+            OWN_OPEN,
+            r#"{"number":120,"branch":"t0113-quiet","repo":"o/r","state":"closed","merged":false,"merge_commit":null,"title":"[0113] Quiet"}"#,
+        ],
+        vec![fail(NO_EVENT)],
+        &[],
+    );
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.line(), "dropped");
+}
+
+#[test]
+fn watch_own_answers_at_once_for_a_pr_already_merged() {
+    let gh = script(&[OWN_MERGED], vec![], &[]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.line(), "landed def456");
+    assert_eq!(gh.count("gh event"), 0);
+}
+
+#[test]
+fn watch_own_is_unknown_exit_3_when_gh_fails_three_times_in_a_row() {
+    let gh = script(&["fail"], vec![], &[]);
+    let clock = FakeClock::default();
+    let (out, warnings) = watch(&gh, &clock);
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(
+        out.line().starts_with("unknown: 3 tries in a row failed"),
+        "{out:?}"
+    );
+    assert!(out.line().contains("Could not resolve host"), "{out:?}");
+    assert_eq!(warnings.len(), 3);
+
+    let listen_fails = fail("HTTP 502: Bad Gateway");
+    let gh = script(
+        &[OWN_OPEN],
+        vec![listen_fails.clone(), listen_fails.clone(), listen_fails],
+        &[],
+    );
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(
+        out.line().contains("`gh event listen` failed: HTTP 502"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn watch_own_without_a_pr_is_unknown() {
+    let gh = script(&["\n"], vec![], &[]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(out.line().contains("open it first"), "{out:?}");
+}
+
+#[test]
+fn watch_own_takes_one_id() {
+    let o = WatchOptions::parse(&["0113", "--interval", "900"]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((o.id.as_str(), o.interval), ("0113", 900));
+    assert!(WatchOptions::parse(&[]).is_err());
+    assert!(WatchOptions::parse(&["0113", "0114"]).is_err());
+    assert!(WatchOptions::parse(&["0113", "--interval", "5"]).is_err());
 }

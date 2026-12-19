@@ -450,6 +450,7 @@ struct Fake {
 fn ok(stdout: &str) -> Ran {
     Ran {
         ok: true,
+        code: Some(0),
         stdout: stdout.to_owned(),
         stderr: String::new(),
     }
@@ -458,6 +459,7 @@ fn ok(stdout: &str) -> Ran {
 fn failed(stderr: &str) -> Ran {
     Ran {
         ok: false,
+        code: Some(1),
         stdout: String::new(),
         stderr: stderr.to_owned(),
     }

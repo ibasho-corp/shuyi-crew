@@ -67,6 +67,12 @@ usage:
       unmerged): exit 0; exit 3 when 3 polls in a row failed, 4 when
       --timeout ran out. One line a ticket, or JSON with its PR and merge
       commit (the work-ticket skill's wait, ticket 0076)
+  cargo xtask tickets watch-own <NNNN> [--interval <secs>]
+      wait until the ticket's own open PR merges or closes, on GitHub's
+      event stream (`gh event listen`), polling every --interval seconds
+      (default 120, at least 30) where gh has none; prints `landed <sha>`
+      or `dropped`, exit 0; `unknown: <why>`, exit 3, when 3 tries in a
+      row failed or there is no PR (the work-ticket skill's step 6, 0113)
   cargo xtask ticket start <NNNN> [--named]
       in this worktree: `git fetch --prune origin`, then `taken by <what>`
       (exit 3) when a branch t<NNNN>-* is checked out in another worktree,
@@ -119,6 +125,7 @@ fn main() -> ExitCode {
         },
         ["tickets", "sessions"] => sessions(),
         ["tickets", "wait-landed", rest @ ..] => wait_landed(rest, &args),
+        ["tickets", "watch-own", rest @ ..] => watch_own(rest, &args),
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
         ["ticket", rest @ ..] => ticket(rest).unwrap_or_else(|| usage(&args)),
         ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
@@ -334,6 +341,28 @@ fn wait_landed(rest: &[&str], args: &[String]) -> ExitCode {
     );
     print!("{}", outcome.render(options.json));
     ExitCode::from(outcome.code)
+}
+
+/// `cargo xtask tickets watch-own`: waits until the ticket's own pull
+/// request merges or closes (ticket 0113).
+fn watch_own(rest: &[&str], args: &[String]) -> ExitCode {
+    use xtask::tickets::wait::{self, RealClock, WatchOptions};
+    let options = match WatchOptions::parse(rest) {
+        Ok(options) => options,
+        Err(why) => {
+            eprintln!("error: {why}");
+            return usage(args);
+        }
+    };
+    let watched = wait::watch_own(
+        &repository_root(),
+        &options,
+        &xtask::tickets::sessions::System,
+        &RealClock::default(),
+        &mut |warning| eprintln!("warning: {warning}"),
+    );
+    println!("{}", watched.line());
+    ExitCode::from(watched.code())
 }
 
 /// The tickets another session has taken (ticket 0078), read in the
