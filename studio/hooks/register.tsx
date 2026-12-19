@@ -305,9 +305,38 @@ function isSnagDesk(run: Run): boolean {
   return run.state === 'snag' && !atWork(run)
 }
 
-/** Puts the person's words in the chat, and does nothing else. */
+/**
+ * The latest press's words while they are still on their way in (0103),
+ * held by a turn under way; null once they are in.
+ */
+let waitingWords: { seq: number; text: string } | null = null
+let lastPress = 0
+
+/**
+ * Puts the person's words in the chat, and does nothing else (0103). The
+ * submit is made in the press, so `consent` counts it as the person's act,
+ * and the press answers once the words are in or after a moment, as the
+ * knob's drop does: a submit waits for the conversation to be idle, which a
+ * turn under way holds past a hook's time. Every press made during a turn
+ * comes in, in order, so the latest decides; one that repeats the latest
+ * press still waiting adds nothing. A waiting submit can't be taken back,
+ * and a plugin's own hooks never hear its prompt, so an earlier press of
+ * another stop still comes in.
+ */
 async function say($: any, text: string, pressed: string): Promise<void> {
-  await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
+  if (waitingWords?.text === text) return
+  const seq = ++lastPress
+  waitingWords = { seq, text }
+  const sent = (async () => {
+    try {
+      await $.prompt.submit({ text, asUser: true, consent: `Pressed ${pressed} in the Shuyi Studio pane` })
+    } catch {
+      // Dropped or refused: nothing more to say.
+    } finally {
+      if (waitingWords?.seq === seq) waitingWords = null
+    }
+  })()
+  await Promise.race([sent, $.clock.sleep(PRESS_WAIT_MS)])
 }
 
 /**
@@ -370,6 +399,9 @@ function choose($: any, text: string): Promise<void> {
 
 /** How long the knob's drop waits on its words before it answers, in milliseconds: under a hook's time. */
 const DROP_WAIT_MS = 2000
+
+/** How long a press waits on its words before it answers, in milliseconds: under a hook's time (0103). */
+const PRESS_WAIT_MS = DROP_WAIT_MS
 
 let isOpen = false
 let hasOpenedPane = false
