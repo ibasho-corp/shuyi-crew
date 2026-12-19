@@ -37,9 +37,10 @@ On Crew's side that needs:
   on the engine, a cap of 3 over at least six tickets.
 - **The other harnesses (0048, 0049)**: Codex and Grok Build get the
   same rails.
-- **A one-step install (0115)**: Studio installs from the plugin channel
+- **A one-step install (0115)**: Studio installs from our own marketplace
   in one step, gets its `shuyi-crew` by itself and updates through that
-  channel (Nick, 2026-12-19: "not a multi-prompt setup").
+  channel, and every page says the same (Nick, 2026-12-19: "not a
+  multi-prompt setup").
 
 On the engine's side, `engine#3777` (hard rule 1 holds per worker) is
 the engine's to do, and its pin moves to 0.3.0 as the engine moves its

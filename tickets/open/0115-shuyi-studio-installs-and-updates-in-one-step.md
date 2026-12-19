@@ -1,13 +1,13 @@
 ---
 id: "0115"
-title: Shuyi Studio installs in one step from the plugin channel and keeps itself and its shuyi-crew up to date
+title: Shuyi Studio installs in one step from our own marketplace, keeps itself and its shuyi-crew up to date, and every page says the same
 type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: []
-nick_input: decision
+nick_input: none
 completed:
 ---
 
@@ -41,12 +41,23 @@ What it takes today (0046, `studio/README.md`, `docs/studio-plugins.md`,
    default for a third-party marketplace, so the plugin stays at the
    version it was installed at until someone runs `claude plugin update
    shuyi-studio`. `shuyi-crew` is updated only by running `cargo
-   install` again by hand. The band says when the two disagree, but it
-   doesn't fix it.
+   install` again by hand.
+4. **The pages contradict each other.** Studio's README, its code and
+   `docs/studio-plugins.md` say `shuyi-crew` must be installed on
+   `PATH`. `AGENTS.md` (*Environment*), the `work-ticket` skill and the
+   `conduct` skill say to run it only as `cargo xtask crew --run`,
+   "never a global install". `conduct` ships inside the plugin to
+   other projects, and there is no `cargo xtask crew` in those
+   projects. Loading Studio in this repository meant breaking that
+   rule, by hand (2026-12-19).
 
-Nick doesn't want to be asked technical questions. Where Studio is
-listed is a product decision (what goes public), so it is below in
-*Nick input*. Everything else is decided here.
+**Nick's decision (2026-12-19):** "I'd rather it be vended by us for
+now but make it as low friction as we can, with no contradictory skill
+vs memory vs code." Studio stays in this repository's own marketplace,
+and isn't submitted to Anthropic's plugin directory. Make the install
+as low-friction as that marketplace allows. Every skill, doc, README,
+memory and line of code tells one story about how Studio and
+`shuyi-crew` are installed, updated and run.
 
 Builds on 0044 (`shuyi-crew studio install`, the line per harness),
 0046 (the plugin), 0108 (the mod passes the checker) and 0073 (the
@@ -54,26 +65,20 @@ release, which this now blocks).
 
 ## Nick input
 
-**Decision:** should Shuyi Studio be submitted to Anthropic's official
-Claude plugin directory, the catalog that the desktop app and
-`/plugin` list with updates turned on, or stay only in this
-repository's own marketplace, where Claude Code leaves auto-update off
-until the user turns it on? Submitting makes it public in Anthropic's
-catalog, and each version gets Anthropic's review before it reaches
-users. The work below holds either way. The one difference is whether
-step 4 submits to the directory, or only makes this marketplace update
-by itself as far as Claude Code allows.
+None. The channel was decided on 2026-12-19, in *Context*.
 
 ## Scope
 
-**Touches:** `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/hooks/claude-code.json`, `studio/.claude-plugin/plugin.json`, `studio/README.md`, `studio/tests/pane.test.tsx`, `.claude-plugin/marketplace.json`, `crates/shuyi-crew/src/studio.rs`, `docs/studio-plugins.md`, `CHANGELOG.md`
+**Touches:** `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/hooks/claude-code.json`, `studio/.claude-plugin/plugin.json`, `studio/README.md`, `studio/skills/conduct/SKILL.md`, `studio/tests/pane.test.tsx`, `.claude-plugin/marketplace.json`, `.claude/skills/work-ticket/SKILL.md`, `AGENTS.md`, `crates/shuyi-crew/src/studio.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/README.md`, `shuyi-crew.ron`, `docs/studio-plugins.md`, `docs/studio-hooks.md`, `docs/shuyi-crew-ron.md`, `xtask/src/*.rs`, `CHANGELOG.md`
 
 **In:**
-- **One install.** Installing the plugin is the whole install. In the
-  desktop app that is one action from Plugins, and in a terminal one
-  line. `shuyi-studio` then gets `shuyi-crew` by itself. The plugin
-  names the `shuyi-crew` version it needs, the one it ships with (the
-  versions already move together). On `session.start`, in a
+- **One install.** Adding this repository's marketplace and installing
+  the plugin is the whole install: one action from the desktop app's
+  Plugins, or one line in a terminal. If Claude Code offers a single
+  link or command that adds the marketplace and installs the plugin
+  together, use it. `shuyi-studio` then gets `shuyi-crew` by itself.
+  The plugin names the `shuyi-crew` version it needs, the one it ships
+  with (the versions already move together). On `session.start`, in a
   repository with a `shuyi-crew.ron`, where `shuyi-crew` is missing or
   older than that version, the band shows one button, "Install Shuyi
   Crew <version>" ("Update…" when it is older), which runs `cargo
@@ -87,52 +92,78 @@ by itself as far as Claude Code allows.
   command or turn. The rails start working once it is there, with no
   restart. How is the implementer's choice (for example, start the
   hooks from the plugin's root through a launcher that exits 0 when
-  `shuyi-crew` isn't found, or move them into the mod where the guard
-  allows), as long as AGENTS.md rule 6 still holds and the rails still
-  run under the mods guard (docs/studio-plugins.md, *Three parts*).
+  `shuyi-crew` isn't found), as long as AGENTS.md rule 6 still holds
+  and the rails still run under the mods guard (docs/studio-plugins.md,
+  *Three parts*).
 - **Updates by themselves.** A new plugin version reaches users through
-  the plugin channel with nothing for them to run: through the
-  official directory if Nick says yes, otherwise through this
-  marketplace with auto-update on wherever its manifest can ask for it.
-  Where Claude Code doesn't let a third-party marketplace turn that on,
-  the README and the band say how in one line ("Plugins, shuyi-crew,
-  Auto-update"). Once the plugin has moved, the bullet above brings
-  `shuyi-crew` up to the plugin's version with the same one press.
-- **The listing.** Whatever the directory or the desktop app's Plugins
-  list needs to show the plugin, starting with the icon that `claude
-  plugin validate --strict` asks for (`ICON_MISSING`: a square PNG,
-  512–2048 px, made here, not someone else's art, AGENTS.md rule 7).
-  If Nick says yes: the submission through the developer portal, and
-  its steps in `docs/studio-plugins.md`, so every release repeats it.
-- `shuyi-crew studio install` and `studio/README.md` describe the one
-  step and nothing else. `docs/studio-plugins.md`, *Install and update*,
-  says how updates arrive.
+  this marketplace, with auto-update on wherever the marketplace's or
+  the plugin's manifest can ask for it. Where Claude Code leaves that
+  switch to the user, the band asks once, with a button if Claude Code
+  lets a mod flip it and otherwise with the one line that says where
+  the switch is. The README says the same. Once the plugin has moved,
+  the bullet above brings `shuyi-crew` up to the plugin's version with
+  the same one press.
+- **One way to run `shuyi-crew`, everywhere.** Skills, hooks and the
+  mod all run plain `shuyi-crew <args>`. A project that develops Shuyi
+  Crew itself (this repository) says in its own `shuyi-crew.ron` that
+  `shuyi-crew` runs from its checkout (a new optional field; it names
+  something like `cargo xtask crew` or the built binary's path, and the
+  implementer settles which). The installed `shuyi-crew` reads that
+  field and hands the call to the checkout's build, so each worktree
+  still runs the code it is changing. It must stay within the hooks'
+  timeouts: no build on the edit hook's 5 s path, and when the
+  checkout's build is missing or stale, the hook says so in one line
+  rather than waiting on it. `AGENTS.md` (*Environment*), `work-ticket`
+  and `conduct` then say only "run `shuyi-crew`", and the "never a
+  global install" rule goes away, because the installed program always
+  hands this repository's calls to its own build.
+- **Nothing contradicts.** Every place that says how Studio or
+  `shuyi-crew` is installed, updated or run tells the same story:
+  `studio/README.md`, `crates/shuyi-crew/README.md`,
+  `docs/studio-plugins.md`, `docs/studio-hooks.md`, `AGENTS.md`, both
+  skills, the mod's band lines, `shuyi-crew studio install`, and this
+  repository's Claude memory. A guard holds it (AGENTS.md rule 14): a
+  `cargo xtask` check, run by `ticket-lint` or by a check of its own in
+  rule 9, finds each install, update and run instruction in those files
+  and fails on one that differs from the source of truth in
+  `crates/shuyi-crew/src/studio.rs`. It also fails on the old phrasings
+  ("must be on `PATH`", "never a global install", `claude plugin update
+  shuyi-studio` as a step). The memory lives outside the repository,
+  so the implementer checks it by hand and records that in the
+  completion notes.
+- **The listing.** An icon, so that `claude plugin validate --strict`
+  passes with no warnings (`ICON_MISSING`: a square PNG, 512–2048 px,
+  made here, not someone else's art, AGENTS.md rule 7), and whatever
+  else the desktop app's Plugins list needs to show the plugin well.
 
 **Out (do not do):**
+- Submitting to Anthropic's plugin directory (Nick, 2026-12-19: not for
+  now). A later ticket can, if he changes his mind.
 - Codex and Grok Build: 0048 and 0049 each install the same way, in
-  their own harness's channel.
+  their own harness's channel, under the same guard.
 - Prebuilt `shuyi-crew` binaries, so that no Rust toolchain is needed.
   Today every project that uses Crew is a Rust project. A project that
   isn't needs a ticket of its own.
-- Running this repository's own Studio from a worktree's code (a
-  development loop). Today that is a copy into the session's mods
-  folder, and it is not how users get Studio.
+- Hot-reloading the mod from a worktree's `studio/` while developing
+  it. Today that is a copy into the session's mods folder, and it is
+  not how users get Studio.
 - Usage-based or paid anything (AGENTS.md rule 10).
 
 ## Implementation steps
 
-1. Check Claude Code's plugin docs again on the day this starts: which
-   manifest fields turn on auto-update, how a plugin pins or starts a
-   companion program, how hooks resolve `${CLAUDE_PLUGIN_ROOT}`, and
-   what the directory's submission asks for. Every vendor ships weekly
-   (docs/studio-plugins.md).
-2. Make the hooks fail quietly (the second *In* bullet), with a test
-   that runs each hook with no `shuyi-crew` on `PATH`.
-3. The band's install/update button and its run, with tests seeded at
-   "missing", "older" and "same" versions on each surface.
-4. Updates and the listing, following Nick's answer.
-5. The README, the docs, the `studio install` line, and a changelog
-   line.
+1. Check Claude Code's plugin docs again on the day this starts: how a
+   marketplace or plugin turns on auto-update, whether one link adds a
+   marketplace and installs from it, whether a mod can flip
+   auto-update, how hooks resolve `${CLAUDE_PLUGIN_ROOT}`. Every vendor
+   ships weekly (docs/studio-plugins.md).
+2. The `shuyi-crew.ron` field and the hand-off, with tests, then change
+   `AGENTS.md` and the skills over to plain `shuyi-crew`. This comes
+   first because the guard's source of truth depends on it.
+3. Make the hooks fail quietly when `shuyi-crew` is missing, with a
+   test.
+4. The band's install/update button and its run, then auto-update.
+5. The agreement guard, then fix every place it flags.
+6. The icon, the README, the docs, and a changelog line.
 
 ## Acceptance criteria
 
@@ -147,24 +178,30 @@ by itself as far as Claude Code allows.
       (rule 6).
 - [ ] With `shuyi-crew` older than the plugin, the band offers the
       update, and one press brings it level.
-- [ ] `claude plugin validate --strict studio` passes with no warnings,
-      the icon included.
 - [ ] A new plugin version reaches an installed copy without
-      `claude plugin update`: through the directory, or through this
-      marketplace with auto-update on. Wherever that still needs the
-      user to flip one switch, the band and the README say so in one
-      line.
+      `claude plugin update`, or, where Claude Code leaves auto-update
+      to the user, after one switch that the band asks for once.
+- [ ] In this repository, `shuyi-crew <args>` from `PATH` runs the
+      worktree's own build, and a test shows that a change in the
+      worktree is what runs.
+- [ ] The agreement guard passes, and fails on a planted copy of each
+      old phrasing.
+- [ ] `claude plugin validate --strict studio` passes with no warnings.
 - [ ] `studio/README.md`'s *Install* is one step per surface.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - `claude plugin test studio`: the button for "missing", "older" and
-  "same"; a failed install's line; no button outside a project with a
-  `shuyi-crew.ron`.
+  "same"; a failed install's line; the auto-update ask, once; no
+  button outside a project with a `shuyi-crew.ron`.
 - A hook test (`cargo nextest`) that runs each settings hook with
   `shuyi-crew` absent from `PATH`, and checks that it exits 0 with no
   output.
+- A test of the hand-off: an installed `shuyi-crew` in a repository
+  whose `shuyi-crew.ron` names its checkout's build runs that build;
+  without the field it runs itself.
+- The agreement guard's own tests, one per phrasing it refuses.
 - The test that holds the plugin's version equal to the crate's still
   passes, and now also covers the version the button installs.
 
