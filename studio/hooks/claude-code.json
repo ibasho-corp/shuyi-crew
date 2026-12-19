@@ -1,5 +1,5 @@
 {
-  "description": "Shuyi Studio's rails (docs/studio-plugins.md). Each hook is one call, `shuyi-crew hook claude-code <event>`, which prints nothing in a repository without a shuyi-crew.ron. The mod draws only.",
+  "description": "Shuyi Studio's rails (docs/studio-plugins.md). Each hook is one call, `shuyi-crew hook claude-code <event>`, which prints nothing in a repository without a shuyi-crew.ron. Git starts each through hooks/rail.sh, which does nothing until shuyi-crew is installed (ticket 0115). The mod draws only.",
   "hooks": {
     "PreToolUse": [
       {
@@ -8,8 +8,13 @@
           {
             "type": "command",
             "if": "Bash(git *)",
-            "command": "shuyi-crew",
-            "args": ["hook", "claude-code", "PreToolUse"],
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "PreToolUse"
+            ],
             "timeout": 30
           }
         ]
@@ -20,8 +25,13 @@
           {
             "type": "command",
             "if": "PowerShell(git *)",
-            "command": "shuyi-crew",
-            "args": ["hook", "claude-code", "PreToolUse"],
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "PreToolUse"
+            ],
             "timeout": 30
           }
         ]
@@ -31,8 +41,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "shuyi-crew",
-            "args": ["hook", "claude-code", "PreToolUse"],
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "PreToolUse"
+            ],
             "timeout": 5
           }
         ]
@@ -43,13 +58,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "shuyi-crew",
-            "args": ["hook", "claude-code", "Stop"],
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "Stop"
+            ],
             "timeout": 60
           }
         ]
       }
     ]
   },
-  "modules": ["./register.tsx"]
+  "modules": [
+    "./register.tsx"
+  ]
 }

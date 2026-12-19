@@ -10,8 +10,14 @@ through the commands its `shuyi-crew.ron` names
 ([the format](https://github.com/ibasho-corp/shuyi-crew/blob/main/docs/shuyi-crew-ron.md)),
 and their output.
 
+In Claude Code, install Shuyi Studio, its pane and hooks, and press
+*Install Shuyi Crew* in the band above the prompt: it installs this
+program at the plugin's version
+([Shuyi Studio](https://github.com/ibasho-corp/shuyi-crew/tree/main/studio)).
+Without it:
+
 ```sh
-cargo install shuyi-crew
+cargo install shuyi-crew --locked
 shuyi-crew --help
 ```
 

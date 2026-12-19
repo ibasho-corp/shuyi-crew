@@ -1,0 +1,232 @@
+//! The hand-off (ticket 0115): in a project whose `shuyi-crew.ron` names
+//! `crew`, the checkout's own build of `shuyi-crew`, the `shuyi-crew` on
+//! `PATH` runs that build with the same arguments and streams, and exits
+//! with its code. It is how Shuyi Crew's own repository runs the code each
+//! worktree is changing while every skill, hook and the Studio mod run
+//! plain `shuyi-crew`.
+//!
+//! It never builds: a hook has a few seconds and the pane asks every few.
+//! Where the build is missing it says so on standard error and runs itself;
+//! where a file under `crew.sources` is newer than the build it says so and
+//! runs the build anyway. Each line names `crew.build`, the command that
+//! builds it. `--version`, the help and `studio` are never handed off: they
+//! answer for the `shuyi-crew` that was installed.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::time::SystemTime;
+
+use serde::Deserialize;
+
+use crate::config::FILE;
+
+/// Set on the build a hand-off starts, so it never hands off again.
+pub const GUARD: &str = "SHUYI_CREW_HANDED_OFF";
+
+/// `crew` in `shuyi-crew.ron`, as the hand-off reads it: a reading that
+/// leaves every other field alone, so an installed `shuyi-crew` older than
+/// the project's schema still finds it.
+#[derive(Debug, Deserialize)]
+struct Lenient {
+    #[serde(default)]
+    crew: Option<Crew>,
+}
+
+/// `crew`: the checkout's own build of `shuyi-crew`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Crew {
+    /// The build, from the project's root (`target/debug/shuyi-crew`); the
+    /// platform's executable suffix is added where the file has none.
+    pub path: String,
+    /// The files and folders, from the root, the build is made from: a file
+    /// under one newer than the build makes it stale.
+    #[serde(default)]
+    pub sources: Vec<String>,
+    /// The command that builds it, named in what the hand-off says.
+    pub build: String,
+}
+
+/// Whether `words` (the arguments, `--verbose` included) answer for the
+/// installed `shuyi-crew` alone.
+pub fn is_own(words: &[&str]) -> bool {
+    let words = words.strip_prefix(&["--verbose"]).unwrap_or(words);
+    matches!(
+        words.first(),
+        None | Some(&("--version" | "-V" | "--help" | "-h" | "help" | "studio"))
+    )
+}
+
+/// The nearest folder at or above `start` holding a `shuyi-crew.ron`.
+fn project_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| dir.join(FILE).is_file())
+        .map(Path::to_path_buf)
+}
+
+/// `crew` from the `shuyi-crew.ron` at `root`, if it names one; a file that
+/// doesn't read names none, and the run that reads it in full says why.
+fn crew_at(root: &Path) -> Option<Crew> {
+    let text = std::fs::read_to_string(root.join(FILE)).ok()?;
+    ron::from_str::<Lenient>(&text).ok()?.crew
+}
+
+/// The build `crew.path` names at `root`, the executable suffix added where
+/// the file without it isn't there.
+pub fn build_path(root: &Path, crew: &Crew) -> PathBuf {
+    let path = root.join(&crew.path);
+    if path.is_file() || std::env::consts::EXE_SUFFIX.is_empty() {
+        return path;
+    }
+    let mut with: OsString = path.clone().into_os_string();
+    with.push(std::env::consts::EXE_SUFFIX);
+    PathBuf::from(with)
+}
+
+/// The newest modification time of a file at or under `path`.
+fn newest(path: &Path) -> Option<SystemTime> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.is_file() {
+        return meta.modified().ok();
+    }
+    if !meta.is_dir() {
+        return None;
+    }
+    std::fs::read_dir(path)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| newest(&entry.path()))
+        .max()
+}
+
+/// What the hand-off does at `root` for `crew`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Run the build: `stale` when a source is newer than it.
+    Run { build: PathBuf, stale: bool },
+    /// The build isn't there: run this program.
+    Missing,
+}
+
+/// Where the hand-off goes at `root` for `crew`.
+pub fn plan(root: &Path, crew: &Crew) -> Plan {
+    let build = build_path(root, crew);
+    let Some(made) = std::fs::metadata(&build)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|m| m.modified().ok())
+    else {
+        return Plan::Missing;
+    };
+    let stale = crew
+        .sources
+        .iter()
+        .filter_map(|source| newest(&root.join(source)))
+        .any(|t| t > made);
+    Plan::Run { build, stale }
+}
+
+/// Whether `a` and `b` name one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Hands this call off where the project names its own build: `Some` with
+/// the build's exit code, `None` where this program answers it.
+pub fn run(args: &[String]) -> Option<ExitCode> {
+    if std::env::var_os(GUARD).is_some() {
+        return None;
+    }
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if is_own(&words) {
+        return None;
+    }
+    let root = project_root(&std::env::current_dir().ok()?)?;
+    let crew = crew_at(&root)?;
+    let me = std::env::current_exe().ok()?;
+    match plan(&root, &crew) {
+        Plan::Missing => {
+            eprintln!(
+                "shuyi-crew: this checkout's own build isn't there ({}): `{}` builds it; \
+                 the installed shuyi-crew {} runs meanwhile",
+                crew.path,
+                crew.build,
+                env!("CARGO_PKG_VERSION")
+            );
+            None
+        }
+        Plan::Run { build, .. } if same_file(&build, &me) => None,
+        Plan::Run { build, stale } => {
+            if stale {
+                eprintln!(
+                    "shuyi-crew: this checkout's own build is older than its sources: \
+                     `{}` rebuilds it; the older build runs meanwhile",
+                    crew.build
+                );
+            }
+            Some(
+                match Command::new(&build).args(args).env(GUARD, "1").status() {
+                    Ok(status) => ExitCode::from(
+                        status
+                            .code()
+                            .and_then(|c| u8::try_from(c).ok())
+                            .unwrap_or(1),
+                    ),
+                    Err(e) => {
+                        eprintln!("shuyi-crew: {} didn't run: {e}", build.display());
+                        ExitCode::from(1)
+                    }
+                },
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_the_help_and_studio_are_the_installed_ones() {
+        for words in [
+            &[][..],
+            &["--version"],
+            &["-V"],
+            &["--help"],
+            &["help"],
+            &["studio", "install"],
+            &["--verbose", "--version"],
+        ] {
+            assert!(is_own(words), "{words:?}");
+        }
+        for words in [&["status", "--pane"][..], &["hook", "claude-code", "Stop"]] {
+            assert!(!is_own(words), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn crew_reads_from_a_profile_with_fields_this_program_doesnt_know() {
+        let crew: Lenient = ron::from_str(
+            "(version: 1, commands: (items: \"x\"), a_field_from_later: 3, \
+             crew: Some((path: \"target/debug/shuyi-crew\", sources: [\"crates\"], \
+             build: \"cargo xtask crew\")))",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            crew.crew,
+            Some(Crew {
+                path: "target/debug/shuyi-crew".into(),
+                sources: vec!["crates".into()],
+                build: "cargo xtask crew".into(),
+            })
+        );
+        let none: Lenient = ron::from_str("(version: 1, commands: (items: \"x\"))")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(none.crew, None);
+    }
+}

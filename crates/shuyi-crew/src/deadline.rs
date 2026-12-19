@@ -285,7 +285,10 @@ mod tests {
     // without a deadline. `git::finish` waits for every git (a network one
     // under its deadline), this module for every other; a `.spawn()` is
     // only where its child is then waited for here or by `land`'s
-    // `wait_until`, which falls back to the command's deadline.
+    // `wait_until`, which falls back to the command's deadline. The one
+    // child waited for whole is the hand-off's (ticket 0115): it is this
+    // same call, run by the checkout's own build, which keeps every
+    // deadline itself.
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -299,6 +302,7 @@ mod tests {
             if path.extension().is_none_or(|e| e != "rs")
                 || name == "deadline.rs"
                 || name == "git.rs"
+                || name == "handoff.rs"
             {
                 continue;
             }

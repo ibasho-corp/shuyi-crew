@@ -27,6 +27,7 @@ mod endreport;
 mod fix_cmd;
 mod game_cmd;
 mod groups;
+mod handoff;
 mod harness_cmd;
 mod hook;
 mod id;
@@ -247,6 +248,10 @@ enum Subcommand {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // A project that names its own build runs it (ticket 0115).
+    if let Some(code) = handoff::run(&args) {
+        return code;
+    }
     // `--verbose` comes first, before the subcommand, so no free text a
     // subcommand takes is ever read as it (ticket 0026).
     if args.first().is_some_and(|a| a == "--verbose") {

@@ -87,6 +87,13 @@ export type Cli = {
   pluginVersion: string | null
 }
 
+/**
+ * The band's install or update of `shuyi-crew` (0115): while cargo runs,
+ * the last line it wrote; when it failed, why; `no-cargo` where Rust's
+ * cargo isn't there to run it.
+ */
+export type Install = { state: 'running' | 'failed' | 'no-cargo'; line: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
@@ -102,6 +109,10 @@ declare module 'claude-code' {
       canSplit: boolean
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
+      /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */
+      install: Shaped<Install | null>
+      /** Whether the band asks for the marketplace's auto-update: once, for a copy a marketplace installed (0115). */
+      asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
     }

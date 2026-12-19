@@ -126,8 +126,8 @@ The step `shuyi-crew announce --step` prints says it whole; in short:
 
 ## This repository
 
-Shuyi Crew runs `fix` on itself first ("bootstrapped"): `cargo xtask
-crew --run fix who <check>`. Its `shuyi-crew.ron` names no
+Shuyi Crew runs `fix` on itself first ("bootstrapped"): `shuyi-crew fix
+who <check>`, which its `crew` hands to the checkout's own build. Its `shuyi-crew.ron` names no
 `land.pr_state`, so pull requests are read with `gh`.
 
 Shuyi Engine may consume `shuyi-crew fix` from its pinned release, as it

@@ -102,8 +102,8 @@ usage:
   cargo xtask crew [--run <args>...]
       build this checkout's own `shuyi-crew` (`cargo build --locked`) and
       print its absolute path, one line; --run runs it with <args> instead
-      and exits with its code. Run Crew's commands this way, never a
-      global install, so each worktree uses its own build
+      and exits with its code. `shuyi-crew.ron`'s `crew` names this build,
+      so the installed `shuyi-crew` hands each call to it (ticket 0115)
 ";
 
 fn main() -> ExitCode {

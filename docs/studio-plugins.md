@@ -25,13 +25,15 @@ Engine's ADR-0187 §6).
      store, a failing `resources` command, git missing), it exits 0
      and adds one line per session naming the checks that are off
      (3731).
-   - Where `shuyi-crew` can't start (not on `PATH`), the hook can't
-     print that line. In Claude Code the mod's `session.start` runs
-     `shuyi-crew --version` through `$.process`, and where a
-     `shuyi-crew.ron` exists and the CLI can't start, the band says
-     once which checks are off (0046). In Codex and Grok Build the
-     harness reports a hook that fails to start (Codex in its TUI, Grok
-     Build in its Hooks output channel), and that is the warning there.
+   - Where `shuyi-crew` isn't installed, the hook can't print that
+     line. In Claude Code each hook starts through the plugin's
+     `hooks/rail.sh`, which then exits 0 and prints nothing, so no hook
+     fails (0115); the mod's `session.start` runs `shuyi-crew --version`
+     through `$.process`, and where a `shuyi-crew.ron` exists and the
+     CLI can't start, the band says which checks are off and offers the
+     one press that installs it. In Codex and Grok Build the harness
+     reports a hook that fails to start (Codex in its TUI, Grok Build in
+     its Hooks output channel), and that is the warning there.
    - A hook only refuses (`deny`) or adds context. It never allows,
      never asks and never changes the permission mode. The refusal's
      words are the CLI's.
@@ -74,8 +76,11 @@ What each hook reads and answers, per harness, is
 [`studio-hooks.md`](studio-hooks.md).
 
 **In Claude Code** (0046) the hooks are `studio/hooks/claude-code.json`,
-which the manifest names, each `shuyi-crew hook claude-code <event>` in
-exec form (`"command": "shuyi-crew"`, `"args": [...]`, no shell). The
+which the manifest names, each `shuyi-crew hook claude-code <event>`
+started in exec form through git and the plugin's `hooks/rail.sh`
+(`"command": "git"`, `"args": ["-c", "alias.shuyi-studio-rail=!sh
+\"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"", "shuyi-studio-rail", "<event>"]`),
+so a machine with no `shuyi-crew` yet runs no failing hook (0115). The
 commit's hook matches `Bash` with `"if": "Bash(git *)"`, so only a `git`
 command starts it, and the CLI reads the rest (a command that isn't a
 commit prints nothing); its `timeout` is 30 s, since its claim is pushed.
@@ -222,7 +227,8 @@ a hold code: a test checks every string the pane draws.
   run is this session's (0080).
 - **Sends nothing.** No `$.http`, no `$.telemetry`, no `$.model`, and
   `network: { hosts: [] }` in the manifest. The build ticket checks
-  `claude plugin validate`'s `calls:` line.
+  `claude plugin validate`'s `calls:` line. The one fetch is cargo's,
+  when the person presses *Install Shuyi Crew* (0115).
 
 ## Codex and Grok Build
 
@@ -241,16 +247,47 @@ a hold code: a test checks every string the pane draws.
 
 ## Install and update
 
+Shuyi Studio is vended from this repository's own marketplace, not
+Anthropic's plugin directory (Nick, 2026-12-19). Installing it is one
+step, and it then installs and updates `shuyi-crew` itself (0115):
+
 ```sh
 claude plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
 ```
 
-The marketplace is this repository's `.claude-plugin/marketplace.json`
-(source `./studio`), which Codex also reads. Auto-update is off by
-default for a third-party marketplace in Claude Code, so the plugin's
-band says when its version is older than the `shuyi-crew` it calls; the
-plugin's version moves with the crate's (a test holds them equal). The
-plugin pins `engines.claude-code` at `>=2.1.345`, the build the spike
-passed on. `shuyi-crew` must be on `PATH`. CI validates it with
-`claude plugin validate --strict` and runs `claude plugin test` over the
-terminal, desktop, VS Code and mobile surfaces.
+That line adds the marketplace and installs the plugin together; in a
+session it is `/plugin install shuyi-studio --marketplace
+ibasho-corp/shuyi-crew`, and in the desktop app + next to the prompt,
+Plugins, Add marketplace `ibasho-corp/shuyi-crew`, Add plugin. Then, in a
+repository with a `shuyi-crew.ron`:
+
+- **`shuyi-crew`**: where it isn't installed, the band above the prompt
+  offers *Install Shuyi Crew <version>*, and one press runs `cargo
+  install shuyi-crew --version <version> --locked`, the plugin's own
+  version, as `$.process` (up to ten minutes); where it is older than
+  the plugin, *Update Shuyi Crew to <version>* does the same. The band
+  says it runs, names rustup.rs where cargo is missing, and shows
+  cargo's last line where the install fails, with the press again. Once
+  it runs, the studio starts. The plugin's version moves with the
+  crate's (a test holds them equal).
+- **The plugin**: Claude Code leaves a third-party marketplace's
+  auto-update off until it is turned on, and neither manifest can ask
+  for it. A copy installed from the marketplace asks once in the band:
+  `/plugin, Marketplaces, shuyi-crew, Enable auto-update`. A project
+  can turn it on for every teammate in its `.claude/settings.json`
+  instead (`extraKnownMarketplaces`, its `shuyi-crew` entry with
+  `"autoUpdate": true`), and the band then doesn't ask. Where the plugin
+  is older than the `shuyi-crew` it calls, the band says auto-update
+  brings it level.
+- **The rails** start through git (`git -c alias.shuyi-studio-rail=...`)
+  and the plugin's `hooks/rail.sh`, which runs `shuyi-crew hook
+  claude-code <event>` once it is installed and does nothing before, so
+  no hook fails on the way. Every Crew project has git, and git its
+  shell, on Windows too.
+
+The plugin pins `engines.claude-code` at `>=2.1.345`, the build the spike
+passed on. CI validates it with `claude plugin validate --strict` (the
+icon, `.claude-plugin/icon.png`, is the map's own worker at a desk) and
+runs `claude plugin test` over the terminal, desktop, VS Code and mobile
+surfaces. A test in `crates/shuyi-crew/tests/install_story.rs` holds
+every page to this one account of installing, updating and running.

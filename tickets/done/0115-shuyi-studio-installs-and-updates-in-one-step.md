@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-19
 ---
 
 # 0115 — Shuyi Studio installs in one step and keeps itself up to date
@@ -167,28 +167,28 @@ None. The channel was decided on 2026-12-19, in *Context*.
 
 ## Acceptance criteria
 
-- [ ] With the plugin installed and no `shuyi-crew` anywhere, opening a
+- [x] With the plugin installed and no `shuyi-crew` anywhere, opening a
       session in a repository with a `shuyi-crew.ron` shows the one
       button. One press installs `shuyi-crew` at the plugin's version,
       and the pane then draws the studio, with nothing else run by
       hand.
-- [ ] With no `shuyi-crew`, no hook prints an error on an edit, a `git`
+- [x] With no `shuyi-crew`, no hook prints an error on an edit, a `git`
       command or a turn's end. In a repository without a
       `shuyi-crew.ron`, every hook still exits 0 and prints nothing
       (rule 6).
-- [ ] With `shuyi-crew` older than the plugin, the band offers the
+- [x] With `shuyi-crew` older than the plugin, the band offers the
       update, and one press brings it level.
-- [ ] A new plugin version reaches an installed copy without
+- [x] A new plugin version reaches an installed copy without
       `claude plugin update`, or, where Claude Code leaves auto-update
       to the user, after one switch that the band asks for once.
-- [ ] In this repository, `shuyi-crew <args>` from `PATH` runs the
+- [x] In this repository, `shuyi-crew <args>` from `PATH` runs the
       worktree's own build, and a test shows that a change in the
       worktree is what runs.
-- [ ] The agreement guard passes, and fails on a planted copy of each
+- [x] The agreement guard passes, and fails on a planted copy of each
       old phrasing.
-- [ ] `claude plugin validate --strict studio` passes with no warnings.
-- [ ] `studio/README.md`'s *Install* is one step per surface.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `claude plugin validate --strict studio` passes with no warnings.
+- [x] `studio/README.md`'s *Install* is one step per surface.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -207,11 +207,56 @@ None. The channel was decided on 2026-12-19, in *Context*.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Worked in pull request 117, the one that wrote this ticket (Nick,
+2026-12-19: "work the ticket in same pr").
+
+- **One install.** Studio's band offers *Install Shuyi Crew <version>*
+  where `shuyi-crew` can't run, and *Update Shuyi Crew to <version>* where
+  it is older than the plugin. One press runs `cargo install shuyi-crew
+  --version <plugin's> --locked`. The band says it runs, names rustup.rs
+  where cargo is missing and shows cargo's last line where it fails, each
+  with the press again. Once it runs, the studio starts.
+- **Quiet hooks.** Each settings hook starts as `git -c
+  alias.shuyi-studio-rail=!sh "$CLAUDE_PLUGIN_ROOT/hooks/rail.sh"
+  shuyi-studio-rail <event>`. `hooks/rail.sh` runs `shuyi-crew hook
+  claude-code <event>`, or exits 0 with nothing where there is no
+  `shuyi-crew`. Git is there in every Crew project, and on Windows it
+  brings its own shell. A mod hook on `classic.*` could also have
+  skipped the hooks, but it would have skipped the person's own settings
+  hooks too, since the engine runs all of them beneath the modules.
+- **Updates.** Claude Code turns a third-party marketplace's auto-update
+  on only from settings (`extraKnownMarketplaces`, `autoUpdate`) or from
+  `/plugin`; no manifest field asks for it. So a copy installed from the
+  marketplace asks once in the band (`/plugin, Marketplaces, shuyi-crew,
+  Enable auto-update`), and only where the settings don't already turn
+  it on. 0116 has `init` write those settings for a project.
+- **One way to run it.** `shuyi-crew.ron` gains `crew` (`path`,
+  `sources`, `build`). The installed `shuyi-crew` hands every call but
+  `--version`, the help and `studio` to that build, and never builds. It
+  says when the build is missing or older than its sources, and names
+  `cargo xtask crew`. `AGENTS.md`, `work-ticket` and `conduct` now say
+  plain `shuyi-crew`. The hand-off waits for its child without a
+  deadline, because the child is the same call, and the 0024 guard
+  exempts `handoff.rs` with that reason.
+- **The guard.** `tests/install_story.rs` reads the docs, skills, READMEs
+  and the sources that print or draw an install. It fails on an old way
+  (must be on `PATH`, never a global install, `cargo xtask crew --run`,
+  `claude plugin update shuyi-studio`), on a Claude Code install line
+  other than the one `shuyi-crew studio install` prints, and on an
+  auto-update pointer other than the band's. Its first run caught
+  `docs/fix.md`. This repository's Claude memory was checked by hand: no
+  memory says how to install or run either.
+- **Choices a reader wouldn't expect.** The install runs as one
+  `$.process.run` with a ten-minute limit, not as a stream of cargo's
+  lines. The test kit has no stand-in for `$.process.spawn`, so a stream
+  couldn't be tested, and while it runs the band says "cargo is building
+  it, which takes a few minutes". The icon,
+  `studio/.claude-plugin/icon.png`, is the map's own worker at a desk
+  (`sprites.ts`), drawn at 512 px.
+- **For Nick.** The `shuyi-crew` already installed on a machine predates
+  `crew`, so in this repository it refuses the new `shuyi-crew.ron`
+  until it is installed again. Studio's band offers that update only
+  once the plugin's version moves past it.
+
+Follow-ups: 0116 (`init` writes the project's Claude Code settings, so
+every teammate is offered Studio with auto-update on).

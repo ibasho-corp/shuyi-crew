@@ -22,12 +22,16 @@
 //   press. The pane draws no thread button (Nick, 2026-12-17). A
 //   session's id is never drawn or said.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
-//   answers no tool call itself, and never allows one or sets a mode.
+//   answers no tool call itself, and never allows one or sets a mode. The
+//   one exception is a press the person makes (0115): where shuyi-crew
+//   isn't installed, or is older than this plugin, the band's one press
+//   runs `cargo install shuyi-crew` at this plugin's version, cargo's own
+//   fetch from crates.io.
 
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, Refusal, Run, Snapshot } from '../types'
+import type { Cli, Install, Refusal, Run, Snapshot } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -49,18 +53,23 @@ import {
   upNextAlt,
 } from './map'
 import {
+  AUTO_UPDATE_WHERE,
   COLOR,
   EDIT_TOOLS,
   LEVELS,
   REFUSED,
+  asksAutoUpdate,
   atWork,
   capLine,
+  crewNeed,
   crewVersion,
   groupCounts,
   groupName,
   hasPieces,
+  installArgv,
   isOlder,
   landedLine,
+  lastLine,
   levelInForce,
   levelLine,
   needsYou,
@@ -80,6 +89,9 @@ const EVERY_MS = 5000
  * amber on the map, unless a changed snapshot comes first: about a minute.
  */
 const REFUSAL_TICKS = 12
+
+/** The longest `cargo install shuyi-crew` is waited for: the most `$.process.run` waits. */
+const INSTALL_MS = 600000
 
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
@@ -101,6 +113,11 @@ const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { sh
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
+const install = atom({ plugin: 'shuyi-studio', key: 'install' } as const, null, { shape: 'install-1' })
+const asksUpdates = atom({ plugin: 'shuyi-studio', key: 'asksAutoUpdate' } as const, false)
+
+/** The store's key for the auto-update ask, answered once for every session (0115). */
+const ASKED_KEY = 'autoUpdateAsked'
 
 /**
  * What a drawing hook goes by (0109): `cli`, which `session.start` writes
@@ -167,6 +184,103 @@ async function crewRuns($: any, root: string): Promise<string | null> {
     return ran.exitCode === 0 ? (crewVersion(ran.stdout) ?? '') : null
   } catch {
     return null
+  }
+}
+
+/**
+ * Whether the band asks for the marketplace's auto-update (0115): never
+ * where it was answered or the settings turn it on, or for a copy no
+ * marketplace installed.
+ */
+async function asksForUpdates($: any): Promise<boolean> {
+  try {
+    const isAnswered = (await $.store.get(ASKED_KEY)) === true
+    let known: unknown = null
+    try {
+      known = await $.settings.get({ key: 'extraKnownMarketplaces' })
+    } catch {
+      // No settings read: the ask stands.
+    }
+    return asksAutoUpdate(String($.plugin.root), known, isAnswered)
+  } catch {
+    return false
+  }
+}
+
+/** The auto-update ask, answered: never asked again, in any session. */
+async function answerUpdates($: any): Promise<void> {
+  await update($, asksUpdates, () => false)
+  try {
+    await $.store.set(ASKED_KEY, true)
+  } catch {
+    // Not kept: asked again next session.
+  }
+}
+
+let isTimed = false
+
+/** Starts the refresh timer once: at the start where shuyi-crew runs, or once the band has installed it. */
+function startRefreshing($: any, root: string): void {
+  if (isTimed) return
+  isTimed = true
+  $.clock.every(EVERY_MS, () => {
+    void tick($)
+    void refresh($, root)
+    void refreshAgents($)
+  })
+  void refresh($, root)
+  void refreshAgents($)
+}
+
+let isInstalling = false
+
+/**
+ * The band's one press (0115): installs `shuyi-crew` at this plugin's
+ * version with cargo, the band saying it runs. Once
+ * it runs, the studio starts as if it always had; where cargo is missing,
+ * or the install fails, the band says why and offers the press again.
+ */
+async function installCrew($: any, root: string, version: string | null): Promise<void> {
+  if (isInstalling) return
+  isInstalling = true
+  try {
+    try {
+      const cargo = await $.process.run(['cargo', '--version'], { cwd: root, timeoutMs: 10000 })
+      if (cargo.exitCode !== 0) throw new Error('cargo failed')
+    } catch {
+      await update($, install, () => ({ state: 'no-cargo', line: '' }))
+      return
+    }
+    await update($, install, () => ({ state: 'running', line: 'cargo is building it, which takes a few minutes' }))
+    let failure: string | null = null
+    try {
+      const ran = await $.process.run(installArgv(version), { cwd: root, timeoutMs: INSTALL_MS })
+      if (ran.exitCode !== 0) failure = lastLine(ran.stderr) || `cargo exited ${ran.exitCode}`
+    } catch (err) {
+      failure = `cargo didn't run: ${err instanceof Error ? err.message : String(err)}`
+    }
+    if (failure !== null) {
+      const line = failure
+      await update($, install, () => ({ state: 'failed', line }))
+      return
+    }
+    const now = await crewRuns($, root)
+    if (now === null) {
+      await update($, install, () => ({
+        state: 'failed',
+        line: "cargo installed it, but this app can't start it: add Cargo's bin folder to PATH and restart the app",
+      }))
+      return
+    }
+    const before: Cli | null = await read($, cli)
+    const found: Cli = { root, canRun: true, crewVersion: now === '' ? null : now, pluginVersion: before?.pluginVersion ?? version }
+    active = found
+    await update($, cli, () => found)
+    await update($, install, () => null)
+    startRefreshing($, root)
+    $.ui.toast(`Shuyi Crew ${found.crewVersion ?? ''} is installed: the studio is on.`.replace('  ', ' '))
+  } finally {
+    isInstalling = false
   }
 }
 
@@ -453,16 +567,9 @@ export const register: Register = on => {
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)
     await update($, cli, () => found)
+    if (await asksForUpdates($)) await update($, asksUpdates, () => true)
     await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat' })
-    if (found.canRun) {
-      $.clock.every(EVERY_MS, () => {
-        void tick($)
-        void refresh($, root)
-        void refreshAgents($)
-      })
-      void refresh($, root)
-      void refreshAgents($)
-    }
+    if (found.canRun) startRefreshing($, root)
     return started
   })
 
@@ -519,39 +626,82 @@ export const register: Register = on => {
     const state = await started($)
     if (state === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    if (!state.canRun) {
-      if (await read($, isNoticeHidden)) return next(e)
-      return (
-        <Box flexDirection="row">
-          <Text color={COLOR.waiting}>
-            Shuyi Crew's checks before an edit and a commit are off: shuyi-crew can't run here (is it on PATH?).{' '}
+    const need = crewNeed(state.canRun, state.crewVersion, state.pluginVersion)
+    const target = state.pluginVersion
+    const installing: Install | null = await read($, install)
+    const onInstall = () => installCrew($, state.root, target)
+    // shuyi-crew isn't there, or is older than this plugin (0115): one
+    // press installs it, and the band says how it goes.
+    const crewRow =
+      installing?.state === 'running' ? (
+        <Box key="crew" flexDirection="row">
+          <Text color={COLOR.working}>
+            {need === 'update' ? 'Updating' : 'Installing'} Shuyi Crew{target === null ? '' : ` ${target}`}: {installing.line}
           </Text>
+        </Box>
+      ) : installing?.state === 'no-cargo' ? (
+        <Box key="crew" flexDirection="row">
+          <Text color={COLOR.waiting}>
+            Shuyi Crew installs with Rust's cargo, which isn't here: install Rust (rustup.rs), then press again.{' '}
+          </Text>
+          <Button key="install" plain label="Try again" onPress={onInstall} />
+        </Box>
+      ) : installing?.state === 'failed' ? (
+        <Box key="crew" flexDirection="row">
+          <Text color={COLOR.snag}>Shuyi Crew didn't install: {installing.line} </Text>
+          <Button key="install" plain label="Try again" onPress={onInstall} />
+        </Box>
+      ) : need === 'install' ? (
+        <Box key="crew" flexDirection="row">
+          <Text color={COLOR.waiting}>
+            Shuyi Crew isn't installed here, so the studio is empty and its checks before an edit and a commit are off.{' '}
+          </Text>
+          <Button key="install" plain label={`Install Shuyi Crew${target === null ? '' : ` ${target}`}`} onPress={onInstall} />
+          <Text> </Text>
           <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
         </Box>
-      )
+      ) : need === 'update' ? (
+        <Box key="crew" flexDirection="row">
+          <Text color={COLOR.waiting}>Shuyi Crew {state.crewVersion} is older than Shuyi Studio. </Text>
+          <Button key="install" plain label={`Update Shuyi Crew to ${target}`} onPress={onInstall} />
+        </Box>
+      ) : null
+    if (!state.canRun) {
+      if (installing === null && (await read($, isNoticeHidden))) return next(e)
+      return crewRow ?? next(e)
     }
+    const askRow = (await read($, asksUpdates)) ? (
+      <Box key="updates" flexDirection="row">
+        <Text dimColor>Keep Shuyi Studio up to date by itself: {AUTO_UPDATE_WHERE}. </Text>
+        <Button key="auto-update" plain label="Done" onPress={() => answerUpdates($)} />
+      </Box>
+    ) : null
     const now: Snapshot | null = await read($, snapshot)
-    if (now === null) return next(e)
     const wide = e.viewport?.isFullscreen === true && (e.viewport?.columns ?? 0) >= WIDE
-    if (wide && !hasOpenedPane) {
+    if (now !== null && wide && !hasOpenedPane) {
       hasOpenedPane = true
       void $.ui.open({ id: PANE, title: 'Shuyi Studio' })
     }
-    const asks = needsYou(now)
     const isStale =
       state.crewVersion !== null && state.pluginVersion !== null && isOlder(state.pluginVersion, state.crewVersion)
-    // No course, no piece (0110): the band counts nothing, so draws nothing
-    // but the stale plugin's warning.
-    if (!hasPieces(now)) {
-      if (!isStale) return next(e)
-      return (
-        <Box flexDirection="row">
-          <Text color={COLOR.waiting}>Shuyi Studio is older than the shuyi-crew it calls: update the plugin.</Text>
-        </Box>
-      )
+    const staleRow = isStale ? (
+      <Box key="stale" flexDirection="row">
+        <Text color={COLOR.waiting}>
+          Shuyi Studio is older than the shuyi-crew it calls: it updates itself once auto-update is on ({AUTO_UPDATE_WHERE}).
+        </Text>
+      </Box>
+    ) : null
+    const notes = [crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    // No course, no piece (0110): the band counts nothing, so draws only
+    // its notes.
+    if (now === null || !hasPieces(now)) {
+      if (notes.length === 0) return next(e)
+      const [only] = notes
+      return notes.length === 1 && only !== undefined ? only : <Box flexDirection="column">{notes}</Box>
     }
-    return (
-      <Box flexDirection="row">
+    const asks = needsYou(now)
+    const dots = (
+      <Box key="dots" flexDirection="row">
         {now.runs.map((run: Run, i: number) => (
           <Text key={`dot-${i}`} color={COLOR[run.state]}>
             ●
@@ -563,11 +713,9 @@ export const register: Register = on => {
             <Text color={COLOR['needs-you']}>✋ {asks} needs you</Text>
           </Button>
         )}
-        {isStale && (
-          <Text color={COLOR.waiting}> Shuyi Studio is older than the shuyi-crew it calls: update the plugin.</Text>
-        )}
       </Box>
     )
+    return notes.length === 0 ? dots : <Box flexDirection="column">{[dots, ...notes]}</Box>
   })
 
   // The desktop knob's drop (0099): the stop it lands on, as the region

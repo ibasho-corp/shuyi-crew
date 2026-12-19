@@ -48,6 +48,11 @@ pub struct Config {
     /// 3732); every field has a default.
     #[serde(default)]
     pub retry: Retry,
+    /// The checkout's own build of `shuyi-crew`, which the installed one
+    /// hands every call to (ticket 0115, `crate::handoff`); only Shuyi
+    /// Crew's own repository names one.
+    #[serde(default)]
+    pub crew: Option<crate::handoff::Crew>,
 }
 
 /// `retry`: the fix attempts an item gets after its first run fails,
@@ -500,6 +505,19 @@ fn check_ids(ids: &Ids) -> Result<(), (String, String)> {
     Ok(())
 }
 
+/// `crew`: its `path` and `build` say something (ticket 0115).
+fn check_crew(config: &Config) -> Result<(), (String, String)> {
+    let Some(crew) = &config.crew else {
+        return Ok(());
+    };
+    for (field, value) in [("crew.path", &crew.path), ("crew.build", &crew.build)] {
+        if value.trim().is_empty() {
+            return Err((field.to_owned(), "is empty".to_owned()));
+        }
+    }
+    Ok(())
+}
+
 /// `session` and `deadlines`: each amount at least 1.
 fn check_amounts(config: &Config) -> Result<(), (String, String)> {
     if let Some(session) = config.session
@@ -541,6 +559,7 @@ fn check(config: &Config) -> Result<(), (String, String)> {
         ));
     }
     check_amounts(config)?;
+    check_crew(config)?;
     let land = &config.land;
     let branch_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
     if land.main.is_empty()
@@ -774,8 +793,28 @@ mod tests {
                 ids: None,
                 deadlines: Deadlines::default(),
                 retry: Retry::default(),
+                crew: None,
             }
         );
+    }
+
+    #[test]
+    fn crew_names_the_checkouts_build_and_an_empty_one_is_refused() {
+        let with = |crew: &str| GOOD.replacen("\n)", &format!("\n    crew: {crew},\n)"), 1);
+        let config = parse(&with(
+            "Some((path: \"target/debug/shuyi-crew\", sources: [\"crates\"], build: \"cargo xtask crew\"))",
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            config.crew.map(|c| (c.path, c.sources, c.build)),
+            Some((
+                "target/debug/shuyi-crew".to_owned(),
+                vec!["crates".to_owned()],
+                "cargo xtask crew".to_owned()
+            ))
+        );
+        let empty = parse(&with("Some((path: \"\", build: \"cargo xtask crew\"))"));
+        assert_eq!(empty.err(), Some(format!("{FILE}: crew.path: is empty")));
     }
 
     /// `GOOD` with `session` set to `session`.

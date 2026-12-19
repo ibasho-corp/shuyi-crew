@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOVER_MIN, PX_PER_COLUMN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
-import { LEVELS, capLine, crewVersion, isOlder, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
+import { LEVELS, asksAutoUpdate, capLine, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_COURSE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
@@ -348,4 +348,27 @@ test('the knob\'s region reads the stops the drawing draws, and the guard fails 
   const moved = { ...knobProps(622, 2, true), stops: knobProps(622, 2, true).stops.map((x, i) => (i === 1 ? x + 3 : x)) }
   const rings = ringsOf(sliderSvg(622, 2, true, false))
   expect(moved.stops.every((x, i) => Math.abs(x - rings[i]!) < 0.01)).toBe(false)
+})
+
+test('the band offers an install where shuyi-crew can\'t run, an update where it is older than the plugin, else nothing (0115)', async () => {
+  expect(crewNeed(false, null, '0.2.0')).toBe('install')
+  expect(crewNeed(true, '0.1.9', '0.2.0')).toBe('update')
+  expect(crewNeed(true, '0.2.0', '0.2.0')).toBe(null)
+  expect(crewNeed(true, '0.3.0', '0.2.0')).toBe(null)
+  expect(crewNeed(true, null, '0.2.0')).toBe(null)
+  expect(installArgv('0.2.0')).toEqual(['cargo', 'install', 'shuyi-crew', '--version', '0.2.0', '--locked'])
+  expect(installArgv(null)).toEqual(['cargo', 'install', 'shuyi-crew', '--locked'])
+  expect(lastLine('   Compiling a\r\n  Compiling b  \n\n')).toBe('Compiling b')
+  expect(lastLine('\n')).toBe('')
+})
+
+test('the auto-update ask is for a copy a marketplace installed, once, and never where the settings turn it on (0115)', async () => {
+  const cached = 'C:\\Users\\n\\.claude\\plugins\\cache\\shuyi-crew\\shuyi-studio\\0.2.0'
+  expect(asksAutoUpdate(cached, undefined, false)).toBe(true)
+  expect(asksAutoUpdate('/home/n/.claude/plugins/cache/shuyi-crew/shuyi-studio/0.2.0', {}, false)).toBe(true)
+  expect(asksAutoUpdate(cached, { 'shuyi-crew': { source: {}, autoUpdate: true } }, false)).toBe(false)
+  expect(asksAutoUpdate(cached, { 'shuyi-crew': { autoUpdate: false } }, false)).toBe(true)
+  expect(asksAutoUpdate(cached, undefined, true)).toBe(false)
+  expect(asksAutoUpdate('/home/n/.claude/dev-mods/x/shuyi-studio', undefined, false)).toBe(false)
+  expect(asksAutoUpdate('D:/crew/studio', undefined, false)).toBe(false)
 })

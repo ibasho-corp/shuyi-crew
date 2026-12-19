@@ -140,6 +140,13 @@ on standard error and exits 0, doing nothing, but those that need none:
     retry: (
         bound: u32,             // fix attempts after its first run, default 2
     ),
+    // Only in a checkout of Shuyi Crew itself: its own build of
+    // `shuyi-crew`, which the installed one hands each call to (below).
+    crew: Option<(
+        path: String,           // the build, from the root
+        sources: [String],      // what it is built from; default none
+        build: String,          // the command that builds it
+    )>,
 )
 ```
 
@@ -653,6 +660,22 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   an id in its title; done when it is in `tickets/done/` on
   `origin/main` or its pull requests are all merged or closed
   ([`announce.md`](announce.md)).
+
+### Its own build: `crew`
+
+Every skill, hook and the Studio mod run plain `shuyi-crew`, the one
+Studio installs (ticket 0115). Here, `crew` names this checkout's own
+build, `target/debug/shuyi-crew`, so the installed `shuyi-crew` hands each
+call to it, its arguments and streams as they are, and exits with its
+code: each worktree runs the code it is changing. `--version`, the help
+and `studio` answer for the installed one.
+
+The hand-off never builds, as a hook has seconds and the pane asks every
+few. Where the build isn't there, it says so on standard error, names
+`crew.build` (`cargo xtask crew`), and the installed one answers; where a
+file under `crew.sources` is newer than the build, it says the build is
+older than its sources, names the same command, and runs the older build.
+Run that command when it says so. The `cargo nextest` gate builds it too.
 
 `cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
 `work-ticket` skill runs it to skip a ticket whose `**Touches:**`

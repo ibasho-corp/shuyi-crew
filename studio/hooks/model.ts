@@ -190,6 +190,50 @@ export function isOlder(a: string, b: string): boolean {
   return false
 }
 
+/**
+ * What the band offers for `shuyi-crew` (0115): to install it where it
+ * can't run, to update it where it is older than this plugin, else nothing.
+ */
+export function crewNeed(canRun: boolean, crew: string | null, plugin: string | null): 'install' | 'update' | null {
+  if (!canRun) return 'install'
+  if (crew !== null && plugin !== null && isOlder(crew, plugin)) return 'update'
+  return null
+}
+
+/** The one command the band's press runs (0115): `shuyi-crew` at this plugin's version, as its lockfile pins it. */
+export function installArgv(version: string | null): string[] {
+  return version === null
+    ? ['cargo', 'install', 'shuyi-crew', '--locked']
+    : ['cargo', 'install', 'shuyi-crew', '--version', version, '--locked']
+}
+
+/** The last line of `text` with anything on it, trimmed; '' for none. */
+export function lastLine(text: string): string {
+  const lines = text
+    .split(/\r\n|\r|\n/)
+    .map(l => l.trim())
+    .filter(l => l !== '')
+  return lines[lines.length - 1] ?? ''
+}
+
+/** The marketplace Shuyi Studio is installed from (`.claude-plugin/marketplace.json`'s name). */
+export const MARKETPLACE = 'shuyi-crew'
+
+/**
+ * Whether the band asks, once, for the marketplace's auto-update (0115):
+ * only for a copy installed from a marketplace (a folder under Claude
+ * Code's plugin cache), never where the settings already turn it on
+ * (`extraKnownMarketplaces`, `autoUpdate`), and never again once answered.
+ */
+export function asksAutoUpdate(pluginRoot: string, known: unknown, isAnswered: boolean): boolean {
+  if (isAnswered || !/[\\/]plugins[\\/]cache[\\/]/.test(pluginRoot)) return false
+  const entry = (known as Record<string, { autoUpdate?: unknown } | undefined> | null | undefined)?.[MARKETPLACE]
+  return entry?.autoUpdate !== true
+}
+
+/** Where the person turns auto-update on, in their words (0115). */
+export const AUTO_UPDATE_WHERE = `/plugin, Marketplaces, ${MARKETPLACE}, Enable auto-update`
+
 /** The words in an edit's refusal that say the CLI refused it (claim.rs). */
 export const REFUSED = 'needs what another run holds'
 
