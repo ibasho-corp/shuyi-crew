@@ -241,3 +241,56 @@ fn the_guard_fails_each_old_way_and_a_stray_install_line() {
         );
     }
 }
+
+/// The settings lines that offer Studio to every teammate (ticket 0116):
+/// the page says them once, as `init studio` writes them, and they name
+/// this repository's marketplace, its repository and the plugin as the
+/// marketplace's manifest, the install line and the band do.
+#[test]
+fn the_teammate_settings_are_the_marketplace_s_and_the_page_says_them_once() {
+    use shuyi_crew::claude_settings::{self, MARKETPLACE, PLUGIN, REPO};
+
+    let written = claude_settings::merge(None)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_default();
+    let page = fs::read_to_string(root().join("docs/studio-plugins.md"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .replace("\r\n", "\n");
+    let blocks: Vec<&str> = page
+        .split("```json\n")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .filter(|block| block.contains("extraKnownMarketplaces"))
+        .collect();
+    assert_eq!(
+        blocks,
+        [written.as_str()],
+        "docs/studio-plugins.md says the lines once, as `init studio` writes them"
+    );
+    // No other page spells the lines out: they point at that one.
+    for path in sources() {
+        let name = path.to_string_lossy().replace('\\', "/");
+        if name.ends_with("docs/studio-plugins.md") || name.ends_with("claude_settings.rs") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            !text.contains("\"autoUpdate\": true"),
+            "{name} spells out the teammate settings: point at docs/studio-plugins.md"
+        );
+    }
+
+    let manifest: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root().join(".claude-plugin/marketplace.json"))
+            .unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(manifest["name"], MARKETPLACE);
+    let plugins = manifest["plugins"].as_array().cloned().unwrap_or_default();
+    assert!(plugins.iter().any(|p| p["name"] == PLUGIN), "{manifest}");
+    assert_eq!(
+        install_line(),
+        format!("plugin install {PLUGIN} --marketplace {REPO}")
+    );
+    assert!(auto_update_where().starts_with(&format!("/plugin, Marketplaces, {MARKETPLACE},")));
+}

@@ -112,7 +112,7 @@ but `init game` says so and exits 0.
 | `shuyi-crew check` | the lint, below: each problem a line, `<code>  <what>`, and exit 1; or `check: passes` |
 | `shuyi-crew touches <id>` | the item's footprint, footprint v1 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)): its own `work/W-NNNN.md`, then each of its `touches`, and no resource; a file path not in the folder yet is `planned` |
 | `shuyi-crew overlaps <id>...` | conflicts v1: a row for each pair of the items, trusted, `together: false` at 1000‰ when a path one writes and a path the other writes can name one file (the planner's glob match: a file, a folder `a/`, a glob with `*` or `**`), each such pair a reason; else `together: true` at 0 |
-| `shuyi-crew init game` | writes the game's `shuyi-crew.ron` (below) and its `work/` and `decisions/` folders; the one command that needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there |
+| `shuyi-crew init game` | writes the game's `shuyi-crew.ron` (below), its `work/` and `decisions/` folders, and the lines of its `.claude/settings.json` that offer Shuyi Studio to everyone who trusts the folder, kept up to date ([`studio-plugins.md`](studio-plugins.md#for-every-teammate)); the one command that needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there or when those settings can't be read or already say otherwise |
 
 A text with a credential's shape is refused, and nothing is written
 (ticket 0028). A file that doesn't read is left out of `list` and

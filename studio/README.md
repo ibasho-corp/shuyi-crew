@@ -32,9 +32,11 @@ marketplace, and installs and updates the `shuyi-crew` it calls itself.
 **Updates.** Turn on auto-update once, and a new version of the plugin
 arrives by itself: `/plugin, Marketplaces, shuyi-crew, Enable
 auto-update` (Claude Code leaves it off for a marketplace like this one,
-and the band asks once). A project can turn it on for everyone in its
-`.claude/settings.json`: `extraKnownMarketplaces`, a `shuyi-crew` entry
-with `"autoUpdate": true`. When the plugin is newer than `shuyi-crew`,
+and the band asks once). A project can offer Studio to everyone in it,
+auto-update on, with `shuyi-crew init studio`, which writes the lines
+into its `.claude/settings.json` (`init game` writes them for a new
+game; [the lines](../docs/studio-plugins.md#for-every-teammate)). When
+the plugin is newer than `shuyi-crew`,
 the band offers *Update Shuyi Crew*, one press again.
 
 Before `shuyi-crew` is installed, every hook does nothing and exits 0,

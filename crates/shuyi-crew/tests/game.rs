@@ -1,7 +1,8 @@
 //! A game's work items and decisions against real git (ticket 3709):
 //! `shuyi-crew new`, `list`, `ready` and `check` in a temporary
 //! repository with no remote, whose ids are reserved as local refs; and
-//! `init game`, whose file plans them (ticket 0111).
+//! `init game`, whose file plans them (ticket 0111), and the Claude Code
+//! settings it and `init studio` write (ticket 0116).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -271,8 +272,12 @@ fn init_game_writes_a_file_whose_plan_holds_two_items_that_touch_one_file_apart(
     assert!(init.status.success(), "{init:?}");
     assert_eq!(
         stdout(&init),
-        "shuyi-crew.ron\nwork/\ndecisions/\nname this game's build and tests in `checks`\n"
+        format!(
+            "shuyi-crew.ron\nwork/\ndecisions/\n.claude/settings.json\n\
+             name this game's build and tests in `checks`\n{COMMIT}\n"
+        )
     );
+    offers_studio(dir);
     assert!(dir.join("work").is_dir() && dir.join("decisions").is_dir());
     // A session needs 1 core and 1 MiB, as in `tests/plan.rs`, so the cap
     // is the two agents asked on any machine of two cores (a macOS runner
@@ -364,6 +369,129 @@ fn a_second_init_game_refuses_and_leaves_the_file_as_it_was() {
     // Nothing written: not even the folder that was missing.
     assert!(!dir.join("decisions").exists());
 
+    // The settings it wrote the first time are as they were.
+    let settings = dir.join(".claude/settings.json");
+    let written = fs::read_to_string(&settings).unwrap_or_else(|e| panic!("{e}"));
+    let again = crew(dir, &["init", "studio"]);
+    assert!(again.status.success(), "{again:?}");
+    assert_eq!(
+        stdout(&again),
+        ".claude/settings.json offers Shuyi Studio already: nothing to write\n"
+    );
+    assert_eq!(fs::read_to_string(&settings).ok(), Some(written));
+
     let bad = crew(dir, &["init", "engine"]);
     assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+}
+
+/// What `init` says after writing the settings.
+const COMMIT: &str = "commit .claude/settings.json: everyone who trusts the folder is offered \
+                      Shuyi Studio, kept up to date";
+
+/// The settings JSON at `dir`.
+fn settings(dir: &Path) -> serde_json::Value {
+    let text =
+        fs::read_to_string(dir.join(".claude/settings.json")).unwrap_or_else(|e| panic!("{e}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+/// `dir`'s settings offer Studio, kept up to date.
+fn offers_studio(dir: &Path) {
+    let v = settings(dir);
+    assert_eq!(
+        v["extraKnownMarketplaces"]["shuyi-crew"],
+        serde_json::json!({
+            "source": { "source": "github", "repo": "ibasho-corp/shuyi-crew" },
+            "autoUpdate": true
+        }),
+        "{v}"
+    );
+    assert_eq!(
+        v["enabledPlugins"]["shuyi-studio@shuyi-crew"],
+        serde_json::json!(true),
+        "{v}"
+    );
+}
+
+#[test]
+fn init_game_keeps_every_other_setting_of_the_project() {
+    let dir = bare_game("init-settings");
+    let dir = &dir.0;
+    let before = r#"{
+  "permissions": { "allow": ["Bash(cargo test:*)"] },
+  "enabledPlugins": { "other@elsewhere": true }
+}
+"#;
+    fs::create_dir_all(dir.join(".claude")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join(".claude/settings.json"), before).unwrap_or_else(|e| panic!("{e}"));
+    let init = crew(dir, &["init", "game"]);
+    assert!(init.status.success(), "{init:?}");
+    offers_studio(dir);
+    let v = settings(dir);
+    assert_eq!(
+        v["permissions"],
+        serde_json::json!({ "allow": ["Bash(cargo test:*)"] })
+    );
+    assert_eq!(
+        v["enabledPlugins"]["other@elsewhere"],
+        serde_json::json!(true)
+    );
+    assert_eq!(v.as_object().map(serde_json::Map::len), Some(3), "{v}");
+}
+
+#[test]
+fn init_game_refuses_settings_it_cant_read_or_that_say_otherwise_and_writes_nothing() {
+    for (name, bad, says) in [
+        ("comment", "// mine\n{}\n", "isn't JSON Claude Code reads"),
+        (
+            "off",
+            r#"{ "enabledPlugins": { "shuyi-studio@shuyi-crew": false } }"#,
+            "already says otherwise",
+        ),
+    ] {
+        let dir = bare_game(&format!("init-refused-{name}"));
+        let dir = &dir.0;
+        fs::create_dir_all(dir.join(".claude")).unwrap_or_else(|e| panic!("{e}"));
+        let file = dir.join(".claude/settings.json");
+        fs::write(&file, bad).unwrap_or_else(|e| panic!("{e}"));
+        let refused = |args: &[&str]| {
+            let out = crew(dir, args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            assert!(stdout(&out).is_empty(), "{out:?}");
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                said.contains(says) && said.contains("nothing is written"),
+                "{said}"
+            );
+            assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some(bad));
+        };
+        refused(&["init", "game"]);
+        assert!(!dir.join("shuyi-crew.ron").exists() && !dir.join("work").exists());
+        // `init studio`, in a project with its own shuyi-crew.ron.
+        fs::write(dir.join("shuyi-crew.ron"), ron()).unwrap_or_else(|e| panic!("{e}"));
+        refused(&["init", "studio"]);
+    }
+}
+
+#[test]
+fn init_studio_offers_it_in_a_project_with_its_own_shuyi_crew_ron() {
+    // A project that isn't a game: no shuyi-crew.ron yet is refused.
+    let dir = bare_game("init-studio");
+    let dir = &dir.0;
+    let none = crew(dir, &["init", "studio"]);
+    assert_eq!(none.status.code(), Some(1), "{none:?}");
+    assert!(!dir.join(".claude").exists());
+
+    fs::write(dir.join("shuyi-crew.ron"), ron()).unwrap_or_else(|e| panic!("{e}"));
+    let first = crew(dir, &["init", "studio"]);
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(stdout(&first), format!(".claude/settings.json\n{COMMIT}\n"));
+    offers_studio(dir);
+    let written = fs::read_to_string(dir.join(".claude/settings.json")).ok();
+    let second = crew(dir, &["init", "studio"]);
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(
+        fs::read_to_string(dir.join(".claude/settings.json")).ok(),
+        written
+    );
 }

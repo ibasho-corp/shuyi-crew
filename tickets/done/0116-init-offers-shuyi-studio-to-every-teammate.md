@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0116 — `init` offers Shuyi Studio to every teammate, kept up to date
@@ -82,13 +82,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `init game` in a new game writes `.claude/settings.json` with the
+- [x] `init game` in a new game writes `.claude/settings.json` with the
       two entries, and a second run changes nothing.
-- [ ] In a project with its own `.claude/settings.json`, every other key
+- [x] In a project with its own `.claude/settings.json`, every other key
       is kept as it was; an unreadable file or a conflicting entry is
       refused, with nothing written.
-- [ ] An existing project gets the same entries from one command.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] An existing project gets the same entries from one command.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -97,11 +97,38 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+- **The merge** is `shuyi_crew::claude_settings` (a new library module,
+  `src/claude_settings.rs`, rather than in `game.rs`). It reads the file's
+  members in their order, each value's text as it was (`RawValue`), so
+  every other key keeps its place and its exact text; only the two keys'
+  `shuyi-crew` entries are added, written in the docs' order. A file that
+  isn't a JSON object (Claude Code's settings are strict JSON: a comment
+  or trailing comma is refused), a key given twice, either key holding
+  anything but an object, or an entry that differs (`autoUpdate: false`,
+  another `repo`, the plugin set `false`) is refused with nothing written.
+  A file that says them all already is left untouched.
+- **`init game`** reads the settings before it writes anything, so a
+  refused settings file leaves no `shuyi-crew.ron` and no folders. Its
+  second run still refuses on the `shuyi-crew.ron` and changes nothing.
+- **`init studio`** is the command for a project with its own
+  `shuyi-crew.ron`. Run without one, it refuses, since Studio does
+  nothing there.
+- **The docs** say the lines once, in `docs/studio-plugins.md`, *For
+  every teammate*; `studio/README.md` and `docs/game-items.md` point at it.
+  The install-story guard holds that block equal to what `init studio`
+  writes. It also holds the marketplace name, plugin and repository to
+  `.claude-plugin/marketplace.json`, the install line and the band, and
+  fails a page that spells out the lines elsewhere.
+- **For Nick:** Claude Code's settings docs (read 2026-12-19) say a
+  project's `extraKnownMarketplaces` applies only once the person trusts
+  the folder. They also say `enabledPlugins` in project settings doesn't
+  install a plugin by itself. So from the first trusted session the
+  marketplace is known with auto-update on and Studio is turned on for
+  the project, but a teammate who hasn't installed it yet still runs the
+  one install line once. The docs say so. Neither this repository nor the
+  engine has its `.claude/settings.json` written yet: `shuyi-crew init
+  studio` in each does it, when wanted.
+
+Coordinated: no peers
+
+Follow-ups: none

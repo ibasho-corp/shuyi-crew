@@ -274,16 +274,54 @@ repository with a `shuyi-crew.ron`:
   auto-update off until it is turned on, and neither manifest can ask
   for it. A copy installed from the marketplace asks once in the band:
   `/plugin, Marketplaces, shuyi-crew, Enable auto-update`. A project
-  can turn it on for every teammate in its `.claude/settings.json`
-  instead (`extraKnownMarketplaces`, its `shuyi-crew` entry with
-  `"autoUpdate": true`), and the band then doesn't ask. Where the plugin
-  is older than the `shuyi-crew` it calls, the band says auto-update
-  brings it level.
+  can turn it on for every teammate instead (*For every teammate*,
+  below), and the band then doesn't ask. Where the plugin is older than
+  the `shuyi-crew` it calls, the band says auto-update brings it level.
 - **The rails** start through git (`git -c alias.shuyi-studio-rail=...`)
   and the plugin's `hooks/rail.sh`, which runs `shuyi-crew hook
   claude-code <event>` once it is installed and does nothing before, so
   no hook fails on the way. Every Crew project has git, and git its
   shell, on Windows too.
+
+### For every teammate
+
+A project offers Studio to everyone who works in it, kept up to date,
+with these lines in its `.claude/settings.json` (0116), committed:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "shuyi-crew": {
+      "source": {
+        "source": "github",
+        "repo": "ibasho-corp/shuyi-crew"
+      },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": {
+    "shuyi-studio@shuyi-crew": true
+  }
+}
+```
+
+`shuyi-crew init game` writes them with a game's `shuyi-crew.ron`, and
+`shuyi-crew init studio` in a project that has its `shuyi-crew.ron`
+already (this repository, Shuyi Engine). Each makes the file where there
+is none; where there is one, it adds only these two entries and keeps
+every other key and value as its text was. It writes nothing, and says
+why, where the file isn't JSON (Claude Code's settings are strict JSON:
+no comment, no trailing comma) or where an entry already says otherwise,
+such as `"autoUpdate": false`; a second run says the lines are there.
+It never writes a person's own settings (`~/.claude`).
+
+Claude Code reads a project's `extraKnownMarketplaces` only once the
+person has trusted the folder; until then it ignores them, with no
+message (its settings docs, read 2026-12-19). From then on the
+marketplace is known with its auto-update on, and `enabledPlugins` turns
+Studio on for the project; the docs say such a line doesn't install the
+plugin itself, so a teammate who hasn't installed it yet does so once,
+with the line above.
 
 The plugin pins `engines.claude-code` at `>=2.1.345`, the build the spike
 passed on. CI validates it with `claude plugin validate --strict` (the
