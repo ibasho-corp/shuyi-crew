@@ -24,6 +24,9 @@ app weren't installed on the machine, and installing them needs an OpenAI
 sign-in, which only Nick can do. Each point below is what 0048 had to
 assume.
 
+**Ready on landing:** it waits on nothing but 0048's files and Nick's
+setup below, which its session asks for when it starts.
+
 ## Nick input
 
 **Setup:** install Codex (`npm install -g @openai/codex`, or its own
