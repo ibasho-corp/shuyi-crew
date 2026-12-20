@@ -148,29 +148,34 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In Codex, a trusted plugin's `PreToolUse` hook refuses an
+- [ ] ~~In Codex, a trusted plugin's `PreToolUse` hook refuses an
       `apply_patch` on a path another run has claimed exclusively,
       with the CLI's words, and refuses a `git commit` whose staged
-      paths a claim would refuse.
-- [ ] In a repository without a `shuyi-crew.ron`, every hook prints
+      paths a claim would refuse.~~ (not done: moved to 0140; the
+      hook's answers to Codex's documented input are tested here)
+- [x] In a repository without a `shuyi-crew.ron`, every hook prints
       nothing and exits 0, and `shuyi-crew mcp` offers no tools.
-- [ ] Every command in `hooks/codex.json` is `shuyi-crew hook codex
+- [x] Every command in `hooks/codex.json` is `shuyi-crew hook codex
       <event>`; no hook answers `allow` or `ask`.
-- [ ] The terminal status line shows the snapshot's line and changes
+- [ ] ~~The terminal status line shows the snapshot's line and changes
       within one poll of a run's state changing, with no project command
-      run.
-- [ ] With 3751 done, a posted waiting question arrives as a form under
+      run.~~ (not done: moved to 0140; the server's answer, and its change
+      on the next read after a journal event with no project command run,
+      are tested here)
+- [ ] ~~With 3751 done, a posted waiting question arrives as a form under
       `on-request`, a held one never does, and its answer is recorded
-      `via: conductor-chat` by the chat's `answer`, not by the server.
-- [ ] With 0051 done, a form shows the question's context and each
-      option's effect, and draws a named id as its ticket's title.
-- [ ] No string the status line, a form or the panel draws holds an id,
+      `via: conductor-chat` by the chat's `answer`, not by the server.~~
+      (not done: moved to 3751, which isn't done)
+- [ ] ~~With 0051 done, a form shows the question's context and each
+      option's effect, and draws a named id as its ticket's title.~~
+      (not done: moved to 0051, which isn't done)
+- [x] No string the status line, a form or the panel draws holds an id,
       a branch, a path or a hold code.
-- [ ] The desktop panel is built, or the notes say why not.
-- [ ] Codex's `harnesses.ron` cells carry the report's findings, each
+- [x] The desktop panel is built, or the notes say why not.
+- [x] Codex's `harnesses.ron` cells carry the report's findings, each
       dated; none still reads "MCP elicitation only with a granular
       approval policy".
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -188,34 +193,50 @@ None.
   status line and the forms.
 - `shuyi-crew harness --json` shows Codex's cells as written.
 
-## Progress
-
-Paused 2026-12-19 at the user's request (workers' coordination is being
-fixed first); work in progress committed locally, not pushed past the claim.
-
-- Done: `studio/plugin.json`, `studio/mcp.json`, `studio/hooks/codex.json`;
-  `shuyi-crew mcp` (`crates/shuyi-crew/src/mcp.rs`, status line only:
-  3751 and 0051 aren't done); `status::pane_snapshot` shared with
-  `status --pane`; Codex goldens and the hooks-file and manifest tests in
-  `tests/hook.rs`; `tests/mcp.rs`; `harnesses.ron`'s Codex cells;
-  `studio/README.md`, `docs/studio-plugins.md`, `docs/studio-hooks.md`,
-  `CHANGELOG.md`. fmt and clippy pass; the new tests pass; the full
-  nextest run was stopped by the pause, not yet seen green.
-- Left: the full gates; a follow-up ticket (id 0124 is next, not yet
-  reserved) for checks in a real Codex (hooks, status line on screen,
-  the desktop thread panel), which need Codex and an OpenAI sign-in;
-  completion notes and `ticket done`; the PR as a draft, `Waits on:
-  <0042's PR> (builds-on)`: 0042 also writes `studio/hooks/codex.json`,
-  `hook.rs`, `tests/hook.rs` and `main.rs`, so after it lands merge
-  `origin/main` and reconcile those (keep its hooks, add this file's two
-  `PreToolUse` entries in its form).
-- Coordinated: no peers (sub-agents can't list each other; 0042 overlaps).
-
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Shuyi Studio now runs in Codex from the same `studio/` folder:
+`studio/plugin.json` (the Agent Plugins manifest Codex reads first; its
+`extensions["com.openai"].hooks` names `hooks/codex.json`),
+`studio/mcp.json` (the stdio server `shuyi-crew mcp`) and
+`studio/hooks/codex.json` (`PreToolUse` on `^apply_patch$`, 5 s, and on
+`^Bash$`, 30 s, each `shuyi-crew hook codex PreToolUse`). The hook logic
+was 0044's already; Codex's input as its schema states it (a string in
+`tool_input.command` for both tools) is now tested, claimed and
+unclaimed. `claude plugin validate --strict studio` lists none of
+Codex's files, so Claude Code reads only its own.
+
+`shuyi-crew mcp` (`crates/shuyi-crew/src/mcp.rs`) is JSON-RPC over
+stdio with no new dependency. Its one tool, `status_line`, is Codex's
+statusline entrypoint (`_meta["openai/ui"]`), and each `resources/read`
+answers a UI tree from the board `status --pane` reads, now shared as
+`status::pane_snapshot`. Codex's badges have five colours, not the
+pane's six, so a snag is a cross in the colour of needs-you. Codex pulls
+the line about once a second rather than being pushed, so "updates when
+the digest changes" is each read answering the current board. The
+project is the `cwd` the statusline state names, else the server's own
+folder. The forms are not built: 3751 and 0051 aren't done, and each
+adds its part to this server.
+
+Docs re-read on 2026-12-19: Codex's plugins, hooks and CLI reference,
+its `create-statusline` skill, its `pre-tool-use` input schema and
+`codex-mcp/src/elicitation.rs`. The `harnesses.ron` cells carry what
+they and the report say, each dated.
+
+**For Nick:** the desktop thread panel isn't built and no real Codex
+ran: neither Codex nor the ChatGPT desktop app is installed here, and
+installing them needs your OpenAI sign-in. 0140 asks you for that setup
+and then checks the hooks, the status line and the panel in Codex.
+
+`studio/hooks/codex.json` is also written by 0042 (its `SessionStart`,
+`spawn_agent` and `SubagentStop` hooks): agreed with 0042 that whichever
+lands second keeps both sides' entries, all in the one-line form.
+
+Coordinated: told 0042 (`a321f459d7a54468f`), 0119 (`ace503cd4bb917cf6`),
+0120 (`a8c44c2383a8dc054`) and 0121 (`a3ca95e4c4801247d`) before the
+first edit after the pause; agreed the shared `codex.json` split with
+0042; released 43 claims that merging `origin/main` had taken (0145).
+
+Follow-ups: 0140 (Studio checked in a real Codex, needs Nick's sign-in),
+0145 (a merge of main claims only the branch's own paths), 3751 and
+0051 (the question forms).
