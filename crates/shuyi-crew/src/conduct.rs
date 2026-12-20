@@ -8,6 +8,20 @@
 use serde_json::Value;
 
 use crate::harness::Launch;
+use serde::{Deserialize, Serialize};
+
+/// An item a speculative start was scored against, and the resources the
+/// pair shares (ticket 0125): `path:<path>` for a file, else the
+/// resource's id. Empty when the score came from what else the pair
+/// shares (a word), not a resource.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScoredAgainst {
+    /// The item.
+    pub item: String,
+    /// The resources the two share.
+    #[serde(default)]
+    pub resources: Vec<String>,
+}
 
 /// Where a worker works: its item's start, worktree and branch.
 #[derive(Debug, Clone, Copy)]
@@ -20,6 +34,57 @@ pub struct Place<'a> {
     pub worktree: &'a str,
     /// The branch.
     pub branch: &'a str,
+    /// What it was scored against, when it was started as speculative
+    /// (ticket 0125); empty for a clean item.
+    pub scored_against: &'a [ScoredAgainst],
+}
+
+/// `items` and what each shares with the item: `` `0042` on `a.rs`,
+/// `b.rs` ``, a `path:` resource as its path; `` `0042` (on no shared
+/// resource: the score is from what else the two share) `` when none.
+pub fn scored_list(items: &[ScoredAgainst]) -> String {
+    items
+        .iter()
+        .map(|a| {
+            if a.resources.is_empty() {
+                format!(
+                    "`{}` (on no shared resource: the score is from what else the two share)",
+                    a.item
+                )
+            } else {
+                format!("`{}` on {}", a.item, resources_list(&a.resources))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// `resources`, each in backticks, a `path:` one as its path.
+pub fn resources_list(resources: &[String]) -> String {
+    resources
+        .iter()
+        .map(|r| format!("`{}`", r.strip_prefix("path:").unwrap_or(r)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The line a speculative item's brief and `context` give it (ticket
+/// 0125), `None` for a clean item: what it was scored against, that
+/// those may land first, to keep its changes there small, and to merge
+/// main when told one landed. It lands when it passes, before or after
+/// them: nothing holds it.
+pub fn scored_line(items: &[ScoredAgainst]) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "- **Speculative:** you were scored against {}. Those items may land first: keep \
+         your changes to those files small and in few places. When told one of them landed, \
+         merge main then (`git merge origin/main`, or your `main`) and rerun the checks. You \
+         land when you pass, before or after them; `land` merges the new main and reruns the \
+         checks either way.",
+        scored_list(items)
+    ))
 }
 
 /// A worker's launch prompt (ticket 0102): the typed skill command, the
@@ -43,9 +108,10 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         start,
         worktree,
         branch,
+        scored_against,
     } = place;
     let slots = launch.slots;
-    [
+    let mut lines = vec![
         format!("/work-ticket {item}"),
         String::new(),
         launch.data_line.to_owned(),
@@ -58,6 +124,9 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
             "- **Where:** your worktree `{worktree}`, your branch `{branch}`, your item \
              `{item}`. Its start is written ({start}); never start another."
         ),
+    ];
+    lines.extend(scored_line(scored_against));
+    lines.extend([
         format!(
             "- **Tell your course's other runs** (ticket 0124), before your first edit of the \
              item's files: `shuyi-crew announce {item} --json` in your worktree. It finds them \
@@ -114,8 +183,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              back only when you can't make it land: `shuyi-crew journal finish {item} \
              ended-unfinished --branch {branch} --why <what is left>`, and end."
         ),
-    ]
-    .join("\n")
+    ]);
+    lines.join("\n")
 }
 
 /// Whether the journal event `event` pauses a run: a `conflict` between
@@ -197,9 +266,13 @@ mod prompt_tests {
             start: "E12",
             worktree: "D:/r/.worktrees/0007",
             branch: "t0007-x",
+            scored_against: &[],
         };
         let prompt = worker_brief(place, &launch);
         assert!(prompt.starts_with("/work-ticket 0007\n\n"), "{prompt}");
+        // A clean item's brief says nothing of a score (ticket 0125).
+        assert!(!prompt.contains("Speculative"), "{prompt}");
+        assert!(!prompt.contains("scored against"), "{prompt}");
         assert_eq!(prompt.matches(DATA_LINE).count(), 1, "{prompt}");
         for want in [
             "shuyi-crew context 0007",
@@ -232,5 +305,63 @@ mod prompt_tests {
             "{short}"
         );
         assert!(short.len() < 700, "{} bytes: {short}", short.len());
+    }
+
+    /// A speculative item's brief names each item it was scored against
+    /// and the resources the pair shares, says to keep its changes there
+    /// small and to merge main when told one landed, and holds no landing
+    /// (ticket 0125).
+    #[test]
+    fn a_speculative_items_brief_names_what_it_was_scored_against() {
+        let matrix = harness::load().unwrap_or_else(|e| panic!("{e}"));
+        let launch = harness::launch(
+            &matrix,
+            "claude-code",
+            "0007",
+            "opus-5.5 / gpt-6.1-sol",
+            "high",
+            Some(1),
+            Role::Worker,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let scored = [
+            ScoredAgainst {
+                item: "0042".to_owned(),
+                resources: vec!["path:src/hook.rs".to_owned(), "save-format".to_owned()],
+            },
+            ScoredAgainst {
+                item: "0043".to_owned(),
+                resources: Vec::new(),
+            },
+        ];
+        let place = Place {
+            item: "0007",
+            start: "E12",
+            worktree: "w",
+            branch: "t0007-x",
+            scored_against: &scored,
+        };
+        let brief = worker_brief(place, &launch);
+        let line = brief
+            .lines()
+            .find(|l| l.starts_with("- **Speculative:**"))
+            .unwrap_or_else(|| panic!("no speculative line in:\n{brief}"));
+        for want in [
+            "scored against `0042` on `src/hook.rs`, `save-format`; `0043` (on no shared",
+            "may land first",
+            "keep your changes to those files small and in few places",
+            "When told one of them landed, merge main then",
+            "rerun the checks",
+            "You land when you pass, before or after them",
+        ] {
+            assert!(line.contains(want), "no `{want}` in:\n{line}");
+        }
+        // Right after where it works, once.
+        let at = brief.find("Its start is written").unwrap_or_default();
+        assert!(brief.find("- **Speculative:**").unwrap_or_default() > at);
+        assert_eq!(brief.matches("- **Speculative:**").count(), 1);
+        for never in ["draft", "wait for"] {
+            assert!(!line.contains(never), "`{never}` in:\n{line}");
+        }
     }
 }

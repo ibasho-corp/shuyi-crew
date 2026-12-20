@@ -62,6 +62,16 @@ returns dropped).
   yourself, and the goal says the same.
 - The item section shows the goal under the title when it isn't the
   title, so a change to the goal alone is a change to the section.
+- A speculative item (its open start's `scored_against`, ticket 0125)
+  has its brief's line at the end of its item section, which is never
+  cut: the items it was scored against and on which resources, that
+  they may land first, to keep its changes there small and to merge main
+  when told one landed. For each of those items journaled `finish …
+  landed` after the start, a `Landed first:` line names it, the shared
+  files it changed (its last `report`'s paths that a shared `path:`
+  resource names) and says to merge main now, until the run's branch
+  contains the landing (its `merge` step's commit, else the commit its
+  finish was written at). A clean item's section has none of it.
 - The item's own headings print two levels down, capped at `######`
   (`## Context` prints as `#### Context`; a line in a fenced code block
   is kept), so they can't read as the pack's sections; the section's

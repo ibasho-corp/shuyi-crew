@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0125 — A speculative item lands after its edges
@@ -126,20 +126,20 @@ skills 70).
 
 ## Acceptance criteria
 
-- [ ] A speculative item's start carries `scored_against` with each
+- [x] A speculative item's start carries `scored_against` with each
       `Soft` edge's item and the shared resources; its brief and its
       `context` name them and say to keep changes there small and merge
       main when told; a clean item's start, brief and `context` have
       none of it (a test).
-- [ ] After `finish … landed` of an item a running speculative item was
+- [x] After `finish … landed` of an item a running speculative item was
       scored against, that item's `context` names the landed item and
       its shared files, until its branch contains it (a test with a
       temp repository).
-- [ ] A speculative item whose edge's item is still running lands with
+- [x] A speculative item whose edge's item is still running lands with
       `land` when it passes (exit 0); no draft and no hold (a test).
-- [ ] The conduct skill, `docs/shuyi-crew-ron.md` and the planner's docs
+- [x] The conduct skill, `docs/shuyi-crew-ron.md` and the planner's docs
       no longer say a speculative item lands after its edges' items.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -149,6 +149,36 @@ skills 70).
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, a `Follow-ups:`
-line, and a `Guard:` line.)*
+`plan::wave` now returns, for each speculative item, the items of its
+`Soft` edges with the resources the pair shares (its own footprint
+resources that can name one of the other's, a running item's claims
+included; `paths_overlap` for `path:` ones). `step` journals them on the
+start as `scored_against` (an additive field; `ScoredAgainst` lives in
+`conduct.rs`, the library, so `worker_brief` can take it). The brief
+writes one `Speculative:` line from the start itself, so a resumed or
+unlaunched run's brief says it too, and its launch row is `speculative`
+when its start says so. `context` appends the same line to the item
+section (never cut), and a `Landed first:` line per scored-against item
+journaled `finish … landed` after the start: the shared files from that
+item's last report's paths, until the run's branch contains the
+landing's `merge` commit (else the finish's head). `land` is unchanged:
+no hold, no draft, no refusal, as Nick ruled.
+
+Not expected: the planner's `Soft` edge line reads `<item> scored
+against <other>: …` instead of `… lands after …`, and `plan.v1.json`'s
+descriptions (from `wave.rs`) were reworded and re-blessed with the
+planner's docs, as the same promise. The plan's text row
+`speculative 2 (lands after 1)` and `status`'s `after` lines are left
+to 0052, which renames them.
+
+Coordinated: no peers (this run's announce from the journal on
+2026-12-20, before its next edit: no other open start of its course).
+
+Guard: `a_speculative_item_is_told_what_it_was_scored_against_and_lands_when_it_passes`
+in `crates/shuyi-crew/tests/course.rs` (start, brief, `context` before
+and after the peer lands, `land` before its edge's item, exit 0), and
+`a_speculative_items_brief_names_what_it_was_scored_against` with the
+clean brief's check in `conduct.rs`.
+
+Follow-ups: 0052 (the plan's text row and `status`'s `after` still say
+"lands after").

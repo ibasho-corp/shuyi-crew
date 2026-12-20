@@ -107,6 +107,13 @@ Each line is a JSON object, its schema
   0089: its run reads needs-you on the pane from an `ask` until an
   `answered`, a `session` or a `finish` of its start), each with its own
   fields (the schema).
+- A `start` that `step` made for an item the plan admitted as
+  speculative carries `scored_against` (ticket 0125): each item of its
+  `Soft` edges, with the resources the pair shares (`path:<path>` for a
+  file, else the resource's id; empty when the score came from a shared
+  word). A clean item's start has none. Its brief and `context` name
+  them; it lands when it passes, before or after them, and nothing
+  holds its landing.
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the

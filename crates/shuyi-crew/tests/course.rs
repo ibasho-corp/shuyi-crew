@@ -981,3 +981,143 @@ fn a_step_fetches_origin_for_a_project_landing_by_pull_request() {
         git(&dir, &["rev-parse", "origin/main"])
     );
 }
+
+// ---- A speculative item is told what it was scored against (0125) ---------
+
+/// `ready` share the `Semantic` resource `save-format` at 300 permille,
+/// the score from which an item runs only as speculative, each writing a
+/// file of its own; committed, so the checkout stays clean for `land`.
+fn sharing(dir: &Path, ready: &[&str]) {
+    for id in ready {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [{"id": "save-format", "kind": {"Semantic": 300}, "reasons": ["named"]}],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "footprints"]);
+}
+
+/// `item`'s worker, in `worktree`: its file committed, its report
+/// journaled.
+fn work(worktree: &Path, item: &str) {
+    fs::create_dir_all(worktree.join("src")).unwrap_or_else(|e| panic!("{e}"));
+    write(worktree, &format!("src/{item}.rs"), "// done\n");
+    git(worktree, &["add", "."]);
+    git(worktree, &["commit", "--quiet", "-m", item]);
+    let report = json!({
+        "schema": "shuyi-crew/work-report/v1",
+        "item": item,
+        "failed": [], "skipped": [], "unverified": [], "outside_scope": [],
+        "changed": [format!("src/{item}.rs")],
+        "acceptance": [{"line": "it works", "result": "pass", "ref": "test a"}],
+        "questions": [], "proposed": [],
+        "subagents": {"total": 0, "most_at_once": 0},
+        "problems": [],
+    });
+    let file = worktree.with_extension("report.json");
+    fs::write(&file, report.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    ok(
+        worktree,
+        &["report", item, "--file", &file.to_string_lossy()],
+    );
+}
+
+/// The item section of `item`'s pack.
+fn item_section(dir: &Path, item: &str) -> String {
+    ok(dir, &["context", item, "--section", "item"])
+}
+
+/// `step` admits 0001 clean and 0002 and 0003 as speculative: their
+/// starts carry `scored_against`, with the items and the resource they
+/// share, and their briefs and `context` say it; 0001's say nothing of
+/// it. 0002 lands while 0001 still runs, exit 0, with no hold and no
+/// draft; then 0003's `context` names 0002 and what it changed, until
+/// 0003's branch has merged it (ticket 0125).
+#[test]
+fn a_speculative_item_is_told_what_it_was_scored_against_and_lands_when_it_passes() {
+    let dir = folder("speculative");
+    let ids = ["0001", "0002", "0003"];
+    project(&dir, &launchable(), &ids);
+    sharing(&dir, &ids);
+    let first = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&first["launches"]), ids, "{first}");
+    let launches = first["launches"].as_array().cloned().unwrap_or_default();
+    let speculative: Vec<bool> = launches
+        .iter()
+        .map(|l| l["speculative"].as_bool().unwrap_or_default())
+        .collect();
+    assert_eq!(speculative, [false, true, true], "{first}");
+    let starts: Vec<Value> = events(&dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "start")
+        .collect();
+    assert_eq!(starts[0].get("scored_against"), None, "{}", starts[0]);
+    assert_eq!(
+        starts[1]["scored_against"],
+        json!([{"item": "0001", "resources": ["save-format"]}])
+    );
+    let third = starts[2]["scored_against"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let against: Vec<&str> = third.iter().filter_map(|a| a["item"].as_str()).collect();
+    assert_eq!(against, ["0001", "0002"], "{}", starts[2]);
+    // The journal's schema takes the new field.
+    for start in &starts {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/journal-event.v1.json");
+        let schema: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")))
+                .unwrap_or_else(|e| panic!("{e}"));
+        let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+        assert!(validator.is_valid(start), "{start}");
+    }
+
+    let brief = |n: usize| {
+        let path = launches[n]["brief"].as_str().unwrap_or_default();
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    assert!(!brief(0).contains("Speculative"), "{}", brief(0));
+    assert!(
+        brief(1).contains("- **Speculative:** you were scored against `0001` on `save-format`."),
+        "{}",
+        brief(1)
+    );
+    assert!(brief(1).contains("merge main then"), "{}", brief(1));
+    assert!(!item_section(&dir, "0001").contains("Speculative"));
+    let pack = ok(&dir, &["context", "0002"]);
+    assert!(
+        pack.contains("you were scored against `0001` on `save-format`"),
+        "{pack}"
+    );
+    assert!(!pack.contains("Landed first"), "{pack}");
+
+    // 0002 lands while 0001, which it was scored against, still runs.
+    let worktree = |n: usize| PathBuf::from(launches[n]["worktree"].as_str().unwrap_or_default());
+    work(&worktree(1), "0002");
+    // `acked` asserts exit 0: no hold, no queue.
+    let said = acked(&worktree(1), &["land", "0002"]);
+    assert!(said.starts_with("landed 0002 on main"), "{said}");
+    ok(&worktree(1), &["journal", "finish", "0002", "landed"]);
+
+    // 0003 is told 0002 landed and what it changed, until it merges main.
+    let told = item_section(&dir, "0003");
+    assert!(
+        told.contains("- **Landed first:** `0002` landed (E"),
+        "{told}"
+    );
+    assert!(
+        told.contains("it changed none of the files you share"),
+        "{told}"
+    );
+    assert!(told.contains("Merge main now"), "{told}");
+    assert!(!item_section(&dir, "0002").contains("Landed first"));
+    git(&worktree(2), &["merge", "--quiet", "--no-edit", "main"]);
+    let merged = item_section(&dir, "0003");
+    assert!(!merged.contains("Landed first"), "{merged}");
+    assert!(
+        merged.contains("you were scored against `0001`"),
+        "{merged}"
+    );
+}

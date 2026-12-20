@@ -10,6 +10,15 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A speculative item is told what it was scored against (0125): `step`
+  journals its start with `scored_against` (each item of its `Soft`
+  edges and the resources the pair shares), its brief says to keep its
+  changes there small and to merge main when told one of them landed,
+  and `shuyi-crew context` prints the same in its item section, with a
+  `Landed first:` line for each of those items that landed until its
+  branch contains the landing. It lands when it passes, before or after
+  them: the plan's `Soft` edge's line says `scored against`, no longer
+  `lands after`.
 - `shuyi-crew announce` run in a worktree whose branch has an open
   start finds its peers in the journal: every other open start of the
   course (of the clone when none runs) is told at the session handle its

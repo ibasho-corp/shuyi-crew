@@ -87,6 +87,8 @@ pub struct Event {
     pub kind: Kind,
 }
 
+pub use shuyi_crew::conduct::ScoredAgainst;
+
 /// What an event says happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -112,6 +114,11 @@ pub enum Kind {
         /// The effort its worker was launched at, when `step` started it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// For an item `step` started as speculative (ticket 0125), each
+        /// item of its `Soft` edges in the plan, with the resources the
+        /// pair shares; a clean item's start has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scored_against: Vec<ScoredAgainst>,
     },
     /// A session of `item` ended with `outcome`, one of [`Outcome`]'s
     /// words. Only `landed` and `abandoned` (and a word from an older
@@ -1565,6 +1572,7 @@ impl Locked<'_> {
                 parent: with.parent.clone(),
                 harness: with.launch.as_ref().map(|(h, _)| h.clone()),
                 effort: with.launch.as_ref().map(|(_, e)| e.clone()),
+                scored_against: with.scored_against.clone(),
             },
             writer,
         )?;
@@ -1894,6 +1902,8 @@ pub struct StartWith {
     /// The harness and the effort `step` launches its worker in and at
     /// (ticket 0102).
     pub launch: Option<(String, String)>,
+    /// What a speculative item was scored against (ticket 0125).
+    pub scored_against: Vec<ScoredAgainst>,
 }
 
 /// Which open start a `finish` closes.
@@ -2300,6 +2310,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            scored_against: Vec::new(),
         }
     }
 

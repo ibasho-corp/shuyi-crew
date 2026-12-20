@@ -32,6 +32,13 @@ turns long, and the worker reads it itself.
 - **The data line**, once, as above.
 - **Where:** your worktree `<path>`, your branch `t<id>-<slug>`, your
   item `<item>`. Its start is written; never start another.
+- **Speculative** (ticket 0125), only for an item `step` started as
+  speculative (its start's `scored_against`; a clean item's brief has
+  no such line): it was scored against `<item>` on `<resources>`; that
+  item may land first; keep its changes to those files small and in few
+  places; when told one of them landed, merge main then and rerun the
+  checks. It lands when it passes, before or after them. Its `context`
+  prints the same.
 - **Tell your course's other runs** (ticket 0124), before your first
   edit of the item's files: `shuyi-crew announce <item> --json` in your
   worktree. It finds them in the journal (the other open starts of the
