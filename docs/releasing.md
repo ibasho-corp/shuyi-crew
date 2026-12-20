@@ -36,7 +36,19 @@ project to move its pin**, and a project moves its pin when it chooses.
    crates.io token.
 4. **Tag** the published commit `v<version>` (annotated), push the tag,
    and publish a GitHub release from it carrying the changelog's section.
-5. **The watchers are woken.** Publishing the release runs
+5. **Studio's pointer moves to the tag.** Teammates get only released
+   versions of Shuyi Studio (Nick, 2026-12-19; ticket 0117): the
+   marketplace, `.claude-plugin/marketplace.json`, names the plugin at
+   the newest release tag whose tree holds `studio/`, as a `git-subdir`
+   source (`"ref": "v<version>"`). Right after the tag is pushed, a PR
+   sets that `ref` to it; until then the ticket lint fails on every
+   branch, so the release isn't left half done. Never before the tag: a
+   `ref` naming a tag that doesn't exist breaks every teammate's update.
+   Before the first release that holds `studio/` (0.3.0), the entry is
+   the marketplace's own `./studio`, as there is nothing released to
+   name; that release's pointer PR makes it the `git-subdir` source,
+   which `cargo xtask ticket-lint` prints in full.
+6. **The watchers are woken.** Publishing the release runs
    `notify-dependents.yml`: it starts each `DEPENDENT_WORKFLOWS` line's
    watcher (today the engine's `crew-watch.yml`) with `crew_sha`, the
    tagged commit. Each push to `main` does the same, so before a

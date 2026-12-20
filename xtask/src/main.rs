@@ -692,6 +692,10 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
         report
             .errors
             .extend(xtask::changelog::check_repository(root));
+        // Teammates get only released versions of Studio (ticket 0117).
+        report
+            .errors
+            .extend(xtask::marketplace::check_repository(root));
     }
     for warning in &report.warnings {
         eprintln!("warning: {warning}");

@@ -29,8 +29,9 @@ marketplace, and installs and updates the `shuyi-crew` it calls itself.
    Where Rust's cargo isn't installed, the band says so and names
    rustup.rs.
 
-**Updates.** Turn on auto-update once, and a new version of the plugin
-arrives by itself: `/plugin, Marketplaces, shuyi-crew, Enable
+**Updates.** Only released versions reach you: the marketplace names
+the newest release, never what is merged on `main` in between. Turn on
+auto-update once, and each new release of the plugin arrives by itself: `/plugin, Marketplaces, shuyi-crew, Enable
 auto-update` (Claude Code leaves it off for a marketplace like this one,
 and the band asks once). A project can offer Studio to everyone in it,
 auto-update on, with `shuyi-crew init studio`, which writes the lines
