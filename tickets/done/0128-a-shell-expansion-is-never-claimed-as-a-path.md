@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0128 — A shell expansion is never claimed as a path
@@ -57,16 +57,38 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A Bash `git add "tickets/open/$t.md" && git commit` through the
+- [x] A Bash `git add "tickets/open/$t.md" && git commit` through the
       hook claims the staged file's real path and no `$t` path (a test;
       also a PowerShell `$env:` and a cmd `%t%` form).
-- [ ] `claim` of `path:a/$x.md` is refused, naming the path (a test).
-- [ ] A claims file holding such a path is handled as the completion
+- [x] `claim` of `path:a/$x.md` is refused, naming the path (a test).
+- [x] A claims file holding such a path is handled as the completion
       notes say (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - As in the criteria.
 
 ## Completion notes
+
+`added` (`hook.rs`) leaves out a `git add` word holding `$`, a backtick
+or `%NAME%`, in every shell the hook reads; the commit hook's claim is
+then the worktree's status, which names what the add stages.
+`claim::claim`, which every writer of a claim calls, refuses a `path:`
+resource holding one of them, naming the path, and writes nothing.
+
+The stored claim: of the two ways Scope offers, the next `claim` of its
+run lets go of it (under the store's lock, with a `release` event whose
+`why` says so, and a note); `land` and `status` are unchanged. Another
+run's claim leaves it alone.
+
+Not expected: the refusal reads the text alone, as Scope asks, so a file
+really named with `$`, a backtick or `%…%` can't be claimed or committed
+in a Crew project until 0154. A `%` alone (`100%.md`) is taken.
+
+Guard: `a_git_add_of_a_shell_expansion_claims_the_staged_file_never_the_word`
+and `claim_refuses_a_path_with_a_shell_expansion_and_lets_go_of_a_stored_one`
+in `crates/shuyi-crew/tests/hook.rs`, and `added`'s unit test in `hook.rs`.
+
+Follow-ups: 0154 (a real file whose name holds a shell character can be
+claimed).
