@@ -52,7 +52,11 @@ credential is ever typed by the session.
   (0048 assumed Codex starts a plugin's stdio server in the workspace, and
   reads a `cwd` from the statusline state's `_meta`), and that the
   `row`, `badge` and `text` elements draw at the client's
-  `ui_extensions_version`.
+  `ui_extensions_version`. Check that Codex lists the tool from its
+  `_meta["openai/ui"].entrypoints` (the shape its `create-statusline`
+  skill states, read 2026-12-20), and what a release that still has the
+  custom status line as an experiment asks first (0048's README says
+  `/experimental`, then a restart, unseen).
 - Install the plugin in the ChatGPT desktop app and see whether an MCP
   Apps `thread` panel renders in a Codex thread. If it does, write a
   ticket for the panel; if not, record what was seen.

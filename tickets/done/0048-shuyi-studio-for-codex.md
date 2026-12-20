@@ -208,8 +208,8 @@ Codex's files, so Claude Code reads only its own.
 
 `shuyi-crew mcp` (`crates/shuyi-crew/src/mcp.rs`) is JSON-RPC over
 stdio with no new dependency. Its one tool, `status_line`, is Codex's
-statusline entrypoint (`_meta["openai/ui"]`), and each `resources/read`
-answers a UI tree from the board `status --pane` reads, now shared as
+statusline entrypoint (`_meta["openai/ui"].entrypoints`), and each
+`resources/read` answers a UI tree from the board `status --pane` reads, now shared as
 `status::pane_snapshot`. Codex's badges have five colours, not the
 pane's six, so a snag is a cross in the colour of needs-you. Codex pulls
 the line about once a second rather than being pushed, so "updates when
@@ -241,6 +241,16 @@ first edit after the pause, and their replacement workers
 `main.rs`'s SUBCOMMANDS, a plain merge; released 43 claims that merging
 `origin/main` had taken (0145).
 
+CodeRabbit's review of the pull request: the tool's metadata now has
+the `entrypoints` list Codex's `create-statusline` skill states (it was
+`type` and `resourceUri` directly under `openai/ui`, which Codex would
+have passed over); a line past the cap is skipped without being kept; a
+read no longer makes a store the project doesn't have; and a folder's
+remembered root is asked of git again once the folder lies in another
+checkout. That the hook checks only the first `git commit` of a shell
+call is 0044's, in every harness: 0139.
+
 Follow-ups: 0140 (Studio checked in a real Codex, needs Nick's sign-in),
-0145 (a merge of main claims only the branch's own paths), 3751 and
-0051 (the question forms).
+0145 (a merge of main claims only the branch's own paths), 0139 (the
+commit hook checks every commit of a shell call), 3751 and 0051 (the
+question forms).

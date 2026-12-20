@@ -209,11 +209,20 @@ fn the_status_line_reads_the_store_and_follows_a_journal_event() {
     assert_eq!(tools[0]["name"], "status_line");
     assert_eq!(
         tools[0]["_meta"]["openai/ui"],
-        json!({"type": "statusline", "resourceUri": "ui://shuyi-studio/status-line"})
+        json!({"entrypoints": [
+            {"type": "statusline", "resourceUri": "ui://shuyi-studio/status-line"}
+        ]})
     );
 
-    // No course: an empty line.
+    // No course: an empty line, in words too, and neither read makes the
+    // store the project doesn't have yet.
     assert_eq!(server.line(&json!({})), Value::Null);
+    let call = server.ask("tools/call", &json!({"name": "status_line"}));
+    assert_eq!(call["result"]["isError"], false, "{call}");
+    assert!(
+        !dir.join(".git").join("shuyi-crew").exists(),
+        "a read made the store"
+    );
 
     // A course of two, one at work and one landed.
     append(
@@ -307,6 +316,34 @@ fn the_thread_cwd_codex_hands_a_read_names_the_project() {
     let meta =
         json!({"com.openai/codex-statusline-state": {"thread": {"cwd": dir.to_string_lossy()}}});
     assert_eq!(words(&server.line(&meta)), "● 0 of 1 landed");
+}
+
+/// A folder that comes to lie in another checkout is asked of git again:
+/// the line never draws the board of the project it was in before.
+#[test]
+fn a_folder_that_becomes_another_checkout_draws_its_own_board() {
+    let dir = folder("moved");
+    project(&dir);
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "course", "goal": "0001", "items": ["0001"], "fill": false}),
+    );
+    append(
+        &dir,
+        "t0001-a",
+        &json!({"kind": "start", "item": "0001", "worktree": "elsewhere"}),
+    );
+    let inner = dir.join("inner");
+    fs::create_dir_all(&inner).unwrap_or_else(|e| panic!("{e}"));
+    let away = outside("moved");
+    let mut server = Server::start(&away);
+    server.init();
+    let meta = json!({"com.openai/codex-statusline-state": {"cwd": inner.to_string_lossy()}});
+    assert_eq!(words(&server.line(&meta)), "● 0 of 1 landed");
+    // `inner` becomes a project of its own, with no piece on its board.
+    project(&inner);
+    assert_eq!(server.line(&meta), Value::Null);
 }
 
 #[test]

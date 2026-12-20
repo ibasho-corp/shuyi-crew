@@ -3,7 +3,7 @@
 //! runtime and no MCP crate.
 //!
 //! It offers one thing today: Codex's terminal status line. Codex finds it
-//! as a tool whose `_meta["openai/ui"]` names a `statusline` resource, and
+//! as a tool whose `_meta["openai/ui"].entrypoints` names a `statusline` resource, and
 //! reads that resource with `resources/read` about once a second; each read
 //! answers the store-only snapshot of `status --pane` (ticket 0045) as a
 //! UI tree: a dot per piece in its state's colour, "3 of 13 landed", and
@@ -20,10 +20,11 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 use shuyi_crew::git;
-use shuyi_crew_plan::{Pane, RunState};
+use shuyi_crew_plan::{Pane, PaneInput, RunState};
 
 use crate::config;
 use crate::status;
+use crate::store;
 
 /// The `mcp` lines of the help.
 pub const HELP: &str = "\
@@ -76,10 +77,18 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// The server: the folder it started in, and each folder's project root.
+/// The server: the folder it started in, and each folder's worktree root
+/// as git last gave it.
 pub struct Server {
     here: PathBuf,
-    roots: HashMap<PathBuf, Option<PathBuf>>,
+    roots: HashMap<PathBuf, Root>,
+}
+
+/// A folder's worktree root, and the folder whose `.git` was the nearest
+/// above it when git was asked: a root is good only while that still is.
+struct Root {
+    marker: Option<PathBuf>,
+    top: Option<PathBuf>,
 }
 
 impl Server {
@@ -103,9 +112,8 @@ impl Server {
                 return Ok(());
             }
             if line.len() > LINE_CAP && line.last() != Some(&b'\n') {
-                // Too long: skip to its end, and say so.
-                let mut rest = Vec::new();
-                input.read_until(b'\n', &mut rest)?;
+                // Too long: skip to its end, keeping none of it, and say so.
+                skip_line(&mut input)?;
                 write_line(out, &error(&Value::Null, -32600, "the message is too long"))?;
                 continue;
             }
@@ -223,12 +231,40 @@ impl Server {
         let dir = state_cwd(&params["_meta"][CODEX_STATE])
             .filter(|d| d.is_dir())
             .unwrap_or_else(|| self.here.clone());
-        let top = self
-            .roots
-            .entry(dir.clone())
-            .or_insert_with(|| toplevel(&dir))
-            .clone()?;
+        // Git is asked once per folder, and again when the folder comes to
+        // lie in another checkout (one made, moved or removed there): a
+        // root remembered past that would draw another project's board.
+        let marker = nearest_git(&dir);
+        let known = self.roots.get(&dir).filter(|r| r.marker == marker);
+        let top = if let Some(root) = known {
+            root.top.clone()
+        } else {
+            let top = toplevel(&dir);
+            let root = Root {
+                marker,
+                top: top.clone(),
+            };
+            self.roots.insert(dir, root);
+            top
+        }?;
         top.join(config::FILE).is_file().then_some(top)
+    }
+}
+
+/// Reads `input` past the end of the line it is in, keeping none of it:
+/// however long the line, the memory it takes is the reader's buffer.
+fn skip_line(input: &mut impl BufRead) -> io::Result<()> {
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(());
+        }
+        let end = buffer.iter().position(|b| *b == b'\n');
+        let taken = end.map_or(buffer.len(), |i| i + 1);
+        input.consume(taken);
+        if end.is_some() {
+            return Ok(());
+        }
     }
 }
 
@@ -240,7 +276,9 @@ fn status_tool() -> Value {
         "description": DESCRIPTION,
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"readOnlyHint": true, "openWorldHint": false},
-        "_meta": {"openai/ui": {"type": "statusline", "resourceUri": STATUS_URI}},
+        "_meta": {"openai/ui": {"entrypoints": [
+            {"type": "statusline", "resourceUri": STATUS_URI},
+        ]}},
     })
 }
 
@@ -261,6 +299,14 @@ fn state_cwd(state: &Value) -> Option<PathBuf> {
     }
 }
 
+/// The nearest folder at or above `dir` that holds a `.git`, a file or a
+/// folder: read from the disk alone, to tell when to ask git again.
+fn nearest_git(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
 /// The root of the worktree `dir` is in, `None` outside one or without git.
 fn toplevel(dir: &Path) -> Option<PathBuf> {
     let out = git::run(dir, &["rev-parse", "--show-toplevel"]).ok()?;
@@ -268,11 +314,17 @@ fn toplevel(dir: &Path) -> Option<PathBuf> {
     (out.status.success() && !top.is_empty()).then(|| PathBuf::from(top))
 }
 
-/// The snapshot, `None` when the store can't be read (said on stderr).
+/// The snapshot, `None` when the store can't be read (said on stderr). A
+/// read never makes the store: where none is yet, the board is empty.
 fn snapshot(root: &Path) -> Option<Pane> {
-    status::pane_snapshot(root, None)
-        .map_err(|e| eprintln!("shuyi-crew: mcp: the status line is empty: {e}"))
-        .ok()
+    let stored = git::common_dir(root).map(|dir| dir.join(store::DIR).is_dir());
+    match stored {
+        Ok(false) => Ok(shuyi_crew_plan::pane(&PaneInput::default())),
+        Ok(true) => status::pane_snapshot(root, None),
+        Err(e) => Err(e),
+    }
+    .map_err(|e| eprintln!("shuyi-crew: mcp: the status line is empty: {e}"))
+    .ok()
 }
 
 /// The states in the band's order, each with its badge's colour and its
@@ -500,5 +552,35 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(unknown["id"], 7);
         assert_eq!(unknown["error"]["code"], -32601);
+    }
+
+    /// A line past the cap is refused and none of it kept: the reader
+    /// hands it over a few bytes at a time, and the next request is
+    /// answered.
+    #[test]
+    fn a_line_too_long_is_skipped_and_the_next_request_answered() {
+        let mut input = vec![b'x'; LINE_CAP + 4096];
+        input.extend_from_slice(b"\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n");
+        let mut out = Vec::new();
+        let mut s = Server::new(std::env::temp_dir());
+        let small = io::BufReader::with_capacity(64, input.as_slice());
+        assert!(s.serve(small, &mut out).is_ok());
+        let answers: Vec<Value> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        assert_eq!(answers.len(), 2, "{answers:?}");
+        assert_eq!(answers[0]["error"]["code"], -32600);
+        assert_eq!(answers[1]["id"], 1);
+        assert!(answers[1]["result"].is_object());
+
+        // The skip stops at the line's end, or at the input's.
+        let mut rest = io::BufReader::with_capacity(4, &b"abcdefghij\nnext"[..]);
+        assert!(skip_line(&mut rest).is_ok());
+        let mut left = String::new();
+        assert!(rest.read_to_string(&mut left).is_ok());
+        assert_eq!(left, "next");
+        let mut ended = io::BufReader::with_capacity(4, &b"no end"[..]);
+        assert!(skip_line(&mut ended).is_ok());
     }
 }

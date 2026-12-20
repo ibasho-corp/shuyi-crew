@@ -70,7 +70,9 @@ marketplace; start a new session after. Then:
 - **Pick the status line** with `/statusline`, *Choose a status line
   provider*, Shuyi Studio: a dot per piece in its state's colour, "3 of
   13 landed", "1 needs you". It reads Shuyi Crew's store about once a
-  second and runs none of the project's commands.
+  second and runs none of the project's commands. A Codex release that
+  still has custom status lines as an experiment (0.177.4) wants it
+  turned on in `/experimental`, and a restart, first.
 
 The hooks are `PreToolUse` on `apply_patch` (the edit's claim check,
 5 s) and on `Bash` (a `git commit`'s claim, 30 s; any other command

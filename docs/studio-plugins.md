@@ -269,8 +269,9 @@ other's:
   3719's floor hook join this file in the same one-line form.
 - **The status line**, `shuyi-crew mcp`, a stdio MCP server with no
   async runtime and no MCP crate. Its one tool, `status_line`, carries
-  `_meta["openai/ui"]: {"type": "statusline", "resourceUri":
-  "ui://shuyi-studio/status-line"}`, which Codex's `/statusline` lists as
+  `_meta["openai/ui"]: {"entrypoints": [{"type": "statusline",
+  "resourceUri": "ui://shuyi-studio/status-line"}]}`, which Codex's
+  `/statusline` lists as
   *Shuyi Studio*; Codex then reads that resource about once a second
   (300 ms after a change of thread, 1 s after each read) and draws the
   UI tree it answers: a `row` of one `badge` per state holding a dot per
@@ -284,7 +285,10 @@ other's:
   else the server's own folder. With no piece on the board the tree is
   `null`, which clears the line; in a repository without a
   `shuyi-crew.ron` the server offers no tool and its line is empty. It
-  sends nothing off the machine and changes no state.
+  sends nothing off the machine and changes no state: a read never makes
+  the store a project doesn't have yet, and a folder that comes to lie
+  in another checkout is asked of git again, so the line never draws the
+  board of the project it was in before.
 - **The waiting questions as forms** wait for 3751's `questions --json`:
   3751 adds them to this server, as elicitation forms, one at a time,
   through a tool the chat calls, offering only the questions marked

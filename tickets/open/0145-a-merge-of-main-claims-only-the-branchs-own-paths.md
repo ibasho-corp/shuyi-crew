@@ -49,9 +49,15 @@ None.
 **In:**
 - When a merge is in progress (`MERGE_HEAD` exists), the commit's claim
   (`claim --staged`, and the hook's commit check that calls it) takes
-  only the staged paths whose content differs from every merged parent's
-  tree, the paths the merge's own resolution or this branch changed,
-  never one whose staged content equals `MERGE_HEAD`'s.
+  only the staged paths whose entry, its content and its file mode,
+  differs from every merged parent's tree: the paths the merge's own
+  resolution or this branch changed, never one whose staged entry equals
+  `MERGE_HEAD`'s. A path staged with `MERGE_HEAD`'s content and another
+  mode (the executable bit) is changed, and claimed.
+- A path the hook reads as staged by the command itself before its
+  commit (`git add x && git commit`) is still checked as today: the
+  merge case narrows what a merge brought in, never what the command
+  adds.
 - The same for a `git merge` command the hook reads that commits at once
   (no conflict): its claim takes only the branch's own paths.
 - Such a commit is not refused for a path the merge brings in that
@@ -76,7 +82,14 @@ None.
       changed only `c`, with a conflict on `c` resolved, claims `c` only.
 - [ ] A merge that commits at once claims none of the merged branch's
       paths.
-- [ ] A conflict resolved on a path both changed claims it.
+- [ ] A conflict on a path both changed, resolved to content or a mode
+      that differs from the merged branch's, claims it; resolved to the
+      merged branch's own version, it doesn't, as the run then changes
+      nothing there.
+- [ ] A path staged with the merged branch's content and another file
+      mode is claimed.
+- [ ] `git add <a path the merge didn't bring> && git commit`, during a
+      merge, still checks that path.
 - [ ] Committing a merge of `main` that brings in a path another run
       holds is not refused and journals no edge.
 - [ ] A branch's own change to a held path, staged in the same merge, is
@@ -85,7 +98,7 @@ None.
 
 ## Tests required
 
-- `tests/hook.rs`: the five cases above on a fixture repository, as the
+- `tests/hook.rs`: the cases above on a fixture repository, as the
   hook's `git commit` and `git merge` see them, and `claim --staged`
   directly.
 
