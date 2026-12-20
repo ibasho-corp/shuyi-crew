@@ -10,6 +10,24 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `shuyi-crew journal --handoff` prints a worker's state, written from
+  the journal and the claims, never the chat, and keeps it beside the
+  store. `shuyi-crew hook` takes the compaction events (Claude Code's
+  `PreCompact` and `SessionStart` on `compact`, Codex's `SessionStart`,
+  Grok Build's `preCompact` and the `postToolUse` after it): the
+  compaction is journaled, which expires the worker's read id, and the
+  handoff is re-injected once. It takes the sub-agent ceiling too: a
+  spawn past the item's `agents` less one is refused with the brief's
+  sentence (Claude Code's `Agent`, Codex's `spawn_agent`, Grok Build's
+  `subagentStart`), and `step` journals each item's `agents` on its
+  `start` (0042).
+- `watch --until-event` ends on a `conflict`, `cleared` or `overlap`
+  only where one side is a run of the course in force (with no course, a run of
+  this clone): the others are journaled and wake nobody, and the stop
+  hook counts the same events. Past 40 events it prints a count per
+  kind, not a line each. Under `--fetch`, a branch whose pull request is
+  merged or closed at the tip `origin` has, with none open, is no other
+  clone's run, though its claim ref is still on `origin` (0121).
 - The watcher sees two runs on one file before either commits (0126):
   each pass reads each run's worktree (committed since its fork,
   staged, unstaged and untracked), maps the paths to resources as a

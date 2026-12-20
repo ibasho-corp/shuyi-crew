@@ -29,6 +29,7 @@ use crate::claim;
 use crate::config;
 use crate::git;
 use crate::live;
+use crate::rehydrate;
 use crate::stophook;
 use crate::store::{Store, Writer};
 
@@ -80,12 +81,27 @@ impl Harness {
     /// The events it takes, by the harness's own names.
     pub fn events(self) -> &'static [(&'static str, Event)] {
         match self {
-            Harness::ClaudeCode | Harness::Codex => {
-                &[("PreToolUse", Event::PreToolUse), ("Stop", Event::Stop)]
-            }
+            Harness::ClaudeCode => &[
+                ("PreToolUse", Event::PreToolUse),
+                ("Stop", Event::Stop),
+                ("PreCompact", Event::PreCompact),
+                ("SessionStart", Event::SessionStart),
+                ("SubagentStart", Event::SubagentStart),
+                ("SubagentStop", Event::SubagentStop),
+            ],
+            Harness::Codex => &[
+                ("PreToolUse", Event::PreToolUse),
+                ("Stop", Event::Stop),
+                ("SessionStart", Event::SessionStart),
+                ("SubagentStop", Event::SubagentStop),
+            ],
             Harness::GrokBuild => &[
                 ("preToolUse", Event::PreToolUse),
                 ("beforeShellExecution", Event::BeforeShell),
+                ("preCompact", Event::PreCompact),
+                ("postToolUse", Event::PostToolUse),
+                ("subagentStart", Event::SubagentStart),
+                ("subagentStop", Event::SubagentStop),
             ],
         }
     }
@@ -100,6 +116,18 @@ pub enum Event {
     BeforeShell,
     /// The conductor's turn ends (3732's stop hook).
     Stop,
+    /// Before a compaction: the handoff is written (ticket 0042).
+    PreCompact,
+    /// A session starts; on `compact`, the state is re-injected.
+    SessionStart,
+    /// After a tool ran (Grok Build's): the re-inject a `preCompact`
+    /// recorded, once.
+    PostToolUse,
+    /// A sub-agent starts: Grok Build's may refuse it (the ceiling);
+    /// Claude Code's binds the spawn it was let through as.
+    SubagentStart,
+    /// A sub-agent stops: its record goes.
+    SubagentStop,
 }
 
 impl Event {
@@ -333,6 +361,11 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         commands: &config.commands,
     };
     let done = match event {
+        Event::PreCompact
+        | Event::SessionStart
+        | Event::PostToolUse
+        | Event::SubagentStart
+        | Event::SubagentStop => lifecycle(harness, event, &root, &session, &input),
         Event::Stop => stophook::wakes_on_background_exit(harness.word()).and_then(|wakes| {
             // A harness that wakes the session on a background exit holds
             // no turn: the conductor's watcher wakes it (ticket 0098).
@@ -348,6 +381,13 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
             let tool = input["tool_name"].as_str().unwrap_or_default();
             let tool_input = &input["tool_input"];
             match (harness, tool) {
+                // The sub-agent ceiling (ticket 0042).
+                (Harness::ClaudeCode, "Agent" | "Task") | (Harness::Codex, "spawn_agent") => {
+                    let key = input["tool_use_id"]
+                        .as_str()
+                        .map_or_else(|| fresh_key(&session), str::to_owned);
+                    ceiling(&root, &input, &key, None)
+                }
                 (Harness::ClaudeCode | Harness::Codex, "Bash") | (Harness::GrokBuild, "Shell") => {
                     call.shell(tool_input["command"].as_str().unwrap_or_default())
                 }
@@ -367,6 +407,109 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         }
     };
     done.unwrap_or_else(once)
+}
+
+/// The input's `agent_id`: the sub-agent a hook fires in, when it does
+/// (Claude Code), which a conductor records as its worker's handle.
+fn agent_of(input: &Value) -> Option<&str> {
+    input["agent_id"].as_str().filter(|a| !a.is_empty())
+}
+
+/// A key no other spawn has: the session, the process and the clock.
+fn fresh_key(session: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{session}-{}-{nanos}", std::process::id())
+}
+
+/// The sub-agent ceiling for a spawn recorded as `key`, the sub-agent's
+/// own id `child` when the harness gives it (ticket 0042).
+fn ceiling(root: &Path, input: &Value, key: &str, child: Option<&str>) -> Result<Answer, String> {
+    let writer = crate::store::Writer::here(root);
+    let branch = writer.read_branch()?;
+    Ok(
+        match rehydrate::spawn(root, branch, agent_of(input), key, child)? {
+            Some(refused) => Answer::Deny {
+                agent: refused.agent,
+                user: refused.user,
+            },
+            None => Answer::Nothing,
+        },
+    )
+}
+
+/// The compaction and sub-agent events (ticket 0042). Each reads the store
+/// alone and runs no project command.
+fn lifecycle(
+    harness: Harness,
+    event: Event,
+    root: &Path,
+    session: &str,
+    input: &Value,
+) -> Result<Answer, String> {
+    let agent = agent_of(input);
+    let worker = || -> Result<String, String> {
+        crate::store::Writer::here(root)
+            .read_branch()?
+            .map(str::to_owned)
+            .ok_or_else(|| "HEAD is detached: no worker to hand off".to_owned())
+    };
+    match (harness, event) {
+        (Harness::GrokBuild, Event::PreCompact) => {
+            rehydrate::record_compaction(root, session, &worker()?, agent)?;
+            Ok(Answer::Nothing)
+        }
+        (_, Event::PreCompact) => {
+            rehydrate::handoff(root, &worker()?, agent)?;
+            Ok(Answer::Nothing)
+        }
+        (_, Event::SessionStart) => {
+            // Only a compaction's start re-injects: a new or resumed
+            // session reads `status` itself.
+            if input["source"].as_str() != Some("compact") {
+                return Ok(Answer::Nothing);
+            }
+            Ok(Answer::Context {
+                agent: rehydrate::reinject(root, &worker()?, agent)?,
+                user: None,
+            })
+        }
+        (_, Event::PostToolUse) => Ok(rehydrate::take_compaction(root, session, agent)?.map_or(
+            Answer::Nothing,
+            |agent| Answer::Context { agent, user: None },
+        )),
+        (Harness::GrokBuild, Event::SubagentStart) => {
+            let child = subagent_id(input);
+            let key = child.map_or_else(|| fresh_key(session), str::to_owned);
+            ceiling(root, input, &key, child)
+        }
+        (_, Event::SubagentStart) => {
+            if let Some(child) = agent {
+                rehydrate::bind(root, child)?;
+            }
+            Ok(Answer::Nothing)
+        }
+        (_, Event::SubagentStop) => {
+            let branch = crate::store::Writer::here(root)
+                .read_branch()?
+                .map(str::to_owned);
+            let child = subagent_id(input).or(agent);
+            // The child's id names the record; the spawner's is unknown
+            // here, so the worker's start is the branch's.
+            rehydrate::stopped(root, branch.as_deref(), None, child)?;
+            Ok(Answer::Nothing)
+        }
+        _ => Ok(Answer::Nothing),
+    }
+}
+
+/// The sub-agent's own id in a sub-agent event's input.
+fn subagent_id(input: &Value) -> Option<&str> {
+    ["subagent_id", "agent_id", "id"]
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .filter(|s| !s.is_empty())
 }
 
 /// The folder the hook's input names: its `cwd`, else Grok Build's first

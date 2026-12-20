@@ -4,6 +4,8 @@
 //! each live branch of this clone with them. A run is found by its
 //! exclusive claim ref (`refs/shuyi-crew/claims/res/*`, whose commit names
 //! its branch) or by its open pull request, where `gh` can list them.
+//! A branch whose pull request is merged or closed, at the tip `origin`
+//! still has, is no run (ticket 0121), even with a claim ref left behind.
 //! Nothing is pushed, and nothing is written but those remote-tracking
 //! branches: the journal and messaging stay per clone.
 
@@ -41,6 +43,10 @@ pub struct Remote {
     /// Whether the open pull requests were all read: only then is a
     /// branch still on `origin`, with no claim ref, known to be no run.
     pub prs_read: bool,
+    /// The branches on `origin` whose pull request is merged or closed at
+    /// the tip `origin` has, with none open (ticket 0121): no run, though
+    /// a claim ref may still name them.
+    pub ended: BTreeSet<String>,
 }
 
 impl Remote {
@@ -50,15 +56,18 @@ impl Remote {
     /// branch that is still on `origin` while the pull requests couldn't
     /// be read may be one's head, so it isn't.
     pub fn gone(&self, branch: &str) -> bool {
-        !self.runs.contains_key(branch) && (!self.heads.contains(branch) || self.prs_read)
+        !self.runs.contains_key(branch)
+            && (!self.heads.contains(branch) || self.prs_read || self.ended.contains(branch))
     }
 }
 
-/// An open pull request whose head is a branch on `origin`.
+/// A pull request whose head is a branch on `origin`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pr {
     branch: String,
     url: String,
+    /// Its head's commit, when `gh` gave it.
+    oid: Option<String>,
 }
 
 /// Finds the runs of other clones on `origin` and fetches their branches
@@ -91,7 +100,8 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
             return (None, notes);
         }
     };
-    let (heads, claims) = read_listing(&listed);
+    let (tips, claims) = read_listing(&listed);
+    let heads: BTreeSet<String> = tips.keys().cloned().collect();
 
     let mut runs: BTreeMap<String, Option<String>> = BTreeMap::new();
     if !claims.is_empty() {
@@ -112,9 +122,13 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
         }
     }
 
-    let prs_read = match open_prs(root) {
+    // The branches with an open pull request, once the open ones are read.
+    let mut open = None;
+    let prs_read = match prs(root, "open") {
         Ok((prs, complete)) => {
+            let open = open.get_or_insert_with(BTreeSet::new);
             for pr in prs {
+                open.insert(pr.branch.clone());
                 runs.insert(pr.branch, Some(pr.url));
             }
             if !complete {
@@ -134,9 +148,24 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
         }
     };
 
+    // A branch whose pull request is merged or closed (ticket 0121): a
+    // claim ref a finished run left on `origin` names no live run. Not
+    // read where the open ones weren't: a reopened one would be missed.
+    let ended = match open.map(|open| (prs(root, "closed"), open)) {
+        None => BTreeSet::new(),
+        Some((Ok((closed, _)), open)) => ended(&tips, &open, &closed),
+        Some((Err(e), _)) => {
+            notes.push(format!(
+                "merged and closed pull requests weren't read ({e}): a claim ref's branch \
+                 is watched though its pull request may be merged"
+            ));
+            BTreeSet::new()
+        }
+    };
+
     // A claim on a branch that isn't pushed: its work is in its clone
     // alone, which nothing here can read.
-    runs.retain(|branch, _| branch != main && heads.contains(branch));
+    runs.retain(|branch, _| branch != main && heads.contains(branch) && !ended.contains(branch));
     let branches: Vec<String> = runs.keys().cloned().collect();
     if let Err(e) = git::fetch_branches(root, REMOTE, &branches) {
         notes.push(unread(format!(
@@ -149,24 +178,42 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
             runs,
             heads,
             prs_read,
+            ended,
         }),
         notes,
     )
 }
 
-/// `ls-remote`'s listing read: `origin`'s branches, and its claim refs
-/// with their commits. A pattern of `ls-remote` matches a ref's last
-/// components, so only refs whose full name starts with the prefix
-/// count.
-fn read_listing(listed: &str) -> (BTreeSet<String>, Vec<(String, String)>) {
-    let (mut heads, mut claims) = (BTreeSet::new(), Vec::new());
+/// The branches whose pull request in `closed` (merged or closed) has the
+/// head `tips` gives the branch on `origin`, and that have no pull request
+/// in `open` (ticket 0121). A branch pushed to after its pull request
+/// closed is work again, and stays a run.
+fn ended(
+    tips: &BTreeMap<String, String>,
+    open: &BTreeSet<String>,
+    closed: &[Pr],
+) -> BTreeSet<String> {
+    closed
+        .iter()
+        .filter(|pr| !open.contains(&pr.branch))
+        .filter(|pr| pr.oid.is_some() && tips.get(&pr.branch) == pr.oid.as_ref())
+        .map(|pr| pr.branch.clone())
+        .collect()
+}
+
+/// `ls-remote`'s listing read: `origin`'s branches with their tips, and
+/// its claim refs with their commits. A pattern of `ls-remote` matches a
+/// ref's last components, so only refs whose full name starts with the
+/// prefix count.
+fn read_listing(listed: &str) -> (BTreeMap<String, String>, Vec<(String, String)>) {
+    let (mut heads, mut claims) = (BTreeMap::new(), Vec::new());
     for line in listed.lines() {
         let Some((commit, name)) = line.split_once('\t') else {
             continue;
         };
         let (commit, name) = (commit.trim(), name.trim());
         if let Some(branch) = name.strip_prefix("refs/heads/") {
-            heads.insert(branch.to_owned());
+            heads.insert(branch.to_owned(), commit.to_owned());
         } else if name.starts_with(refs::PREFIX) {
             claims.push((name.to_owned(), commit.to_owned()));
         }
@@ -174,12 +221,13 @@ fn read_listing(listed: &str) -> (BTreeSet<String>, Vec<(String, String)>) {
     (heads, claims)
 }
 
-/// The open pull requests whose head is a branch on `origin`, as `gh pr
-/// list` gives them, and whether the list is whole. `gh` picks the
-/// repository from the clone's remotes, perhaps another than `origin`
-/// (an `upstream`), so a pull request counts only when its head's
-/// repository is `origin`'s: a fork's branch isn't on `origin`.
-fn open_prs(root: &Path) -> Result<(Vec<Pr>, bool), String> {
+/// The pull requests in `state` (`open`, or `closed`, which has the
+/// merged ones too) whose head is a branch on `origin`, as `gh pr list`
+/// gives them, and whether the list is whole. `gh` picks the repository
+/// from the clone's remotes, perhaps another than `origin` (an
+/// `upstream`), so a pull request counts only when its head's repository
+/// is `origin`'s: a fork's branch isn't on `origin`.
+fn prs(root: &Path, state: &str) -> Result<(Vec<Pr>, bool), String> {
     let url = git::text(root, &["remote", "get-url", REMOTE])?;
     let repo = repo_of(&url);
     let limit = PR_LIMIT.to_string();
@@ -187,13 +235,14 @@ fn open_prs(root: &Path) -> Result<(Vec<Pr>, bool), String> {
         "pr",
         "list",
         "--state",
-        "open",
+        state,
         "--limit",
         &limit,
         "--json",
-        "number,url,headRefName,headRepository,headRepositoryOwner",
+        "number,url,headRefName,headRefOid,headRepository,headRepositoryOwner",
     ];
-    let name = "`gh pr list`";
+    let name = format!("`gh pr list --state {state}`");
+    let name = name.as_str();
     let mut command = Command::new("gh");
     command
         .args(args)
@@ -214,7 +263,7 @@ fn open_prs(root: &Path) -> Result<(Vec<Pr>, bool), String> {
     Ok((prs, count < PR_LIMIT))
 }
 
-/// `gh pr list --json number,url,headRefName,headRepository,
+/// `gh pr list --json number,url,headRefName,headRefOid,headRepository,
 /// headRepositoryOwner`'s answer read: the pull requests whose head's
 /// repository is `repo` (`<owner>/<repo>`, any case), and how many it
 /// listed in all.
@@ -250,6 +299,7 @@ fn parse_prs(text: &str, repo: &str) -> Result<(Vec<Pr>, usize), String> {
         prs.push(Pr {
             branch: branch.to_owned(),
             url,
+            oid: field(&["headRefOid"]).map(str::to_owned),
         });
     }
     Ok((prs, list.len()))
@@ -267,7 +317,13 @@ mod tests {
             p = refs::PREFIX
         );
         let (heads, claims) = read_listing(&listed);
-        assert_eq!(heads.into_iter().collect::<Vec<_>>(), ["feature/x", "main"]);
+        assert_eq!(
+            heads.into_iter().collect::<Vec<_>>(),
+            [
+                ("feature/x".to_owned(), "c2".to_owned()),
+                ("main".to_owned(), "c1".to_owned())
+            ]
+        );
         assert_eq!(
             claims,
             [(format!("{}0123456789abcdef", refs::PREFIX), "c3".to_owned())]
@@ -278,7 +334,7 @@ mod tests {
     fn only_a_pull_request_whose_head_is_on_origin_counts() {
         let text = r#"[
             {"number": 7, "url": "https://github.com/o/r/pull/7", "headRefName": "t1",
-             "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "O"}},
+             "headRefOid": "c7", "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "O"}},
             {"number": 8, "url": "https://github.com/o/r/pull/8", "headRefName": "t2",
              "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "fork"}},
             {"number": 9, "headRefName": "t3",
@@ -292,16 +348,62 @@ mod tests {
             [
                 Pr {
                     branch: "t1".to_owned(),
-                    url: "https://github.com/o/r/pull/7".to_owned()
+                    url: "https://github.com/o/r/pull/7".to_owned(),
+                    oid: Some("c7".to_owned()),
                 },
                 Pr {
                     branch: "t3".to_owned(),
-                    url: "#9".to_owned()
+                    url: "#9".to_owned(),
+                    oid: None,
                 },
             ]
         );
         assert!(parse_prs("{}", "o/r").is_err());
         assert!(parse_prs("not json", "o/r").is_err());
+    }
+
+    // Ticket 0121: old branches of finished items, whose claim refs are
+    // still on `origin`, are no runs once their pull request is merged.
+    #[test]
+    fn a_branch_whose_pull_request_is_merged_at_its_tip_is_no_run() {
+        let pr = |branch: &str, oid: Option<&str>| Pr {
+            branch: branch.to_owned(),
+            url: format!("#{branch}"),
+            oid: oid.map(str::to_owned),
+        };
+        let tips: BTreeMap<String, String> = [
+            ("merged", "m1"),
+            ("pushed-after", "p2"),
+            ("reopened", "r1"),
+            ("no-oid", "n1"),
+            ("live", "l1"),
+        ]
+        .into_iter()
+        .map(|(b, c)| (b.to_owned(), c.to_owned()))
+        .collect();
+        let open: BTreeSet<String> = ["reopened".to_owned(), "live".to_owned()].into();
+        let closed = [
+            pr("merged", Some("m1")),
+            pr("pushed-after", Some("p1")),
+            pr("reopened", Some("r1")),
+            pr("no-oid", None),
+            pr("deleted", Some("d1")),
+        ];
+        assert_eq!(
+            ended(&tips, &open, &closed).into_iter().collect::<Vec<_>>(),
+            ["merged"]
+        );
+
+        // An ended branch is gone, its pairs cleared, whatever was read of
+        // the open pull requests.
+        let remote = Remote {
+            runs: BTreeMap::new(),
+            heads: tips.keys().cloned().collect(),
+            prs_read: false,
+            ended: ["merged".to_owned()].into(),
+        };
+        assert!(remote.gone("merged"));
+        assert!(!remote.gone("pushed-after"));
     }
 
     #[test]
@@ -310,6 +412,7 @@ mod tests {
             runs: [("found".to_owned(), None)].into(),
             heads: ["found".to_owned(), "pushed".to_owned()].into(),
             prs_read,
+            ended: BTreeSet::new(),
         };
         // Found: not gone.
         assert!(!remote(true).gone("found"));

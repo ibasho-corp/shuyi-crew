@@ -736,10 +736,12 @@ mod tests {
         let h = matrix();
         let cc = h.harness("claude-code").unwrap_or_else(|e| panic!("{e}"));
         assert!(cc.has(Row::NotifiesOnBackgroundExit));
-        assert!(!cc.has(Row::RefuseSubagentSpawn));
+        // Known since its hook was built and checked (ticket 0042).
+        assert!(cc.has(Row::RefuseSubagentSpawn));
+        assert!(!cc.has(Row::ReportsWaitingForInput));
         let text = text(&h);
         assert!(
-            text.contains("can refuse a sub-agent spawn: to verify"),
+            text.contains("reports a session waiting for input: to verify"),
             "{text}"
         );
     }
