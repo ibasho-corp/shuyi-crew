@@ -258,7 +258,9 @@ fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1
             .push((x, y));
     }
     let mut paths = BTreeMap::new();
-    for path in touched.iter().chain(net.keys()).chain(status.keys()) {
+    // The paths changed now: the net diff and the status. A commit the
+    // range put back changes nothing; the history only says `committed`.
+    for path in net.keys().chain(status.keys()) {
         if path.ends_with('/') || path == WORK_REPORT || paths.contains_key(path) {
             continue;
         }
@@ -628,6 +630,46 @@ mod tests {
         assert!(notes[0].contains("overlaps are kept"), "{notes:?}");
         let read = read_all(&dir, &runs, None, None, &mut notes);
         assert!(read["a"].resources.contains_key("path:x.txt"), "{read:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // `merge-base`'s exit 1, no common commit, is no fork; any other
+    // failure is an error, which leaves the run unread and its pairs as
+    // they were (`read_all`).
+    #[test]
+    fn unrelated_histories_have_no_fork_and_a_git_failure_is_an_error() {
+        let (dir, _store) = store("fork");
+        let git = |args: &[&str]| {
+            let out = git::run(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        let commit = |m: &str| {
+            git(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                m,
+            ]);
+        };
+        git(&["init", "--quiet", "--initial-branch=a"]);
+        commit("a");
+        git(&["switch", "--quiet", "--orphan", "other"]);
+        commit("other");
+        git(&["switch", "--quiet", "a"]);
+        assert_eq!(fork_of(&dir, Some("other")), Ok(None));
+        assert!(fork_of(&dir, Some("a")).is_ok_and(|f| f.is_some()));
+        let err = fork_of(&dir, Some("no-such-ref")).map_err(|e| e.contains("merge-base"));
+        assert_eq!(err, Err(true));
+        let runs: BTreeMap<String, String> =
+            [("a".to_owned(), dir.to_string_lossy().into_owned())].into();
+        let mut notes = Vec::new();
+        assert!(read_all(&dir, &runs, Some("no-such-ref"), None, &mut notes).is_empty());
+        assert!(notes[0].contains("overlaps are kept"), "{notes:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

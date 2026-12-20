@@ -140,8 +140,10 @@ fixed id.
 
 After review: a run whose `resources` command fails, or whose fork git
 can't read, is left unread (its pairs keep their state) rather than
-mapped to its files alone; `committed` means touched by any commit of
-the range (`git log`), not the net diff; a tracked file deleted from the
+mapped to its files alone (a test tells unrelated histories, no fork,
+from a git failure); the paths are those changed now (the net diff and
+the status), and `committed` means touched by any commit of the range
+(`git log`); a tracked file deleted from the
 index and written again is not added, and a resource one side deletes
 is never mechanical. A pair another pass journaled after this pass read
 the worktrees is left to it, and a state journaled before a side's open

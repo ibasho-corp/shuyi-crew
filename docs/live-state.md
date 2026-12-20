@@ -702,10 +702,12 @@ so a watcher that died is seen, never read as "no conflicts".
 A merge of the tips sees only what is committed; a session of
 uncommitted work is invisible to it (ticket 0126). So each pass also
 reads, for each live run with a worktree in this clone, the paths it
-changes: touched by a commit since its fork with the base (`git log
---name-only <fork>..HEAD`, so a change committed and put back still
-counts as committed), and staged, unstaged and untracked, not ignored
-(`git status --porcelain -z --untracked-files=all`). A run whose
+changes now: committed since its fork with the base (`git diff
+--name-status <fork> HEAD`), and staged, unstaged and untracked, not
+ignored (`git status --porcelain -z --untracked-files=all`). A file a
+commit changed and a later one put back changes nothing; one a commit of
+the range touched (`git log --name-only <fork>..HEAD`) counts as
+committed even when its last change is uncommitted. A run whose
 worktree isn't a folder here is left out; one that git can't read (its
 fork with the base included, but for git's documented "no common
 commit"), whose worktree is on another branch, or whose `resources`

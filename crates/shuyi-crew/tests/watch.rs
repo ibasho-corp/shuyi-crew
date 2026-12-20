@@ -1006,6 +1006,14 @@ fn a_change_committed_then_reverted_is_still_committed() {
     let seen = overlaps(&main);
     assert_eq!(seen.len(), 1, "{seen:#?}");
     assert!(seen[0].get("uncommitted").is_none(), "{:#}", seen[0]);
+
+    // a puts its edit back: committed and reverted, it changes nothing
+    // now, and the pair clears.
+    git(&a, &["checkout", "--", "other.txt"]);
+    watch(&main, &[]);
+    let seen = overlaps(&main);
+    assert_eq!(seen.len(), 2, "{seen:#?}");
+    assert_eq!(seen[1]["kind"], "overlap-cleared", "{seen:#?}");
 }
 
 #[test]
