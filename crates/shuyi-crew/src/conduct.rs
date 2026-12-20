@@ -37,6 +37,9 @@ pub struct Place<'a> {
     /// What it was scored against, when it was started as speculative
     /// (ticket 0125); empty for a clean item.
     pub scored_against: &'a [ScoredAgainst],
+    /// The `main` it lands on, which it merges when told (`origin/main`
+    /// for a project landing by pull request).
+    pub main: &'a str,
 }
 
 /// `items` and what each shares with the item: `` `0042` on `a.rs`,
@@ -73,17 +76,19 @@ pub fn resources_list(resources: &[String]) -> String {
 /// those may land first, to keep its changes there small, and to merge
 /// main when told one landed. It lands when it passes, before or after
 /// them: nothing holds it.
-pub fn scored_line(items: &[ScoredAgainst]) -> Option<String> {
+/// `main` is the `main` the item lands on (`origin/main` for a project
+/// landing by pull request), which it merges.
+pub fn scored_line(items: &[ScoredAgainst], main: &str) -> Option<String> {
     if items.is_empty() {
         return None;
     }
     Some(format!(
         "- **Speculative:** you were scored against {}. Those items may land first: keep \
          your changes to those files small and in few places. When told one of them landed, \
-         merge main then (`git merge origin/main`, or your `main`) and rerun the checks. You \
+         merge `{main}` then (`git merge {main}`) and rerun the checks. You \
          land when you pass, before or after them; `land` merges the new main and reruns the \
          checks either way.",
-        scored_list(items)
+        scored_list(items),
     ))
 }
 
@@ -109,6 +114,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         worktree,
         branch,
         scored_against,
+        main,
     } = place;
     let slots = launch.slots;
     let mut lines = vec![
@@ -125,7 +131,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              `{item}`. Its start is written ({start}); never start another."
         ),
     ];
-    lines.extend(scored_line(scored_against));
+    lines.extend(scored_line(scored_against, main));
     lines.extend([
         format!(
             "- **Tell your course's other runs** (ticket 0124), before your first edit of the \
@@ -267,6 +273,7 @@ mod prompt_tests {
             worktree: "D:/r/.worktrees/0007",
             branch: "t0007-x",
             scored_against: &[],
+            main: "origin/main",
         };
         let prompt = worker_brief(place, &launch);
         assert!(prompt.starts_with("/work-ticket 0007\n\n"), "{prompt}");
@@ -340,6 +347,7 @@ mod prompt_tests {
             worktree: "w",
             branch: "t0007-x",
             scored_against: &scored,
+            main: "origin/main",
         };
         let brief = worker_brief(place, &launch);
         let line = brief
@@ -350,7 +358,7 @@ mod prompt_tests {
             "scored against `0042` on `src/hook.rs`, `save-format`; `0043` (on no shared",
             "may land first",
             "keep your changes to those files small and in few places",
-            "When told one of them landed, merge main then",
+            "When told one of them landed, merge `origin/main` then (`git merge origin/main`)",
             "rerun the checks",
             "You land when you pass, before or after them",
         ] {

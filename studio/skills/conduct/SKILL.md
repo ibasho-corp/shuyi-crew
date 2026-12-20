@@ -71,8 +71,10 @@ handles: the only things only your session can do, each in moments.
 4. **The watcher** again, in the background (step 4), and end the turn.
 
 Read a reference only for an event the step doesn't settle (step 5):
-a `finish landed`, a `report`, an `ask` or `answered`, a `land-queued`,
-or a failed `land-step` of a worker at work needs nothing of you. Never
+a `finish landed` (unless an open speculative start names its item in
+`scored_against`: tell that worker, ticket 0125), a `report`, an `ask`
+or `answered`, a `land-queued`, or a failed `land-step` of a worker at
+work needs nothing of you. Never
 look up a command's help in a wake turn: the lines here are exact.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch

@@ -921,7 +921,7 @@ impl Starter<'_> {
                 .lock()?
                 .start_with(item, git::toplevel(path)?, &with, &writer)?;
         Ok(Started::New(Box::new(row(
-            self.store,
+            self,
             &start,
             &worktree,
             &how.branch,
@@ -952,15 +952,7 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        row(
-            self.store,
-            start,
-            worktree,
-            &branch,
-            speculative,
-            &launch,
-            ended,
-        )
+        row(self, start, worktree, &branch, speculative, &launch, ended)
     }
 
     /// How `item` starts, as the project's `graph` says.
@@ -1046,7 +1038,7 @@ struct How {
 
 /// The launch row of `start`.
 fn row(
-    store: &Store,
+    starter: &Starter<'_>,
     start: &Event,
     worktree: &str,
     branch: &str,
@@ -1066,9 +1058,11 @@ fn row(
             worktree,
             branch,
             scored_against,
+            main: &report::target(starter.config),
         },
         launch,
     );
+    let store = starter.store;
     // The brief in a file of the store, named by its start, so the launch
     // the conductor writes out is a few lines (ticket 0102).
     let folder = store.dir().join("briefs");

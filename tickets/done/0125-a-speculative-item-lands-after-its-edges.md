@@ -164,6 +164,19 @@ item's last report's paths, until the run's branch contains the
 landing's `merge` commit (else the finish's head). `land` is unchanged:
 no hold, no draft, no refusal, as Nick ruled.
 
+After review: the `Landed first:` line takes the item's last `finish …
+landed` from the whole journal (a landing between the branch's creation
+and its start counts), and its report by the start the finish names,
+else the item's last before it. It is dropped once the run's branch
+contains the landed commit, or its merge base with the `main` it lands
+on was committed after the finish (a pull request squashed on the host
+leaves the branch's commit out of `main`). An unreadable list of
+changed files is said as unknown. The brief and `context` name the
+`main` to merge (`report::target`: `origin/main` by pull request). A
+`finish landed` written after a push is not proof of the merge; the
+conductor's planned merge-hearing ticket (0134, not yet on `main`) covers
+that.
+
 Not expected: the planner's `Soft` edge line reads `<item> scored
 against <other>: …` instead of `… lands after …`, and `plan.v1.json`'s
 descriptions (from `wave.rs`) were reworded and re-blessed with the

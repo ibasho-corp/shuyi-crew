@@ -1084,7 +1084,11 @@ fn a_speculative_item_is_told_what_it_was_scored_against_and_lands_when_it_passe
         "{}",
         brief(1)
     );
-    assert!(brief(1).contains("merge main then"), "{}", brief(1));
+    assert!(
+        brief(1).contains("merge `main` then (`git merge main`)"),
+        "{}",
+        brief(1)
+    );
     assert!(!item_section(&dir, "0001").contains("Speculative"));
     let pack = ok(&dir, &["context", "0002"]);
     assert!(
@@ -1111,8 +1115,27 @@ fn a_speculative_item_is_told_what_it_was_scored_against_and_lands_when_it_passe
         told.contains("it changed none of the files you share"),
         "{told}"
     );
-    assert!(told.contains("Merge main now"), "{told}");
+    assert!(told.contains("Merge `main` now"), "{told}");
     assert!(!item_section(&dir, "0002").contains("Landed first"));
+    // A list of changed files that can't be read is said, never taken as
+    // no shared change.
+    let paths = events(&dir)
+        .into_iter()
+        .rev()
+        .find(|e| e["kind"] == "report" && e["item"] == "0002")
+        .and_then(|e| e["paths"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let kept = PathBuf::from(git(&dir, &["rev-parse", "--git-common-dir"]));
+    let kept = if kept.is_absolute() {
+        kept
+    } else {
+        dir.join(kept)
+    };
+    fs::remove_file(kept.join("shuyi-crew").join(&paths))
+        .unwrap_or_else(|e| panic!("{paths}: {e}"));
+    let unread = item_section(&dir, "0003");
+    assert!(unread.contains("can't be read"), "{unread}");
+    assert!(!unread.contains("changed none"), "{unread}");
     git(&worktree(2), &["merge", "--quiet", "--no-edit", "main"]);
     let merged = item_section(&dir, "0003");
     assert!(!merged.contains("Landed first"), "{merged}");
