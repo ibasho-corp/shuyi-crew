@@ -782,8 +782,8 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 let events = store.events()?;
                 let new = watch::after(&events, n);
                 if !new.is_empty() {
-                    for e in new {
-                        println!("{}", serde_json::to_string(e).map_err(|e| e.to_string())?);
+                    for line in watch::wake_lines(&new)? {
+                        println!("{line}");
                     }
                     // The bookkeeping the events call for, done before the
                     // session wakes, so it wakes with the launches ready
