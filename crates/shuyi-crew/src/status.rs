@@ -192,17 +192,19 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let at: BTreeMap<u64, u64> = events.iter().map(|e| (number(e), e.at)).collect();
     let run_began = open_starts(&events).into_iter().map(number).min();
     let whole = shuyi_crew_plan::status(&input, args.budget);
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // Read once: a folder's size is the same in the reserve and the answer.
+    let extra = crate::kept::Extra::read(root, &events, &shuyi_crew::harness::load()?, now_s);
     let measure = |s: &Status| {
-        let widest = Clock::widest(s, run_began.is_some());
+        let widest = Clock::widest(s, run_began.is_some()).with(extra.clone().widened(WIDEST));
         render(s, &digest_of(s), &widest, widest_note.as_ref(), args.json).len()
     };
     let status = shuyi_crew_plan::fit(whole, args.budget, measure);
     let digest = digest_of(&status);
-    let now_s = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     let watched = Store::open(root)?.last_pass();
-    let clock = Clock::of(&status, &at, run_began, watched, now_s);
+    let clock = Clock::of(&status, &at, run_began, watched, now_s).with(extra);
     if args.since.as_deref() == Some(digest.as_str()) {
         if args.json {
             let value = serde_json::json!({
@@ -400,7 +402,10 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::LandLock { item, .. }
         | Kind::LandQueued { item, .. }
         | Kind::LandReleased { item, .. }
-        | Kind::LandStep { item, .. } => Some(item),
+        | Kind::LandStep { item, .. }
+        | Kind::Denied { item, .. }
+        | Kind::DetachedStart { item, .. }
+        | Kind::DetachedFinish { item, .. } => Some(item),
         _ => None,
     }
 }
@@ -585,6 +590,11 @@ struct Clock {
     /// the store), `None` when none has: a watcher that died shows as a
     /// growing age, never as "no conflicts" (ticket 0017).
     watch: Option<Age>,
+    /// What a conductor reads beside it (ticket 0142): the kept
+    /// worktrees with their disk use, the open detached steps, and each
+    /// worker's backstop where its harness sets one.
+    #[serde(flatten)]
+    extra: crate::kept::Extra,
 }
 
 /// A time since an event.
@@ -648,7 +658,14 @@ impl Clock {
                     span: span(seconds),
                 }
             }),
+            extra: crate::kept::Extra::default(),
         }
+    }
+
+    /// The clock with a conductor's rows beside it.
+    fn with(mut self, extra: crate::kept::Extra) -> Self {
+        self.extra = extra;
+        self
     }
 
     /// A clock at least as long as any real one of `status`: every row's
@@ -679,6 +696,7 @@ impl Clock {
                 seconds: WIDEST,
                 span: span(WIDEST),
             }),
+            extra: crate::kept::Extra::default(),
         }
     }
 
@@ -709,6 +727,7 @@ impl Clock {
             }
             None => out.push_str("clock        no watcher has passed here\n"),
         }
+        out.push_str(&self.extra.text(span));
         out
     }
 }

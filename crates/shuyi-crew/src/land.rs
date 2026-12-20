@@ -954,7 +954,10 @@ impl Lander<'_> {
                 Err(Failure::new("stopped"))
             } else if let Step::Take { lock, .. } = step {
                 match self.take(*lock, every, wait) {
-                    Ok(Took::Taken) => Ok(()),
+                    Ok(Took::Taken) => {
+                        crash_point("taken");
+                        Ok(())
+                    }
                     Ok(Took::Queued(text)) => return Err(refusal::text(&text)),
                     Err(failure) => Err(failure),
                 }
@@ -3484,6 +3487,133 @@ mod tests {
             return;
         }
         panic!("in five runs, the command never ended before its limit");
+    }
+
+    /// Ticket 0142: a landing whose `take` has nothing after it was cut
+    /// off; one that ended, in any way the journal says, starts the count
+    /// again; a detached one is never counted.
+    #[test]
+    fn a_take_with_nothing_after_it_is_a_landing_cut_off() {
+        let mut n = 0u64;
+        let mut event = |kind: Kind| {
+            n += 1;
+            crate::store::Event {
+                v: crate::store::VERSION,
+                id: format!("E{n}"),
+                at: n,
+                branch: None,
+                head: None,
+                kind,
+            }
+        };
+        let lock = |action: &str, why: &str| Kind::LandLock {
+            item: "0001".to_owned(),
+            lock: "ref".to_owned(),
+            action: action.to_owned(),
+            why: why.to_owned(),
+            attempt: None,
+        };
+        let step = |step: &str, ok: bool| Kind::LandStep {
+            item: "0001".to_owned(),
+            step: step.to_owned(),
+            ok,
+            code: None,
+            log: None,
+            commit: None,
+            paths: vec![],
+            ms: Some(1_500),
+        };
+        let released = |why: &str| Kind::LandReleased {
+            item: "0001".to_owned(),
+            item_branch: "a".to_owned(),
+            attempt: None,
+            why: why.to_owned(),
+        };
+        let detached = || Kind::DetachedStart {
+            item: "0001".to_owned(),
+            call: "land".to_owned(),
+            log: "x.log".to_owned(),
+        };
+        let count = |kinds: Vec<Kind>, event: &mut dyn FnMut(Kind) -> crate::store::Event| {
+            let events: Vec<_> = kinds.into_iter().map(event).collect();
+            cut_off(&events, "0001")
+        };
+        assert_eq!(count(vec![], &mut event), CutOff::default());
+        // One cut off after its checks, the next after nothing: two, and
+        // the last one's steps (none) are what the problem names.
+        let two = count(
+            vec![
+                lock("take", "taken"),
+                step("rebase", true),
+                step("checks", true),
+                released("holder-gone"),
+                lock("take", "taken"),
+            ],
+            &mut event,
+        );
+        assert_eq!(two.count, 2);
+        assert_eq!(two.steps, Vec::<String>::new());
+        let one = count(
+            vec![lock("take", "taken"), step("checks", true)],
+            &mut event,
+        );
+        assert_eq!(
+            (one.count, one.steps.as_slice()),
+            (1, &["checks 1500 ms".to_owned()][..])
+        );
+        // Another item's events count nothing.
+        let other = Kind::LandLock {
+            item: "0002".to_owned(),
+            lock: "ref".to_owned(),
+            action: "take".to_owned(),
+            why: "taken".to_owned(),
+            attempt: None,
+        };
+        assert_eq!(count(vec![other], &mut event).count, 0);
+        // Each of these ends a landing: the count starts again.
+        for end in [
+            step("checks", false),
+            step("push", true),
+            step("merge", true),
+            lock("release", "landed"),
+            lock("keep", "failed at checks"),
+            released("failed at checks"),
+            released("closed"),
+            Kind::Resolved {
+                item: "0001".to_owned(),
+                problem: "E1".to_owned(),
+                why: None,
+            },
+        ] {
+            let ended = count(
+                vec![lock("take", "taken"), lock("take", "taken"), end.clone()],
+                &mut event,
+            );
+            assert_eq!(ended.count, 0, "{end:?}");
+        }
+        // Stopped from outside before its finish: cut off, as a harness
+        // ending the call does it where the lander hears the signal.
+        for stop in [
+            released("stopped at checks"),
+            lock("keep", "stopped at push"),
+        ] {
+            let stopped = count(vec![lock("take", "taken"), stop.clone()], &mut event);
+            assert_eq!(stopped.count, 1, "{stop:?}");
+        }
+        // A detached landing is never one, open or not; the foreground
+        // one before it still is.
+        let mixed = count(
+            vec![
+                lock("take", "taken"),
+                detached(),
+                lock("take", "taken"),
+                released("holder-gone"),
+                detached(),
+                lock("take", "taken"),
+            ],
+            &mut event,
+        );
+        assert_eq!(mixed.count, 1);
     }
 
     #[test]

@@ -249,7 +249,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// fresh read id of `dir`'s worker: `charter` run first (ticket 3705).
 fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
     let mut all: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-    let gated = (args.first() == Some(&"land") && args.len() > 1 && !args.contains(&"--break"))
+    let gated = (args.first() == Some(&"land")
+        && args.len() > 1
+        && !args.contains(&"--break")
+        && !args.contains(&"--detached"))
         || args.first() == Some(&"sign-off");
     if gated {
         let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
@@ -2549,4 +2552,138 @@ fn with_every_hook_off_land_refuses_a_branch_over_a_held_path_and_lands_a_free_o
         "{out:?}"
     );
     assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+}
+
+// ---- Detached landings and calls cut off (ticket 0142) -------------------
+
+/// The journal's events of `kind` about `item`.
+fn of_kind(dir: &Path, kind: &str, item: &str) -> Vec<Value> {
+    events(dir)
+        .into_iter()
+        .filter(|e| e["kind"] == kind && e["item"] == item)
+        .collect()
+}
+
+/// Ticket 0142: landings the harness ends before their finish are counted
+/// apart from failures; past the bound the item is held by a blocking
+/// `tool` problem, written once, and `land` isn't tried again. A detached
+/// landing, which no call's time limit ends, isn't held by the bound: it
+/// journals its own finish after the call returned, and lands the item.
+#[test]
+fn landings_cut_off_past_the_bound_hold_the_item_and_a_detached_one_lands_it() {
+    let main = folder("cut-off/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let before = git(&main, &["rev-parse", "main"]);
+    // Three calls in a row ended with the landing under way, as a harness
+    // ends a call at its time limit: no finish of any is in the journal.
+    for _ in 0..3 {
+        let out = crew_env(&a, &["land", "0001"], &[(KILL, "taken")]);
+        assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    }
+    assert_eq!(of_kind(&main, "problem", "0001"), Vec::<Value>::new());
+    // Past the bound (2): held, exit 3, and nothing tried.
+    let takes = of_kind(&main, "land-lock", "0001").len();
+    for _ in 0..2 {
+        let out = crew(&a, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        let err = stderr(&out);
+        assert!(err.contains("cut off 3 times in a row"), "{err}");
+        assert!(err.contains("shuyi-crew land 0001 --detach"), "{err}");
+    }
+    assert_eq!(of_kind(&main, "land-lock", "0001").len(), takes);
+    assert_eq!(git(&main, &["rev-parse", "main"]), before);
+    // One blocking `tool` problem, written once.
+    let problems = of_kind(&main, "problem", "0001");
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0]["class"], "tool");
+    assert_eq!(problems[0]["blocking"], true);
+    let what = problems[0]["what"].as_str().unwrap_or_default();
+    assert!(
+        what.starts_with("`land` was cut off before its finish 3 times"),
+        "{what}"
+    );
+
+    // Detached: the call returns once its start is journaled.
+    let said = ok(&a, &["land", "0001", "--detach"]);
+    assert!(said.starts_with("detached E"), "{said}");
+    wait_for(&main, |e| {
+        e["kind"] == "detached-finish" && e["item"] == "0001"
+    });
+    let all = events(&main);
+    let start = find(&all, |e| {
+        e["kind"] == "detached-start" && e["item"] == "0001"
+    });
+    let finish = find(&all, |e| e["kind"] == "detached-finish");
+    assert_eq!(all[finish]["start"], all[start]["id"], "{:#?}", all[finish]);
+    assert_eq!(all[finish]["code"], 0, "{:#?}", all[finish]);
+    assert_eq!(all[finish]["call"], "land");
+    // Its landing is in the journal between the two, and the item on main.
+    let merge = find(&all, |e| is(e, "land-step", "0001", "step", "merge"));
+    assert!(start < merge && merge < finish, "{all:#?}");
+    assert!(main.join("notes/a").exists());
+    // No return of it was journaled as a capped call.
+    assert!(!all.iter().any(|e| e["kind"] == "finish"), "{all:#?}");
+    // Its reader prints what the landing said, and exits as it did.
+    let out = crew(&a, &["land", "--detached", "0001"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("exit 0"), "{said}");
+    assert!(said.contains("landed 0001 on main"), "{said}");
+}
+
+/// Ticket 0142: while a detached landing runs, its reader says so (exit
+/// 3), a second one isn't started, `status` and `step` name it, and its
+/// run can't be finished `capped:time`: a detached call's return is never
+/// a call cut off. Its finish is its own.
+#[test]
+fn a_detached_landing_that_still_runs_is_named_and_never_journaled_capped() {
+    let main = folder("detached-open/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let go = main.with_file_name("go");
+    let _ = fs::remove_file(&go);
+    // The checks wait for the go file: the landing is under way.
+    let out = crew_env(
+        &a,
+        &["land", "0001", "--detach"],
+        &[(GO, &go.to_string_lossy())],
+    );
+    assert!(out.status.success(), "{out:?}");
+    wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
+
+    let out = crew(&a, &["land", "--detached", "0001"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(stderr(&out).contains("still runs"), "{out:?}");
+    let out = crew(&a, &["land", "0001", "--detach"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(stderr(&out).contains("nothing started"), "{out:?}");
+    assert_eq!(of_kind(&main, "detached-start", "0001").len(), 1);
+    let status = ok(&a, &["status"]);
+    assert!(
+        status.contains("clock        detached land 0001: running for "),
+        "{status}"
+    );
+
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    wait_for(&main, |e| e["kind"] == "detached-finish");
+    let finish = of_kind(&main, "detached-finish", "0001");
+    assert_eq!(finish[0]["code"], 0, "{finish:#?}");
+    assert!(main.join("notes/a").exists());
+    let status = ok(&a, &["status"]);
+    assert!(!status.contains("clock        detached"), "{status}");
 }

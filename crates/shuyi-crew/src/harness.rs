@@ -739,7 +739,12 @@ mod tests {
         assert!(cc.has(Row::NotifiesOnBackgroundExit));
         // Known since its hook was built and checked (ticket 0042).
         assert!(cc.has(Row::RefuseSubagentSpawn));
-        assert!(!cc.has(Row::ReportsWaitingForInput));
+        // Known since ticket 0142 checked them against its docs.
+        assert!(cc.has(Row::ReportsWaitingForInput));
+        assert!(cc.has(Row::UnansweredPermissionPrompt));
+        // Grok Build's is still to verify: no conductor leans on it.
+        let grok = h.harness("grok-build").unwrap_or_else(|e| panic!("{e}"));
+        assert!(!grok.has(Row::ReportsWaitingForInput));
         let text = text(&h);
         assert!(
             text.contains("reports a session waiting for input: to verify"),

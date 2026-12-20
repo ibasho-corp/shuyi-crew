@@ -32,6 +32,7 @@ mod handoff;
 mod harness_cmd;
 mod hook;
 mod id;
+mod kept;
 mod land;
 mod live;
 mod mcp;
