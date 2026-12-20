@@ -82,6 +82,16 @@ narrow one, with four groups whose names are as long as the ones above.
   name's lines inside its room; no `stroke-dasharray` on the knob.
 - `pane.test.tsx`: the gap between the Up next bar and the chips.
 
+## Progress
+
+Paused 2026-12-19 by the conductor (workers' coordination fixed first).
+Done: the code, the tests (`claude plugin test studio`: 59 pass; `claude
+plugin validate --strict studio` passes), fmt and clippy clean, the
+notes. Left: nextest/doc/deny re-run, push to PR #120's branch
+(`git push origin HEAD:claude/studio-as-mod-4058e4`), #120's title and
+body to `[0119] <title>`, Nick's sign-off on the screenshots, then
+`ticket done`, report and land.
+
 ## Completion notes
 
 - **The width.** The map was drawn `floor(bodyColumns × 7.5)` px wide,
