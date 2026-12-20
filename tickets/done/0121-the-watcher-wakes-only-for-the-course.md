@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0121 — The watcher wakes only for the course
@@ -98,7 +98,7 @@ hook (a merge stages main's paths as the branch's), and journaled a
 false edge 0048 → 0121 (E1006); the branch was rebased instead. Written
 as 0148, and as problem E1008.
 
-Coordinated: told 0042 (`a321f459d7a54468f`), 0048 (`a0847be7f6d1c9481`), 0119 (`ace503cd4bb917cf6`) and 0120 (`a8c44c2383a8dc054`) before its next edit; 0042 agreed (it adds a `Live::Handoff` arm in `live.rs`, not the Watch arm; whichever lands second merges main), and 0120 shares `docs/live-state.md` and `CHANGELOG.md` additively.
+Coordinated: told 0042 (`a321f459d7a54468f`), 0048 (`a0847be7f6d1c9481`), 0119 (`a9db088016537b004`) and 0120 (`aa4f80406250a2be0`) before its next edit, and again when a new worker took the run over; 0042 agreed (it adds a `Live::Handoff` arm in `live.rs`, not the Watch arm); 0120 agreed that 0121 lands first and it merges main second (`docs/live-state.md` and `CHANGELOG.md` additive on both sides, and its `course-added` keeps `course::now().items` whole, so `watch::ours` needs no change).
 
 Follow-ups: 0147 (a done item's branch, through a project command), 0148 (a merge of main claims only the branch's own paths).
 
