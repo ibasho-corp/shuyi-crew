@@ -14,6 +14,28 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "shuyi-crew hook codex PreToolUse",
+            "timeout": 5,
+            "statusMessage": "Checking Shuyi Crew's claims"
+          }
+        ]
+      },
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "shuyi-crew hook codex PreToolUse",
+            "timeout": 30,
+            "statusMessage": "Checking Shuyi Crew's claims"
+          }
+        ]
+      },
+      {
         "matcher": "spawn_agent",
         "hooks": [
           {

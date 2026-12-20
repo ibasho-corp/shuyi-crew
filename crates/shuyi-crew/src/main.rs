@@ -33,6 +33,7 @@ mod hook;
 mod id;
 mod land;
 mod live;
+mod mcp;
 mod others;
 mod patch;
 mod plan;
@@ -98,7 +99,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -177,6 +178,7 @@ const SUBCOMMANDS: &[&str] = &[
     "groups",
     "hook",
     "studio install",
+    "mcp",
     "stop-hook",
     "new work",
     "new decision",
@@ -222,6 +224,7 @@ fn help() -> String {
         .replace("{GROUPS}", groups::HELP)
         .replace("{HOOK}", hook::HELP)
         .replace("{STUDIO}", studio::HELP)
+        .replace("{MCP}", mcp::HELP)
         .replace("{STOPHOOK}", stophook::HELP)
 }
 
@@ -377,6 +380,9 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         // the mod's hooks file names `hook` (ticket 0044).
         ["stop-hook"] => return Err(hook::legacy_stop()),
         ["hook", rest @ ..] => return Err(hook::main(rest)),
+        // Shuyi Studio's MCP server for Codex (ticket 0048): it finds the
+        // project itself, and without one offers nothing.
+        ["mcp"] => return Err(mcp::main()),
         _ if let Some(parsed) = studio::parse(words) => {
             return Err(match parsed {
                 Ok(only) => studio::run(only.as_deref()),
