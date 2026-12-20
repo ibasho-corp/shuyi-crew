@@ -96,10 +96,10 @@ Moved to 0147. The merged-PR rule covers the incident's old branches.
 The merge of `origin/main` into this branch was refused by the claim
 hook (a merge stages main's paths as the branch's), and journaled a
 false edge 0048 → 0121 (E1006); the branch was rebased instead. Written
-as 0148, and as problem E1008.
+as 0145 (written by 0048's run, which found the same bug), and as problem E1008.
 
 Coordinated: told 0042 (`a321f459d7a54468f`), 0048 (`a0847be7f6d1c9481`), 0119 (`a9db088016537b004`) and 0120 (`aa4f80406250a2be0`) before its next edit, and again when a new worker took the run over; 0042 agreed (it adds a `Live::Handoff` arm in `live.rs`, not the Watch arm); 0120 agreed that 0121 lands first and it merges main second (`docs/live-state.md` and `CHANGELOG.md` additive on both sides, and its `course-added` keeps `course::now().items` whole, so `watch::ours` needs no change).
 
-Follow-ups: 0147 (a done item's branch, through a project command), 0148 (a merge of main claims only the branch's own paths).
+Follow-ups: 0147 (a done item's branch, through a project command), 0145 (a merge of main claims only the branch's own paths; 0048's run wrote it, and this run's evidence is folded into it).
 
 Guard: `watch::tests::a_conflict_outside_the_course_is_journaled_and_wakes_nobody`, `watch::tests::past_its_bound_the_wake_is_counts_not_lines` and `others::tests::a_branch_whose_pull_request_is_merged_at_its_tip_is_no_run` fail if the wake, the bound or the merged-branch rule comes back.
