@@ -215,6 +215,8 @@ pub fn every_user_text() -> Vec<String> {
     let mut texts = claim::every_user_text();
     texts.push(NOT_CLAIMED_USER.to_owned());
     texts.push(DENIED_USER.to_owned());
+    // Shuyi Studio's status line for Codex (ticket 0048).
+    texts.extend(crate::mcp::every_user_text());
     for answer in [unreadable("x"), failure_line("x")] {
         match answer {
             Answer::Deny { user, .. } => texts.push(user),

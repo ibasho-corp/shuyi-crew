@@ -79,7 +79,9 @@ usage:
       on origin, or an open PR is titled [NNNN]; else `resumed <branch>`
       (a local branch, or this worktree's), or `started <branch>`:
       t<NNNN>-<slug> from origin/main with `status: in-progress` committed
-      with a claim token. --named (a ticket the user named) skips the
+      with a claim token, or that commit on this worktree's own t<NNNN>-*
+      branch while the ticket is still `todo` on it (a branch a
+      conductor's step made, 0129). --named (a ticket the user named) skips the
       origin and PR checks and resumes on origin's branch
   cargo xtask ticket taken <NNNN>
       `taken: origin/<branch>` or `in review: #<n>` (exit 3) when origin

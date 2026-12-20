@@ -10,6 +10,14 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `shuyi-crew mcp` is Shuyi Studio's MCP server for Codex, on stdin and
+  stdout: Codex's terminal status line, a dot per piece in its state's
+  colour, "3 of 13 landed" and "1 needs you", from the store alone and
+  re-read about once a second; without a `shuyi-crew.ron` it offers no
+  tool and an empty line. Shuyi Studio's folder now holds Codex's
+  manifest (`plugin.json`), its server (`mcp.json`) and its hooks
+  (`hooks/codex.json`, each `shuyi-crew hook codex PreToolUse`), and
+  `harness codex` its cells as re-checked (0048).
 - `shuyi-crew journal --handoff` prints a worker's state, written from
   the journal and the claims, never the chat, and keeps it beside the
   store. `shuyi-crew hook` takes the compaction events (Claude Code's

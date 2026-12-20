@@ -7,7 +7,9 @@
 //!   out in another worktree, an `origin/t<NNNN>-*` branch or an open PR
 //!   `[NNNN] …`; otherwise resume its branch here, or create
 //!   `t<NNNN>-<slug>` from `origin/main` and commit `status: in-progress`
-//!   with a claim token. `named` (a ticket the user named) skips the
+//!   with a claim token. On this worktree's own branch with the ticket
+//!   still `todo` (a branch a conductor's `step` made), it writes that
+//!   commit there (ticket 0129). `named` (a ticket the user named) skips the
 //!   origin-branch and PR checks and resumes on the pushed branch.
 //! - [`holds`] and [`taken`]: the one rule of a taken ticket, which
 //!   `start`, `ticket taken`, `tickets ready` and `tickets graph` share
@@ -39,7 +41,8 @@ pub const TAKEN_EXIT: u8 = 3;
 /// What [`start`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Start {
-    /// It created this branch and committed the claim token on it.
+    /// It committed the claim token on this branch, which it created or
+    /// found here with the ticket still `todo`.
     Started(String),
     /// It switched to this branch (or was on it), and committed nothing.
     Resumed(String),
@@ -367,10 +370,17 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
         "refs/remotes/origin/",
     )?;
 
-    // This worktree's own branch: a start made here, pushed or not.
+    // This worktree's own branch: a start made here, pushed or not, or a
+    // branch something else made for the ticket (a conductor's `step`),
+    // on which the ticket is still `todo` and the start is still to write
+    // (ticket 0129).
     if let Some(here) = here.filter(|b| b.starts_with(&prefix)) {
         if named && remote.contains(&here) {
             fast_forward(dir, &here)?;
+        }
+        if let Some(path) = todo_here(dir, &root, id)? {
+            commit_start(&root, id, &path)?;
+            return Ok((Start::Started(here), warnings));
         }
         return Ok((Start::Resumed(here), warnings));
     }
@@ -421,16 +431,54 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
             "origin/main",
         ],
     )?;
-    let full = PathBuf::from(&root).join(&path);
+    commit_start(&root, id, &path)?;
+    Ok((Start::Started(branch), warnings))
+}
+
+/// The path of the ticket's file in `tickets/open/` at this worktree's
+/// `HEAD`, when its `status` there is `todo`: the ticket's branch exists
+/// and its start isn't written. `None` when the ticket is started, or
+/// isn't open here. A ticket file with uncommitted changes is an error:
+/// the start commit would carry them.
+fn todo_here(dir: &Path, root: &str, id: &str) -> Result<Option<String>, String> {
+    let names = git(dir, &["ls-tree", "--name-only", "HEAD", "tickets/open/"])?;
+    let start = format!("{id}-");
+    let Some(path) = names.lines().find(|n| {
+        n.strip_prefix("tickets/open/").is_some_and(|n| {
+            n.starts_with(&start) && Path::new(n).extension().is_some_and(|e| e == "md")
+        })
+    }) else {
+        return Ok(None);
+    };
+    let committed = git(dir, &["show", &format!("HEAD:{path}")])?;
+    if field(&committed, "status") != Some("todo") {
+        return Ok(None);
+    }
+    let changed = git(Path::new(root), &["status", "--porcelain", "--", path])?;
+    if !changed.is_empty() {
+        return Err(format!(
+            "{path} has uncommitted changes; commit or set them aside before the start is written"
+        ));
+    }
+    Ok(Some(path.to_owned()))
+}
+
+/// Sets `status: in-progress` in the ticket at `path` and commits it,
+/// alone, as `[NNNN] Start (claim <token>)`.
+fn commit_start(root: &str, id: &str, path: &str) -> Result<(), String> {
+    let full = PathBuf::from(root).join(path);
     let text = std::fs::read_to_string(&full)
         .map_err(|e| format!("{} can't be read: {e}", full.display()))?;
     let text = set_field(&text, "status", "in-progress")
         .ok_or_else(|| format!("{path} has no `status:` field"))?;
     std::fs::write(&full, text).map_err(|e| format!("{} can't be written: {e}", full.display()))?;
-    git(dir, &["add", "--", &path])?;
+    git(Path::new(root), &["add", "--", path])?;
     let message = format!("[{id}] Start (claim {})", token());
-    git(dir, &["commit", "--quiet", "-m", &message, "--", &path])?;
-    Ok((Start::Started(branch), warnings))
+    git(
+        Path::new(root),
+        &["commit", "--quiet", "-m", &message, "--", path],
+    )?;
+    Ok(())
 }
 
 /// Refuses a worktree with changes to tracked files: a switch would carry
