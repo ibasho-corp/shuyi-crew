@@ -652,7 +652,11 @@ teammate) on `origin`, read-only:
   request counts only when its head's repository is `origin`'s, since a
   fork's branch isn't on `origin`);
 - of those, the ones that are branches on `origin` (`git ls-remote`), are
-  not `<main>`, and are not a branch that is or was a run of this clone
+  not `<main>`, have no pull request merged or closed at the tip `origin`
+  has (`gh pr list --state closed`) and none open (ticket 0121: a claim
+  ref a finished run left behind names no live run, and a branch pushed
+  to after its pull request closed is work again), and are not a branch
+  that is or was a run of this clone
   (its own claim refs and pull requests are on `origin` too), are fetched
   into `refs/remotes/origin/<branch>` as `<main>` is (forced, no tag, no
   submodule, no `FETCH_HEAD`), in one fetch;
@@ -671,7 +675,10 @@ A pass whose reads and fetch all succeed writes `cleared`, with `why`
 `remote run gone`, for each pair still in conflict with another clone's
 run it no longer finds, when it knows the run is gone: its branch is no
 longer on `origin`, or it is but has no claim ref and no open pull
-request, every one read. A pass that can't list `origin`'s refs, or
+request, every one read, or its pull request is merged or closed at its
+tip (ticket 0121). A pass that can't read the merged and closed pull
+requests says so in a note, and takes none of their branches for
+finished. A pass that can't list `origin`'s refs, or
 fetch the claim refs or the branches, merges no other clone's run and
 clears none, and its note says why. A pass that can't read the open pull
 requests (no `gh`, not signed in, an `origin` on no forge `gh` knows)
@@ -760,7 +767,15 @@ event with a later id of a kind the conduct skill acts on (`conflict`,
 `cleared`, `overlap`, `finish`, `outcome-unknown`, `problem`, `resolved`,
 `report`, `rework`, `land-step`, `refused`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
-run. It prints those events, a line each. An event already there when
+run. A `conflict`, `cleared` or `overlap` counts only where one side is a run of
+the course in force, a branch a start of one of its items was on, or,
+with no course, a branch a run of this clone has held (ticket 0121):
+another session's run against an old branch, or anything between
+branches outside the course, is journaled and wakes nobody; the stop
+hook's unhandled events are counted the same way. It prints those
+events, a line each, or, past 40 of them, one line with a count per
+kind, the first and the last id, and that each is in `shuyi-crew
+journal`, and then the step's line as always. An event already there when
 it starts ends it at its first pass; a pass that writes none doesn't.
 A harness that notifies on a background command's exit runs it so, and
 the conductor starts it again with its new cursor once it has handled

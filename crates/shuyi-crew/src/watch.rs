@@ -42,10 +42,19 @@ pub const ACTS_ON: [&str; 11] = [
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
 /// them: this watcher, a `watch --once` of the user's or another
 /// session's, or a run. The state is read from the journal, never waited
-/// for as an edge.
+/// for as an edge. A pair's event (`conflict`, `cleared`, `overlap`)
+/// counts only where one side is [`ours`] (ticket 0121): the rest are
+/// journaled and wake nobody.
 pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
+    let ours = ours(events);
     events
         .iter()
+        .filter(|e| match &e.kind {
+            Kind::Conflict { a, b, .. }
+            | Kind::Cleared { a, b, .. }
+            | Kind::Overlap { a, b, .. } => ours.contains(a.as_str()) || ours.contains(b.as_str()),
+            _ => true,
+        })
         .filter(|e| {
             e.id.trim_start_matches('E')
                 .parse::<u64>()
@@ -58,6 +67,58 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
                 .unwrap_or(false)
         })
         .collect()
+}
+
+/// The branches whose conflicts are the conductor's (ticket 0121): the
+/// runs of the course in force, each branch a start of one of its items
+/// was on, or, with no course, every branch a run of this clone has held.
+/// Another session's run, or two other clones' branches, is no side of
+/// it.
+fn ours(events: &[Event]) -> BTreeSet<&str> {
+    let Some(course) = crate::course::now(events) else {
+        return ran(events);
+    };
+    events
+        .iter()
+        .filter(|e| matches!(&e.kind, Kind::Start { item, .. } if course.items.contains(item)))
+        .filter_map(|e| e.branch.as_deref())
+        .collect()
+}
+
+/// The most events `--until-event` prints a line each (ticket 0121): past
+/// it, a count per kind, so a first pass after a long gap doesn't fill
+/// the conductor's context.
+pub const WAKE_LINES: usize = 40;
+
+/// What `--until-event` prints of `events`, the ones [`after`] gave: a
+/// line each, or, past [`WAKE_LINES`], one line counting each kind,
+/// naming the first and the last id and where to read them.
+pub fn wake_lines(events: &[&Event]) -> Result<Vec<String>, String> {
+    if events.len() <= WAKE_LINES {
+        return events
+            .iter()
+            .map(|e| serde_json::to_string(e).map_err(|e| e.to_string()))
+            .collect();
+    }
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for e in events {
+        let kind = serde_json::to_value(&e.kind)
+            .ok()
+            .and_then(|v| v["kind"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        *counts.entry(kind).or_default() += 1;
+    }
+    let counts: Vec<String> = counts.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    let (first, last) = (
+        events.first().map_or("", |e| e.id.as_str()),
+        events.last().map_or("", |e| e.id.as_str()),
+    );
+    Ok(vec![format!(
+        "{} events from {first} to {last}, more than {WAKE_LINES} to print: {}; each is in \
+         `shuyi-crew journal`",
+        events.len(),
+        counts.join(", ")
+    )])
 }
 
 /// One pass: lets go of runs that are gone (the sweep takes the store's
@@ -569,6 +630,7 @@ mod tests {
             why: None,
         };
         let events = [
+            started(0, "a", "0001"),
             event(1, pair()),
             event(2, Kind::Claim { resources: vec![] }),
             event(
@@ -586,6 +648,143 @@ mod tests {
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
         assert!(ACTS_ON.contains(&"refused"));
         assert!(ACTS_ON.contains(&"overlap") && !ACTS_ON.contains(&"overlap-cleared"));
+    }
+
+    /// `item` started on `branch`, as event `E<n>`.
+    fn started(n: u64, branch: &str, item: &str) -> Event {
+        Event {
+            branch: Some(branch.to_owned()),
+            ..event(
+                n,
+                Kind::Start {
+                    item: item.to_owned(),
+                    worktree: format!("D:/{branch}"),
+                    session: None,
+                    parent: None,
+                    harness: None,
+                    effort: None,
+                    scored_against: Vec::new(),
+                },
+            )
+        }
+    }
+
+    fn conflict(n: u64, a: &str, b: &str) -> Event {
+        event(
+            n,
+            Kind::Conflict {
+                a: a.to_owned(),
+                b: b.to_owned(),
+                paths: vec!["x".to_owned()],
+                mechanical: Vec::new(),
+                pr: None,
+            },
+        )
+    }
+
+    // Ticket 0121: 672 conflicts between branches outside the course
+    // woke the conductor; they are journaled, and wake nobody.
+    #[test]
+    fn a_conflict_outside_the_course_is_journaled_and_wakes_nobody() {
+        let course = |n, items: &[&str]| {
+            event(
+                n,
+                Kind::Course {
+                    goal: "0.3.0".to_owned(),
+                    items: items.iter().map(|&i| i.to_owned()).collect(),
+                    fill: false,
+                    title: None,
+                    groups: Vec::new(),
+                    outside: Vec::new(),
+                    worktree: None,
+                },
+            )
+        };
+        let mut events = vec![
+            started(1, "other-session", "0007"),
+            started(2, "t0003", "0003"),
+            // Another session's run against an old branch on `origin`.
+            conflict(3, "other-session", "origin/t0001-old"),
+            // A run of the course against the base, and against another
+            // clone's run.
+            conflict(4, "t0003", "main"),
+            conflict(5, "t0003", "origin/t0009"),
+            event(
+                6,
+                Kind::Cleared {
+                    a: "other-session".to_owned(),
+                    b: "origin/t0001-old".to_owned(),
+                    why: None,
+                },
+            ),
+            // Two runs on one file before a commit (ticket 0126).
+            event(
+                7,
+                Kind::Overlap {
+                    a: "other-session".to_owned(),
+                    b: "elsewhere".to_owned(),
+                    resources: vec!["path:x".to_owned()],
+                    uncommitted: Vec::new(),
+                    add_add: Vec::new(),
+                    mechanical: Vec::new(),
+                },
+            ),
+        ];
+        let ids = |events: &[Event]| -> Vec<String> {
+            after(events, 0).iter().map(|e| e.id.clone()).collect()
+        };
+        // No course: every run of this clone is the conductor's.
+        assert_eq!(ids(&events), ["E3", "E4", "E5", "E6", "E7"]);
+        // A course of 0003: only its run's pairs wake.
+        events.insert(0, course(0, &["0003"]));
+        assert_eq!(ids(&events), ["E4", "E5"]);
+        // Still in the journal, each of them.
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e.kind, Kind::Conflict { .. }))
+                .count(),
+            3
+        );
+        // The course ended: this clone's runs again.
+        events.push(event(8, Kind::CourseEnded {}));
+        assert_eq!(ids(&events), ["E3", "E4", "E5", "E6", "E7"]);
+    }
+
+    #[test]
+    fn past_its_bound_the_wake_is_counts_not_lines() {
+        let few: Vec<Event> = (1..=3).map(|n| conflict(n, "a", "b")).collect();
+        let lines = wake_lines(&few.iter().collect::<Vec<_>>()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with('{'), "{lines:?}");
+
+        let mut many: Vec<Event> = (1..=670).map(|n| conflict(n, "a", "b")).collect();
+        many.push(event(
+            671,
+            Kind::Cleared {
+                a: "a".to_owned(),
+                b: "b".to_owned(),
+                why: None,
+            },
+        ));
+        many.push(event(
+            672,
+            Kind::Problem {
+                item: "0003".to_owned(),
+                class: "env".to_owned(),
+                what: "x".to_owned(),
+                reference: None,
+                blocking: false,
+            },
+        ));
+        let lines = wake_lines(&many.iter().collect::<Vec<_>>()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            lines,
+            [format!(
+                "672 events from E1 to E672, more than {WAKE_LINES} to print: cleared 1, \
+                 conflict 670, problem 1; each is in `shuyi-crew journal`"
+            )]
+        );
     }
 
     /// The writer of these tests, on `main`.
