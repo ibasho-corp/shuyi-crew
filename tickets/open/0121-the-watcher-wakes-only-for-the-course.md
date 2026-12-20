@@ -59,33 +59,47 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A conflict between two branches outside the course is journaled
+- [x] A conflict between two branches outside the course is journaled
       and doesn't end `--until-event` (a test).
-- [ ] A branch whose pull request is merged isn't a live run under
+- [x] A branch whose pull request is merged isn't a live run under
       `--fetch` (a test).
-- [ ] The output past its bound is counts, not lines (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The output past its bound is counts, not lines (a test).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - As in the criteria, with temp repositories.
 
-## Progress
-
-- Paused by the conductor (coordination fix first). Done, uncommitted
-  checks: `watch::after` counts a `conflict`/`cleared` only where a side
-  is a run of the course (no course: of this clone), so the stop hook too;
-  `watch::wake_lines` prints counts past 40 events; `others::discover`
-  reads `gh pr list --state closed` and drops a branch whose PR is
-  merged/closed at origin's tip with none open (`Remote::ended`, `gone`).
-  Unit tests in watch.rs and others.rs; docs, journal-events row,
-  CHANGELOG.
-- Left: run the rule 9 checks (clippy was clean); the "ticket in
-  `tickets/done/` on main" rule is not implemented: Crew reads no ticket
-  (rule 4) and the graph lists open items only, so a missing id isn't
-  known done; the merged-PR rule covers the incident. Then claim/push,
-  notes, `ticket done`, report. Land order: after 0042 (also edits
-  live.rs): PR as a draft, `Waits on: <0042's PR> (builds-on)`, merge
-  main and reconcile live.rs once 0042 lands.
-
 ## Completion notes
+
+`watch::after`, which both `watch --until-event` and the stop hook read,
+counts a pair's event (`conflict`, `cleared`, and 0126's `overlap`) only
+where one side is a branch a start of one of the course's items was on,
+or, with no course, a branch a run of this clone has held. The others
+stay in the journal and wake nobody. Past 40 events, `--until-event`
+prints one line (a count per kind, the first and last id, and
+`shuyi-crew journal`) and then the step's line. `others::discover` also
+reads `gh pr list --state closed`: a branch whose pull request is merged
+or closed at the tip `origin` has, with none open, is no other clone's
+run (`Remote::ended`), and its pairs clear as `remote run gone`. A branch
+pushed to after its pull request closed stays a run.
+
+The tests are unit tests over journal events and over the discovery's
+pure step (`ended`), not runs on temp repositories: a merged pull
+request needs a forge, and a fake `gh` on `PATH` isn't found on Windows.
+
+Not done: the Scope's "or whose item's ticket is in `tickets/done/` on
+`main`". Shuyi Crew reads no ticket (rule 4) and `graph` lists open
+items only, so an id it lacks may be a ticket new on another branch.
+Moved to 0147. The merged-PR rule covers the incident's old branches.
+
+The merge of `origin/main` into this branch was refused by the claim
+hook (a merge stages main's paths as the branch's), and journaled a
+false edge 0048 → 0121 (E1006); the branch was rebased instead. Written
+as 0148, and as problem E1008.
+
+Coordinated: told 0042 (`a321f459d7a54468f`), 0048 (`a0847be7f6d1c9481`), 0119 (`ace503cd4bb917cf6`) and 0120 (`a8c44c2383a8dc054`) before its next edit; 0042 agreed (it adds a `Live::Handoff` arm in `live.rs`, not the Watch arm; whichever lands second merges main), and 0120 shares `docs/live-state.md` and `CHANGELOG.md` additively.
+
+Follow-ups: 0147 (a done item's branch, through a project command), 0148 (a merge of main claims only the branch's own paths).
+
+Guard: `watch::tests::a_conflict_outside_the_course_is_journaled_and_wakes_nobody`, `watch::tests::past_its_bound_the_wake_is_counts_not_lines` and `others::tests::a_branch_whose_pull_request_is_merged_at_its_tip_is_no_run` fail if the wake, the bound or the merged-branch rule comes back.
