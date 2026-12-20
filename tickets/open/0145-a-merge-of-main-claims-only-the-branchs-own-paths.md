@@ -25,6 +25,16 @@ schemas among them. A peer's commit (0120) was then refused on a schema
 the branch never edited, until the worker ran `shuyi-crew release` by
 hand (problem E1009).
 
+The same day 0121's worker hit it from the other side: told to merge
+`origin/main` after 0124 to 0126 landed, its `git commit` of the merge
+was refused by the claim hook, because the paths main had changed
+(`store.rs`, the journal's schema, the planner's model) were read as
+0121's writes and found held by 0048's run. The refusal journaled a
+discovered edge 0048 → 0121 (E1006) that is false: 0121 changes none of
+them. The worker rebased instead. The conduct skill and the briefs tell
+a worker to merge `main` when a peer lands (0125), so every such merge
+can hit this, as a false claim or as a false refusal.
+
 A path that came in from the branch the merge takes is no work of this
 run: claiming it holds others off files it doesn't change.
 
@@ -44,10 +54,14 @@ None.
   never one whose staged content equals `MERGE_HEAD`'s.
 - The same for a `git merge` command the hook reads that commits at once
   (no conflict): its claim takes only the branch's own paths.
+- Such a commit is not refused for a path the merge brings in that
+  another run holds, and no edge is journaled for a path the branch
+  doesn't change.
 - `docs/live-state.md` says so.
 
 **Out (do not do):**
 - Changing what a claim of a path this run edits means.
+- Releasing any run's claims.
 - Rebase and cherry-pick (a ticket of their own if they show the same).
 
 ## Implementation steps
@@ -63,11 +77,15 @@ None.
 - [ ] A merge that commits at once claims none of the merged branch's
       paths.
 - [ ] A conflict resolved on a path both changed claims it.
+- [ ] Committing a merge of `main` that brings in a path another run
+      holds is not refused and journals no edge.
+- [ ] A branch's own change to a held path, staged in the same merge, is
+      still refused.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
-- `tests/hook.rs`: the three cases above on a fixture repository, as the
+- `tests/hook.rs`: the five cases above on a fixture repository, as the
   hook's `git commit` and `git merge` see them, and `claim --staged`
   directly.
 
