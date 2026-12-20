@@ -1,5 +1,4 @@
 {
-  "description": "Shuyi Studio's hooks for Codex (docs/studio-hooks.md, ticket 0042; 0048's manifest names this file). Each is one call, `shuyi-crew hook codex <event>`, which prints nothing in a repository without a shuyi-crew.ron.",
   "hooks": {
     "SessionStart": [
       {
