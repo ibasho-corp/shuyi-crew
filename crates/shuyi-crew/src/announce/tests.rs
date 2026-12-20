@@ -262,6 +262,7 @@ fn an_open_start_tells_a_session_its_project_cant_place_but_never_a_done_one() {
         item: "0009".to_owned(),
         branch: Some("t0009-run".to_owned()),
         session: None,
+        worktree: None,
     });
     let repositories = [repository];
     let s = session("a", Some(OWN), "claude/x", "A worker");
@@ -292,6 +293,7 @@ fn an_open_start_tells_a_session_its_project_cant_place_but_never_a_done_one() {
         item: "0010".to_owned(),
         branch: None,
         session: Some("local_w".to_owned()),
+        worktree: None,
     });
     let s = session("local_w", Some(HERE), "main", "Worker");
     assert_eq!(
@@ -581,24 +583,24 @@ fn told(address: &str, item: &str) -> Told {
 #[test]
 fn the_coordinated_lines_say_whom_it_told_and_each_refused_send() {
     assert_eq!(
-        coordinated(false, &[], &[]),
+        coordinated(false, &[], &[], &[]),
         ["Coordinated: no peers reachable"]
     );
-    assert_eq!(coordinated(true, &[], &[]), ["Coordinated: no peers"]);
+    assert_eq!(coordinated(true, &[], &[], &[]), ["Coordinated: no peers"]);
     let a = told("local_a", "0064");
     let b = told("local_b", "3732");
     let c = told("local_c", "0071");
     assert_eq!(
-        coordinated(true, std::slice::from_ref(&a), &[]),
+        coordinated(true, std::slice::from_ref(&a), &[], &[]),
         ["Coordinated: told 0064 (`local_a`) before the first edit"]
     );
     assert_eq!(
-        coordinated(true, &[a.clone(), b.clone()], &[]),
+        coordinated(true, &[a.clone(), b.clone()], &[], &[]),
         ["Coordinated: told 0064 (`local_a`) and 3732 (`local_b`) before the first edit"]
     );
     let failed = [Failed::parse("local_b:session not found").must()];
     assert_eq!(
-        coordinated(true, &[a, b.clone(), c], &failed),
+        coordinated(true, &[a, b.clone(), c], &failed, &[]),
         [
             "Coordinated: told 0064 (`local_a`) and 0071 (`local_c`) before the first edit",
             "Coordinated: `local_b` unreachable (`session not found`)",
@@ -606,7 +608,7 @@ fn the_coordinated_lines_say_whom_it_told_and_each_refused_send() {
     );
     // Every send refused: no `told` line.
     assert_eq!(
-        coordinated(true, &[b], &failed),
+        coordinated(true, &[b], &failed, &[]),
         ["Coordinated: `local_b` unreachable (`session not found`)"]
     );
 }
@@ -619,7 +621,7 @@ fn a_failed_send_must_be_one_it_tells() {
         ..Verdicts::default()
     };
     let failed = [Failed::parse("local_z:refused").must()];
-    let e = report(&intent, true, &[crew()], verdicts, &failed)
+    let e = report(&intent, (true, false), &[crew()], verdicts, &failed)
         .err()
         .must();
     assert!(
@@ -656,7 +658,7 @@ fn unescaped_free_text_is_refused() {
     let verdicts = eligible(&sessions, &[crew()], Some("local_me"), &[answer]);
     let intent = Intent::new("0066", "t0066-x", &footprint(&[("a.rs", false)]), &[], &[]).must();
     let failed = [Failed::parse("local_a:no `such`\nsession @someone").must()];
-    let report = report(&intent, true, &[crew()], verdicts, &failed).must();
+    let report = report(&intent, (true, false), &[crew()], verdicts, &failed).must();
     let text = render(&report);
     assert!(
         !text.contains('\u{1b}') && !text.contains('\u{202e}'),
@@ -703,7 +705,7 @@ fn the_json_carries_each_told_sessions_message() {
     ];
     let answer = answered(&[row("local_a", Some("0001"), ItemState::Open, "open")]);
     let verdicts = eligible(&sessions, &[crew()], Some("local_me"), &[answer]);
-    let report = report(&intent, true, &[crew()], verdicts, &[]).must();
+    let report = report(&intent, (true, false), &[crew()], verdicts, &[]).must();
     let json = serde_json::to_value(&report).must();
     assert_eq!(json["schema"], SCHEMA);
     assert_eq!(json["tell"][0]["address"], "local_a");
@@ -721,7 +723,7 @@ fn the_json_carries_each_told_sessions_message() {
 #[test]
 fn no_session_list_tells_no_one_and_says_no_peers_reachable() {
     let intent = Intent::new("0066", "t0066-x", &footprint(&[]), &[], &[]).must();
-    let report = report(&intent, false, &[crew()], Verdicts::default(), &[]).must();
+    let report = report(&intent, (false, false), &[crew()], Verdicts::default(), &[]).must();
     assert_eq!(report.coordinated, ["Coordinated: no peers reachable"]);
     let text = render(&report);
     assert!(
@@ -860,7 +862,7 @@ fn the_steps_shuyi_fix_line_is_the_commands() {
 #[test]
 fn an_open_fix_claim_is_in_the_text_and_the_json_but_not_the_message() {
     let intent = Intent::new("0066", "t0066-x", &footprint(&[]), &[], &[]).must();
-    let mut report = report(&intent, false, &[crew()], Verdicts::default(), &[]).must();
+    let mut report = report(&intent, (false, false), &[crew()], Verdicts::default(), &[]).must();
     let text = render(&report);
     assert!(text.contains("fixes on main: none claimed"), "{text}");
     report.fixes.push(crate::fix::FixClaim {
@@ -890,4 +892,211 @@ fn an_open_fix_claim_is_in_the_text_and_the_json_but_not_the_message() {
     assert_eq!(json["fixes"][0]["standing"], "open");
     let back: AnnounceV1 = serde_json::from_value(json).must();
     assert_eq!(back, report);
+}
+
+// -- Ticket 0124: a course's run finds its peers in the journal --
+
+const CONDUCTOR: &str = "D:/crew/.claude/worktrees/studio";
+
+fn run(item: &str, handle: Option<&str>) -> Started {
+    Started {
+        item: item.to_owned(),
+        branch: Some(format!("t{item}-x")),
+        session: handle.map(str::to_owned),
+        worktree: Some(format!("{CONDUCTOR}/.worktrees/{item}")),
+    }
+}
+
+/// [`crew`] with the conductor's worktree and one a run of `started`,
+/// each on its run's branch, and the journal's open starts.
+fn course_repository(started: &[Started]) -> Repository {
+    let mut repository = crew();
+    repository.worktrees.push(CONDUCTOR.to_owned());
+    repository
+        .branches
+        .insert(normalize(CONDUCTOR), "claude/studio".to_owned());
+    for s in started {
+        let w = s.worktree.clone().must();
+        repository.worktrees.push(w.clone());
+        repository
+            .branches
+            .insert(normalize(&w), s.branch.clone().must());
+    }
+    repository.started = started.to_vec();
+    repository
+}
+
+/// The guard for "a course run's announce names the other open starts of
+/// its course": each other open start of the course is told at its
+/// handle, with no session list; one off the course is not a peer, and
+/// one without a handle is unreachable, never dropped.
+#[test]
+fn a_course_runs_peers_are_the_other_open_starts_of_its_course_at_their_handles() {
+    let started = [
+        run("0124", Some("a_own")),
+        run("0125", Some("a_125")),
+        run("0126", Some("a_126")),
+        run("0042", Some("a_042")),
+        run("0127", None),
+    ];
+    let repository = course_repository(&started);
+    let own = own_start(
+        &repository.started,
+        &format!("{CONDUCTOR}/.worktrees/0124"),
+        "elsewhere",
+    )
+    .must();
+    assert_eq!(own.item, "0124");
+    let course = ["0124", "0125", "0126", "0127"].map(str::to_owned);
+    let (sessions, unreachable) = journal_peers(&repository.started, own, Some(&course));
+    let ids: Vec<String> = sessions.iter().filter_map(|s| s.id.clone()).collect();
+    assert_eq!(ids, ["a_125", "a_126"]);
+    assert_eq!(unreachable.len(), 1);
+    assert_eq!(unreachable[0].item.as_deref(), Some("0127"));
+    assert_eq!(
+        unreachable[0].why,
+        "its start in the journal has no session handle"
+    );
+    // Judged as today, with no project's answer: the start tells each.
+    let me = own.session.as_deref();
+    let repositories = [repository.clone()];
+    let v = eligible(&sessions, &repositories, me, &[answered(&[])]);
+    assert_eq!(under(&v, None), ["a_125", "a_126"]);
+    assert_eq!(v.tell[0].item.as_deref(), Some("0125"));
+    // A done item still stands.
+    let done = answered(&[row("a_126", Some("0126"), ItemState::Done, "merged")]);
+    let v = eligible(&sessions, &repositories, me, &[done]);
+    assert_eq!(under(&v, None), ["a_125"]);
+    assert_eq!(under(&v, Some(Reason::Done)), ["a_126"]);
+    // No course, or one without its item: every other open start.
+    let (all, _) = journal_peers(&repository.started, own, None);
+    assert_eq!(all.len(), 3);
+    let other = ["0999".to_owned()];
+    let (all, _) = journal_peers(&repository.started, own, Some(&other));
+    assert_eq!(all.len(), 3);
+    // Its own start found by its branch when its worktree isn't named.
+    let by_branch = own_start(&repository.started, "Z:/x", "t0125-x").must();
+    assert_eq!(by_branch.item, "0125");
+}
+
+/// The conductor's session is never `me` of a run and never told; the
+/// run's peers still are.
+#[test]
+fn the_conductor_is_neither_me_nor_told() {
+    let started = [
+        run("0124", Some("a_own")),
+        run("0125", Some("a_125")),
+        run("0126", Some("a_126")),
+    ];
+    let repository = course_repository(&started);
+    let own = &repository.started[0];
+    let listed = vec![session(
+        "local_conductor",
+        Some(CONDUCTOR),
+        "claude/studio",
+        "Studio",
+    )];
+    let conductor = conductor_of(&listed, Some(CONDUCTOR));
+    assert_eq!(conductor.iter().collect::<Vec<_>>(), ["local_conductor"]);
+    // A run's worktree sits inside the conductor's, and is not it.
+    let inside = [session(
+        "x",
+        Some(&format!("{CONDUCTOR}/.worktrees/0125")),
+        "b",
+        "x",
+    )];
+    assert!(conductor_of(&inside, Some(CONDUCTOR)).is_empty());
+    // `--me` naming the conductor yields to the run's handle, or to none.
+    let (me, note) = pick_me(Some("local_conductor"), Some("a_own"), &conductor);
+    assert_eq!(me.as_deref(), Some("a_own"));
+    assert!(note.is_some());
+    assert_eq!(pick_me(Some("local_conductor"), None, &conductor).0, None);
+    assert_eq!(
+        pick_me(None, Some("a_own"), &conductor),
+        (Some("a_own".to_owned()), None)
+    );
+    assert_eq!(
+        pick_me(Some("local_x"), None, &conductor).0.as_deref(),
+        Some("local_x")
+    );
+    let (peers, _) = journal_peers(&repository.started, own, None);
+    let (sessions, left) = merge(peers, listed, &conductor);
+    let repositories = [repository.clone()];
+    let mut v = eligible(&sessions, &repositories, me.as_deref(), &[answered(&[])]);
+    v.left_out.extend(left);
+    settle(&mut v, &BTreeSet::new());
+    assert_eq!(under(&v, None), ["a_125", "a_126"]);
+    assert_eq!(under(&v, Some(Reason::Conductor)), ["local_conductor"]);
+    assert_eq!(under(&v, Some(Reason::Itself)), Vec::<String>::new());
+    // A listed session at a run's handle is that run, once.
+    let (peers, _) = journal_peers(&repository.started, own, None);
+    let dup = vec![session("a_125", Some(HERE), "main", "Dup")];
+    let (sessions, _) = merge(peers, dup, &BTreeSet::new());
+    assert_eq!(sessions.len(), 2);
+}
+
+/// A run with open peers it can't reach records `no peers reachable`,
+/// naming them, never `no peers`; one it reached and one it didn't are
+/// each a line.
+#[test]
+fn a_run_with_peers_it_cant_reach_never_records_no_peers() {
+    let unreachable = [Line {
+        address: String::new(),
+        name: "0127 on t0127-x".to_owned(),
+        repository: None,
+        item: Some("0127".to_owned()),
+        why: "its start in the journal has no session handle".to_owned(),
+    }];
+    assert_eq!(
+        coordinated(true, &[], &[], &unreachable),
+        ["Coordinated: no peers reachable: 0127 (its start in the journal has no session handle)"]
+    );
+    assert_eq!(
+        coordinated(true, &[told("a_125", "0125")], &[], &unreachable),
+        [
+            "Coordinated: told 0125 (`a_125`) before the first edit",
+            "Coordinated: 0127 (its start in the journal has no session handle) unreachable",
+        ]
+    );
+    // A run the announce couldn't place is moved to `unreachable`.
+    let mut v = Verdicts {
+        unknown: vec![told("a_9", "0009").line, told("local_x", "0001").line],
+        ..Verdicts::default()
+    };
+    settle(&mut v, &["a_9".to_owned()].into());
+    assert_eq!(v.unreachable.len(), 1);
+    assert_eq!(v.unknown.len(), 1);
+    // The report reads the journal as a source: `no peers` only when it and
+    // the list have none.
+    let intent = Intent::new("0124", "t0124-x", &footprint(&[]), &[], &[]).must();
+    let r = report(&intent, (false, true), &[crew()], Verdicts::default(), &[]).must();
+    assert_eq!(r.coordinated, ["Coordinated: no peers"]);
+    assert!(r.journal);
+    let r = report(&intent, (false, true), &[crew()], v, &[]).must();
+    assert!(r.coordinated[0].starts_with("Coordinated: no peers reachable: 0009"));
+    assert!(render(&r).contains("unreachable (1), runs of the journal not told:"));
+}
+
+/// The step's text for a course's run names neither of the harness's own
+/// session tools, and tells before the first edit.
+#[test]
+fn the_step_lists_no_sessions_for_a_course_run() {
+    let flat = STEP.split_whitespace().collect::<Vec<_>>().join(" ");
+    let from = flat.find("**A run of a course**").must();
+    let to = flat.find("**A session the user started.**").must();
+    let course = &flat[from..to];
+    for never in ["list_sessions", "get_session"] {
+        assert!(
+            !course.contains(never),
+            "the course run's step names `{never}`"
+        );
+    }
+    assert!(
+        course.contains("`shuyi-crew announce <item> --json`"),
+        "{course}"
+    );
+    assert!(
+        flat.contains("replace it"),
+        "the step lacks the correction of `no peers`"
+    );
 }

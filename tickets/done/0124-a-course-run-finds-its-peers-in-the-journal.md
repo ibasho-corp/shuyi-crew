@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0124 — A course's run finds its peers in the journal
@@ -119,24 +119,24 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a temp repository with a course of three open starts, each
+- [x] In a temp repository with a course of three open starts, each
       with a session handle, `announce <one> --json` with no
       `--sessions` tells the other two, at their handles (a test: the
       guard for "a course run's announce names the other open starts of
       its course").
-- [ ] With `--sessions` holding only the conductor's session, the
+- [x] With `--sessions` holding only the conductor's session, the
       conductor is neither `me` nor told, and the two peers still are
       (a test).
-- [ ] A run with open peers it can't reach records `no peers
+- [x] A run with open peers it can't reach records `no peers
       reachable`, never `no peers` (a test).
-- [ ] The step text names no `list_sessions` or `get_session self` for
+- [x] The step text names no `list_sessions` or `get_session self` for
       a course's run, and the brief tells the worker to announce before
       its first edit (a test reads both).
-- [ ] The conduct skill tells a resumed worker to announce again with
+- [x] The conduct skill tells a resumed worker to announce again with
       the fixed command and correct an earlier `Coordinated: no peers`.
-- [ ] The completion notes name the send path step 1 found, with the
+- [x] The completion notes name the send path step 1 found, with the
       date checked.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -146,3 +146,37 @@ None.
   of open starts.
 
 ## Completion notes
+
+`announce` in a worktree whose branch has an open start reads the
+journal's other open starts (of the course when one runs and holds the
+run's item, else of the clone) as sessions at their current handle
+(`session_of`: the conductor journals it in a `session` event after the
+start, which the old read missed), places and judges them as before,
+and takes `--me` from the run's own handle. A listed session whose
+`cwd` is the course conductor's worktree is left out as `conductor`.
+Runs it can't reach go to a new `unreachable` list and their own
+`Coordinated:` lines. `--sessions` without `--me` is now refused at run
+time (exit 1, not 2) and only when no open start names a handle.
+
+**Send path (step 1, checked 2026-12-19):** a Claude Code sub-agent
+reaches another sub-agent of the same chat with `SendMessage`, `to` the
+raw handle the conductor journals (the Agent tool's `agentId`, e.g.
+`a9263b…`): this worker's send to its own journaled handle was queued
+and delivered. So the step and the brief say to use it, and the journal
+fallback (a `[shuyi-intent]` event and its hook pointer) was not built.
+Codex's sub-agents were not checked from here (no Codex session):
+proposed as a follow-up item in the report.
+
+Coordinated: no peers (this run's announce from the journal on
+2026-12-19: no other open start of its course).
+
+Guard: `a_course_runs_announce_tells_the_other_open_starts_at_their_handles`
+in `crates/shuyi-crew/tests/announce.rs`, with
+`a_course_runs_peers_are_the_other_open_starts_of_its_course_at_their_handles`,
+`the_conductor_is_neither_me_nor_told`,
+`a_run_with_peers_it_cant_reach_never_records_no_peers` and
+`the_step_lists_no_sessions_for_a_course_run` (unit) and the brief's
+check in `conduct.rs`'s `a_workers_brief_is_whole_and_its_prompt_short`.
+
+Follow-ups: ?codex-subagent-sends-to-a-sibling (does a Codex sub-agent
+reach a sibling by its handle: the journal fallback only if not).

@@ -32,6 +32,18 @@ turns long, and the worker reads it itself.
 - **The data line**, once, as above.
 - **Where:** your worktree `<path>`, your branch `t<id>-<slug>`, your
   item `<item>`. Its start is written; never start another.
+- **Tell your course's other runs** (ticket 0124), before your first
+  edit of the item's files: `shuyi-crew announce <item> --json` in your
+  worktree. It finds them in the journal (the other open starts of the
+  course, at the handles you recorded with `journal sessions`) and the
+  worker's own address from its start, so the worker lists no sessions
+  and gives no address of its own: from a sub-agent, the harness's
+  session tools answer for the conductor's chat. It sends each `tell`
+  entry's `message` to its `address` with the harness's messaging
+  (`SendMessage` in Claude Code, by the handle as it is), records the
+  `coordinated` lines, and answers an `[shuyi-intent]` from a run of its
+  course whose files overlap its own, as `shuyi-crew announce --step`
+  says.
 - **Delegation** *(launch: `subagents_line`)*: with one slot, run no
   sub-agent; with more, at most that many less one at once. It is a
   ceiling, never an order.

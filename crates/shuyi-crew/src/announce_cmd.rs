@@ -1,4 +1,6 @@
-//! `shuyi-crew announce` (ticket 0066): reads the harness's session list,
+//! `shuyi-crew announce` (ticket 0066): reads the journal's open runs
+//! (ticket 0124: a course's run's peers, its own handle), the harness's
+//! session list,
 //! the worktrees and the journal of this repository and of each one
 //! listed in `shuyi-crew.peers.repository`, asks each one's project which
 //! item its sessions work (`commands.sessions`), and prints who to tell
@@ -19,15 +21,19 @@ use shuyi_crew::{git, secret};
 
 use crate::config::{self, Config};
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{self, Kind, Store, open_starts};
+use crate::store::{self, Kind, Store, open_starts, session_of};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew announce <item> --me <session> --sessions <file>|- [--json]
+\x20 shuyi-crew announce <item> [--me <session>] [--sessions <file>|-] [--json]
             [--file <path>[:<what>]]... [--new <path>[:<what>]]...
             [--failed <address>:<words>]...
                                   tell the other sessions what this one starts
-                                  on: of the harness's session list (JSON, in
+                                  on: a run with an open start on this branch
+                                  tells the journal's other open runs (of the
+                                  course, when one runs) at their handles, its
+                                  own handle its --me, the conductor never;
+                                  of the harness's session list (JSON, in
                                   <file> or on stdin), the ones to tell, each
                                   with its `[shuyi-intent]` message (the files
                                   of <item>'s footprint, --file and --new),
@@ -39,7 +45,8 @@ pub const HELP: &str = "\
                                   --failed a send the harness refused twice.
                                   Which item a session works is its project's
                                   `commands.sessions`, or its journal's start.
-                                  Without --sessions, the message alone. Its
+                                  Without --sessions or a start, the message
+                                  alone. Its
                                   words name what changes, never a secret
                                   value or a file's contents
   shuyi-crew announce --step      print the step a project's work-ticket
@@ -100,7 +107,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 }
 
 fn parse_rest(rest: &[&str]) -> Result<Args, String> {
-    let shape = "`announce` takes `<item> --me <session> --sessions <file>|-`, or `--step`";
+    let shape = "`announce` takes `<item> [--me <session>] [--sessions <file>|-]`, or `--step`";
     let Some((item, flags)) = rest
         .split_first()
         .filter(|(item, _)| !item.starts_with('-'))
@@ -135,11 +142,6 @@ fn parse_rest(rest: &[&str]) -> Result<Args, String> {
             other => return Err(format!("`announce` doesn't take `{other}`: {shape}")),
         }
     }
-    if args.sessions.is_some() && args.me.is_none() {
-        return Err(
-            "`--sessions` needs `--me <your address>`: the session asking is never told".to_owned(),
-        );
-    }
     if args.sessions.is_none() && !args.failed.is_empty() {
         return Err("`--failed` needs the `--sessions` list it was told from".to_owned());
     }
@@ -160,33 +162,80 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let branch = git::branch(root)?;
     let intent = Intent::new(&args.item, &branch, &footprint, &args.files, &args.new)?;
     let mut warnings = Vec::new();
-    let (sessions, read) = if let Some(from) = &args.sessions {
-        (
-            read_sessions(from)?,
-            repositories(root, config, &mut warnings)?,
-        )
-    } else {
-        warnings.push("no --sessions: no session list was read, so no session is told".to_owned());
-        (Vec::new(), Vec::new())
+    let read = repositories(root, config, &mut warnings)?;
+    // This worktree's run (ticket 0124): its open start names its handle,
+    // and the journal's other open starts are its peers, with no list.
+    let here = &read[0].repository;
+    let own = announce::own_start(&here.started, &root.display().to_string(), &branch).cloned();
+    let course = course_of(root);
+    let listed_sessions = match &args.sessions {
+        Some(from) => read_sessions(from)?,
+        None => Vec::new(),
     };
+    let conductor = announce::conductor_of(
+        &listed_sessions,
+        course.as_ref().and_then(|c| c.worktree.as_deref()),
+    );
+    let (journal_sessions, unreachable) = match &own {
+        Some(own) => announce::journal_peers(
+            &here.started,
+            own,
+            course.as_ref().map(|c| c.items.as_slice()),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    let peers: std::collections::BTreeSet<String> = journal_sessions
+        .iter()
+        .filter_map(|s| s.id.clone())
+        .collect();
+    let (sessions, conductor_left) = announce::merge(journal_sessions, listed_sessions, &conductor);
+    let (me, note) = announce::pick_me(
+        args.me.as_deref(),
+        own.as_ref().and_then(|s| s.session.as_deref()),
+        &conductor,
+    );
+    warnings.extend(note);
+    if args.sessions.is_some() && me.is_none() {
+        return Err(
+            "`--sessions` needs `--me <your address>`: the session asking is never told, and \
+             this worktree's open start names no session handle"
+                .to_owned(),
+        );
+    }
+    if args.sessions.is_none() && own.is_none() {
+        warnings.push(
+            "no --sessions and no open start on this branch: no session list was read, so no \
+             session is told"
+                .to_owned(),
+        );
+    }
     let repositories: Vec<Repository> = read.iter().map(|r| r.repository.clone()).collect();
-    let me = args.me.as_deref();
+    let me = me.as_deref();
     let asked = announce::queries(&sessions, &repositories, me);
     let answers: Answers = read
         .iter()
         .zip(&asked)
         .map(|(r, queries)| answer(r, queries, &mut warnings))
         .collect();
-    let verdicts = announce::eligible(&sessions, &repositories, me, &answers);
+    let mut verdicts = announce::eligible(&sessions, &repositories, me, &answers);
+    verdicts.left_out.extend(conductor_left);
+    verdicts.unreachable.extend(unreachable);
+    announce::settle(&mut verdicts, &peers);
     if !verdicts.unknown.is_empty() {
         warnings.push(format!(
             "{} session(s) could not be placed: listed under `unknown`, not told",
             verdicts.unknown.len()
         ));
     }
+    if !verdicts.unreachable.is_empty() {
+        warnings.push(format!(
+            "{} open run(s) of the journal can't be told: listed under `unreachable`",
+            verdicts.unreachable.len()
+        ));
+    }
     let mut report = announce::report(
         &intent,
-        args.sessions.is_some(),
+        (args.sessions.is_some(), own.is_some()),
         &repositories,
         verdicts,
         &args.failed,
@@ -328,16 +377,30 @@ fn started(root: &Path) -> Result<Vec<Started>, String> {
     Ok(open_starts(&events)
         .into_iter()
         .filter_map(|start| {
-            let Kind::Start { item, session, .. } = &start.kind else {
+            let Kind::Start { item, worktree, .. } = &start.kind else {
                 return None;
             };
             Some(Started {
                 item: item.clone(),
                 branch: start.branch.clone(),
-                session: session.clone(),
+                // The handle the run has now: the conductor journals it in
+                // a `session` event after the start (ticket 0124).
+                session: session_of(&events, start),
+                worktree: Some(worktree.clone()).filter(|w| !w.is_empty()),
             })
         })
         .collect())
+}
+
+/// The course in force in this clone's journal, if one runs and the
+/// journal can be read: its items and its conductor's worktree.
+fn course_of(root: &Path) -> Option<crate::course::Now> {
+    let dir = git::common_dir(root).ok()?.join(store::DIR);
+    if !dir.is_dir() {
+        return None;
+    }
+    let events = Store::at(dir).ok()?.events().ok()?;
+    crate::course::now(&events)
 }
 
 /// What `read`'s project answers about `queries`: nothing is asked when

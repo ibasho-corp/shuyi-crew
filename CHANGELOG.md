@@ -10,6 +10,17 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `shuyi-crew announce` run in a worktree whose branch has an open
+  start finds its peers in the journal: every other open start of the
+  course (of the clone when none runs) is told at the session handle its
+  conductor recorded, with no `--sessions`, and `--me` defaults to the
+  run's own handle, which wins over a `--me` naming another session. The
+  course's conductor is never `me` nor told (`left_out`'s `conductor`),
+  and a run it can't reach is listed under `unreachable` and named in a
+  `Coordinated:` line, so `no peers` is written only when the journal
+  and the list have none. The step's text tells a course's run to list
+  no sessions, and the worker's brief to announce before its first edit
+  (0124).
 - `shuyi-crew init game` also writes the project's
   `.claude/settings.json` lines that offer Shuyi Studio to everyone who
   trusts the folder, its marketplace's auto-update on

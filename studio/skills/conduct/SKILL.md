@@ -170,7 +170,13 @@ degrades to the CLI's own check, never to no check.
      launched just needs its `--handle`.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: the journal-event table says whether to resume it
-     (once), and its row is the launch into its open start.
+     (once), and its row is the launch into its open start. A run you
+     paused and now resume (a launch, or a message to its handle) is
+     told, in one line: before its next edit, announce again with the
+     fixed command, `shuyi-crew announce <item> --json` (its peers from
+     the journal, its own address from its start: ticket 0124), and
+     replace a `Coordinated: no peers` it already wrote (its ticket's
+     `## Progress`, its pull request's body) with the new lines.
    - **`not_started`**: an item not started, with why (no model or effort
      in the graph, a word the harness doesn't know, git's refusal): stop
      that item, and say so; never guess an argument or take the
