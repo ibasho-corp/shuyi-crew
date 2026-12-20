@@ -35,7 +35,7 @@ import type { Cli, Install, Refusal, Run, Snapshot } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
-  PX_PER_COLUMN,
+  NEXT_GAP,
   afterRefusal,
   cardSvg,
   chipSvg,
@@ -46,6 +46,7 @@ import {
   mapAlt,
   mapAspect,
   mapSvg,
+  mapWidthFor,
   knobProps,
   nextBarSvg,
   SLIDER_HEIGHT,
@@ -98,9 +99,6 @@ const READ_MS = 10000
 
 /** The app's tool that shows a desktop session beside this one (0081): the second way to open a worker. */
 const OPEN_SESSION = 'mcp__ccd_window__open_session_in'
-
-/** The narrowest the map is drawn. */
-const MAP_MIN = 240
 
 /** A window this many cells wide or more opens the pane on its own. */
 const WIDE = 140
@@ -816,8 +814,10 @@ export const register: Register = on => {
     // An interactive Svg's frame is as tall as its `height`, else a
     // default the drawing shrinks into, so each is given one: the map
     // the pane's width and its own proportion, the bar and the slider
-    // their fixed thickness (the size probes and Nick's review).
-    const mapWidth = Math.max(MAP_MIN, Math.floor((e.props.bodyColumns ?? 0) * PX_PER_COLUMN))
+    // their fixed thickness (the size probes and Nick's review). The map
+    // leaves the pane's scrollbar its room, so no room runs past the
+    // pane's right edge (0119).
+    const mapWidth = mapWidthFor(e.props.bodyColumns)
     const mapHeight = Math.round(mapWidth * mapAspect(now))
     // On the desktop only, an invisible button over each worker that can
     // be opened (0086): VS Code would draw a card as its label over the map.
@@ -872,14 +872,19 @@ export const register: Register = on => {
         </Box>
         <Box flexDirection="column">
           <Text dimColor>Up next</Text>
-          <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
-          <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
-            {chips(now).map(({ group, index }) => {
-              // A still Svg keeps the width it is given: each chip stays
-              // its own small size, and the row wraps by the pane's width.
-              const chip = chipSvg(group, index)
-              return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
-            })}
+          {/* The bar and its chips with a gap between them (0119: Nick's
+              review saw them touch, whatever the bar's frame does with the
+              room under the bar in its drawing). */}
+          <Box key="next" flexDirection="column" rowGap={NEXT_GAP}>
+            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
+            <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
+              {chips(now).map(({ group, index }) => {
+                // A still Svg keeps the width it is given: each chip stays
+                // its own small size, and the row wraps by the pane's width.
+                const chip = chipSvg(group, index)
+                return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
+              })}
+            </Box>
           </Box>
         </Box>
         <Box flexDirection="column">

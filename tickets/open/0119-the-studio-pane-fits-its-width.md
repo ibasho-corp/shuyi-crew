@@ -5,7 +5,7 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: in-progress
 blocked_by: []
 nick_input: sign-off
 completed:
@@ -66,12 +66,12 @@ narrow one, with four groups whose names are as long as the ones above.
 
 ## Acceptance criteria
 
-- [ ] At three pane widths, every room's box lies inside the map's
+- [x] At three pane widths, every room's box lies inside the map's
       width (a test).
-- [ ] A room named with 40 characters is drawn whole inside its room
+- [x] A room named with 40 characters is drawn whole inside its room
       (a test).
-- [ ] The Up next bar and its chips have a gap between them.
-- [ ] No dashed ring is drawn on the default level (the test that wanted
+- [x] The Up next bar and its chips have a gap between them.
+- [x] No dashed ring is drawn on the default level (the test that wanted
       one now refuses it).
 - [ ] Nick signs off on the screenshots.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
@@ -83,3 +83,35 @@ narrow one, with four groups whose names are as long as the ones above.
 - `pane.test.tsx`: the gap between the Up next bar and the chips.
 
 ## Completion notes
+
+- **The width.** The map was drawn `floor(bodyColumns × 7.5)` px wide,
+  the whole body, while the desktop draws the pane's scrollbar inside
+  that body once the pane is taller than its seat; and each room's box
+  ran to the map's very edge, its border centred on it, so half the
+  border fell outside the drawing anyway. Now `mapWidthFor`
+  (`map.ts`) gives the map, and the slider under it, the body's width
+  less `RIGHT_MARGIN` (16 px), and the rooms are laid 1 unit in from
+  each edge. `MAP_MIN` (240 px) applies only when the pane says nothing
+  of its width, so a narrow pane no longer gets a map wider than itself.
+  The tests that recomputed the old width now call `mapWidthFor`.
+- **Names wrap** at spaces into lines as wide as the room leaves after
+  its icon (a word too long for a line is broken, never clipped),
+  measured with the chips' character widths and 15% to spare. Every
+  room in a row grows by a line for each extra line of the row's
+  longest name, so the floors stay level; the desks stay on the floor,
+  and a worker's hit area starts under its room's last line.
+- **The gap** is the layout's, not the drawing's: the bar and the chips
+  sit in one column with `rowGap` 0.2 cells (about 4 px on the
+  desktop). A spacing step (`xs`) is no gap at all down on the terminal
+  and in VS Code, so a number it is.
+- **The ring**: the dashed ring around the default level's knob is gone;
+  "default" under it stays.
+
+Guard: `map.test.ts`'s "every room, its border included, lies inside
+the map at each pane width" fails a room past the map's edge at 30, 60,
+83 or 120 columns on every fixture; "a room's long name wraps" fails a
+name line wider than its room; the slider test refuses
+`stroke-dasharray`; `pane.test.tsx`'s Up next test fails without the
+gap.
+
+Follow-ups: none

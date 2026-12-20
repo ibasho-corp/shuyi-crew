@@ -17,6 +17,35 @@ export const WIDTH = 336
 /** A room's height: its name row, room over the heads for an emote, the desks. */
 const ROOM_HEIGHT = 114
 
+/**
+ * How far in from the map's edges the rooms are laid (0119): a room's
+ * 1-unit border is drawn centred on its box's edge, so a box flush with the
+ * map's edge would lose half its border to the drawing's own edge.
+ */
+const INSET = 1
+
+/** The room's name: its first line's baseline, the line height, and the room it leaves at its left and right. */
+const NAME = { baseline: 16, line: 13, left: 23, right: 6 }
+
+/**
+ * How much wider than `charWidth`'s estimate a name's 11-unit text may
+ * draw (0119): a name is wrapped as if each character were this much
+ * wider, so a font a little wider than the estimate still fits its room.
+ */
+const NAME_SLACK = 1.15
+
+/** The narrowest the map is drawn when the pane says nothing of its width, in CSS pixels. */
+export const MAP_MIN = 240
+
+/**
+ * The CSS pixels the map leaves at the pane's right (0119): the pane's
+ * scrollbar, which the desktop draws inside the body once the pane is
+ * taller than its seat and which `bodyColumns` doesn't take off, and the
+ * rounding of a column's width. Without it the right-hand rooms ran past
+ * the pane's edge (Nick's review, 2026-12-19).
+ */
+export const RIGHT_MARGIN = 16
+
 /** The most characters one `Svg` takes. */
 export const SVG_LIMIT = 131072
 
@@ -109,8 +138,48 @@ export function workerWords(run: Run): string {
 /** A box on the map, in its own units. */
 export type Box = { x: number; y: number; w: number; h: number }
 
-/** Where a room's name is drawn: the foot of its row. */
-type Label = { bottom: number }
+/** A room's name as drawn (0119): its lines, wrapped to the room's width, and the foot of its row. */
+type Label = { lines: string[]; bottom: number }
+
+/** About how wide `text` draws at the map's 11-unit name size, with `NAME_SLACK`'s margin. */
+export function nameTextWidth(text: string): number {
+  return [...text].reduce((sum, c) => sum + charWidth(c), 0) * NAME_SLACK
+}
+
+/**
+ * A room's name wrapped into lines of at most `width` units (0119): at
+ * spaces, and a word longer than a line broken where it must be. Never
+ * clipped: a name too long for one line takes more, and its room grows.
+ */
+export function nameLines(name: string, width: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const word of name.split(/\s+/).filter(w => w !== '')) {
+    const joined = line === '' ? word : `${line} ${word}`
+    if (nameTextWidth(joined) <= width) {
+      line = joined
+      continue
+    }
+    if (line !== '') lines.push(line)
+    line = ''
+    // A word wider than a line on its own, broken by characters.
+    let rest = word
+    while (nameTextWidth(rest) > width && rest.length > 1) {
+      let cut = 1
+      while (cut < rest.length && nameTextWidth(rest.slice(0, cut + 1)) <= width) cut++
+      lines.push(rest.slice(0, cut))
+      rest = rest.slice(cut)
+    }
+    line = rest
+  }
+  if (line !== '' || lines.length === 0) lines.push(line)
+  return lines
+}
+
+/** The units across a room `w` wide that its name's lines may take. */
+export function nameWidth(w: number): number {
+  return Math.max(1, w - NAME.left - NAME.right)
+}
 
 /**
  * One worker at its desk, as the map places it (ticket 0086): its run, its
@@ -238,7 +307,8 @@ function worker(placed: PlacedWorker): string {
 /** Places a room at `box`: its workers at desks and its landed crates. */
 function placeRoom(r: Room, box: Box): PlacedRoom {
   const { x, y, w, h } = box
-  const label: Label = { bottom: y + 20 }
+  const lines = nameLines(r.name, nameWidth(w))
+  const label: Label = { lines, bottom: y + 20 + NAME.line * (lines.length - 1) }
   const desk = r.runs.filter(atDesk)
   const landed = r.runs.filter(run => run.state === 'landed')
   const count = Math.min(landed.length, 4)
@@ -267,14 +337,20 @@ function room(placed: PlacedRoom): string {
     `<rect x="${n(x)}" y="${n(floorY)}" width="${n(w)}" height="2" fill="${style.edge}" opacity=".5"/>` +
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${h}" rx="8" fill="none" stroke="${style.edge}"/>` +
     `<use href="#${style.icon}" x="${n(x + 7)}" y="${n(y + 6)}" width="12" height="12"/>` +
-    `<text x="${n(x + 23)}" y="${n(y + 16)}" font-size="11" font-weight="500" fill="${style.text}">${esc(r.name)}</text></g>`
+    placed.label.lines
+      .map(
+        (line, i) =>
+          `<text x="${n(x + NAME.left)}" y="${n(y + NAME.baseline + NAME.line * i)}" font-size="11" font-weight="500" fill="${style.text}">${esc(line)}</text>`,
+      )
+      .join('') +
+    '</g>'
   for (const placedWorker of placed.workers) out += worker(placedWorker)
   for (const crate of placed.crates) {
     const c = crate.box
     out += `<use href="#shuyi-landed" x="${n(c.x)}" y="${n(c.y)}" width="${n(c.w)}" height="${n(c.h)}"><title>${esc(runName(crate.run))}</title></use>`
   }
   if (placed.more > 0) {
-    out += `<text x="${n(x + w - 6)}" y="${n(y + 30)}" font-size="9" fill="${style.text}" text-anchor="end">+${placed.more} landed</text>`
+    out += `<text x="${n(x + w - 6)}" y="${n(placed.label.bottom + 10)}" font-size="9" fill="${style.text}" text-anchor="end">+${placed.more} landed</text>`
   }
   return out
 }
@@ -347,17 +423,24 @@ function layout(snapshot: Snapshot) {
   return { list, top, bottom }
 }
 
-/** The boxes of one row of rooms, each as wide as the work it holds. */
+/**
+ * The boxes of one row of rooms, each as wide as the work it holds, inside
+ * the map's width with its inset, and each as tall as the row's longest
+ * name needs (0119): one line more of name, one line taller.
+ */
 function row(list: Room[], y: number): [Room, Box][] {
   const gap = 8
   // A room is never so narrow that a worker's emote covers its name.
   const weights = list.map(r => Math.max(1.4, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
   const sum = weights.reduce((a, b) => a + b, 0)
-  const room = WIDTH - gap * Math.max(0, list.length - 1)
-  let x = 0
+  const room = WIDTH - 2 * INSET - gap * Math.max(0, list.length - 1)
+  const widths = list.map((_, i) => (room * weights[i]!) / sum)
+  const lines = Math.max(1, ...list.map((r, i) => nameLines(r.name, nameWidth(widths[i]!)).length))
+  const h = ROOM_HEIGHT + NAME.line * (lines - 1)
+  let x = INSET
   return list.map((r, i) => {
-    const w = (room * weights[i]!) / sum
-    const box: Box = { x, y, w, h: ROOM_HEIGHT }
+    const w = widths[i]!
+    const box: Box = { x, y, w, h }
     x += w + gap
     return [r, box]
   })
@@ -369,14 +452,19 @@ export function mapAlt(snapshot: Snapshot): string {
   return [head, ...rooms(snapshot).map(roomWords)].join('; ')
 }
 
+/** A row's height: its rooms' (each grown for its row's longest name), or none for no rooms. */
+function rowHeight(list: Room[]): number {
+  return row(list, 0)[0]?.[1].h ?? 0
+}
+
 /** Where the map's parts go down its height. */
 function heights(snapshot: Snapshot) {
-  const { bottom } = layout(snapshot)
+  const { top, bottom } = layout(snapshot)
   // Room above the top rooms for a thread's arc and its bubble.
   const topY = 38
-  const hubY = topY + ROOM_HEIGHT + 38
+  const hubY = topY + rowHeight(top) + 38
   const bottomY = hubY + 38
-  const roomsEnd = bottom.length > 0 ? bottomY + ROOM_HEIGHT : hubY + 40
+  const roomsEnd = bottom.length > 0 ? bottomY + rowHeight(bottom) : hubY + 40
   return { topY, hubY, bottomY, height: roomsEnd + 2 }
 }
 
@@ -407,6 +495,17 @@ export function hitMap(snapshot: Snapshot): { item: string; hit: Box }[] {
 
 /** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
 export const PX_PER_COLUMN = 7.5
+
+/**
+ * The map's width in CSS pixels for a pane body `bodyColumns` wide
+ * (0119): the body's width less `RIGHT_MARGIN`, so every room, its border
+ * included, lies inside the pane at any width; `MAP_MIN` only when the
+ * pane says nothing of its width. The slider takes the same width.
+ */
+export function mapWidthFor(bodyColumns: number | undefined): number {
+  if (bodyColumns === undefined || bodyColumns <= 0) return MAP_MIN
+  return Math.max(1, Math.floor(bodyColumns * PX_PER_COLUMN) - RIGHT_MARGIN)
+}
 
 /** The narrowest a hover card is drawn, in columns, its border and padding included. */
 export const HOVER_MIN = 12
@@ -541,6 +640,14 @@ export function chips(snapshot: Snapshot): { group: Group; index: number }[] {
 
 /** The bar's drawing's height: the 8 px bar and a 4 px gap under it. */
 export const BAR_HEIGHT = 12
+
+/**
+ * The gap the pane lays between the "Up next" bar and its chips, in
+ * cells down (0119): a fifth of the desktop's 20 px row, 4 px. Not a step
+ * name: the smallest, `xs`, is no cells at all down on the terminal and
+ * VS Code, and the test kit draws it so.
+ */
+export const NEXT_GAP = 0.2
 
 /**
  * The "Up next" bar: one segment per group with work to come, as wide as
@@ -693,8 +800,8 @@ export function sliderLayout(width: number, chosen: number, isDefault: boolean) 
 
 /**
  * The level slider (0099): a track and the four stops in their colours
- * with their labels under them; the default's stop has a dashed ring and
- * "default" under its label. With `withKnob` (VS Code, which has no
+ * with their labels under them; the default's stop has "default" under
+ * its label, and no ring of its own (0119: Nick's review). With `withKnob` (VS Code, which has no
  * region to drag in) it draws the knob on the level in force and the
  * track coloured up to it; without (the desktop), the knob's region draws
  * those over it, so they follow the pointer.
@@ -706,9 +813,6 @@ export function sliderSvg(width: number, chosen: number, isDefault: boolean, wit
   let out = `<line x1="${n(track.x1)}" y1="${track.y}" x2="${n(track.x2)}" y2="${track.y}" stroke="#B4B2A9" stroke-width="2" stroke-linecap="round" opacity=".6"/>`
   if (withKnob && knob.x > track.x1) {
     out += `<line x1="${n(track.x1)}" y1="${track.y}" x2="${n(knob.x)}" y2="${track.y}" stroke="${lit.color}" stroke-width="3" stroke-linecap="round"/>`
-  }
-  if (knob.isDefault) {
-    out += `<circle cx="${n(knob.x)}" cy="${knob.y}" r="10" stroke="${lit.color}" stroke-width="1.5" stroke-dasharray="3 2" fill="none"/>`
   }
   place.stops.forEach((stop, i) => {
     if (i !== knob.index || !withKnob) {
