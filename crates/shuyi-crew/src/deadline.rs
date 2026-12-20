@@ -288,11 +288,20 @@ mod tests {
     // `wait_until`, which falls back to the command's deadline. The one
     // child waited for whole is the hand-off's (ticket 0115): it is this
     // same call, run by the checkout's own build, which keeps every
-    // deadline itself.
+    // deadline itself. A detached landing (ticket 0142) has two lines of
+    // its own, and no more: its supervisor waits whole for the same
+    // `land` a caller would run, which keeps every deadline itself, with
+    // nobody waiting on the supervisor; and on Unix the supervisor is a
+    // spawn nobody ever waits for, which is what detached means.
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let spawns_then_bounded = ["run.rs", "land.rs"];
+        let detached = [
+            "command.spawn().map(drop).map_err(|e| e.to_string())",
+            ".status();",
+        ];
+        let mut detached_seen = Vec::new();
         let mut found = Vec::new();
         for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
             let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
@@ -313,7 +322,9 @@ mod tests {
                     .iter()
                     .any(|call| line.contains(call));
                 let spawn = line.contains(".spawn()") && !spawns_then_bounded.contains(&name);
-                if unbounded || spawn {
+                if name == "detach.rs" && detached.contains(&line.trim()) {
+                    detached_seen.push(line.trim().to_owned());
+                } else if unbounded || spawn {
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));
                 }
             }
@@ -322,6 +333,10 @@ mod tests {
             found.is_empty(),
             "a child waited for without a deadline (ticket 0024): use `git::finish` or \
              `deadline::output`/`collect`/`wait`: {found:#?}"
+        );
+        assert_eq!(
+            detached_seen, detached,
+            "`detach.rs` has its supervisor's spawn and its one whole wait, once each"
         );
     }
 

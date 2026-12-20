@@ -1820,18 +1820,7 @@ impl Locked<'_> {
         ends_an_open_session(outcome, start, of_item.iter().any(|s| s.id == start.id))?;
         // A detached call's return is never a call cut off at its time
         // limit (ticket 0142): its outcome is its own `detached-finish`.
-        if *outcome == Outcome::Capped(Cap::Time)
-            && let Some(step) = crate::detach::open(&events)
-                .into_iter()
-                .find(|s| s.item == item)
-        {
-            return Err(refused(&format!(
-                "`{item}` has a detached `{}` open ({}): its return is never `capped:time`, and \
-                 its outcome is its own `detached-finish`.\n\
-                 Read it with `shuyi-crew land --detached {item}`.",
-                step.call, step.start
-            )));
-        }
+        never_capped_while_detached(&events, item, outcome)?;
         let start = start.id.clone();
         self.append_any(
             Kind::Finish {
@@ -1955,6 +1944,32 @@ fn within_why(why: Option<&str>) -> Result<(), String> {
             why.len()
         )),
         _ => Ok(()),
+    }
+}
+
+/// A detached call's return is never a call cut off at its time limit
+/// (ticket 0142): while `item` has a detached step with no finish, a
+/// `capped:time` of its run is refused, and its outcome is the step's
+/// own `detached-finish`.
+fn never_capped_while_detached(
+    events: &[Event],
+    item: &str,
+    outcome: &Outcome,
+) -> Result<(), String> {
+    if *outcome != Outcome::Capped(Cap::Time) {
+        return Ok(());
+    }
+    match crate::detach::open(events)
+        .into_iter()
+        .find(|s| s.item == item)
+    {
+        None => Ok(()),
+        Some(step) => Err(refused(&format!(
+            "`{item}` has a detached `{}` open ({}): its return is never `capped:time`, and \
+             its outcome is its own `detached-finish`.\n\
+             Read it with `shuyi-crew land --detached {item}`.",
+            step.call, step.start
+        ))),
     }
 }
 

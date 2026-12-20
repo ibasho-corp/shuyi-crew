@@ -297,6 +297,25 @@ fn hook(dir: &Path, event: &str, input: &Value) -> String {
     said
 }
 
+/// The stop hook's answer at the end of a conductor's turn on Codex, a
+/// harness that says nothing when a background command exits: empty
+/// when the turn may end.
+fn turn_end(dir: &Path) -> String {
+    let input = json!({
+        "session_id": "conductor",
+        "hook_event_name": "Stop",
+        "cwd": dir.to_string_lossy(),
+        "stop_hook_active": false,
+    });
+    let out = crew_with(
+        dir,
+        &["hook", "codex", "Stop"],
+        input.to_string().as_bytes(),
+    );
+    assert!(out.status.success(), "{out:?}");
+    text(&out.stdout).trim().to_owned()
+}
+
 /// A permission request of the Bash `command`, as Claude Code gives it to
 /// its hook: the conductor's `cwd`, and the sub-agent's id when one asks.
 fn request(dir: &Path, agent: Option<&str>, command: &str) -> Value {
@@ -332,8 +351,11 @@ fn no_settings_written(dir: &Path) {
         }
     }
     let written: Vec<PathBuf> = fs::read_dir(home(dir))
-        .map(|entries| entries.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default();
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
     assert!(written.is_empty(), "the home was written to: {written:?}");
 }
 
@@ -868,7 +890,7 @@ fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     let err = text(&out.stderr);
     assert!(err.contains("its return is never `capped:time`"), "{err}");
-    assert!(of_kind(&dir, "finish").is_empty());
+    assert_eq!(of_kind(&dir, "finish"), Vec::<Value>::new());
     let open = step(&dir, "1");
     let row = row(&open["detached"], "0001");
     assert_eq!(row["state"], "running", "{row}");
@@ -879,6 +901,9 @@ fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
             .is_some_and(|t| t.contains("Never journal it `capped`")),
         "{row}"
     );
+    // With no other step due, the conductor's turn ends (the step named
+    // what is open): the stop hook holds no turn for a landing that runs.
+    assert_eq!(turn_end(&dir), "");
 
     // Its own finish, exit 3 (queued or held): the step says to read it.
     journaled(
@@ -888,6 +913,12 @@ fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
             "kind": "detached-finish", "item": "0001", "call": "land",
             "start": format!("E{n}"), "code": 3,
         }),
+    );
+    // The next turn doesn't end before its finish is read.
+    let held = turn_end(&dir);
+    assert!(
+        held.contains(&format!("journal event E{} (detached-finish)", n + 1)),
+        "{held}"
     );
     let done = step(&dir, "1");
     let row = &done["detached"][0];

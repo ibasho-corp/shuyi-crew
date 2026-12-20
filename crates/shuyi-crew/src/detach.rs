@@ -204,7 +204,8 @@ fn launch(env: &[(&str, &str)]) -> Result<(), String> {
         .stderr(Stdio::null())
         // Its own process group: a Ctrl-C at the caller doesn't reach it.
         .process_group(0);
-    // Never waited for: it outlives this process, which is the point.
+    // Never waited for: it outlives this process, which is the point
+    // (the one such spawn `deadline`'s guard lets through).
     command.spawn().map(drop).map_err(|e| e.to_string())
 }
 
@@ -221,13 +222,18 @@ fn launch(env: &[(&str, &str)]) -> Result<(), String> {
     let script = format!(
         "Start-Process -WindowStyle Hidden -FilePath $env:{SELF} -ArgumentList '{SUPERVISE}'"
     );
-    let out = Command::new("powershell.exe")
+    let mut command = Command::new("powershell.exe");
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .envs(env.iter().copied())
         .env(SELF, me)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("`powershell.exe` can't run: {e}"))?;
+        .stdin(Stdio::null());
+    // It only starts the supervisor, and returns: a command's deadline.
+    let out = crate::deadline::output(
+        &mut command,
+        crate::deadline::get().command,
+        "`powershell.exe`",
+    )?;
     if out.status.success() {
         Ok(())
     } else {
@@ -260,6 +266,9 @@ pub fn supervise() -> ExitCode {
             .map_err(|e| format!("{}: {e}", log.display()))?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        // Waited for whole (the one such wait `deadline`'s guard lets
+        // through here): it is the same `land` a caller would run, which
+        // keeps every deadline itself, and nobody waits on this process.
         let status = Command::new(me)
             .args(&words)
             .stdin(Stdio::null())

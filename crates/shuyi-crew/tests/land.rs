@@ -2597,6 +2597,10 @@ fn landings_cut_off_past_the_bound_hold_the_item_and_a_detached_one_lands_it() {
         let err = stderr(&out);
         assert!(err.contains("cut off 3 times in a row"), "{err}");
         assert!(err.contains("shuyi-crew land 0001 --detach"), "{err}");
+        assert!(
+            err.contains("it is held by the blocking problem E"),
+            "{err}"
+        );
     }
     assert_eq!(of_kind(&main, "land-lock", "0001").len(), takes);
     assert_eq!(git(&main, &["rev-parse", "main"]), before);
@@ -2608,6 +2612,11 @@ fn landings_cut_off_past_the_bound_hold_the_item_and_a_detached_one_lands_it() {
     let what = problems[0]["what"].as_str().unwrap_or_default();
     assert!(
         what.starts_with("`land` was cut off before its finish 3 times"),
+        "{what}"
+    );
+    // Written as one sentence, no line of the source's layout in it.
+    assert!(
+        what.contains("the harness ends the call") && !what.contains("  "),
         "{what}"
     );
 
