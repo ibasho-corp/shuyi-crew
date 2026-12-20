@@ -818,7 +818,7 @@ export const register: Register = on => {
     // leaves the pane's scrollbar its room, so no room runs past the
     // pane's right edge (0119).
     const mapWidth = mapWidthFor(e.props.bodyColumns)
-    const mapHeight = Math.round(mapWidth * mapAspect(now))
+    const mapHeight = Math.round(mapWidth * mapAspect(now, mapWidth))
     // On the desktop only, an invisible button over each worker that can
     // be opened (0086): VS Code would draw a card as its label over the map.
     const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, pressable) : []
@@ -827,7 +827,7 @@ export const register: Register = on => {
         {head}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
-            <Svg source={mapSvg(now)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+            <Svg source={mapSvg(now, mapWidth)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
             {buttons.map(b => (
               <Box
                 key={`hit-${b.item}`}

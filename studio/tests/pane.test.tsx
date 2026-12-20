@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { CELL_PX, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { LEVELS } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
+import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -834,9 +834,9 @@ test('the desktop map lays one keyed button over each worker it can open, placed
   for (const columns of [40, 83, 120]) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
     const mapWidth = mapWidthFor(columns)
-    const mapHeight = Math.round(mapWidth * mapAspect(CLICKS))
-    const place = placeMap(CLICKS)
-    const want = hitMap(CLICKS).filter(h => LISTED.includes(sessionOf(h.item)))
+    const mapHeight = Math.round(mapWidth * mapAspect(CLICKS, mapWidth))
+    const place = placeMap(CLICKS, mapWidth)
+    const want = hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))
     const buttons = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key ?? b.props.key).startsWith('open-'))
     expect(buttons.map(b => String(b.key ?? b.props.key)).sort()).toEqual(want.map(h => `open-${h.item}`).sort())
     // None for the run not listed, a queued or a landed one.
@@ -929,8 +929,8 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 83 } } as any)
   const tree = elements(await ui.drawn())
   const mapWidth = mapWidthFor(83)
-  const place = placeMap(CLICKS)
-  for (const { item, hit } of hitMap(CLICKS).filter(h => LISTED.includes(sessionOf(h.item)))) {
+  const place = placeMap(CLICKS, mapWidth)
+  for (const { item, hit } of hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))) {
     const card = tree.find(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
     // Drawn hidden (the kit's tree carries no `hover`, which the surface applies).
     expect(card).not.toBe(undefined)
@@ -1111,6 +1111,32 @@ test('the Up next bar and its chips have a gap between them (0119)', async ($, o
     expect(chip?.path).toContain('next')
     // The bar's drawing keeps its own room under the bar too.
     expect(String(bar?.props.source)).toContain('height="8"')
+    await ui.unmount()
+  }
+})
+
+test('the pane\'s buttons over a room of eleven desks are each at least the minimum, at the usual and the narrow width (0153)', async ($, on) => {
+  const board = withSessions(SCREENSHOT)
+  const m = clicks({ board, agents: board.runs.filter(r => r.session != null).map(r => r.session as string) })
+  machine(on, m)
+  await start($)
+  for (const columns of [83, 35]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const mapWidth = mapWidthFor(columns)
+    expect(mapWidth).toBeGreaterThanOrEqual(MAP_MIN)
+    const tree = elements(await ui.drawn())
+    const eleven = placeMap(board, mapWidth).rooms[0]!
+    expect(eleven.workers.length).toBe(11)
+    // Every desk of the board has its button, the eleven's among them.
+    for (const { item } of hitMap(board, mapWidth)) {
+      const card = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
+      expect(card).not.toBe(undefined)
+      expect(Number(card?.props.width)).toBeGreaterThanOrEqual(MIN_DESK)
+      expect(Number(card?.props.height)).toBeGreaterThanOrEqual(MIN_DESK)
+    }
+    // The map is drawn as tall as its rows of rooms need.
+    const svg = (await ui.findAll({ type: 'Svg' }))[0]
+    expect(svg?.props.height).toBe(Math.round(mapWidth * mapAspect(board, mapWidth)))
     await ui.unmount()
   }
 })
