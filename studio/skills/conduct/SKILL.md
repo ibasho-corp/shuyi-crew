@@ -176,7 +176,8 @@ degrades to the CLI's own check, never to no check.
      fixed command, `shuyi-crew announce <item> --json` (its peers from
      the journal, its own address from its start: ticket 0124), and
      replace a `Coordinated: no peers` it already wrote (its ticket's
-     `## Progress`, its pull request's body) with the new lines.
+     `## Progress`, its pull request's body) with the new lines, their
+     `before the first edit` written `before its next edit`.
    - **`not_started`**: an item not started, with why (no model or effort
      in the graph, a word the harness doesn't know, git's refusal): stop
      that item, and say so; never guess an argument or take the

@@ -14,7 +14,10 @@ Shuyi Crew the project pins; it holds through the item.
      own address is your start's handle. A harness's own session tools
      answer for the conductor's chat, not for a worker inside it, so
      their answer would make you the conductor and hide your peers.
-     Run `shuyi-crew announce <item> --json`.
+     Run `shuyi-crew announce <item> --json`. Its conductor records
+     its workers' handles just after it launches them: a run listed
+     `unreachable` for having no handle is asked again, once, a minute
+     later, before your first edit.
    - **A session the user started.** Claude Code: the desktop app's
      `list_sessions` with a `limit` past their count, the JSON array
      written to a file in your scratchpad; your address is the
@@ -49,7 +52,9 @@ Shuyi Crew the project pins; it holds through the item.
    list has one to tell) or `no peers reachable` (no source to tell
    from, or only runs it couldn't reach, each named). A `Coordinated:
    no peers` written before your course's runs were found from the
-   journal is false: run `announce` again and replace it.
+   journal is false: run `announce` again and replace it, writing
+   `before its next edit` for `before the first edit` when you had
+   already edited.
 
 Another repository's sessions are told only when the user names it:
 `git config --add shuyi-crew.peers.repository <its root>`, and that

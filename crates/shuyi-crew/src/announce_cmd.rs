@@ -142,9 +142,6 @@ fn parse_rest(rest: &[&str]) -> Result<Args, String> {
             other => return Err(format!("`announce` doesn't take `{other}`: {shape}")),
         }
     }
-    if args.sessions.is_none() && !args.failed.is_empty() {
-        return Err("`--failed` needs the `--sessions` list it was told from".to_owned());
-    }
     Ok(args)
 }
 
@@ -166,7 +163,9 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     // This worktree's run (ticket 0124): its open start names its handle,
     // and the journal's other open starts are its peers, with no list.
     let here = &read[0].repository;
-    let own = announce::own_start(&here.started, &root.display().to_string(), &branch).cloned();
+    // `root` may be `.`: a start records its worktree's top level.
+    let top = git::toplevel(root).unwrap_or_else(|_| root.display().to_string());
+    let own = announce::own_start(&here.started, &top, &branch).cloned();
     let course = course_of(root);
     let listed_sessions = match &args.sessions {
         Some(from) => read_sessions(from)?,
@@ -195,20 +194,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         &conductor,
     );
     warnings.extend(note);
-    if args.sessions.is_some() && me.is_none() {
-        return Err(
-            "`--sessions` needs `--me <your address>`: the session asking is never told, and \
-             this worktree's open start names no session handle"
-                .to_owned(),
-        );
-    }
-    if args.sessions.is_none() && own.is_none() {
-        warnings.push(
-            "no --sessions and no open start on this branch: no session list was read, so no \
-             session is told"
-                .to_owned(),
-        );
-    }
+    sources(args, own.is_some(), me.is_some(), &mut warnings)?;
     let repositories: Vec<Repository> = read.iter().map(|r| r.repository.clone()).collect();
     let me = me.as_deref();
     let asked = announce::queries(&sessions, &repositories, me);
@@ -260,6 +246,39 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         eprintln!("shuyi-crew: warning: {warning}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Checks what the announce tells from (ticket 0124): `--sessions` needs a
+/// `me` (`--me`, or the run's handle), `--failed` a source (the list, or
+/// this branch's open start), and neither source is a warning.
+fn sources(
+    args: &Args,
+    started: bool,
+    has_me: bool,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    if args.sessions.is_some() && !has_me {
+        return Err(
+            "`--sessions` needs `--me <your address>`: the session asking is never told, and \
+             this worktree's open start names no session handle"
+                .to_owned(),
+        );
+    }
+    if args.sessions.is_none() && !started {
+        if !args.failed.is_empty() {
+            return Err(
+                "`--failed` needs the `--sessions` list it was told from, or this branch's open \
+                 start in the journal"
+                    .to_owned(),
+            );
+        }
+        warnings.push(
+            "no --sessions and no open start on this branch: no session list was read, so no \
+             session is told"
+                .to_owned(),
+        );
+    }
+    Ok(())
 }
 
 /// The harness's session list, from the file `from` or, for `-`, standard

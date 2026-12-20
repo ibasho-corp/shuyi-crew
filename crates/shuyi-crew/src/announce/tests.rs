@@ -1030,9 +1030,16 @@ fn the_conductor_is_neither_me_nor_told() {
     assert_eq!(under(&v, Some(Reason::Itself)), Vec::<String>::new());
     // A listed session at a run's handle is that run, once.
     let (peers, _) = journal_peers(&repository.started, own, None);
-    let dup = vec![session("a_125", Some(HERE), "main", "Dup")];
+    let dup = vec![Session {
+        pr: Some(7),
+        ..session("a_125", Some(HERE), "main", "Dup")
+    }];
     let (sessions, _) = merge(peers, dup, &BTreeSet::new());
     assert_eq!(sessions.len(), 2);
+    // Its listed row lends the run its title and pull request.
+    assert_eq!(sessions[0].pr, Some(7));
+    assert_eq!(sessions[0].title.as_deref(), Some("Dup"));
+    assert_eq!(sessions[0].cwd, started[1].worktree);
 }
 
 /// A run with open peers it can't reach records `no peers reachable`,

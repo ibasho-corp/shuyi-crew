@@ -245,6 +245,18 @@ pub fn merge(
     conductor: &BTreeSet<String>,
 ) -> (Vec<Session>, Vec<Left>) {
     let taken: BTreeSet<String> = journal.iter().map(Session::address).collect();
+    // A run's listed row lends it what the journal lacks: its title and
+    // its pull request.
+    let journal: Vec<Session> = journal
+        .into_iter()
+        .map(|mut run| {
+            if let Some(row) = listed.iter().find(|s| s.address() == run.address()) {
+                run.title = run.title.or_else(|| row.title.clone());
+                run.pr = run.pr.or(row.pr);
+            }
+            run
+        })
+        .collect();
     let mut sessions = Vec::new();
     let mut left = Vec::new();
     for session in journal

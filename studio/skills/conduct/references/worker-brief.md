@@ -41,7 +41,9 @@ turns long, and the worker reads it itself.
   session tools answer for the conductor's chat. It sends each `tell`
   entry's `message` to its `address` with the harness's messaging
   (`SendMessage` in Claude Code, by the handle as it is), records the
-  `coordinated` lines, and answers an `[shuyi-intent]` from a run of its
+  `coordinated` lines (a run `unreachable` for having no handle yet is
+  asked again once, before the first edit: the handles are recorded
+  just after launch), and answers an `[shuyi-intent]` from a run of its
   course whose files overlap its own, as `shuyi-crew announce --step`
   says.
 - **Delegation** *(launch: `subagents_line`)*: with one slot, run no

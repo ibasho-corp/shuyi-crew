@@ -438,7 +438,7 @@ fn bad_usage_and_unescaped_free_text_are_refused() {
         (&["announce", "0 1"], 2, "isn't one"),
         (
             &["announce", "0001", "--failed", "local_x:refused"],
-            2,
+            1,
             "needs the `--sessions` list",
         ),
         (
@@ -559,6 +559,24 @@ fn a_course_runs_announce_tells_the_other_open_starts_at_their_handles() {
         report["coordinated"],
         json!(["Coordinated: told 0002 (`a_0002`) and 0004 (`a_0004`) before the first edit"])
     );
+    // A send refused twice is recorded with no session list.
+    let out = crew(
+        &dir,
+        &["announce", "0001", "--json", "--failed", "a_0004:gone"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        report["coordinated"][1],
+        "Coordinated: `a_0004` unreachable (`gone`)"
+    );
+    // Its own start is found by its worktree after the branch was renamed.
+    git(&dir, &["branch", "-m", "t0001-renamed"]);
+    let out = crew(&dir, &["announce", "0001", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report["journal"], true, "{report:#}");
+    assert_eq!(addresses(&report, "tell"), ["a_0002", "a_0004"]);
 }
 
 /// With a list holding only the conductor's session, and `--me` its
