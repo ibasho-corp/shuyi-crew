@@ -416,8 +416,10 @@ fn two_branches_editing_one_line_are_one_conflict_event_until_cleared() {
         git(dir, &["commit", "--quiet", "-m", item]);
         ok(dir, &["journal", "start", item]);
     }
+    // The conflict, and the overlap of their worktrees (ticket 0126).
     let printed = ok(&main, &["watch", "--once", "--base", "main"]);
-    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert_eq!(printed.lines().count(), 2, "{printed}");
+    assert!(printed.contains("\"kind\":\"overlap\""), "{printed}");
     ok(&a, &["watch", "--once", "--base", "main"]);
     let journal = events(&main);
     let conflicts = of_kind(&journal, "conflict");
@@ -733,8 +735,14 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
     }
     ok(&main, &["watch", "--once", "--base", "main"]);
     let printed = ended(child, &log);
-    assert!(printed.contains("\"kind\":\"conflict\""), "{printed}");
-    assert_eq!(printed.lines().count(), 1, "printed once: {printed}");
+    // Its own pass may first see the staged files' overlap (ticket 0126).
+    assert!(
+        printed.contains("\"kind\":\"conflict\"") || printed.contains("\"kind\":\"overlap\""),
+        "{printed}"
+    );
+    let lines: Vec<&str> = printed.lines().collect();
+    let unique: std::collections::BTreeSet<&str> = lines.iter().copied().collect();
+    assert_eq!(lines.len(), unique.len(), "each printed once: {printed}");
 
     // An event already after the cursor ends it at its first pass.
     let printed = ended(watcher(&main, "E2", &log), &log);
@@ -742,8 +750,12 @@ fn the_watcher_ends_at_an_event_after_its_cursor_whoever_wrote_it() {
 
     // Its own pass writing one ends it too: `b` goes back to main, and the
     // pass journals `cleared`.
-    let child = watcher(&main, "E3", &log);
+    let last = events(&main)
+        .last()
+        .and_then(|e| e["id"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| panic!("no event"));
     git(&b, &["reset", "--quiet", "--hard", "main"]);
+    let child = watcher(&main, &last, &log);
     let printed = ended(child, &log);
     assert!(printed.contains("\"kind\":\"cleared\""), "{printed}");
 }

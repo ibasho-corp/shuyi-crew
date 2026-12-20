@@ -53,6 +53,11 @@ turns long, and the worker reads it itself.
   just after launch), and answers an `[shuyi-intent]` from a run of its
   course whose files overlap its own, as `shuyi-crew announce --step`
   says.
+- **Told of an overlap** (ticket 0126): the watcher saw another run
+  of the course change a file of yours before either committed it.
+  Announce to that peer (the announce step's *me too*, naming the
+  files) and agree with it who owns the shared file before you commit
+  it; the other writes against it and lands second.
 - **Delegation** *(launch: `subagents_line`)*: with one slot, run no
   sub-agent; with more, at most that many less one at once. It is a
   ceiling, never an order.
