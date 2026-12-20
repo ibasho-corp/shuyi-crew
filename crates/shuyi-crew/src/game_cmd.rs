@@ -1,7 +1,9 @@
 //! `shuyi-crew new`, `list`, `ready` and `check`: a game's work items and
 //! decisions (ticket 3709, `docs/game-items.md`); `touches` and
 //! `overlaps`, their footprint and conflicts, and `init game`, which
-//! writes a game's `shuyi-crew.ron` naming these (ticket 0111). The
+//! writes a game's `shuyi-crew.ron` naming these (ticket 0111) and, as
+//! `init studio` does, the project's Claude Code settings that offer Shuyi
+//! Studio (ticket 0116). The
 //! formats, the lint, the footprint and the conflicts are the library's
 //! ([`shuyi_crew::game`]); this module reads the arguments, reserves a
 //! new entry's id as every project's are ([`shuyi_crew::ids`]), writes and
@@ -11,6 +13,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
+use shuyi_crew::claude_settings;
 use shuyi_crew::game::{self, Decision, Entry, Work};
 use shuyi_crew::ids::{Ids, Says};
 use shuyi_crew::secret;
@@ -44,10 +47,18 @@ pub const HELP: &str = "\
                                   apart when their `touches` can name one
                                   file; a game's `conflicts` command
   shuyi-crew init game            write a game's shuyi-crew.ron, naming the
-                                  game commands above, and its work/ and
-                                  decisions/ folders. Needs no
-                                  shuyi-crew.ron; exit 1, writing nothing,
-                                  when one is there
+                                  game commands above, its work/ and
+                                  decisions/ folders, and what `init
+                                  studio` writes. Needs no shuyi-crew.ron;
+                                  exit 1, writing nothing, when one is
+                                  there
+  shuyi-crew init studio          add to .claude/settings.json the lines
+                                  that offer Shuyi Studio to everyone who
+                                  trusts the folder, kept up to date
+                                  (docs/studio-plugins.md); every other
+                                  key is kept. Exit 1, writing nothing,
+                                  on a file that isn't JSON or that says
+                                  otherwise
 ";
 
 /// The `shuyi-crew.ron` `init game` writes: Shuyi Crew's own game
@@ -272,10 +283,19 @@ fn json(value: &impl serde::Serialize) -> Result<ExitCode, String> {
 }
 
 /// `init game` in `root`: writes [`GAME_RON`] where no `shuyi-crew.ron`
-/// is, then the `work/` and `decisions/` folders that aren't there; with
-/// one there, an error that writes nothing (ticket 0111).
+/// is, then the `work/` and `decisions/` folders that aren't there, then
+/// the Claude Code settings `init studio` writes; with one there, or
+/// settings it would refuse, an error that writes nothing (tickets 0111,
+/// 0116).
 pub fn init(root: &Path) -> Result<ExitCode, String> {
     let file = root.join(FILE);
+    if file.exists() {
+        return Err(format!(
+            "`{FILE}` is here already: nothing is written (edit it, or remove it first)"
+        ));
+    }
+    // Read before anything is written, so a refusal writes nothing.
+    let settings = claude_settings::plan(root)?;
     // `create_new`: a file another run writes meanwhile is never replaced.
     let mut out = match std::fs::OpenOptions::new()
         .write(true)
@@ -301,7 +321,37 @@ pub fn init(root: &Path) -> Result<ExitCode, String> {
             println!("{folder}/");
         }
     }
+    if settings.write()? {
+        println!("{}", claude_settings::FILE);
+    }
     println!("name this game's build and tests in `checks`");
+    println!("{COMMIT_SETTINGS}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// What to do with the settings once written.
+const COMMIT_SETTINGS: &str = "commit .claude/settings.json: everyone who trusts the folder \
+     is offered Shuyi Studio, kept up to date";
+
+/// `init studio` in `root`, a project with its `shuyi-crew.ron`: adds the
+/// settings entries that offer Shuyi Studio ([`claude_settings`]), or says
+/// they are there (ticket 0116).
+pub fn init_studio(root: &Path) -> Result<ExitCode, String> {
+    if !root.join(FILE).is_file() {
+        return Err(format!(
+            "no `{FILE}` here: run this at the project's root (`init game` writes one for a game)"
+        ));
+    }
+    let settings = claude_settings::plan(root)?;
+    if settings.write()? {
+        println!("{}", claude_settings::FILE);
+        println!("{COMMIT_SETTINGS}");
+    } else {
+        println!(
+            "{} offers Shuyi Studio already: nothing to write",
+            claude_settings::FILE
+        );
+    }
     Ok(ExitCode::SUCCESS)
 }
 

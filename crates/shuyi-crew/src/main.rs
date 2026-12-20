@@ -184,6 +184,7 @@ const SUBCOMMANDS: &[&str] = &[
     "touches",
     "overlaps",
     "init game",
+    "init studio",
 ];
 
 /// Whether `words` start with a subcommand [`SUBCOMMANDS`] lists, the
@@ -452,11 +453,13 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
 }
 
 /// `init <rest>`: `init game` writes the `shuyi-crew.ron` every other
-/// subcommand reads, so it needs none (ticket 0111).
+/// subcommand reads, so it needs none (ticket 0111); `init studio` the
+/// project's Claude Code settings that offer Shuyi Studio (ticket 0116).
 fn init(rest: &[&str]) -> ExitCode {
     match rest {
         ["game"] => game_cmd::init(Path::new(".")).unwrap_or_else(|e| error(&e)),
-        _ => usage("`init` takes `game`"),
+        ["studio"] => game_cmd::init_studio(Path::new(".")).unwrap_or_else(|e| error(&e)),
+        _ => usage("`init` takes `game` or `studio`"),
     }
 }
 

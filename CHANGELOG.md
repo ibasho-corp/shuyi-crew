@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `shuyi-crew init game` also writes the project's
+  `.claude/settings.json` lines that offer Shuyi Studio to everyone who
+  trusts the folder, its marketplace's auto-update on
+  (`extraKnownMarketplaces`, `enabledPlugins`), and `shuyi-crew init
+  studio` writes them in a project that has its `shuyi-crew.ron`. Every
+  other key is kept as its text was; a file that isn't JSON, or whose
+  entries say otherwise, is refused with nothing written (0116).
 - A project's `shuyi-crew.ron` may name `crew`, its checkout's own build
   of `shuyi-crew` (`path`, `sources`, `build`): the installed
   `shuyi-crew` then hands every call to that build, arguments, streams

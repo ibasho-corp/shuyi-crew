@@ -5,6 +5,7 @@
 pub mod announce;
 pub mod answers;
 pub mod cap;
+pub mod claude_settings;
 pub mod conduct;
 pub mod deadline;
 pub mod fix;
