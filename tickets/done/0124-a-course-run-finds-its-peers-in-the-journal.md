@@ -178,5 +178,5 @@ in `crates/shuyi-crew/tests/announce.rs`, with
 `the_step_lists_no_sessions_for_a_course_run` (unit) and the brief's
 check in `conduct.rs`'s `a_workers_brief_is_whole_and_its_prompt_short`.
 
-Follow-ups: ?codex-subagent-sends-to-a-sibling (does a Codex sub-agent
+Follow-ups: 0133 (does a Codex sub-agent
 reach a sibling by its handle: the journal fallback only if not).
