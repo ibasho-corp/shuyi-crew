@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "hooks": {
+    "preCompact": [
+      {
+        "command": "shuyi-crew hook grok-build preCompact",
+        "timeout": 10
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "shuyi-crew hook grok-build postToolUse",
+        "timeout": 10
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "shuyi-crew hook grok-build subagentStart",
+        "timeout": 5
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "shuyi-crew hook grok-build subagentStop",
+        "timeout": 5
+      }
+    ]
+  }
+}

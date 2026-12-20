@@ -1170,6 +1170,7 @@ mod tests {
                 parent: None,
                 harness: None,
                 effort: None,
+                agents: None,
                 scored_against: Vec::new(),
             };
             on(event(id, kind), b)
@@ -1213,6 +1214,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            agents: None,
             scored_against: Vec::new(),
         };
         on(event(id, kind), b)

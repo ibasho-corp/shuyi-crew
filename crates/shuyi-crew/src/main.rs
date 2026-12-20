@@ -40,6 +40,7 @@ mod plan;
 mod problem;
 mod process;
 mod refusal;
+mod rehydrate;
 mod report;
 mod run;
 mod status;
@@ -139,6 +140,7 @@ const SUBCOMMANDS: &[&str] = &[
     "journal answered",
     "journal sessions",
     "journal --compacted",
+    "journal --handoff",
     "claim",
     "claim --staged",
     "claim --check",
@@ -846,6 +848,7 @@ mod tests {
             ],
             &["journal", "rework", "0001", "--caused-by", "0002"],
             &["journal", "--compacted"],
+            &["journal", "--handoff"],
             &["claim", "a.rs"],
             &["claim", "--staged"],
             &["claim", "--staged", "--json"],

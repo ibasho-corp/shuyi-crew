@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117"]
+blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117", "0142", "0143"]
 nick_input: setup
 completed:
 ---
@@ -32,7 +32,7 @@ On Crew's side that needs:
   then 0046)**: the skill lives only in this repository today. 0046's
   Claude Code plugin carries it, with the claim rail and the pane, to
   any project, the engine included. 0046 waits on Nick's sign-off.
-- **A long run that survives (0042)**: the compaction hooks, fresh
+- **A long run that survives (0042, 0142, 0143)**: the compaction hooks, fresh
   workers after a compaction, detached long calls, and the recorded run
   on the engine, a cap of 3 over at least six tickets.
 - **The other harnesses (0048, 0049)**: Codex and Grok Build get the

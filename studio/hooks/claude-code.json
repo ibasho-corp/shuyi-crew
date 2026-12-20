@@ -51,6 +51,22 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "PreToolUse"
+            ],
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [
@@ -66,6 +82,75 @@
               "Stop"
             ],
             "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "SubagentStart"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "SubagentStop"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "PreCompact"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "SessionStart"
+            ],
+            "timeout": 10
           }
         ]
       }

@@ -23,6 +23,14 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098) |
 | `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
 | `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
+| `claude-code`, `codex` | `PreToolUse` on `Agent`/`Task` (Codex: `spawn_agent`) | before a sub-agent is spawned | the sub-agent ceiling (0042, *Compaction and the ceiling*) |
+| `claude-code` | `PreCompact` | before a compaction | writes the handoff (`journal --handoff`) |
+| `claude-code`, `codex` | `SessionStart` | a session starts | on `source: "compact"`: journals the compaction and re-injects the handoff; any other source: nothing |
+| `claude-code` | `SubagentStart` | a sub-agent starts | binds the spawn it was let through as to its id |
+| `claude-code`, `codex` | `SubagentStop` | a sub-agent stops | its record goes |
+| `grok-build` | `preCompact` | before a compaction (it only observes) | writes the handoff and records the compaction for the conversation |
+| `grok-build` | `postToolUse` | after a tool | once after a recorded compaction: the re-inject, as `additional_context`, the record cleared; else nothing, having read only the record's absence |
+| `grok-build` | `subagentStart`, `subagentStop` | a sub-agent starts, stops | the ceiling's refusal (`deny`), and its record |
 
 The event word is the harness's own name for it. A harness or an event
 it doesn't know prints nothing, exits 0, and says one line on standard
@@ -90,6 +98,41 @@ checked: a path or a commit in another clone's checkout runs none of its
 `shuyi-crew.ron`'s commands and is not checked. An edit over several
 worktrees checks each, so one whose check fails never hides another's
 refusal.
+
+## Compaction and the ceiling
+
+Ticket 0042. Each of these reads the store alone and runs no project
+command, so it answers inside its short timeout.
+
+**The handoff** (`shuyi-crew journal --handoff [--as <worker>]`) is
+written from the journal and the claims, never from the chat: the
+worker's open start, its `agents` sentence, whether it waits on the
+user, its claims, its item's open problems, its last 8 events, and the
+next step (a fresh read id, then `status`, then the ticket's
+`## Progress` and the branch's commits). It is at most 4 KiB, printed,
+and kept as `<git common dir>/shuyi-crew/hooks/handoff-<hash>`. A hook
+whose input has an `agent_id` that a conductor recorded as an open
+start's session handle works on that start (0101's worker as a
+sub-agent).
+
+**After a compaction**, `SessionStart` (`source: "compact"`) journals a
+`compacted` event, which expires the worker's read ids, and re-injects
+the handoff as `additionalContext`. It adds no rule, and never a budget
+or usage figure. It points at `status` rather than running it: `status`
+runs the project's commands. Grok Build's `preCompact` writes the
+handoff and a record for the conversation; the next `postToolUse` takes
+the record and injects the same text once.
+
+**The ceiling.** `step` journals the slots each item reserves
+(`agents` on its `start`). A spawn by that item's worker is refused,
+with the brief's sentence, when its live sub-agents number its `agents`
+less one. A spawn let through is recorded under
+`hooks/subagents/<start>/`; Claude Code's `SubagentStart` binds the
+child's id to the oldest unbound record, and `SubagentStop` removes the
+record of that id, else the oldest of the worker's start. A start with
+no `agents` has no ceiling. Two spawns in the same instant can swap
+which record a child binds; `report`'s overrun note stays the check
+after the fact.
 
 ## The rails
 
