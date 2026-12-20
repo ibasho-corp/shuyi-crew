@@ -89,4 +89,41 @@ None.
 - `course --add` keeping the course's words; `step` on a given branch;
   an item read from its branch.
 
+## Progress
+
+Paused 2026-12-19 at the conductor's request (workers' coordination is
+fixed first). Work in progress, not yet compiled or tested:
+
+- Done: the `course-added` journal event (`store.rs`, its schema entry
+  and sample) with `items`, `groups`, `outside` and `branches`
+  (`GivenBranch { item, branch, pr }`); `course::now` folds each one
+  into the course in force (items, outside, groups merged as a `groups`
+  change, the last branch per item) and `Now::branch_of`;
+  `groups::in_force` and `groups::known` read it; the worker's brief
+  (`conduct.rs`, `Place::given`) says a given branch and its pull
+  request (push there, open none), with a unit test; `step` starts an
+  item on its given branch (`step::worktree`, now a free function, with
+  `given`: never from `main`, this clone's branch or `origin`'s
+  tracked, and a hint when git refuses a branch checked out elsewhere).
+- Left: `course --add <ids> [--group …] [--branch <item>=<branch>]
+  [--pr <item>=<n>] [--harness …] --ack` and `course --branch …` alone
+  (parse, `call`, `no_credential`, run: refuse with no course, make each
+  given branch's worktree first, unfold the new ids, check groups,
+  append `course-added`, step and answer); `course::listing` merging,
+  for a course item with a given branch that the checkout's `graph`
+  lacks, that item's entry from `graph` run in its worktree, and
+  `plan::wave` reading `items` and `footprint` there for it (and
+  leaving it out of `conflicts`); `main.rs` help and parse tests; the
+  integration tests in `tests/course.rs` (add keeps title, groups and
+  lines; step on a given branch, brief names it and its PR; an item only
+  on its branch planned and started); `docs/course.md`,
+  `docs/live-state.md`, the conduct skill and its `references/course.md`
+  (how to add a ticket mid-course, no line of the conductor's own in a
+  launch), `write-ticket` (a ticket the user wants worked now);
+  CHANGELOG; rule 9 checks.
+- Landing order: 0120 lands after 0042 (it also edits `step.rs` and the
+  conduct skill): open the PR as a draft, `Waits on: <0042's PR>
+  (builds-on)`, then merge `origin/main` and reconcile `step.rs` once
+  0042 lands.
+
 ## Completion notes

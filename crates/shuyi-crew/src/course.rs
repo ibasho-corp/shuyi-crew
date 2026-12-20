@@ -37,7 +37,9 @@ use crate::patch;
 use crate::plan;
 use crate::refusal;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{Event, Group, Kind, Store, Writer, open_starts, start_item};
+use crate::store::{
+    Event, GivenBranch, Group, Kind, Store, Writer, open_starts, start_item,
+};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -529,15 +531,77 @@ pub struct Now {
     pub outside: Vec<String>,
     /// The conductor's worktree.
     pub worktree: Option<String>,
+    /// The items given a branch of their own as they joined (ticket 0120),
+    /// the last given for an item standing.
+    pub branches: Vec<GivenBranch>,
+}
+
+impl Now {
+    /// The branch given for `item`, if one was.
+    pub fn branch_of(&self, item: &str) -> Option<&GivenBranch> {
+        self.branches.iter().find(|b| b.item == item)
+    }
 }
 
 /// The course in force: the last `course`, unless a `course-ended` came
-/// after it.
+/// after it, with each `course-added` after it folded in (ticket 0120).
 pub fn now(events: &[Event]) -> Option<Now> {
-    let last = events
+    let at = events
         .iter()
-        .rev()
-        .find(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}))?;
+        .rposition(|e| matches!(e.kind, Kind::Course { .. } | Kind::CourseEnded {}))?;
+    let mut now = set(&events[at])?;
+    for e in &events[at + 1..] {
+        let Kind::CourseAdded {
+            items,
+            groups,
+            outside,
+            branches,
+        } = &e.kind
+        else {
+            continue;
+        };
+        for id in items {
+            if !now.items.contains(id) {
+                now.items.push(id.clone());
+            }
+        }
+        for id in outside {
+            if !now.outside.contains(id) {
+                now.outside.push(id.clone());
+            }
+        }
+        if !groups.is_empty() {
+            let start: Vec<(String, Vec<String>)> = now
+                .groups
+                .iter()
+                .map(|g| (g.name.clone(), g.items.clone()))
+                .collect();
+            let change = shuyi_crew_plan::Change {
+                groups: groups
+                    .iter()
+                    .map(|g| (g.name.clone(), g.items.clone()))
+                    .collect(),
+                lines: Vec::new(),
+            };
+            now.groups = shuyi_crew_plan::merge(&start, &[change])
+                .groups
+                .into_iter()
+                .map(|g| Group {
+                    name: g.name,
+                    items: g.items,
+                })
+                .collect();
+        }
+        for given in branches {
+            now.branches.retain(|b| b.item != given.item);
+            now.branches.push(given.clone());
+        }
+    }
+    Some(now)
+}
+
+/// The course `last` sets, if it is a `course`.
+fn set(last: &Event) -> Option<Now> {
     match &last.kind {
         Kind::Course {
             goal,
@@ -556,6 +620,7 @@ pub fn now(events: &[Event]) -> Option<Now> {
             groups: groups.clone(),
             outside: outside.clone(),
             worktree: worktree.clone(),
+            branches: Vec::new(),
         }),
         _ => None,
     }

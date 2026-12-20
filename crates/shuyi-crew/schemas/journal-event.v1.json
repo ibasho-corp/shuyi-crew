@@ -43,6 +43,7 @@
     { "$ref": "#/$defs/course" },
     { "$ref": "#/$defs/groups" },
     { "$ref": "#/$defs/course-ended" },
+    { "$ref": "#/$defs/course-added" },
     { "$ref": "#/$defs/mode" },
     { "$ref": "#/$defs/sign-off" },
     { "$ref": "#/$defs/retry" },
@@ -392,6 +393,17 @@
       "required": ["kind"],
       "properties": {
         "kind": { "const": "course-ended" }
+      }
+    },
+    "course-added": {
+      "description": "Items the user added to the course in force (ticket 0120), each with every open item it waits on that the course didn't hold, and the branches given for items that already have one. The course keeps its goal, title, groups and lines; `groups` revise them as a `groups` event does.",
+      "required": ["kind", "items"],
+      "properties": {
+        "kind": { "const": "course-added" },
+        "items": { "type": "array", "items": { "type": "string" }, "description": "The items it added, in wave order; none when it only gives branches." },
+        "groups": { "type": "array", "items": { "type": "object", "required": ["name", "items"], "properties": { "name": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } } }, "description": "The groups it names, each replacing that group's items (a new name adds one)." },
+        "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids the added items wait on that the project's graph doesn't list." },
+        "branches": { "type": "array", "items": { "type": "object", "required": ["item", "branch"], "properties": { "item": { "type": "string" }, "branch": { "type": "string" }, "pr": { "type": "integer", "minimum": 1 } } }, "description": "The items that already have a branch, and maybe a pull request: `step` starts each there, never on a new branch." }
       }
     },
     "mode": {

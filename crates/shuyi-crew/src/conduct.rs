@@ -20,6 +20,10 @@ pub struct Place<'a> {
     pub worktree: &'a str,
     /// The branch.
     pub branch: &'a str,
+    /// The branch was given as the item joined the course (ticket 0120):
+    /// it already carries the item, and `Some(n)` is its open pull
+    /// request.
+    pub given: Option<Option<u64>>,
 }
 
 /// A worker's launch prompt (ticket 0102): the typed skill command, the
@@ -43,9 +47,25 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         start,
         worktree,
         branch,
+        given,
     } = place;
     let slots = launch.slots;
-    [
+    let given = given.map(|pr| {
+        let pr = match pr {
+            Some(n) => format!(
+                "its pull request is #{n}: `land` pushes there, so open no other pull request, \
+                 and give #{n} the `work-ticket` skill's title and body"
+            ),
+            None => "it has no pull request yet: open one from it as the `work-ticket` skill \
+                     says"
+                .to_owned(),
+        };
+        format!(
+            "- **Your branch was given:** `{branch}` already carries your item. Work, commit \
+             and push on it, never on a new branch; {pr}."
+        )
+    });
+    let mut lines = vec![
         format!("/work-ticket {item}"),
         String::new(),
         launch.data_line.to_owned(),
@@ -103,8 +123,11 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              back only when you can't make it land: `shuyi-crew journal finish {item} \
              ended-unfinished --branch {branch} --why <what is left>`, and end."
         ),
-    ]
-    .join("\n")
+    ];
+    if let Some(given) = given {
+        lines.insert(6, given);
+    }
+    lines.join("\n")
 }
 
 /// Whether the journal event `event` pauses a run: a `conflict` between
@@ -186,8 +209,26 @@ mod prompt_tests {
             start: "E12",
             worktree: "D:/r/.worktrees/0007",
             branch: "t0007-x",
+            given: None,
         };
         let prompt = worker_brief(place, &launch);
+        assert!(!prompt.contains("Your branch was given"), "{prompt}");
+        // A branch given as the item joined the course, with its pull
+        // request (ticket 0120).
+        let given = worker_brief(
+            Place {
+                given: Some(Some(120)),
+                ..place
+            },
+            &launch,
+        );
+        for want in [
+            "- **Your branch was given:** `t0007-x` already carries your item.",
+            "never on a new branch; its pull request is #120: `land` pushes there, so open no \
+             other pull request",
+        ] {
+            assert!(given.contains(want), "no `{want}` in:\n{given}");
+        }
         assert!(prompt.starts_with("/work-ticket 0007\n\n"), "{prompt}");
         assert_eq!(prompt.matches(DATA_LINE).count(), 1, "{prompt}");
         for want in [

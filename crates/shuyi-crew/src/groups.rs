@@ -165,7 +165,8 @@ fn line(text: &str) -> Result<(String, Option<String>), String> {
 
 /// The groups and lines in force in `events`: the course's groups (the
 /// last `course` event, unless a `course-ended` came after it), then each
-/// `groups` event after it. A new course starts its groups anew.
+/// `groups` or `course-added` event after it. A new course starts its
+/// groups anew.
 pub fn in_force(events: &[Event]) -> Grouping {
     let from = events
         .iter()
@@ -181,6 +182,9 @@ pub fn in_force(events: &[Event]) -> Grouping {
         .iter()
         .filter_map(|e| match &e.kind {
             Kind::Groups { groups, lines } => Some(change(groups, lines)),
+            // Items added to the course name their groups as a `groups`
+            // event does (ticket 0120).
+            Kind::CourseAdded { groups, .. } => Some(change(groups, &[])),
             _ => None,
         })
         .collect();
@@ -221,7 +225,9 @@ pub fn known(events: &[Event], planned: &[String]) -> (Vec<String>, Vec<String>)
                     branches.insert(b.clone());
                 }
             }
-            Kind::Course { items, .. } => ids.extend(items.iter().cloned()),
+            Kind::Course { items, .. } | Kind::CourseAdded { items, .. } => {
+                ids.extend(items.iter().cloned());
+            }
             _ => {}
         }
     }
