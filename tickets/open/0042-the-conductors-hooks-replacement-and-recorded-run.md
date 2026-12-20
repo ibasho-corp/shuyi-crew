@@ -214,4 +214,21 @@ None.
   with no release.
 - Integration: the workflow script read by a test.
 
+## Progress
+
+- Done (uncommitted to origin; local WIP commit): `journal --handoff`;
+  `hook` events PreCompact, SessionStart (compact), SubagentStart/Stop,
+  PreToolUse on Agent/Task/spawn_agent, Grok preCompact/postToolUse/
+  subagentStart/subagentStop (`crates/shuyi-crew/src/rehydrate.rs`);
+  `agents` on `start` (store, schema, step); claude-code.json,
+  codex.json, grok-build.json; docs/studio-hooks.md; tests in
+  tests/hook.rs (targeted ones pass).
+- Left: CHANGELOG line; harnesses.ron cells; split the rest (allowlist
+  and waiting worker, workflow script, fresh workers after compaction,
+  `land --detach`, restarts, `status` worktrees, the recorded run) into
+  new tickets with ids from `cargo xtask next-id`, added to 0073's
+  `blocked_by`; full rule-9 checks; archive, report, land.
+- Overlaps told by the conductor: 0048 (codex.json, hook.rs, tests/hook.rs,
+  main.rs), 0121 (live.rs), 0120 (step.rs) land after this.
+
 ## Completion notes

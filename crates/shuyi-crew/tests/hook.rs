@@ -248,6 +248,26 @@ fn is_deny(harness: &str, said: &str) -> bool {
 
 const HARNESSES: [&str; 3] = ["claude-code", "codex", "grok-build"];
 
+/// Every event of every harness `hook` takes (tickets 0044, 0042).
+const EVERY_EVENT: [(&str, &str); 16] = [
+    ("claude-code", "PreToolUse"),
+    ("claude-code", "Stop"),
+    ("claude-code", "PreCompact"),
+    ("claude-code", "SessionStart"),
+    ("claude-code", "SubagentStart"),
+    ("claude-code", "SubagentStop"),
+    ("codex", "PreToolUse"),
+    ("codex", "Stop"),
+    ("codex", "SessionStart"),
+    ("codex", "SubagentStop"),
+    ("grok-build", "preToolUse"),
+    ("grok-build", "beforeShellExecution"),
+    ("grok-build", "preCompact"),
+    ("grok-build", "postToolUse"),
+    ("grok-build", "subagentStart"),
+    ("grok-build", "subagentStop"),
+];
+
 #[test]
 fn without_a_ron_every_hook_prints_nothing_whatever_its_input() {
     let plain = folder("no-ron/repo");
@@ -255,16 +275,15 @@ fn without_a_ron_every_hook_prints_nothing_whatever_its_input() {
     let outside = outside("no-ron");
     let big = vec![b'x'; 8 * 1024 * 1024 + 1];
     for dir in [&plain, &outside] {
-        for (harness, event) in [
-            ("claude-code", "PreToolUse"),
-            ("claude-code", "Stop"),
-            ("codex", "PreToolUse"),
-            ("codex", "Stop"),
-            ("grok-build", "preToolUse"),
-            ("grok-build", "beforeShellExecution"),
-        ] {
-            let valid = json!({"cwd": dir.to_string_lossy(), "tool_name": "Bash", "tool_input": {"command": "git commit"}, "command": "git commit"});
-            for input in [valid.to_string().as_bytes(), b"{not json", &big[..]] {
+        for (harness, event) in EVERY_EVENT {
+            let valid = json!({"cwd": dir.to_string_lossy(), "tool_name": "Bash", "tool_input": {"command": "git commit"}, "command": "git commit", "source": "compact"});
+            let spawn = json!({"cwd": dir.to_string_lossy(), "tool_name": "Agent", "tool_input": {"prompt": "x"}, "agent_id": "a1"});
+            for input in [
+                valid.to_string().as_bytes(),
+                spawn.to_string().as_bytes(),
+                b"{not json",
+                &big[..],
+            ] {
                 assert_eq!(
                     hook_bytes(dir, harness, event, input, None),
                     "",
@@ -1323,7 +1342,9 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
     let claims = fs::read_to_string(store(&a).join("claims.ron")).unwrap_or_default();
     assert!(claims.contains("own:rules.txt"), "{claims}");
     for (event, matcher, _, args, _) in &hooks {
-        if event != "PreToolUse" {
+        // The sub-agent ceiling's hook checks no path: its own test
+        // (ticket 0042).
+        if event != "PreToolUse" || matcher == "Agent|Task" {
             continue;
         }
         if matcher == "Bash" || matcher == "PowerShell" {
@@ -1436,4 +1457,299 @@ fn the_studio_mod_registers_every_hook_at_the_top_of_register() {
         registrations >= 8,
         "the mod's hooks weren't found: {registrations}"
     );
+}
+
+/// A worker's start of `item` in `dir`'s worktree, its session `session`
+/// and, when given, the `agents` its conductor's `step` records (ticket
+/// 0042), as `step` would journal it.
+fn start_with_agents(dir: &Path, item: &str, session: &str, agents: Option<u32>) {
+    let out = crew(dir, &["journal", "start", item, "--session", session]);
+    assert!(out.status.success(), "{out:?}");
+    let Some(n) = agents else { return };
+    let path = store(dir).join("journal.jsonl");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let mut v: Value = serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}"));
+            if v["kind"] == "start" && v["item"] == item {
+                v["agents"] = json!(n);
+            }
+            v.to_string()
+        })
+        .collect();
+    fs::write(&path, lines.join("\n") + "\n").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The agent's text of a hook's answer in any harness: a refusal's, or
+/// the context it adds.
+fn agent_text(said: &str) -> String {
+    let v: Value = serde_json::from_str(said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    [
+        &v["hookSpecificOutput"]["permissionDecisionReason"],
+        &v["hookSpecificOutput"]["additionalContext"],
+        &v["agent_message"],
+        &v["additional_context"],
+    ]
+    .iter()
+    .find_map(|t| t.as_str())
+    .unwrap_or_default()
+    .to_owned()
+}
+
+/// Ticket 0042: `journal --handoff` is written from the journal and the
+/// claims, and kept beside the store.
+#[test]
+fn journal_handoff_names_the_workers_item_claims_and_next_step_from_the_store() {
+    let (main, a) = conducted("handoff/repo");
+    start_with_agents(&a, "0001", "agent-a", Some(1));
+    fs::write(a.join("new.rs"), "// a\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&a, &["add", "new.rs"]);
+    let out = crew(&a, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    let out = crew(&a, &["journal", "--handoff"]);
+    assert!(out.status.success(), "{out:?}");
+    let block = stdout(&out);
+    for want in [
+        "not from the chat",
+        "item     0001, start E",
+        "on ta",
+        "agents   This item reserved one slot, yours: run no sub-agent.",
+        "claims   own:new.rs",
+        "last     E",
+        "shuyi-crew context 0001",
+    ] {
+        assert!(block.contains(want), "{want}: {block}");
+    }
+    let kept: Vec<_> = fs::read_dir(store(&a).join("hooks"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("handoff-"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    // The main checkout works no item: it names the runs.
+    let out = crew(&main, &["journal", "--handoff", "--as", "main"]);
+    assert!(stdout(&out).contains("runs     0001 on ta"), "{out:?}");
+}
+
+/// Ticket 0042: after a compaction, Claude Code's and Codex's
+/// `SessionStart` on `compact` journal it, which expires the read id, and
+/// re-inject the handoff; the next gated call is refused once, then passes
+/// with a fresh read. No figure of budget or usage is injected.
+#[test]
+fn a_compactions_session_start_reinjects_the_handoff_and_expires_the_read_id() {
+    let (main, a) = conducted("compact/repo");
+    start_with_agents(&a, "0001", "agent-a", Some(2));
+    for harness in ["claude-code", "codex"] {
+        let read = |dir: &Path| {
+            let out = crew(dir, &["charter"]);
+            let text = stdout(&out);
+            let at = text.find("read     R").unwrap_or_else(|| panic!("{text}"));
+            text[at + 9..]
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let r = read(&a);
+        let input = |source: &str| {
+            json!({
+                "session_id": "s",
+                "hook_event_name": "SessionStart",
+                "cwd": a.to_string_lossy(),
+                "source": source,
+            })
+        };
+        assert_eq!(hook(&a, harness, "SessionStart", &input("startup")), "");
+        let pre = json!({"session_id": "s", "cwd": a.to_string_lossy(), "trigger": "manual"});
+        if harness == "claude-code" {
+            assert_eq!(hook(&a, harness, "PreCompact", &pre), "");
+        }
+        let said = hook(&a, harness, "SessionStart", &input("compact"));
+        let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+        assert_eq!(v["hookSpecificOutput"]["hookEventName"], "SessionStart");
+        let text = agent_text(&said);
+        assert!(text.contains("was compacted (E"), "{text}");
+        assert!(text.contains("item     0001"), "{text}");
+        assert!(text.contains("up to 1 sub-agent at once"), "{text}");
+        for banned in ["budget", "usage", "token", "%", "window"] {
+            assert!(!text.to_lowercase().contains(banned), "{banned}: {text}");
+        }
+        // The read id from before is expired: refused once.
+        let out = crew(&a, &["claim", "free.txt", "--ack", &r]);
+        assert_eq!(out.status.code(), Some(3), "{harness}: {out:?}");
+        let fresh = read(&a);
+        let out = crew(&a, &["claim", "free.txt", "--ack", &fresh]);
+        assert!(out.status.success(), "{harness}: {out:?}");
+        let out = crew(&a, &["release"]);
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert_eq!(events_of(&main, "compacted").len(), 2);
+}
+
+/// A Crew project whose every command writes `ran` and fails, so a hook
+/// that ran one shows it.
+fn trap_project(dir: &Path) {
+    git(dir, &["init", "--quiet", "--initial-branch=main"]);
+    identity(dir);
+    let trap = "echo x > ran && exit 1";
+    let one = "echo {id} > ran && exit 1";
+    let ids = "echo {ids} > ran && exit 1";
+    let ron = format!(
+        "(\n    version: 1,\n    commands: (\n        items: {trap:?},\n        \
+         footprint: {one:?},\n        conflicts: {ids:?},\n        \
+         resources: Some({trap:?}),\n        brief: Some({trap:?}),\n        \
+         charter: Some({trap:?}),\n        checks: [{trap:?}],\n    ),\n    \
+         land: (to: LocalMain),\n)\n"
+    );
+    fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join(".gitignore"), "ran\n").unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "start"]);
+}
+
+/// Ticket 0042, Grok Build's form: `preCompact` records the compaction,
+/// the next `postToolUse` re-injects once and the one after says nothing;
+/// a `postToolUse` with nothing recorded runs no project command.
+#[test]
+fn grok_builds_post_tool_use_reinjects_once_after_a_pre_compact_and_runs_no_command() {
+    let dir = folder("grok-compact/repo");
+    trap_project(&dir);
+    git(&dir, &["switch", "--quiet", "-c", "tw"]);
+    let out = crew(&dir, &["journal", "start", "0001"]);
+    assert!(out.status.success(), "{out:?}");
+    let _ = fs::remove_file(dir.join("ran"));
+    let input = json!({
+        "conversation_id": "c1",
+        "hook_event_name": "postToolUse",
+        "workspace_roots": [dir.to_string_lossy()],
+        "tool_name": "Shell",
+    });
+    assert_eq!(hook(&dir, "grok-build", "postToolUse", &input), "");
+    assert!(!dir.join("ran").exists(), "a postToolUse ran a command");
+    assert_eq!(hook(&dir, "grok-build", "preCompact", &input), "");
+    let said = hook(&dir, "grok-build", "postToolUse", &input);
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    let text = v["additional_context"].as_str().unwrap_or_default();
+    assert!(text.contains("was compacted (E"), "{said}");
+    assert!(text.contains("item     0001, start E"), "{said}");
+    assert_eq!(hook(&dir, "grok-build", "postToolUse", &input), "");
+    // Another conversation's record is its own.
+    let other = json!({"conversation_id": "c2", "workspace_roots": [dir.to_string_lossy()]});
+    assert_eq!(hook(&dir, "grok-build", "postToolUse", &other), "");
+    assert!(!dir.join("ran").exists(), "a compaction hook ran a command");
+    assert_eq!(events_of(&dir, "compacted").len(), 1);
+}
+
+/// Ticket 0042: with `agents: 1` the sub-agent hook refuses a worker's
+/// spawn with the brief's sentence, in each harness's form; with 2, one
+/// sub-agent runs, a second is refused until the first stops. A conductor's
+/// worker is found by its session handle when its hooks' `cwd` is the main
+/// checkout.
+#[test]
+fn the_sub_agent_hook_refuses_a_spawn_past_the_items_agents_less_one() {
+    let (main, a) = conducted("ceiling/repo");
+    start_with_agents(&a, "0001", "agent-a", Some(1));
+    let spawn = |harness: &str, cwd: &Path, agent: Option<&str>, id: &str| {
+        let (event, tool) = match harness {
+            "claude-code" => ("PreToolUse", "Agent"),
+            "codex" => ("PreToolUse", "spawn_agent"),
+            _ => ("subagentStart", ""),
+        };
+        let mut input = json!({
+            "session_id": "s",
+            "conversation_id": "s",
+            "hook_event_name": event,
+            "cwd": cwd.to_string_lossy(),
+            "tool_name": tool,
+            "tool_use_id": id,
+            "tool_input": {"prompt": "x", "subagent_type": "general-purpose"},
+            "subagent_id": id,
+        });
+        if let Some(agent) = agent {
+            input["agent_id"] = json!(agent);
+        }
+        hook(cwd, harness, event, &input)
+    };
+    for harness in ["claude-code", "codex", "grok-build"] {
+        let said = spawn(harness, &a, None, "t1");
+        assert!(is_deny(harness, &said), "{harness}: {said}");
+        let text = agent_text(&said);
+        assert!(
+            text.starts_with("This item reserved one slot, yours: run no sub-agent."),
+            "{text}"
+        );
+    }
+    // From the conductor's checkout, by the worker's handle.
+    let said = spawn("claude-code", &main, Some("agent-a"), "t2");
+    assert!(is_deny("claude-code", &said), "{said}");
+    // The conductor itself, or a session with no start, has no ceiling.
+    assert_eq!(spawn("claude-code", &main, None, "t3"), "");
+
+    // agents: 2 on another worker: one at a time.
+    let c = worktree(&main, "tc");
+    start_with_agents(&c, "0002", "agent-c", Some(2));
+    assert_eq!(spawn("claude-code", &c, None, "u1"), "");
+    let started = json!({"session_id": "s", "cwd": c.to_string_lossy(), "agent_id": "child-1", "agent_type": "general-purpose"});
+    assert_eq!(hook(&c, "claude-code", "SubagentStart", &started), "");
+    let said = spawn("claude-code", &c, None, "u2");
+    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(agent_text(&said).contains("1 runs now"), "{said}");
+    assert_eq!(hook(&c, "claude-code", "SubagentStop", &started), "");
+    assert_eq!(spawn("claude-code", &c, None, "u3"), "");
+    // Grok Build's own start and stop, keyed by the sub-agent's id.
+    let said = spawn("grok-build", &c, None, "g1");
+    assert!(is_deny("grok-build", &said), "{said}");
+    let stop = json!({"conversation_id": "s", "cwd": c.to_string_lossy(), "subagent_id": "u3"});
+    assert_eq!(hook(&c, "claude-code", "SubagentStop", &stop), "");
+    assert_eq!(spawn("grok-build", &c, None, "g2"), "");
+    let stop = json!({"conversation_id": "s", "cwd": c.to_string_lossy(), "subagent_id": "g2"});
+    assert_eq!(hook(&c, "grok-build", "subagentStop", &stop), "");
+    assert_eq!(spawn("codex", &c, None, "x1"), "");
+}
+
+/// Ticket 0042: the plugin's hooks file has the compaction and ceiling
+/// hooks, and the Codex and Grok Build files each call `shuyi-crew hook
+/// <harness> <event>` for an event that command takes.
+#[test]
+fn the_compaction_and_ceiling_hooks_are_in_each_harnesss_file() {
+    let hooks = plugin_hooks();
+    let find = |event: &str, matcher: &str| {
+        hooks
+            .iter()
+            .find(|h| h.0 == event && h.1 == matcher)
+            .unwrap_or_else(|| panic!("no {event} {matcher}"))
+    };
+    assert_eq!(find("PreToolUse", "Agent|Task").3, ["PreToolUse"]);
+    assert_eq!(find("SessionStart", "compact").3, ["SessionStart"]);
+    assert_eq!(find("PreCompact", "").3, ["PreCompact"]);
+    assert_eq!(find("SubagentStart", "").3, ["SubagentStart"]);
+    assert_eq!(find("SubagentStop", "").3, ["SubagentStop"]);
+    for (file, harness) in [
+        ("studio/hooks/codex.json", "codex"),
+        ("studio/hooks/grok-build.json", "grok-build"),
+    ] {
+        let v: Value = serde_json::from_str(&repo_file(file)).unwrap_or_else(|e| panic!("{e}"));
+        let events = v["hooks"].as_object().unwrap_or_else(|| panic!("{file}"));
+        assert!(!events.is_empty(), "{file}");
+        for (event, entries) in events {
+            assert!(
+                EVERY_EVENT.contains(&(harness, event.as_str())),
+                "{file}: {event}"
+            );
+            for entry in entries.as_array().unwrap_or_else(|| panic!("{file}")) {
+                let commands: Vec<&Value> = match entry["hooks"].as_array() {
+                    Some(inner) => inner.iter().map(|h| &h["command"]).collect(),
+                    None => vec![&entry["command"]],
+                };
+                for command in commands {
+                    assert_eq!(
+                        command.as_str(),
+                        Some(format!("shuyi-crew hook {harness} {event}").as_str()),
+                        "{file}"
+                    );
+                }
+            }
+        }
+    }
 }
