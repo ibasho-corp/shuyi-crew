@@ -183,7 +183,7 @@ fn the_table_tells_both_runs_of_an_overlap_and_resumed_runs_hear_of_theirs() {
     let steps = flat(&read(&skill().join("SKILL.md")));
     assert!(
         steps.contains("resumed after one watcher pass (`shuyi-crew watch --once`)")
-            && steps.contains("told of each `overlap` that pass journals naming it"),
+            && steps.contains("told of each overlap still open that names it, from the journal"),
         "the resume line runs no pass first"
     );
     let briefs = flat(&read(&skill().join("references/worker-brief.md")));

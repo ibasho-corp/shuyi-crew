@@ -100,7 +100,11 @@ pub fn pass(
     .is_ok_and(|o| o.status.success());
     // Each run's own changes, read from its worktree outside the lock
     // (ticket 0126): the lock is held only to read the runs.
-    let snapshot = runs(&store.lock()?)?;
+    let (snapshot, seen) = {
+        let lock = store.lock()?;
+        let seen = lock.events()?.last().map_or(0, overlap::number);
+        (runs(&lock)?, seen)
+    };
     let changes = overlap::read_all(
         root,
         &snapshot,
@@ -169,9 +173,14 @@ pub fn pass(
     written.extend(merged);
     notes.extend(merge_notes);
     let live: BTreeSet<String> = branches.iter().cloned().collect();
-    written.extend(overlap::journal(lock, writer, &changes, &live, |a, b| {
-        holder(a) == holder(b)
-    })?);
+    written.extend(overlap::journal(
+        lock,
+        writer,
+        &changes,
+        &live,
+        seen,
+        |a, b| holder(a) == holder(b),
+    )?);
     Ok((written, notes))
 }
 

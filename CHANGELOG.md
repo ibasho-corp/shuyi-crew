@@ -17,7 +17,7 @@ section (`docs/releasing.md`).
   resources are uncommitted, add/add or mechanical, and
   `overlap-cleared` once the pair shares none. An `overlap` ends
   `watch --until-event`; the conduct skill tells both runs, and a
-  paused run resumes after one pass, told of its overlaps.
+  paused run resumes after one pass, told of its overlaps still open.
 - A speculative item is told what it was scored against (0125): `step`
   journals its start with `scored_against` (each item of its `Soft`
   edges and the resources the pair shares), its brief says to keep its

@@ -16,7 +16,7 @@ use std::path::Path;
 use crate::claim;
 use crate::git;
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Locked, Writer};
+use crate::store::{Event, Kind, Locked, Writer, open_starts};
 
 /// The worker's report, which its brief has it write uncommitted at its
 /// worktree's root: every run writes one, so it is no overlap.
@@ -25,10 +25,14 @@ pub const WORK_REPORT: &str = "work-report.json";
 /// One path a run changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Path1 {
-    /// Changed by a commit since the run's fork with the base.
+    /// Touched by a commit since the run's fork with the base, though a
+    /// later change put it back.
     committed: bool,
     /// Absent at the fork, present now.
     added: bool,
+    /// Present at the fork, absent now: no `regenerated` file's overlap,
+    /// as `regenerate` need not write it back.
+    deleted: bool,
 }
 
 /// What a run changes, read from its worktree.
@@ -54,7 +58,7 @@ pub fn read_all(
 ) -> BTreeMap<String, Changes> {
     let mut read = BTreeMap::new();
     for (branch, worktree) in runs {
-        match changes(root, branch, Path::new(worktree), base, resources, notes) {
+        match changes(root, branch, Path::new(worktree), base, resources) {
             Ok(Some(c)) => {
                 read.insert(branch.clone(), c);
             }
@@ -76,7 +80,6 @@ fn changes(
     worktree: &Path,
     base: Option<&str>,
     resources: Option<&str>,
-    notes: &mut Vec<String>,
 ) -> Result<Option<Changes>, String> {
     if !worktree.is_dir() {
         return Ok(None);
@@ -100,20 +103,18 @@ fn changes(
     if list.is_empty() {
         return Ok(Some(c));
     }
-    let listed = resources.and_then(|line| {
-        let command = ProjectCommand::new("commands.resources", line, &[]);
-        let input = list.join("\n") + "\n";
-        command
-            .json_with(root, Some(&input))
-            .map_err(|e| notes.push(format!("{e}: `{branch}`'s files are their own resources")))
-            .ok()
-    });
-    let (resources, regenerated) = resources_of(&list, listed).unwrap_or_else(|e| {
-        notes.push(format!(
-            "commands.resources printed {e}: `{branch}`'s files are their own resources"
-        ));
-        resources_of(&list, None).unwrap_or_default()
-    });
+    // A `resources` command that fails is no mapping at all, never one of
+    // the files alone: an overlap on a listed resource would read as gone.
+    let listed = match resources {
+        Some(line) => {
+            let command = ProjectCommand::new("commands.resources", line, &[]);
+            let input = list.join("\n") + "\n";
+            Some(command.json_with(root, Some(&input))?)
+        }
+        None => None,
+    };
+    let (resources, regenerated) =
+        resources_of(&list, listed).map_err(|e| format!("commands.resources printed {e}"))?;
     c.resources = resources;
     c.regenerated = regenerated;
     Ok(Some(c))
@@ -169,24 +170,60 @@ fn resources_of(paths: &[String], listed: Option<serde_json::Value>) -> Result<M
     Ok((resources, regenerated))
 }
 
+/// The fork of `worktree`'s `HEAD` with `base`: `None` without a base,
+/// or when they share no commit (git's documented exit 1); any other
+/// failure of git is an error, so the run's pairs keep their state.
+fn fork_of(worktree: &Path, base: Option<&str>) -> Result<Option<String>, String> {
+    Ok(match base {
+        Some(base) => {
+            let args = ["merge-base", base, "HEAD"];
+            let out = git::run(worktree, &args)?;
+            match out.status.code() {
+                Some(0) => Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()),
+                // No common commit, git's documented answer: nothing of
+                // the run is committed since a fork.
+                Some(1) if out.stdout.is_empty() => None,
+                _ => {
+                    return Err(format!(
+                        "`git {}` failed: {}",
+                        args.join(" "),
+                        git::reason(&out)
+                    ));
+                }
+            }
+        }
+        None => None,
+    })
+}
+
 /// The paths changed in `worktree`: by a commit since its fork with
 /// `base` (none without a base, or with no common commit), and staged,
 /// unstaged or untracked, not ignored. A nested repository (an untracked
 /// folder git doesn't enter) and the worker's report are left out.
 fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1>, String> {
-    let fork = match base {
-        Some(base) => {
-            let out = git::run(worktree, &["merge-base", base, "HEAD"])?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        }
-        None => None,
-    };
-    // Committed: each path with its status letter against the fork.
-    let mut committed: BTreeMap<String, char> = BTreeMap::new();
+    let fork = fork_of(worktree, base)?;
+    // Committed: each path a commit of the range touches, and each path's
+    // net status letter against the fork.
+    let mut touched: BTreeSet<String> = BTreeSet::new();
+    let mut net: BTreeMap<String, char> = BTreeMap::new();
     if let Some(fork) = &fork {
-        let args = [
+        let range = format!("{fork}..HEAD");
+        let log = [
+            "log",
+            "-z",
+            "--no-renames",
+            "--name-only",
+            "--format=",
+            range.as_str(),
+        ];
+        touched.extend(
+            raw(worktree, &log)?
+                .split('\0')
+                .map(|p| p.trim_start_matches('\n'))
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned),
+        );
+        let diff = [
             "diff",
             "--name-status",
             "--no-renames",
@@ -194,14 +231,15 @@ fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1
             fork.as_str(),
             "HEAD",
         ];
-        let out = raw(worktree, &args)?;
+        let out = raw(worktree, &diff)?;
         let mut fields = out.split('\0').filter(|f| !f.is_empty());
         while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-            let letter = status.chars().next().unwrap_or('M');
-            committed.insert(path.to_owned(), letter);
+            net.insert(path.to_owned(), status.chars().next().unwrap_or('M'));
         }
     }
-    // Uncommitted: `XY path`, X the index's, Y the worktree's.
+    // Uncommitted: `XY path`, X the index's, Y the worktree's; a path can
+    // have two entries (`D ` and `??` for a tracked file deleted from the
+    // index and written again).
     let args = [
         "status",
         "--porcelain=v1",
@@ -210,32 +248,47 @@ fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1
         "--untracked-files=all",
     ];
     let out = raw(worktree, &args)?;
-    let mut status: BTreeMap<String, (char, char)> = BTreeMap::new();
+    let mut status: BTreeMap<String, Vec<(char, char)>> = BTreeMap::new();
     for entry in out.split('\0').filter(|e| e.len() > 3) {
         let mut chars = entry.chars();
         let (x, y) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
-        status.insert(entry[3..].to_owned(), (x, y));
+        status
+            .entry(entry[3..].to_owned())
+            .or_default()
+            .push((x, y));
     }
     let mut paths = BTreeMap::new();
-    for path in committed.keys().chain(status.keys()) {
+    for path in touched.iter().chain(net.keys()).chain(status.keys()) {
         if path.ends_with('/') || path == WORK_REPORT || paths.contains_key(path) {
             continue;
         }
-        let commit = committed.get(path).copied();
-        let now = status.get(path).copied();
-        let deleted_now = match now {
-            Some((x, y)) => x == 'D' || y == 'D',
-            None => commit == Some('D'),
+        let letter = net.get(path).copied();
+        let entries = status.get(path).map_or(&[][..], Vec::as_slice);
+        let untracked = entries.contains(&('?', '?'));
+        let present_now = if untracked {
+            true
+        } else if entries.is_empty() {
+            letter != Some('D')
+        } else {
+            !entries.iter().any(|(x, y)| *x == 'D' || *y == 'D')
         };
-        let absent_at_fork = match commit {
-            Some(letter) => letter == 'A',
-            None => matches!(now, Some(('?' | 'A', _))),
+        // Absent at the fork: the net diff says added; with no net change,
+        // absent at `HEAD`, which the index says (an added or untracked
+        // path the index doesn't hold deleted).
+        let absent_at_fork = match letter {
+            Some(l) => l == 'A',
+            None if touched.contains(path) => false,
+            None => {
+                (untracked || entries.iter().any(|(x, _)| *x == 'A'))
+                    && !entries.iter().any(|(x, _)| *x == 'D')
+            }
         };
         paths.insert(
             path.clone(),
             Path1 {
-                committed: commit.is_some(),
-                added: absent_at_fork && !deleted_now,
+                committed: touched.contains(path),
+                added: absent_at_fork && present_now,
+                deleted: !absent_at_fork && !present_now,
             },
         );
     }
@@ -292,16 +345,30 @@ fn shared(a: &Changes, b: &Changes) -> Option<State> {
         {
             state.add_add.push(resource.clone());
         }
-        if a.regenerated.contains(resource) && b.regenerated.contains(resource) {
+        let deleted = |c: &Changes, ps: &[String]| {
+            ps.iter().any(|p| c.paths.get(p).is_some_and(|p| p.deleted))
+        };
+        if a.regenerated.contains(resource)
+            && b.regenerated.contains(resource)
+            && !deleted(a, a_paths)
+            && !deleted(b, b_paths)
+        {
             state.mechanical.push(resource.clone());
         }
     }
     (!state.resources.is_empty()).then_some(state)
 }
 
-/// What the journal last said of each pair: its state, or `None` once
-/// cleared.
-fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<State>> {
+/// An event's number: `E12` is 12; one that isn't, 0.
+pub fn number(e: &Event) -> u64 {
+    e.id.trim_start_matches('E').parse().unwrap_or(0)
+}
+
+/// What the journal last said of each pair, with that event's number: its
+/// state, or `None` once cleared.
+type Last = BTreeMap<(String, String), (u64, Option<State>)>;
+
+fn last_states(events: &[Event]) -> Last {
     let mut last = BTreeMap::new();
     for e in events {
         match &e.kind {
@@ -313,18 +380,16 @@ fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<State>> {
                 add_add,
                 mechanical,
             } => {
-                last.insert(
-                    (a.clone(), b.clone()),
-                    Some(State {
-                        resources: resources.clone(),
-                        uncommitted: uncommitted.clone(),
-                        add_add: add_add.clone(),
-                        mechanical: mechanical.clone(),
-                    }),
-                );
+                let state = State {
+                    resources: resources.clone(),
+                    uncommitted: uncommitted.clone(),
+                    add_add: add_add.clone(),
+                    mechanical: mechanical.clone(),
+                };
+                last.insert((a.clone(), b.clone()), (number(e), Some(state)));
             }
             Kind::OverlapCleared { a, b, .. } => {
-                last.insert((a.clone(), b.clone()), None);
+                last.insert((a.clone(), b.clone()), (number(e), None));
             }
             _ => {}
         }
@@ -338,14 +403,32 @@ fn last_states(events: &[Event]) -> BTreeMap<(String, String), Option<State>> {
 /// longer among `live` (the runs as the lock reads them now). A pair
 /// `same` says is one run (a sub-agent's branch and its parent) is never
 /// one. A pair with a side not read this pass keeps its state.
+///
+/// `seen` is the journal's last event number when the worktrees were
+/// read: a pair another pass journaled since is left to that pass, whose
+/// reading is as new as this one's, so two passes at once never write two
+/// states of one pair from readings out of order; the next pass reads
+/// again. A state journaled before a side's open start (a run that
+/// finished, and a new one on its branch) is no state of these runs: the
+/// pair is journaled anew.
 pub fn journal(
     lock: &Locked<'_>,
     writer: &Writer,
     read: &BTreeMap<String, Changes>,
     live: &BTreeSet<String>,
+    seen: u64,
     same: impl Fn(&str, &str) -> bool,
 ) -> Result<Vec<Event>, String> {
-    let mut last = last_states(&lock.events()?);
+    let events = lock.events()?;
+    let mut last = last_states(&events);
+    let mut started: BTreeMap<&str, u64> = BTreeMap::new();
+    for s in open_starts(&events) {
+        if let Some(branch) = s.branch.as_deref() {
+            let n = started.entry(branch).or_default();
+            *n = (*n).max(number(s));
+        }
+    }
+    let since = |b: &str| started.get(b).copied().unwrap_or(0);
     let mut written = Vec::new();
     let runs: Vec<(&String, &Changes)> = read.iter().filter(|(b, _)| live.contains(*b)).collect();
     for (i, (a, ca)) in runs.iter().enumerate() {
@@ -353,9 +436,15 @@ pub fn journal(
             if same(a, b) {
                 continue;
             }
-            let was = last.remove(&((*a).clone(), (*b).clone())).flatten();
+            let (at, was) = last
+                .remove(&((*a).clone(), (*b).clone()))
+                .unwrap_or((0, None));
+            if at > seen {
+                continue;
+            }
+            let theirs = at > since(a) && at > since(b);
             let kind = match (shared(ca, cb), was) {
-                (Some(now), was) if was.as_ref() != Some(&now) => Kind::Overlap {
+                (Some(now), was) if !theirs || was.as_ref() != Some(&now) => Kind::Overlap {
                     a: (*a).clone(),
                     b: (*b).clone(),
                     resources: now.resources,
@@ -374,8 +463,8 @@ pub fn journal(
         }
     }
     // The pairs left: one side not read this pass, or gone.
-    for ((a, b), was) in last {
-        if was.is_none() {
+    for ((a, b), (at, was)) in last {
+        if was.is_none() || at > seen {
             continue;
         }
         let gone = [&a, &b].into_iter().find(|s| !live.contains(*s)).cloned();
@@ -408,6 +497,7 @@ mod tests {
                         Path1 {
                             committed: *committed,
                             added: *added,
+                            deleted: false,
                         },
                     )
                 })
@@ -457,5 +547,87 @@ mod tests {
         let state = shared(&a, &c).unwrap_or_else(|| panic!("no overlap"));
         assert_eq!(state.add_add, Vec::<String>::new());
         assert_eq!(state.uncommitted, strings(&["path:new.txt"]));
+    }
+
+    fn writer() -> Writer {
+        Writer {
+            branch: Some("main".to_owned()),
+            head: None,
+            unreadable: None,
+        }
+    }
+
+    fn store(name: &str) -> (std::path::PathBuf, crate::store::Store) {
+        let dir =
+            std::env::temp_dir().join(format!("shuyi-crew-overlap-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let store = crate::store::Store::at(dir.join("store")).unwrap_or_else(|e| panic!("{e}"));
+        (dir, store)
+    }
+
+    // Two passes at once: a pair another pass journaled after this one
+    // read the worktrees is left to it, never overwritten by an older
+    // reading.
+    #[test]
+    fn a_pair_journaled_since_the_reading_is_left_alone() {
+        let (dir, store) = store("seen");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let a = changes(&[("x.txt", false, false)], None);
+        let read: BTreeMap<String, Changes> =
+            [("a".to_owned(), a.clone()), ("b".to_owned(), a)].into();
+        let live: BTreeSet<String> = ["a".to_owned(), "b".to_owned()].into();
+        let other = Kind::Overlap {
+            a: "a".to_owned(),
+            b: "b".to_owned(),
+            resources: strings(&["path:y.txt"]),
+            uncommitted: vec![],
+            add_add: vec![],
+            mechanical: vec![],
+        };
+        lock.append(other, &writer())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let none = journal(&lock, &writer(), &read, &live, 0, |_, _| false);
+        assert_eq!(none.map(|w| w.len()), Ok(0));
+        // Read after it: this reading is newer, and journaled.
+        let one = journal(&lock, &writer(), &read, &live, 1, |_, _| false)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(one.len(), 1, "{one:?}");
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A `resources` command that fails is no mapping: the run isn't read,
+    // so its pairs keep their state, never cleared by its files alone.
+    #[test]
+    fn a_failing_resources_command_leaves_the_run_unread() {
+        let (dir, _store) = store("resources");
+        let git = |args: &[&str]| {
+            let out = git::run(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        git(&["init", "--quiet", "--initial-branch=a"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "start",
+        ]);
+        std::fs::write(dir.join("x.txt"), "x\n").unwrap_or_else(|e| panic!("{e}"));
+        let runs: BTreeMap<String, String> =
+            [("a".to_owned(), dir.to_string_lossy().into_owned())].into();
+        let mut notes = Vec::new();
+        let read = read_all(&dir, &runs, None, Some("exit 1"), &mut notes);
+        assert!(read.is_empty(), "{read:?}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("overlaps are kept"), "{notes:?}");
+        let read = read_all(&dir, &runs, None, None, &mut notes);
+        assert!(read["a"].resources.contains_key("path:x.txt"), "{read:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

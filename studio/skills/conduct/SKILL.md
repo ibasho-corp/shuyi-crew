@@ -178,8 +178,11 @@ degrades to the CLI's own check, never to no check.
      (once), and its row is the launch into its open start. A run you
      paused and now resume (a launch, or a message to its handle) is
      resumed after one watcher pass (`shuyi-crew watch --once`): it is
-     told of each `overlap` that pass journals naming it (the peer, the
-     resources, which are uncommitted and which add/add; ticket 0126),
+     told of each overlap still open that names it, from the journal
+     (`shuyi-crew journal`: a pair's last `overlap` with no
+     `overlap-cleared` after it, whether this pass wrote it or an
+     earlier one: the peer, the resources, which are uncommitted and
+     which add/add; ticket 0126),
      and in one line: before its next edit, announce again with the
      fixed command, `shuyi-crew announce <item> --json` (its peers from
      the journal, its own address from its start: ticket 0124), and

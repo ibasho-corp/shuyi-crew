@@ -957,3 +957,80 @@ fn an_overlap_ends_watch_until_event() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("\"kind\":\"overlap\""), "{said}");
 }
+
+#[test]
+fn a_tracked_file_written_again_is_no_add_add_and_a_deleted_lockfile_no_mechanical() {
+    let main = folder("overlap-recreated/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    for dir in [&a, &b] {
+        git(dir, &["rm", "--quiet", "other.txt"]);
+        write(dir, "other.txt", "written again\n");
+    }
+    // One side deletes the lockfile, the other edits it.
+    git(&a, &["rm", "--quiet", "lock.txt"]);
+    add_dep(&b, "beta");
+
+    watch(&main, &[]);
+    let seen = overlaps(&main);
+    assert_eq!(seen.len(), 1, "{seen:#?}");
+    let e = &seen[0];
+    assert!(
+        e.get("add_add").is_none(),
+        "other.txt was there at the fork: {e}"
+    );
+    assert!(e.get("mechanical").is_none(), "a deleted lock.txt: {e}");
+    let resources = e["resources"].to_string();
+    assert!(
+        resources.contains("\"lock\"") && resources.contains("path:other.txt"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_change_committed_then_reverted_is_still_committed() {
+    let main = folder("overlap-reverted/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    write(&a, "other.txt", "one\ntwo, by a\nthree\n");
+    commit(&a, "a");
+    write(&a, "other.txt", "one\ntwo\nthree\n");
+    commit(&a, "revert a");
+    write(&a, "other.txt", "one\ntwo, by a again\nthree\n");
+    write(&b, "other.txt", "one\ntwo, by b\nthree\n");
+    commit(&b, "b");
+
+    watch(&main, &[]);
+    let seen = overlaps(&main);
+    assert_eq!(seen.len(), 1, "{seen:#?}");
+    assert!(seen[0].get("uncommitted").is_none(), "{:#}", seen[0]);
+}
+
+#[test]
+fn a_new_start_on_a_branch_hears_the_pair_anew() {
+    let main = folder("overlap-successor/repo");
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    write(&a, "other.txt", "by a\n");
+    write(&b, "other.txt", "by b\n");
+    watch(&main, &[]);
+    assert_eq!(overlaps(&main).len(), 1);
+
+    // b's run ends and a new one starts on its branch before a pass.
+    // (`ended-unfinished` would keep its start open: the same run.)
+    ok(
+        &b,
+        &["journal", "finish", "0002", "abandoned", "--why", "test"],
+    );
+    ok(&b, &["journal", "start", "0003"]);
+    watch(&main, &[]);
+    let seen = overlaps(&main);
+    assert_eq!(seen.len(), 2, "{seen:#?}");
+    assert_eq!(seen[1]["kind"], "overlap", "{seen:#?}");
+    // And once only.
+    watch(&main, &[]);
+    assert_eq!(overlaps(&main).len(), 2);
+}
