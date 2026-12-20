@@ -185,6 +185,77 @@ fn a_second_start_resumes_with_no_commit() {
     assert_eq!(commits(&one), count);
 }
 
+/// Ticket 0129: a conductor's `step` makes the worktree and the branch
+/// `t<id>-<slug>` from `main`, the ticket still `todo` on it. `start`
+/// writes the start there, once, named or not.
+#[test]
+fn a_branch_made_for_a_todo_ticket_gets_its_start_commit() {
+    for (name, args) in [
+        ("step-named", &["ticket", "start", "0001", "--named"][..]),
+        ("step", &["ticket", "start", "0001"][..]),
+    ] {
+        let (root, one, _two) = setup(name);
+        let made = root.join("made");
+        git(
+            &one,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "t0001-x",
+                &made.to_string_lossy(),
+                "origin/main",
+            ],
+        );
+        let count = commits(&made);
+        // Another file's uncommitted change stays out of the start commit.
+        fs::write(made.join("tickets/done/.keep"), "kept\n").unwrap_or_else(|e| panic!("{e}"));
+
+        let out = xtask(&made, args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(stdout(&out), "started t0001-x");
+        assert_eq!(git(&made, &["branch", "--show-current"]), "t0001-x");
+        let message = git(&made, &["log", "-1", "--format=%s"]);
+        assert!(message.starts_with("[0001] Start (claim "), "{message}");
+        assert_eq!(
+            git(&made, &["show", "--name-only", "--format=", "HEAD"]),
+            "tickets/open/0001-first-ticket.md"
+        );
+        let ticket = git(&made, &["show", "HEAD:tickets/open/0001-first-ticket.md"]);
+        assert!(ticket.contains("\nstatus: in-progress\n"), "{ticket}");
+        let started: u32 = commits(&made).parse().unwrap_or_else(|e| panic!("{e}"));
+        let before: u32 = count.parse().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(started, before + 1);
+
+        let again = xtask(&made, args);
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        assert_eq!(stdout(&again), "resumed t0001-x");
+        assert_eq!(commits(&made), started.to_string());
+
+        // The start it wrote is one `claim` pushes.
+        let out = xtask(&made, &["ticket", "claim", "0001"]);
+        assert_eq!(stdout(&out), "claimed t0001-x", "{out:?}");
+    }
+}
+
+/// The start commit never carries an edit of the ticket nobody committed.
+#[test]
+fn a_todo_ticket_with_uncommitted_changes_is_not_started() {
+    let (_root, one, _two) = setup("step-dirty");
+    git(&one, &["switch", "--quiet", "-c", "t0001-x"]);
+    let path = one.join("tickets/open/0001-first-ticket.md");
+    fs::write(&path, format!("{TICKET}\nA note.\n")).unwrap_or_else(|e| panic!("{e}"));
+    let count = commits(&one);
+    let out = xtask(&one, &["ticket", "start", "0001", "--named"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("uncommitted changes"),
+        "{out:?}"
+    );
+    assert_eq!(commits(&one), count);
+}
+
 #[test]
 fn a_branch_checked_out_in_another_worktree_is_taken() {
     let (root, one, _two) = setup("worktree");

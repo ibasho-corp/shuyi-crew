@@ -131,7 +131,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      to step 1; a ticket the user named: say what holds it, and ask. A
      warning that the open PRs weren't checked (no `gh`, offline) means
      that check didn't run: look with `gh pr list` before going on.
-   - **`resumed <branch>`**: this worktree was on the ticket's branch,
+   - **`resumed <branch>`**: this worktree was on the ticket's branch
+     with the ticket already started (`status` no longer `todo`),
      or it switched to the local branch (checked out in no worktree),
      or, with `--named`, to origin's branch, fast-forwarded to origin's
      tip and tracking it. It commits nothing and leaves `status` as it
@@ -156,7 +157,10 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      <token>)`, the token 16 random hex characters: two sessions with one
      author could otherwise make the same commit in the same second, git
      would answer the second push "Everything up-to-date" with exit 0,
-     and both would think they won.
+     and both would think they won. On this worktree's own `t<NNNN>-…`
+     branch with the ticket still `status: todo` (a branch a conductor's
+     `step` made), it writes that same commit there and creates nothing
+     (ticket 0129).
    - **An error** (exit 1): uncommitted changes in this worktree (the
      command refuses to carry them onto the branch), a ticket not open
      with `status: todo` on `origin/main`, or git's own failure. A local
@@ -166,6 +170,16 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      `git switch --detach origin/main`, delete the branch, and go back to
      step 1. Otherwise name it and origin's branch, and stop for the
      user. No automatic rebase.
+
+   **A conductor's worker** (ticket 0129), in the worktree and on the
+   branch its conductor's `step` made, still runs this step: `cargo
+   xtask ticket start <NNNN> --named`, which prints `started <branch>`
+   and writes the start commit, then *The claim* below. Its brief's
+   "Its start is written; never start another" is the journal's start
+   (`step` wrote it), not these two
+   commands. A start commit is never written by hand, and `status`
+   never set by an edit: an uncommitted change to the ticket's file
+   makes `ticket start` refuse, so commit or undo it first.
 
    A session in another clone that resumed the branch and has pushed
    nothing yet leaves no trace this clone can read. That is a known

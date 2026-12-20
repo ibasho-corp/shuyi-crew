@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0129 — Ticket start commits the start in a step-made worktree
@@ -59,17 +59,35 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a temp repository, on a branch `t0001-x` made from `main` with
+- [x] In a temp repository, on a branch `t0001-x` made from `main` with
       the ticket `todo`, `ticket start 0001 --named` commits
       `status: in-progress` and prints `started t0001-x` (a test).
-- [ ] Run again, it prints `resumed t0001-x` and commits nothing (a
+- [x] Run again, it prints `resumed t0001-x` and commits nothing (a
       test).
-- [ ] `work-ticket` says a conductor's worker runs `ticket start` and
+- [x] `work-ticket` says a conductor's worker runs `ticket start` and
       `ticket claim`, and never writes a start commit by hand.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - As in the criteria.
 
 ## Completion notes
+
+`ticket start`, on this worktree's own `t<NNNN>-…` branch, reads the
+ticket at `HEAD`: still `status: todo`, it commits `status: in-progress`
+as `[NNNN] Start (claim <token>)`, the ticket's file alone, and prints
+`started <branch>`; otherwise `resumed`, as before. It holds named or
+not. This ticket's own start commit was written by it.
+
+Not expected: a ticket file with uncommitted changes makes that start an
+error (exit 1) rather than carrying them into the start commit; other
+files' changes are left alone, since nothing is switched.
+
+Guard: `a_branch_made_for_a_todo_ticket_gets_its_start_commit` and
+`a_todo_ticket_with_uncommitted_changes_is_not_started` in
+`xtask/tests/ticket.rs`.
+
+Coordinated: told 0042 (`af1664050172d43c4`), 0048 (`a44ed488ff6ffc8f8`), 0120 (`aa4f80406250a2be0`) and 0128 (`a6c788cfb3c24a8c7`) before the first edit
+
+Follow-ups: none
