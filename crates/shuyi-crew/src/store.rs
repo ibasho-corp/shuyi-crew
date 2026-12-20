@@ -264,8 +264,9 @@ pub enum Kind {
         why: Option<String>,
     },
     /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
-    /// `action` is `take` or `release` (`landed`, `merged`, `adopter
-    /// broken`); `wait`, and a `release` with the item not on `main`, only
+    /// `action` is `take`, `release` (`landed`, `merged`, `adopter
+    /// broken`) or `keep` (a landing that failed or was stopped with the
+    /// ref still held, ticket 0142); `wait`, and a `release` with the item not on `main`, only
     /// in a journal written before ticket 0031, which writes
     /// [`Kind::LandQueued`] and [`Kind::LandReleased`] for them.
     LandLock {
@@ -274,7 +275,7 @@ pub enum Kind {
         /// `ref` (`refs/shuyi-crew/land` on `origin`) or `file`
         /// (`land.lock`).
         lock: String,
-        /// `take`, `wait` or `release`.
+        /// `take`, `wait`, `release` or `keep`.
         action: String,
         /// Why: `taken`, `adopted`, who holds it, or why it is let go of.
         why: String,
@@ -590,6 +591,47 @@ pub enum Kind {
         item: String,
         /// The `start` event of the run.
         start: String,
+    },
+    /// A permission request of `item`'s worker was denied, not left
+    /// waiting, because nobody answers one while the mode is hands-off
+    /// (ticket 0142): the harness's hook wrote it. The call was outside
+    /// what the user's own settings allow; nothing widened them.
+    Denied {
+        /// The item.
+        item: String,
+        /// The `start` event of the run.
+        start: String,
+        /// The tool the worker called.
+        tool: String,
+        /// The call, cut short (a shell command's first line); absent for
+        /// a tool with none to name, or one with a credential's shape.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<String>,
+    },
+    /// A long call of `item` (`call`: `land`) was started detached (ticket
+    /// 0142): the command returned once this was written, and the call
+    /// runs on, its output in `log`. Open until a `detached-finish` names
+    /// it, or a later `detached-start` of the same item and call.
+    DetachedStart {
+        /// The item.
+        item: String,
+        /// The call: `land`.
+        call: String,
+        /// The file its output is kept in.
+        log: String,
+    },
+    /// The detached call `start` (its `detached-start` event) ended with
+    /// the exit code `code`, `None` when it ended without one (killed).
+    /// Written by the call's own supervisor, never by its caller.
+    DetachedFinish {
+        /// The item.
+        item: String,
+        /// The call: `land`.
+        call: String,
+        /// The `detached-start` event.
+        start: String,
+        /// The call's exit code, if it exited with one.
+        code: Option<i32>,
     },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
@@ -1776,6 +1818,20 @@ impl Locked<'_> {
             )));
         };
         ends_an_open_session(outcome, start, of_item.iter().any(|s| s.id == start.id))?;
+        // A detached call's return is never a call cut off at its time
+        // limit (ticket 0142): its outcome is its own `detached-finish`.
+        if *outcome == Outcome::Capped(Cap::Time)
+            && let Some(step) = crate::detach::open(&events)
+                .into_iter()
+                .find(|s| s.item == item)
+        {
+            return Err(refused(&format!(
+                "`{item}` has a detached `{}` open ({}): its return is never `capped:time`, and \
+                 its outcome is its own `detached-finish`.\n\
+                 Read it with `shuyi-crew land --detached {item}`.",
+                step.call, step.start
+            )));
+        }
         let start = start.id.clone();
         self.append_any(
             Kind::Finish {
@@ -2907,6 +2963,23 @@ mod tests {
             Kind::OwnSession {
                 start: w(),
                 session: w(),
+            },
+            Kind::Denied {
+                item: w(),
+                start: w(),
+                tool: w(),
+                call: None,
+            },
+            Kind::DetachedStart {
+                item: w(),
+                call: w(),
+                log: w(),
+            },
+            Kind::DetachedFinish {
+                item: w(),
+                call: w(),
+                start: w(),
+                code: None,
             },
             Kind::Report {
                 item: w(),

@@ -23,6 +23,7 @@ mod claim;
 mod config;
 mod context;
 mod course;
+mod detach;
 mod endreport;
 mod fix_cmd;
 mod game_cmd;
@@ -251,6 +252,11 @@ enum Subcommand {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // A detached call's supervisor (ticket 0142): started by `land
+    // --detach` from this very program, so it is never handed off.
+    if args.len() == 1 && args[0] == detach::SUPERVISE {
+        return detach::supervise();
+    }
     // A project that names its own build runs it (ticket 0115).
     if let Some(code) = handoff::run(&args) {
         return code;
@@ -322,6 +328,15 @@ fn main() -> ExitCode {
         }
     }
     let result = match subcommand {
+        // The gate has passed: the landing starts detached, with the same
+        // words (its read id among them) less `--detach`, and this call
+        // returns (ticket 0142).
+        Subcommand::Land(land::Args::Land {
+            item, detach: true, ..
+        }) => {
+            let words: Vec<String> = args.iter().filter(|a| *a != "--detach").cloned().collect();
+            detach::start(root, &item, &words)
+        }
         Subcommand::Live(live) => live::run(root, &config, live),
         Subcommand::Plan(args) => plan::run(root, &config, &args),
         Subcommand::Status(args) => status::run(root, &config, &args),

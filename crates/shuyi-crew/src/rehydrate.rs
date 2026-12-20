@@ -163,6 +163,22 @@ fn run_lines(out: &mut String, events: &[Event], claims: &Claims, start: &Event,
         .collect();
     let tail = &mine[mine.len().saturating_sub(LAST)..];
     let _ = writeln!(out, "last     {}", tail.join(", "));
+    // A conductor's worker is replaced after a compaction (ticket 0142):
+    // it goes on to its next checkpoint only, and a fresh worker, its
+    // context whole, takes the run over. A user's own session goes on.
+    if conducted(start) {
+        let _ = writeln!(
+            out,
+            "next     this chat was compacted, so a fresh worker takes this run over. Go on \
+             only to your next checkpoint: commit what stands, bring the ticket's `## \
+             Progress` up to date (what is done, what is next, what you learned that the \
+             branch doesn't show) and commit it. Then run `shuyi-crew journal finish {item} \
+             capped:context --branch {branch} --why <where the work stands>` and end your \
+             turn, your last message naming that. Start nothing new, land nothing, and \
+             release nothing: the run, its claims and its worktree stay as they are."
+        );
+        return;
+    }
     let _ = writeln!(
         out,
         "next     your read id expired with the compaction: run `shuyi-crew context \
@@ -170,6 +186,18 @@ fn run_lines(out: &mut String, events: &[Event], claims: &Claims, start: &Event,
          then go on from the ticket's `## Progress` and your branch's commits; redo \
          nothing already committed."
     );
+}
+
+/// Whether `start` is one a conductor's `step` made: it names the harness
+/// its worker was launched on.
+fn conducted(start: &Event) -> bool {
+    matches!(
+        &start.kind,
+        Kind::Start {
+            harness: Some(_),
+            ..
+        }
+    )
 }
 
 /// The block's lines when the worker works no open start: the open runs.

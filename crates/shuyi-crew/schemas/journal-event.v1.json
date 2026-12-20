@@ -38,6 +38,9 @@
     { "$ref": "#/$defs/ask" },
     { "$ref": "#/$defs/answered" },
     { "$ref": "#/$defs/own-session" },
+    { "$ref": "#/$defs/denied" },
+    { "$ref": "#/$defs/detached-start" },
+    { "$ref": "#/$defs/detached-finish" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
@@ -193,13 +196,13 @@
       }
     },
     "land-lock": {
-      "description": "The land lock of `item`'s landing (ticket 3704): `ref` is refs/shuyi-crew/land on origin, `file` is land.lock in the store; `action` is take or release, and `why` says why (taken, adopted; landed, merged, adopter broken). A journal written before ticket 0031 also has `wait` (its holder) and a `release` with the item not on main (closed, holder-gone, failed at <step>, broken), which land-queued and land-released replace.",
+      "description": "The land lock of `item`'s landing (ticket 3704): `ref` is refs/shuyi-crew/land on origin, `file` is land.lock in the store; `action` is take, release or keep, and `why` says why (taken, adopted; landed, merged, adopter broken). A `keep` (ticket 0142) is a landing that failed or was stopped with the ref still held (`failed at <step>`, `stopped at <step>`): it says the landing ended, so none is read as cut off. A journal written before ticket 0031 also has `wait` (its holder) and a `release` with the item not on main (closed, holder-gone, failed at <step>, broken), which land-queued and land-released replace.",
       "required": ["kind", "item", "lock", "action", "why"],
       "properties": {
         "kind": { "const": "land-lock" },
         "item": { "type": "string" },
         "lock": { "enum": ["ref", "file"] },
-        "action": { "enum": ["take", "wait", "release"] },
+        "action": { "enum": ["take", "wait", "release", "keep"] },
         "why": { "type": "string" },
         "attempt": { "type": "string", "description": "A take's attempt, `<clone>-<folder>` (ticket 0031): the lock names it, and a holder is this clone's only when this journal has its take. None before ticket 0031." }
       }
@@ -341,6 +344,38 @@
         "kind": { "const": "own-session" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "session": { "type": "string" }
+      }
+    },
+    "denied": {
+      "description": "A permission request of `item`'s worker was denied, not left waiting (ticket 0142): the harness's hook (`shuyi-crew hook claude-code PermissionRequest`) answers so for a conductor's worker while the mode is hands-off, when nobody answers a prompt. The call was outside what the user's own settings allow; nothing widened them.",
+      "required": ["kind", "item", "start", "tool"],
+      "properties": {
+        "kind": { "const": "denied" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "tool": { "type": "string", "description": "The tool the worker called." },
+        "call": { "type": "string", "maxLength": 200, "description": "The call, cut short (a shell command's first line); absent for a tool with none to name, or one with a credential's shape." }
+      }
+    },
+    "detached-start": {
+      "description": "A long call of `item` was started detached (`land <item> --detach`, ticket 0142): the command returned once this was written, and the call runs on, its output in `log`. Open until a `detached-finish` names it, or a later `detached-start` of the same item and call.",
+      "required": ["kind", "item", "call", "log"],
+      "properties": {
+        "kind": { "const": "detached-start" },
+        "item": { "type": "string" },
+        "call": { "enum": ["land"] },
+        "log": { "type": "string" }
+      }
+    },
+    "detached-finish": {
+      "description": "The detached call `start` ended with the exit code `code`, `null` when it ended without one. Written by the call's own supervisor, never by its caller: a detached call's return is never a `capped` finish.",
+      "required": ["kind", "item", "call", "start", "code"],
+      "properties": {
+        "kind": { "const": "detached-finish" },
+        "item": { "type": "string" },
+        "call": { "enum": ["land"] },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "code": { "type": ["integer", "null"] }
       }
     },
     "problem": {
