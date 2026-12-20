@@ -75,7 +75,7 @@ files don't overlap the receiver's gets no answer at all.
 ## The command
 
 ```text
-shuyi-crew announce <item> --me <session> --sessions <file>|- [--json]
+shuyi-crew announce <item> [--me <session>] [--sessions <file>|-] [--json]
     [--file <path>[:<what>]]... [--new <path>[:<what>]]...
     [--failed <address>:<words>]...
 ```
@@ -85,9 +85,26 @@ shuyi-crew announce <item> --me <session> --sessions <file>|- [--json]
   (`sessionId` or `id`, `name`, `cwd`, `branch`, `title`, `prNumber`;
   any may be missing, the rest is ignored). Left out (Codex lists no
   sessions), no session is told and the record says `Coordinated: no
-  peers reachable`.
+  peers reachable` (a run of a course still tells its peers from the
+  journal).
+- **A run of a course** (ticket 0124): in a worktree whose branch has an
+  open `start` in the journal, `announce` needs no list. Every other
+  open start is a peer (of the course's items, when a course runs and
+  holds this run's item; else of the clone), at the `session` handle
+  its conductor journaled on it or in a later `session` event, in the
+  start's worktree, on its branch, and judged like any session (a done
+  item or a merged pull request leaves it out). A peer with no handle
+  is `unreachable`, and so is one it can't place. `--me` defaults to
+  the run's own handle, and the run's handle wins over a `--me` that
+  differs (a sub-agent's harness answers with its conductor's session):
+  a warning says so. A listed session whose `cwd` is the course
+  conductor's worktree itself is left out as **conductor**, never told
+  of a run's files and never a run's `me`. A listed session at a run's
+  handle is that run, once. A Claude Code sub-agent is reached with
+  `SendMessage` by that handle (checked 2026-12-19).
 - `--me` is the asking session's address (or name, or title): it is
-  never told. It is needed with `--sessions`.
+  never told. It is needed with `--sessions` when no open start names
+  this run's handle.
 - The message's files are the item's footprint (`commands.footprint`):
   a path already there is one it starts on, a `planned` one one it will
   add. `--file` adds a shared file the footprint doesn't name, or says
@@ -112,12 +129,14 @@ prints [`schemas/announce.v1.json`](schemas/announce.v1.json):
   "branch": "t0066-crew-vends-the-announce-mechanism-to-the-engine",
   "message": "[shuyi-intent] 0066 on t0066-…\nstarting on: …\nwill add: …\nanswer: me too <files, what> | tell me <what> | concern <what>",
   "listed": true,
+  "journal": false,
   "repositories": [],
   "tell": [{ "address": "local_…", "name": "…", "repository": "ibasho-corp/shuyi-crew",
              "item": "0071", "why": "ticket 0071 is open, no PR yet", "message": "[shuyi-intent] …" }],
   "left_out": [{ "reason": "done", "address": "local_…", "name": "…", "item": "0064",
                  "why": "its PR #68 is merged" }],
   "unknown": [{ "address": "local_…", "name": "…", "why": "no cwd" }],
+  "unreachable": [],
   "coordinated": ["Coordinated: told 0071 (`local_…`) before the first edit"],
   "fixes": [{ "key": "suite-a_test-…", "check": "suite::a_test", "branch": "t0083-…",
               "item": "0083", "pr": 92, "seen": "65ce5de…", "why": "the copy differs",
@@ -136,6 +155,14 @@ The rule is Shuyi Engine's (its tickets 3729, 3754 and 3767), split at
 a session works is the project's.
 
 - **itself**: the session `--me` names.
+- **conductor**: the course's conductor (a listed session in its
+  worktree), when the asking session is a run of the course.
+- **unreachable**, a list of its own: an open run of the journal with
+  no handle, or one it couldn't place. Each is named in a `Coordinated:`
+  line, so a run with peers it couldn't reach never records `no peers`:
+  `Coordinated: no peers reachable: 0127 (its start in the journal has
+  no session handle)`, or, beside the ones it told, `Coordinated: 0127
+  (…) unreachable`.
 - **unknown**, never told: a session with no address, an address that
   holds a space, a control character or a backtick, no `cwd`, a second
   session at one address, or one its project can't place.

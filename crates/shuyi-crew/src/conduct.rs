@@ -58,6 +58,17 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
             "- **Where:** your worktree `{worktree}`, your branch `{branch}`, your item \
              `{item}`. Its start is written ({start}); never start another."
         ),
+        format!(
+            "- **Tell your course's other runs** (ticket 0124), before your first edit of the \
+             item's files: `shuyi-crew announce {item} --json` in your worktree. It finds them \
+             in the journal and your own address from your start, so list no sessions and \
+             give no address of your own; send each `tell` entry's `message` to its `address` \
+             with your harness's messaging (`SendMessage` in Claude Code, `to` the address as \
+             it is), and record its `coordinated` lines; a run `unreachable` for having no \
+             handle yet, run it again once before your first edit. Answer an \
+             `[shuyi-intent]` from a run of your course whose files overlap yours, as \
+             `shuyi-crew announce --step` says."
+        ),
         format!("- **Delegation:** {}", launch.subagents_line),
         format!("- **Your limits:** {}", launch.budget_line),
         "- **Progress:** keep the ticket's `## Progress` current at each commit and before a \
@@ -199,8 +210,17 @@ mod prompt_tests {
             "never a secret value or a file's contents",
             "--agents 2 --branch t0007-x",
             "shuyi-crew journal finish 0007 landed --branch t0007-x",
+            // Ticket 0124: it announces before its first edit, from the
+            // journal, and answers its course's runs.
+            "before your first edit of the item's files: `shuyi-crew announce 0007 --json`",
+            "Answer an `[shuyi-intent]` from a run of your course",
         ] {
             assert!(prompt.contains(want), "no `{want}` in:\n{prompt}");
+        }
+        // A course's run lists no sessions and asks no address of its own
+        // (ticket 0124): the brief never sends it to either.
+        for never in ["list_sessions", "get_session"] {
+            assert!(!prompt.contains(never), "`{never}` in:\n{prompt}");
         }
         let short = worker_prompt("0007", DATA_LINE, "D:/r/.git/shuyi-crew/briefs/E12.md");
         assert!(short.starts_with("/work-ticket 0007\n\n"), "{short}");
