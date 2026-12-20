@@ -34,6 +34,16 @@ four faults in the pane 0109 and 0110 drew and 0099's slider:
    default, `map.ts`'s slider). Nick doesn't want it. The knob on
    Director, with "default" under it, says it already.
 
+Added 2026-12-20, a fifth, low priority, from Nick's screenshot of the
+pane, where the rooms' bottom border touches the top of the "2/3
+landed" progress ring: "I want some couple px buffer b/w the worker
+section and the 2/3 landed circle rn they share a border it looks bad
+should have some buffer in b/w its low prio".
+
+5. **The rooms and the progress ring touch.** The bottom border of the
+   rooms and the top of the landed-count ring share a line. They need
+   a few px between them.
+
 ## Nick input
 
 **Sign-off:** a screenshot of the pane at its usual width and at a
@@ -50,6 +60,9 @@ narrow one, with four groups whose names are as long as the ones above.
 - A few px between the Up next bar and its chips.
 - The default level's knob without the dashed ring; "default" under it
   stays.
+- A few px between the rooms and the progress ring (the "n/m landed"
+  circle), so the two never share a border, at each width the tests
+  draw.
 
 **Out (do not do):**
 - Any other change to the map's look, the rooms' colours or the slider.
@@ -73,6 +86,8 @@ narrow one, with four groups whose names are as long as the ones above.
 - [x] The Up next bar and its chips have a gap between them.
 - [x] No dashed ring is drawn on the default level (the test that wanted
       one now refuses it).
+- [ ] The rooms' bottom border and the progress ring have a gap
+      between them at three pane widths (a test).
 - [ ] Nick signs off on the screenshots.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
@@ -81,6 +96,8 @@ narrow one, with four groups whose names are as long as the ones above.
 - `map.test.ts`: the rooms inside the width at three widths; a long
   name's lines inside its room; no `stroke-dasharray` on the knob.
 - `pane.test.tsx`: the gap between the Up next bar and the chips.
+- `map.test.ts`: the progress ring's top lies below the rooms' bottom
+  border by a few px, at three widths.
 
 ## Progress
 
