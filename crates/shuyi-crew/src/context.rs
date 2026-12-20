@@ -917,6 +917,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            agents: None,
             scored_against: Vec::new(),
         }
     }

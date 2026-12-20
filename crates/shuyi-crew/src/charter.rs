@@ -28,6 +28,11 @@ pub const HELP: &str = "\
   shuyi-crew journal --compacted [--as <worker>]
                                   <worker>'s chat was compacted: its read
                                   ids expire (the harness's hook runs it)
+  shuyi-crew journal --handoff [--as <worker>]
+                                  print <worker>'s handoff block, written
+                                  from the journal and the claims, never
+                                  the chat, and keep it beside the store
+                                  (the PreCompact hook runs it, 0042)
 ";
 
 /// How a state-changing call names its read id, on `land <item>` and
@@ -251,10 +256,7 @@ pub fn issue(root: &Path, worker: &str, digest: &str) -> Result<String, String> 
 /// `journal --compacted`: `worker`'s read ids expire.
 pub fn compacted(root: &Path, given: Option<&str>) -> Result<ExitCode, String> {
     let worker = worker(root, given)?;
-    let store = Store::open(root)?;
-    let event = store
-        .lock()?
-        .append(Kind::Compacted { worker }, &Writer::here(root))?;
+    let event = crate::rehydrate::compacted(root, &worker)?;
     println!("{}", event.id);
     Ok(ExitCode::SUCCESS)
 }

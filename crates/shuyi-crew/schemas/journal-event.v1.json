@@ -64,6 +64,7 @@
         "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." },
         "harness": { "type": "string", "description": "The harness its worker was launched in, when `step` started it (ticket 0102)." },
         "effort": { "type": "string", "description": "The effort its worker was launched at, when `step` started it (ticket 0102)." },
+        "agents": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them, when `step` started it (ticket 0042): the sub-agent hook refuses a spawn past this less one." },
         "scored_against": {
           "type": "array",
           "description": "For an item `step` started as speculative (ticket 0125): each item of its `Soft` edges in the plan, with the resources the pair shares (`path:<path>` for a file, else the resource's id; empty when the score came from a shared word). A clean item's start has none. Its brief and its `context` name them; it lands when it passes, before or after them.",

@@ -159,6 +159,9 @@ pub enum Live {
     },
     /// A worker's chat was compacted; `None` is this branch's worker.
     Compacted(Option<String>),
+    /// A worker's handoff block, from the journal and the claims (ticket
+    /// 0042); `None` is this branch's worker.
+    Handoff(Option<String>),
     /// Watch for conflicts.
     Watch {
         /// Seconds between passes.
@@ -425,9 +428,11 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
         ["journal", "--compacted", "--as", worker] => {
             Ok(Live::Compacted(Some((*worker).to_owned())))
         }
+        ["journal", "--handoff"] => Ok(Live::Handoff(None)),
+        ["journal", "--handoff", "--as", worker] => Ok(Live::Handoff(Some((*worker).to_owned()))),
         ["journal", ..] => Err(
-            "`journal` takes nothing, or start, finish, usage, rework, ask, answered or \
-             --compacted"
+            "`journal` takes nothing, or start, finish, usage, rework, ask, answered, \
+             --compacted or --handoff"
                 .to_owned(),
         ),
         ["claim", "--staged"] => Ok(Live::Claim {
@@ -730,6 +735,10 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             println!("{}", event.id);
         }
         Live::Compacted(worker) => return charter::compacted(root, worker.as_deref()),
+        Live::Handoff(worker) => {
+            let worker = charter::worker(root, worker.as_deref())?;
+            print!("{}", crate::rehydrate::handoff(root, &worker, None)?);
+        }
         Live::Claim { paths, json } => return claim(root, commands, &store, &writer, paths, json),
         Live::Check { paths, json } => return check(root, commands, &store, &writer, &paths, json),
         Live::Release { holder, force } => {

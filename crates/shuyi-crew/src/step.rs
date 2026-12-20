@@ -912,6 +912,7 @@ impl Starter<'_> {
         let worktree = worktree(self.root, self.config, item, &how.branch, given.is_some())?;
         let with = StartWith {
             launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
+            agents: Some(launch.slots),
             scored_against: scored.to_vec(),
             ..StartWith::default()
         };

@@ -22,6 +22,17 @@ section (`docs/releasing.md`).
   with a pull request, to open no other. An item only that branch
   carries is planned: its `graph`, `items` and `footprint` are read in
   its worktree.
+- `shuyi-crew journal --handoff` prints a worker's state, written from
+  the journal and the claims, never the chat, and keeps it beside the
+  store. `shuyi-crew hook` takes the compaction events (Claude Code's
+  `PreCompact` and `SessionStart` on `compact`, Codex's `SessionStart`,
+  Grok Build's `preCompact` and the `postToolUse` after it): the
+  compaction is journaled, which expires the worker's read id, and the
+  handoff is re-injected once. It takes the sub-agent ceiling too: a
+  spawn past the item's `agents` less one is refused with the brief's
+  sentence (Claude Code's `Agent`, Codex's `spawn_agent`, Grok Build's
+  `subagentStart`), and `step` journals each item's `agents` on its
+  `start` (0042).
 - `watch --until-event` ends on a `conflict`, `cleared` or `overlap`
   only where one side is a run of the course in force (with no course, a run of
   this clone): the others are journaled and wake nobody, and the stop
