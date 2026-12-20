@@ -183,8 +183,8 @@ degrades to the CLI's own check, never to no check.
      `before the first edit` written `before its next edit`. A
      speculative run (its start's `scored_against`) is told too: what it
      was scored against (its `context` prints it again), and, if one of
-     those items has landed, to merge main first. It needs no draft pull
-     request and waits for none of them: it lands when it passes
+     those items has landed, to merge main first. Being speculative
+     holds nothing: it waits for none of them and lands when it passes
      (ticket 0125).
    - **`not_started`**: an item not started, with why (no model or effort
      in the graph, a word the harness doesn't know, git's refusal): stop
