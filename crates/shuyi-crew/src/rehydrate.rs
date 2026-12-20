@@ -24,7 +24,9 @@ use std::time::SystemTime;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use crate::store::{Event, Kind, Store, Writer, asking, open_starts, session_of, start_item};
+use crate::store::{
+    Claims, Event, Kind, Store, Writer, asking, open_starts, session_of, start_item,
+};
 use shuyi_crew::harness::subagents_line;
 
 /// The most bytes of the handoff block.
@@ -85,111 +87,118 @@ pub fn block(store: &Store, worker: &str, agent: Option<&str>) -> Result<String,
         "Shuyi Crew's handoff for worker {worker}, as of {last}: written from the journal and \
          the claims, not from the chat.\n"
     );
-    match worker_start(&events, Some(worker), agent) {
-        Some(start) => {
-            let item = start_item(start).map_or("", String::as_str);
-            let branch = start.branch.as_deref().unwrap_or(worker);
-            let worktree = match &start.kind {
-                Kind::Start { worktree, .. } => worktree.as_str(),
-                _ => "",
-            };
-            let _ = writeln!(
-                out,
-                "item     {item}, start {} on {branch}, worktree {worktree}",
-                start.id
-            );
-            if let Kind::Start {
-                agents: Some(n), ..
-            } = &start.kind
-            {
-                let _ = writeln!(out, "agents   {}", subagents_line(*n));
-            }
-            if asking(&events, start) {
-                let _ = writeln!(
-                    out,
-                    "asking   the user, in this session: their answer comes in your next turn \
-                     (`shuyi-crew journal answered {item}`)"
-                );
-            }
-            let held: Vec<&str> = claims
-                .claims
-                .iter()
-                .filter(|c| c.branch == branch)
-                .map(|c| c.resource.as_str())
-                .collect();
-            let _ = writeln!(
-                out,
-                "claims   {}",
-                if held.is_empty() {
-                    "none".to_owned()
-                } else {
-                    held.join(", ")
-                }
-            );
-            let problems: Vec<String> = crate::problem::open_problems(&events)
-                .into_iter()
-                .filter_map(|p| match &p.kind {
-                    Kind::Problem {
-                        item: i,
-                        class,
-                        blocking,
-                        ..
-                    } if i == item => Some(format!(
-                        "{} ({class}{})",
-                        p.id,
-                        if *blocking { ", blocking" } else { "" }
-                    )),
-                    _ => None,
-                })
-                .collect();
-            if !problems.is_empty() {
-                let _ = writeln!(out, "problems {}", problems.join(", "));
-            }
-            let from = events.iter().position(|e| e.id == start.id).unwrap_or(0);
-            let mine: Vec<String> = events[from..]
-                .iter()
-                .filter(|e| e.branch.as_deref() == Some(branch) || mentions(e, item))
-                .map(|e| format!("{} {}", e.id, kind_word(e)))
-                .collect();
-            let tail = &mine[mine.len().saturating_sub(LAST)..];
-            let _ = writeln!(out, "last     {}", tail.join(", "));
-            let _ = writeln!(
-                out,
-                "next     your read id expired with the compaction: run `shuyi-crew context \
-                 {item}` (or `shuyi-crew charter`) for a fresh one, then `shuyi-crew status`, \
-                 then go on from the ticket's `## Progress` and your branch's commits; redo \
-                 nothing already committed."
-            );
-        }
-        None => {
-            let runs: Vec<String> = open_starts(&events)
-                .into_iter()
-                .filter_map(|s| {
-                    Some(format!(
-                        "{} on {}",
-                        start_item(s)?,
-                        s.branch.as_deref().unwrap_or("no branch")
-                    ))
-                })
-                .collect();
-            let _ = writeln!(out, "item     none: this branch works no open start");
-            let _ = writeln!(
-                out,
-                "runs     {}",
-                if runs.is_empty() {
-                    "none".to_owned()
-                } else {
-                    runs.join(", ")
-                }
-            );
-            let _ = writeln!(
-                out,
-                "next     your read id expired with the compaction: run `shuyi-crew charter` \
-                 for a fresh one, then `shuyi-crew status`."
-            );
-        }
+    if let Some(start) = worker_start(&events, Some(worker), agent) {
+        run_lines(&mut out, &events, &claims, start, worker);
+    } else {
+        no_run_lines(&mut out, &events);
     }
     Ok(cut(out))
+}
+
+/// The block's lines for the open `start` the worker works.
+fn run_lines(out: &mut String, events: &[Event], claims: &Claims, start: &Event, worker: &str) {
+    let item = start_item(start).map_or("", String::as_str);
+    let branch = start.branch.as_deref().unwrap_or(worker);
+    let worktree = match &start.kind {
+        Kind::Start { worktree, .. } => worktree.as_str(),
+        _ => "",
+    };
+    let _ = writeln!(
+        out,
+        "item     {item}, start {} on {branch}, worktree {worktree}",
+        start.id
+    );
+    if let Kind::Start {
+        agents: Some(n), ..
+    } = &start.kind
+    {
+        let _ = writeln!(out, "agents   {}", subagents_line(*n));
+    }
+    if asking(events, start) {
+        let _ = writeln!(
+            out,
+            "asking   the user, in this session: their answer comes in your next turn \
+             (`shuyi-crew journal answered {item}`)"
+        );
+    }
+    let held: Vec<&str> = claims
+        .claims
+        .iter()
+        .filter(|c| c.branch == branch)
+        .map(|c| c.resource.as_str())
+        .collect();
+    let _ = writeln!(
+        out,
+        "claims   {}",
+        if held.is_empty() {
+            "none".to_owned()
+        } else {
+            held.join(", ")
+        }
+    );
+    let problems: Vec<String> = crate::problem::open_problems(events)
+        .into_iter()
+        .filter_map(|p| match &p.kind {
+            Kind::Problem {
+                item: i,
+                class,
+                blocking,
+                ..
+            } if i == item => Some(format!(
+                "{} ({class}{})",
+                p.id,
+                if *blocking { ", blocking" } else { "" }
+            )),
+            _ => None,
+        })
+        .collect();
+    if !problems.is_empty() {
+        let _ = writeln!(out, "problems {}", problems.join(", "));
+    }
+    let from = events.iter().position(|e| e.id == start.id).unwrap_or(0);
+    let mine: Vec<String> = events[from..]
+        .iter()
+        .filter(|e| e.branch.as_deref() == Some(branch) || mentions(e, item))
+        .map(|e| format!("{} {}", e.id, kind_word(e)))
+        .collect();
+    let tail = &mine[mine.len().saturating_sub(LAST)..];
+    let _ = writeln!(out, "last     {}", tail.join(", "));
+    let _ = writeln!(
+        out,
+        "next     your read id expired with the compaction: run `shuyi-crew context \
+         {item}` (or `shuyi-crew charter`) for a fresh one, then `shuyi-crew status`, \
+         then go on from the ticket's `## Progress` and your branch's commits; redo \
+         nothing already committed."
+    );
+}
+
+/// The block's lines when the worker works no open start: the open runs.
+fn no_run_lines(out: &mut String, events: &[Event]) {
+    let runs: Vec<String> = open_starts(events)
+        .into_iter()
+        .filter_map(|s| {
+            Some(format!(
+                "{} on {}",
+                start_item(s)?,
+                s.branch.as_deref().unwrap_or("no branch")
+            ))
+        })
+        .collect();
+    let _ = writeln!(out, "item     none: this branch works no open start");
+    let _ = writeln!(
+        out,
+        "runs     {}",
+        if runs.is_empty() {
+            "none".to_owned()
+        } else {
+            runs.join(", ")
+        }
+    );
+    let _ = writeln!(
+        out,
+        "next     your read id expired with the compaction: run `shuyi-crew charter` \
+         for a fresh one, then `shuyi-crew status`."
+    );
 }
 
 /// `text` cut to [`BLOCK_BYTES`] at a character's edge.
