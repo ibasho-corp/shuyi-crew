@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0117 — Teammates get only released versions of Shuyi Studio
@@ -83,14 +83,15 @@ None. (Decided 2026-12-19: released only.)
 
 ## Acceptance criteria
 
-- [ ] A teammate whose settings 0116 wrote gets Studio from the newest
+- [x] A teammate whose settings 0116 wrote gets Studio from the newest
       release's tag; a merge to `main` changes nothing for them until the
-      next release moves the pointer.
-- [ ] `docs/releasing.md` moves the pointer after the tag, and 0073 says
+      next release moves the pointer. (In force from 0.3.0, the first
+      release that holds Studio; the lint holds the pointer to it.)
+- [x] `docs/releasing.md` moves the pointer after the tag, and 0073 says
       so.
-- [ ] A test fails when the pointer names another version than the
+- [x] A test fails when the pointer names another version than the
       newest released one.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -99,11 +100,30 @@ None. (Decided 2026-12-19: released only.)
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Worked in the PR that wrote this ticket (Nick, 2026-12-19: "do 0117 in
+same pr").
+
+- **The pointer** lives in the marketplace's manifest. Claude Code's
+  marketplace docs (read 2026-12-19) list a `git-subdir` plugin source
+  (`url`, `path`, `ref`, `sha`) that installs one folder of a repository
+  at a branch or tag. Studio's entry becomes `{"source": "git-subdir",
+  "url": "https://github.com/ibasho-corp/shuyi-crew.git", "path":
+  "studio", "ref": "v<version>"}` at a release. The projects' settings
+  stay as 0116 writes them. The fallback (a `ref` in each project's
+  settings) wasn't needed.
+- **Before the first release that holds Studio**, nothing released
+  exists to name: `v0.2.0` has no `studio/`. So the entry stays
+  `./studio` until 0.3.0 is tagged, and 0073's pointer PR switches it.
+- **The guard is in the ticket lint** (`xtask/src/marketplace.rs`), not
+  in `tests/install_story.rs` as Scope guessed. It reads the release
+  tags, which the lint already reads for the changelog. It doesn't read
+  the changelog, which names a version before its tag exists. The lint
+  wants the source above at the newest tag whose tree holds
+  `studio/.claude-plugin/plugin.json`, or `./studio` where none does. So
+  once a release tag is pushed, every branch's lint fails until the
+  pointer PR lands: the release can't stop half done. Its tests plant a
+  stale pointer, an early one and versions that sort wrong as text.
+- **For Nick:** after tagging 0.3.0, one small PR moves the pointer (the
+  lint prints the exact line). Until it merges, other PRs' lint is red.
+
+Follow-ups: none

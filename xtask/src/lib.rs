@@ -7,7 +7,8 @@
 //! id. Both run on Shuyi Crew's own allocator and guard,
 //! `shuyi_crew::ids` (ticket 0034), with this repository's kind.
 //! The lint also checks `CHANGELOG.md` ([`changelog`]): a released
-//! section stays as it was released (ticket 0071).
+//! section stays as it was released (ticket 0071); and the marketplace
+//! ([`marketplace`]): it names Studio at the newest release (ticket 0117).
 //! `answer-schema` ([`answer_schema`]) checks a project's JSON answer
 //! against the schema version it names (ticket 0006). `tickets` ([`tickets`])
 //! answers Shuyi Crew for this repository's own tickets (ticket 0022).
@@ -22,6 +23,7 @@ pub mod changelog;
 pub mod copies;
 pub mod crew;
 pub mod ids;
+pub mod marketplace;
 pub mod ticket;
 pub mod ticket_lint;
 pub mod tickets;

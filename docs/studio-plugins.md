@@ -248,7 +248,12 @@ a hold code: a test checks every string the pane draws.
 ## Install and update
 
 Shuyi Studio is vended from this repository's own marketplace, not
-Anthropic's plugin directory (Nick, 2026-12-19). Installing it is one
+Anthropic's plugin directory (Nick, 2026-12-19). Teammates get only
+released versions (Nick, 2026-12-19): the marketplace names the plugin
+at the newest release's tag, and a merge to `main` reaches nobody until
+the next release moves that pointer (`docs/releasing.md`, step 5;
+ticket 0117). Before the first release that holds Studio (0.3.0), the
+marketplace serves its own `studio/` folder. Installing it is one
 step, and it then installs and updates `shuyi-crew` itself (0115):
 
 ```sh

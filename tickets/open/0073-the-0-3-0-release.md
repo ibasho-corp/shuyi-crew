@@ -43,7 +43,8 @@ On Crew's side that needs:
   multi-prompt setup").
 - **Released only (0117)**: teammates get Studio from the newest
   release's tag, never from `main` between releases (Nick, 2026-12-19).
-  The release moves that pointer to `v0.3.0` after the tag (step 4).
+  The release moves that pointer to `v0.3.0` after the tag (step 4;
+  `docs/releasing.md`, step 5).
 
 On the engine's side, `engine#3777` (hard rule 1 holds per worker) is
 the engine's to do, and its pin moves to 0.3.0 as the engine moves its
