@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-20
 ---
 
 # 0153 — A desk keeps a size you can click
@@ -116,30 +116,30 @@ one, and a room with landed items.
 
 ## Acceptance criteria
 
-- [ ] With 1, 7, 11 and 24 desks in one room, alone and beside three
+- [x] With 1, 7, 11 and 24 desks in one room, alone and beside three
       rooms of one desk, at map widths of 240, 420 and 606 CSS pixels
       (narrow, middle, the usual 83 columns): every desk's button is at
       least 32 by 32 CSS pixels, lies inside its room and the map, and
       overlaps no other's (a test on the layout function and on
       `hitButtons`).
-- [ ] In those boards a room whose desks don't fit one row has more
+- [x] In those boards a room whose desks don't fit one row has more
       rows and is taller than a room of one desk, and the map's height
       (`mapAspect`) holds every room (a test).
-- [ ] Every room, its border included, still lies inside the map at
+- [x] Every room, its border included, still lies inside the map at
       each width, and a long name is still drawn whole (0119's tests,
       extended to these boards).
-- [ ] A desk's hit area contains its body and its emote, and two
+- [x] A desk's hit area contains its body and its emote, and two
       neighbouring desks in a row share an edge (a test).
-- [ ] A room with 4 desks and 1 landed, and a room with 2 desks and 6
+- [x] A room with 4 desks and 1 landed, and a room with 2 desks and 6
       landed, at each of the three widths: no crate is wider or taller
       than the smallest worker body in the room, every desk keeps the
       minimum, no crate overlaps a desk's hit area, and the crates
       drawn plus `more` equal the landed count (a test).
-- [ ] The eleven-desk room of the screenshot (a fixture: eight rooms of
+- [x] The eleven-desk room of the screenshot (a fixture: eight rooms of
       11, 4, 2, 2, 2, 1, 1, 1 desks) passes the same checks at the
       three widths.
-- [ ] The map at the largest board stays under one Svg's limit.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
+- [x] The map at the largest board stays under one Svg's limit.
+- [x] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
       (`studio/tests/`).
 
 ## Tests required
@@ -154,11 +154,59 @@ one, and a room with landed items.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done as scoped, in `studio/hooks/map.ts`: the layout takes the width
+the map is drawn at (`placeMap`, `hitMap`, `mapSvg` and `mapAspect`
+each take it; `hitButtons` already did), `MIN_DESK` holds the 32, a
+room sets its desks out in rows (`setDesks`), rooms go into as many
+rows of rooms as hold them (`intoBands`), and crates take what the desks
+leave at the room's right.
+
+Choices a reader wouldn't expect:
+
+- **A desk's slot is a little over 32 px**, by 2 px and a percent of the
+  map: a button's Box spans whole percent of the map rounded down
+  (0086), so the slot must be that much larger for the button itself to
+  be 32. The map's height depends on the rows and the least row height
+  on the map's height, so `arrange` settles the two in a few passes.
+- **A room asks for its desks on one row** at the least width, and its
+  name's longest word on one line. Rows of rooms are filled in the
+  conductor's order with what fits; two rows at least for two rooms, one
+  above the hub and one below, so a board that fitted before looks as it
+  did. With three rows or more, the first half (rounded up) is above the
+  hub.
+- **A crate is at most 0.7 of the smallest worker body's height** in its
+  room, not just "never bigger", and at most four are drawn, as before:
+  Nick asked that a landed mark be less prominent than a worker. Desks
+  give up width for one crate column only, and never under the least;
+  with no room for a crate 6 units wide, every landed piece is in the
+  `+n landed` count.
+- **A wrapped room's floor** starts behind its first row of desks and
+  runs to the room's foot, so every row stands on floor. Each row of
+  desks after the first adds a least row to the room's least height, so
+  a room that wraps is always taller than one that doesn't.
+- **Under `MAP_MIN`** (a pane narrower than 240 px of map) the layout
+  keeps `MAP_MIN`'s sizes in map units: nothing is promised there.
+- The buttons are painted by row of rooms, room, row of desks, desk,
+  farthest first: with rows inside a room, the old order by the hit
+  area's foot let one Box cover a button painted before it.
+- `docs/studio-plugins.md` and `CHANGELOG.md` are not in Touches and
+  were left as they are: the docs name `placeMap` and `hitMap` without
+  their arguments, and the change is the mod's alone.
+
+Not done here, asked of this ticket by the conductor mid-run and written
+as tickets instead (a conductor's message can't widen a Scope): a gap
+between the rows of "Up next" chips (0155), and a legend that leaves
+out a count of none, with the check of its "0 landed" (0156).
+
+For Nick's sign-off, in the pane, on a course with a full room:
+
+- Every worker and empty desk in a full room is big enough to click,
+  at the pane's usual width and with the pane dragged narrow.
+- A full room puts its desks on a second (third…) row and grows taller,
+  rather than shrinking them; it may take a row of rooms to itself.
+- A landed crate is clearly smaller than the workers beside it, and sits
+  at the room's right, never over a desk.
+- Hovering and clicking anywhere on a desk's slot, its emote included,
+  opens that worker; no gap between two neighbours.
+
+Follow-ups: 0155 (a gap between the rows of "Up next" chips), 0156 (the legend leaves out a count of none; its "0 landed" checked).
