@@ -429,15 +429,16 @@ fn bad_usage_and_unescaped_free_text_are_refused() {
     let dir = ready("usage", true);
     for (args, code, says) in [
         (&["announce"][..], 2, "`announce` takes `<item>"),
+        // No `--me`, and no open start on this branch to name it.
         (
             &["announce", "0001", "--sessions", "sessions.json"],
-            2,
+            1,
             "needs `--me",
         ),
         (&["announce", "0 1"], 2, "isn't one"),
         (
             &["announce", "0001", "--failed", "local_x:refused"],
-            2,
+            1,
             "needs the `--sessions` list",
         ),
         (
@@ -483,4 +484,169 @@ fn the_step_is_printed_without_a_project() {
         shuyi_crew::announce::STEP.replace("\r\n", "\n")
     );
     assert!(stdout(&out).starts_with("## Tell the other sessions"));
+}
+
+// -- Ticket 0124: a course's run finds its peers in the journal --
+
+/// Appends `events` to the clone's journal, numbered from `E1`.
+fn journal(dir: &Path, events: &[Value]) {
+    let common = git(dir, &["rev-parse", "--git-common-dir"]);
+    let store = dir.join(common).join("shuyi-crew");
+    fs::create_dir_all(&store).unwrap_or_else(|e| panic!("{e}"));
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(store.join("journal.jsonl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    for (i, event) in events.iter().enumerate() {
+        let mut event = event.clone();
+        event["v"] = json!(1);
+        event["id"] = json!(format!("E{}", i + 1));
+        event["at"] = json!(i + 1);
+        event["head"] = json!("h1");
+        writeln!(file, "{event}").unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// A course of three open starts, each given a session handle by its
+/// conductor after its start: 0001 here (the run asking), 0002 in
+/// `wt/open`, 0004 in `wt/run`; the conductor's worktree is `wt/done`.
+/// `handle_0004` false leaves 0004 with none.
+fn course(name: &str, handle_0004: bool) -> PathBuf {
+    let dir = project(name, false);
+    let at = |p: &str| dir.join(p).display().to_string();
+    let start = |item: &str, branch: &str, wt: &str| json!({"branch": branch, "kind": "start", "item": item, "worktree": at(wt)});
+    let session = |n: usize, branch: &str, handle: &str| json!({"branch": branch, "kind": "session", "start": format!("E{n}"), "session": handle});
+    let mut events = vec![
+        json!({"branch": "claude/studio", "kind": "course", "goal": "0001 0002 0004",
+            "items": ["0001", "0002", "0004"], "fill": false, "worktree": at("wt/done")}),
+        start("0001", "t0001-announce", ""),
+        start("0002", "t0002-open", "wt/open"),
+        start("0004", "t0004-run", "wt/run"),
+        session(2, "t0001-announce", "a_0001"),
+        session(3, "t0002-open", "a_0002"),
+    ];
+    if handle_0004 {
+        events.push(session(4, "t0004-run", "a_0004"));
+    }
+    journal(&dir, &events);
+    dir
+}
+
+fn addresses(report: &Value, list: &str) -> Vec<String> {
+    report[list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l["address"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The guard for "a course run's announce names the other open starts of
+/// its course": with no `--sessions`, it tells the other two at their
+/// handles, and records whom it told.
+#[test]
+fn a_course_runs_announce_tells_the_other_open_starts_at_their_handles() {
+    let dir = course("course", true);
+    let out = crew(&dir, &["announce", "0001", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report["journal"], true);
+    assert_eq!(report["listed"], false);
+    assert_eq!(addresses(&report, "tell"), ["a_0002", "a_0004"]);
+    assert_eq!(report["tell"][0]["item"], "0002");
+    assert_eq!(
+        report["coordinated"],
+        json!(["Coordinated: told 0002 (`a_0002`) and 0004 (`a_0004`) before the first edit"])
+    );
+    // A send refused twice is recorded with no session list.
+    let out = crew(
+        &dir,
+        &["announce", "0001", "--json", "--failed", "a_0004:gone"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        report["coordinated"][1],
+        "Coordinated: `a_0004` unreachable (`gone`)"
+    );
+    // Its own start is found by its worktree after the branch was renamed.
+    git(&dir, &["branch", "-m", "t0001-renamed"]);
+    let out = crew(&dir, &["announce", "0001", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report["journal"], true, "{report:#}");
+    assert_eq!(addresses(&report, "tell"), ["a_0002", "a_0004"]);
+}
+
+/// With a list holding only the conductor's session, and `--me` its
+/// address (what a sub-agent's harness gives it), the conductor is neither
+/// `me` nor told, and the two peers still are.
+#[test]
+fn the_conductors_session_is_neither_me_nor_told() {
+    let dir = course("conductor", true);
+    let list = json!([{"sessionId": "local_conductor", "title": "Studio",
+        "cwd": dir.join("wt/done").display().to_string(), "branch": "claude/studio"}]);
+    write(&dir, "sessions.json", &list.to_string());
+    let out = crew(
+        &dir,
+        &[
+            "announce",
+            "0001",
+            "--me",
+            "local_conductor",
+            "--sessions",
+            "sessions.json",
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(addresses(&report, "tell"), ["a_0002", "a_0004"]);
+    let left = lines(&report, "left_out");
+    assert_eq!(
+        left,
+        ["conductor local_conductor: the course's conductor: never told of a run's files"]
+    );
+    assert!(
+        stderr(&out).contains("--me local_conductor isn't this run's handle"),
+        "{out:?}"
+    );
+}
+
+/// A run with an open peer it can't reach records `no peers reachable`,
+/// naming it, never `no peers`.
+#[test]
+fn a_peer_with_no_handle_is_unreachable_never_no_peers() {
+    let dir = course("unreachable", false);
+    let out = crew(&dir, &["announce", "0001", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(addresses(&report, "tell"), ["a_0002"]);
+    assert_eq!(report["unreachable"][0]["item"], "0004");
+    assert_eq!(
+        report["coordinated"],
+        json!([
+            "Coordinated: told 0002 (`a_0002`) before the first edit",
+            "Coordinated: 0004 (its start in the journal has no session handle) unreachable",
+        ])
+    );
+    // From 0002's worktree, whose only other reachable peer is 0001.
+    write(
+        &dir.join("wt/open/fp"),
+        "0002.json",
+        r#"{"paths": [], "resources": []}"#,
+    );
+    let out = crew(&dir.join("wt/open"), &["announce", "0002", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(addresses(&report, "tell"), ["a_0001"]);
+    // The JSON stays the schema's.
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas/announce.v1.json");
+    let schema: Value =
+        serde_json::from_str(&fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}")))
+            .unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    assert!(validator.is_valid(&report), "{report:#}");
 }

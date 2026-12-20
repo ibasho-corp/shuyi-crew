@@ -78,7 +78,7 @@
         "start": { "$ref": "#/$defs/event" },
         "branch": { "type": "string" },
         "worktree": { "type": "string" },
-        "speculative": { "type": "boolean", "description": "Admitted as speculative: it lands after the items it waits on." },
+        "speculative": { "type": "boolean", "description": "Admitted as speculative: scored against running or taken items on what they share (its start's `scored_against`, ticket 0125). It lands when it passes, before or after them." },
         "harness": { "type": "string" },
         "model": { "type": "string", "description": "The harness's model argument." },
         "model_word": { "type": "string" },

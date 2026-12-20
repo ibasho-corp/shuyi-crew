@@ -132,6 +132,12 @@ its pending wakes (a `landed` line no session has pushed yet) to the
 session's context, and the trial includes one; if not, nothing to do
 (3752 adds the pending wakes to these hooks).
 
+**Either order with 0133:** if 0133 is done and built its journal
+fallback, its one-line pointer in `shuyi-crew hook <harness>
+PreToolUse` is replaced by this ticket's delivery, so a run is pointed
+at a waiting intent once, not twice; if 0133 built none or isn't done,
+nothing to do (0133 uses this ticket's hooks when it starts after it).
+
 ## Nick input
 
 None.

@@ -355,7 +355,11 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
 - A row `together: false` that is `trusted` holds its pair apart, even
   when their footprints share nothing. One that isn't trusted lets them
   run together at its score, so a high score runs the later item only
-  as speculative, landing after the other. A row `together: true` lets
+  as speculative, scored against the other. A speculative item lands
+  when it passes, before or after the items it was scored against: a
+  `Soft` edge orders nothing at landing, and `land` merges the new main
+  and reruns the checks either way (ticket 0125). Its start, its brief
+  and its `context` name those items and what the pair shares. A row `together: true` lets
   them run together. A row naming anything but two of the items planned
   (an open pull request, `#812`) is left out.
 - A pair of the items given with no row (`{"pairs": []}` has none) is

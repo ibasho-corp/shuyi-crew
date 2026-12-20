@@ -71,6 +71,13 @@ exit 3 before the lock and writes no `land-queued`, as its other holds
 do; if not, it exits 1 with the same message, and 0031 makes it exit 3
 among its holds.
 
+**Either order with 0125:** 0125 (Nick's sev0 blocker of 2026-12-19,
+which keeps this ticket's rule for a `Soft` edge) also rewords the
+planner's docs, `docs/shuyi-crew-ron.md` and the conduct skill's step 2
+to say a speculative item lands when it passes. If 0125 is done, this
+ticket keeps that wording and adds the rest of its `Soft` bullet; if
+not, this ticket writes it and 0125 keeps it.
+
 **Either order with 0056:** if 0056 is done, the `work-ticket` and
 `conduct` skills already say merge order is kept only for a fix; this
 ticket points that text, where the project has a `shuyi-crew.ron`, at
