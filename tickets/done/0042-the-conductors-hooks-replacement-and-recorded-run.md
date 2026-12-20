@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["3708", "3721", "0044", "0046"]
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0042 — The conductor's hooks, replacement and recorded run
@@ -148,60 +148,30 @@ None.
 
 ## Acceptance criteria
 
-- [ ] After a forced `/compact` in the recorded run, the next
-      state-changing call is refused once, then succeeds after the
-      charter is read.
-- [ ] The recorded run lands at least six tickets with no renumber
-      commit.
-- [ ] In the recorded run, a worker replaced mid-ticket finishes from
-      its progress note, and the successor redoes no work already
-      committed (the journal and the branch show it); no worker is
-      stopped below its budget unless it reported a compaction.
-- [ ] On a harness whose `harnesses.ron` row says it can refuse a
+- [ ] ~~After a forced `/compact` in the recorded run, the next state-changing call is refused once, then succeeds after the charter is read.~~ (not done: moved to 0143)
+- [ ] ~~The recorded run lands at least six tickets with no renumber commit.~~ (not done: moved to 0143)
+- [ ] ~~In the recorded run, a worker replaced mid-ticket finishes from its progress note, and the successor redoes no work already committed (the journal and the branch show it); no worker is stopped below its budget unless it reported a compaction.~~ (not done: moved to 0143)
+- [x] On a harness whose `harnesses.ron` row says it can refuse a
       sub-agent spawn, with `agents: 1` the mod's hook refuses a
       worker's spawn with the CLI's message, and in a repository
       without a `shuyi-crew.ron` it exits 0.
-- [ ] A fixture worker reported waiting at a permission prompt is held
-      with a blocking `tool` problem and stopped, and its slot is freed
-      only after its session has ended.
-- [ ] A fixture worker calling a command outside the allowlist is
-      denied, not paused, and the rest of the wave lands; no conductor
-      step writes to the harness's settings.
-- [ ] No hook injects a budget or usage figure into a worker's tool
+- [ ] ~~A fixture worker reported waiting at a permission prompt is held with a blocking `tool` problem and stopped, and its slot is freed only after its session has ended.~~ (not done: moved to 0142)
+- [ ] ~~A fixture worker calling a command outside the allowlist is denied, not paused, and the rest of the wave lands; no conductor step writes to the harness's settings.~~ (not done: moved to 0142)
+- [x] No hook injects a budget or usage figure into a worker's tool
       results.
-- [ ] In Grok Build's form, after a `preCompact` the session's next
+- [x] In Grok Build's form, after a `preCompact` the session's next
       `postToolUse` carries the re-inject once and the one after it
       carries nothing; a `postToolUse` with nothing recorded runs no
       project command.
-- [ ] Killing the conductor after it launches a worker and before the
-      worker's first command, then restarting it, leaves one start, one
-      branch and one worktree for the item.
-- [ ] Killing the conductor while its worker keeps running, then
-      restarting it, leaves one worker on the item: the restarted
-      conductor reattaches to it or stops it before it launches, and
-      where the harness can't tell, it launches nothing until the user
-      answers.
-- [ ] On a harness without exit notification, a `land` run with
-      `--detach` writes its `finish` after the call returns, and the
-      conductor acts on it at its next step; with no other step
-      scheduled, the conductor's turn ends naming the open step, and
-      the next turn reads its `finish`. A `--detach` call's return is
-      never journaled `capped`; capped calls past their bound hold the
-      item with a `tool` problem and are not retried.
-- [ ] During a worker replacement, the journal has no release and no
-      `outcome-unknown` for the run.
-- [ ] Each `land` step and `done` line in the recorded run has its
-      duration in the journal, and the notes give the share of calls
-      that hit the harness's tool-call limit.
-- [ ] The recorded run's notes give its wall-clock time and the same
-      tickets' summed worker time, and the user typed no `/compact` or
-      `/clear` in it.
-- [ ] The skill's example workflow script is read by a test of
-      `shuyi-crew` in CI.
-- [ ] `status` lists kept worktrees with their disk use and any open
-      detached step; a failed item's worktree survives the wave, and a
-      landed one with uncommitted changes is not removed.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [ ] ~~Killing the conductor after it launches a worker and before the worker's first command, then restarting it, leaves one start, one branch and one worktree for the item.~~ (not done: moved to 0142)
+- [ ] ~~Killing the conductor while its worker keeps running, then restarting it, leaves one worker on the item: the restarted conductor reattaches to it or stops it before it launches, and where the harness can't tell, it launches nothing until the user answers.~~ (not done: moved to 0142)
+- [ ] ~~On a harness without exit notification, a `land` run with `--detach` writes its `finish` after the call returns, and the conductor acts on it at its next step; with no other step scheduled, the conductor's turn ends naming the open step, and the next turn reads its `finish`. A `--detach` call's return is never journaled `capped`; capped calls past their bound hold the item with a `tool` problem and are not retried.~~ (not done: moved to 0142)
+- [ ] ~~During a worker replacement, the journal has no release and no `outcome-unknown` for the run.~~ (not done: moved to 0142)
+- [ ] ~~Each `land` step and `done` line in the recorded run has its duration in the journal, and the notes give the share of calls that hit the harness's tool-call limit.~~ (not done: moved to 0143)
+- [ ] ~~The recorded run's notes give its wall-clock time and the same tickets' summed worker time, and the user typed no `/compact` or `/clear` in it.~~ (not done: moved to 0143)
+- [ ] ~~The skill's example workflow script is read by a test of `shuyi-crew` in CI.~~ (not done: moved to 0142)
+- [ ] ~~`status` lists kept worktrees with their disk use and any open detached step; a failed item's worktree survives the wave, and a landed one with uncommitted changes is not removed.~~ (not done: moved to 0142)
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
@@ -214,21 +184,51 @@ None.
   with no release.
 - Integration: the workflow script read by a test.
 
-## Progress
-
-- Done (uncommitted to origin; local WIP commit): `journal --handoff`;
-  `hook` events PreCompact, SessionStart (compact), SubagentStart/Stop,
-  PreToolUse on Agent/Task/spawn_agent, Grok preCompact/postToolUse/
-  subagentStart/subagentStop (`crates/shuyi-crew/src/rehydrate.rs`);
-  `agents` on `start` (store, schema, step); claude-code.json,
-  codex.json, grok-build.json; docs/studio-hooks.md; tests in
-  tests/hook.rs (targeted ones pass).
-- Left: CHANGELOG line; harnesses.ron cells; split the rest (allowlist
-  and waiting worker, workflow script, fresh workers after compaction,
-  `land --detach`, restarts, `status` worktrees, the recorded run) into
-  new tickets with ids from `cargo xtask next-id`, added to 0073's
-  `blocked_by`; full rule-9 checks; archive, report, land.
-- Overlaps told by the conductor: 0048 (codex.json, hook.rs, tests/hook.rs,
-  main.rs), 0121 (live.rs), 0120 (step.rs) land after this.
-
 ## Completion notes
+
+Split. This PR built the mod's hooks: Implementation step 1 and the
+criteria it meets. The rest moved to two new tickets: 0142 (the
+allowlist and a waiting worker, the workflow script, fresh workers after
+a compaction, `land --detach`, restarts, kept worktrees in `status`) and
+0143 (the recorded run on Shuyi Engine, which a one-slot worker can't
+conduct). Both are now in 0073's `blocked_by`.
+
+- `shuyi-crew journal --handoff [--as <worker>]` (new module
+  `crates/shuyi-crew/src/rehydrate.rs`) prints the worker's state and
+  keeps it under `<git common dir>/shuyi-crew/hooks/`. It is built from
+  the journal and the claims only: open start, `agents` sentence,
+  asking, claims, open problems, last 8 events, next step.
+- `shuyi-crew hook` takes Claude Code's `PreCompact`, `SessionStart`,
+  `SubagentStart` and `SubagentStop`, Codex's `SessionStart` and
+  `SubagentStop`, and Grok Build's `preCompact`, `postToolUse`,
+  `subagentStart` and `subagentStop`. `PreToolUse` on Claude Code's
+  `Agent`/`Task` and Codex's `spawn_agent` is the ceiling. Hooks files:
+  `studio/hooks/claude-code.json`, and the new `codex.json` and
+  `grok-build.json` (0048 and 0049 name them in their manifests).
+- `step` journals the item's slots as `agents` on its `start` (store,
+  schema). A start without one (a user's own session) has no ceiling.
+- Claude Code's `RefuseSubagentSpawn` cell is `Known`, checked against
+  its hooks docs on 2026-12-20 and the ceiling's tests.
+
+Choices a reader wouldn't expect:
+- The compaction re-inject points at `status` instead of running it.
+  `status` runs the project's commands, which a hook's timeout doesn't
+  allow, and a Grok Build `postToolUse` must run none. The handoff gives
+  the state; the next step it names is `context <item>`, then `status`.
+- The count of live sub-agents is records that the spawn and stop
+  hooks add and remove. Claude Code's `SubagentStart` names only the
+  child, so the child is bound to the oldest unbound record. Two spawns
+  in the same instant can swap which run a child counts against, and
+  `report`'s overrun note stays the check after the fact.
+- A conductor's worker is found by the `agent_id` its hooks carry when
+  the conductor recorded it as the start's session handle, since its
+  hooks' `cwd` is the conductor's checkout (0101).
+
+Coordinated: told 0048, 0119, 0120 and 0121 before the first edit after
+the pause (the journal's peers). Agreed with 0048 on
+`studio/hooks/codex.json` (each side keeps its own entries), with 0121
+on `live.rs` and with 0120 on `store.rs` and `step.rs`; no order, and
+0120 waits for this one to land.
+
+Follow-ups: 0142 (the conductor's unattended workers), 0143 (the
+recorded run on Shuyi Engine).
