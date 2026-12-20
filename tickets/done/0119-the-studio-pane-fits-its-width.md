@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-20
 ---
 
 # 0119 — The studio pane fits its width
@@ -88,8 +88,9 @@ narrow one, with four groups whose names are as long as the ones above.
       one now refuses it).
 - [x] The rooms' bottom border and the progress ring have a gap
       between them at three pane widths (a test).
-- [ ] Nick signs off on the screenshots.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [ ] Nick signs off on the screenshots: his merge of the PR is the
+      sign-off (the PR's body says what to look at).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -101,9 +102,8 @@ narrow one, with four groups whose names are as long as the ones above.
 
 ## Progress
 
-Resumed 2026-12-20 after the coordination pause, `origin/main` merged.
-The fifth fault is done. Left: rule 9, the push to #120, Nick's
-sign-off, then `ticket done`.
+Done but for Nick's sign-off, which is his merge of the PR: he looks
+at the pane in the desktop app at its usual width and at a narrow one.
 
 ## Completion notes
 
