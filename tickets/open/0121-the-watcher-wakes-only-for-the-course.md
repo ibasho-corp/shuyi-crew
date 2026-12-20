@@ -70,4 +70,22 @@ None.
 
 - As in the criteria, with temp repositories.
 
+## Progress
+
+- Paused by the conductor (coordination fix first). Done, uncommitted
+  checks: `watch::after` counts a `conflict`/`cleared` only where a side
+  is a run of the course (no course: of this clone), so the stop hook too;
+  `watch::wake_lines` prints counts past 40 events; `others::discover`
+  reads `gh pr list --state closed` and drops a branch whose PR is
+  merged/closed at origin's tip with none open (`Remote::ended`, `gone`).
+  Unit tests in watch.rs and others.rs; docs, journal-events row,
+  CHANGELOG.
+- Left: run the rule 9 checks (clippy was clean); the "ticket in
+  `tickets/done/` on main" rule is not implemented: Crew reads no ticket
+  (rule 4) and the graph lists open items only, so a missing id isn't
+  known done; the merged-PR rule covers the incident. Then claim/push,
+  notes, `ticket done`, report. Land order: after 0042 (also edits
+  live.rs): PR as a draft, `Waits on: <0042's PR> (builds-on)`, merge
+  main and reconcile live.rs once 0042 lands.
+
 ## Completion notes
