@@ -142,7 +142,7 @@
                     kind: Soft,
                     why: (
                         code: score,
-                        line: "2 lands after 1: 350‰ (both write src/a.rs (350))",
+                        line: "2 scored against 1: 350‰ (both write src/a.rs (350))",
                     ),
                     doubted: false,
                 ),

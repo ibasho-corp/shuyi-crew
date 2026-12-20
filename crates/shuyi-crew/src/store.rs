@@ -87,6 +87,8 @@ pub struct Event {
     pub kind: Kind,
 }
 
+pub use shuyi_crew::conduct::ScoredAgainst;
+
 /// What an event says happened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -112,6 +114,11 @@ pub enum Kind {
         /// The effort its worker was launched at, when `step` started it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// For an item `step` started as speculative (ticket 0125), each
+        /// item of its `Soft` edges in the plan, with the resources the
+        /// pair shares; a clean item's start has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scored_against: Vec<ScoredAgainst>,
     },
     /// A session of `item` ended with `outcome`, one of [`Outcome`]'s
     /// words. Only `landed` and `abandoned` (and a word from an older
@@ -213,6 +220,41 @@ pub enum Kind {
         b: String,
         /// Why, when it isn't a clean merge: the side that is gone, and
         /// how. Absent before ticket 0017 and for a clean merge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+    /// Two runs of this clone, `a` and `b`, change one resource or more,
+    /// committed or not (ticket 0126): the watcher read it from their
+    /// worktrees, before either commits. It claims nothing.
+    Overlap {
+        /// One run's branch.
+        a: String,
+        /// The other's.
+        b: String,
+        /// The resources both change (`path:<path>` for a file).
+        resources: Vec<String>,
+        /// Of `resources`, those one side changes only uncommitted (no
+        /// commit since its fork touches its paths in it). Left out when
+        /// none is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        uncommitted: Vec<String>,
+        /// Of `resources`, those holding a path both sides added. Left
+        /// out when none does.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add_add: Vec<String>,
+        /// Of `resources`, those only `regenerated`, which `land`
+        /// rewrites. Left out when none is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mechanical: Vec<String>,
+    },
+    /// `a` and `b`, which overlapped, change no resource in common any
+    /// more, or one of them is no longer a live run (`why` says which).
+    OverlapCleared {
+        /// One run's branch.
+        a: String,
+        /// The other's.
+        b: String,
+        /// The side that is gone; absent when they no longer overlap.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
@@ -1565,6 +1607,7 @@ impl Locked<'_> {
                 parent: with.parent.clone(),
                 harness: with.launch.as_ref().map(|(h, _)| h.clone()),
                 effort: with.launch.as_ref().map(|(_, e)| e.clone()),
+                scored_against: with.scored_against.clone(),
             },
             writer,
         )?;
@@ -1894,6 +1937,8 @@ pub struct StartWith {
     /// The harness and the effort `step` launches its worker in and at
     /// (ticket 0102).
     pub launch: Option<(String, String)>,
+    /// What a speculative item was scored against (ticket 0125).
+    pub scored_against: Vec<ScoredAgainst>,
 }
 
 /// Which open start a `finish` closes.
@@ -2300,6 +2345,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            scored_against: Vec::new(),
         }
     }
 
@@ -2666,6 +2712,26 @@ mod tests {
     }
 
     /// One event of each kind, its optional fields left out.
+    /// The kinds of a pair of runs that overlap (ticket 0126).
+    fn overlap_samples() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::Overlap {
+                a: w(),
+                b: w(),
+                resources: vec![],
+                uncommitted: vec![],
+                add_add: vec![],
+                mechanical: vec![],
+            },
+            Kind::OverlapCleared {
+                a: w(),
+                b: w(),
+                why: None,
+            },
+        ]
+    }
+
     fn samples() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
@@ -2763,6 +2829,7 @@ mod tests {
         .into_iter()
         .chain(samples_3708())
         .chain(samples_3732())
+        .chain(overlap_samples())
         .collect()
     }
 

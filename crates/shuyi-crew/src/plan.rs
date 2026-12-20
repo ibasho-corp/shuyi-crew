@@ -21,7 +21,8 @@ use crate::course::{self, Planning};
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, RefAt, Store, idle, open_item, open_refusals, open_starts, start_item,
+    Event, Kind, RefAt, ScoredAgainst, Store, idle, open_item, open_refusals, open_starts,
+    start_item,
 };
 use crate::usage_cmd;
 use crate::{git, refs};
@@ -84,6 +85,9 @@ pub struct Planned {
     /// Each item's title, as the project's `graph` gives it, else the rest
     /// of its `items` line (ticket 0045).
     pub titles: BTreeMap<String, String>,
+    /// What each speculative item was scored against, and on which
+    /// resources (ticket 0125): `step` journals it on the item's start.
+    pub scored: BTreeMap<String, Vec<ScoredAgainst>>,
 }
 
 /// Runs `plan` in the project's root `root`.
@@ -164,6 +168,7 @@ pub fn wave(
                 events,
                 ready: ids,
                 titles,
+                scored: BTreeMap::new(),
             });
         }
     }
@@ -222,6 +227,7 @@ pub fn wave(
             .map(|(id, e)| shuyi_crew_plan::no_footprint(id.as_str(), e)),
     );
     Ok(Planned {
+        scored: scored(&plan, &graph, &running),
         plan,
         cap: Some(cap),
         live,
@@ -229,6 +235,69 @@ pub fn wave(
         ready: ids,
         titles,
     })
+}
+
+/// What each speculative item of `plan` was scored against (ticket 0125):
+/// the item of each of its `Soft` edges, with the resources of its own
+/// that can name one of that item's (its footprint's, and a running
+/// item's claims too), as `graph` and `running` give them.
+fn scored(
+    plan: &shuyi_crew_plan::Plan,
+    graph: &shuyi_crew_plan::Graph,
+    running: &[shuyi_crew_plan::Running],
+) -> BTreeMap<String, Vec<ScoredAgainst>> {
+    let resources_of = |id: &shuyi_crew_plan::ItemId| -> Vec<&str> {
+        let listed = graph
+            .items
+            .iter()
+            .filter(|i| i.id == *id)
+            .flat_map(|i| i.resources.iter());
+        let claimed = running
+            .iter()
+            .filter(|r| r.item == *id)
+            .flat_map(|r| r.claimed.iter());
+        listed
+            .chain(claimed)
+            .map(shuyi_crew_plan::ResourceId::as_str)
+            .collect()
+    };
+    let meet = |a: &str, b: &str| match (
+        a.strip_prefix(shuyi_crew_plan::PATH),
+        b.strip_prefix(shuyi_crew_plan::PATH),
+    ) {
+        (Some(x), Some(y)) => shuyi_crew_plan::paths_overlap(x, y),
+        (None, None) => a == b,
+        _ => false,
+    };
+    let mut scored: BTreeMap<String, Vec<ScoredAgainst>> = BTreeMap::new();
+    for item in &plan.speculative {
+        let own = resources_of(item);
+        let mut against: Vec<ScoredAgainst> = Vec::new();
+        for edge in plan
+            .edges
+            .iter()
+            .filter(|e| e.kind == shuyi_crew_plan::EdgeKind::Soft && e.to == *item)
+        {
+            if against.iter().any(|a| a.item == edge.from.0) {
+                continue;
+            }
+            let theirs = resources_of(&edge.from);
+            let mut shared: Vec<String> = own
+                .iter()
+                .filter(|r| theirs.iter().any(|t| meet(r, t)))
+                .map(|r| (*r).to_owned())
+                .collect();
+            shared.sort();
+            shared.dedup();
+            against.push(ScoredAgainst {
+                item: edge.from.0.clone(),
+                resources: shared,
+            });
+        }
+        against.sort_by(|a, b| a.item.cmp(&b.item));
+        scored.insert(item.0.clone(), against);
+    }
+    scored
 }
 
 /// The items with their footprints, and those whose footprint can't be

@@ -33,8 +33,8 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, Kind, Locked, Reported, StartWith, Store, Writer, idle, open_starts, session_of,
-    start_item,
+    Event, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer, idle, open_starts,
+    session_of, start_item,
 };
 
 /// The help lines of this subcommand.
@@ -293,7 +293,9 @@ pub struct LaunchRow {
     pub start: String,
     pub branch: String,
     pub worktree: String,
-    /// Admitted as speculative: it lands after the items it waits on.
+    /// Admitted as speculative: scored against running or taken items on
+    /// what they share (its start's `scored_against`, ticket 0125). It
+    /// lands when it passes, before or after them.
     pub speculative: bool,
     pub harness: String,
     /// The harness's model argument.
@@ -435,7 +437,8 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         .chain(planned.plan.speculative.iter().map(|i| (i.0.clone(), true)));
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
-        match starter.start(&item, speculative) {
+        let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
+        match starter.start(&item, speculative, scored) {
             Ok(Started::New(row)) => {
                 made.insert(row.start.clone());
                 answer.launches.push(*row);
@@ -878,7 +881,12 @@ struct Starter<'a> {
 impl Starter<'_> {
     /// Starts `item`: its idle run resumed, or its worktree and branch
     /// made and its start journaled.
-    fn start(&self, item: &str, speculative: bool) -> Result<Started, String> {
+    fn start(
+        &self,
+        item: &str,
+        speculative: bool,
+        scored: &[ScoredAgainst],
+    ) -> Result<Started, String> {
         let events = self.store.events()?;
         let open = open_starts(&events);
         if let Some(start) = open
@@ -903,6 +911,7 @@ impl Starter<'_> {
         let worktree = self.worktree(item, &how.branch)?;
         let with = StartWith {
             launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
+            scored_against: scored.to_vec(),
             ..StartWith::default()
         };
         let path = Path::new(&worktree);
@@ -912,7 +921,7 @@ impl Starter<'_> {
                 .lock()?
                 .start_with(item, git::toplevel(path)?, &with, &writer)?;
         Ok(Started::New(Box::new(row(
-            self.store,
+            self,
             &start,
             &worktree,
             &how.branch,
@@ -943,15 +952,7 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        row(
-            self.store,
-            start,
-            worktree,
-            &branch,
-            speculative,
-            &launch,
-            ended,
-        )
+        row(self, start, worktree, &branch, speculative, &launch, ended)
     }
 
     /// How `item` starts, as the project's `graph` says.
@@ -1037,7 +1038,7 @@ struct How {
 
 /// The launch row of `start`.
 fn row(
-    store: &Store,
+    starter: &Starter<'_>,
     start: &Event,
     worktree: &str,
     branch: &str,
@@ -1046,15 +1047,22 @@ fn row(
     ended: Option<String>,
 ) -> Result<LaunchRow, String> {
     let item = start_item(start).map_or("", String::as_str);
+    let scored_against = match &start.kind {
+        Kind::Start { scored_against, .. } => scored_against.as_slice(),
+        _ => &[],
+    };
     let text = worker_brief(
         Place {
             item,
             start: &start.id,
             worktree,
             branch,
+            scored_against,
+            main: &report::target(starter.config),
         },
         launch,
     );
+    let store = starter.store;
     // The brief in a file of the store, named by its start, so the launch
     // the conductor writes out is a few lines (ticket 0102).
     let folder = store.dir().join("briefs");
@@ -1068,7 +1076,8 @@ fn row(
         start: start.id.clone(),
         branch: branch.to_owned(),
         worktree: worktree.to_owned(),
-        speculative,
+        // A run resumed or unlaunched is speculative as its start says.
+        speculative: speculative || !scored_against.is_empty(),
         harness: launch.harness.clone(),
         model: launch.model.clone(),
         model_word: launch.model_word.clone(),

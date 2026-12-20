@@ -21,6 +21,14 @@
 //! or is the session asking ([`Reason::Itself`]). One it can't place is
 //! unknown, never told.
 //!
+//! A run of a course (ticket 0124), a worker whose harness can't list its
+//! siblings or name its own session, finds its peers in the journal: its
+//! own open start ([`own_start`]) gives its address, and every other open
+//! start of the course is a session to judge at its handle
+//! ([`journal_peers`]). The course's conductor is never its `me` nor told
+//! ([`pick_me`], [`merge`], [`Reason::Conductor`]), and a run it can't
+//! reach is named, never recorded as `no peers` ([`coordinated`]).
+//!
 //! Free text from the harness and the projects (a title, a folder, a
 //! why, the words of a refused send) is data: the text this module prints
 //! escapes it ([`escaped`]), and a line of its own (a message, a
@@ -135,8 +143,184 @@ pub struct Started {
     pub item: String,
     /// The branch it was started on.
     pub branch: Option<String>,
-    /// The worker's session handle, when the conductor gave one.
+    /// The worker's session handle now: its last `session` event's, else
+    /// the start's own, when the conductor gave one.
     pub session: Option<String>,
+    /// The worktree it was started in.
+    pub worktree: Option<String>,
+}
+
+impl Started {
+    /// How a reader calls the run: `<item> on <branch>`.
+    fn label(&self) -> String {
+        match &self.branch {
+            Some(branch) => format!("{} on {branch}", self.item),
+            None => self.item.clone(),
+        }
+    }
+}
+
+/// The open start of the run asking (ticket 0124): the one started in its
+/// worktree `root`, else the one on its `branch`.
+pub fn own_start<'a>(started: &'a [Started], root: &str, branch: &str) -> Option<&'a Started> {
+    let root = normalize(root);
+    started
+        .iter()
+        .find(|s| s.worktree.as_deref().is_some_and(|w| normalize(w) == root))
+        .or_else(|| {
+            started
+                .iter()
+                .find(|s| s.branch.as_deref() == Some(branch) && !branch.is_empty())
+        })
+}
+
+/// The runs the run `own` tells, from its journal's open starts (ticket
+/// 0124): every other open start, of the course's `course` items when
+/// one runs and holds `own`'s item, else of the clone. Each with a handle
+/// is a session to judge, at its handle, in its worktree, on its branch;
+/// one without a handle the run can name is unreachable, with why.
+pub fn journal_peers(
+    started: &[Started],
+    own: &Started,
+    course: Option<&[String]>,
+) -> (Vec<Session>, Vec<Line>) {
+    let course = course.filter(|items| items.contains(&own.item));
+    let mut sessions = Vec::new();
+    let mut unreachable = Vec::new();
+    for start in started {
+        if start == own || start.item == own.item {
+            continue;
+        }
+        if course.is_some_and(|items| !items.contains(&start.item)) {
+            continue;
+        }
+        let why = match start.session.as_deref() {
+            Some(handle) if plain_address(handle) => {
+                sessions.push(Session {
+                    id: Some(handle.to_owned()),
+                    name: Some(start.label()),
+                    cwd: start.worktree.clone(),
+                    branch: start.branch.clone(),
+                    title: None,
+                    pr: None,
+                });
+                continue;
+            }
+            Some(_) => "its session handle in the journal can't be named in a message",
+            None => "its start in the journal has no session handle",
+        };
+        unreachable.push(Line {
+            address: String::new(),
+            name: start.label(),
+            repository: None,
+            item: Some(start.item.clone()),
+            why: why.to_owned(),
+        });
+    }
+    (sessions, unreachable)
+}
+
+/// The addresses of `sessions` that are the course's conductor: the ones
+/// whose folder is the conductor's worktree `worktree` itself (a run's
+/// worktree may sit inside it, and is not it).
+pub fn conductor_of(sessions: &[Session], worktree: Option<&str>) -> BTreeSet<String> {
+    let Some(worktree) = worktree.map(normalize).filter(|w| !w.is_empty()) else {
+        return BTreeSet::new();
+    };
+    sessions
+        .iter()
+        .filter(|s| s.cwd.as_deref().is_some_and(|c| normalize(c) == worktree))
+        .map(Session::address)
+        .filter(|a| !a.is_empty())
+        .collect()
+}
+
+/// The sessions to judge (ticket 0124): the journal's runs first, then
+/// each listed session at an address none of them has; a session at one
+/// of the `conductor`'s addresses is left out, never told of a run's
+/// files.
+pub fn merge(
+    journal: Vec<Session>,
+    listed: Vec<Session>,
+    conductor: &BTreeSet<String>,
+) -> (Vec<Session>, Vec<Left>) {
+    let taken: BTreeSet<String> = journal.iter().map(Session::address).collect();
+    // A run's listed row lends it what the journal lacks: its title and
+    // its pull request.
+    let journal: Vec<Session> = journal
+        .into_iter()
+        .map(|mut run| {
+            if let Some(row) = listed.iter().find(|s| s.address() == run.address()) {
+                run.title = run.title.or_else(|| row.title.clone());
+                run.pr = run.pr.or(row.pr);
+            }
+            run
+        })
+        .collect();
+    let mut sessions = Vec::new();
+    let mut left = Vec::new();
+    for session in journal
+        .into_iter()
+        .chain(listed.into_iter().filter(|s| !taken.contains(&s.address())))
+    {
+        if conductor.contains(&session.address()) {
+            left.push(Left {
+                reason: Reason::Conductor,
+                line: Line {
+                    address: session.address(),
+                    name: session.label(),
+                    repository: None,
+                    item: None,
+                    why: "the course's conductor: never told of a run's files".to_owned(),
+                },
+            });
+        } else {
+            sessions.push(session);
+        }
+    }
+    (sessions, left)
+}
+
+/// The session asking (ticket 0124): its run's handle when its start has
+/// one, whatever `--me` says; else `--me`, unless it names the course's
+/// conductor, which is never a run's `me`. With a note when `--me` was
+/// set aside.
+pub fn pick_me(
+    me: Option<&str>,
+    own: Option<&str>,
+    conductor: &BTreeSet<String>,
+) -> (Option<String>, Option<String>) {
+    match (me, own) {
+        (Some(me), Some(own)) if me != own => (
+            Some(own.to_owned()),
+            Some(format!(
+                "--me {} isn't this run's handle in the journal: {own} is the session asking",
+                escaped(me)
+            )),
+        ),
+        (_, Some(own)) => (Some(own.to_owned()), None),
+        (Some(me), None) if conductor.contains(me) => (
+            None,
+            Some(format!(
+                "--me {} is the course's conductor, never a run's address: no session is `me`",
+                escaped(me)
+            )),
+        ),
+        (me, None) => (me.map(str::to_owned), None),
+    }
+}
+
+/// Moves each unknown line at one of the journal's `peers` addresses to
+/// `unreachable`: a run of the clone the announce couldn't place.
+pub fn settle(verdicts: &mut Verdicts, peers: &BTreeSet<String>) {
+    let (runs, rest): (Vec<Line>, Vec<Line>) = std::mem::take(&mut verdicts.unknown)
+        .into_iter()
+        .partition(|l| peers.contains(&l.address));
+    verdicts.unknown = rest;
+    verdicts.unreachable.extend(runs);
+    let key = |l: &Line| (l.name.clone(), l.address.clone());
+    verdicts.unreachable.sort_by_key(key);
+    verdicts.left_out.sort_by_key(|l| (l.reason, key(&l.line)));
 }
 
 /// What Shuyi Crew asks a project about its sessions, on the standard input
@@ -262,14 +446,17 @@ pub enum Reason {
     Done,
     /// The session `--me` names.
     Itself,
+    /// The course's conductor (ticket 0124): never told of a run's files.
+    Conductor,
 }
 
 impl Reason {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::AnotherRepository,
         Self::NoItem,
         Self::Done,
         Self::Itself,
+        Self::Conductor,
     ];
 
     fn heading(self) -> &'static str {
@@ -278,6 +465,7 @@ impl Reason {
             Self::NoItem => "no item",
             Self::Done => "done",
             Self::Itself => "itself",
+            Self::Conductor => "the course's conductor",
         }
     }
 }
@@ -330,6 +518,9 @@ pub struct Verdicts {
     pub left_out: Vec<Left>,
     /// The sessions it could not place: never told.
     pub unknown: Vec<Line>,
+    /// The journal's open runs it couldn't tell (ticket 0124): no handle,
+    /// or not placed.
+    pub unreachable: Vec<Line>,
 }
 
 /// What the projects answered: for each of the repositories, in their
@@ -500,6 +691,7 @@ pub fn eligible(
     let key = |l: &Line| (l.name.clone(), l.address.clone());
     verdicts.tell.sort_by_key(key);
     verdicts.unknown.sort_by_key(key);
+    verdicts.unreachable.sort_by_key(key);
     verdicts.left_out.sort_by_key(|l| (l.reason, key(&l.line)));
     verdicts
 }
@@ -826,6 +1018,11 @@ pub struct AnnounceV1 {
     /// A session list was read. Without one (`--sessions` left out, as in a
     /// harness that lists none) no session is told.
     pub listed: bool,
+    /// The journal's open starts were read as the run's peers (ticket
+    /// 0124): this worktree's branch has an open start, so the other runs
+    /// are told with no session list.
+    #[serde(default)]
+    pub journal: bool,
     /// The other repositories whose sessions are judged
     /// (`shuyi-crew.peers.repository`).
     pub repositories: Vec<String>,
@@ -835,6 +1032,10 @@ pub struct AnnounceV1 {
     pub left_out: Vec<Left>,
     /// The sessions it could not place: never told.
     pub unknown: Vec<Line>,
+    /// The journal's open runs it couldn't tell (ticket 0124): each named
+    /// in the `Coordinated:` lines, never as `no peers`.
+    #[serde(default)]
+    pub unreachable: Vec<Line>,
     /// The lines for the pull request's body and the completion notes.
     pub coordinated: Vec<String>,
     /// The claims of checks that fail on `main` (`shuyi-crew fix`, ticket
@@ -847,15 +1048,16 @@ pub struct AnnounceV1 {
 }
 
 /// The report of announcing `intent`: `listed` says a session list was
-/// read, `repositories` names the listed other repositories, `failed` the
-/// sends the harness refused.
+/// read, `journal` that the journal's open starts were (ticket 0124),
+/// `repositories` names the listed other repositories, `failed` the sends
+/// the harness refused.
 ///
 /// # Errors
 ///
 /// When a `failed` address is no session the report tells.
 pub fn report(
     intent: &Intent,
-    listed: bool,
+    (listed, journal): (bool, bool),
     repositories: &[Repository],
     verdicts: Verdicts,
     failed: &[Failed],
@@ -878,13 +1080,14 @@ pub fn report(
             message: message.clone(),
         })
         .collect();
-    let coordinated = coordinated(listed, &tell, failed);
+    let coordinated = coordinated(listed || journal, &tell, failed, &verdicts.unreachable);
     Ok(AnnounceV1 {
         schema: SCHEMA.to_owned(),
         item: intent.item.clone(),
         branch: intent.branch.clone(),
         message,
         listed,
+        journal,
         repositories: repositories
             .iter()
             .filter(|r| r.listed)
@@ -893,21 +1096,44 @@ pub fn report(
         tell,
         left_out: verdicts.left_out,
         unknown: verdicts.unknown,
+        unreachable: verdicts.unreachable,
         coordinated,
         fixes: Vec::new(),
     })
 }
 
-/// The `Coordinated:` lines: whom it told, each send refused, or that
-/// there was no one to tell (`no peers`) or no list to tell from (`no peers
-/// reachable`). An address is in a code span; a harness's words too, each
-/// backtick in them a `'`, so no line breaks or mentions anyone.
-pub fn coordinated(listed: bool, tell: &[Told], failed: &[Failed]) -> Vec<String> {
-    if !listed {
+/// The `Coordinated:` lines: whom it told, each send refused, each of the
+/// journal's open runs it couldn't tell (`unreachable`, ticket 0124), or
+/// that there was no one to tell (`no peers`, only when neither the list
+/// nor the journal has one) or no source to tell from (`no peers
+/// reachable`). `read` says a session list or the journal was read. An
+/// address is in a code span; a harness's words too, each backtick in them
+/// a `'`, so no line breaks or mentions anyone.
+pub fn coordinated(
+    read: bool,
+    tell: &[Told],
+    failed: &[Failed],
+    unreachable: &[Line],
+) -> Vec<String> {
+    if !read {
         return vec!["Coordinated: no peers reachable".to_owned()];
     }
+    let run = |l: &Line| {
+        format!(
+            "{} ({})",
+            l.item.as_deref().unwrap_or("a run"),
+            escaped(&l.why).replace('`', "'")
+        )
+    };
     if tell.is_empty() {
-        return vec!["Coordinated: no peers".to_owned()];
+        if unreachable.is_empty() {
+            return vec!["Coordinated: no peers".to_owned()];
+        }
+        let runs: Vec<String> = unreachable.iter().map(run).collect();
+        return vec![format!(
+            "Coordinated: no peers reachable: {}",
+            runs.join(", ")
+        )];
     }
     let refused = |l: &Line| failed.iter().any(|f| f.address == l.address);
     let reached: Vec<String> = tell
@@ -934,6 +1160,9 @@ pub fn coordinated(listed: bool, tell: &[Told], failed: &[Failed]) -> Vec<String
             f.address,
             escaped(&f.words).replace('`', "'")
         ));
+    }
+    for l in unreachable {
+        lines.push(format!("Coordinated: {} unreachable", run(l)));
     }
     lines
 }
@@ -967,7 +1196,15 @@ pub fn render(report: &AnnounceV1) -> String {
             escaped(&l.why)
         );
     };
-    if report.listed {
+    if report.journal {
+        out.push_str("peers: the journal's open runs");
+        out.push_str(if report.listed {
+            ", and the session list\n"
+        } else {
+            "\n"
+        });
+    }
+    if report.listed || report.journal {
         let _ = writeln!(
             out,
             "\ntell ({}), each the message above:",
@@ -995,6 +1232,16 @@ pub fn render(report: &AnnounceV1) -> String {
         if !report.unknown.is_empty() {
             let _ = writeln!(out, "\nunknown ({}), not told:", report.unknown.len());
             for l in &report.unknown {
+                write_line(&mut out, "  ", l);
+            }
+        }
+        if !report.unreachable.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nunreachable ({}), runs of the journal not told:",
+                report.unreachable.len()
+            );
+            for l in &report.unreachable {
                 write_line(&mut out, "  ", l);
             }
         }
