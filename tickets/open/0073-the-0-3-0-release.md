@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115"]
+blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117"]
 nick_input: setup
 completed:
 ---
@@ -41,6 +41,9 @@ On Crew's side that needs:
   in one step, gets its `shuyi-crew` by itself and updates through that
   channel, and every page says the same (Nick, 2026-12-19: "not a
   multi-prompt setup").
+- **Released only (0117)**: teammates get Studio from the newest
+  release's tag, never from `main` between releases (Nick, 2026-12-19).
+  The release moves that pointer to `v0.3.0` after the tag (step 4).
 
 On the engine's side, `engine#3777` (hard rule 1 holds per worker) is
 the engine's to do, and its pin moves to 0.3.0 as the engine moves its
@@ -69,7 +72,7 @@ that ticket's, not this one's.
 
 ## Scope
 
-**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`
+**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `.claude-plugin/marketplace.json`
 
 **In:**
 - The steps of `docs/releasing.md`, *The order of a release*, for
@@ -98,8 +101,9 @@ that ticket's, not this one's.
 3. Hand Nick the publish commands. As for 0.2.0, the ticket stays open
    while that PR merges; the crates are published from its merged commit
    on `main`, which the tag names.
-4. A second PR fills in the completion notes and moves the ticket to
-   `done/` once the publish, the tag and the release exist.
+4. A second PR fills in the completion notes, moves the marketplace's
+   pointer to the tag (0117, `docs/releasing.md`) and moves the ticket
+   to `done/` once the publish, the tag and the release exist.
 
 ## Acceptance criteria
 
