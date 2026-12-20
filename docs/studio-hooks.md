@@ -193,9 +193,10 @@ check.
   grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio --trust
   ```
 
-  The Codex and Grok Build lines follow their docs as read on
-  2026-12-17; 0048 and 0049 check them, and the marketplace's name, on
-  the day they build their plugin.
+  The Codex line was checked against its CLI reference on 2026-12-19
+  (0048: `codex plugin add <plugin[@marketplace]>`, the marketplace
+  `shuyi-crew`); the Grok Build line follows its docs as read on
+  2026-12-17, and 0049 checks it on the day it builds its plugin.
 
 ## What each build ticket checks on its day
 
@@ -205,4 +206,8 @@ Build) checks them again against a real hook run, and corrects this
 command, its goldens and this page where they differ: notably Grok
 Build's `preToolUse` path field (`tool_input.file_path` is read, with
 `path` and `filePath` too), whether it shows `additional_context` on a
-shell hook, and where Codex puts `apply_patch`'s patch in `tool_input`.
+shell hook. Codex's (0048, 2026-12-19): `apply_patch` puts its patch in
+`tool_input.command`, a string, as `Bash` puts its command (its
+`pre-tool-use.command.input.schema.json` and hooks docs); the patch's
+headers are read from it, or from an array there, or from `patch` or
+`input`.

@@ -1437,3 +1437,148 @@ fn the_studio_mod_registers_every_hook_at_the_top_of_register() {
         "the mod's hooks weren't found: {registrations}"
     );
 }
+
+/// Codex's `PreToolUse` input as its schema has it (`rust-v0.177.4`,
+/// `pre-tool-use.command.input.schema.json`; read 2026-12-19): `Bash` and
+/// `apply_patch` each put a string in `tool_input.command` (ticket 0048).
+fn codex_input(cwd: &Path, tool: &str, command: &str) -> Value {
+    json!({
+        "session_id": "s",
+        "turn_id": "t",
+        "tool_use_id": "u",
+        "transcript_path": null,
+        "hook_event_name": "PreToolUse",
+        "cwd": cwd.to_string_lossy(),
+        "model": "gpt",
+        "permission_mode": "default",
+        "tool_name": tool,
+        "tool_input": {"command": command},
+    })
+}
+
+/// A patch that updates `path`, as Codex's `apply_patch` writes one.
+fn codex_patch(path: &str) -> String {
+    format!("*** Begin Patch\n*** Update File: {path}\n@@\n-one\n+two\n*** End Patch\n")
+}
+
+/// Ticket 0048: Codex's own input, claimed and unclaimed, through `hook
+/// codex PreToolUse`: a held path's patch and commit are denied with the
+/// CLI's words, a free one's say nothing, and without a `shuyi-crew.ron`
+/// every one prints nothing; each exits 0 (`hook` checks).
+#[test]
+fn codexs_patch_and_commit_are_denied_on_a_held_path_and_pass_on_a_free_one() {
+    let main = folder("codex/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    let held = hook(
+        &b,
+        "codex",
+        "PreToolUse",
+        &codex_input(&b, "apply_patch", &codex_patch("rules.txt")),
+    );
+    assert!(is_deny("codex", &held), "{held}");
+    assert!(held.contains("own:rules.txt"), "{held}");
+    let free = codex_input(&b, "apply_patch", &codex_patch("free.txt"));
+    assert_eq!(hook(&b, "codex", "PreToolUse", &free), "");
+
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let commit = codex_input(&b, "Bash", "git commit -m x");
+    let said = hook(&b, "codex", "PreToolUse", &commit);
+    assert!(is_deny("codex", &said), "{said}");
+    assert!(said.contains("own:rules.txt"), "{said}");
+    git(&b, &["restore", "--staged", "rules.txt"]);
+    git(&b, &["checkout", "--", "rules.txt"]);
+    fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "free.txt"]);
+    assert_eq!(hook(&b, "codex", "PreToolUse", &commit), "");
+    // A Bash command that isn't a commit prints nothing.
+    let status = codex_input(&b, "Bash", "git status");
+    assert_eq!(hook(&b, "codex", "PreToolUse", &status), "");
+
+    let plain = folder("codex/no-ron");
+    git(&plain, &["init", "--quiet"]);
+    for input in [
+        codex_input(&plain, "apply_patch", &codex_patch("rules.txt")),
+        codex_input(&plain, "Bash", "git commit -m x"),
+    ] {
+        assert_eq!(hook(&plain, "codex", "PreToolUse", &input), "");
+    }
+}
+
+/// Ticket 0048: every hook in Codex's hooks file is the one line `shuyi-crew
+/// hook codex <event>`, its event the one it is filed under, with a short
+/// timeout, so updating `shuyi-crew` never changes the file Codex hashes for
+/// its trust; none answers `allow` or `ask`.
+#[test]
+fn codexs_hooks_file_is_one_line_per_hook() {
+    let text = repo_file("studio/hooks/codex.json");
+    for banned in [
+        "PermissionRequest",
+        "\"allow\"",
+        "\"ask\"",
+        "updatedPermissions",
+    ] {
+        assert!(!text.contains(banned), "{banned}");
+    }
+    let file: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    let events = file["hooks"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no hooks"));
+    let mut matchers = Vec::new();
+    for (event, entries) in events {
+        for entry in entries.as_array().unwrap_or_else(|| panic!("{event}")) {
+            matchers.push(entry["matcher"].as_str().unwrap_or("").to_owned());
+            for hook in entry["hooks"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{event}"))
+            {
+                assert_eq!(hook["type"], "command", "{hook}");
+                assert_eq!(
+                    hook["command"],
+                    format!("shuyi-crew hook codex {event}"),
+                    "the one-line form: {hook}"
+                );
+                assert!(
+                    hook["timeout"]
+                        .as_u64()
+                        .is_some_and(|t| (1..=60).contains(&t)),
+                    "a short timeout: {hook}"
+                );
+            }
+        }
+    }
+    for needed in ["^apply_patch$", "^Bash$"] {
+        assert!(
+            matchers.iter().any(|m| m == needed),
+            "{needed}: {matchers:?}"
+        );
+    }
+}
+
+/// Ticket 0048: Codex's manifest, the root `plugin.json` in the Agent
+/// Plugins format, names Codex's hooks file and moves with `shuyi-crew`'s
+/// version; its `mcp.json` starts `shuyi-crew mcp`.
+#[test]
+fn codexs_manifest_names_its_hooks_and_its_server() {
+    let manifest: Value =
+        serde_json::from_str(&repo_file("studio/plugin.json")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(manifest["name"], "shuyi-studio");
+    assert_eq!(manifest["license"], "MIT OR Apache-2.0");
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        manifest["extensions"]["com.openai"]["hooks"],
+        "./hooks/codex.json"
+    );
+    let claude: Value = serde_json::from_str(&repo_file("studio/.claude-plugin/plugin.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(manifest["version"], claude["version"]);
+    let mcp: Value =
+        serde_json::from_str(&repo_file("studio/mcp.json")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        mcp["mcpServers"]["shuyi-studio"],
+        json!({"type": "stdio", "command": "shuyi-crew", "args": ["mcp"]})
+    );
+}

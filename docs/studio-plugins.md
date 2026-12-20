@@ -2,8 +2,9 @@
 
 > Drafted in ticket 3721; the evidence is
 > [`research/3721-harness-plugins.md`](research/3721-harness-plugins.md).
-> **Built for Claude Code** in ticket 0046 ([`studio/`](../studio/README.md));
-> Codex (0048) and Grok Build (0049) are still the draft below. Each build
+> **Built for Claude Code** in ticket 0046 ([`studio/`](../studio/README.md)),
+> **and for Codex** in 0048 ([*Codex*](#codex), below); Grok Build (0049)
+> is still the draft below. Each build
 > ticket checks its harness's docs again on the day it starts, because
 > every vendor ships weekly.
 
@@ -230,16 +231,83 @@ a hold code: a test checks every string the pane draws.
   `claude plugin validate`'s `calls:` line. The one fetch is cargo's,
   when the person presses *Install Shuyi Crew* (0115).
 
-## Codex and Grok Build
+## Codex
 
-- **Codex.** The same rails, in Codex's hooks file. Each hook runs only
-  once the user trusts it, and after an update it is skipped until
-  trusted again. The pane is smaller:
-  - a status line in the terminal from a `shuyi-crew` MCP server;
-  - questions as elicitation forms, one at a time;
-  - the desktop app's thread panel, once its build shows that a locally
-    installed plugin's panel renders in a Codex thread;
-  - `codex queue` delivers a pointer to a waiting session.
+Built in ticket 0048, from Codex's docs and source as read on
+2026-12-19 (`main` after `rust-v0.177.4`). The same `studio/` folder
+holds it beside Claude Code's files, and neither harness reads the
+other's:
+
+- **The manifest** is `studio/plugin.json` at the folder's root, in the
+  Agent Plugins format, which Codex reads first (`.codex-plugin/plugin.json`
+  is only its fallback). Its `extensions["com.openai"].hooks` names
+  `hooks/codex.json`, so Codex never reads Claude Code's
+  `hooks/claude-code.json`, and its MCP server is `studio/mcp.json`
+  (Codex's file; Claude Code reads `.mcp.json`). Claude Code reads only
+  `.claude-plugin/plugin.json`: `claude plugin validate --strict studio`
+  lists none of Codex's files. Codex finds the plugin through this
+  repository's `.claude-plugin/marketplace.json`, which it reads as a
+  legacy marketplace; its install line is `codex plugin marketplace add
+  ibasho-corp/shuyi-crew && codex plugin add shuyi-studio@shuyi-crew`
+  (`shuyi-crew studio install`). Its public directory refuses a plugin
+  with hooks, so the marketplace is the only way in.
+- **The rails**, `hooks/codex.json`: `PreToolUse` on `^apply_patch$`
+  (5 s) and on `^Bash$` (30 s), each the one line `shuyi-crew hook codex
+  PreToolUse`. Codex's matcher is a regex on the tool's name with no
+  `if`, so every `Bash` call starts the hook, and the CLI prints nothing
+  for a command that isn't a `git commit`. Both tools put a string in
+  `tool_input.command` (its `pre-tool-use` input schema): the patch, or
+  the shell command. A hook only denies, as
+  `hookSpecificOutput.permissionDecision: "deny"` with `systemMessage`;
+  Codex supports no `ask`. Each runs only once the user trusts it, and
+  Codex records trust against the hook's hash, so a change to the file
+  asks again; as every hook is one line, an update of `shuyi-crew` alone
+  changes nothing Codex hashes. Where `shuyi-crew` isn't on `PATH`, the
+  hook fails to start, Codex says so, and the action goes on. 0042's
+  `SessionStart` and `spawn_agent` hooks, 3731's message hooks (whose
+  `Stop` also runs the course's loop, the same `hook codex Stop`) and
+  3719's floor hook join this file in the same one-line form.
+- **The status line**, `shuyi-crew mcp`, a stdio MCP server with no
+  async runtime and no MCP crate. Its one tool, `status_line`, carries
+  `_meta["openai/ui"]: {"type": "statusline", "resourceUri":
+  "ui://shuyi-studio/status-line"}`, which Codex's `/statusline` lists as
+  *Shuyi Studio*; Codex then reads that resource about once a second
+  (300 ms after a change of thread, 1 s after each read) and draws the
+  UI tree it answers: a `row` of one `badge` per state holding a dot per
+  piece (working `info`, needs you `danger`, waiting `warning`, a snag a
+  cross in `danger`, landed `success`, queued `secondary`: Codex offers
+  five named colours, not the pane's six), then "3 of 13 landed", then a
+  `danger` badge "1 needs you". It reads the same store-only board as
+  `status --pane --json` (ticket 0045) and runs none of the project's
+  commands. The project is the one of the `cwd` in the thread's state
+  Codex hands each read (`_meta["com.openai/codex-statusline-state"]`),
+  else the server's own folder. With no piece on the board the tree is
+  `null`, which clears the line; in a repository without a
+  `shuyi-crew.ron` the server offers no tool and its line is empty. It
+  sends nothing off the machine and changes no state.
+- **The waiting questions as forms** wait for 3751's `questions --json`:
+  3751 adds them to this server, as elicitation forms, one at a time,
+  through a tool the chat calls, offering only the questions marked
+  `posted: true`, and returning the person's answer for the chat to
+  record with `answer` (`via: conductor-chat`); 0051 adds each form's
+  context, effects and titles. Elicitation reaches the user under
+  Codex's default `on-request` policy.
+- **The desktop thread panel is not built.** Neither Codex nor the
+  ChatGPT desktop app was installed on the machine this was built on,
+  and installing either needs an OpenAI sign-in, which is the user's to
+  give, so whether a locally installed plugin's MCP Apps `thread` panel
+  renders in a Codex thread is still unknown. Until someone sees it
+  render, the status line is Codex's only view.
+- `codex queue` delivers a pointer to a waiting session (3731).
+
+What was checked, and what wasn't: the hooks' input and output against
+Codex's docs and its input schema, and the server against the
+statusline protocol its `create-statusline` skill states, each by the
+tests in `crates/shuyi-crew/tests/hook.rs` and `tests/mcp.rs`; a real
+Codex run of either was not made, for the same reason as the panel.
+
+## Grok Build
+
 - **Grok Build (Cursor).** The same rails, in its own format. A
   permission hook that prints malformed JSON blocks, so the
   no-`shuyi-crew.ron` path prints nothing. It has no pane. A VS Code

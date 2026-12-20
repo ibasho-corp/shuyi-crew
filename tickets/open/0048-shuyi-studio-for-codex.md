@@ -188,6 +188,29 @@ None.
   status line and the forms.
 - `shuyi-crew harness --json` shows Codex's cells as written.
 
+## Progress
+
+Paused 2026-12-19 at the user's request (workers' coordination is being
+fixed first); work in progress committed locally, not pushed past the claim.
+
+- Done: `studio/plugin.json`, `studio/mcp.json`, `studio/hooks/codex.json`;
+  `shuyi-crew mcp` (`crates/shuyi-crew/src/mcp.rs`, status line only:
+  3751 and 0051 aren't done); `status::pane_snapshot` shared with
+  `status --pane`; Codex goldens and the hooks-file and manifest tests in
+  `tests/hook.rs`; `tests/mcp.rs`; `harnesses.ron`'s Codex cells;
+  `studio/README.md`, `docs/studio-plugins.md`, `docs/studio-hooks.md`,
+  `CHANGELOG.md`. fmt and clippy pass; the new tests pass; the full
+  nextest run was stopped by the pause, not yet seen green.
+- Left: the full gates; a follow-up ticket (id 0124 is next, not yet
+  reserved) for checks in a real Codex (hooks, status line on screen,
+  the desktop thread panel), which need Codex and an OpenAI sign-in;
+  completion notes and `ticket done`; the PR as a draft, `Waits on:
+  <0042's PR> (builds-on)`: 0042 also writes `studio/hooks/codex.json`,
+  `hook.rs`, `tests/hook.rs` and `main.rs`, so after it lands merge
+  `origin/main` and reconcile those (keep its hooks, add this file's two
+  `PreToolUse` entries in its form).
+- Coordinated: no peers (sub-agents can't list each other; 0042 overlaps).
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket: what was done,

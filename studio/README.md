@@ -5,8 +5,9 @@ docked beside the chat that draws the studio map (today's goal, a room
 per group, a pixel worker per piece in its state), what comes up next,
 and how much Claude asks you; a one-line band above the prompt; and the
 hooks that check Shuyi Crew's claims before an edit or a commit. Its
-design is [`docs/studio-plugins.md`](../docs/studio-plugins.md). Codex
-and Grok Build come next (tickets 0048 and 0049).
+design is [`docs/studio-plugins.md`](../docs/studio-plugins.md). In
+Codex it holds the same hooks and a status line in the terminal
+([*In Codex*](#in-codex), ticket 0048); Grok Build comes next (0049).
 
 ## Install
 
@@ -44,6 +45,40 @@ Before `shuyi-crew` is installed, every hook does nothing and exits 0,
 and the band says the checks before an edit and a commit are off. `shuyi-crew
 studio install` prints the install line for each harness it finds.
 
+## In Codex
+
+Codex reads the same folder: its own manifest, `plugin.json` at the
+folder's root, names `hooks/codex.json`, and `mcp.json` starts the status
+line's server, `shuyi-crew mcp`. Claude Code reads none of them, and
+Codex reads neither Claude Code's manifest nor its hooks file; both
+take the `conduct` skill. Install `shuyi-crew` first (`cargo
+install shuyi-crew --locked`), then, from a shell:
+
+```text
+codex plugin marketplace add ibasho-corp/shuyi-crew && codex plugin add shuyi-studio@shuyi-crew
+```
+
+or, in Codex, `/plugins`, and add Shuyi Studio from the `shuyi-crew`
+marketplace; start a new session after. Then:
+
+- **Trust its hooks once.** Codex runs a plugin's hook only after you
+  trust it, and it records that trust against the hooks file's content:
+  **each update that changes `hooks/codex.json` asks for your trust
+  again**, and until then those hooks are skipped (the claim checks then
+  hold only at `shuyi-crew land`). An update of `shuyi-crew` alone asks
+  nothing, as every hook is the one line `shuyi-crew hook codex <event>`.
+- **Pick the status line** with `/statusline`, *Choose a status line
+  provider*, Shuyi Studio: a dot per piece in its state's colour, "3 of
+  13 landed", "1 needs you". It reads Shuyi Crew's store about once a
+  second and runs none of the project's commands.
+
+The hooks are `PreToolUse` on `apply_patch` (the edit's claim check,
+5 s) and on `Bash` (a `git commit`'s claim, 30 s; any other command
+passes untouched). Where `shuyi-crew` isn't installed, Codex says a hook
+failed to start, and the action goes on. Codex's public plugin directory
+refuses plugins with hooks, so Studio comes only from this repository's
+marketplace.
+
 ## What it holds
 
 - **`hooks/claude-code.json`**, the settings hooks, each in exec form,
@@ -59,6 +94,8 @@ studio install` prints the install line for each harness it finds.
   question arrives, and a refused edit's row in the CLI's plain words. A
   press that would change the studio's state (the level) puts your words
   in the chat and does nothing else.
+- **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's
+  manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
 - **The `conduct` skill**, `skills/conduct/`. It is the skill's one
   text: this repository's `.claude/skills/conduct/SKILL.md` points here.
 

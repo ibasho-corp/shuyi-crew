@@ -790,19 +790,6 @@ fn course_line(events: &[crate::store::Event]) -> Option<CourseLine> {
 /// store alone, the journal and the last plan written, and the machine
 /// for the cap. It runs no project command.
 fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
-    let store = Store::open(root)?;
-    let events = store.events()?;
-    let last = plan::last_plan(&store);
-    let now = events.last().map_or(0, number);
-    let course = crate::course::now(&events);
-    let board = Board::read(&events, last.as_ref(), course.as_ref(), now);
-    let items = board.items();
-    let planned: Vec<String> = board.rows.keys().map(|k| (*k).to_owned()).collect();
-    let (mut ids, branches) = crate::groups::known(&events, &planned);
-    ids.extend(items.iter().map(|i| i.id.clone()));
-    ids.sort();
-    ids.dedup();
-
     let cap = match plan::measure_cap(root, config, args.agents, args.usage.as_deref()) {
         Ok(cap) => Some(cap),
         Err(e) => {
@@ -811,32 +798,7 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         }
     };
     let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
-    // The run of the worktree this command runs in (ticket 0080): the open
-    // run on its branch. A detached `HEAD` names none; a git failure is a
-    // warning, as the snapshot still draws without it.
-    let me = match crate::git::current_branch(root) {
-        Ok(branch) => branch.and_then(|b| open_item(&open_starts(&events), &b).cloned()),
-        Err(e) => {
-            eprintln!("shuyi-crew: warning: the pane's `me` is left out: {e}");
-            None
-        }
-    };
-    let input = PaneInput {
-        cap: cap.map(cap_line),
-        goal: course.as_ref().and_then(|c| c.title.clone()),
-        items,
-        // No course, no piece on the board and no group (ticket 0110).
-        grouping: if course.is_some() {
-            crate::groups::in_force(&events)
-        } else {
-            shuyi_crew_plan::Grouping::default()
-        },
-        plan_age: last.as_ref().map(|p| now.saturating_sub(p.events)),
-        ids,
-        branches,
-        me,
-    };
-    let snapshot = shuyi_crew_plan::pane(&input);
+    let snapshot = pane_snapshot(root, cap.map(cap_line))?;
     let mut value = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
     // The digest covers the snapshot, `me` included (a branch switched in
     // this worktree changes it with no journal event, and `--since` must
@@ -862,6 +824,52 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
         serde_json::to_string(&value).map_err(|e| e.to_string())?
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// The pane's snapshot (ticket 0045) from the store alone, with `cap` as
+/// measured by the caller (`None` for none): `status --pane` and the MCP
+/// server's status line (ticket 0048) read the same board. It runs no
+/// project command.
+pub fn pane_snapshot(root: &Path, cap: Option<CapLine>) -> Result<shuyi_crew_plan::Pane, String> {
+    let store = Store::open(root)?;
+    let events = store.events()?;
+    let last = plan::last_plan(&store);
+    let now = events.last().map_or(0, number);
+    let course = crate::course::now(&events);
+    let board = Board::read(&events, last.as_ref(), course.as_ref(), now);
+    let items = board.items();
+    let planned: Vec<String> = board.rows.keys().map(|k| (*k).to_owned()).collect();
+    let (mut ids, branches) = crate::groups::known(&events, &planned);
+    ids.extend(items.iter().map(|i| i.id.clone()));
+    ids.sort();
+    ids.dedup();
+
+    // The run of the worktree this command runs in (ticket 0080): the open
+    // run on its branch. A detached `HEAD` names none; a git failure is a
+    // warning, as the snapshot still draws without it.
+    let me = match crate::git::current_branch(root) {
+        Ok(branch) => branch.and_then(|b| open_item(&open_starts(&events), &b).cloned()),
+        Err(e) => {
+            eprintln!("shuyi-crew: warning: the pane's `me` is left out: {e}");
+            None
+        }
+    };
+    let input = PaneInput {
+        cap,
+        goal: course.as_ref().and_then(|c| c.title.clone()),
+        items,
+        // No course, no piece on the board and no group (ticket 0110).
+        grouping: if course.is_some() {
+            crate::groups::in_force(&events)
+        } else {
+            shuyi_crew_plan::Grouping::default()
+        },
+        plan_age: last.as_ref().map(|p| now.saturating_sub(p.events)),
+        ids,
+        branches,
+        me,
+    };
+    Ok(shuyi_crew_plan::pane(&input))
 }
 
 /// What the store says of the pane's items (ticket 0045).
