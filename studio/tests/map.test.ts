@@ -1,13 +1,23 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
-import type { Box } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
+import type { Box, MapPlace } from '../hooks/map'
 import { LEVELS, asksAutoUpdate, capLine, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
-import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, SKETCH, withSessions } from './fixtures'
+import type { Snapshot } from '../types'
+import { BETWEEN, CROWDED, CROWDED_DESKS, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
+/** The map's usual width on the desktop, in CSS pixels: a pane body of 83 columns. */
+const USUAL = mapWidthFor(83)
+
+/** The widths 0153 holds a desk's size at, in CSS pixels: the narrowest the map is drawn, a middle one, the usual. */
+const WIDTHS = [MAP_MIN, 420, USUAL]
+
+/** 0153's boards: a room of 1, 7, 11 and 24 desks alone and beside three rooms of one, the screenshot's, the landed rooms. */
+const FULL_ROOMS = [...ROOM_ALONE, ...ROOM_BESIDE, SCREENSHOT, LANDED_ROOMS, LANDED_ONLY]
+
 test('the map at the largest board stays under one Svg\'s limit', async () => {
-  const source = mapSvg(LARGEST)
+  const source = mapSvg(LARGEST, USUAL)
   expect(source.length).toBeLessThan(SVG_LIMIT)
   for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'shuyi-landed', 'chibi-em-talk']) {
     expect(source.includes(`href="#${emote}"`)).toBe(true)
@@ -23,8 +33,8 @@ test('after a refused edit only the `me` run at work waits, amber; a needs-you o
   const drawn = afterRefusal(MINE)
   expect(drawn.runs.find(run => run.item === '0103')?.state).toBe('waiting')
   expect(drawn.runs.filter((run, i) => run.state !== MINE.runs[i]!.state).map(run => run.item)).toEqual(['0103'])
-  expect(waits(mapSvg(drawn))).toBe(waits(mapSvg(MINE)) + 1)
-  expect(mapSvg(drawn)).toContain('style="color:#EF9F27;--chibi-screen:#854F0B"><title>Shared shader</title>')
+  expect(waits(mapSvg(drawn, USUAL))).toBe(waits(mapSvg(MINE, USUAL)) + 1)
+  expect(mapSvg(drawn, USUAL)).toContain('style="color:#EF9F27;--chibi-screen:#854F0B"><title>Shared shader</title>')
   // No `me` (no run of this worktree, or a CLI before 0080): nothing changes.
   expect(afterRefusal(SKETCH)).toEqual(SKETCH)
   expect(afterRefusal({ ...SKETCH, me: null })).toEqual({ ...SKETCH, me: null })
@@ -35,20 +45,20 @@ test('after a refused edit only the `me` run at work waits, amber; a needs-you o
 })
 
 test('the map draws one ring segment per piece, a room per group, a thread per pair', async () => {
-  const source = mapSvg(SKETCH)
+  const source = mapSvg(SKETCH, USUAL)
   expect(source.match(/stroke-width="6" stroke-dasharray/g)?.length).toBe(SKETCH.runs.length)
   for (const name of ['Lighting', 'Shadows', 'Materials', 'Tests']) {
     expect(source.includes(`>${name}</text>`)).toBe(true)
   }
   expect(source.match(/class="th"/g)?.length).toBe(1)
   expect(svgWords(source)).toContain('3/13')
-  expect(mapSvg(NO_GOAL).match(/class="th"/g)).toBe(null)
+  expect(mapSvg(NO_GOAL, USUAL).match(/class="th"/g)).toBe(null)
 })
 
 test('no word the drawings show leaks an id, a branch, a path or a hold code', async () => {
   for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE]) {
     const words = [
-      ...svgWords(mapSvg(board)),
+      ...svgWords(mapSvg(board, USUAL)),
       ...svgWords(nextBarSvg(board)),
       ...chips(board).map(({ group }) => chipWords(group)),
       ...LEVELS.flatMap((_, i) => [...svgWords(sliderSvg(300, i, false)), ...svgWords(sliderSvg(300, i, true))]),
@@ -61,7 +71,7 @@ test('no word the drawings show leaks an id, a branch, a path or a hold code', a
 })
 
 test('the guard fails a board that would leak', async () => {
-  const words = [...svgWords(mapSvg(LEAKY)), ...chips(LEAKY).map(({ group }) => chipWords(group)), LEAKY.goal ?? '']
+  const words = [...svgWords(mapSvg(LEAKY, USUAL)), ...chips(LEAKY).map(({ group }) => chipWords(group)), LEAKY.goal ?? '']
   expect(leaks(words).length).toBeGreaterThan(0)
   expect(leak('Finish 0046')).not.toBe(null)
   expect(leak('on t0046-shuyi-studio')).not.toBe(null)
@@ -119,7 +129,7 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
 })
 
 test('an emote sits over its worker, under its room\'s name; the talk bubble over its arc', async () => {
-  const source = mapSvg(SKETCH)
+  const source = mapSvg(SKETCH, USUAL)
   // The Tests room: its name's row, then its one worker's snag cloud above the worker.
   const room = /<text x="([\d.]+)" y="([\d.]+)"[^>]*>Tests<\/text>/.exec(source)
   const cloud = /<use class="chibi-drift" href="#chibi-em-snag" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(source)
@@ -172,16 +182,16 @@ const within = (inner: Box, outer: Box) =>
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9
 
 test('one layout draws the workers and places their hit areas (0086\'s guard)', async () => {
-  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, CROWDED, BETWEEN, CROWDED_DESKS]) {
-    const place = placeMap(board)
-    const source = mapSvg(board)
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, CROWDED, BETWEEN, CROWDED_DESKS, ...FULL_ROOMS]) {
+    const place = placeMap(board, USUAL)
+    const source = mapSvg(board, USUAL)
     const workers = place.rooms.flatMap(r => r.workers)
     // Every worker the map draws is one `placeMap` placed, where it placed it.
     expect(workers.length).toBe(board.runs.filter(r => r.state !== 'queued' && r.state !== 'landed').length)
     expect(bodiesIn(source)).toEqual(workers.map(w => drawn(w.body)))
     expect(emotesIn(source)).toEqual(workers.flatMap(w => (w.emote === null ? [] : [drawn(w.emote)])))
     // `hitMap` is the same workers' hit areas.
-    expect(hitMap(board)).toEqual(workers.map(w => ({ item: w.item, hit: w.hit })))
+    expect(hitMap(board, USUAL)).toEqual(workers.map(w => ({ item: w.item, hit: w.hit })))
     const map: Box = { x: 0, y: 0, w: WIDTH, h: place.height }
     for (const room of place.rooms) {
       for (const w of room.workers) {
@@ -201,8 +211,8 @@ test('one layout draws the workers and places their hit areas (0086\'s guard)', 
 
 test('a piece with no session at work draws as an empty desk with its state\'s mark and colour, never a person (0089)', async () => {
   const uses = (source: string, href: string) => drawing(source).match(new RegExp(`href="#${href}"`, 'g'))?.length ?? 0
-  const at = mapSvg(withSessions(SKETCH))
-  const between = mapSvg(BETWEEN)
+  const at = mapSvg(withSessions(SKETCH), USUAL)
+  const between = mapSvg(BETWEEN, USUAL)
   // With a session at work: the needs-you and the snag poses, no desk.
   expect(uses(at, 'chibi-w5-needs')).toBe(1)
   expect(uses(at, 'chibi-w1-snag')).toBe(1)
@@ -218,28 +228,28 @@ test('a piece with no session at work draws as an empty desk with its state\'s m
   expect(between).toContain('style="color:#E24B4A;--chibi-screen:#E24B4A"><title>Lighting tests: a test fails on the new lighting</title><use href="#chibi-desk"')
   // The rest are people, as before.
   expect(uses(between, 'chibi-w3-wait')).toBe(1)
-  const desks = placeMap(BETWEEN).rooms.flatMap(r => r.workers).filter(w => w.desk).map(w => w.item)
+  const desks = placeMap(BETWEEN, USUAL).rooms.flatMap(r => r.workers).filter(w => w.desk).map(w => w.item)
   expect(desks.sort()).toEqual(['0105', '0109'])
   // A CLI before 0089 says nothing of it: every piece is a person.
-  expect(placeMap(SKETCH).rooms.flatMap(r => r.workers).every(w => !w.desk)).toBe(true)
+  expect(placeMap(SKETCH, USUAL).rooms.flatMap(r => r.workers).every(w => !w.desk)).toBe(true)
   expect(leaks(svgWords(between))).toEqual([])
 })
 
 test('the guard fails a worker moved without its hit area', async () => {
-  const workers = placeMap(CROWDED).rooms.flatMap(r => r.workers)
+  const workers = placeMap(CROWDED, USUAL).rooms.flatMap(r => r.workers)
   const moved = { ...workers[3]!.body, x: workers[3]!.body.x + workers[3]!.hit.w }
   expect(within(moved, workers[3]!.hit)).toBe(false)
-  expect(bodiesIn(mapSvg(CROWDED))[3]).not.toEqual(drawn(moved))
+  expect(bodiesIn(mapSvg(CROWDED, USUAL))[3]).not.toEqual(drawn(moved))
 })
 
 test('each button over the map is its hit area scaled, painted so none covers another\'s (0086)', async () => {
   for (const board of [SKETCH, LARGEST, CROWDED].map(withSessions)) {
     for (const columns of [40, 83, 120]) {
       const mapWidth = mapWidthFor(columns)
-      const place = placeMap(board)
+      const place = placeMap(board, mapWidth)
       const mapHeight = Math.round((mapWidth * place.height) / WIDTH)
       const buttons = hitButtons(board, mapWidth, mapHeight, run => run.session != null)
-      const hits = new Map(hitMap(board).map(h => [h.item, h.hit]))
+      const hits = new Map(hitMap(board, mapWidth).map(h => [h.item, h.hit]))
       expect(buttons.map(b => b.item).sort()).toEqual([...hits.keys()].sort())
       buttons.forEach((b, i) => {
         const hit = hits.get(b.item)!
@@ -376,10 +386,10 @@ test('the auto-update ask is for a copy a marketplace installed, once, and never
 })
 
 test('every room, its border included, lies inside the map at each pane width (0119\'s guard)', async () => {
-  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, CROWDED, BETWEEN, CROWDED_DESKS, LONG_NAMES]) {
-    const place = placeMap(board)
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, CROWDED, BETWEEN, CROWDED_DESKS, LONG_NAMES, ...FULL_ROOMS]) {
     for (const columns of [30, 60, 83, 120]) {
       const mapWidth = mapWidthFor(columns)
+      const place = placeMap(board, mapWidth)
       // The map leaves the pane's scrollbar its room, never wider than the body.
       expect(mapWidth).toBeLessThanOrEqual(columns * PX_PER_COLUMN - RIGHT_MARGIN)
       const k = mapWidth / place.width
@@ -397,8 +407,8 @@ test('every room, its border included, lies inside the map at each pane width (0
 })
 
 test('a room\'s long name wraps inside its room and is drawn whole, its room grown to hold it (0119)', async () => {
-  const place = placeMap(LONG_NAMES)
-  const source = mapSvg(LONG_NAMES)
+  const place = placeMap(LONG_NAMES, USUAL)
+  const source = mapSvg(LONG_NAMES, USUAL)
   const long = place.rooms.find(r => r.room.name.length === 40)
   expect(long).not.toBe(undefined)
   for (const { room, box, label, workers } of place.rooms) {
@@ -430,17 +440,201 @@ test('a room\'s long name wraps inside its room and is drawn whole, its room gro
 
 test('the progress ring stands a few px clear of the rooms above and below it, at each pane width (0119)', async () => {
   for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, LONG_NAMES]) {
-    const place = placeMap(board)
-    const source = mapSvg(board)
+    const place = placeMap(board, USUAL)
+    const source = mapSvg(board, USUAL)
     // The hub drawn where the layout puts it, its disc the ring's outer edge.
     expect(source).toContain(`cy="${place.hubY}" r="${HUB_R}"`)
     for (const columns of [30, 60, 83, 120]) {
-      const k = mapWidthFor(columns) / place.width
-      for (const { box } of place.rooms) {
+      const at = placeMap(board, mapWidthFor(columns))
+      const k = mapWidthFor(columns) / at.width
+      for (const { box } of at.rooms) {
         // Half the 1-unit border outside each box.
-        const gap = box.y < place.hubY ? place.hubY - HUB_R - (box.y + box.h + 0.5) : box.y - 0.5 - (place.hubY + HUB_R)
+        const gap = box.y < at.hubY ? at.hubY - HUB_R - (box.y + box.h + 0.5) : box.y - 0.5 - (at.hubY + HUB_R)
         expect(gap * k).toBeGreaterThanOrEqual(2.5)
       }
     }
   }
+})
+
+/** The map's height in CSS pixels as the pane draws it `mapWidth` wide. */
+const heightFor = (place: MapPlace, mapWidth: number) => Math.round((mapWidth * place.height) / place.width)
+
+/** The desks whose hit area, or whose button's card, is under `MIN_DESK` CSS pixels either way: 0153's guard. */
+function underMinimum(place: MapPlace, mapWidth: number, cards: { item: string; card: { width: number; height: number } }[]): string[] {
+  const k = mapWidth / place.width
+  const small = place.rooms.flatMap(r => r.workers).filter(w => w.hit.w * k < MIN_DESK || w.hit.h * k < MIN_DESK).map(w => w.item)
+  return [...small, ...cards.filter(b => b.card.width < MIN_DESK || b.card.height < MIN_DESK).map(b => b.item)]
+}
+
+/** The rows of desks in a placed room: the distinct tops of its hit areas. */
+const deskRows = (workers: { hit: Box }[]) => new Set(workers.map(w => Math.round(w.hit.y * 100))).size
+
+test('a desk keeps a size you can click: at least 32 by 32 CSS pixels, inside its room, over no other, at each width (0153)', async () => {
+  expect(MIN_DESK).toBe(32)
+  expect(WIDTHS).toEqual([240, 420, 606])
+  for (const board of [...ROOM_ALONE, ...ROOM_BESIDE, SCREENSHOT]) {
+    for (const mapWidth of WIDTHS) {
+      const place = placeMap(board, mapWidth)
+      const mapHeight = heightFor(place, mapWidth)
+      const buttons = hitButtons(board, mapWidth, mapHeight, () => true)
+      const workers = place.rooms.flatMap(r => r.workers)
+      expect(workers.length).toBe(board.runs.filter(r => r.state !== 'queued' && r.state !== 'landed').length)
+      expect(buttons.length).toBe(workers.length)
+      expect(underMinimum(place, mapWidth, buttons)).toEqual([])
+      const map: Box = { x: 0, y: 0, w: WIDTH, h: place.height }
+      for (const room of place.rooms) {
+        expect(within(room.box, map)).toBe(true)
+        for (const w of room.workers) {
+          expect(within(w.hit, room.box)).toBe(true)
+          expect(within(w.hit, map)).toBe(true)
+        }
+      }
+      for (const [i, a] of workers.entries()) {
+        for (const b of workers.slice(i + 1)) expect(overlaps(a.hit, b.hit)).toBe(false)
+      }
+      // Painted so no button's Box covers one painted before it.
+      const hits = new Map(workers.map(w => [w.item, w.hit]))
+      buttons.forEach((b, i) => {
+        const hit = hits.get(b.item)!
+        for (const earlier of buttons.slice(0, i)) {
+          const h = hits.get(earlier.item)!
+          expect(h.x < hit.x + hit.w - 1e-9 && h.y < hit.y + hit.h - 1e-9).toBe(false)
+        }
+      })
+    }
+  }
+})
+
+test('a full room wraps its desks onto more rows and grows taller, and the map holds every room (0153)', async () => {
+  for (const board of [...ROOM_ALONE, ...ROOM_BESIDE, SCREENSHOT]) {
+    for (const mapWidth of WIDTHS) {
+      const place = placeMap(board, mapWidth)
+      // A room of one desk, at this width.
+      const one = placeMap(ROOM_ALONE[0]!, mapWidth).rooms[0]!.box.h
+      for (const room of place.rooms) {
+        if (deskRows(room.workers) > 1) expect(room.box.h).toBeGreaterThan(one)
+        expect(room.box.y + room.box.h).toBeLessThanOrEqual(place.height)
+        // Its name whole, above its desks.
+        expect(room.label.lines.join(' ')).toBe(room.room.name)
+        for (const line of room.label.lines) expect(room.box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(room.box.x + room.box.w)
+        for (const w of room.workers) expect(w.hit.y).toBeGreaterThanOrEqual(room.label.bottom - 1e-9)
+      }
+      expect(mapAspect(board, mapWidth)).toBe(place.height / WIDTH)
+    }
+  }
+  // Eleven and 24 desks don't fit one row of a narrow map; 24 not of the usual one either.
+  const rowsOf = (board: Snapshot, mapWidth: number) => deskRows(placeMap(board, mapWidth).rooms[0]!.workers)
+  expect(rowsOf(ROOM_ALONE[0]!, MAP_MIN)).toBe(1)
+  expect(rowsOf(ROOM_ALONE[2]!, MAP_MIN)).toBeGreaterThan(1)
+  expect(rowsOf(ROOM_ALONE[3]!, MAP_MIN)).toBeGreaterThan(1)
+  expect(rowsOf(ROOM_ALONE[3]!, USUAL)).toBeGreaterThan(1)
+  expect(rowsOf(ROOM_ALONE[2]!, USUAL)).toBe(1)
+  // The screenshot's eleven take a row of rooms of their own.
+  for (const mapWidth of WIDTHS) {
+    const place = placeMap(SCREENSHOT, mapWidth)
+    expect(place.rooms.filter(r => r.box.y === place.rooms[0]!.box.y).length).toBe(1)
+    expect(place.rooms.length).toBe(8)
+  }
+})
+
+test('a desk\'s hit area is its whole slot: it holds its body and its emote, and neighbours share an edge (0153)', async () => {
+  for (const board of FULL_ROOMS) {
+    for (const mapWidth of WIDTHS) {
+      for (const room of placeMap(board, mapWidth).rooms) {
+        for (const w of room.workers) {
+          expect(within(w.body, w.hit)).toBe(true)
+          if (w.emote !== null) expect(within(w.emote, w.hit)).toBe(true)
+        }
+        const rows = new Map<number, typeof room.workers>()
+        for (const w of room.workers) {
+          const key = Math.round(w.hit.y * 100)
+          rows.set(key, [...(rows.get(key) ?? []), w])
+        }
+        const tops = [...rows.keys()].sort((a, b) => a - b)
+        tops.forEach((top, i) => {
+          const row = rows.get(top)!.sort((a, b) => a.hit.x - b.hit.x)
+          // Side by side, no strip between two desks.
+          row.slice(1).forEach((w, j) => expect(Math.abs(w.hit.x - (row[j]!.hit.x + row[j]!.hit.w))).toBeLessThan(1e-6))
+          // One row under the other, from under the name to the room's foot.
+          const below = tops[i + 1]
+          if (below !== undefined) expect(Math.abs(row[0]!.hit.y + row[0]!.hit.h - rows.get(below)![0]!.hit.y)).toBeLessThan(1e-6)
+        })
+        if (tops.length > 0) expect(Math.abs(rows.get(tops[0]!)![0]!.hit.y - room.label.bottom)).toBeLessThan(1e-6)
+      }
+    }
+  }
+})
+
+test('a landed mark gives way: never bigger than the smallest worker in its room, never over a desk, and the rest counted (0153)', async () => {
+  for (const board of [LANDED_ROOMS, LANDED_ONLY, SKETCH, LARGEST, CROWDED, SCREENSHOT]) {
+    for (const mapWidth of WIDTHS) {
+      const place = placeMap(board, mapWidth)
+      const source = mapSvg(board, mapWidth)
+      const k = mapWidth / place.width
+      for (const room of place.rooms) {
+        const landed = room.room.runs.filter(r => r.state === 'landed').length
+        expect(room.crates.length + room.more).toBe(landed)
+        expect(room.more).toBeGreaterThanOrEqual(0)
+        if (room.more > 0) expect(svgWords(source)).toContain(`+${room.more} landed`)
+        // The smallest worker body in the room; with none, a worker at the least size.
+        const least = (MIN_DESK * place.width) / mapWidth
+        const smallest = room.workers.length > 0
+          ? { w: Math.min(...room.workers.map(w => w.body.w)), h: Math.min(...room.workers.map(w => w.body.h)) }
+          : { w: least, h: (least * 56) / 68 }
+        for (const [i, crate] of room.crates.entries()) {
+          expect(crate.box.w).toBeLessThanOrEqual(smallest.w + 1e-9)
+          expect(crate.box.h).toBeLessThanOrEqual(smallest.h + 1e-9)
+          expect(within(crate.box, room.box)).toBe(true)
+          for (const w of room.workers) expect(overlaps(crate.box, w.hit)).toBe(false)
+          for (const other of room.crates.slice(i + 1)) expect(overlaps(crate.box, other.box)).toBe(false)
+        }
+        for (const w of room.workers) {
+          expect(w.hit.w * k).toBeGreaterThanOrEqual(MIN_DESK)
+          expect(w.hit.h * k).toBeGreaterThanOrEqual(MIN_DESK)
+        }
+      }
+      expect(underMinimum(place, mapWidth, hitButtons(board, mapWidth, heightFor(place, mapWidth), () => true))).toEqual([])
+    }
+  }
+  // The two rooms of the ticket: 4 desks and 1 landed, 2 desks and 6 landed.
+  for (const mapWidth of WIDTHS) {
+    const [four, two] = placeMap(LANDED_ROOMS, mapWidth).rooms
+    expect(four!.workers.length).toBe(4)
+    expect(four!.crates.length + four!.more).toBe(1)
+    expect(two!.workers.length).toBe(2)
+    expect(two!.crates.length + two!.more).toBe(6)
+  }
+  // At the usual width a crate is drawn, well under a worker's height.
+  const usual = placeMap(LANDED_ROOMS, USUAL).rooms[0]!
+  expect(usual.crates.length).toBe(1)
+  expect(usual.crates[0]!.box.h).toBeLessThan(usual.workers[0]!.body.h)
+})
+
+test('the guard fails a desk placed under the minimum, as the old one-row layout placed eleven (0153\'s guard)', async () => {
+  const place = placeMap(SCREENSHOT, MAP_MIN)
+  expect(underMinimum(place, MAP_MIN, [])).toEqual([])
+  // The layout before 0153: one row, the room's width shared among its desks.
+  const room = place.rooms[0]!
+  const ww = (room.box.w - 8) / room.workers.length
+  const old: MapPlace = {
+    ...place,
+    rooms: [{ ...room, workers: room.workers.map((w, i) => ({ ...w, hit: { ...w.hit, x: room.box.x + 4 + i * ww, w: ww } })) }, ...place.rooms.slice(1)],
+  }
+  expect(underMinimum(old, MAP_MIN, []).sort()).toEqual(room.workers.map(w => w.item).sort())
+  // And a button's card under it.
+  expect(underMinimum(place, MAP_MIN, [{ item: 'a desk', card: { width: 31, height: 40 } }])).toEqual(['a desk'])
+  // Under the narrowest width the map is drawn at, the layout keeps that width's sizes: nothing breaks.
+  expect(placeMap(SCREENSHOT, 60).rooms.flatMap(r => r.workers).length).toBe(24)
+})
+
+test('the map of a full room stays under one Svg\'s limit, and leaks nothing (0153)', async () => {
+  for (const board of FULL_ROOMS) {
+    for (const mapWidth of WIDTHS) {
+      const source = mapSvg(board, mapWidth)
+      expect(source.length).toBeLessThan(SVG_LIMIT)
+      expect(source.includes('NaN')).toBe(false)
+      expect(leaks(svgWords(source))).toEqual([])
+    }
+  }
+  for (const mapWidth of WIDTHS) expect(mapSvg(LARGEST, mapWidth).length).toBeLessThan(SVG_LIMIT)
 })

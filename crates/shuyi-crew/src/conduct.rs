@@ -43,6 +43,34 @@ pub struct Place<'a> {
     /// For a run a fresh worker takes over, how its last session ended
     /// (ticket 0142); `None` for a run's first worker.
     pub ended: Option<&'a str>,
+    /// The branch was given as the item joined the course (ticket 0120):
+    /// it already carries the item.
+    pub given: Option<Given>,
+}
+
+/// A branch given for an item as it joined the course (ticket 0120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Given {
+    /// Its open pull request, if it has one.
+    pub pr: Option<u64>,
+}
+
+/// The brief's line for a branch given as the item joined the course
+/// (ticket 0120), `pr` its open pull request: the worker works and pushes
+/// there, and opens no second pull request.
+fn given_line(branch: &str, pr: Option<u64>) -> String {
+    let pr = match pr {
+        Some(n) => format!(
+            "its pull request is #{n}: `land` pushes there, so open no other pull request, \
+             and give #{n} the `work-ticket` skill's title and body"
+        ),
+        None => "it has no pull request yet: open one from it as the `work-ticket` skill says"
+            .to_owned(),
+    };
+    format!(
+        "- **Your branch was given:** `{branch}` already carries your item. Work, commit and \
+         push on it, never on a new branch; {pr}."
+    )
 }
 
 /// `items` and what each shares with the item: `` `0042` on `a.rs`,
@@ -134,8 +162,10 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         scored_against,
         main,
         ended,
+        given,
     } = place;
     let slots = launch.slots;
+    let given = given.map(|g| given_line(branch, g.pr));
     let mut lines = vec![
         format!("/work-ticket {item}"),
         String::new(),
@@ -151,6 +181,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         ),
     ];
     lines.extend(ended.map(|ended| take_over_line(ended, main)));
+    lines.extend(given);
     lines.extend(scored_line(scored_against, main));
     lines.extend([
         format!(
@@ -304,8 +335,26 @@ mod prompt_tests {
             scored_against: &[],
             main: "origin/main",
             ended: None,
+            given: None,
         };
         let prompt = worker_brief(place, &launch);
+        assert!(!prompt.contains("Your branch was given"), "{prompt}");
+        // A branch given as the item joined the course, with its pull
+        // request (ticket 0120).
+        let given = worker_brief(
+            Place {
+                given: Some(Given { pr: Some(120) }),
+                ..place
+            },
+            &launch,
+        );
+        for want in [
+            "- **Your branch was given:** `t0007-x` already carries your item.",
+            "never on a new branch; its pull request is #120: `land` pushes there, so open no \
+             other pull request",
+        ] {
+            assert!(given.contains(want), "no `{want}` in:\n{given}");
+        }
         assert!(prompt.starts_with("/work-ticket 0007\n\n"), "{prompt}");
         // A clean item's brief says nothing of a score (ticket 0125).
         assert!(!prompt.contains("Speculative"), "{prompt}");
@@ -379,6 +428,7 @@ mod prompt_tests {
             scored_against: &scored,
             main: "origin/main",
             ended: None,
+            given: None,
         };
         let brief = worker_brief(place, &launch);
         let line = brief

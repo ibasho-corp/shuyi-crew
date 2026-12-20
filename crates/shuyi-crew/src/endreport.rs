@@ -454,6 +454,7 @@ mod tests {
             }],
             outside: Vec::new(),
             worktree: None,
+            branches: Vec::new(),
         };
         (course, listing)
     }

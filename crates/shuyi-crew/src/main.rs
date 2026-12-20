@@ -172,6 +172,7 @@ const SUBCOMMANDS: &[&str] = &[
     "course",
     "course --end",
     "course --report",
+    "course --add",
     "mode",
     "retry",
     "clear-failed",
@@ -892,6 +893,10 @@ mod tests {
             &["course", "3D", "--fill"],
             &["course", "--end"],
             &["course", "--report"],
+            &[
+                "course", "--add", "0001", "--branch", "0001=b", "--pr", "0001=7",
+            ],
+            &["course", "--branch", "0001=b"],
             &["mode", "hands-off"],
             &["retry", "0001"],
             &["clear-failed", "0001"],

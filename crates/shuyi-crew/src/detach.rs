@@ -229,9 +229,9 @@ fn launch(env: &[(&str, &str)]) -> Result<(), String> {
         .env(SELF, me)
         .stdin(Stdio::null());
     // It only starts the supervisor, and returns: a command's deadline.
-    let out = crate::deadline::output(
+    let out = shuyi_crew::deadline::output(
         &mut command,
-        crate::deadline::get().command,
+        shuyi_crew::deadline::get().command,
         "`powershell.exe`",
     )?;
     if out.status.success() {

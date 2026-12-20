@@ -193,3 +193,48 @@ export const LONG_NAMES: Snapshot = {
     { name: 'Teammates get released versions', ready: 0, running: 0, waiting: 0, landed: 1, line: null },
   ],
 }
+
+/** The states a full room's desks take in turn (0153): every pose and every emote. */
+const DESK_STATES: RunState[] = ['working', 'needs-you', 'waiting', 'snag']
+
+/** `count` runs at desks in `group`, their items from `first`, every third one's session not at work (an empty desk). */
+function desks(group: string, count: number, first: number): Run[] {
+  return Array.from({ length: count }, (_, i) => ({
+    ...run(String(first + i).padStart(4, '0'), DESK_STATES[i % DESK_STATES.length]!, group, `${group} piece ${i + 1}`),
+    at_work: i % 3 !== 2,
+  }))
+}
+
+/** A board of rooms holding so many desks each (0153), named in order, with `landed` more pieces landed in each. */
+function deskBoard(counts: number[], landed: number[] = []): Snapshot {
+  const names = ['Smoother courses', 'Studio map', 'Landing', 'Watcher', 'Tickets', 'Hooks', 'Reports', 'Docs']
+  const runs = counts.flatMap((count, i) => [
+    ...desks(names[i]!, count, 1000 + 100 * i),
+    ...Array.from({ length: landed[i] ?? 0 }, (_, j) => run(String(1050 + 100 * i + j), 'landed', names[i]!, `${names[i]} landed ${j + 1}`)),
+  ])
+  return {
+    ...SKETCH,
+    runs,
+    threads: [],
+    questions: 0,
+    groups: counts.map((count, i) => ({ name: names[i]!, ready: 0, running: count, waiting: 0, landed: landed[i] ?? 0, line: null })),
+  }
+}
+
+/** One room of 1, 7, 11 and 24 desks, alone (0153). */
+export const ROOM_ALONE: Snapshot[] = [1, 7, 11, 24].map(count => deskBoard([count]))
+
+/** The same rooms, each beside three rooms of one desk (0153). */
+export const ROOM_BESIDE: Snapshot[] = [1, 7, 11, 24].map(count => deskBoard([count, 1, 1, 1]))
+
+/**
+ * Nick's screenshot of 2026-12-20 (0153): eight rooms of 11, 4, 2, 2, 2,
+ * 1, 1 and 1 desks, the eleven drawn too small to click.
+ */
+export const SCREENSHOT: Snapshot = deskBoard([11, 4, 2, 2, 2, 1, 1, 1])
+
+/** A room of 4 desks and 1 landed piece, and a room of 2 desks and 6 landed (0153). */
+export const LANDED_ROOMS: Snapshot = deskBoard([4, 2], [1, 6])
+
+/** A room of landed pieces only, beside a room of one desk (0153). */
+export const LANDED_ONLY: Snapshot = deskBoard([0, 1], [3, 0])

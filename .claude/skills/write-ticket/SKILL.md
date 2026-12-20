@@ -84,3 +84,17 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
    of a project's own files, or a PR or an issue on another project.
 6. Commit it alone as `Ticket NNNN: <title>`, or with the work that found
    it, named in that PR's `Follow-ups:` line.
+7. **A ticket the user wants worked now, while a course runs** (ticket
+   0120): commit it at once, on the branch its worker will use
+   (`t<NNNN>-<slug>`, from `origin/main`: `git switch -c t<NNNN>-<slug>
+   origin/main`, run `next-id` there), or on the branch of the pull
+   request the user wants it worked in. Never leave it uncommitted in the
+   conductor's checkout: a worker's worktree is made from a branch, so
+   the worker would start without its ticket. Push the branch, switch
+   the conductor's checkout back to its own branch (git gives a branch
+   one worktree), and hand the conductor the id, the branch and the pull
+   request's number, if one is open. The conductor joins it with one
+   call, `shuyi-crew course --add <NNNN> --group "<name>=<NNNN>" --branch
+   <NNNN>=<branch> [--pr <NNNN>=<n>] --harness <h> --ack R<n>` (the
+   `conduct` skill, *Adding to it*): the ticket need not be on `main`,
+   and its worker pushes to that branch and opens no second pull request.

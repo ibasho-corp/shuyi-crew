@@ -219,6 +219,7 @@ mod tests {
                 scored_against: &[],
                 main: "main",
                 ended: Some("E3 capped:context"),
+                given: None,
             },
             &launch,
         );

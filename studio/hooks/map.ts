@@ -14,8 +14,39 @@ import { SPRITE_CSS, SYMBOLS } from './sprites'
 /** The map's width, in its own units. */
 export const WIDTH = 336
 
-/** A room's height: its name row, room over the heads for an emote, the desks. */
+/** The least a room is tall: its name row, room over the heads for an emote, one row of desks at full size. */
 const ROOM_HEIGHT = 114
+
+/**
+ * The smallest a desk's button is drawn, in CSS pixels, across and down
+ * (0153): at every width the map is drawn at, from `MAP_MIN` up, a desk
+ * keeps a size a pointer can hit. A room whose desks don't fit one row at
+ * that size puts them on more rows and grows taller.
+ */
+export const MIN_DESK = 32
+
+/** A desk at full size, in map units: a worker's sprite is 68 across and 56 down, an empty desk 44 down. */
+const DESK = { w: 68, person: 56, empty: 44 }
+
+/** The room a row of desks keeps over a full-size body for its emote, and under it to the row's foot. */
+const ROW = { emote: 22, foot: 6 }
+
+/** The room a room keeps at its left and right of its desks. */
+const PAD = 4
+
+/** The gap between two rooms, across and down. */
+const GAP = 8
+
+/** The narrowest a room is laid, whatever it holds: its icon and a few characters of its name. */
+const ROOM_MIN = 64
+
+/**
+ * A landed crate (0153): at most `w` wide (its height is 1.25 of its
+ * width), at most `share` of the smallest worker body in its room down,
+ * never drawn narrower than `min` (it folds into the count), and at most
+ * `most` of them drawn.
+ */
+const CRATE = { w: 20, share: 0.7, min: 6, most: 4 }
 
 /**
  * How far in from the map's edges the rooms are laid (0119): a room's
@@ -192,8 +223,82 @@ export function nameWidth(w: number): number {
  */
 export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; hit: Box; desk: boolean }
 
-/** One room as the map places it: its box, its workers at desks and its landed crates. */
-export type PlacedRoom = { room: Room; box: Box; label: Label; workers: PlacedWorker[]; crates: { run: Run; box: Box }[]; more: number }
+/**
+ * One room as the map places it: its box, where its floor starts, its
+ * workers at desks and its landed crates, with how many landed pieces
+ * have no crate drawn (`more`).
+ */
+export type PlacedRoom = { room: Room; box: Box; label: Label; floor: number; workers: PlacedWorker[]; crates: { run: Run; box: Box }[]; more: number }
+
+/**
+ * The least a desk's slot is, in map units (0153), on a map drawn
+ * `mapWidth` CSS pixels wide and about `mapHeight` tall: `MIN_DESK`,
+ * and what a button loses to its Box, which spans whole percent of the map
+ * rounded down and whole pixels (`hitButtons`). A map drawn narrower than
+ * `MAP_MIN` keeps `MAP_MIN`'s sizes: nothing is promised under it.
+ * `desk` is `MIN_DESK` itself in map units: a worker at the least size.
+ */
+type Least = { w: number; h: number; desk: number }
+
+function leastDesk(mapWidth: number, mapHeight: number): Least {
+  const px = Math.max(mapWidth, MAP_MIN)
+  const unit = WIDTH / px
+  return { w: (MIN_DESK + 2 + px / 100) * unit, h: (MIN_DESK + 2 + mapHeight / 100) * unit, desk: MIN_DESK * unit }
+}
+
+/** How a room's desks are set out: so many to a row, on so many rows, each `ww` wide and its row `rowH` tall at least. */
+type Desks = { count: number; perRow: number; rows: number; ww: number; rowH: number }
+
+/** A crate's width beside desks `ww` wide, the smallest body among them a person's or an empty desk's. */
+function crateWidth(ww: number, isEmptyDesk: boolean, share: number): number {
+  const body = ((isEmptyDesk ? DESK.empty : DESK.person) * ww) / DESK.w
+  return Math.min(CRATE.w, ww, (share * body) / 1.25)
+}
+
+/**
+ * Sets out the desks of a room `w` wide (0153): as many to a row as fit
+ * at the least width or more, on as many rows as that takes, the rows
+ * evenly filled. The desks come first: only where they leave no room for
+ * one crate do they give some up, and never under the least.
+ */
+function setDesks(r: Room, w: number, least: Least): Desks {
+  const desk = r.runs.filter(atDesk)
+  const avail = w - 2 * PAD
+  if (desk.length === 0) return { count: 0, perRow: 0, rows: 0, ww: 0, rowH: 0 }
+  const fit = Math.max(1, Math.min(desk.length, Math.floor(avail / least.w + 1e-9)))
+  const rows = Math.ceil(desk.length / fit)
+  const perRow = Math.ceil(desk.length / rows)
+  let ww = Math.min(DESK.w, avail / perRow)
+  if (r.runs.some(run => run.state === 'landed')) {
+    const column = crateWidth(ww, desk.some(run => !atWork(run)), CRATE.share) + 1
+    if (avail - perRow * ww < column) {
+      const strip = Math.min(column, avail - perRow * Math.min(ww, least.w))
+      if (strip >= CRATE.min + 1) ww = (avail - strip) / perRow
+    }
+  }
+  const s = ww / DESK.w
+  return { count: desk.length, perRow, rows, ww, rowH: Math.max(least.h, (DESK.person + ROW.emote) * s + ROW.foot + 2) }
+}
+
+/** The foot of a room's name row, down from the room's top, for a name of `lines` lines. */
+function headHeight(lines: number): number {
+  return 20 + NAME.line * (lines - 1)
+}
+
+/**
+ * How tall a room `w` wide must be: its name and its rows of desks, and
+ * never under `ROOM_HEIGHT` for its name, a least row more for each row
+ * of desks after the first, so a room that wraps is taller than one that
+ * doesn't.
+ */
+function roomNeed(r: Room, w: number, least: Least): number {
+  const lines = nameLines(r.name, nameWidth(w)).length
+  const desks = setDesks(r, w, least)
+  return Math.max(
+    ROOM_HEIGHT + NAME.line * (lines - 1) + Math.max(0, desks.rows - 1) * least.h,
+    headHeight(lines) + desks.rows * desks.rowH + 2,
+  )
+}
 
 /** Each emote's anchor over the worker (its centre across, in a worker's 68 units) and its size. */
 const EMOTE: Partial<Record<RunState, [number, number, number]>> = {
@@ -205,30 +310,35 @@ const EMOTE: Partial<Record<RunState, [number, number, number]>> = {
 /** An empty desk's mark sits centred over it (a worker's 68 units across). */
 const DESK_MARK = 34
 
-/** Places the worker in `slot` of a room at `box`, each desk `ww` wide. */
-function placeWorker(run: Run, slot: number, box: Box, label: Label, ww: number): PlacedWorker {
-  const x = box.x + 4 + slot * ww
-  const y = box.y + box.h - 64 + (68 - ww) * (56 / 68)
-  const s = ww / 68
+/**
+ * Places the worker in `slot` of a room at `box`: its desk in its row,
+ * the rows sharing the room from under its name to its foot, each `rowH`
+ * tall. Its hit area is its whole slot, so slots tile the room's rows.
+ */
+function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desks, rowH: number): PlacedWorker {
+  const ww = desks.ww
+  const x = box.x + PAD + (slot % desks.perRow) * ww
+  const top = label.bottom + Math.floor(slot / desks.perRow) * rowH
+  const s = ww / DESK.w
   // A person is 34 by 28 sprite pixels, an empty desk 34 by 22: the desk
   // stands on the person's floor line (0089).
   const desk = !atWork(run)
-  const body = desk ? { x, y: y + 12 * s, w: ww, h: 44 * s } : { x, y, w: ww, h: 56 * s }
+  const tall = (desk ? DESK.empty : DESK.person) * s
+  const body = { x, y: top + rowH - ROW.foot - tall, w: ww, h: tall }
   const anchor = EMOTE[run.state]
   // An emote sits just over its worker's head (or raised hand), or centred
-  // over an empty desk, and never higher than the foot of the room's name
-  // row (Nick's review).
+  // over an empty desk, and never higher than the top of its row: the foot
+  // of the room's name row, for the first (Nick's review).
   const emote =
     anchor === undefined
       ? null
       : {
           x: x + (desk ? DESK_MARK : anchor[0]) * s - (anchor[1] * s) / 2,
-          y: Math.max(label.bottom + 1, body.y - anchor[2] * s - 1),
+          y: Math.max(top + 1, body.y - anchor[2] * s - 1),
           w: anchor[1] * s,
           h: anchor[2] * s,
         }
-  const top = label.bottom
-  const hit = { x, y: top, w: ww, h: box.y + box.h - 2 - top }
+  const hit = { x, y: top, w: ww, h: rowH }
   return { item: run.item, run, slot, body, emote, hit, desk }
 }
 
@@ -304,23 +414,47 @@ function worker(placed: PlacedWorker): string {
   }
 }
 
-/** Places a room at `box`: its workers at desks and its landed crates. */
-function placeRoom(r: Room, box: Box): PlacedRoom {
+/**
+ * Places a room at `box`: its workers at desks first, then its landed
+ * crates in the width the desks leave at the room's right (0153). A crate
+ * is never wider nor taller than the smallest worker body in the room (a
+ * worker at the least size, in a room with none); with little room the
+ * crates shrink, then stack, and those that still don't fit are counted
+ * in `more`. No crate lies under a desk's hit area.
+ */
+function placeRoom(r: Room, box: Box, least: Least): PlacedRoom {
   const { x, y, w, h } = box
   const lines = nameLines(r.name, nameWidth(w))
-  const label: Label = { lines, bottom: y + 20 + NAME.line * (lines.length - 1) }
+  const label: Label = { lines, bottom: y + headHeight(lines.length) }
   const desk = r.runs.filter(atDesk)
   const landed = r.runs.filter(run => run.state === 'landed')
-  const count = Math.min(landed.length, 4)
-  const crateW = count === 0 ? 0 : Math.min(20, (w - 8) / (count + 1))
-  const room = w - 8 - count * (crateW + 1)
-  const ww = desk.length === 0 ? 0 : Math.min(68, room / desk.length)
-  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, ww))
-  const crates = landed.slice(0, count).map((run, i) => ({
-    run,
-    box: { x: x + w - 4 - (count - i) * (crateW + 1), y: y + h - 6 - crateW * 1.25, w: crateW, h: crateW * 1.25 },
-  }))
-  return { room: r, box, label, workers, crates, more: landed.length - count }
+  const desks = setDesks(r, w, least)
+  const foot = y + h - 2
+  const rowH = desks.rows === 0 ? 0 : (foot - label.bottom) / desks.rows
+  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, desks, rowH))
+  // The floor starts behind the first row's workers and runs to the room's foot.
+  const floor = desks.rows === 0 ? y + h - 34 : label.bottom + rowH - 32
+  const strip = w - 2 * PAD - desks.perRow * desks.ww
+  const ideal =
+    desks.count === 0 ? crateWidth(least.desk, false, 1) : crateWidth(desks.ww, workers.some(p => p.desk), CRATE.share)
+  const crateW = Math.min(ideal, strip - 1)
+  const crates: { run: Run; box: Box }[] = []
+  if (landed.length > 0 && crateW >= CRATE.min) {
+    const crateH = crateW * 1.25
+    const columns = Math.max(1, Math.floor(strip / (crateW + 1) + 1e-9))
+    // Under the "+n landed" line, down to the room's foot.
+    const levels = Math.max(1, Math.floor((y + h - 6 - (label.bottom + 14)) / (crateH + 1) + 1e-9))
+    const count = Math.min(landed.length, CRATE.most, columns * levels)
+    const across = Math.min(columns, count)
+    landed.slice(0, count).forEach((run, i) => {
+      const [column, level] = [i % across, Math.floor(i / across)]
+      crates.push({
+        run,
+        box: { x: x + w - PAD - (across - column) * (crateW + 1), y: y + h - 6 - crateH - level * (crateH + 1), w: crateW, h: crateH },
+      })
+    })
+  }
+  return { room: r, box, label, floor, workers, crates, more: landed.length - crates.length }
 }
 
 /** A room, its workers and its landed crates, as `placed` puts them. */
@@ -328,14 +462,15 @@ function room(placed: PlacedRoom): string {
   const { room: r, box } = placed
   const style = roomStyle(r.index)
   const { x, y, w, h } = box
-  const floorY = y + h - 34
+  const floorY = placed.floor
+  const floorH = y + h - floorY
   let out =
     `<g><title>${esc(roomWords(r))}</title>` +
-    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${h}" rx="8" fill="${style.wall}"/>` +
-    `<rect x="${n(x)}" y="${n(floorY)}" width="${n(w)}" height="34" rx="8" fill="${style.floor}"/>` +
+    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="8" fill="${style.wall}"/>` +
+    `<rect x="${n(x)}" y="${n(floorY)}" width="${n(w)}" height="${n(floorH)}" rx="8" fill="${style.floor}"/>` +
     `<rect x="${n(x)}" y="${n(floorY)}" width="${n(w)}" height="10" fill="${style.floor}"/>` +
     `<rect x="${n(x)}" y="${n(floorY)}" width="${n(w)}" height="2" fill="${style.edge}" opacity=".5"/>` +
-    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${h}" rx="8" fill="none" stroke="${style.edge}"/>` +
+    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="8" fill="none" stroke="${style.edge}"/>` +
     `<use href="#${style.icon}" x="${n(x + 7)}" y="${n(y + 6)}" width="12" height="12"/>` +
     placed.label.lines
       .map(
@@ -421,35 +556,133 @@ export function afterRefusal(snapshot: Snapshot): Snapshot {
   }
 }
 
-/** The map's height for a snapshot. */
-function layout(snapshot: Snapshot) {
-  const list = rooms(snapshot)
-  const top = list.slice(0, Math.ceil(list.length / 2))
-  const bottom = list.slice(top.length)
-  return { list, top, bottom }
+/** One row of rooms: its rooms, each one's width, and the height they share. */
+type Band = { rooms: Room[]; widths: number[]; h: number }
+
+/** The units across the map that a row of `count` rooms shares, its gaps taken off. */
+function bandRoom(count: number): number {
+  return WIDTH - 2 * INSET - GAP * Math.max(0, count - 1)
 }
 
 /**
- * The boxes of one row of rooms, each as wide as the work it holds, inside
- * the map's width with its inset, and each as tall as the row's longest
- * name needs (0119): one line more of name, one line taller.
+ * The width a room asks of its row (0153): its desks on one row at the
+ * least width, and its name's longest word on one line, never under
+ * `ROOM_MIN` nor over the map. A room of many desks asks the whole row,
+ * and wraps them.
  */
-function row(list: Room[], y: number): [Room, Box][] {
-  const gap = 8
+function roomWant(r: Room, least: Least): number {
+  const desks = r.runs.filter(atDesk).length
+  const word = Math.max(0, ...r.name.split(/\s+/).map(nameTextWidth))
+  return Math.min(bandRoom(1), Math.max(ROOM_MIN, NAME.left + NAME.right + word + 1, 2 * PAD + Math.max(1, desks) * least.w))
+}
+
+/** Whether `list` fits one row of rooms, each at the width it asks. */
+function fitsBand(list: Room[], least: Least): boolean {
+  return list.reduce((sum, r) => sum + roomWant(r, least), 0) <= bandRoom(list.length) + 1e-9
+}
+
+/**
+ * The rooms in rows (0153), in the conductor's order: as few rows as hold
+ * every room at the width it asks, and two at least for two rooms or more
+ * (one above the hub, one below, as before). The rooms are spread evenly
+ * over the rows where that fits, else each row takes the rooms it can.
+ */
+function intoBands(list: Room[], least: Least): Room[][] {
+  const greedy: Room[][] = []
+  for (const r of list) {
+    const last = greedy[greedy.length - 1]
+    if (last !== undefined && fitsBand([...last, r], least)) last.push(r)
+    else greedy.push([r])
+  }
+  const count = Math.max(greedy.length, Math.min(2, list.length))
+  const per = Math.ceil(list.length / count)
+  const even: Room[][] = []
+  for (let i = 0; i < list.length; i += per) even.push(list.slice(i, i + per))
+  return even.every(chunk => fitsBand(chunk, least)) ? even : greedy
+}
+
+/**
+ * One row of rooms, each as wide as the work it holds (its share of the
+ * row by desk count), but none narrower than it asks: the rooms that
+ * would be take what they ask, and the others share the rest. Each is as
+ * tall as the row's tallest needs (0119: one line more of name, one line
+ * taller; 0153: one row more of desks, one row taller).
+ */
+function band(list: Room[], least: Least): Band {
   // A room is never so narrow that a worker's emote covers its name.
   const weights = list.map(r => Math.max(1.4, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
-  const sum = weights.reduce((a, b) => a + b, 0)
-  const room = WIDTH - 2 * INSET - gap * Math.max(0, list.length - 1)
-  const widths = list.map((_, i) => (room * weights[i]!) / sum)
-  const lines = Math.max(1, ...list.map((r, i) => nameLines(r.name, nameWidth(widths[i]!)).length))
-  const h = ROOM_HEIGHT + NAME.line * (lines - 1)
+  const wants = list.map(r => roomWant(r, least))
+  const held = list.map(() => false)
+  let widths = wants
+  for (let pass = 0; pass <= list.length; pass++) {
+    const rest = bandRoom(list.length) - wants.reduce((sum, want, i) => sum + (held[i] ? want : 0), 0)
+    const sum = weights.reduce((total, weight, i) => total + (held[i] ? 0 : weight), 0)
+    widths = wants.map((want, i) => (held[i] ? want : (rest * weights[i]!) / sum))
+    const short = widths.findIndex((width, i) => !held[i] && width < wants[i]! - 1e-9)
+    if (short < 0) break
+    held[short] = true
+  }
+  const h = Math.max(...list.map((r, i) => roomNeed(r, widths[i]!, least)))
+  return { rooms: list, widths, h }
+}
+
+/** The boxes of a row of rooms at `y`, inside the map's width with its inset. */
+function bandBoxes(b: Band, y: number): [Room, Box][] {
   let x = INSET
-  return list.map((r, i) => {
-    const w = widths[i]!
-    const box: Box = { x, y, w, h }
-    x += w + gap
+  return b.rooms.map((r, i) => {
+    const w = b.widths[i]!
+    const box: Box = { x, y, w, h: b.h }
+    x += w + GAP
     return [r, box]
   })
+}
+
+/**
+ * Where the map's parts go, for desks no smaller than `least`: the rows
+ * of rooms, half of them (the first, for an odd count) above the hub and
+ * the rest below it, and the map's height.
+ */
+function stack(list: Room[], least: Least) {
+  const bands = intoBands(list, least).map(chunk => band(chunk, least))
+  const above = Math.ceil(bands.length / 2)
+  const boxes: [Room, Box][] = []
+  // Room above the top rooms for a thread's arc and its bubble.
+  let y = 38
+  bands.slice(0, above).forEach((b, i) => {
+    if (i > 0) y += GAP
+    boxes.push(...bandBoxes(b, y))
+    y += b.h
+  })
+  // The hub's ring a few units clear of the rooms above and below it
+  // (0119: they shared a border).
+  const hubY = y + HUB_R + HUB_GAP
+  y = hubY + HUB_R + HUB_GAP
+  bands.slice(above).forEach((b, i) => {
+    if (i > 0) y += GAP
+    boxes.push(...bandBoxes(b, y))
+    y += b.h
+  })
+  const roomsEnd = bands.length > above ? y : hubY + 40
+  return { boxes, hubY, height: roomsEnd + 2 }
+}
+
+/**
+ * The map's arrangement on a map drawn `mapWidth` CSS pixels wide
+ * (0153). A desk's least height in map units depends a little on the
+ * map's height in pixels (a button loses up to a percent of it), which
+ * depends on the desks' rows: settled in a few passes, the height only
+ * ever growing.
+ */
+function arrange(snapshot: Snapshot, mapWidth: number) {
+  const list = rooms(snapshot)
+  let tall = 0
+  for (let pass = 0; ; pass++) {
+    const least = leastDesk(mapWidth, tall)
+    const made = stack(list, least)
+    const px = Math.round((mapWidth * made.height) / WIDTH)
+    if (px <= tall || pass >= 8) return { ...made, least }
+    tall = px
+  }
 }
 
 /** What the map says, for a reader that can't see it. */
@@ -458,27 +691,9 @@ export function mapAlt(snapshot: Snapshot): string {
   return [head, ...rooms(snapshot).map(roomWords)].join('; ')
 }
 
-/** A row's height: its rooms' (each grown for its row's longest name), or none for no rooms. */
-function rowHeight(list: Room[]): number {
-  return row(list, 0)[0]?.[1].h ?? 0
-}
-
-/** Where the map's parts go down its height. */
-function heights(snapshot: Snapshot) {
-  const { top, bottom } = layout(snapshot)
-  // Room above the top rooms for a thread's arc and its bubble.
-  const topY = 38
-  // The hub's ring a few units clear of the rooms above and below it
-  // (0119: they shared a border).
-  const hubY = topY + rowHeight(top) + HUB_R + HUB_GAP
-  const bottomY = hubY + HUB_R + HUB_GAP
-  const roomsEnd = bottom.length > 0 ? bottomY + rowHeight(bottom) : hubY + 40
-  return { topY, hubY, bottomY, height: roomsEnd + 2 }
-}
-
-/** How tall the map is for each unit of its width. */
-export function mapAspect(snapshot: Snapshot): number {
-  return heights(snapshot).height / WIDTH
+/** How tall the map is for each unit of its width, drawn `mapWidth` CSS pixels wide. */
+export function mapAspect(snapshot: Snapshot, mapWidth: number): number {
+  return arrange(snapshot, mapWidth).height / WIDTH
 }
 
 /**
@@ -488,17 +703,19 @@ export function mapAspect(snapshot: Snapshot): number {
  */
 export type MapPlace = { width: number; height: number; hubY: number; rooms: PlacedRoom[] }
 
-/** Where everything on the map goes, a pure function of the snapshot. */
-export function placeMap(snapshot: Snapshot): MapPlace {
-  const { top, bottom } = layout(snapshot)
-  const { topY, hubY, bottomY, height } = heights(snapshot)
-  const rooms = [...row(top, topY), ...row(bottom, bottomY)].map(([r, box]) => placeRoom(r, box))
-  return { width: WIDTH, height, hubY, rooms }
+/**
+ * Where everything on the map goes, a pure function of the snapshot and
+ * of the width the map is drawn at, in CSS pixels (0153: as `mapWidthFor`
+ * gives it), which sets the least size of a desk.
+ */
+export function placeMap(snapshot: Snapshot, mapWidth: number): MapPlace {
+  const { boxes, hubY, height, least } = arrange(snapshot, mapWidth)
+  return { width: WIDTH, height, hubY, rooms: boxes.map(([r, box]) => placeRoom(r, box, least)) }
 }
 
 /** Each worker at a desk and its hit area, in the map's own units: what the pane lays a button over. */
-export function hitMap(snapshot: Snapshot): { item: string; hit: Box }[] {
-  return placeMap(snapshot).rooms.flatMap(r => r.workers.map(w => ({ item: w.item, hit: w.hit })))
+export function hitMap(snapshot: Snapshot, mapWidth: number): { item: string; hit: Box }[] {
+  return placeMap(snapshot, mapWidth).rooms.flatMap(r => r.workers.map(w => ({ item: w.item, hit: w.hit })))
 }
 
 /** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
@@ -550,18 +767,20 @@ function percent(part: number, whole: number): number {
 /**
  * The buttons over a map drawn `mapWidth` by `mapHeight` CSS pixels, one
  * per worker or desk that `pressable` allows (a worker to open, or a
- * snag's empty desk, 0089), in the order they are painted: farthest from the map's top-left first (the lower row of rooms,
- * then the right), so no Box, which takes the pointer over all it spans,
- * covers a button painted before it.
+ * snag's empty desk, 0089), in the order they are painted: farthest from
+ * the map's top-left first (the lower row of rooms, then the room at the
+ * right, then in a room its lower row of desks, then the desk at the
+ * right), so no Box, which takes the pointer over all it spans, covers a
+ * button painted before it.
  */
 export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number, pressable: (run: Run) => boolean): HitButton[] {
-  const place = placeMap(snapshot)
+  const place = placeMap(snapshot, mapWidth)
   const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
   const columns = mapWidth / PX_PER_COLUMN
   return place.rooms
-    .flatMap(r => r.workers)
+    .flatMap(r => r.workers.map(w => ({ ...w, box: r.box })))
     .filter(w => pressable(w.run))
-    .sort((a, b) => b.hit.y + b.hit.h - (a.hit.y + a.hit.h) || b.hit.x + b.hit.w - (a.hit.x + a.hit.w))
+    .sort((a, b) => b.box.y - a.box.y || b.box.x - a.box.x || b.hit.y - a.hit.y || b.hit.x - a.hit.x)
     .map(({ item, run, hit }) => {
       const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]
       const card = {
@@ -607,9 +826,9 @@ export function cardSvg(width: number, height: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#FFFFFF" fill-opacity="0.01"/></svg>`
 }
 
-/** The studio map, as one SVG document. */
-export function mapSvg(snapshot: Snapshot): string {
-  const place = placeMap(snapshot)
+/** The studio map, as one SVG document, laid out for the width it is drawn at in CSS pixels. */
+export function mapSvg(snapshot: Snapshot, mapWidth: number): string {
+  const place = placeMap(snapshot, mapWidth)
   const { height, hubY, rooms: placed } = place
   const cx = WIDTH / 2
   const boxes = new Map(placed.map(p => [p.room.name, p.box]))
