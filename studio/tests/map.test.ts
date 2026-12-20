@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, MAP_MIN, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, asksAutoUpdate, capLine, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, SKETCH, withSessions } from './fixtures'
@@ -426,4 +426,21 @@ test('a room\'s long name wraps inside its room and is drawn whole, its room gro
   expect(word.join('')).toBe('Supercalifragilisticexpialidocious')
   for (const line of word) expect(nameTextWidth(line)).toBeLessThanOrEqual(40)
   expect(nameLines('Lighting', nameWidth(100))).toEqual(['Lighting'])
+})
+
+test('the progress ring stands a few px clear of the rooms above and below it, at each pane width (0119)', async () => {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, LONG_NAMES]) {
+    const place = placeMap(board)
+    const source = mapSvg(board)
+    // The hub drawn where the layout puts it, its disc the ring's outer edge.
+    expect(source).toContain(`cy="${place.hubY}" r="${HUB_R}"`)
+    for (const columns of [30, 60, 83, 120]) {
+      const k = mapWidthFor(columns) / place.width
+      for (const { box } of place.rooms) {
+        // Half the 1-unit border outside each box.
+        const gap = box.y < place.hubY ? place.hubY - HUB_R - (box.y + box.h + 0.5) : box.y - 0.5 - (place.hubY + HUB_R)
+        expect(gap * k).toBeGreaterThanOrEqual(2.5)
+      }
+    }
+  }
 })

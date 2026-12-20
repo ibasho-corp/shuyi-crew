@@ -355,13 +355,19 @@ function room(placed: PlacedRoom): string {
   return out
 }
 
+/** The hub's outer radius: its dark disc, which its glowing ring fills to the edge. */
+export const HUB_R = 37
+
+/** The units between the hub's ring and the rooms above and below it (0119): a few px at any pane width. */
+export const HUB_GAP = 5
+
 /** The hub: one ring segment per piece in its state's colour, and the count. */
 function hub(snapshot: Snapshot, cx: number, cy: number): string {
   const runs = snapshot.runs
   const r = 29
   const c = 2 * Math.PI * r
   let out =
-    `<circle cx="${cx}" cy="${cy}" r="37" fill="#2C2C2A"/>` +
+    `<circle cx="${cx}" cy="${cy}" r="${HUB_R}" fill="#2C2C2A"/>` +
     `<circle class="gl" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#7F77DD" stroke-width="16" opacity=".25"/>`
   if (runs.length > 0) {
     const seg = c / runs.length
@@ -462,8 +468,10 @@ function heights(snapshot: Snapshot) {
   const { top, bottom } = layout(snapshot)
   // Room above the top rooms for a thread's arc and its bubble.
   const topY = 38
-  const hubY = topY + rowHeight(top) + 38
-  const bottomY = hubY + 38
+  // The hub's ring a few units clear of the rooms above and below it
+  // (0119: they shared a border).
+  const hubY = topY + rowHeight(top) + HUB_R + HUB_GAP
+  const bottomY = hubY + HUB_R + HUB_GAP
   const roomsEnd = bottom.length > 0 ? bottomY + rowHeight(bottom) : hubY + 40
   return { topY, hubY, bottomY, height: roomsEnd + 2 }
 }

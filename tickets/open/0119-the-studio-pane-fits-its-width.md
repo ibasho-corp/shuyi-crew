@@ -86,7 +86,7 @@ narrow one, with four groups whose names are as long as the ones above.
 - [x] The Up next bar and its chips have a gap between them.
 - [x] No dashed ring is drawn on the default level (the test that wanted
       one now refuses it).
-- [ ] The rooms' bottom border and the progress ring have a gap
+- [x] The rooms' bottom border and the progress ring have a gap
       between them at three pane widths (a test).
 - [ ] Nick signs off on the screenshots.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
@@ -101,13 +101,9 @@ narrow one, with four groups whose names are as long as the ones above.
 
 ## Progress
 
-Paused 2026-12-19 by the conductor (workers' coordination fixed first).
-Done: the code, the tests (`claude plugin test studio`: 59 pass; `claude
-plugin validate --strict studio` passes), fmt and clippy clean, the
-notes. Left: nextest/doc/deny re-run, push to PR #120's branch
-(`git push origin HEAD:claude/studio-as-mod-4058e4`), #120's title and
-body to `[0119] <title>`, Nick's sign-off on the screenshots, then
-`ticket done`, report and land.
+Resumed 2026-12-20 after the coordination pause, `origin/main` merged.
+The fifth fault is done. Left: rule 9, the push to #120, Nick's
+sign-off, then `ticket done`.
 
 ## Completion notes
 
@@ -131,6 +127,10 @@ body to `[0119] <title>`, Nick's sign-off on the screenshots, then
   sit in one column with `rowGap` 0.2 cells (about 4 px on the
   desktop). A spacing step (`xs`) is no gap at all down on the terminal
   and in VS Code, so a number it is.
+- **The hub's gap** (the fifth fault): the hub's disc (`HUB_R`, 37
+  units) now stands `HUB_GAP` (5 units) clear of the rows above and
+  below it, where it touched them; about 8 px at 83 columns, 3 px at
+  30.
 - **The ring**: the dashed ring around the default level's knob is gone;
   "default" under it stays.
 
@@ -138,7 +138,9 @@ Guard: `map.test.ts`'s "every room, its border included, lies inside
 the map at each pane width" fails a room past the map's edge at 30, 60,
 83 or 120 columns on every fixture; "a room's long name wraps" fails a
 name line wider than its room; the slider test refuses
-`stroke-dasharray`; `pane.test.tsx`'s Up next test fails without the
+`stroke-dasharray`; "the progress ring stands a few px clear" fails a
+gap under 2.5 px between the hub and any room at 30 to 120 columns;
+`pane.test.tsx`'s Up next test fails without the
 gap.
 
 Follow-ups: none
