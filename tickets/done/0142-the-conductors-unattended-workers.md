@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: ["0042"]
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0142 — The conductor's unattended workers
@@ -118,7 +118,7 @@ None.
 - [x] `status` lists kept worktrees with their disk use and any open
       detached step; a failed item's worktree survives the wave, and a
       landed one with uncommitted changes is not removed.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -130,31 +130,8 @@ None.
 
 ## Progress
 
-All of the Scope is written, tested and committed, with `main` at
-0153's merge (`de927281`, which has 0120's too) merged in. Nothing is
-pushed and no PR is open. Left, in order:
-
-1. Rule 9's checks on the whole workspace. After the last merge only
-   the tests nearest the changes were run (27 passed); fmt, clippy and
-   `cargo deny check` passed before it, and the whole suite then had
-   one failure, since fixed (`deadline`'s guard on `detach.rs`). Tick
-   the last acceptance box when they pass.
-2. `cargo xtask ticket done 0142` (the completion notes below are
-   written; trim this note to what still holds), then commit.
-3. The report (`work-report/v1`), `shuyi-crew report`, `shuyi-crew
-   land`. If `land` answers queued (exit 3), say so: never push around
-   it.
-4. The PR: a draft with `Waits on: #<0128's PR> (builds-on)` while
-   0128 hasn't landed (agreed: it lands first, on `hook.rs` and
-   `tests/hook.rs`); after it merges: merge `origin/main`, run the
-   checks, `gh pr ready`. 0120 (#126) and 0153 (#129) have landed and
-   are merged in, so nothing waits on them.
-5. `@coderabbitai review` once, after the last planned push with the
-   checks green (the PR is past rule 10's count).
-
-After this branch's merges of `main`, the last `shuyi-crew release` was
-before 0120's: if `land`'s claim check names a file this ticket didn't
-change (ticket 0145's false claims), run it then.
+Done: every acceptance criterion is met and rule 9's checks pass on the
+whole workspace with `main` at `de927281` merged in.
 
 ## Completion notes
 
