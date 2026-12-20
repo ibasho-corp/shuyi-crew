@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, PX_PER_COLUMN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg } from '../hooks/map'
 import type { Box } from '../hooks/map'
 import { LEVELS, asksAutoUpdate, capLine, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
-import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, MINE, NO_COURSE, NO_GOAL, SKETCH, withSessions } from './fixtures'
+import { BETWEEN, CROWDED, CROWDED_DESKS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, SKETCH, withSessions } from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 test('the map at the largest board stays under one Svg\'s limit', async () => {
@@ -235,7 +235,7 @@ test('the guard fails a worker moved without its hit area', async () => {
 test('each button over the map is its hit area scaled, painted so none covers another\'s (0086)', async () => {
   for (const board of [SKETCH, LARGEST, CROWDED].map(withSessions)) {
     for (const columns of [40, 83, 120]) {
-      const mapWidth = Math.max(240, Math.floor(columns * PX_PER_COLUMN))
+      const mapWidth = mapWidthFor(columns)
       const place = placeMap(board)
       const mapHeight = Math.round((mapWidth * place.height) / WIDTH)
       const buttons = hitButtons(board, mapWidth, mapHeight, run => run.session != null)
@@ -316,7 +316,9 @@ test('the slider\'s layout places each stop and the knob: on the level set, else
     const def = sliderSvg(width, unset.index, true)
     expect(svgWords(def)).toContain('default')
     expect(svgWords(def)).toContain('Director, the default')
-    expect(def).toContain('stroke-dasharray')
+    // No dashed ring on the default (0119: Nick's review): "default" under it says so.
+    expect(def).not.toContain('stroke-dasharray')
+    expect(sliderSvg(width, unset.index, true, false)).not.toContain('stroke-dasharray')
     // The desktop's drawing leaves the knob and the fill to its region: a ring on every stop, no dot, the default's mark kept.
     const bare = sliderSvg(width, unset.index, true, false)
     expect(bare.match(/ r="4"/g)).toHaveLength(LEVELS.length)
@@ -371,4 +373,74 @@ test('the auto-update ask is for a copy a marketplace installed, once, and never
   expect(asksAutoUpdate(cached, undefined, true)).toBe(false)
   expect(asksAutoUpdate('/home/n/.claude/dev-mods/x/shuyi-studio', undefined, false)).toBe(false)
   expect(asksAutoUpdate('D:/crew/studio', undefined, false)).toBe(false)
+})
+
+test('every room, its border included, lies inside the map at each pane width (0119\'s guard)', async () => {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, CROWDED, BETWEEN, CROWDED_DESKS, LONG_NAMES]) {
+    const place = placeMap(board)
+    for (const columns of [30, 60, 83, 120]) {
+      const mapWidth = mapWidthFor(columns)
+      // The map leaves the pane's scrollbar its room, never wider than the body.
+      expect(mapWidth).toBeLessThanOrEqual(columns * PX_PER_COLUMN - RIGHT_MARGIN)
+      const k = mapWidth / place.width
+      for (const { box } of place.rooms) {
+        // A border 1 unit wide, drawn centred on the box's edge.
+        expect((box.x - 0.5) * k).toBeGreaterThanOrEqual(0)
+        expect((box.x + box.w + 0.5) * k).toBeLessThanOrEqual(mapWidth + 1e-9)
+        expect(box.y + box.h).toBeLessThanOrEqual(place.height)
+      }
+    }
+  }
+  // A pane that says nothing of its width still gets a map.
+  expect(mapWidthFor(undefined)).toBe(MAP_MIN)
+  expect(mapWidthFor(0)).toBe(MAP_MIN)
+})
+
+test('a room\'s long name wraps inside its room and is drawn whole, its room grown to hold it (0119)', async () => {
+  const place = placeMap(LONG_NAMES)
+  const source = mapSvg(LONG_NAMES)
+  const long = place.rooms.find(r => r.room.name.length === 40)
+  expect(long).not.toBe(undefined)
+  for (const { room, box, label, workers } of place.rooms) {
+    // Every word of the name, in order, on its lines.
+    expect(label.lines.join(' ')).toBe(room.name)
+    label.lines.forEach((line, i) => {
+      // Each line inside the room: from after the icon to short of its right edge.
+      expect(box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(box.x + box.w)
+      expect(source).toContain(`y="${Math.round((box.y + 16 + 13 * i) * 100) / 100}" font-size="11" font-weight="500"`)
+      expect(svgWords(source)).toContain(line)
+    })
+    // The lines above the room's desks, and the room as tall as its row's longest name needs.
+    expect(label.bottom).toBeLessThanOrEqual(box.y + box.h - 34)
+    for (const w of workers) expect(w.hit.y).toBeGreaterThanOrEqual(label.bottom)
+  }
+  expect(long!.label.lines.length).toBeGreaterThan(1)
+  // Rooms in one row share a height, so their floors line up.
+  const tops = new Map<number, number>()
+  for (const { box } of place.rooms) {
+    if (tops.has(box.y)) expect(tops.get(box.y)).toBe(box.h)
+    tops.set(box.y, box.h)
+  }
+  // A word wider than a line is broken, never clipped.
+  const word = nameLines('Supercalifragilisticexpialidocious', 40)
+  expect(word.join('')).toBe('Supercalifragilisticexpialidocious')
+  for (const line of word) expect(nameTextWidth(line)).toBeLessThanOrEqual(40)
+  expect(nameLines('Lighting', nameWidth(100))).toEqual(['Lighting'])
+})
+
+test('the progress ring stands a few px clear of the rooms above and below it, at each pane width (0119)', async () => {
+  for (const board of [SKETCH, LARGEST, NO_GOAL, NO_COURSE, LONG_NAMES]) {
+    const place = placeMap(board)
+    const source = mapSvg(board)
+    // The hub drawn where the layout puts it, its disc the ring's outer edge.
+    expect(source).toContain(`cy="${place.hubY}" r="${HUB_R}"`)
+    for (const columns of [30, 60, 83, 120]) {
+      const k = mapWidthFor(columns) / place.width
+      for (const { box } of place.rooms) {
+        // Half the 1-unit border outside each box.
+        const gap = box.y < place.hubY ? place.hubY - HUB_R - (box.y + box.h + 0.5) : box.y - 0.5 - (place.hubY + HUB_R)
+        expect(gap * k).toBeGreaterThanOrEqual(2.5)
+      }
+    }
+  }
 })
