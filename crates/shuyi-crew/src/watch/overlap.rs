@@ -638,7 +638,7 @@ mod tests {
     // they were (`read_all`).
     #[test]
     fn unrelated_histories_have_no_fork_and_a_git_failure_is_an_error() {
-        let (dir, _store) = store("fork");
+        let (dir, store) = store("fork");
         let git = |args: &[&str]| {
             let out = git::run(&dir, args).unwrap_or_else(|e| panic!("{e}"));
             assert!(out.status.success(), "git {args:?}: {out:?}");
@@ -670,6 +670,25 @@ mod tests {
         let mut notes = Vec::new();
         assert!(read_all(&dir, &runs, Some("no-such-ref"), None, &mut notes).is_empty());
         assert!(notes[0].contains("overlaps are kept"), "{notes:?}");
+        // And the journal keeps the pair's overlap: no `overlap-cleared`
+        // for a run left unread, though it is live.
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let open = Kind::Overlap {
+            a: "a".to_owned(),
+            b: "b".to_owned(),
+            resources: strings(&["path:x.txt"]),
+            uncommitted: vec![],
+            add_add: vec![],
+            mechanical: vec![],
+        };
+        lock.append(open, &writer())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut read = read_all(&dir, &runs, Some("no-such-ref"), None, &mut notes);
+        read.insert("b".to_owned(), changes(&[("x.txt", false, false)], None));
+        let live: BTreeSet<String> = ["a".to_owned(), "b".to_owned()].into();
+        let written = journal(&lock, &writer(), &read, &live, 1, |_, _| false);
+        assert_eq!(written.map(|w| w.len()), Ok(0));
+        drop(lock);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
