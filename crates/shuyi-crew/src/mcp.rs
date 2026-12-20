@@ -27,7 +27,7 @@ use crate::status;
 
 /// The `mcp` lines of the help.
 pub const HELP: &str = "\
-  shuyi-crew mcp                  Shuyi Studio's MCP server for Codex, on
+\x20 shuyi-crew mcp                  Shuyi Studio's MCP server for Codex, on
                                   stdin and stdout: the terminal's status
                                   line from the store alone (a dot per
                                   piece, \"3 of 13 landed\", \"1 needs you\");

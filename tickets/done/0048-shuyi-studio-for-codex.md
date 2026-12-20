@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0044", "0046"]
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0048 — Shuyi Studio for Codex
@@ -234,8 +234,12 @@ lands second keeps both sides' entries, all in the one-line form.
 
 Coordinated: told 0042 (`a321f459d7a54468f`), 0119 (`ace503cd4bb917cf6`),
 0120 (`a8c44c2383a8dc054`) and 0121 (`a3ca95e4c4801247d`) before the
-first edit after the pause; agreed the shared `codex.json` split with
-0042; released 43 claims that merging `origin/main` had taken (0145).
+first edit after the pause, and their replacement workers
+(`af1664050172d43c4`, `a9db088016537b004`, `aa4f80406250a2be0`,
+`aa47ea55c0a253918`) before its next edit; agreed the shared
+`codex.json` split with 0042, no order; 0120 adds one line to
+`main.rs`'s SUBCOMMANDS, a plain merge; released 43 claims that merging
+`origin/main` had taken (0145).
 
 Follow-ups: 0140 (Studio checked in a real Codex, needs Nick's sign-in),
 0145 (a merge of main claims only the branch's own paths), 3751 and
