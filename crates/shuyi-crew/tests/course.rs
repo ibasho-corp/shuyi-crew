@@ -981,3 +981,392 @@ fn a_step_fetches_origin_for_a_project_landing_by_pull_request() {
         git(&dir, &["rev-parse", "origin/main"])
     );
 }
+
+// ---- A speculative item is told what it was scored against (0125) ---------
+
+/// `ready` share the `Semantic` resource `save-format` at 300 permille,
+/// the score from which an item runs only as speculative, each writing a
+/// file of its own; committed, so the checkout stays clean for `land`.
+fn sharing(dir: &Path, ready: &[&str]) {
+    for id in ready {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [{"id": "save-format", "kind": {"Semantic": 300}, "reasons": ["named"]}],
+        });
+        write(dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "--quiet", "-m", "footprints"]);
+}
+
+/// `item`'s worker, in `worktree`: its file committed, its report
+/// journaled.
+fn work(worktree: &Path, item: &str) {
+    fs::create_dir_all(worktree.join("src")).unwrap_or_else(|e| panic!("{e}"));
+    write(worktree, &format!("src/{item}.rs"), "// done\n");
+    git(worktree, &["add", "."]);
+    git(worktree, &["commit", "--quiet", "-m", item]);
+    let report = json!({
+        "schema": "shuyi-crew/work-report/v1",
+        "item": item,
+        "failed": [], "skipped": [], "unverified": [], "outside_scope": [],
+        "changed": [format!("src/{item}.rs")],
+        "acceptance": [{"line": "it works", "result": "pass", "ref": "test a"}],
+        "questions": [], "proposed": [],
+        "subagents": {"total": 0, "most_at_once": 0},
+        "problems": [],
+    });
+    let file = worktree.with_extension("report.json");
+    fs::write(&file, report.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    ok(
+        worktree,
+        &["report", item, "--file", &file.to_string_lossy()],
+    );
+}
+
+/// The item section of `item`'s pack.
+fn item_section(dir: &Path, item: &str) -> String {
+    ok(dir, &["context", item, "--section", "item"])
+}
+
+/// `step` admits 0001 clean and 0002 and 0003 as speculative: their
+/// starts carry `scored_against`, with the items and the resource they
+/// share, and their briefs and `context` say it; 0001's say nothing of
+/// it. 0002 lands while 0001 still runs, exit 0, with no hold and no
+/// draft; then 0003's `context` names 0002 and what it changed, until
+/// 0003's branch has merged it (ticket 0125).
+#[test]
+fn a_speculative_item_is_told_what_it_was_scored_against_and_lands_when_it_passes() {
+    let dir = folder("speculative");
+    let ids = ["0001", "0002", "0003"];
+    project(&dir, &launchable(), &ids);
+    sharing(&dir, &ids);
+    let first = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&first["launches"]), ids, "{first}");
+    let launches = first["launches"].as_array().cloned().unwrap_or_default();
+    let speculative: Vec<bool> = launches
+        .iter()
+        .map(|l| l["speculative"].as_bool().unwrap_or_default())
+        .collect();
+    assert_eq!(speculative, [false, true, true], "{first}");
+    let starts: Vec<Value> = events(&dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "start")
+        .collect();
+    assert_eq!(starts[0].get("scored_against"), None, "{}", starts[0]);
+    assert_eq!(
+        starts[1]["scored_against"],
+        json!([{"item": "0001", "resources": ["save-format"]}])
+    );
+    let third = starts[2]["scored_against"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let against: Vec<&str> = third.iter().filter_map(|a| a["item"].as_str()).collect();
+    assert_eq!(against, ["0001", "0002"], "{}", starts[2]);
+    // The journal's schema takes the new field.
+    for start in &starts {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/journal-event.v1.json");
+        let schema: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")))
+                .unwrap_or_else(|e| panic!("{e}"));
+        let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+        assert!(validator.is_valid(start), "{start}");
+    }
+
+    let brief = |n: usize| {
+        let path = launches[n]["brief"].as_str().unwrap_or_default();
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    assert!(!brief(0).contains("Speculative"), "{}", brief(0));
+    assert!(
+        brief(1).contains("- **Speculative:** you were scored against `0001` on `save-format`."),
+        "{}",
+        brief(1)
+    );
+    assert!(
+        brief(1).contains("merge `main` then (`git merge main`)"),
+        "{}",
+        brief(1)
+    );
+    assert!(!item_section(&dir, "0001").contains("Speculative"));
+    let pack = ok(&dir, &["context", "0002"]);
+    assert!(
+        pack.contains("you were scored against `0001` on `save-format`"),
+        "{pack}"
+    );
+    assert!(!pack.contains("Landed first"), "{pack}");
+
+    // 0002 lands while 0001, which it was scored against, still runs.
+    let worktree = |n: usize| PathBuf::from(launches[n]["worktree"].as_str().unwrap_or_default());
+    work(&worktree(1), "0002");
+    // `acked` asserts exit 0: no hold, no queue.
+    let said = acked(&worktree(1), &["land", "0002"]);
+    assert!(said.starts_with("landed 0002 on main"), "{said}");
+    ok(&worktree(1), &["journal", "finish", "0002", "landed"]);
+
+    // 0003 is told 0002 landed and what it changed, until it merges main.
+    let told = item_section(&dir, "0003");
+    assert!(
+        told.contains("- **Landed first:** `0002` landed (E"),
+        "{told}"
+    );
+    assert!(
+        told.contains("it changed none of the files you share"),
+        "{told}"
+    );
+    assert!(told.contains("Merge `main` now"), "{told}");
+    assert!(!item_section(&dir, "0002").contains("Landed first"));
+    // A list of changed files that can't be read is said, never taken as
+    // no shared change.
+    let paths = events(&dir)
+        .into_iter()
+        .rev()
+        .find(|e| e["kind"] == "report" && e["item"] == "0002")
+        .and_then(|e| e["paths"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let kept = PathBuf::from(git(&dir, &["rev-parse", "--git-common-dir"]));
+    let kept = if kept.is_absolute() {
+        kept
+    } else {
+        dir.join(kept)
+    };
+    fs::remove_file(kept.join("shuyi-crew").join(&paths))
+        .unwrap_or_else(|e| panic!("{paths}: {e}"));
+    let unread = item_section(&dir, "0003");
+    assert!(unread.contains("can't be read"), "{unread}");
+    assert!(!unread.contains("changed none"), "{unread}");
+    git(&worktree(2), &["merge", "--quiet", "--no-edit", "main"]);
+    let merged = item_section(&dir, "0003");
+    assert!(!merged.contains("Landed first"), "{merged}");
+    assert!(
+        merged.contains("you were scored against `0001`"),
+        "{merged}"
+    );
+}
+
+/// `course --add` joins items to the course in force (ticket 0120): the
+/// title, the other groups and their lines stay; a new group is named; the
+/// added item runs, no longer held off the course.
+#[test]
+fn an_added_item_joins_the_course_and_keeps_its_words() {
+    let dir = folder("add");
+    project(&dir, &milestone(), &["0001", "0004"]);
+    acked(
+        &dir,
+        &[
+            "course",
+            "0002",
+            "--title",
+            "3D rendering",
+            "--group",
+            "lighting=0001,0002",
+        ],
+    );
+    acked(&dir, &["groups", "--line", "lighting=after your answer"]);
+    assert_eq!(code(&plan(&dir, "2"), "0004"), "off-course");
+    let said = acked(
+        &dir,
+        &["course", "--add", "0004", "--group", "The sound=0004"],
+    );
+    assert!(
+        said.starts_with("course E") && said.contains(": added 0004 to 3D rendering: 3 items now"),
+        "{said}"
+    );
+    assert!(
+        said.contains("groups: lighting (2), The sound (1)"),
+        "{said}"
+    );
+    assert!(said.contains("0004  audio  runs now"), "{said}");
+    let added = events(&dir)
+        .into_iter()
+        .find(|e| e["kind"] == "course-added")
+        .unwrap_or_else(|| panic!("no course-added event"));
+    assert_eq!(added["items"], json!(["0004"]));
+    // The course keeps its goal and title; its groups and line stand.
+    let status = ok(&dir, &["status"]);
+    assert!(status.contains("course       3D rendering ("), "{status}");
+    assert!(
+        status.contains("groups       lighting (0001, 0002): after your answer; The sound (0004)"),
+        "{status}"
+    );
+    assert_eq!(plan(&dir, "2")["run"], json!(["0001", "0004"]));
+    // A group named again keeps what it holds: the added item joins it.
+    let said = acked(
+        &dir,
+        &["course", "--add", "0003", "--group", "lighting=0003"],
+    );
+    assert!(
+        said.contains("groups: lighting (3), The sound (1)"),
+        "{said}"
+    );
+    let status = ok(&dir, &["status"]);
+    assert!(
+        status.contains(
+            "groups       lighting (0001, 0002, 0003): after your answer; The sound (0004)"
+        ),
+        "{status}"
+    );
+    // Added again, nothing is written; an id no item has is refused.
+    for args in [
+        &["course", "--add", "0004", "--ack", "R1"][..],
+        &["course", "--add", "0009", "--ack", "R1"],
+    ] {
+        let out = crew(&dir, args);
+        assert_ne!(out.status.code(), Some(0), "{out:?}");
+    }
+    // Without a course, `--add` is refused.
+    acked(&dir, &["course", "--end"]);
+    let read = read_id(&dir);
+    let out = crew(&dir, &["course", "--add", "0004", "--ack", &read]);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no course is in force"),
+        "{out:?}"
+    );
+}
+
+/// An item given a branch as it joins (ticket 0120) starts on that branch:
+/// no new branch from `main`, and its brief names the branch and its pull
+/// request, so its worker pushes there and opens none.
+#[test]
+fn an_item_given_a_branch_starts_on_it_and_its_brief_names_its_pull_request() {
+    let dir = folder("add-branch");
+    project(&dir, &launchable(), &["0001", "0002"]);
+    git(&dir, &["branch", "review-120"]);
+    acked(&dir, &["course", "0001"]);
+    let said = acked(
+        &dir,
+        &[
+            "course",
+            "--add",
+            "0002",
+            "--branch",
+            "0002=review-120",
+            "--pr",
+            "0002=120",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+        ],
+    );
+    assert!(
+        said.contains("branch 0002  `review-120` (pull request #120)"),
+        "{said}"
+    );
+    let answer = step_answer(said.lines().last().unwrap_or_default());
+    let launch = answer["launches"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["item"] == "0002"))
+        .unwrap_or_else(|| panic!("no launch of 0002: {answer}"))
+        .clone();
+    assert_eq!(launch["branch"], "review-120");
+    let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
+    assert_eq!(git(&worktree, &["branch", "--show-current"]), "review-120");
+    // No branch of the graph's name was made.
+    assert_eq!(git(&dir, &["branch", "--list", "t0002-x"]), "");
+    let brief = launch["brief"].as_str().unwrap_or_default();
+    let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{brief}: {e}"));
+    assert!(
+        brief.contains("- **Your branch was given:** `review-120` already carries your item."),
+        "{brief}"
+    );
+    assert!(brief.contains("its pull request is #120"), "{brief}");
+    let start = events(&dir)
+        .into_iter()
+        .find(|e| e["kind"] == "start" && e["item"] == "0002")
+        .unwrap_or_else(|| panic!("no start of 0002"));
+    assert_eq!(start["branch"], "review-120");
+    // The other item starts on its own branch, from `main`, without a brief
+    // line of a given branch.
+    let other = answer["launches"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["item"] == "0001"))
+        .unwrap_or_else(|| panic!("no launch of 0001: {answer}"));
+    assert_eq!(other["branch"], "t0001-x");
+    // A branch neither here nor on origin is refused, and nothing written.
+    let added = |dir: &Path| {
+        events(dir)
+            .iter()
+            .filter(|e| e["kind"] == "course-added")
+            .count()
+    };
+    let before = added(&dir);
+    let read = read_id(&dir);
+    let out = crew(
+        &dir,
+        &[
+            "course",
+            "--add",
+            "0003",
+            "--branch",
+            "0003=nowhere",
+            "--ack",
+            &read,
+        ],
+    );
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("is neither this clone's nor `origin/nowhere`"),
+        "{out:?}"
+    );
+    assert_eq!(added(&dir), before);
+}
+
+/// A fresh read id.
+fn read_id(dir: &Path) -> String {
+    let charter = ok(dir, &["charter"]);
+    charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id in:\n{charter}"))
+        .to_owned()
+}
+
+/// An item whose ticket only its branch carries, not `main` (ticket 0120),
+/// is read from that branch: planned, and started there.
+#[test]
+fn an_item_only_its_branch_carries_is_planned_and_started() {
+    let dir = folder("add-branch-only");
+    project(&dir, &launchable(), &["0001"]);
+    // `main` lists 0001-0004; the branch carries 0005 too.
+    git(&dir, &["switch", "--quiet", "-c", "t0005-x"]);
+    let mut graph = launchable();
+    if let Some(items) = graph["items"].as_array_mut() {
+        items.push(json!({"id": "0005", "title": "five", "branch": "t0005-x",
+                          "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"}));
+    }
+    write(&dir, "graph.json", &graph.to_string());
+    ready_now(&dir, &["0001", "0005"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "Ticket 0005"]);
+    git(&dir, &["switch", "--quiet", "main"]);
+    acked(&dir, &["course", "0001"]);
+    // The checkout doesn't know 0005: a plain add is refused.
+    let out = crew(&dir, &["course", "--add", "0005", "--ack", "R1"]);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let said = acked(
+        &dir,
+        &[
+            "course",
+            "--add",
+            "0005",
+            "--branch",
+            "0005=t0005-x",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+        ],
+    );
+    assert!(said.contains("0005  five  runs now"), "{said}");
+    let answer = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&answer["launches"]), ["0001", "0005"], "{answer}");
+    let launch = &answer["launches"][1];
+    assert_eq!(launch["branch"], "t0005-x");
+    let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
+    assert!(worktree.join("fp/0005.json").is_file());
+}

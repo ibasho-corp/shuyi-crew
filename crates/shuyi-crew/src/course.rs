@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use shuyi_crew::answers::{self, GraphItem, GraphV1, HumanV1};
@@ -37,9 +37,7 @@ use crate::patch;
 use crate::plan;
 use crate::refusal;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{
-    Event, GivenBranch, Group, Kind, Store, Writer, open_starts, start_item,
-};
+use crate::store::{Event, GivenBranch, Group, Kind, Store, Writer, open_starts, start_item};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -57,6 +55,22 @@ pub const HELP: &str = "\
                                   --harness: then runs `step` and prints its
                                   answer, the first launches, as the last
                                   line (ticket 0102)
+  shuyi-crew course --add <id>... [--group <name>=<id>,<id>...]...
+            [--branch <item>=<branch>]... [--pr <item>=<n>]...
+            [--harness <h> [--agents <n>]] --ack R<n>
+                                  add items to the course in force, each
+                                  with every open item it waits on, keeping
+                                  its goal, title, groups and lines; a
+                                  --group puts its ids in that group,
+                                  beside the ones it has (a new name adds
+                                  a group). --branch: the item
+                                  already has a branch (its worktree is
+                                  made there now, read for an item only
+                                  that branch carries), and `step` starts
+                                  it there, never on a new branch; --pr:
+                                  that branch's open pull request, which
+                                  the worker's brief names (ticket 0120).
+                                  --branch and --pr go alone too
   shuyi-crew course --end --ack R<n>
                                   end the course: every ready item again
   shuyi-crew course --report      the end report, for the user: what landed,
@@ -84,6 +98,9 @@ pub const HELP: &str = "\
 /// The arguments of these subcommands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Args {
+    /// Add items to the course in force, or give items their branch
+    /// (ticket 0120).
+    Add(Added),
     /// Set a course.
     Course {
         goal: Vec<String>,
@@ -116,6 +133,11 @@ impl Args {
     pub fn call(&self) -> String {
         match self {
             Args::Course { goal, .. } => format!("course {}", goal.join(" ")),
+            Args::Add(added) if added.ids.is_empty() => {
+                let items: Vec<&str> = added.branches.iter().map(|b| b.item.as_str()).collect();
+                format!("course --branch {}", items.join(" "))
+            }
+            Args::Add(added) => format!("course --add {}", added.ids.join(" ")),
             Args::End => "course --end".to_owned(),
             Args::Report => "course --report".to_owned(),
             Args::Mode(Attention::HandsOff) => "mode hands-off".to_owned(),
@@ -130,15 +152,18 @@ impl Args {
     /// words the user can't read as theirs: an item id, a branch, a path
     /// or a hold code (ticket 0045's `plain::check`).
     pub fn no_credential(&self) -> Result<(), String> {
-        if let Args::Course { title, groups, .. } = self {
-            if let Some(title) = title {
-                secret::refuse("`--title`", title)?;
-                plain("`--title`", title)?;
-            }
-            for group in groups {
-                secret::refuse("`--group`", &group.name)?;
-                plain("`--group`'s name", &group.name)?;
-            }
+        let (title, groups) = match self {
+            Args::Course { title, groups, .. } => (title.as_ref(), groups),
+            Args::Add(added) => (None, &added.groups),
+            _ => return Ok(()),
+        };
+        if let Some(title) = title {
+            secret::refuse("`--title`", title)?;
+            plain("`--title`", title)?;
+        }
+        for group in groups {
+            secret::refuse("`--group`", &group.name)?;
+            plain("`--group`'s name", &group.name)?;
         }
         Ok(())
     }
@@ -194,9 +219,22 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 fn course_flags(mut words: &[&str]) -> Result<Args, String> {
     let (mut goal, mut fill, mut title, mut groups) = (Vec::new(), false, None, Vec::new());
     let (mut harness, mut agents) = (None, None);
+    let (mut add, mut branches, mut prs) = (false, Vec::new(), Vec::new());
     loop {
         words = match words {
             [] => break,
+            ["--add", rest @ ..] => {
+                add = true;
+                rest
+            }
+            ["--branch", pair, rest @ ..] => {
+                branches.push(given_branch(pair)?);
+                rest
+            }
+            ["--pr", pair, rest @ ..] => {
+                prs.push(given_pr(pair)?);
+                rest
+            }
             ["--harness", h, rest @ ..] if harness.is_none() => {
                 harness = Some((*h).to_owned());
                 rest
@@ -234,11 +272,38 @@ fn course_flags(mut words: &[&str]) -> Result<Args, String> {
             }
         };
     }
-    if goal.is_empty() {
-        return Err("`course` takes a goal: a milestone, ids, or a range".to_owned());
-    }
     if agents.is_some() && harness.is_none() {
         return Err("`--agents` goes with `--harness <h>`".to_owned());
+    }
+    for (item, pr) in prs {
+        let given = branches
+            .iter_mut()
+            .find(|b: &&mut GivenBranch| b.item == item)
+            .ok_or_else(|| format!("`--pr {item}={pr}` goes with `--branch {item}=<branch>`"))?;
+        given.pr = Some(pr);
+    }
+    if add || (!branches.is_empty() && goal.is_empty()) {
+        if fill || title.is_some() {
+            return Err(
+                "`--add` keeps the course's title and --fill: set a new course to change them"
+                    .to_owned(),
+            );
+        }
+        if add && goal.is_empty() {
+            return Err("`--add` takes the ids to add".to_owned());
+        }
+        return Ok(Args::Add(Added {
+            ids: added_ids(&goal)?,
+            groups,
+            branches,
+            harness: harness.map(|h| (h, agents)),
+        }));
+    }
+    if !branches.is_empty() {
+        return Err("`--branch` and `--pr` go with `--add`, or alone".to_owned());
+    }
+    if goal.is_empty() {
+        return Err("`course` takes a goal: a milestone, ids, or a range".to_owned());
     }
     Ok(Args::Course {
         goal,
@@ -247,6 +312,56 @@ fn course_flags(mut words: &[&str]) -> Result<Args, String> {
         groups,
         harness: harness.map(|h| (h, agents)),
     })
+}
+
+/// The ids `course --add` names: each word, or each part of `a,b`.
+fn added_ids(words: &[String]) -> Result<Vec<String>, String> {
+    let ids: Vec<String> = words
+        .iter()
+        .flat_map(|w| w.split(','))
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    for id in &ids {
+        check_id(id)?;
+    }
+    Ok(ids)
+}
+
+/// `<item>=<branch>` as a given branch.
+fn given_branch(text: &str) -> Result<GivenBranch, String> {
+    let bad = || format!("`--branch` is `<item>=<branch>`, not `{text}`");
+    let (item, branch) = text.split_once('=').ok_or_else(bad)?;
+    check_id(item)?;
+    let refused = branch.is_empty()
+        || branch.starts_with('-')
+        || branch.contains("..")
+        || branch
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c));
+    if refused {
+        return Err(bad());
+    }
+    Ok(GivenBranch {
+        item: item.to_owned(),
+        branch: branch.to_owned(),
+        pr: None,
+    })
+}
+
+/// `<item>=<n>` as a pull request's number.
+fn given_pr(text: &str) -> Result<(String, u64), String> {
+    let bad = || format!("`--pr` is `<item>=<number>`, not `{text}`");
+    let (item, n) = text.split_once('=').ok_or_else(bad)?;
+    check_id(item)?;
+    let n = n
+        .trim_start_matches('#')
+        .parse::<u64>()
+        .ok()
+        .filter(|&n| n > 0)
+        .ok_or_else(bad)?;
+    Ok((item.to_owned(), n))
 }
 
 /// The most bytes of a course's title.
@@ -338,6 +453,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 println!("{line}");
             }
         }
+        Args::Add(added) => add(root, config, &store, &writer, added)?,
         Args::End => {
             let event = store.lock()?.append(Kind::CourseEnded {}, &writer)?;
             println!(
@@ -372,6 +488,306 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
         Args::SignOff { item, branch } => sign_off(root, config, &store, &writer, &item, branch)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What `course --add` adds (ticket 0120).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    /// The ids to add: none when the call only gives branches.
+    pub ids: Vec<String>,
+    /// The groups it names, each with the ids that join it.
+    pub groups: Vec<Group>,
+    /// The branches given, each with its pull request, if one was named.
+    pub branches: Vec<GivenBranch>,
+    /// The harness to run `step` for after it, and its agent count.
+    pub harness: Option<(String, Option<u32>)>,
+}
+
+/// `course --add`: items joined to the course in force, each with every
+/// open item it waits on that the course doesn't hold, and branches given
+/// for items that already have one. Each given branch's worktree is made
+/// first, so an item only that branch carries is read there; nothing is
+/// written when any check fails.
+fn add(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    writer: &Writer,
+    added: Added,
+) -> Result<(), String> {
+    let events = store.events()?;
+    let course = now(&events).ok_or_else(|| {
+        "no course is in force: set one with `course <goal>`; nothing is written".to_owned()
+    })?;
+    let branches = give(root, config, &course, &added)?;
+    let (listing, _) = listing_given(root, config, &branches)?;
+    let listing = listing.ok_or_else(|| {
+        format!(
+            "`course` needs `commands.graph` in `{}`: the command that lists every open item, ready or not (docs/course.md)",
+            crate::config::FILE
+        )
+    })?;
+    let (new, waves, outside) = joining(&course, &listing, &added.ids)?;
+    let on = |id: &String| course.items.contains(id) || new.contains(id);
+    for g in &added.groups {
+        if let Some(id) = g.items.iter().find(|id| !on(id)) {
+            return Err(format!(
+                "group `{}` names {id}, which isn't on the course; nothing is written",
+                g.name
+            ));
+        }
+    }
+    for b in &added.branches {
+        if !on(&b.item) {
+            return Err(format!(
+                "`--branch` names {}, which isn't on the course: add it with `--add {}`; \
+                 nothing is written",
+                b.item, b.item
+            ));
+        }
+    }
+    if new.is_empty() && added.branches.is_empty() && added.groups.is_empty() {
+        return Err(format!(
+            "{} {} on the course already: nothing is written",
+            added.ids.join(", "),
+            if added.ids.len() == 1 { "is" } else { "are" }
+        ));
+    }
+    // The groups are joined under the lock, so a `groups` call that came
+    // meanwhile isn't undone.
+    let lock = store.lock()?;
+    let groups = joined(&crate::groups::in_force(&lock.events()?), &added.groups);
+    let event = lock.append(
+        Kind::CourseAdded {
+            items: new.clone(),
+            groups,
+            outside,
+            branches: added.branches,
+        },
+        writer,
+    )?;
+    drop(lock);
+    let (step, planned) = match added.harness {
+        Some((harness, agents)) => {
+            let (line, planned) = crate::step::after_with(root, config, &harness, agents);
+            (Some(line), planned)
+        }
+        None => (None, None),
+    };
+    let planned = match planned {
+        Some(planned) => planned,
+        None => plan::wave(root, config, None, None)?,
+    };
+    let events = store.events()?;
+    let after = now(&events).unwrap_or(course);
+    let groups = crate::groups::in_force(&events);
+    print!(
+        "{}",
+        added_answer(&event, (&after, &groups), &waves, &planned.plan, &listing)
+    );
+    if let Some(line) = step {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// Each branch `added` gives, its worktree made (so an item only that
+/// branch carries can be read there), and the course's given branches with
+/// them: the last given for an item stands. A branch for an item neither
+/// on the course nor added is refused before any worktree is made.
+fn give(
+    root: &Path,
+    config: &Config,
+    course: &Now,
+    added: &Added,
+) -> Result<Vec<GivenBranch>, String> {
+    for given in &added.branches {
+        if !course.items.contains(&given.item) && !added.ids.contains(&given.item) {
+            return Err(format!(
+                "`--branch` names {}, which isn't on the course: add it with `--add {}`; \
+                 nothing is written",
+                given.item, given.item
+            ));
+        }
+    }
+    let mut branches = course.branches.clone();
+    for given in &added.branches {
+        crate::step::worktree(root, config, &given.item, &given.branch, true)?;
+        branches.retain(|b| b.item != given.item);
+        branches.push(given.clone());
+    }
+    Ok(branches)
+}
+
+/// What joins a course: the new items, each with its wave, and the new
+/// ids outside the listing.
+type Joining = (Vec<String>, Vec<(ItemId, u32)>, Vec<String>);
+
+/// What `ids` add to `course`: each with every open item it waits on,
+/// unfolded as a goal is, less what the course holds already.
+fn joining(course: &Now, listing: &GraphV1, ids: &[String]) -> Result<Joining, String> {
+    if ids.is_empty() {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    }
+    let ids = goal_ids(listing, ids)?;
+    let opens: Vec<Open> = listing.items.iter().map(open_of).collect();
+    let unfolded = unfold(&opens, &ids).map_err(|e| format!("nothing added: {e}"))?;
+    let new: Vec<String> = unfolded
+        .items()
+        .iter()
+        .map(|i| i.0.clone())
+        .filter(|i| !course.items.contains(i))
+        .collect();
+    let waves: Vec<(ItemId, u32)> = unfolded
+        .waves
+        .iter()
+        .filter(|(i, _)| new.contains(&i.0))
+        .cloned()
+        .collect();
+    let outside: Vec<String> = unfolded
+        .outside
+        .iter()
+        .map(|i| i.0.clone())
+        .filter(|i| !course.outside.contains(i))
+        .collect();
+    Ok((new, waves, outside))
+}
+
+/// The groups `course --add` records for the ones it `named`: each with
+/// the items it has in `force` and, after them, the ids named for it, so
+/// adding to a group never drops what it holds. A `groups` event revises a
+/// group whole; an addition only grows one (an item named moves to it).
+fn joined(force: &shuyi_crew_plan::Grouping, named: &[Group]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for g in named {
+        let at = groups.iter().position(|have| have.name == g.name);
+        let at = at.unwrap_or_else(|| {
+            let items = force
+                .groups
+                .iter()
+                .find(|have| have.name == g.name)
+                .map_or_else(Vec::new, |have| have.items.clone());
+            groups.push(Group {
+                name: g.name.clone(),
+                items,
+            });
+            groups.len() - 1
+        });
+        for id in &g.items {
+            if !groups[at].items.contains(id) {
+                groups[at].items.push(id.clone());
+            }
+        }
+    }
+    groups
+}
+
+/// `course --add`'s answer: what it added to which course, the course's
+/// groups now, each added item with its wave and what the plan does with
+/// it, and each branch it gave.
+fn added_answer(
+    event: &Event,
+    (course, groups): (&Now, &shuyi_crew_plan::Grouping),
+    waves: &[(ItemId, u32)],
+    plan: &shuyi_crew_plan::Plan,
+    listing: &GraphV1,
+) -> String {
+    let mut out = String::new();
+    let Kind::CourseAdded {
+        items,
+        outside,
+        branches,
+        ..
+    } = &event.kind
+    else {
+        return out;
+    };
+    let named = course.title.as_deref().unwrap_or(&course.goal);
+    let what = if items.is_empty() {
+        "nothing added".to_owned()
+    } else {
+        format!("added {}", items.join(", "))
+    };
+    let _ = writeln!(
+        out,
+        "course {}: {what} to {named}: {} items now",
+        event.id,
+        course.items.len()
+    );
+    let counts: Vec<(&str, usize)> = groups
+        .groups
+        .iter()
+        .map(|g| (g.name.as_str(), g.items.len()))
+        .collect();
+    groups_line(&mut out, &counts);
+    item_lines(&mut out, waves, plan, listing);
+    for b in branches {
+        let pr =
+            b.pr.map_or_else(String::new, |n| format!(" (pull request #{n})"));
+        let _ = writeln!(
+            out,
+            "branch {}  `{}`{pr}: `step` starts it there, never on a new branch",
+            b.item, b.branch
+        );
+    }
+    if !outside.is_empty() {
+        let _ = writeln!(
+            out,
+            "waits outside the listing (never planned here): {}",
+            outside.join(", ")
+        );
+    }
+    out
+}
+
+/// The `groups:` line of `groups`, each a name and how many items it
+/// holds, when there are any.
+fn groups_line(out: &mut String, groups: &[(&str, usize)]) {
+    if !groups.is_empty() {
+        let list: Vec<String> = groups
+            .iter()
+            .map(|(name, items)| format!("{name} ({items})"))
+            .collect();
+        let _ = writeln!(out, "groups: {}", list.join(", "));
+    }
+}
+
+/// A line per item of `waves`: its wave, title and what the plan does with
+/// it now (runs, or its hold and why).
+fn item_lines(
+    out: &mut String,
+    waves: &[(ItemId, u32)],
+    plan: &shuyi_crew_plan::Plan,
+    listing: &GraphV1,
+) {
+    let title_of = |id: &str| {
+        listing
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .and_then(|i| i.title.clone())
+            .unwrap_or_default()
+    };
+    for (id, wave) in waves {
+        let state = if plan.run.contains(id) {
+            "runs now".to_owned()
+        } else if plan.speculative.contains(id) {
+            "runs now, speculative".to_owned()
+        } else if let Some(held) = plan.held.iter().find(|h| h.item == *id) {
+            let reason = held
+                .why
+                .line
+                .split_once(" waits: ")
+                .map_or(held.why.line.as_str(), |(_, r)| r);
+            format!(
+                "held ({}): {reason}",
+                shuyi_crew_plan::code_word(held.why.code)
+            )
+        } else {
+            "running".to_owned()
+        };
+        let _ = writeln!(out, "wave {wave}  {id}  {}  {state}", title_of(&id.0));
+    }
 }
 
 /// `sign-off <item>`: the user's sign-off on its result at its patch now.
@@ -433,13 +849,76 @@ pub const fn attention_word(attention: Attention) -> &'static str {
     }
 }
 
-/// The project's `graph` answer, when its `shuyi-crew.ron` names one.
+/// The project's `graph` answer, when its `shuyi-crew.ron` names one,
+/// with each item of the course in force that only its given branch
+/// carries (ticket 0120), read from that branch's worktree.
 pub fn listing(root: &Path, config: &Config) -> Result<Option<GraphV1>, String> {
+    Ok(listing_elsewhere(root, config)?.0)
+}
+
+/// [`listing`], and the worktree each item only its branch carries was
+/// read in: `plan` reads its `items` and `footprint` there too.
+pub fn listing_elsewhere(root: &Path, config: &Config) -> Result<Elsewhere, String> {
+    let events = Store::open(root)?.events()?;
+    let branches = now(&events).map_or_else(Vec::new, |c| c.branches);
+    listing_given(root, config, &branches)
+}
+
+/// A listing, and the worktree each item only its given branch carries
+/// was read in.
+pub type Elsewhere = (Option<GraphV1>, BTreeMap<String, PathBuf>);
+
+/// The project's `graph` in `root`, and each item of `branches` it doesn't
+/// list read from `graph` in that item's worktree, when one is made: its
+/// branch carries an item the checkout doesn't have yet. A worktree whose
+/// `graph` fails, or doesn't list the item, is said on standard error and
+/// passed over.
+fn listing_given(
+    root: &Path,
+    config: &Config,
+    branches: &[GivenBranch],
+) -> Result<Elsewhere, String> {
+    let mut elsewhere = BTreeMap::new();
+    let Some(mut listing) = graph_in(root, config)? else {
+        return Ok((None, elsewhere));
+    };
+    for given in branches {
+        if listing.items.iter().any(|i| i.id == given.item) {
+            continue;
+        }
+        let Ok(dir) = crate::step::worktree_path(root, &given.item) else {
+            continue;
+        };
+        if !dir.is_dir() {
+            continue;
+        }
+        let entry = graph_in(&dir, config).and_then(|l| {
+            l.and_then(|l| l.items.into_iter().find(|i| i.id == given.item))
+                .ok_or_else(|| format!("its `graph` there lists no {}", given.item))
+        });
+        match entry {
+            Ok(entry) => {
+                listing.items.push(entry);
+                elsewhere.insert(given.item.clone(), dir);
+            }
+            Err(e) => eprintln!(
+                "shuyi-crew: warning: {} isn't read from its branch `{}` ({}): {e}",
+                given.item,
+                given.branch,
+                dir.display()
+            ),
+        }
+    }
+    Ok((Some(listing), elsewhere))
+}
+
+/// The project's `graph` answer, run in `dir`.
+fn graph_in(dir: &Path, config: &Config) -> Result<Option<GraphV1>, String> {
     let Some(template) = &config.commands.graph else {
         return Ok(None);
     };
     let command = ProjectCommand::new("commands.graph", template, &[]);
-    let listing: GraphV1 = answers::read(&command.json(root)?).map_err(|e| {
+    let listing: GraphV1 = answers::read(&command.json(dir)?).map_err(|e| {
         format!(
             "{} printed a graph that isn't graph v1 (docs/shuyi-crew-ron.md): {e}",
             command.name()
@@ -525,7 +1004,8 @@ pub struct Now {
     pub fill: bool,
     /// The conductor's title.
     pub title: Option<String>,
-    /// The conductor's groups.
+    /// The conductor's groups, as the course was set: the ones in force
+    /// are `groups::in_force`'s.
     pub groups: Vec<Group>,
     /// The ids outside the listing its items wait on.
     pub outside: Vec<String>,
@@ -544,7 +1024,9 @@ impl Now {
 }
 
 /// The course in force: the last `course`, unless a `course-ended` came
-/// after it, with each `course-added` after it folded in (ticket 0120).
+/// after it, with each `course-added` after it folded in (ticket 0120):
+/// its items, its `outside` and its branches. The groups in force are
+/// `groups::in_force`'s, which reads the additions' groups too.
 pub fn now(events: &[Event]) -> Option<Now> {
     let at = events
         .iter()
@@ -553,9 +1035,9 @@ pub fn now(events: &[Event]) -> Option<Now> {
     for e in &events[at + 1..] {
         let Kind::CourseAdded {
             items,
-            groups,
             outside,
             branches,
+            ..
         } = &e.kind
         else {
             continue;
@@ -569,28 +1051,6 @@ pub fn now(events: &[Event]) -> Option<Now> {
             if !now.outside.contains(id) {
                 now.outside.push(id.clone());
             }
-        }
-        if !groups.is_empty() {
-            let start: Vec<(String, Vec<String>)> = now
-                .groups
-                .iter()
-                .map(|g| (g.name.clone(), g.items.clone()))
-                .collect();
-            let change = shuyi_crew_plan::Change {
-                groups: groups
-                    .iter()
-                    .map(|g| (g.name.clone(), g.items.clone()))
-                    .collect(),
-                lines: Vec::new(),
-            };
-            now.groups = shuyi_crew_plan::merge(&start, &[change])
-                .groups
-                .into_iter()
-                .map(|g| Group {
-                    name: g.name,
-                    items: g.items,
-                })
-                .collect();
         }
         for given in branches {
             now.branches.retain(|b| b.item != given.item);
@@ -928,41 +1388,12 @@ fn answer(
             "nothing off it runs (no --fill)"
         }
     );
-    if !groups.is_empty() {
-        let list: Vec<String> = groups
-            .iter()
-            .map(|g| format!("{} ({})", g.name, g.items.len()))
-            .collect();
-        let _ = writeln!(out, "groups: {}", list.join(", "));
-    }
-    let title_of = |id: &str| {
-        listing
-            .items
-            .iter()
-            .find(|i| i.id == id)
-            .and_then(|i| i.title.clone())
-            .unwrap_or_default()
-    };
-    for (id, wave) in waves {
-        let state = if plan.run.contains(id) {
-            "runs now".to_owned()
-        } else if plan.speculative.contains(id) {
-            "runs now, speculative".to_owned()
-        } else if let Some(held) = plan.held.iter().find(|h| h.item == *id) {
-            let reason = held
-                .why
-                .line
-                .split_once(" waits: ")
-                .map_or(held.why.line.as_str(), |(_, r)| r);
-            format!(
-                "held ({}): {reason}",
-                shuyi_crew_plan::code_word(held.why.code)
-            )
-        } else {
-            "running".to_owned()
-        };
-        let _ = writeln!(out, "wave {wave}  {id}  {}  {state}", title_of(&id.0));
-    }
+    let counts: Vec<(&str, usize)> = groups
+        .iter()
+        .map(|g| (g.name.as_str(), g.items.len()))
+        .collect();
+    groups_line(&mut out, &counts);
+    item_lines(&mut out, waves, plan, listing);
     if !outside.is_empty() {
         let _ = writeln!(
             out,
@@ -1266,6 +1697,54 @@ mod tests {
         let now = now(&events).unwrap_or_else(|| panic!("no course"));
         assert_eq!(now.title.as_deref(), Some("3D rendering"));
         assert_eq!(now.groups[0].name, "lighting");
+        // An addition joins its items, groups and branches to the course in
+        // force, keeping its title (ticket 0120).
+        let added = event(
+            3,
+            Kind::CourseAdded {
+                items: vec!["2".to_owned()],
+                groups: vec![Group {
+                    name: "shadows".to_owned(),
+                    items: vec!["2".to_owned()],
+                }],
+                outside: Vec::new(),
+                branches: vec![GivenBranch {
+                    item: "2".to_owned(),
+                    branch: "b".to_owned(),
+                    pr: Some(7),
+                }],
+            },
+        );
+        let grown = super::now(&[course(1), added.clone()]).unwrap_or_else(|| panic!("none"));
+        assert_eq!(grown.items, ["1", "2"]);
+        assert_eq!(grown.title.as_deref(), Some("3D rendering"));
+        let force = crate::groups::in_force(&[course(1), added.clone()]);
+        let names: Vec<&str> = force.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["lighting", "shadows"]);
+        // A group named on an addition keeps what it holds: the new ids
+        // join it, and an id named twice is there once.
+        let group_of = |name: &str, ids: &[&str]| Group {
+            name: name.to_owned(),
+            items: ids.iter().map(|i| (*i).to_owned()).collect(),
+        };
+        let groups = joined(
+            &force,
+            &[
+                group_of("lighting", &["3"]),
+                group_of("sky", &["4"]),
+                group_of("lighting", &["3", "5"]),
+            ],
+        );
+        assert_eq!(
+            groups,
+            [
+                group_of("lighting", &["1", "3", "5"]),
+                group_of("sky", &["4"])
+            ]
+        );
+        assert_eq!(grown.branch_of("2").and_then(|b| b.pr), Some(7));
+        // A new course starts anew.
+        assert!(super::now(&[course(1), added, course(4)]).is_some_and(|c| c.branches.is_empty()));
         let ended = [course(1), event(2, Kind::CourseEnded {})];
         assert_eq!(super::now(&ended), None);
         assert_eq!(attention(&[]), Attention::Attended);
@@ -1344,6 +1823,50 @@ mod tests {
             Some(Err(_))
         ));
         assert!(matches!(parse(&["mode", "away"]), Some(Err(_))));
+        // Adding (ticket 0120): ids, groups, a branch and its pull request.
+        assert_eq!(
+            parse(&[
+                "course",
+                "--add",
+                "0119,0120",
+                "--group",
+                "The pane's polish=0119",
+                "--branch",
+                "0119=review/120",
+                "--pr",
+                "0119=#120",
+            ]),
+            Some(Ok(Args::Add(Added {
+                ids: vec!["0119".to_owned(), "0120".to_owned()],
+                groups: vec![Group {
+                    name: "The pane's polish".to_owned(),
+                    items: vec!["0119".to_owned()],
+                }],
+                branches: vec![GivenBranch {
+                    item: "0119".to_owned(),
+                    branch: "review/120".to_owned(),
+                    pr: Some(120),
+                }],
+                harness: None,
+            })))
+        );
+        assert!(matches!(
+            parse(&["course", "--branch", "0119=b"]),
+            Some(Ok(Args::Add(added))) if added.ids.is_empty()
+        ));
+        for bad in [
+            &["course", "--add"][..],
+            &["course", "--add", "1", "--title", "t"],
+            &["course", "--add", "1", "--fill"],
+            &["course", "3D", "--branch", "1=b"],
+            &["course", "--add", "1", "--pr", "1=2"],
+            &["course", "--branch", "1=-b"],
+            &["course", "--branch", "1=a b"],
+            &["course", "--branch", "1=b", "--pr", "1=x"],
+        ] {
+            assert!(matches!(parse(bad), Some(Err(_))), "{bad:?}");
+        }
+        assert!(gated(&["course", "--add", "1"]));
         assert_eq!(parse(&["plan"]), None);
         assert!(gated(&["course", "3D"]));
         assert!(gated(&["course", "--end"]));

@@ -93,7 +93,8 @@ Each line is a JSON object, its schema
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
-  `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`, and `land-lock`,
+  `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`,
+  `overlap` and `overlap-cleared` (the watcher's, ticket 0126), and `land-lock`,
   `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
   and `push-main`, a landing's
   ([`land.md`](land.md)), and `charter-read`, `ack` and `compacted`,
@@ -101,12 +102,21 @@ Each line is a JSON object, its schema
   `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
   3708, below), and `course`, `course-ended`, `mode`, `sign-off`,
   `retry`, `failed-cleared` and `done-refused`, a course's and the
-  user's ([`course.md`](course.md), ticket 3732), and `groups`, the
+  user's ([`course.md`](course.md), ticket 3732), and `course-added`,
+  the items the user adds to a course and the branches given for them
+  ([`course.md`](course.md#adding-to-a-course), ticket 0120), and `groups`, the
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
   `answered`, a `session` or a `finish` of its start), each with its own
   fields (the schema).
+- A `start` that `step` made for an item the plan admitted as
+  speculative carries `scored_against` (ticket 0125): each item of its
+  `Soft` edges, with the resources the pair shares (`path:<path>` for a
+  file, else the resource's id; empty when the score came from a shared
+  word). A clean item's start has none. Its brief and `context` name
+  them; it lands when it passes, before or after them, and nothing
+  holds its landing.
 - A branch works one item at a time (ticket 0014). `start` on a branch
   with an open start of the same item journals nothing and prints that
   start's id, so a worker resumed mid-item takes no second slot of the
@@ -235,7 +245,11 @@ state-changing call ([`charter.md`](charter.md)):
   A `--line` target is a group in force after the call's own groups,
   else an item the store knows; any other is refused.
 - **The groups in force** are the last `course` event's (its `--group`s)
-  revised by each `groups` event after it; a new course starts anew,
+  revised by each `groups` event after it, and by each `course-added`
+  event's groups the same way (`course --add --group`, ticket 0120: the
+  event holds each group it names whole, the items it held and the ones
+  that joined it, and the others and every line stand); a new course
+  starts anew,
   and with no course in force the `groups` events after the last
   `course-ended` stand alone. With a course in force, a group naming an
   item off it is refused.
@@ -253,7 +267,10 @@ state-changing call ([`charter.md`](charter.md)):
 
 Tickets name about a third of the files they end up touching, so a
 claim made up front misses most of a run. A run claims a resource when
-it first writes it:
+it is about to commit it (staging alone claims nothing); an edit never
+claims (3731), but the
+watcher sees two runs on one resource before either commits
+(*Overlaps before a commit*, below):
 
 ```text
 shuyi-crew claim --staged       claim what the staged paths write
@@ -686,6 +703,53 @@ ends by writing its time to `watch.pass` in the store, and `status`'s
 clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
 so a watcher that died is seen, never read as "no conflicts".
 
+### Overlaps before a commit
+
+A merge of the tips sees only what is committed; a session of
+uncommitted work is invisible to it (ticket 0126). So each pass also
+reads, for each live run with a worktree in this clone, the paths it
+changes now: committed since its fork with the base (`git diff
+--name-status <fork> HEAD`), and staged, unstaged and untracked, not
+ignored (`git status --porcelain -z --untracked-files=all`). A file a
+commit changed and a later one put back changes nothing; one a commit of
+the range touched (`git log --name-only <fork>..HEAD`) counts as
+committed even when its last change is uncommitted. A run whose
+worktree isn't a folder here is left out; one that git can't read (its
+fork with the base included, but for git's documented "no common
+commit"), whose worktree is on another branch, or whose `resources`
+command fails, is a note, and its pairs keep their state: a run's files
+alone would read an overlap on a listed resource as gone. The worktrees are read before the store's lock is taken.
+The paths are mapped to resources by the project's `resources` command,
+as a claim's are: each path is its own `path:<path>`, and a listed
+resource counts for a run only when one of its `paths` is one of the
+run's (a command that lists a resource whatever it is given names none
+of them). The worker's `work-report.json` at its worktree's root, which
+every run writes, and a nested repository are left out.
+
+Two runs changing one resource is an `overlap` event naming both
+branches and the shared `resources`; of them, `uncommitted` lists those
+one side changes only uncommitted (no commit of its range touches its
+paths in it), `add_add` those holding a path both sides added (absent at
+the fork, present in both: a tracked file deleted and written again is
+not one), and `mechanical` those only `regenerated` on both sides and
+deleted by neither, which `land` rewrites; each left out when empty. One
+event per pair state, as for `conflict`: a pass that sees the same
+state writes nothing. When the pair no longer shares a resource, an
+`overlap-cleared` follows; when a side is no longer a live run, its
+`why` says which. A sub-agent's branch and its parent are one run, never
+a pair. A state journaled before a side's open start (a run that
+ended, and a new one on its branch) is no state of these runs, so the
+pair is journaled anew. A pair another pass journaled after this pass
+read the worktrees is left to that pass, so two passes at once never
+write two states of one pair from readings out of order; the next pass
+reads again. Nothing is claimed or refused: this only tells. Another clone's
+working trees are never read, only its pushed branches, as above.
+
+An `overlap` ends `watch --until-event`; the conductor tells both runs,
+which agree an owner of the shared file before either commits it
+([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
+An `overlap-cleared` wakes no one.
+
 The watcher only reports. Pausing a run on a conflict is the
 conductor's (3708), which reads the event.
 
@@ -693,7 +757,7 @@ conductor's (3708), which reads the event.
 (ticket 3708): `E<n>` is the conductor's last handled event, and the
 watcher exits 0 at the first pass after which the journal holds an
 event with a later id of a kind the conduct skill acts on (`conflict`,
-`cleared`, `finish`, `outcome-unknown`, `problem`, `resolved`,
+`cleared`, `overlap`, `finish`, `outcome-unknown`, `problem`, `resolved`,
 `report`, `rework`, `land-step`, `refused`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
 run. It prints those events, a line each. An event already there when

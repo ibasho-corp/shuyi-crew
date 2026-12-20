@@ -11,20 +11,24 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::Value;
 use shuyi_crew::answers::{self, Footprint, ItemV1};
 use shuyi_crew_plan::{
-    JOURNAL_EVENTS, PACK_BUDGET, PackInput, Part, ReadId, Section, item_text, pack_digest,
-    read_since, short,
+    JOURNAL_EVENTS, PACK_BUDGET, PATH, PackInput, Part, ReadId, Section, item_text, pack_digest,
+    paths_overlap, read_since, short,
 };
 
 use crate::charter;
 use crate::config::Config;
+use crate::git;
+use crate::report;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{Event, Kind, Store};
+use crate::store::{Event, Kind, Store, open_starts};
+use shuyi_crew::conduct;
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -145,7 +149,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let footprint = footprint(root, config, item)?;
     if let Some(section) = args.section {
         let text = match section {
-            Section::Item => read_item(root, config, item)?.printed(item),
+            Section::Item => read_item(root, item, config)?.printed(item),
             Section::Journal => journal(root, item, &footprint, None)?,
             _ => gathered(root, config, item, &footprint, section)?,
         };
@@ -153,7 +157,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         return Ok(ExitCode::SUCCESS);
     }
 
-    let read = read_item(root, config, item)?;
+    let read = read_item(root, item, config)?;
     let now = charter::read(root, &config.commands)?;
     let mut parts = Vec::new();
     for section in Section::ORDER {
@@ -365,8 +369,186 @@ fn nest_headings(text: &str) -> String {
     out
 }
 
+/// `item`, from `context.item` (without it, its id alone), and what its
+/// open start was scored against after its text ([`speculative`]): in the
+/// item section, which is never cut.
+fn read_item(root: &Path, item: &str, config: &Config) -> Result<Read, String> {
+    let mut read = given_item(root, config, item)?;
+    let scored = speculative(root, item, config)?;
+    if !scored.is_empty() {
+        read.text = format!("{}\n\n{scored}", read.text.trim_end_matches('\n'));
+    }
+    Ok(read)
+}
+
+/// What `item`'s open start was scored against (ticket 0125), from the
+/// journal: the brief's line again, and for each of those items journaled
+/// `finish … landed` whose landing this run's branch doesn't have yet
+/// ([`has_landing`]), the shared files it changed (its report's paths)
+/// and to merge main now. Empty for a clean item, or one with no open
+/// start here.
+fn speculative(root: &Path, item: &str, config: &Config) -> Result<String, String> {
+    let Ok(store) = Store::open(root) else {
+        return Ok(String::new());
+    };
+    let events = store.events()?;
+    let Some(start) = open_starts(&events)
+        .into_iter()
+        .find(|s| matches!(&s.kind, Kind::Start { item: i, parent: None, .. } if i == item))
+    else {
+        return Ok(String::new());
+    };
+    let Kind::Start { scored_against, .. } = &start.kind else {
+        return Ok(String::new());
+    };
+    let main = report::target(config);
+    let Some(line) = conduct::scored_line(scored_against, &main) else {
+        return Ok(String::new());
+    };
+    let mut out = line;
+    let started = events.iter().position(|e| e.id == start.id).unwrap_or(0);
+    for against in scored_against {
+        let Some(landed) = last_landing(&events, &against.item) else {
+            continue;
+        };
+        let has = match &start.branch {
+            Some(branch) => has_landing(root, branch, &main, &landed),
+            None => true,
+        };
+        // A landing with no commit to check is told only after the start.
+        if has || (landed.commit.is_none() && landed.at < started) {
+            continue;
+        }
+        let changed = match &landed.paths {
+            None => "its report isn't in this journal, so which files it changed isn't known \
+                     here"
+                .to_owned(),
+            Some(paths) => match fs::read_to_string(store.dir().join(paths)) {
+                Err(_) => format!(
+                    "its report's list of changed files ({paths}) can't be read, so which \
+                     files it changed isn't known here"
+                ),
+                Ok(text) => {
+                    let shared: Vec<String> =
+                        text.lines()
+                            .map(str::trim)
+                            .filter(|p| {
+                                against.resources.iter().any(|r| {
+                                    r.strip_prefix(PATH).is_some_and(|r| paths_overlap(r, p))
+                                })
+                            })
+                            .map(str::to_owned)
+                            .collect();
+                    if shared.is_empty() {
+                        "it changed none of the files you share".to_owned()
+                    } else {
+                        format!(
+                            "it changed {} of the files you share",
+                            conduct::resources_list(&shared)
+                        )
+                    }
+                }
+            },
+        };
+        let _ = write!(
+            out,
+            "\n- **Landed first:** `{}` landed ({}); {changed}. Merge `{main}` now (`git merge \
+             {main}`) and rerun the checks.",
+            against.item, landed.id
+        );
+    }
+    Ok(out)
+}
+
+/// An item's landing, as the journal has it.
+struct Landed {
+    /// Its `finish … landed` event.
+    id: String,
+    /// That event's place in the journal.
+    at: usize,
+    /// When it was written, seconds since the epoch.
+    when: u64,
+    /// The commit it landed: its landing's `merge` step's, else the
+    /// commit its finish was written at.
+    commit: Option<String>,
+    /// Its run's report's paths, a store ref: the report of the start the
+    /// finish names, else the item's last before the finish.
+    paths: Option<String>,
+}
+
+/// The last `finish … landed` of `item` in `events`, with what it landed
+/// and its report's paths, read from the whole journal before it.
+fn last_landing(events: &[Event], item: &str) -> Option<Landed> {
+    let at = events.iter().rposition(|e| {
+        matches!(&e.kind, Kind::Finish { item: i, outcome, .. } if i == item && outcome == "landed")
+    })?;
+    let finish = &events[at];
+    let run = match &finish.kind {
+        Kind::Finish { start, .. } => start.clone(),
+        _ => None,
+    };
+    let before = &events[..=at];
+    let merged = before.iter().rev().find_map(|e| match &e.kind {
+        Kind::LandStep {
+            item: i,
+            step,
+            ok: true,
+            commit: Some(c),
+            ..
+        } if i == item && step == "merge" => Some(c.clone()),
+        _ => None,
+    });
+    let report = |of_run: bool| {
+        before.iter().rev().find_map(|e| match &e.kind {
+            Kind::Report {
+                item: i,
+                start,
+                paths,
+                ..
+            } if i == item && (!of_run || run.as_ref() == Some(start)) => Some(paths.clone()),
+            _ => None,
+        })
+    };
+    Some(Landed {
+        id: finish.id.clone(),
+        at,
+        when: finish.at,
+        commit: merged.or_else(|| finish.head.clone()),
+        paths: report(true).or_else(|| report(false)),
+    })
+}
+
+/// Whether `branch` has `landed`: it contains its commit, or (a landing
+/// by pull request, squashed or merged on the host, whose commit `main`
+/// may not contain) its merge base with `main` was committed after the
+/// landing was journaled. False when git can't say.
+fn has_landing(root: &Path, branch: &str, main: &str, landed: &Landed) -> bool {
+    if let Some(commit) = &landed.commit
+        && git::run(root, &["merge-base", "--is-ancestor", commit, branch])
+            .is_ok_and(|out| out.status.success())
+    {
+        return true;
+    }
+    let Ok(out) = git::run(root, &["merge-base", branch, main]) else {
+        return false;
+    };
+    let base = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !out.status.success() || base.is_empty() {
+        return false;
+    }
+    git::run(root, &["show", "-s", "--format=%ct", &base])
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .is_some_and(|t| t > landed.when)
+}
+
 /// `item`, from `context.item`; without it, its id alone.
-fn read_item(root: &Path, config: &Config, item: &str) -> Result<Read, String> {
+fn given_item(root: &Path, config: &Config, item: &str) -> Result<Read, String> {
     let Some(line) = config.context.as_ref().and_then(|c| c.item.as_ref()) else {
         return Ok(Read {
             title: String::new(),
@@ -735,6 +917,7 @@ mod tests {
             parent: None,
             harness: None,
             effort: None,
+            scored_against: Vec::new(),
         }
     }
 

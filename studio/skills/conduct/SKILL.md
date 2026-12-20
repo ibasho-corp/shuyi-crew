@@ -71,8 +71,10 @@ handles: the only things only your session can do, each in moments.
 4. **The watcher** again, in the background (step 4), and end the turn.
 
 Read a reference only for an event the step doesn't settle (step 5):
-a `finish landed`, a `report`, an `ask` or `answered`, a `land-queued`,
-or a failed `land-step` of a worker at work needs nothing of you. Never
+a `finish landed` (unless an open speculative start names its item in
+`scored_against`: tell that worker, ticket 0125), a `report`, an `ask`
+or `answered`, a `land-queued`, or a failed `land-step` of a worker at
+work needs nothing of you. Never
 look up a command's help in a wake turn: the lines here are exact.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
@@ -127,6 +129,16 @@ degrades to the CLI's own check, never to no check.
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the
    watcher runs.
+   **The user adds a ticket while the course runs** (ticket 0120): add
+   it, never set the course again. Once the ticket is committed on a
+   branch of its own, `shuyi-crew course --add <id> --group
+   "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>] --harness <h>
+   --ack R<n>` **in the background**: the course keeps its title, its
+   groups and every line, and the call's last line is the step's answer,
+   a wake turn's. The step starts the item on that branch and its brief
+   tells the worker so, with its pull request: you write no line of
+   your own into the launch
+   ([`references/course.md`](references/course.md), *Adding to it*).
    **The groups and their lines are yours, for the user's pane** (ticket
    0045): the CLI counts per group and draws your words, never its own.
    When a hold appears or changes (`status`'s `unworded` lists each held
@@ -139,7 +151,10 @@ degrades to the CLI's own check, never to no check.
    file path or hold code: the call refuses one, naming it.
 2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only to
    see why an item is held. It starts each item of `run` (and of
-   `speculative`, which lands after its edges' items). The cap already
+   `speculative`, scored against its edges' items: it lands when it
+   passes, before or after them, and `land` merges the new main and
+   reruns the checks either way; its brief and `context` name those
+   items and the files the pair shares, ticket 0125). The cap already
    reads the usage window where the harness reports it (`shuyi-crew
    usage record`, kept by the mod or the harness's hooks): it slows from
    50% used and pauses at 100%, and `status`'s `cap.why` says so in
@@ -170,7 +185,25 @@ degrades to the CLI's own check, never to no check.
      launched just needs its `--handle`.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: the journal-event table says whether to resume it
-     (once), and its row is the launch into its open start.
+     (once), and its row is the launch into its open start. A run you
+     paused and now resume (a launch, or a message to its handle) is
+     resumed after one watcher pass (`shuyi-crew watch --once`): it is
+     told of each overlap still open that names it, from the journal
+     (`shuyi-crew journal`: a pair's last `overlap` with no
+     `overlap-cleared` after it, whether this pass wrote it or an
+     earlier one: the peer, the resources, which are uncommitted and
+     which add/add; ticket 0126),
+     and in one line: before its next edit, announce again with the
+     fixed command, `shuyi-crew announce <item> --json` (its peers from
+     the journal, its own address from its start: ticket 0124), and
+     replace a `Coordinated: no peers` it already wrote (its ticket's
+     `## Progress`, its pull request's body) with the new lines, their
+     `before the first edit` written `before its next edit`. A
+     speculative run (its start's `scored_against`) is told too: what it
+     was scored against (its `context` prints it again), and, if one of
+     those items has landed, to merge main first. Being speculative
+     holds nothing: it waits for none of them and lands when it passes
+     (ticket 0125).
    - **`not_started`**: an item not started, with why (no model or effort
      in the graph, a word the harness doesn't know, git's refusal): stop
      that item, and say so; never guess an argument or take the

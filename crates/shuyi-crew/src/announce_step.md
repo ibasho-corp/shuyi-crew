@@ -6,33 +6,55 @@ shows while both can still change course, not at the merge. This text
 is printed by `shuyi-crew announce --step`, so it is the one of the
 Shuyi Crew the project pins; it holds through the item.
 
-1. **List the sessions.** Claude Code: the desktop app's
-   `list_sessions` with a `limit` past their count, the JSON array
-   written to a file in your scratchpad; your address is the
-   `sessionId` of `get_session` of `self`. Codex lists none: leave
-   `--sessions` out.
+1. **List the sessions**, by what you are.
+   - **A run of a course** (a worker its conductor started: your brief
+     says *Its start is written*): list nothing and give no address of
+     your own. Your peers are the other open starts of your course in
+     the journal, each at the handle its conductor recorded, and your
+     own address is your start's handle. A harness's own session tools
+     answer for the conductor's chat, not for a worker inside it, so
+     their answer would make you the conductor and hide your peers.
+     Run `shuyi-crew announce <item> --json`. Its conductor records
+     its workers' handles just after it launches them: a run listed
+     `unreachable` for having no handle is asked again, once, a minute
+     later, before your first edit.
+   - **A session the user started.** Claude Code: the desktop app's
+     `list_sessions` with a `limit` past their count, the JSON array
+     written to a file in your scratchpad; your address is the
+     `sessionId` of `get_session` of `self`. Codex lists none: leave
+     `--sessions` out.
 2. **Run** `shuyi-crew announce <item> --me <your address> --sessions
-   <file> --json`. It picks the sessions to tell, never your eye: it
+   <file> --json` (a run of a course: `shuyi-crew announce <item>
+   --json`). It picks the sessions to tell, never your eye: it tells
+   the open runs of the journal (of the course, when one runs) and
    leaves out, each with why, a session of another repository, one on
    no item, one whose item is done or whose pull request merged or
-   closed, and this one; one it can't place is `unknown`, never told.
+   closed, the course's conductor, and this one; one it can't place is
+   `unknown`, never told, and a run of the journal it can't reach is
+   `unreachable`.
    The files are the item's footprint: add `--file <path>:<what
    changes>` for each shared file you expect to write that it doesn't
    name (a skill, `AGENTS.md`, `Cargo.lock`, a schema) or to say what
    changes in one it names, and `--new <path>:<what>` for a file you
    will add. A footprint that names nothing is said in the message.
 3. **Send** each `tell` entry's `message` to its `address` with the
-   harness's messaging (`SendMessage` in Claude Code), and to no other
-   session. Read the JSON, not the text: a title can hold anything. A
+   harness's messaging (`SendMessage` in Claude Code, its `to` the
+   address as it is: a sub-agent of your course is reached by the handle
+   the journal holds), and to no other session. Read the JSON, not the text: a title can hold anything. A
    user's "tell all sessions" means the ones it prints. In Codex, send
    the JSON's `message` only to a session the user names: `codex queue
    --thread <uuid-or-name> --message "<message>"`.
 4. **A refused send** is sent once more. If that fails too, run the
    command again with `--failed <address>:<the harness's words>`.
 5. **Record** each line of `coordinated` in the pull request's body and
-   the completion notes: whom you told, each send refused, or `no
-   peers` (no one to tell) or `no peers reachable` (no list to tell
-   from).
+   the completion notes: whom you told, each send refused, each open
+   run it couldn't reach, or `no peers` (neither the journal nor the
+   list has one to tell) or `no peers reachable` (no source to tell
+   from, or only runs it couldn't reach, each named). A `Coordinated:
+   no peers` written before your course's runs were found from the
+   journal is false: run `announce` again and replace it, writing
+   `before its next edit` for `before the first edit` when you had
+   already edited.
 
 Another repository's sessions are told only when the user names it:
 `git config --add shuyi-crew.peers.repository <its root>`, and that

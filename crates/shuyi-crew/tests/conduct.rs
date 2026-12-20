@@ -169,6 +169,30 @@ fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
     );
 }
 
+/// An `overlap` (ticket 0126) wakes the conductor (`tests/watch.rs`,
+/// `an_overlap_ends_watch_until_event`), and the table says what it does: tell both runs, pause nothing; the resume line runs a pass
+/// first, and the brief says what a worker told of one does.
+#[test]
+fn the_table_tells_both_runs_of_an_overlap_and_resumed_runs_hear_of_theirs() {
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    assert!(
+        table.contains("| `overlap` between two runs of your course")
+            && table.contains("Nothing is paused. Tell both runs"),
+        "no row for `overlap`"
+    );
+    let steps = flat(&read(&skill().join("SKILL.md")));
+    assert!(
+        steps.contains("resumed after one watcher pass (`shuyi-crew watch --once`)")
+            && steps.contains("told of each overlap still open that names it, from the journal"),
+        "the resume line runs no pass first"
+    );
+    let briefs = flat(&read(&skill().join("references/worker-brief.md")));
+    assert!(
+        briefs.contains("**Told of an overlap**"),
+        "the brief says nothing of one"
+    );
+}
+
 /// This repository's `conduct` skill is a pointer to the plugin's, not a
 /// copy of it (ticket 0085): it names the plugin's file, is short, and
 /// holds none of the skill's steps.
