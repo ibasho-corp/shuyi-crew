@@ -1140,3 +1140,18 @@ test('the pane\'s buttons over a room of eleven desks are each at least the mini
     await ui.unmount()
   }
 })
+
+test('the pane\'s map draws a room\'s badge at the narrowest width (0161)', async ($, on) => {
+  const room = SCREENSHOT.runs.find(r => r.group !== null)!.group
+  const board = { ...SCREENSHOT, runs: SCREENSHOT.runs.map(r => (r.group === room && r.state !== 'landed' && r.state !== 'queued' ? { ...r, state: 'working' as const } : r)) }
+  const m: Machine = { board, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 35 } } as any)
+  const placed = placeMap(board, mapWidthFor(35)).rooms.find(r => r.room.name === room)!
+  const count = placed.badge[0]!
+  expect(count.color).toBe('#378ADD')
+  const source = String((await ui.findAll({ type: 'Svg' }))[0]?.props.source)
+  expect(source).toContain(`<title>${count.count} at work</title>`)
+  await ui.unmount()
+})

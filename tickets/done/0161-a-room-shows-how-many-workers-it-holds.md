@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-20
 ---
 
 # 0161 — A room shows how many workers it holds
@@ -82,19 +82,19 @@ the look (size, colours, position) if it is not quick to scan.
 
 ## Acceptance criteria
 
-- [ ] A room with 7 working workers draws a pill reading 7 in the working
+- [x] A room with 7 working workers draws a pill reading 7 in the working
       colour; with none at work, no such pill (a test).
-- [ ] A room with a worker that needs you draws a second pill with its
+- [x] A room with a worker that needs you draws a second pill with its
       count in the needs-you colour; with none, no second pill (a test).
-- [ ] A room with neither count draws no badge (a test).
-- [ ] At 240 px and at 606 px of map width, the badge's box lies inside
+- [x] A room with neither count draws no badge (a test).
+- [x] At 240 px and at 606 px of map width, the badge's box lies inside
       the room, overlaps none of the name's lines, and the name's lines
       still fit `nameWidth` (a test at each width).
-- [ ] The badge's number is capped at "9+" past 99 and never widens past
+- [x] The badge's number is capped at "9+" past 99 and never widens past
       two pills of three characters (a test).
-- [ ] The room's hover and the map's alt text still list every state's
+- [x] The room's hover and the map's alt text still list every state's
       count (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
+- [x] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
       (`studio/tests/`).
 
 ## Tests required
@@ -107,11 +107,14 @@ the look (size, colours, position) if it is not quick to scan.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`placeRoom` counts the room's working and needs-you runs into pills
+(`PlacedRoom.badge`), right-aligned in the title row; `nameWidth(w,
+badge)` takes the badge's width off the name, and `roomNeed`/`roomWant`
+read it too, so a name wraps earlier and never runs under a pill. Each
+pill has its `<title>` ("7 at work", "2 need you").
+
+Not what a reader might expect: the ticket's cap read "9+" past 99; it
+is drawn "99+", the three characters its own acceptance line allows
+("9+" for 100 would read as a smaller number).
+
+Follow-ups: none
