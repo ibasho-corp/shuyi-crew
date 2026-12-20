@@ -5,7 +5,10 @@
 //! of a pair (its paths, and which are mechanical, ticket 0019) is its
 //! state, so a pair that keeps conflicting is one event, across passes
 //! and across watchers. With `--fetch`, each live branch is merged with
-//! other clones' runs too ([`crate::others`], ticket 0020).
+//! other clones' runs too ([`crate::others`], ticket 0020). Each pass
+//! also reads each run's worktree, and journals an `overlap` when two
+//! runs change one resource before either commits (`overlap`, ticket
+//! 0126).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -16,11 +19,16 @@ use crate::others::{self, Remote};
 use crate::run::ProjectCommand;
 use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
 
+mod overlap;
+
 /// The kinds the conduct skill's journal-event table acts on (ticket
 /// 3708): `watch --until-event` ends on one of them.
-pub const ACTS_ON: [&str; 10] = [
+pub const ACTS_ON: [&str; 11] = [
     "conflict",
     "cleared",
+    // Two runs on one resource before a commit (ticket 0126); its
+    // clearing needs nothing of the conductor, so it wakes none.
+    "overlap",
     "finish",
     "outcome-unknown",
     "problem",
@@ -80,6 +88,26 @@ pub fn pass(
     remote: Option<&Remote>,
 ) -> Result<(Vec<Event>, Vec<String>), String> {
     let mut notes = sweep(store, root, writer)?;
+    let has_base = git::run(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{base}^{{commit}}"),
+        ],
+    )
+    .is_ok_and(|o| o.status.success());
+    // Each run's own changes, read from its worktree outside the lock
+    // (ticket 0126): the lock is held only to read the runs.
+    let snapshot = runs(&store.lock()?)?;
+    let changes = overlap::read_all(
+        root,
+        &snapshot,
+        has_base.then_some(base),
+        resources,
+        &mut notes,
+    );
     let held = store.lock()?;
     let lock = &held;
     let branches: Vec<String> = runs(lock)?.into_keys().collect();
@@ -96,16 +124,6 @@ pub fn pass(
                 .map(|b| (a.clone(), b.clone())),
         );
     }
-    let has_base = git::run(
-        root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{base}^{{commit}}"),
-        ],
-    )
-    .is_ok_and(|o| o.status.success());
     if has_base {
         pairs.extend(branches.iter().map(|a| (a.clone(), base.to_owned())));
     } else {
@@ -150,6 +168,10 @@ pub fn pass(
     let (merged, merge_notes) = merge(lock, root, writer, pairs, &marking)?;
     written.extend(merged);
     notes.extend(merge_notes);
+    let live: BTreeSet<String> = branches.iter().cloned().collect();
+    written.extend(overlap::journal(lock, writer, &changes, &live, |a, b| {
+        holder(a) == holder(b)
+    })?);
     Ok((written, notes))
 }
 
@@ -554,6 +576,7 @@ mod tests {
         assert_eq!(ids(4), Vec::<&str>::new());
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
         assert!(ACTS_ON.contains(&"refused"));
+        assert!(ACTS_ON.contains(&"overlap") && !ACTS_ON.contains(&"overlap-cleared"));
     }
 
     /// The writer of these tests, on `main`.

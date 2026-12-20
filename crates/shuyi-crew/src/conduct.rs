@@ -144,6 +144,11 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              `[shuyi-intent]` from a run of your course whose files overlap yours, as \
              `shuyi-crew announce --step` says."
         ),
+        "- **Told of an overlap** (ticket 0126): the watcher saw another run of the course \
+         change a file of yours before either committed it. Announce to that peer (the \
+         announce step's *me too*, naming the files) and agree with it who owns the shared \
+         file before you commit it; the other writes against it and lands second."
+            .to_owned(),
         format!("- **Delegation:** {}", launch.subagents_line),
         format!("- **Your limits:** {}", launch.budget_line),
         "- **Progress:** keep the ticket's `## Progress` current at each commit and before a \
@@ -196,7 +201,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
 /// Whether the journal event `event` pauses a run: a `conflict` between
 /// two live runs (`runs`, their branches) with a path its `mechanical`
 /// doesn't name. A path only mechanical (a `regenerated` resource, which
-/// `land` rewrites) pauses nothing, nor does a conflict with the base.
+/// `land` rewrites) pauses nothing, nor does a conflict with the base,
+/// nor an `overlap` (ticket 0126), which the conductor only tells.
 pub fn pauses(event: &Value, runs: &[&str]) -> bool {
     let run = |side: &str| event[side].as_str().is_some_and(|b| runs.contains(&b));
     let strings = |field: &str| -> Vec<&str> {
@@ -237,6 +243,9 @@ mod tests {
         ));
         // With the base: its worker rebases, nothing is paused.
         assert!(!pauses(&conflict("main", json!(["x"]), None), &runs));
+        // An overlap before a commit (ticket 0126) is told, never paused.
+        let overlap = json!({"kind": "overlap", "a": "a", "b": "b", "resources": ["path:x"]});
+        assert!(!pauses(&overlap, &runs));
         assert!(!pauses(
             &json!({"kind": "cleared", "a": "a", "b": "b"}),
             &runs

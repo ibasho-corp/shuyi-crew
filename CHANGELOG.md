@@ -10,6 +10,14 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- The watcher sees two runs on one file before either commits (0126):
+  each pass reads each run's worktree (committed since its fork,
+  staged, unstaged and untracked), maps the paths to resources as a
+  claim does, and journals an `overlap` per pair state, marking which
+  resources are uncommitted, add/add or mechanical, and
+  `overlap-cleared` once the pair shares none. An `overlap` ends
+  `watch --until-event`; the conduct skill tells both runs, and a
+  paused run resumes after one pass, told of its overlaps.
 - A speculative item is told what it was scored against (0125): `step`
   journals its start with `scored_against` (each item of its `Soft`
   edges and the resources the pair shares), its brief says to keep its

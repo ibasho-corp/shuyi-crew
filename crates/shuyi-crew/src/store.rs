@@ -223,6 +223,41 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
     },
+    /// Two runs of this clone, `a` and `b`, change one resource or more,
+    /// committed or not (ticket 0126): the watcher read it from their
+    /// worktrees, before either commits. It claims nothing.
+    Overlap {
+        /// One run's branch.
+        a: String,
+        /// The other's.
+        b: String,
+        /// The resources both change (`path:<path>` for a file).
+        resources: Vec<String>,
+        /// Of `resources`, those one side changes only uncommitted (no
+        /// commit since its fork touches its paths in it). Left out when
+        /// none is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        uncommitted: Vec<String>,
+        /// Of `resources`, those holding a path both sides added. Left
+        /// out when none does.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add_add: Vec<String>,
+        /// Of `resources`, those only `regenerated`, which `land`
+        /// rewrites. Left out when none is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mechanical: Vec<String>,
+    },
+    /// `a` and `b`, which overlapped, change no resource in common any
+    /// more, or one of them is no longer a live run (`why` says which).
+    OverlapCleared {
+        /// One run's branch.
+        a: String,
+        /// The other's.
+        b: String,
+        /// The side that is gone; absent when they no longer overlap.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// The land lock (`lock`: `ref` or `file`) of `item`'s landing: its
     /// `action` is `take` or `release` (`landed`, `merged`, `adopter
     /// broken`); `wait`, and a `release` with the item not on `main`, only
@@ -2677,6 +2712,26 @@ mod tests {
     }
 
     /// One event of each kind, its optional fields left out.
+    /// The kinds of a pair of runs that overlap (ticket 0126).
+    fn overlap_samples() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::Overlap {
+                a: w(),
+                b: w(),
+                resources: vec![],
+                uncommitted: vec![],
+                add_add: vec![],
+                mechanical: vec![],
+            },
+            Kind::OverlapCleared {
+                a: w(),
+                b: w(),
+                why: None,
+            },
+        ]
+    }
+
     fn samples() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
@@ -2774,6 +2829,7 @@ mod tests {
         .into_iter()
         .chain(samples_3708())
         .chain(samples_3732())
+        .chain(overlap_samples())
         .collect()
     }
 

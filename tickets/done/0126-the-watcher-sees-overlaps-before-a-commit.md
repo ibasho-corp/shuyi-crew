@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-20
 ---
 
 # 0126 — The watcher sees overlaps before a commit
@@ -96,19 +96,19 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Two runs in a temp repository's worktrees, each with an
+- [x] Two runs in a temp repository's worktrees, each with an
       uncommitted edit of one file: one watcher pass journals one event
       naming the file as uncommitted; a second pass writes nothing new
       (a test).
-- [ ] Two runs each adding the same untracked file: the event marks it
+- [x] Two runs each adding the same untracked file: the event marks it
       add/add (a test).
-- [ ] When one run drops its edit, the next pass clears the pair (a
+- [x] When one run drops its edit, the next pass clears the pair (a
       test).
-- [ ] The event ends `watch --until-event`, and the conduct skill's
+- [x] The event ends `watch --until-event`, and the conduct skill's
       table has its row (a test reads the row).
-- [ ] The conduct skill tells resumed workers of the overlaps the first
+- [x] The conduct skill tells resumed workers of the overlaps the first
       pass found, and the brief tells a worker what to do with one.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -116,3 +116,29 @@ None.
   clearing, and a file only one side touches (no event).
 
 ## Completion notes
+
+The event is a kind of its own, `overlap` (`a`, `b`, `resources`, and
+`uncommitted`, `add_add`, `mechanical` each left out when empty), cleared
+by `overlap-cleared` (`why` when a side is no longer a live run), both
+additive in the journal schema; a field on `conflict` would have mixed
+two pair states that clear apart. The reading is in
+`crates/shuyi-crew/src/watch/overlap.rs`, called from `watch::pass`
+before the store's lock is taken (the lock is held only to read the
+runs, then to journal). `uncommitted` marks a resource one side changes
+only uncommitted; `add_add` one holding a path absent at both forks and
+present in both worktrees.
+
+Not expected: `overlap` ends `watch --until-event` but `overlap-cleared`
+doesn't (it needs nothing of the conductor, which 0122 keeps lean). A
+listed resource counts for a run only when one of its `paths` is one of
+the run's, since a `resources` command may list a resource whatever it is
+given (the watch tests' fixture does). Each run's `work-report.json` at
+its worktree's root, which every brief has it write, is never an overlap.
+Two tests of `tests/live.rs` now also see the overlap their committed
+edits make, and their watcher cursors follow the journal rather than a
+fixed id.
+
+Coordinated: no peers (this run's announce from the journal on
+2026-12-20, before the first edit: no other open start of its course).
+
+Follow-ups: none.
