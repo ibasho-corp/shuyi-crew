@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-20
 ---
 
 # 0155 — The rows of "Up next" chips have a gap
@@ -62,11 +62,11 @@ a small gap, about the gap between two chips side by side.
 
 ## Acceptance criteria
 
-- [ ] The chips' Box wraps with a row gap greater than 0 and no larger
+- [x] The chips' Box wraps with a row gap greater than 0 and no larger
       than a chip's height, from one exported constant (a test on the
       drawn tree, as 0119's test of `NEXT_GAP`).
-- [ ] A guard: the test fails with the row gap at 0.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
+- [x] A guard: the test fails with the row gap at 0.
+- [x] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
       (`studio/tests/`).
 
 ## Tests required
@@ -77,11 +77,16 @@ a small gap, about the gap between two chips side by side.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A new exported `CHIP_ROW_GAP` (0.2 cells down, 4 px on the desktop, as
+`NEXT_GAP`) beside `NEXT_GAP` in `studio/hooks/map.ts` gives both the
+"Up next" chips' Box and the legend's Box their row gap; the legend's
+rows touched the same way, so one look, one gap. Both Boxes now carry a
+key (`chips`, `legend`) so the test finds them in the drawn tree.
+
+The test (`pane.test.tsx`, beside 0119's) checks on the desktop and in
+VS Code that both Boxes wrap with `rowGap` equal to the constant, and
+that it is above 0 and below a chip's 18 px; with the gap at 0 it fails.
+
+Nick: the sign-off is the pane narrow enough that the chips wrap.
+
+Follow-ups: none
