@@ -49,14 +49,74 @@ quotes a fresh read id like every state-changing call
   with its wave and what the plan does with it now (runs, or held with
   its code and why), the ids outside the listing, and the parked items.
 - `course --end --ack R<n>` ends it: `plan` offers every ready item
-  again. A new `course` replaces the one before.
-- **It is fixed when set.** 0055 grows it with the follow-up tickets
-  its workers write, once each parent lands; this page's course is the
-  input 0055 extends.
+  again. A new `course` replaces the one before, with its groups, its
+  lines and its given branches.
+- **It grows by `--add`** (ticket 0120), never by setting it again:
+  *Adding to a course*, below. 0055 grows it the same way with the
+  follow-up tickets its workers write, once each parent lands.
 
 A part of a goal no open ticket covers, as the conductor judges it, goes
 to 3737's plan step, which writes the tickets; `course` lists what it
 found and writes none.
+
+### Adding to a course
+
+Ticket 0120. The user adds a ticket while the course runs ("add this
+one, and work it in its pull request"). Setting the course again would
+restate every id, the title and each group, and a slip drops one.
+
+```text
+shuyi-crew course --add <id>... [--group <name>=<id>,<id>...]...
+    [--branch <item>=<branch>]... [--pr <item>=<n>]...
+    [--harness <h> [--agents <n>]] --ack R<n>
+shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
+```
+
+- **It adds, and keeps the rest.** The ids join the course in force,
+  each with every open item it waits on that the course doesn't hold,
+  unfolded as a goal is. It writes a `course-added` event, never a new
+  `course`: the goal, the title, `--fill`, the other groups and every
+  line stand, and `status`, the pane and the end report count the added
+  items with the rest. A `--group` puts its ids in that group, beside
+  the items it holds (a new name adds a group, and an item named moves
+  to it): adding never drops an item from a group, where `groups
+  --group` replaces a group whole. It names only items on the course or
+  added by the call. `--title` and `--fill` are refused: they are a new
+  course's.
+- **It refuses, writing nothing,** with no course in force, an id the
+  listing doesn't hold, a cycle, a group or a branch naming an item off
+  the course, or nothing new to write.
+- **Its answer** names the event, what it added and how many items the
+  course holds now, the groups, each added item's wave and what the
+  plan does with it, and each branch given. With `--harness` it runs
+  `step` and prints its answer as the last line, as `course` does, so
+  the added item's launch is in that call.
+- **An item that already has a branch** is given it with `--branch
+  <item>=<branch>`, on `--add` or alone for an item on the course, and
+  `--pr <item>=<n>` names that branch's open pull request. The number
+  is given, never looked up. The call makes the item's worktree,
+  `.worktrees/<item>`, on that branch at once: this clone's branch, or
+  else `origin`'s, tracked; never a new branch from `main`. A branch in
+  neither place is refused: fetch it first. `step` starts the item
+  there and journals its start on that branch, and the worker's brief
+  says the branch was given: work, commit and push on it, and with a
+  pull request, open no other. The last branch given for an item
+  stands.
+- **A branch checked out in another checkout** can't have a second
+  worktree: git refuses, and the call says to switch that checkout off
+  it (`git switch --detach`). The conductor's own checkout is the usual
+  one, after it opened the ticket's pull request from there.
+- **An item only its branch carries** (its ticket isn't on `main`, or
+  in the conductor's checkout, yet) is planned and started. For a
+  course item with a given branch that the checkout's `graph` doesn't
+  list, the project's `graph`, `items` and `footprint` are run in that
+  item's worktree, which is why the worktree is made first. The
+  checkout's `conflicts` doesn't know the item, so it is left out of
+  that call and held apart on its footprint alone. Shuyi Crew still
+  parses no ticket file (`AGENTS.md`, rule 4): it runs the project's
+  own commands where the item is. A worktree whose `graph` fails, or
+  doesn't list the item, is said on standard error and the item is not
+  planned.
 
 ## What needs the user
 
@@ -204,7 +264,8 @@ parameters. `shuyi-crew-plan` (pure, `no_std`, `AGENTS.md` rule 7) adds:
 - `unfold`, the course's closure, which refuses a cycle.
 
 The program reads the journal for these (the last `course` or
-`course-ended`, the last `mode`, the failures, `retry`,
+`course-ended` and each `course-added` after it, the last `mode`, the
+failures, `retry`,
 `failed-cleared` and `sign-off` events) and the project's `graph`
 answer, and adds the course's items that aren't ready to the graph, each
 waiting for what the project says, so the plan names every course item
@@ -247,7 +308,9 @@ safe to repeat, run in the conductor's background:
    `.worktrees/<item>` in the conductor's checkout (the folder ignores
    itself), on the branch the project's `graph` names (`crew/<id>`
    without one), made from the `main` the item lands on unless it
-   exists; and journals its start there, with the harness and the
+   exists, or on the branch the course was given for it (*Adding to a
+   course*), never made from `main`; and journals its start there, with
+   the harness and the
    effort it is launched at. The model and effort come from the graph
    (`docs/shuyi-crew-ron.md`); an item without them isn't started, and
    is in `not_started` with why.
@@ -353,6 +416,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | Kind | Written by | Says |
 |---|---|---|
 | `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree |
+| `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, and each item's given branch with its pull request |
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |

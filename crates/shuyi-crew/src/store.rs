@@ -517,6 +517,28 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worktree: Option<String>,
     },
+    /// Items the user added to the course in force (ticket 0120), each
+    /// with every open item it waits on that the course didn't hold, and
+    /// the branches given for items that already have one. The course
+    /// keeps its goal, title, groups and lines; `groups` revise them as a
+    /// `groups` event does.
+    CourseAdded {
+        /// The items it added, in wave order; none when it only gives
+        /// branches.
+        items: Vec<String>,
+        /// The groups it names, each whole: the items the group held and
+        /// the ones the call put in it (a new name adds one).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<Group>,
+        /// The ids the added items wait on that the project's graph
+        /// doesn't list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
+        /// The items that already have a branch (and maybe a pull
+        /// request): `step` starts each there, never on a new branch.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        branches: Vec<GivenBranch>,
+    },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
     CourseEnded {},
@@ -607,6 +629,19 @@ pub struct Group {
     pub name: String,
     /// Its items.
     pub items: Vec<String>,
+}
+
+/// An item's branch, given when it joined the course (ticket 0120): the
+/// branch that already carries it, and its pull request, if one is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenBranch {
+    /// The item.
+    pub item: String,
+    /// Its branch.
+    pub branch: String,
+    /// Its pull request's number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
 }
 
 /// A line the conductor wrote for a group or an item (ticket 0045): one
@@ -2856,6 +2891,12 @@ mod tests {
                 worktree: None,
             },
             Kind::CourseEnded {},
+            Kind::CourseAdded {
+                items: vec![w()],
+                groups: Vec::new(),
+                outside: Vec::new(),
+                branches: Vec::new(),
+            },
             Kind::Mode { mode: w() },
             Kind::SignOff {
                 item: w(),

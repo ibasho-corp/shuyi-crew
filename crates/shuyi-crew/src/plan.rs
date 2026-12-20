@@ -129,26 +129,13 @@ pub fn wave(
     usage: Option<&Path>,
 ) -> Result<Planned, String> {
     let commands = &config.commands;
-    let listing = ProjectCommand::new("commands.items", &commands.items, &[]);
-    let mut ids: Vec<String> = Vec::new();
-    let mut titles: BTreeMap<String, String> = BTreeMap::new();
-    for item in listing.items(root, commands.items_none.as_deref())? {
-        if !item.rest.is_empty() {
-            titles.entry(item.id.clone()).or_insert(item.rest.clone());
-        }
-        if ids.contains(&item.id) {
-            eprintln!(
-                "shuyi-crew: warning: {} lists {} twice: planned once",
-                listing.name(),
-                item.id
-            );
-        } else {
-            ids.push(item.id);
-        }
-    }
+    let listing_of = ProjectCommand::new("commands.items", &commands.items, &[]);
+    let none = commands.items_none.as_deref();
+    let (mut ids, mut titles) = ready(root, &listing_of, none)?;
     // The course, the user and the retries (ticket 3732): a course's items
     // that aren't ready are planned too, held with why.
-    let listing = course::listing(root, config)?;
+    let (listing, elsewhere) = course::listing_elsewhere(root, config)?;
+    ready_elsewhere(&listing_of, none, &elsewhere, &mut ids);
     for item in listing.iter().flat_map(|l| &l.items) {
         if let Some(title) = item.title.as_ref().filter(|t| !t.trim().is_empty()) {
             titles.insert(item.id.clone(), title.clone());
@@ -176,9 +163,15 @@ pub fn wave(
     let (items, no_footprint) = if ids.is_empty() {
         (Vec::new(), Vec::new())
     } else {
-        footprints(root, &commands.footprint, &ids)?
+        footprints(root, &commands.footprint, &ids, &elsewhere)?
     };
-    let given: Vec<String> = items.iter().map(|(id, _)| id.clone()).collect();
+    // The checkout's `conflicts` doesn't know an item only its branch
+    // carries: its pairs are left to the footprints.
+    let given: Vec<String> = items
+        .iter()
+        .map(|(id, _)| id.clone())
+        .filter(|id| !elsewhere.contains_key(id))
+        .collect();
     let conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
     let (live, events, refused) = live_runs(root)?;
@@ -304,15 +297,75 @@ fn scored(
 /// read, each with why.
 type Footprints = (Vec<(String, Footprint)>, Vec<(String, String)>);
 
+/// The project's ready items as its `items` command lists them in `root`,
+/// each once, and the title each line gave.
+fn ready(
+    root: &Path,
+    items: &ProjectCommand,
+    none: Option<&str>,
+) -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut titles: BTreeMap<String, String> = BTreeMap::new();
+    for item in items.items(root, none)? {
+        if !item.rest.is_empty() {
+            titles.entry(item.id.clone()).or_insert(item.rest.clone());
+        }
+        if ids.contains(&item.id) {
+            eprintln!(
+                "shuyi-crew: warning: {} lists {} twice: planned once",
+                items.name(),
+                item.id
+            );
+        } else {
+            ids.push(item.id);
+        }
+    }
+    Ok((ids, titles))
+}
+
+/// Joins to `ids` each item of the course only its given branch carries
+/// (ticket 0120) that is ready: the project's `items`, run in its worktree,
+/// lists it. A failure there is said, and the item isn't ready.
+fn ready_elsewhere(
+    items: &ProjectCommand,
+    none: Option<&str>,
+    elsewhere: &BTreeMap<String, PathBuf>,
+    ids: &mut Vec<String>,
+) {
+    for (id, dir) in elsewhere {
+        if ids.contains(id) {
+            continue;
+        }
+        match items.items(dir, none) {
+            Ok(there) => {
+                if there.iter().any(|i| i.id == *id) {
+                    ids.push(id.clone());
+                }
+            }
+            Err(e) => eprintln!(
+                "shuyi-crew: warning: {id}'s `items` in {} failed: {e}",
+                dir.display()
+            ),
+        }
+    }
+}
+
 /// The footprint of each of `ids`, read with the project's `footprint`
-/// command `template` in `root`, and each item whose footprint can't be
-/// read, with why: it is held, never started (what it writes is unknown),
+/// command `template` in `root` (in its worktree for an item only its
+/// given branch carries, ticket 0120), and each item whose footprint can't
+/// be read, with why: it is held, never started (what it writes is unknown),
 /// and the others are planned. An error when no item's can be read.
-fn footprints(root: &Path, template: &str, ids: &[String]) -> Result<Footprints, String> {
+fn footprints(
+    root: &Path,
+    template: &str,
+    ids: &[String],
+    elsewhere: &BTreeMap<String, PathBuf>,
+) -> Result<Footprints, String> {
     let mut items = Vec::new();
     let mut no_footprint: Vec<(String, String)> = Vec::new();
     for id in ids {
-        match footprint(root, template, id) {
+        let dir = elsewhere.get(id).map_or(root, PathBuf::as_path);
+        match footprint(dir, template, id) {
             Ok(footprint) => {
                 // An empty footprint shares nothing, so nothing holds its
                 // item apart: said, so a missing estimate isn't silent

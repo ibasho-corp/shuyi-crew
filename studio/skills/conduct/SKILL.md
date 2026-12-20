@@ -129,6 +129,16 @@ degrades to the CLI's own check, never to no check.
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the
    watcher runs.
+   **The user adds a ticket while the course runs** (ticket 0120): add
+   it, never set the course again. Once the ticket is committed on a
+   branch of its own, `shuyi-crew course --add <id> --group
+   "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>] --harness <h>
+   --ack R<n>` **in the background**: the course keeps its title, its
+   groups and every line, and the call's last line is the step's answer,
+   a wake turn's. The step starts the item on that branch and its brief
+   tells the worker so, with its pull request: you write no line of
+   your own into the launch
+   ([`references/course.md`](references/course.md), *Adding to it*).
    **The groups and their lines are yours, for the user's pane** (ticket
    0045): the CLI counts per group and draws your words, never its own.
    When a hold appears or changes (`status`'s `unworded` lists each held

@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 use shuyi_crew::answers::GraphV1;
-use shuyi_crew::conduct::{Place, worker_brief, worker_prompt};
+use shuyi_crew::conduct::{self, Place, worker_brief, worker_prompt};
 use shuyi_crew::harness::{self, Harnesses};
 use shuyi_crew::roles::Role;
 use shuyi_crew_plan::Target;
@@ -33,8 +33,8 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer, idle, open_starts,
-    session_of, start_item,
+    Event, GivenBranch, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer, idle,
+    open_starts, session_of, start_item,
 };
 
 /// The help lines of this subcommand.
@@ -898,7 +898,8 @@ impl Starter<'_> {
                 .row_of(start, speculative, ended)
                 .map(|row| Started::Resume(Box::new(row)));
         }
-        let how = self.how(item)?;
+        let given = course::now(&events).and_then(|c| c.branch_of(item).cloned());
+        let how = self.how(item, given.as_ref())?;
         let launch = harness::launch(
             self.matrix,
             self.harness,
@@ -908,7 +909,7 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        let worktree = self.worktree(item, &how.branch)?;
+        let worktree = worktree(self.root, self.config, item, &how.branch, given.is_some())?;
         let with = StartWith {
             launch: Some((self.harness.to_owned(), launch.effort.to_owned())),
             agents: Some(launch.slots),
@@ -925,7 +926,7 @@ impl Starter<'_> {
             self,
             &start,
             &worktree,
-            &how.branch,
+            (&how.branch, how.given),
             speculative,
             &launch,
             None,
@@ -943,7 +944,10 @@ impl Starter<'_> {
             return Err("not a start".to_owned());
         };
         let branch = start.branch.clone().unwrap_or_default();
-        let how = self.how(item)?;
+        let given = course::now(&self.store.events()?)
+            .and_then(|c| c.branch_of(item).cloned())
+            .filter(|g| g.branch == branch);
+        let how = self.how(item, given.as_ref())?;
         let launch = harness::launch(
             self.matrix,
             self.harness,
@@ -953,11 +957,20 @@ impl Starter<'_> {
             how.agents,
             Role::Worker,
         )?;
-        row(self, start, worktree, &branch, speculative, &launch, ended)
+        row(
+            self,
+            start,
+            worktree,
+            (&branch, how.given),
+            speculative,
+            &launch,
+            ended,
+        )
     }
 
-    /// How `item` starts, as the project's `graph` says.
-    fn how(&self, item: &str) -> Result<How, String> {
+    /// How `item` starts, as the project's `graph` says, on the branch
+    /// `given` as it joined the course, if one was (ticket 0120).
+    fn how(&self, item: &str, given: Option<&GivenBranch>) -> Result<How, String> {
         let entry = self
             .listing
             .and_then(|l| l.items.iter().find(|i| i.id == item))
@@ -973,65 +986,105 @@ impl Starter<'_> {
                  worker without them, nor guesses them (docs/shuyi-crew-ron.md)"
             ));
         };
-        Ok(How {
-            branch: entry
+        let branch = match given {
+            Some(g) => g.branch.clone(),
+            None => entry
                 .branch
                 .clone()
                 .unwrap_or_else(|| format!("crew/{item}")),
+        };
+        Ok(How {
+            branch,
+            given: given.map(|g| conduct::Given { pr: g.pr }),
             model,
             effort,
             agents: entry.agents,
         })
     }
+}
 
-    /// `item`'s worktree on `branch`, made from the `main` it lands on
-    /// unless the branch is there already; one made before on that branch
-    /// is taken as it is.
-    fn worktree(&self, item: &str, branch: &str) -> Result<String, String> {
-        let top = PathBuf::from(git::toplevel(self.root)?);
-        let folder = top.join(WORKTREES);
-        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        // The folder ignores itself, so the checkout's `git status` stays
-        // clean without a change to its `.gitignore`.
-        let ignore = folder.join(".gitignore");
-        if !ignore.exists() {
-            fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
-        }
-        let path = folder.join(item);
-        let text = path.to_string_lossy().replace('\\', "/");
-        if path.exists() {
-            let on = git::current_branch(&path).ok().flatten();
-            let top = git::toplevel(&path).ok().map(|t| t.replace('\\', "/"));
-            if on.as_deref() == Some(branch) && top.as_deref() == Some(text.as_str()) {
-                return Ok(text);
-            }
-            return Err(format!(
-                "`{text}` is there and isn't a worktree on `{branch}`: nothing made; remove it, \
-                 or finish what is in it"
-            ));
-        }
-        let out = if git::has_branch(self.root, branch)? {
-            git::run(self.root, &["worktree", "add", "--quiet", &text, branch])?
-        } else {
-            let base = report::target(self.config);
-            git::run(
-                self.root,
-                &["worktree", "add", "--quiet", "-b", branch, &text, &base],
-            )?
-        };
-        if !out.status.success() {
-            return Err(format!(
-                "`git worktree add` for `{branch}` failed: {}",
-                git::reason(&out)
-            ));
-        }
-        Ok(text)
+/// The folder of `item`'s worktree in the checkout of `root`.
+pub fn worktree_path(root: &Path, item: &str) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(git::toplevel(root)?)
+        .join(WORKTREES)
+        .join(item))
+}
+
+/// `item`'s worktree on `branch`, made from the `main` it lands on unless
+/// the branch is there already; one made before on that branch is taken
+/// as it is. A `given` branch (ticket 0120) is never made from `main`: it
+/// is this clone's, or else `origin`'s, checked out tracking it.
+pub fn worktree(
+    root: &Path,
+    config: &Config,
+    item: &str,
+    branch: &str,
+    given: bool,
+) -> Result<String, String> {
+    let path = worktree_path(root, item)?;
+    let folder = path.parent().unwrap_or(root).to_path_buf();
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    // The folder ignores itself, so the checkout's `git status` stays
+    // clean without a change to its `.gitignore`.
+    let ignore = folder.join(".gitignore");
+    if !ignore.exists() {
+        fs::write(&ignore, "*\n").map_err(|e| format!("{}: {e}", ignore.display()))?;
     }
+    let text = path.to_string_lossy().replace('\\', "/");
+    if path.exists() {
+        let on = git::current_branch(&path).ok().flatten();
+        let top = git::toplevel(&path).ok().map(|t| t.replace('\\', "/"));
+        if on.as_deref() == Some(branch) && top.as_deref() == Some(text.as_str()) {
+            return Ok(text);
+        }
+        return Err(format!(
+            "`{text}` is there and isn't a worktree on `{branch}`: nothing made; remove it, \
+             or finish what is in it"
+        ));
+    }
+    let remote = format!("{}/{branch}", crate::refs::REMOTE);
+    let out = if git::has_branch(root, branch)? {
+        git::run(root, &["worktree", "add", "--quiet", &text, branch])?
+    } else if !given {
+        let base = report::target(config);
+        git::run(
+            root,
+            &["worktree", "add", "--quiet", "-b", branch, &text, &base],
+        )?
+    } else if git::has_ref(root, &format!("refs/remotes/{remote}"))? {
+        git::run(
+            root,
+            &[
+                "worktree", "add", "--quiet", "--track", "-b", branch, &text, &remote,
+            ],
+        )?
+    } else {
+        return Err(format!(
+            "the branch `{branch}` given for {item} is neither this clone's nor `{remote}`: \
+             nothing made; fetch it, or name the branch that carries {item}"
+        ));
+    };
+    if !out.status.success() {
+        let why = git::reason(&out);
+        let hint = if given {
+            "; a branch checked out in another checkout (the conductor's own, say) can't have a \
+             second worktree: switch that checkout off it (`git switch --detach`), then try again"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "`git worktree add` for `{branch}` failed: {why}{hint}"
+        ));
+    }
+    Ok(text)
 }
 
 /// How an item starts.
 struct How {
     branch: String,
+    /// The branch was given as the item joined the course, with its pull
+    /// request, if it has one.
+    given: Option<conduct::Given>,
     model: String,
     effort: String,
     agents: Option<u32>,
@@ -1042,7 +1095,7 @@ fn row(
     starter: &Starter<'_>,
     start: &Event,
     worktree: &str,
-    branch: &str,
+    (branch, given): (&str, Option<conduct::Given>),
     speculative: bool,
     launch: &harness::Launch,
     ended: Option<String>,
@@ -1060,6 +1113,7 @@ fn row(
             branch,
             scored_against,
             main: &report::target(starter.config),
+            given,
         },
         launch,
     );

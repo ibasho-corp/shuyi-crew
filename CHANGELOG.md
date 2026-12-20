@@ -10,6 +10,18 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A ticket the user adds during a course joins it in one call (0120):
+  `shuyi-crew course --add <id>... [--group <name>=<ids>] --ack R<n>`
+  adds the items, with every open item they wait on, to the course in
+  force as a `course-added` event, keeping its goal, title, groups and
+  lines; a `--group` puts its ids in that group beside the ones it
+  holds. `--branch <item>=<branch>` (with `--pr <item>=<n>`), on `--add`
+  or alone, gives an item the branch that already carries it: its
+  worktree is made there, `step` starts it there and never on a new
+  branch from `main`, and its brief tells the worker to push there and,
+  with a pull request, to open no other. An item only that branch
+  carries is planned: its `graph`, `items` and `footprint` are read in
+  its worktree.
 - `shuyi-crew mcp` is Shuyi Studio's MCP server for Codex, on stdin and
   stdout: Codex's terminal status line, a dot per piece in its state's
   colour, "3 of 13 landed" and "1 needs you", from the store alone and

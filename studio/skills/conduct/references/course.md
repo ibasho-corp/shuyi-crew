@@ -72,8 +72,55 @@ brief a course writes.
   with code `failed` while the rest goes on. Clear a `failed` hold only
   on the user's word, once its cause is fixed: `shuyi-crew clear-failed
   <item> --ack R<n>`.
-- **The course is fixed** when set; a new `course` replaces it, and
-  `course --end` ends it.
+- **The course grows by `--add`** (*Adding to it*, below), never by
+  setting it again: a new `course` replaces it, with its groups, lines
+  and given branches, and `course --end` ends it.
+
+## Adding to it
+
+The user asks for a ticket to be worked now, while the course runs
+(ticket 0120).
+
+1. **The ticket is committed on a branch first**, with the project's
+   own way of writing one (its `write-ticket` skill): the branch its
+   worker will use, or the branch of the pull request the user wants it
+   worked in. Never leave it uncommitted in your checkout: a worker's
+   worktree is made from a branch, so the worker would start without
+   its own ticket. Your checkout must not stay on that branch: git
+   gives a branch one worktree, so switch back to the branch you conduct
+   from before the next call.
+2. **One call, in the background:** `shuyi-crew course --add <id>
+   --group "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>]
+   --harness <h> --ack R<n>`.
+   - **`--add`** joins the item, and every open item it waits on, to
+     the course. The goal, the title, the other groups and every line
+     stay as they are: restate none of them.
+   - **`--group`** puts the item in a group, beside the items the group
+     holds; a new name makes a group. Every added item goes in one, the
+     ones it brought with it too (the answer lists them).
+   - **`--branch`** names the branch that carries the ticket. The call
+     makes the item's worktree there, never a new branch from `main`,
+     and reads the item from it when your checkout doesn't have the
+     ticket. Leave it out for a ticket already on `main`: the step
+     makes its branch as for any item.
+   - **`--pr`** is the number of that branch's open pull request, when
+     it has one. You give it; nothing looks it up.
+   - Its answer names what it added, the groups now, each added item's
+     wave or hold, and the branch; its last line is the step's answer,
+     so its exit is a wake turn: launch what it lists and record the
+     handles.
+3. **Write nothing of your own into the launch.** The step's brief
+   tells the worker its branch was given: to work and push there, and,
+   with a pull request, to open no other. Never move a worker's branch
+   by hand, and never add "push to that branch" to a prompt.
+4. **An item already on the course** whose branch you learn later (a
+   pull request the user opened for it): `shuyi-crew course --branch
+   <id>=<branch> [--pr <id>=<n>] --ack R<n>`, before the step starts
+   it. A run already started stays on the branch it has.
+5. **A refusal writes nothing:** no course in force (set one), an id the
+   project doesn't list (is the ticket on the branch you named?), a
+   branch neither in this clone nor on `origin` (fetch it), or a branch
+   checked out in your own checkout (switch off it, then call again).
 
 ## The end report
 

@@ -102,7 +102,9 @@ Each line is a JSON object, its schema
   `report`, `problem`, `resolved` and `usage`, a conductor's (ticket
   3708, below), and `course`, `course-ended`, `mode`, `sign-off`,
   `retry`, `failed-cleared` and `done-refused`, a course's and the
-  user's ([`course.md`](course.md), ticket 3732), and `groups`, the
+  user's ([`course.md`](course.md), ticket 3732), and `course-added`,
+  the items the user adds to a course and the branches given for them
+  ([`course.md`](course.md#adding-to-a-course), ticket 0120), and `groups`, the
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
@@ -243,7 +245,11 @@ state-changing call ([`charter.md`](charter.md)):
   A `--line` target is a group in force after the call's own groups,
   else an item the store knows; any other is refused.
 - **The groups in force** are the last `course` event's (its `--group`s)
-  revised by each `groups` event after it; a new course starts anew,
+  revised by each `groups` event after it, and by each `course-added`
+  event's groups the same way (`course --add --group`, ticket 0120: the
+  event holds each group it names whole, the items it held and the ones
+  that joined it, and the others and every line stand); a new course
+  starts anew,
   and with no course in force the `groups` events after the last
   `course-ended` stand alone. With a course in force, a group naming an
   item off it is refused.
