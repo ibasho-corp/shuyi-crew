@@ -35,6 +35,45 @@ legend counts the runs of the snapshot whose state is `landed`
 course's open items. That is in `crates/shuyi-crew/src/`, not in the
 mod, and this ticket finds out which.
 
+The Studio band above the prompt (the row of dots with "N of M
+landed", `landedLine` in `studio/hooks/model.ts`, drawn by
+`studio/hooks/register.tsx`) showed "0 of 24 landed" on 2026-12-20 while
+ten items of the course had landed (`finish ... landed` in the journal
+for 0124, 0125, 0126, 0119, 0121, 0042, 0129, 0048, 0120 and 0153), so
+it reads the same wrong count as the legend. The cause: `Board::read` in
+`crates/shuyi-crew/src/status.rs` counts only landings after the
+journal's last `course` event (`window = number_of(&c.id)`), so every
+item landed before a `course` re-set (which adds a ticket mid-run) drops
+out of the count.
+
+Nick, 2026-12-20, on the map of the course "Finish 0.3.0", where the
+room "Smoother courses" (0130, 0137, 0152, 0158) was drawn with no desk
+while the other rooms showed their waiting items:
+
+> somehow we have empty categories still showing
+
+The cause: the pane's snapshot lists a course item only when the last
+plan written to the store (`pane/plan.json`) has a row for it, or a run
+of it is open or landed; else `run_state` in
+`crates/shuyi-crew-plan/src/pane.rs` gives `None` ("nothing") and the
+item is left out of `runs` and of its group's counts. That plan is
+written by whichever checkout ran `plan`, `status` or a step last, here
+a worker's worktree without the conductor's uncommitted tickets, so it
+had no row for 0122, 0127, 0130, 0131, 0132, 0134, 0135, 0136, 0137,
+0138, 0152 or 0158. Every room lost those items; "Smoother courses"
+lost all four, and `rooms` in `studio/hooks/map.ts` still draws a room
+for each group of the snapshot, so it was drawn empty.
+
+Nick, 2026-12-20, on a screenshot of the map showing the grey lines
+("spokes") that join the centre "n/m landed" ring to each room:
+
+> the lines connecting are of different widths... tbh, we probably don't really need these lines at all, I saw some visual artifacts (not gpu artifacts just defects) from them anyway so probably they are unnecessary, it's already apparent the middle section reports everything
+
+The spokes are drawn in `mapSvg` in `studio/hooks/map.ts` (the `spokes`
+lines, `<g stroke="#5F5E5A">`, their width a function of the room's
+runs). The dashed "talking" line between two workers is a different
+thing (`thread()` in the same file, a separate code path) and stays.
+
 Written by 0153's worker: the conductor asked for it inside 0153 during
 its run, and a Scope isn't widened mid-run.
 
@@ -48,7 +87,7 @@ a landed count that matches what landed in the course.
 
 ## Scope
 
-**Touches:** `studio/hooks/map.ts`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `crates/shuyi-crew/src/status.rs`
+**Touches:** `studio/hooks/map.ts`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/pane.rs`
 
 **In:**
 - A legend item whose count is 0 is not drawn. "talking" is drawn only
@@ -62,9 +101,24 @@ a landed count that matches what landed in the course.
   this ticket (a change of the snapshot's schema), write its ticket and
   say so in the notes.
 
+- The band and the legend read one landed count, matching the journal:
+  an item of the course in force that landed before or after a `course`
+  re-set counts once, in the band, the hub and the legend.
+- Every item of the course in force is on the board: one the last plan
+  has no row for, with no run open and not landed, is listed waiting in
+  its group, not left out. A room is drawn only while its group has a
+  piece on the map; a group with nothing left in the course draws no
+  empty room.
+
+- The map draws no lines between the hub's ring and the rooms: remove
+  the spokes' drawing code in `mapSvg` and any layout, constant, style
+  or test that exists only for them (the `hubY` gap kept for a spoke's
+  length, if nothing else uses it). The "talking" thread stays.
+
 **Out (do not do):**
 - The legend's look, order or words; the chips; the hub's ring.
 - The gap between wrapped rows: 0155.
+- Which checkout writes the pane's plan (`plan::write_pane`).
 
 ## Implementation steps
 
@@ -84,6 +138,15 @@ a landed count that matches what landed in the course.
 - [ ] A course in force with items landed in it shows that many in the
       hub and the legend (a test on the snapshot, or the ticket written
       for it named in the notes).
+- [ ] A course with items landed before and after a `course` re-set
+      shows all of them landed in the band ("N of M landed"), the hub
+      and the legend (a test on the snapshot).
+- [ ] A course whose last plan has no row for some of its items lists
+      each of them waiting in its group's room and counts, and a group
+      with no piece on the map draws no room (a test on the snapshot
+      and one on `rooms`).
+- [ ] The rendered map has no spoke: no `<line>` joining the hub to a
+      room at any width, and the talking thread is still drawn (a test).
 - [ ] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
       (`studio/tests/`).
 
@@ -93,8 +156,18 @@ a landed count that matches what landed in the course.
   with no landed piece, with and without a thread, and on the empty
   board.
 - `studio/tests/pane.test.tsx`: the legend's items as drawn.
+- `crates/shuyi-crew/src/status.rs`: a course with items landed before
+  and after a `course` re-set counts all of them landed, and the band's
+  `landedLine` reads that count.
 - `crates/shuyi-crew/`: the pane snapshot of a course with a landed
   item, if the count is fixed here.
+- `crates/shuyi-crew-plan/src/pane.rs`: a course item with no plan row,
+  no open run and not landed is a waiting run of its group; and
+  `studio/tests/map.test.ts`: `rooms` leaves out a group with no piece.
+
+- `studio/tests/map.test.ts`: `mapSvg`'s tree contains no spoke element
+  (no hub-to-room `<line>`) at several widths, and still has the
+  thread's path when a thread is on the board.
 
 ## Completion notes
 
