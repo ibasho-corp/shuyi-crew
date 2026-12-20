@@ -27,6 +27,11 @@
       "description": "The item announced.",
       "type": "string"
     },
+    "journal": {
+      "description": "The journal's open starts were read as the run's peers (ticket\n0124): this worktree's branch has an open start, so the other runs\nare told with no session list.",
+      "type": "boolean",
+      "default": false
+    },
     "left_out": {
       "description": "The sessions left out, each with its reason.",
       "type": "array",
@@ -63,6 +68,14 @@
     "unknown": {
       "description": "The sessions it could not place: never told.",
       "type": "array",
+      "items": {
+        "$ref": "#/$defs/Line"
+      }
+    },
+    "unreachable": {
+      "description": "The journal's open runs it couldn't tell (ticket 0124): each named\nin the `Coordinated:` lines, never as `no peers`.",
+      "type": "array",
+      "default": [],
       "items": {
         "$ref": "#/$defs/Line"
       }
@@ -248,6 +261,11 @@
           "description": "The session `--me` names.",
           "type": "string",
           "const": "itself"
+        },
+        {
+          "description": "The course's conductor (ticket 0124): never told of a run's files.",
+          "type": "string",
+          "const": "conductor"
         }
       ]
     },

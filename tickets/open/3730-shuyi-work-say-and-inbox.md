@@ -179,6 +179,13 @@ later run: both runs hear it and answer it, and a `concern` still holds
 the commit (that is hearing, not order). The overlap evidence for the
 conflict weights is unchanged.
 
+**Either order with 0133:** if 0133 is done and built its journal
+fallback (a `[shuyi-intent]` event addressed to a peer's item, for a
+harness whose sub-agent can't message a sibling), `say` replaces it:
+`announce` writes the intent as a `say`, and the fallback's event is
+read as one; if 0133 found the harness's own send or isn't done,
+nothing to do (0133 uses `say` when it starts after this).
+
 ## Nick input
 
 None.

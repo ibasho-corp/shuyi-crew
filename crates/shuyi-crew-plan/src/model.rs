@@ -1152,14 +1152,16 @@ pub enum EdgeKind {
     /// A shared `Exclusive` resource, or a shared word lifting at or over
     /// the hold: computed each plan.
     InferredExclusive,
-    /// A pair score in `[speculate_from, hold_at)`: the later item lands
-    /// after the earlier.
+    /// A pair score in `[speculate_from, hold_at)`: the later item runs
+    /// as speculative, scored against the earlier. It orders nothing at
+    /// landing (ticket 0125): whichever passes first lands first.
     Soft,
     /// A worker's report that it is blocked on another item.
     Discovered,
 }
 
-/// An edge: `to` waits for `from`, or lands after it.
+/// An edge: `to` waits for `from`, or, for a `Soft` one, `to` was scored
+/// against `from` and lands when it passes, before or after it.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Edge {
@@ -1203,8 +1205,10 @@ impl Edge {
 pub struct Plan {
     /// The items to start, in the order they were picked.
     pub run: Vec<ItemId>,
-    /// The items to start as speculative: each lands after the items of its
-    /// `Soft` edges.
+    /// The items to start as speculative, each scored against the items of
+    /// its `Soft` edges: it lands when it passes, before or after them, and
+    /// `land` merges the new main and reruns the checks either way (ticket
+    /// 0125).
     pub speculative: Vec<ItemId>,
     /// Every other open item, in the planner's order, each with one why.
     pub held: Vec<Held>,

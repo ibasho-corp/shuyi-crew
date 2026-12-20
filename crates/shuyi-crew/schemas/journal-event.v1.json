@@ -23,6 +23,8 @@
     { "$ref": "#/$defs/rework" },
     { "$ref": "#/$defs/conflict" },
     { "$ref": "#/$defs/cleared" },
+    { "$ref": "#/$defs/overlap" },
+    { "$ref": "#/$defs/overlap-cleared" },
     { "$ref": "#/$defs/land-lock" },
     { "$ref": "#/$defs/land-queued" },
     { "$ref": "#/$defs/land-released" },
@@ -61,7 +63,20 @@
         "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." },
         "harness": { "type": "string", "description": "The harness its worker was launched in, when `step` started it (ticket 0102)." },
         "effort": { "type": "string", "description": "The effort its worker was launched at, when `step` started it (ticket 0102)." },
-        "agents": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them, when `step` started it (ticket 0042): the sub-agent hook refuses a spawn past this less one." }
+        "agents": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them, when `step` started it (ticket 0042): the sub-agent hook refuses a spawn past this less one." },
+        "scored_against": {
+          "type": "array",
+          "description": "For an item `step` started as speculative (ticket 0125): each item of its `Soft` edges in the plan, with the resources the pair shares (`path:<path>` for a file, else the resource's id; empty when the score came from a shared word). A clean item's start has none. Its brief and its `context` name them; it lands when it passes, before or after them.",
+          "items": {
+            "type": "object",
+            "required": ["item", "resources"],
+            "additionalProperties": false,
+            "properties": {
+              "item": { "type": "string" },
+              "resources": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
       }
     },
     "finish": {
@@ -149,6 +164,29 @@
       "required": ["kind", "a", "b"],
       "properties": {
         "kind": { "const": "cleared" },
+        "a": { "type": "string" },
+        "b": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "overlap": {
+      "description": "Two runs of this clone, `a` and `b`, change one resource or more, committed or not (v1.1, ticket 0126): each watcher pass reads each run's worktree (committed since its fork with the base, staged, unstaged and untracked, not ignored) and maps its paths to resources as a claim does. One event per pair state; nothing is claimed. Of `resources`, `uncommitted` lists those one side changes only uncommitted, `add_add` those holding a path both added, `mechanical` those only `regenerated`; each left out when empty.",
+      "required": ["kind", "a", "b", "resources"],
+      "properties": {
+        "kind": { "const": "overlap" },
+        "a": { "type": "string" },
+        "b": { "type": "string" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "uncommitted": { "type": "array", "items": { "type": "string" } },
+        "add_add": { "type": "array", "items": { "type": "string" } },
+        "mechanical": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "overlap-cleared": {
+      "description": "`a` and `b`, which overlapped, no longer change a resource in common (ticket 0126), or one of them is no longer a live run: then `why` says which.",
+      "required": ["kind", "a", "b"],
+      "properties": {
+        "kind": { "const": "overlap-cleared" },
         "a": { "type": "string" },
         "b": { "type": "string" },
         "why": { "type": "string" }

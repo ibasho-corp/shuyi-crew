@@ -32,6 +32,32 @@ turns long, and the worker reads it itself.
 - **The data line**, once, as above.
 - **Where:** your worktree `<path>`, your branch `t<id>-<slug>`, your
   item `<item>`. Its start is written; never start another.
+- **Speculative** (ticket 0125), only for an item `step` started as
+  speculative (its start's `scored_against`; a clean item's brief has
+  no such line): it was scored against `<item>` on `<resources>`; that
+  item may land first; keep its changes to those files small and in few
+  places; when told one of them landed, merge main then and rerun the
+  checks. It lands when it passes, before or after them. Its `context`
+  prints the same.
+- **Tell your course's other runs** (ticket 0124), before your first
+  edit of the item's files: `shuyi-crew announce <item> --json` in your
+  worktree. It finds them in the journal (the other open starts of the
+  course, at the handles you recorded with `journal sessions`) and the
+  worker's own address from its start, so the worker lists no sessions
+  and gives no address of its own: from a sub-agent, the harness's
+  session tools answer for the conductor's chat. It sends each `tell`
+  entry's `message` to its `address` with the harness's messaging
+  (`SendMessage` in Claude Code, by the handle as it is), records the
+  `coordinated` lines (a run `unreachable` for having no handle yet is
+  asked again once, before the first edit: the handles are recorded
+  just after launch), and answers an `[shuyi-intent]` from a run of its
+  course whose files overlap its own, as `shuyi-crew announce --step`
+  says.
+- **Told of an overlap** (ticket 0126): the watcher saw another run
+  of the course change a file of yours before either committed it.
+  Announce to that peer (the announce step's *me too*, naming the
+  files) and agree with it who owns the shared file before you commit
+  it; the other writes against it and lands second.
 - **Delegation** *(launch: `subagents_line`)*: with one slot, run no
   sub-agent; with more, at most that many less one at once. It is a
   ceiling, never an order.

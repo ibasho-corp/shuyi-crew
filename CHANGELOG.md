@@ -10,6 +10,34 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- The watcher sees two runs on one file before either commits (0126):
+  each pass reads each run's worktree (committed since its fork,
+  staged, unstaged and untracked), maps the paths to resources as a
+  claim does, and journals an `overlap` per pair state, marking which
+  resources are uncommitted, add/add or mechanical, and
+  `overlap-cleared` once the pair shares none. An `overlap` ends
+  `watch --until-event`; the conduct skill tells both runs, and a
+  paused run resumes after one pass, told of its overlaps still open.
+- A speculative item is told what it was scored against (0125): `step`
+  journals its start with `scored_against` (each item of its `Soft`
+  edges and the resources the pair shares), its brief says to keep its
+  changes there small and to merge main when told one of them landed,
+  and `shuyi-crew context` prints the same in its item section, with a
+  `Landed first:` line for each of those items that landed until its
+  branch contains the landing. It lands when it passes, before or after
+  them: the plan's `Soft` edge's line says `scored against`, no longer
+  `lands after`.
+- `shuyi-crew announce` run in a worktree whose branch has an open
+  start finds its peers in the journal: every other open start of the
+  course (of the clone when none runs) is told at the session handle its
+  conductor recorded, with no `--sessions`, and `--me` defaults to the
+  run's own handle, which wins over a `--me` naming another session. The
+  course's conductor is never `me` nor told (`left_out`'s `conductor`),
+  and a run it can't reach is listed under `unreachable` and named in a
+  `Coordinated:` line, so `no peers` is written only when the journal
+  and the list have none. The step's text tells a course's run to list
+  no sessions, and the worker's brief to announce before its first edit
+  (0124).
 - `shuyi-crew init game` also writes the project's
   `.claude/settings.json` lines that offer Shuyi Studio to everyone who
   trusts the folder, its marketplace's auto-update on
