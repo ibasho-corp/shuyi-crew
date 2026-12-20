@@ -421,8 +421,8 @@ pub struct PlanV1 {
     pub schema: PlanTag,
     /// The items to start, in the order they were picked.
     pub run: Vec<String>,
-    /// The items to start as speculative: each lands after the items of
-    /// its `Soft` edges.
+    /// The items to start as speculative, each scored against the items of
+    /// its `Soft` edges: it lands when it passes, before or after them.
     pub speculative: Vec<String>,
     /// Every other ready item, each with one why.
     pub held: Vec<HeldV1>,
@@ -491,7 +491,7 @@ pub enum CodeV1 {
     OffCourse,
 }
 
-/// An edge: `to` waits for `from`, or lands after it.
+/// An edge: `to` waits for `from`, or was scored against it (`Soft`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct EdgeV1 {
@@ -514,7 +514,8 @@ pub enum EdgeKindV1 {
     Hard,
     /// A shared `Exclusive` resource or a high-lift word.
     InferredExclusive,
-    /// A score in `[speculate_from, hold_at)`: lands after.
+    /// A score in `[speculate_from, hold_at)`: `to` runs as speculative,
+    /// scored against `from`; it orders nothing at landing.
     Soft,
     /// A blocker a worker found.
     Discovered,

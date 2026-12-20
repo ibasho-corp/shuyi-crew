@@ -71,8 +71,10 @@ handles: the only things only your session can do, each in moments.
 4. **The watcher** again, in the background (step 4), and end the turn.
 
 Read a reference only for an event the step doesn't settle (step 5):
-a `finish landed`, a `report`, an `ask` or `answered`, a `land-queued`,
-or a failed `land-step` of a worker at work needs nothing of you. Never
+a `finish landed` (unless an open speculative start names its item in
+`scored_against`: tell that worker, ticket 0125), a `report`, an `ask`
+or `answered`, a `land-queued`, or a failed `land-step` of a worker at
+work needs nothing of you. Never
 look up a command's help in a wake turn: the lines here are exact.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
@@ -139,7 +141,10 @@ degrades to the CLI's own check, never to no check.
    file path or hold code: the call refuses one, naming it.
 2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only to
    see why an item is held. It starts each item of `run` (and of
-   `speculative`, which lands after its edges' items). The cap already
+   `speculative`, scored against its edges' items: it lands when it
+   passes, before or after them, and `land` merges the new main and
+   reruns the checks either way; its brief and `context` name those
+   items and the files the pair shares, ticket 0125). The cap already
    reads the usage window where the harness reports it (`shuyi-crew
    usage record`, kept by the mod or the harness's hooks): it slows from
    50% used and pauses at 100%, and `status`'s `cap.why` says so in
@@ -177,7 +182,12 @@ degrades to the CLI's own check, never to no check.
      the journal, its own address from its start: ticket 0124), and
      replace a `Coordinated: no peers` it already wrote (its ticket's
      `## Progress`, its pull request's body) with the new lines, their
-     `before the first edit` written `before its next edit`.
+     `before the first edit` written `before its next edit`. A
+     speculative run (its start's `scored_against`) is told too: what it
+     was scored against (its `context` prints it again), and, if one of
+     those items has landed, to merge main first. Being speculative
+     holds nothing: it waits for none of them and lands when it passes
+     (ticket 0125).
    - **`not_started`**: an item not started, with why (no model or effort
      in the graph, a word the harness doesn't know, git's refusal): stop
      that item, and say so; never guess an argument or take the

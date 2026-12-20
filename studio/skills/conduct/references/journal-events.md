@@ -1,9 +1,9 @@
 # What the conductor does on each event
 
 Read at the loop's step 5, for an event `step` doesn't settle (ticket
-0102): a `finish landed`, a `report`, an `ask` or `answered`, a
-`land-queued` and a failed `land-step` of a worker at work need nothing
-of you. The journal is the state: read it
+0102): a `finish landed` (but for the speculative peer's row below,
+ticket 0125), a `report`, an `ask` or `answered`, a `land-queued` and a
+failed `land-step` of a worker at work need nothing of you. The journal is the state: read it
 (`shuyi-crew journal`, `status`), never wait for an edge. Rows other
 tickets add (0031, 3712, 3730, 3731, 3732, 3751, 3752) go here.
 
@@ -22,6 +22,7 @@ act on an item only when no session is at work on it.
 | `conflict` of a branch with the base | Its worker merges or rebases on its next checkpoint; nothing is paused. |
 | `conflict` of a branch with another clone's run (`origin/<branch>`, its `pr` when known; ticket 0020) | Tell its worker, as a statement (the pair, the paths, the pull request); nothing is paused: the other run isn't yours to pause, and whichever lands second rebases. |
 | `cleared` | Resume the run it paused. |
+| `finish … landed` of an item an open speculative start names in its `scored_against` (ticket 0125) | That start's worker is its peer: tell it, as a statement, by its handle (0124's address), the item that landed, the shared files it changed (the landed item's `report` paths that its `scored_against` names), and to merge the `main` it lands on now (`origin/main` by pull request) and rerun the checks. A `finish landed` written after a push is not yet a merge on the host. Its `context` names the landed item and those files too, until its branch contains the landing. Nothing is paused or held: it lands when it passes. |
 | `refused` (a claim refused on what another run holds; 3708's `blocked_on`) | Plan again: `plan` has the discovered edge from `holder_item` to the refused run's item, which waits. The refused worker stops at its next checkpoint, its session ending with `ended-unfinished`; the plan offers it again once the holder releases or lands. With no `holder_item`, its item is held naming `holder_branch`. A refusal that names a ref left on `origin` is the refused run's to take back (its next claim of it, then its release); one that outlives the run is the user's release of that branch. |
 | `rework` | Plan again: the item is redone because of what `caused_by` names. |
 | `report` | Read its counts: `outside` paths beyond the footprint and an `overrun` of sub-agents are noted in the end report. Its worker lands it (the loop's step 6). |
@@ -40,7 +41,7 @@ act on an item only when no session is at work on it.
 | An item that needs the user (a decision, a setup, a sign-off), attended | Start it as any item: its worker asks in its own session, and on a sign-off records the user's word there (`shuyi-crew sign-off`) before it lands. Hands-off, `plan` holds it with code `hands-off`: ask nothing. A plan written before ticket 0089 may hold one with code `human`: plan again. |
 | `land-queued` (a `land` that returned exit 3: another landing holds the lock) | Not a failure, and no retry is counted: its worker lands again when the refusal's last line says. |
 | `outcome-unknown` | The run's branch or worktree is gone: record how it really ended with `finish <item> <outcome> --start E<n>` if you know; else name it in the end report. |
-| `finish landed` | Nothing: the step the watcher ran removed its worktree (never forced; one it couldn't is in `kept`) and started the next item, whose launch is in `launches`. Its usage goes in the handles' call. Its worker sent the `[shuyi-landed]` lines. |
+| `finish landed` | Nothing more than the speculative peer's row above, when an open start names its item in `scored_against`: the step the watcher ran removed its worktree (never forced; one it couldn't is in `kept`) and started the next item, whose launch is in `launches`. Its usage goes in the handles' call. Its worker sent the `[shuyi-landed]` lines. |
 | A step's `resume` row (an idle run the plan offers again) | As the row above for a session that returned with no `finish`: resume it **once**, with the row's `prompt`, then record its handle; on its second such end, the blocking `problem`. |
 
 You never pass `release --holder` for a live run (it refuses one), never

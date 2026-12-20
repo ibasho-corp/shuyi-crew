@@ -30,7 +30,7 @@
       "$ref": "#/$defs/PlanTag"
     },
     "speculative": {
-      "description": "The items to start as speculative: each lands after the items of\nits `Soft` edges.",
+      "description": "The items to start as speculative, each scored against the items of\nits `Soft` edges: it lands when it passes, before or after them.",
       "type": "array",
       "items": {
         "type": "string"
@@ -140,7 +140,7 @@
           "const": "InferredExclusive"
         },
         {
-          "description": "A score in `[speculate_from, hold_at)`: lands after.",
+          "description": "A score in `[speculate_from, hold_at)`: `to` runs as speculative,\nscored against `from`; it orders nothing at landing.",
           "type": "string",
           "const": "Soft"
         },
@@ -152,7 +152,7 @@
       ]
     },
     "EdgeV1": {
-      "description": "An edge: `to` waits for `from`, or lands after it.",
+      "description": "An edge: `to` waits for `from`, or was scored against it (`Soft`).",
       "type": "object",
       "properties": {
         "doubted": {

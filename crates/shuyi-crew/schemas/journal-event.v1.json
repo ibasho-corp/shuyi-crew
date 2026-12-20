@@ -60,7 +60,20 @@
         "session": { "type": "string", "description": "The worker's session handle (the harness's task or session id), when given." },
         "parent": { "type": "string", "description": "A sub-agent branch's parent branch: one holder and one run with it." },
         "harness": { "type": "string", "description": "The harness its worker was launched in, when `step` started it (ticket 0102)." },
-        "effort": { "type": "string", "description": "The effort its worker was launched at, when `step` started it (ticket 0102)." }
+        "effort": { "type": "string", "description": "The effort its worker was launched at, when `step` started it (ticket 0102)." },
+        "scored_against": {
+          "type": "array",
+          "description": "For an item `step` started as speculative (ticket 0125): each item of its `Soft` edges in the plan, with the resources the pair shares (`path:<path>` for a file, else the resource's id; empty when the score came from a shared word). A clean item's start has none. Its brief and its `context` name them; it lands when it passes, before or after them.",
+          "items": {
+            "type": "object",
+            "required": ["item", "resources"],
+            "additionalProperties": false,
+            "properties": {
+              "item": { "type": "string" },
+              "resources": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
       }
     },
     "finish": {

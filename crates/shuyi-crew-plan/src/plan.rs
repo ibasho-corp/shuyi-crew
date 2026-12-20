@@ -52,8 +52,10 @@ struct Look {
 /// item, and the pair's verdict ([`Params::verdicts`]' when given, else
 /// [`pair`]'s) lets them run together. An item whose worst score is in
 /// `[speculate_from, hold_at)` runs as speculative, after the clean items
-/// had their slots, and lands after the items it scored against (a `Soft`
-/// edge). Every other open item is held, with one why.
+/// had their slots, scored against those items (a `Soft` edge each). It
+/// lands when it passes, before or after them: a `Soft` edge orders
+/// nothing at landing (ticket 0125). Every other open item is held, with
+/// one why.
 ///
 /// The plan is the same, byte for byte, whatever the order of the inputs.
 pub fn plan(graph: &Graph, running: &[Running], params: &Params) -> Plan {
@@ -549,8 +551,12 @@ impl Planner<'_> {
                 let score = verdict.score_permille.get();
                 look.worst = look.worst.max(score);
                 if score >= self.params.speculate_from.get() {
-                    let line =
-                        format!("{} lands after {}: {}", item.id, other.id, scored(&verdict));
+                    let line = format!(
+                        "{} scored against {}: {}",
+                        item.id,
+                        other.id,
+                        scored(&verdict)
+                    );
                     look.soft.push(Edge::new(
                         other.id.clone(),
                         item.id.clone(),
