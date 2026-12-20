@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, placeMap } from '../hooks/map'
+import { CELL_PX, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { LEVELS } from '../hooks/model'
 import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
@@ -537,7 +537,7 @@ test('the desktop slider is the control: its knob\'s region reads the stops draw
   await start($)
   for (const columns of [40, 83, 120]) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
-    const width = Math.max(240, Math.floor(columns * 7.5))
+    const width = mapWidthFor(columns)
     const tree = elements(await ui.drawn())
     const slider = tree.find(el => el.type === 'Svg' && String(el.props.alt).startsWith('How much I ask you'))
     expect(slider?.props.width).toBe(width)
@@ -773,7 +773,9 @@ test('the map takes the pane\'s width; the bar stretches; the chips keep their o
   await start($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   const svgs = await ui.findAll({ type: 'Svg' })
-  expect(svgs[0]?.props.width).toBe(60 * 7.5)
+  // The pane's width, less its scrollbar's room (0119).
+  expect(svgs[0]?.props.width).toBe(mapWidthFor(60))
+  expect(svgs[0]?.props.width).toBeLessThan(60 * 7.5)
   expect(svgs[0]?.props.height).toBeGreaterThan(350)
   const bar = svgs.find(svg => String(svg.props.alt).startsWith('Up next'))
   expect(bar?.props.height).toBe(12)
@@ -831,7 +833,7 @@ test('the desktop map lays one keyed button over each worker it can open, placed
   await start($)
   for (const columns of [40, 83, 120]) {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
-    const mapWidth = Math.max(240, Math.floor(columns * 7.5))
+    const mapWidth = mapWidthFor(columns)
     const mapHeight = Math.round(mapWidth * mapAspect(CLICKS))
     const place = placeMap(CLICKS)
     const want = hitMap(CLICKS).filter(h => LISTED.includes(sessionOf(h.item)))
@@ -926,7 +928,7 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
   await start($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 83 } } as any)
   const tree = elements(await ui.drawn())
-  const mapWidth = Math.floor(83 * 7.5)
+  const mapWidth = mapWidthFor(83)
   const place = placeMap(CLICKS)
   for (const { item, hit } of hitMap(CLICKS).filter(h => LISTED.includes(sessionOf(h.item)))) {
     const card = tree.find(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
@@ -1088,5 +1090,27 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk take
       expect(text.includes(r.item)).toBe(false)
       if (r.session != null) expect(text.includes(r.session)).toBe(false)
     }
+  }
+})
+
+test('the Up next bar and its chips have a gap between them (0119)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    const tree = elements(await ui.drawn())
+    const next = tree.find(el => el.key === 'next')
+    // The bar and the chips' row are the two children of one column with a gap between them.
+    expect(next?.props.flexDirection).toBe('column')
+    expect(next?.props.rowGap).toBe(NEXT_GAP)
+    expect(NEXT_GAP).not.toBe(0)
+    const bar = tree.find(el => el.type === 'Svg' && String(el.props.alt).startsWith('Up next'))
+    expect(bar?.path.at(-1)).toBe('next')
+    const chip = tree.find(el => el.type === 'Svg' && / next/.test(String(el.props.alt)) && el.props.height === 18)
+    expect(chip?.path).toContain('next')
+    // The bar's drawing keeps its own room under the bar too.
+    expect(String(bar?.props.source)).toContain('height="8"')
+    await ui.unmount()
   }
 })
