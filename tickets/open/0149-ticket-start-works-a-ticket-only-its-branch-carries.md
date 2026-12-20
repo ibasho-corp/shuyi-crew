@@ -33,11 +33,9 @@ and `cargo xtask ticket claim <id>`. Both still assume the old world:
 
 In the course "Finish 0.3.0" (2026-12-19) the worker of 0119, whose
 ticket was only on #120's branch, hit the first of these and the
-conductor worked around it by hand. 0129 (open, on its own branch) makes
-`start` write the start commit in a worktree `step` made on a
-`t<NNNN>-…` branch; this ticket is the same for a given branch of any
-name, and waits on nothing: the two change one function, a merge for
-whichever lands second.
+conductor worked around it by hand. 0129 made `start` write the start
+commit in a worktree `step` made on a `t<NNNN>-…` branch; this ticket
+is the same for a given branch of any name.
 
 ## Nick input
 

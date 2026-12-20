@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "shuyi-studio",
+  "version": "0.2.0",
+  "description": "Shuyi Studio for Codex: the hooks that hold Shuyi Crew's claims before an edit or a commit, and a status line in the terminal.",
+  "author": { "name": "ibasho-corp", "url": "https://github.com/ibasho-corp" },
+  "homepage": "https://github.com/ibasho-corp/shuyi-crew/tree/main/studio",
+  "repository": "https://github.com/ibasho-corp/shuyi-crew",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["shuyi-crew", "studio", "claims", "status-line"],
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/codex.json",
+      "interface": {
+        "displayName": "Shuyi Studio",
+        "shortDescription": "Shuyi Crew's claims before an edit or a commit, and its pieces in the status line.",
+        "developerName": "ibasho-corp",
+        "category": "Coding",
+        "websiteURL": "https://github.com/ibasho-corp/shuyi-crew/tree/main/studio"
+      }
+    }
+  }
+}
