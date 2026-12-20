@@ -128,4 +128,20 @@ None.
   with no release; kept worktrees in `status`.
 - Integration: the workflow script read by a test.
 
+## Progress
+
+The code, the fixture tests (`tests/unattended.rs`, `tests/land.rs`),
+the workflow script and its test, the skill text and the docs are
+committed. Left: rule 9's checks on the whole workspace, the archive,
+the report and `land`.
+
+Coordinated: told 0048 (`a44ed488ff6ffc8f8`), 0120 (`aa4f80406250a2be0`), 0128 (`a6c788cfb3c24a8c7`), 0129 (`a04fd86852e1c3548`) and 0153 (`a9c18c6643bd4be04`) before the first edit
+Coordinated: 0048 and 0129 merged, and `main` with them is merged in here
+Coordinated: 0120 (`store.rs`, `journal-event.v1.json`, `step.rs`, the conduct skill) lands first, 0142 second
+Coordinated: 0128 (`hook.rs`, `tests/hook.rs`) lands first, 0142 second
+
+The PR opens as a draft while #126 (0120) or 0128's PR is open: draft,
+waits on #126 and 0128's PR (builds-on); after each merges: merge
+`origin/main`, run the checks, `gh pr ready`.
+
 ## Completion notes

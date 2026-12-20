@@ -100,6 +100,15 @@ marketplace.
   manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
 - **The `conduct` skill**, `skills/conduct/`. It is the skill's one
   text: this repository's `.claude/skills/conduct/SKILL.md` points here.
+  Beside it, `skills/conduct/scripts/wave.js`, an example Claude Code
+  workflow script that launches one wave from a `step` answer.
+
+**It never touches your permission settings.** `shuyi-crew harness
+allowlist claude-code` prints the allowlist proposed for a conductor's
+unattended workers, with one `PermissionRequest` hook that denies a
+worker's call outside it while you are away (hands-off) instead of
+leaving it at a prompt. Adding it to your settings is yours to do, and
+this plugin's own hooks file never registers that event.
 
 **It fails open.** In a repository without a `shuyi-crew.ron`, every
 hook prints nothing and the mod draws nothing, so it can never stall a

@@ -26,6 +26,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `claude-code`, `codex` | `PreToolUse` on `Agent`/`Task` (Codex: `spawn_agent`) | before a sub-agent is spawned | the sub-agent ceiling (0042, *Compaction and the ceiling*) |
 | `claude-code` | `PreCompact` | before a compaction | writes the handoff (`journal --handoff`) |
 | `claude-code`, `codex` | `SessionStart` | a session starts | on `source: "compact"`: journals the compaction and re-injects the handoff; any other source: nothing |
+| `claude-code` | `PermissionRequest` | a call is about to ask for permission | a conductor's worker's, while the mode is hands-off: denied, not left waiting (0142, *A worker's permission request*). No plugin registers it: it is in the allowlist proposal the user installs |
 | `claude-code` | `SubagentStart` | a sub-agent starts | binds the spawn it was let through as to its id |
 | `claude-code`, `codex` | `SubagentStop` | a sub-agent stops | its record goes |
 | `grok-build` | `preCompact` | before a compaction (it only observes) | writes the handoff and records the compaction for the conversation |
@@ -122,6 +123,41 @@ or usage figure. It points at `status` rather than running it: `status`
 runs the project's commands. Grok Build's `preCompact` writes the
 handoff and a record for the conversation; the next `postToolUse` takes
 the record and injects the same text once.
+
+**A worker's permission request** (ticket 0142). A conductor's worker
+runs unattended, and a call outside what the user allows would wait at
+a prompt nobody answers. `shuyi-crew harness allowlist <harness>`
+prints a proposal (JSON) for the user to add to their own settings: the
+`shuyi-crew` subcommands a worker's brief names, git on its own branch
+(status, diff, log, show, add, commit, fetch and merge of `origin`; no
+push, which `land` makes), and, in a project, its `shuyi-crew.ron`'s
+`checks` and its `crew.build`. For Claude Code it is given as
+`permissions.allow` rules too, with one hook entry,
+`shuyi-crew hook claude-code PermissionRequest`. The command writes no
+file: the settings are the user's, and only they widen the list. The
+plugin's hooks file never names `PermissionRequest` (0046's rule, which
+its test and CI keep): the entry reaches a machine only by the user's
+own hand.
+
+The hook answers one case: the input's `agent_id` is the recorded
+handle of an open start (a conductor's worker), and the mode in force
+is hands-off, so nobody answers a prompt. It then denies the call
+(`hookSpecificOutput.decision.behavior: "deny"`), the message saying it
+was denied, not paused, to go on without it, and to report a blocking
+`tool` problem if the work can't; and it journals a `denied` event (the
+item, its start, the tool, and the call's first line unless it has a
+credential's shape). In attended mode, for the conductor's own calls
+and for any other sub-agent it prints nothing: the prompt is the
+user's. It never allows a call. On a harness with no such event, a
+waiting worker is the conductor's to hold (the conduct skill's
+`journal-events.md`).
+
+After a compaction of a conductor's worker (a start `step` made), the
+re-injected hand-off's `next` line tells it to go on only to its next
+checkpoint, then end its session with `shuyi-crew journal finish <item>
+capped:context`: a fresh worker takes the run over
+([`course.md`](course.md)). A session the user runs themself is told to
+go on, as before.
 
 **The ceiling.** `step` journals the slots each item reserves
 (`agents` on its `start`). A spawn by that item's worker is refused,

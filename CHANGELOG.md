@@ -10,6 +10,26 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A conductor's unattended workers: `shuyi-crew harness allowlist
+  <harness>` prints the allowlist proposed for them (yours to install;
+  it writes no settings), and `hook claude-code PermissionRequest`,
+  which that proposal names, denies a worker's call outside it while
+  the mode is hands-off rather than leaving it at a prompt, journaled
+  as `denied`. `shuyi-crew land <item> --detach` returns once the
+  landing's `detached-start` is journaled and the landing writes its
+  own `detached-finish` (`land --detached <item>` reads it); a `land`
+  cut off past `retry.bound` in a row is refused and its item held by a
+  blocking `tool` problem, and a run with a detached step open is never
+  finished `capped:time`. A conductor's worker whose chat is compacted
+  stops at its next checkpoint (`capped:context`) and a fresh one takes
+  the run over from the progress note and the branch. `step` tells a
+  restarted conductor to look for a start's worker before launching one
+  (`unlaunched`'s `before`), or to ask the user where the harness can't
+  list its sessions (`ask`), and names open detached landings.
+  `status`'s clock block lists the kept worktrees with their disk use,
+  the open detached landings and an open run's backstop. The conduct
+  skill gains an example Claude Code workflow script
+  (`scripts/wave.js`) (0142).
 - `shuyi-crew mcp` is Shuyi Studio's MCP server for Codex, on stdin and
   stdout: Codex's terminal status line, a dot per piece in its state's
   colour, "3 of 13 landed" and "1 needs you", from the store alone and
