@@ -367,6 +367,10 @@ pub struct LaunchRow {
     /// worker may be running already (ticket 0142).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
+    /// Its launch's note, an unknown word of the pair passed over (ticket
+    /// 0180): said once in the answer's `notes`, not in the row.
+    #[serde(skip)]
+    pub note: Option<String>,
 }
 
 /// Runs `step` or `journal sessions` in the conductor's checkout `root`,
@@ -666,11 +670,13 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
         match starter.start(&item, speculative, scored) {
-            Ok(Started::New(row)) => {
+            Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
+                answer.notes.extend(row.note.take());
                 answer.launches.push(*row);
             }
             Ok(Started::Resume(mut row)) => {
+                answer.notes.extend(row.note.take());
                 // A conductor gone between this launch and its `journal
                 // sessions` would be offered the same resume again: where
                 // the harness lists its sessions, it looks there first.
@@ -1481,6 +1487,7 @@ fn row(
         brief,
         ended,
         before: None,
+        note: launch.note.clone(),
     })
 }
 

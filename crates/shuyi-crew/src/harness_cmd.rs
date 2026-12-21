@@ -21,7 +21,9 @@ pub const HELP: &str = "\
                                   how to start <role> on <item>: the model
                                   argument checked for <harness>, the effort,
                                   and the slots the item reserves (JSON); a
-                                  model or effort word it doesn't know is an
+                                  pair word it doesn't know is passed over,
+                                  named in `note`; a pair with no word for
+                                  <harness>, or an unknown effort, is an
                                   error naming the item and the known words
   shuyi-crew harness allowlist <harness>
                                   the allowlist proposed for a conductor's

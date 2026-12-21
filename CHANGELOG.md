@@ -18,6 +18,12 @@ section (`docs/releasing.md`).
   run of another session no longer fills the cap, shows as running or
   pairs with new runs. A branch past its merged tip stays a run; a read
   that fails is one note.
+- `step` starts a ticket on the half of its model pair its harness runs
+  (0180): the matrix knows `sonnet-5.5`, `haiku-5.5`, `fable-5.2`
+  (Claude Code arguments checked 2026-12-21) and `gpt-6.2-sol`, and a
+  word it doesn't know is passed over like a word with no argument
+  there, named once in the answer's `notes` (`harness launch`: its
+  `note`); only a pair with no member mapped is refused.
 - Runs talk while they work (3730, `docs/messages.md`): `shuyi-crew
   say`, `reply` (overlap, tell-me, concern, ack), `choice`, `agree` and
   `post` journal `intent`, `reply`, `choice`, `agree` and `note` events
