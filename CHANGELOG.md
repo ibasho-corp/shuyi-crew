@@ -10,6 +10,14 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A run whose pull request merged holds no slot (0183): for a project
+  that lands by pull request, `course`, `step`, `status` and `plan`
+  read once which of this clone's open starts' branches has a pull
+  request merged at its local tip (`land.pr_state`, else `gh`) and
+  journal a `finish landed` for each, whoever started it, so a stale
+  run of another session no longer fills the cap, shows as running or
+  pairs with new runs. A branch past its merged tip stays a run; a read
+  that fails is one note.
 - Runs talk while they work (3730, `docs/messages.md`): `shuyi-crew
   say`, `reply` (overlap, tell-me, concern, ack), `choice`, `agree` and
   `post` journal `intent`, `reply`, `choice`, `agree` and `note` events

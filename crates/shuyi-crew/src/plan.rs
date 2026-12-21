@@ -92,6 +92,8 @@ pub struct Planned {
 
 /// Runs `plan` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    // A run whose pull request merged takes no slot (ticket 0183).
+    crate::merged::say(root, config);
     let planned = wave(root, config, args.agents, args.usage.as_deref())?;
     write_pane(root, &planned);
     if planned.cap.is_none() {

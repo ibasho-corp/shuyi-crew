@@ -157,6 +157,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         None => None,
     };
     let now = charter::read(root, &config.commands)?;
+    // A run whose pull request merged is no run here (ticket 0183).
+    crate::merged::say(root, config);
     // One snapshot of the store: the plan, the running rows and the ages
     // all come from what `wave` read under one lock.
     let planned = plan::wave(root, config, args.agents, args.usage.as_deref())?;

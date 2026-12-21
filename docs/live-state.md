@@ -147,6 +147,26 @@ Each line is a JSON object, its schema
   naming the item's open starts and the flag for each: a finish that
   would close nothing never exits 0, so a landed item is never left open
   for the sweep to call `outcome-unknown` when its branch is deleted.
+- **Who writes a `finish landed`.** The run's own worker, after its
+  landing; its conductor; and, for a project that lands by pull request,
+  `course`, `step`, `status` and `plan` themselves (ticket 0183), for
+  every open start of this clone whose pull request merged at its
+  branch's local tip, whoever started it, on the course or off it.
+  Before they count what runs, they read the merged pull requests once:
+  the project's `land.pr_state` for each open start's branch where it
+  names one (`merged`, and the local tip the one pushed to `origin` or
+  on the main it lands on), else one `gh pr list --state closed` where
+  `origin` is on GitHub (the merged head's commit is the local tip),
+  within the network deadline and outside the store's lock. Each such
+  start gets `finish <item> landed --start E<n>`, its `why` naming the
+  pull request and the tip the merge was seen at, under the lock held
+  only to write; a second caller finds the `finish` and writes nothing.
+  The closed run takes no slot of the cap, isn't among `status`'s
+  running runs, and pairs with no run for `conflict` or `overlap`. A
+  branch with commits past its merged tip is still work, and stays a
+  run. A read that fails is one note (in `step`'s `notes`, else on
+  stderr), and the count is what it was. Its claims, worktree and
+  branch are left as they are (0134).
 - **Outcomes are a closed set** (ticket 3708): `landed`, `abandoned`,
   `capped:<cap>` (`tool-calls`, `bytes`, `context`, `time`),
   `errored:<class>` (`api`, `usage-limit`, `harness-crash`,

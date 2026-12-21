@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0183 — A merged run holds no slot
@@ -91,7 +91,7 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A temp project with `--agents 3`, two open starts of another
+- [x] A temp project with `--agents 3`, two open starts of another
       session whose pull requests the fake `gh` lists merged at their
       branches' tips, and one whose branch has a commit past its merged
       tip: `course` reports the cap with one running, not three; each
@@ -100,10 +100,10 @@ None.
       running (`tests/course.rs`). On today's `main` all three count.
       This is the regression test named on the completion notes'
       `Guard:` line.
-- [ ] A new run whose files touch a closed merged run's gets no
+- [x] A new run whose files touch a closed merged run's gets no
       `conflict` or `overlap` with it (a test).
-- [ ] A `gh` that fails gives one note and today's count (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A `gh` that fails gives one note and today's count (a test).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -115,11 +115,38 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A new module, `merged.rs`, holds the read and the `finish`: `close`
+runs before `course` (without `--harness`; with one, the step does),
+`step`, `status` and `plan` count what runs, for a project that lands
+by pull request. It reads, outside the store's lock, which open start
+of this clone (not a sub-agent's) has a pull request merged at its
+branch's local tip: `land.pr_state` per branch where the project names
+one, else the one `gh pr list --state closed` of `others.rs`, which
+now also asks for `state` so a merged pull request is told from a
+closed one. It then journals `finish <item> landed --start E<n>`
+through `Locked::finish` under the lock held only to write, skipping a
+start no longer open, so a second caller writes nothing. Every count
+reads the journal after that: the cap, `status`'s running runs, and
+`watch`'s pairs (`claim::runs` is open starts and claims).
+
+Choices a reader wouldn't expect: `land.pr_state` answers one word, not
+the merged head, so "merged at the tip" there is `merged` with the
+local tip the one pushed to `origin` or already on the main it lands
+on; a squash-merged branch deleted from `origin` stays a run on that
+path (today's count), and `gh`'s path compares the head's commit
+itself. `gh` is run only where `origin` is on GitHub, as `fix` does; a
+project with neither has nothing to read and no note. The
+integration tests fake the pull request host with `land.pr_state` (git
+reading a config file): a fake `gh` on `PATH` isn't found on Windows
+(0121's notes); the `gh` path's decision is unit-tested
+(`merged::tests`, `others::tests`). `fix_cmd::plain_branch` is now
+`pub(crate)` for it. `status --pane`, the stop hook and `watch` don't
+read: they see the `finish` the next `course`, `step`, `status` or
+`plan` writes. A closed run's claims still hold their resources until
+released (Out: 0134).
+
+Coordinated: told 0175 (`ac4f1febbf8f770cb`) and 0180 (`a0d7d873752e2f76b`) before the first edit, and again for `fix_cmd.rs` and `main.rs`; 0143 (its start in the journal has no session handle) unreachable. 0180 agreed: `CHANGELOG.md` and `step.rs` (different hunks) are line merges, no order. 0175 agreed the same for `step.rs`, `main.rs` and `CHANGELOG.md`, and was told the `finish landed` these commands write, for its skill text.
+
+Follow-ups: none.
+
+Guard: `a_run_whose_pull_request_merged_at_its_tip_holds_no_slot`, `a_closed_merged_run_pairs_with_no_new_run` and `a_pull_request_read_that_fails_is_one_note_and_the_count_stands` in `crates/shuyi-crew/tests/course.rs`, with `merged::tests::only_a_run_whose_pull_request_merged_at_its_tip_is_closed` for the `gh` path: the first two fail (three runs count, nothing starts) if `close` stops running.

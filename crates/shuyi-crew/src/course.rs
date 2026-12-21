@@ -425,6 +425,11 @@ fn group(text: &str) -> Result<Group, String> {
 pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String> {
     let store = Store::open(root)?;
     let writer = Writer::here(root);
+    // A run whose pull request merged takes no slot (ticket 0183): the
+    // step closes it where one runs, else it is closed here.
+    if let Args::Course { harness: None, .. } | Args::Add(Added { harness: None, .. }) = &args {
+        crate::merged::say(root, config);
+    }
     match args {
         Args::Course {
             goal,
