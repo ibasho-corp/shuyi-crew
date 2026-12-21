@@ -317,18 +317,7 @@ fn main() -> ExitCode {
     // A credential in free text is refused before anything is written,
     // the read id's use included (ticket 0028). The work report is
     // checked as `report` reads it, before it writes anything.
-    let texts = match &subcommand {
-        Subcommand::Problem(args) => args.no_credential(),
-        Subcommand::Live(live) => live.no_credential(),
-        Subcommand::Course(args) => args.no_credential(),
-        Subcommand::Announce(args) => args.no_credential(),
-        Subcommand::Fix(args) => args.no_credential(),
-        Subcommand::Groups(args) => args.no_credential(),
-        Subcommand::Game(args) => args.no_credential(),
-        Subcommand::Work(work) => work.no_credential(),
-        _ => Ok(()),
-    };
-    if let Err(e) = texts {
+    if let Err(e) = no_credential(&subcommand) {
         return error(&e);
     }
     if let Some(gate) = &gate {
@@ -504,6 +493,21 @@ fn init(rest: &[&str]) -> ExitCode {
         ["game"] => game_cmd::init(Path::new(".")).unwrap_or_else(|e| error(&e)),
         ["studio"] => game_cmd::init_studio(Path::new(".")).unwrap_or_else(|e| error(&e)),
         _ => usage("`init` takes `game` or `studio`"),
+    }
+}
+
+/// Refuses a credential in `subcommand`'s free text (ticket 0028).
+fn no_credential(subcommand: &Subcommand) -> Result<(), String> {
+    match subcommand {
+        Subcommand::Problem(args) => args.no_credential(),
+        Subcommand::Live(live) => live.no_credential(),
+        Subcommand::Course(args) => args.no_credential(),
+        Subcommand::Announce(args) => args.no_credential(),
+        Subcommand::Fix(args) => args.no_credential(),
+        Subcommand::Groups(args) => args.no_credential(),
+        Subcommand::Game(args) => args.no_credential(),
+        Subcommand::Work(work) => work.no_credential(),
+        _ => Ok(()),
     }
 }
 
