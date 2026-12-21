@@ -489,6 +489,10 @@ five kinds in the journal schema's v1.2, the addressing in
 
 Choices a reader wouldn't expect:
 - A reply's kind is its `answer` field: `kind` is the event's own tag.
+- A word with a `:` is a resource id and any other a path; a project's
+  id with no `:` is given with `--resource <id>` (`say`, `choice`,
+  `post`), which Scope doesn't name, and a reply's `--on` matches the
+  answered event's own resources first (CodeRabbit on PR #137).
 - Addressing is computed when read, from the journal and the reader's
   footprint (each event against the reader's claims and intents as they
   were when it was written), so no event stores its addressees and an

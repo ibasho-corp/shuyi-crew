@@ -104,13 +104,26 @@ fn spoken(kind: &Kind) -> bool {
     )
 }
 
+/// Who wrote `e`, as a run: a message's `run` (a sub-agent's branch
+/// speaks as its parent's), else the branch it was written on.
+pub fn sender(e: &Event) -> &str {
+    match &e.kind {
+        Kind::Intent { run, .. }
+        | Kind::Reply { run, .. }
+        | Kind::Choice { run, .. }
+        | Kind::Agree { run, .. }
+        | Kind::Note { run, .. } => run,
+        _ => e.branch.as_deref().unwrap_or_default(),
+    }
+}
+
 /// The journal's threads and what each run said: built in one pass, in
 /// event order.
 #[derive(Debug, Default)]
 pub struct Threads {
     /// Each event's thread root, `E<n>`.
     root: BTreeMap<String, String>,
-    /// Each thread root's author (a branch).
+    /// Each event's author (a run).
     author: BTreeMap<String, String>,
     /// The runs (branches) that wrote into each thread.
     took_part: BTreeMap<String, BTreeSet<String>>,
@@ -130,10 +143,8 @@ impl Threads {
 
     fn add(&mut self, e: &Event) {
         let root = answers(&e.kind).map_or_else(|| e.id.clone(), |to| self.root_of(to).to_owned());
-        let writer = e.branch.clone().unwrap_or_default();
-        if root == e.id {
-            self.author.insert(root.clone(), writer.clone());
-        }
+        let writer = sender(e).to_owned();
+        self.author.insert(e.id.clone(), writer.clone());
         if spoken(&e.kind) {
             self.took_part
                 .entry(root.clone())
@@ -154,9 +165,10 @@ impl Threads {
         self.root.get(id).map_or(id, String::as_str)
     }
 
-    /// The branch that started thread `root`.
-    pub fn author(&self, root: &str) -> Option<&str> {
-        self.author.get(root).map(String::as_str)
+    /// The run that wrote `id`: for a thread's root, the run that started
+    /// it.
+    pub fn author(&self, id: &str) -> Option<&str> {
+        self.author.get(id).map(String::as_str)
     }
 }
 
@@ -168,8 +180,10 @@ struct Said {
 }
 
 impl Said {
-    /// `e` applied: a claim or a release of `run`'s, or an intent of its.
-    fn apply(&mut self, e: &Event, run: &str) {
+    /// `e` applied: a claim or a release of `run`'s, or an intent of its
+    /// current run (after `since`, its start): an intent of an earlier run
+    /// on the same branch is that run's, while a claim may be held across.
+    fn apply(&mut self, e: &Event, run: &str, since: u64) {
         match &e.kind {
             Kind::Claim { resources } if e.branch.as_deref() == Some(run) => {
                 self.claims.extend(resources.iter().cloned());
@@ -183,7 +197,7 @@ impl Said {
             }
             Kind::Intent {
                 run: r, resources, ..
-            } if r == run => {
+            } if r == run && number(&e.id) > since => {
                 self.intents.extend(resources.iter().cloned());
             }
             _ => {}
@@ -202,7 +216,7 @@ fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option
         to.iter()
             .any(|t| t == run || reader.item.is_some_and(|i| i == t))
     };
-    let own = e.branch.as_deref() == Some(run);
+    let own = sender(e) == run;
     let root = threads.root_of(&e.id);
     match &e.kind {
         // A hand-over is the journal's, whoever wrote it: the build choice
@@ -257,6 +271,14 @@ fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option
             return Some(format!("asked to be told in {root}"));
         }
         Kind::Reply { .. } | Kind::Agree { .. } | Kind::Choice { .. } | Kind::Note { .. }
+            if answers(&e.kind).is_some_and(|to| threads.author(to) == Some(run)) =>
+        {
+            return Some(format!(
+                "answers its {}",
+                answers(&e.kind).unwrap_or_default()
+            ));
+        }
+        Kind::Reply { .. } | Kind::Agree { .. } | Kind::Choice { .. } | Kind::Note { .. }
             if root != e.id && threads.author(root) == Some(run) =>
         {
             return Some(format!("its thread {root}"));
@@ -281,15 +303,18 @@ fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option
 
 /// The events of `events` that reach `reader`, each with why, oldest
 /// first.
+/// Each is judged by the threads, claims and intents as they were when it
+/// was written, never by what came after it.
 pub fn addressed<'e>(events: &'e [Event], reader: &Reader<'_>) -> Vec<(&'e Event, String)> {
-    let threads = Threads::of(events);
+    let mut threads = Threads::default();
     let mut said = Said::default();
     let mut out = Vec::new();
     for e in events {
+        threads.add(e);
         if let Some(why) = why(e, &threads, reader, &said) {
             out.push((e, why));
         }
-        said.apply(e, reader.run);
+        said.apply(e, reader.run, reader.since);
     }
     out
 }
@@ -301,7 +326,7 @@ pub fn reaches(events: &[Event], e: &Event, reader: &Reader<'_>) -> Option<Strin
     threads.add(e);
     let mut said = Said::default();
     for old in events {
-        said.apply(old, reader.run);
+        said.apply(old, reader.run, reader.since);
     }
     why(e, &threads, reader, &said)
 }
@@ -327,7 +352,7 @@ pub fn holding(events: &[Event], reader: &Reader<'_>, writes: &[String]) -> Vec<
         let root = threads.root_of(&concern.id);
         events.iter().any(|e| {
             number(&e.id) > number(&concern.id)
-                && e.branch.as_deref() == Some(reader.run)
+                && sender(e) == reader.run
                 && match &e.kind {
                     Kind::Reply { to, answer, .. } => answer == "ack" && *to == concern.id,
                     Kind::Agree { thread, .. } => threads.root_of(thread) == root,
@@ -760,6 +785,67 @@ mod tests {
         // Only a live non-owner takes over.
         let only_c: BTreeSet<String> = ["c"].map(str::to_owned).into();
         assert_eq!(hand_overs(&events, &only_c, |_| false)[0].to, "c");
+    }
+
+    // CodeRabbit on PR #137: an intent of an earlier run on the branch,
+    // a reply to a reply, a thread joined later and a sub-agent's ack.
+    #[test]
+    fn addressing_reads_each_event_as_the_journal_was_then() {
+        let none = Predicted::default();
+        // An earlier run's intent on branch b reaches nothing of b's next.
+        let events = vec![
+            ev(1, "b", intent("b", &["path:x"])),
+            ev(2, "a", intent("a", &["path:x"])),
+        ];
+        let later = Reader {
+            since: 1,
+            ..reader("b", &none)
+        };
+        assert_eq!(ids(&addressed(&events, &later)), Vec::<String>::new());
+        assert_eq!(ids(&addressed(&events, &reader("b", &none))), ["E2"]);
+        // A concern on B's reply reaches B, who didn't start the thread.
+        let events = vec![
+            ev(1, "a", intent("a", &["path:x"])),
+            ev(2, "b", reply("E1", "b", "overlap", &["path:x"])),
+            ev(3, "c", reply("E2", "c", "concern", &["path:x"])),
+        ];
+        let b = addressed(&events, &reader("b", &none));
+        assert_eq!(ids(&b), ["E3"]);
+        assert_eq!(b[0].1, "answers its E2");
+        // A choice written before b asked to be told doesn't reach b.
+        let choice = |n: u64| {
+            ev(
+                n,
+                "a",
+                Kind::Choice {
+                    run: "a".to_owned(),
+                    resources: vec![],
+                    what: "w".to_owned(),
+                    thread: Some("E1".to_owned()),
+                    owner: None,
+                    from: None,
+                },
+            )
+        };
+        let events = vec![
+            ev(1, "a", intent("a", &["path:x"])),
+            choice(2),
+            ev(3, "b", reply("E1", "b", "tell_me", &["path:x"])),
+            choice(4),
+        ];
+        assert_eq!(ids(&addressed(&events, &reader("b", &none))), ["E4"]);
+        // A sub-agent's ack, written on its own branch as its parent's run,
+        // answers the parent's concern.
+        let events = vec![
+            ev(1, "p", intent("p", &["path:x"])),
+            ev(2, "b", reply("E1", "b", "concern", &["path:x"])),
+            ev(3, "p-child", reply("E2", "p", "ack", &["path:x"])),
+        ];
+        let p = reader("p", &none);
+        assert_eq!(
+            holding(&events, &p, &["path:x".to_owned()]),
+            Vec::<Holding>::new()
+        );
     }
 
     #[test]

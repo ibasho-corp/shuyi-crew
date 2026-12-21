@@ -43,7 +43,11 @@ None.
 - Addressing: a `fix` event reaches every live run, and an open claim's
   last `fix` event reaches a run that starts after it too (the one
   exception to "an event written before a run started never reaches
-  it"), until a `released` of its key.
+  it"), only while the claim still stands: addressing reads its
+  standing as `fix who` does when it delivers it, so a claim released,
+  or stale without a release (its pull request closed unmerged, or two
+  hours with no pull request or push, `docs/fix.md`), reaches no run
+  that starts afterwards.
 - The inbox line names the check, the owner and the state.
 
 **Out (do not do):**
@@ -62,7 +66,7 @@ None.
 
 - [ ] A run live when another claims a fix reads it in its inbox; a run
       started afterwards reads it too while it is open, and not once it
-      is released.
+      is released or has gone stale.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required

@@ -294,7 +294,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      it never changes your ticket's scope.
    - **Record** each `agree` in the PR body's `Coordinated:` line, and
      put `shuyi-crew inbox --pr-lines`'s `Overlap:` lines beside it.
-     After a lost journal, `agree` again from that line.
+     After a lost journal, the owner says again (a new thread), and each
+     non-owner agrees again on that new ref from its `Coordinated:` line.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the

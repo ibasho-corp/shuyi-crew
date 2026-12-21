@@ -23,7 +23,8 @@ use crate::store::{Event, Kind, Store, WHY_BYTES, Writer, open_starts, parent_ho
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
-\x20 shuyi-crew say <path|resource>... --why <text> [--as <run>] [--json]
+\x20 shuyi-crew say <path|resource>... [--resource <id>]... --why <text>
+            [--as <run>] [--json]
                                   this run starts on these (ticket 3730):
                                   every other live run whose claims,
                                   footprint or intents share one hears it;
@@ -39,8 +40,8 @@ pub const HELP: &str = "\
                                   E<n>'s resources it is about (all of
                                   them when not given); <text> says why,
                                   never a secret value or a file's contents
-  shuyi-crew choice <resource>... --what <text> [--thread E<n>] [--as <run>]
-            [--json]
+  shuyi-crew choice <resource>... [--resource <id>]... --what <text>
+            [--thread E<n>] [--as <run>] [--json]
                                   this run's decision, for those who asked
                                   tell-me in the thread; <text> says what,
                                   never a secret value or a file's contents
@@ -50,8 +51,8 @@ pub const HELP: &str = "\
                                   thread, its shape <text>: ownership,
                                   never an order or a planner edge; <text>
                                   never a secret value or a file's contents
-  shuyi-crew post [--on <path|resource>]... [--re E<n>] [--tag <word>]...
-            [--to <run>]... <text> [--as <run>] [--json]
+  shuyi-crew post [--on <path|resource>]... [--resource <id>]... [--re E<n>]
+            [--tag <word>]... [--to <run>]... <text> [--as <run>] [--json]
                                   a note for the runs that share its
                                   resources (none: --to's and the
                                   conductor's): progress, a hand-off, a
@@ -76,7 +77,10 @@ pub const HELP: &str = "\
                                   for the conductor; a run speaks only for
                                   itself, and only the conductor reads
                                   another run's inbox, with --peek. Each
-                                  answer ends with the run's unread count
+                                  answer ends with the run's unread count;
+                                  a word with `:` is a resource id, any
+                                  other a path; --resource <id> names an id
+                                  with no `:`
 ";
 
 /// An inbox's default budget, in bytes.
@@ -95,6 +99,7 @@ const ANSWERS: [(&str, &str); 4] = [
 pub enum Work {
     Say {
         on: Vec<String>,
+        ids: Vec<String>,
         why: String,
         common: Common,
     },
@@ -107,6 +112,7 @@ pub enum Work {
     },
     Choice {
         on: Vec<String>,
+        ids: Vec<String>,
         what: String,
         thread: Option<String>,
         common: Common,
@@ -119,6 +125,7 @@ pub enum Work {
     },
     Post {
         on: Vec<String>,
+        ids: Vec<String>,
         re: Option<String>,
         tags: Vec<String>,
         to: Vec<String>,
@@ -245,12 +252,13 @@ impl Words<'_> {
 }
 
 fn say(rest: &[&str]) -> Result<Work, String> {
-    let w = words("say", rest, &["--why"], &[])?;
-    if w.plain.is_empty() {
+    let w = words("say", rest, &["--why", "--resource"], &[])?;
+    if w.plain.is_empty() && w.all("--resource").is_empty() {
         return Err("`say` takes the paths or resources the run starts on".to_owned());
     }
     Ok(Work::Say {
         on: w.plain.iter().map(|s| (*s).to_owned()).collect(),
+        ids: w.all("--resource"),
         why: w.needs("--why", "say")?,
         common: w.common,
     })
@@ -278,13 +286,14 @@ fn reply(rest: &[&str]) -> Result<Work, String> {
 }
 
 fn choice(rest: &[&str]) -> Result<Work, String> {
-    let w = words("choice", rest, &["--what", "--thread"], &[])?;
+    let w = words("choice", rest, &["--what", "--thread", "--resource"], &[])?;
     let thread = w.one("--thread")?;
     if let Some(t) = &thread {
         event_id("`--thread`", t)?;
     }
     Ok(Work::Choice {
         on: w.plain.iter().map(|s| (*s).to_owned()).collect(),
+        ids: w.all("--resource"),
         what: w.needs("--what", "choice")?,
         thread,
         common: w.common,
@@ -308,7 +317,12 @@ fn agree(rest: &[&str]) -> Result<Work, String> {
 }
 
 fn post(rest: &[&str]) -> Result<Work, String> {
-    let w = words("post", rest, &["--on", "--re", "--tag", "--to"], &[])?;
+    let w = words(
+        "post",
+        rest,
+        &["--on", "--re", "--tag", "--to", "--resource"],
+        &[],
+    )?;
     let [text] = w.plain[..] else {
         return Err("`post` takes its text as one argument (quote it)".to_owned());
     };
@@ -318,6 +332,7 @@ fn post(rest: &[&str]) -> Result<Work, String> {
     }
     Ok(Work::Post {
         on: w.all("--on"),
+        ids: w.all("--resource"),
         re,
         tags: w.all("--tag"),
         to: w.all("--to"),
@@ -346,7 +361,7 @@ fn journal(rest: &[&str]) -> Result<Work, String> {
     Ok(Work::Journal(Filter {
         for_run: w.one("--for")?,
         since,
-        on: w.one("--on")?.map(|r| resource_of(&r)),
+        on: w.one("--on")?,
         kind: w.one("--kind")?,
         tag: w.one("--tag")?,
     }))
@@ -694,8 +709,13 @@ impl<'a> Here<'a> {
             return Ok(());
         }
         let lock = self.store.lock()?;
-        // Under the lock, only what is still due.
+        // Under the lock, only what is still due, among the runs live now.
         let now = lock.events()?;
+        let live: BTreeSet<String> = open_starts(&now)
+            .into_iter()
+            .filter(|s| matches!(&s.kind, Kind::Start { parent: None, .. }))
+            .filter_map(|s| s.branch.clone())
+            .collect();
         for h in address::hand_overs(&now, &live, |o| self.done(&now, o)) {
             lock.append(
                 Kind::Choice {
@@ -866,9 +886,10 @@ fn journal_filtered(here: &Here<'_>, runs: &[Peer], f: &Filter) -> Result<ExitCo
     for (i, e) in events.iter().enumerate() {
         let keep = reached.as_ref().is_none_or(|r| r.contains(&e.id))
             && f.since.is_none_or(|s| number(&e.id) > s)
-            && f.on
-                .as_ref()
-                .is_none_or(|r| address::resources_of(&e.kind).contains(r))
+            && f.on.as_ref().is_none_or(|w| {
+                let of = address::resources_of(&e.kind);
+                of.contains(w) || of.contains(&resource_of(w))
+            })
             && f.kind.as_ref().is_none_or(|k| kind_word(&e.kind) == *k)
             && f.tag
                 .as_ref()
@@ -894,13 +915,20 @@ fn kind_word(kind: &Kind) -> String {
 
 /// The resources `on` names: a path's through the project's `resources`
 /// command (as a claim maps it), a resource id as it is.
-fn resources_for(here: &Here<'_>, on: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+/// `given` are resource ids given with `--resource`, whatever their shape
+/// (a project's ids need no `:`).
+fn resources_for(
+    here: &Here<'_>,
+    on: &[String],
+    given: &[String],
+) -> Result<(Vec<String>, Vec<String>), String> {
     let (ids, paths): (Vec<&String>, Vec<&String>) = on.iter().partition(|w| w.contains(':'));
     let paths: Vec<String> = paths
         .into_iter()
         .map(|p| p.trim_start_matches("./").to_owned())
         .collect();
     let mut resources: BTreeSet<String> = ids.into_iter().cloned().collect();
+    resources.extend(given.iter().cloned());
     if !paths.is_empty() {
         for w in crate::live::wanted_for(here.root, here.commands, &paths)? {
             resources.insert(w.resource);
@@ -946,8 +974,8 @@ fn message(
     work: Work,
 ) -> Result<Kind, String> {
     Ok(match work {
-        Work::Say { on, why, .. } => {
-            let (resources, paths) = resources_for(here, &on)?;
+        Work::Say { on, ids, why, .. } => {
+            let (resources, paths) = resources_for(here, &on, &ids)?;
             Kind::Intent {
                 run: me.run.clone(),
                 resources,
@@ -962,23 +990,7 @@ fn message(
             why,
             ..
         } => {
-            let target = events
-                .iter()
-                .find(|e| e.id == to)
-                .ok_or_else(|| format!("the journal has no {to} to answer"))?;
-            let theirs = address::resources_of(&target.kind);
-            let resources = if on.is_empty() {
-                theirs
-            } else {
-                let on: Vec<String> = on.iter().map(|r| resource_of(r)).collect();
-                if let Some(r) = on.iter().find(|r| !theirs.contains(r)) {
-                    return Err(format!(
-                        "{to} isn't about `{r}`: `--on` names a part of its resources ({})",
-                        theirs.join(", ")
-                    ));
-                }
-                on
-            };
+            let resources = reply_on(events, &to, &on)?;
             Kind::Reply {
                 to,
                 run: me.run.clone(),
@@ -990,10 +1002,14 @@ fn message(
             }
         }
         Work::Choice {
-            on, what, thread, ..
+            on,
+            ids,
+            what,
+            thread,
+            ..
         } => Kind::Choice {
             run: me.run.clone(),
-            resources: resources_for(here, &on)?.0,
+            resources: resources_for(here, &on, &ids)?.0,
             what,
             thread,
             owner: None,
@@ -1017,6 +1033,7 @@ fn message(
         }
         Work::Post {
             on,
+            ids,
             re,
             tags,
             to,
@@ -1029,7 +1046,7 @@ fn message(
                 .collect::<Result<Vec<_>, _>>()?;
             Kind::Note {
                 run: me.run.clone(),
-                resources: resources_for(here, &on)?.0,
+                resources: resources_for(here, &on, &ids)?.0,
                 re,
                 tags,
                 to,
@@ -1038,6 +1055,37 @@ fn message(
         }
         Work::Journal(_) | Work::Inbox { .. } => unreachable!("not a message"),
     })
+}
+
+/// What a reply to `to` is about: its resources named by `on`, all of
+/// them when `on` is empty. A word naming one of them is that one (a
+/// project's id needs no `:`); any other word is a path.
+fn reply_on(events: &[Event], to: &str, on: &[String]) -> Result<Vec<String>, String> {
+    let target = events
+        .iter()
+        .find(|e| e.id == to)
+        .ok_or_else(|| format!("the journal has no {to} to answer"))?;
+    let theirs = address::resources_of(&target.kind);
+    if on.is_empty() {
+        return Ok(theirs);
+    }
+    let on: Vec<String> = on
+        .iter()
+        .map(|r| {
+            if theirs.contains(r) {
+                r.clone()
+            } else {
+                resource_of(r)
+            }
+        })
+        .collect();
+    if let Some(r) = on.iter().find(|r| !theirs.contains(r)) {
+        return Err(format!(
+            "{to} isn't about `{r}`: `--on` names a part of its resources ({})",
+            theirs.join(", ")
+        ));
+    }
+    Ok(on)
 }
 
 /// What a message's writer is told: its id, each run it reaches and why,
@@ -1233,10 +1281,7 @@ fn print_inbox(
             cut.push(n);
         }
     }
-    if !peek {
-        let ids: Vec<u64> = printed.iter().map(|(n, _, _)| *n).collect();
-        here.mark(&run.run, &ids)?;
-    }
+    let ids: Vec<u64> = printed.iter().map(|(n, _, _)| *n).collect();
     let oldest_cut = cut.iter().min().map(|n| format!("E{n}"));
     let closing = match &oldest_cut {
         Some(o) => format!("{} more unread from {o}: shuyi-crew inbox", cut.len()),
@@ -1248,7 +1293,16 @@ fn print_inbox(
             .iter()
             .map(|(_, e, text)| json!({ "id": e.id, "kind": kind_word(&e.kind), "line": text }))
             .collect();
-        let inbox = here.piggyback(run)?;
+        // The count once what this prints is marked.
+        let left: Vec<(&Event, String)> = here
+            .unread(events, run)
+            .into_iter()
+            .filter(|(e, _)| peek || !ids.contains(&number(&e.id)))
+            .collect();
+        let inbox = json!({
+            "unread": left.len(),
+            "oldest": left.first().map(|(e, _)| e.id.clone()),
+        });
         println!(
             "{}",
             json!({ "run": run.run, "lines": lines, "cut": cut.len(), "oldest_cut": oldest_cut, "inbox": inbox })
@@ -1259,6 +1313,11 @@ fn print_inbox(
         }
         println!("{closing}");
     }
+    // Marked only once printed: a stop before this leaves them unread.
+    std::io::Write::flush(&mut std::io::stdout()).map_err(|e| e.to_string())?;
+    if !peek {
+        here.mark(&run.run, &ids)?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1267,9 +1326,10 @@ fn print_inbox(
 /// resources; one line for one text.
 fn overlap_lines(events: &[Event], run: &str) -> Vec<String> {
     let threads = address::Threads::of(events);
-    let mut by_thread: BTreeMap<u64, (String, BTreeSet<String>)> = BTreeMap::new();
+    let mut by_thread: BTreeMap<(u64, String), BTreeSet<String>> = BTreeMap::new();
     for e in events {
         let Kind::Reply {
+            to,
             run: from,
             answer,
             resources,
@@ -1284,7 +1344,8 @@ fn overlap_lines(events: &[Event], run: &str) -> Vec<String> {
             continue;
         }
         let root = threads.root_of(&e.id);
-        let other = match (with, threads.author(root)) {
+        // A typed overlap's other side is the run it answers.
+        let other = match (with, threads.author(to)) {
             (Some(with), _) if from == run => with_item
                 .as_ref()
                 .map_or_else(|| label(events, with), Clone::clone),
@@ -1298,15 +1359,16 @@ fn overlap_lines(events: &[Event], run: &str) -> Vec<String> {
         } else {
             number(root)
         };
-        let entry = by_thread
-            .entry(key)
-            .or_insert_with(|| (other, BTreeSet::new()));
-        entry.1.extend(resources.iter().cloned());
+        // Each peer of a thread keeps its own resources.
+        by_thread
+            .entry((key, other))
+            .or_default()
+            .extend(resources.iter().cloned());
     }
     let mut seen = BTreeSet::new();
     by_thread
-        .into_values()
-        .map(|(other, resources)| {
+        .into_iter()
+        .map(|((_, other), resources)| {
             let other = other
                 .split(" (`")
                 .next()
@@ -1532,6 +1594,7 @@ mod tests {
             parsed(&["say", "a.rs", "registry:x", "--why", "w", "--as", "t1"]),
             Ok(Work::Say {
                 on: vec!["a.rs".to_owned(), "registry:x".to_owned()],
+                ids: vec![],
                 why: "w".to_owned(),
                 common: Common {
                     as_run: Some("t1".to_owned()),
@@ -1555,17 +1618,60 @@ mod tests {
         assert_eq!(
             parsed(&["journal", "--on", "a.rs", "--since", "E2"]),
             Ok(Work::Journal(Filter {
-                on: Some("path:a.rs".to_owned()),
+                on: Some("a.rs".to_owned()),
                 since: Some(2),
                 ..Filter::default()
             }))
         );
     }
 
+    // CodeRabbit on PR #137: two peers' overlaps in one thread keep their
+    // own resources.
+    #[test]
+    fn each_peer_of_an_overlap_thread_has_its_line() {
+        let ev = |n: u64, branch: &str, kind: Kind| Event {
+            v: 1,
+            id: format!("E{n}"),
+            at: n,
+            branch: Some(branch.to_owned()),
+            head: None,
+            kind,
+        };
+        let reply = |run: &str, r: &str| Kind::Reply {
+            to: "E1".to_owned(),
+            run: run.to_owned(),
+            answer: "overlap".to_owned(),
+            resources: vec![r.to_owned()],
+            why: "w".to_owned(),
+            with: None,
+            with_item: None,
+        };
+        let events = vec![
+            ev(
+                1,
+                "a",
+                Kind::Intent {
+                    run: "a".to_owned(),
+                    resources: vec!["x".to_owned(), "y".to_owned()],
+                    paths: vec![],
+                    why: "w".to_owned(),
+                },
+            ),
+            ev(2, "b", reply("b", "x")),
+            ev(3, "c", reply("c", "y")),
+        ];
+        assert_eq!(
+            overlap_lines(&events, "a"),
+            ["Overlap: b on x", "Overlap: c on y"]
+        );
+        assert_eq!(overlap_lines(&events, "b"), ["Overlap: a on x"]);
+    }
+
     #[test]
     fn a_text_of_2048_bytes_is_kept_and_a_longer_one_refused_naming_the_limit() {
         let post = |n: usize| Work::Post {
             on: vec![],
+            ids: vec![],
             re: None,
             tags: vec![],
             to: vec![],

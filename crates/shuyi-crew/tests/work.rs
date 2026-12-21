@@ -584,6 +584,17 @@ fn a_refused_exclusive_claim_is_one_overlap_for_both() {
     assert_eq!(replies.len(), 1, "{replies:?}");
     assert_eq!(ok(&a, &["inbox", "--pr-lines"]), "Overlap: 0002 on rules\n");
     assert_eq!(ok(&b, &["inbox", "--pr-lines"]), "Overlap: 0001 on rules\n");
+    // A project's resource id needs no `:`: `--resource` names it, a reply's
+    // `--on` matches it, and `journal --on` finds it.
+    let said = id_of(&a, &["say", "--resource", "rules", "--why", "w", "--json"]);
+    ok(
+        &b,
+        &[
+            "reply", &said, "--kind", "overlap", "--on", "rules", "--why", "w",
+        ],
+    );
+    let found = ok(&main, &["journal", "--on", "rules", "--kind", "reply"]);
+    assert_eq!(found.lines().count(), 2, "{found}");
 }
 
 /// Acceptance 17: a claim refused by another clone's ref is an overlap

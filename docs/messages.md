@@ -14,11 +14,18 @@ Five journal kinds (the schema's v1.2), each written by one command:
 
 | Kind | Command | What it says |
 |---|---|---|
-| `intent` | `shuyi-crew say <path\|resource>... --why <text>` | This run starts on these, and why. |
+| `intent` | `shuyi-crew say <path\|resource>... [--resource <id>]... --why <text>` | This run starts on these, and why. |
 | `reply` | `shuyi-crew reply E<n> --kind overlap\|tell-me\|concern\|ack [--on <resource>]... --why <text>` | Me too; send me your choice; a concern; an ack. `--on` is the part of E<n>'s resources it is about, all of them when not given. |
 | `choice` | `shuyi-crew choice <resource>... --what <text> [--thread E<n>]` | This run's decision, for those who asked `tell-me` in the thread. |
 | `agree` | `shuyi-crew agree E<n> --owner <run> --shape <text> --ack R<n>` | `<run>` builds the shared piece of E<n>'s thread; its shape (a signature, a file, a name). |
 | `note` | `shuyi-crew post [--on <path\|resource>]... [--re E<n>] [--tag <word>]... [--to <run>]... <text>` | Anything else: progress, a hand-off, a problem that blocks nothing. |
+
+A word with a `:` is a resource id (`path:a.rs`, `registry:x`), and any
+other word a path, mapped to its resources as a claim maps it; a
+project's id with no `:` (`journal-schema`) is given with `--resource
+<id>` (`say`, `choice`, `post`). A reply's `--on` matches the answered
+event's own resources first, so it takes such an id as it is, and
+`journal --on` finds an id or a path's resource.
 
 A reply's kind is its `answer` field (the event's own `kind` is
 `reply`). `why`, `what`, `shape` and `text` are at most 2,048 bytes
@@ -52,8 +59,15 @@ reaches every other live run that, when it was written:
   its paths, any other by its id;
 - said it starts on one of them (an `intent`);
 - or takes part in its thread: a reply reaches the author of the event
-  it answers, a `choice` those who asked `tell-me` in the thread, an
-  `agree` its owner and the thread's runs.
+  it answers and the thread's author, a `choice` those who asked
+  `tell-me` in the thread before it, an `agree` its owner and the
+  thread's runs.
+
+Each event is judged by the journal as it was when it was written: the
+claims, intents and thread a run had then, never what came after. An
+intent counts for its run only: one an earlier run on the same branch
+said reaches nothing for the next. A sub-agent's message is its
+parent's run's (its `run`), whichever branch wrote it.
 
 `--to <run>` adds a run by hand. A `note` with no resources reaches
 only its `--to` runs and the conductor; every note stays readable to any
@@ -83,7 +97,7 @@ comes only from `say` (or a harness hook that says it, ticket 3731).
 prints the unread events addressed to the run, by thread, oldest first,
 one line each that starts with its ref (`E512 [E500] reply concern by
 …`), within the budget (8,192 bytes by default). What it prints is
-marked read (under `<git common dir>/shuyi-crew/inbox/`); what it cut
+marked read once printed (under `<git common dir>/shuyi-crew/inbox/`); what it cut
 stays unread, and its last line says how many and from which ref (`12
 more unread from E512: shuyi-crew inbox`). `--peek` marks nothing, so
 two peeks of one journal print the same bytes.
@@ -133,9 +147,12 @@ What the journal can lose: its files may be rebuilt or lost without
 harm to the repository (engine ADR-0187 §1). A lost journal loses its
 waiting concerns, so a commit then goes through: a concern is advice,
 and its guard makes sure it is read, not that it is never lost.
-Agreements outlive it in each PR body's `Coordinated:` line: after a
-lost journal, a non-owner records its agreement again from that line
-(`agree` again).
+Agreements outlive it in each PR body's `Coordinated:` line. After a
+lost journal, the old thread's ref is gone too, so the runs recreate
+one: the owner says again what it builds (`say`), which starts a new
+thread, and each non-owner records its agreement on that new ref from
+its `Coordinated:` line (`agree <the new E<n>> --owner <run> --shape
+<text>`, with a fresh read id).
 
 ## Missed pairs: the synthesized overlap
 
