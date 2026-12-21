@@ -115,6 +115,8 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
+      /** Whether this session ran the conduct skill: the mod compacts its chat at 400K tokens (0122). */
+      isConductor: boolean
     }
   }
 }

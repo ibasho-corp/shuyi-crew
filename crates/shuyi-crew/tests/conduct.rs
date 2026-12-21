@@ -230,6 +230,110 @@ fn this_repositorys_conduct_skill_points_at_the_plugins_and_holds_no_step() {
     );
 }
 
+/// The paragraphs of `text`: its blocks between blank lines, and each list
+/// item on its own.
+fn paragraphs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim_start();
+        let item = t.starts_with("- ")
+            || t.split_once(". ")
+                .is_some_and(|(n, _)| n.parse::<u32>().is_ok());
+        if line.trim().is_empty() || item || out.is_empty() {
+            out.push(String::new());
+        }
+        if let Some(last) = out.last_mut() {
+            last.push(' ');
+            last.push_str(line.trim());
+        }
+    }
+    out.into_iter().filter(|p| !p.trim().is_empty()).collect()
+}
+
+/// Ticket 0122: the conductor never writes a ticket in its own chat. Every
+/// place the skill, or the course page it reads mid-course, names
+/// `write-ticket` puts it in a sub-agent, off the thread.
+#[test]
+fn the_conductor_never_writes_a_ticket_in_its_own_chat() {
+    for file in ["SKILL.md", "references/course.md"] {
+        let text = read(&skill().join(file));
+        let named: Vec<String> = paragraphs(&text)
+            .into_iter()
+            .filter(|p| p.contains("write-ticket"))
+            .collect();
+        assert!(!named.is_empty(), "{file} names no write-ticket");
+        for p in named {
+            let flat = flat(&p);
+            assert!(
+                flat.contains("sub-agent")
+                    && (flat.contains("never") || flat.contains("off the thread")),
+                "{file} lets the conductor write a ticket itself: {flat}"
+            );
+        }
+    }
+    let main = flat(&read(&skill().join("SKILL.md")));
+    assert!(
+        main.contains("you never write a ticket in this chat"),
+        "SKILL.md doesn't say the conductor never writes a ticket"
+    );
+    let off = flat(&read(&skill().join("references/off-thread.md")));
+    assert!(off.contains("**Commit nothing** and push nothing"), "{off}");
+    assert!(off.contains("run its lint"), "{off}");
+}
+
+/// Ticket 0122: the skill lists the jobs off the thread and what stays on
+/// it, the four things the conductor speaks for and nothing else, and the
+/// off-thread page gives each job its brief and a short hand-back.
+#[test]
+fn the_skill_lists_the_jobs_off_its_thread_and_speaks_only_for_four_things() {
+    let main = flat(&read(&skill().join("SKILL.md")));
+    for want in [
+        "**On the thread**, and nothing else",
+        "**a ticket the user asks for**",
+        "**a question** that `status --pane` doesn't answer",
+        "**reading any large output**",
+        "**a retro's or end report's long parts**",
+        "\"off unless listed\"",
+        "**a PR ready to merge**",
+        "**a decision or action that is the user's**",
+        "**a failure that reached you**",
+        "**an answer to the user's own message**",
+        "ends with no message at all",
+        "](references/off-thread.md)",
+    ] {
+        assert!(main.contains(want), "SKILL.md lacks {want}");
+    }
+    let off = flat(&read(&skill().join("references/off-thread.md")));
+    for heading in [
+        "## A ticket the user asks for mid-course",
+        "## A question the user asks",
+        "## Reading a large output",
+        "## A failure that must reach the conductor: the condensing brief",
+        "## A retro's or an end report's long parts",
+    ] {
+        assert!(off.contains(heading), "off-thread.md lacks {heading}");
+    }
+    assert!(off.contains("Hand back"), "{off}");
+}
+
+/// Ticket 0122: the worker's brief (the page and the file `step` writes)
+/// and the off-thread page ask for a prose hand-back of a few lines, the
+/// detail in a file it names.
+#[test]
+fn every_hand_back_is_a_few_prose_lines_with_a_file_for_the_detail() {
+    let page = flat(&read(&skill().join("references/worker-brief.md")));
+    let off = flat(&read(&skill().join("references/off-thread.md")));
+    for (name, text) in [("worker-brief.md", &page), ("off-thread.md", &off)] {
+        assert!(text.contains("at most 5"), "{name}: no line count");
+        assert!(
+            text.contains("No JSON") || text.contains("no JSON"),
+            "{name}: no prose rule"
+        );
+        assert!(text.contains("full path"), "{name}: no file for the detail");
+    }
+    // The brief file `step` writes says the same: `conduct.rs`'s own test.
+}
+
 /// The words after each `marker` in `text`, cut at the first character
 /// that isn't a letter, a digit, `-` or `_`.
 fn words_after<'a>(text: &'a str, marker: &str) -> Vec<&'a str> {

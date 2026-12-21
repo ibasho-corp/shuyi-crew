@@ -515,12 +515,35 @@ fn the_stop_hook_continues_once_for_each_unhandled_event_then_lets_the_turn_end(
     acked(&dir, &["course", "0001,0004"]);
     cap_full(&dir);
     // One unhandled event: continued once.
-    ok(&dir, &["problem", "0001", "--kind", "env", "--what", "a"]);
+    // A blocking problem: one that holds nothing wakes nobody (ticket 0122).
+    acked(
+        &dir,
+        &[
+            "problem",
+            "0001",
+            "--kind",
+            "env",
+            "--what",
+            "a",
+            "--blocking",
+        ],
+    );
     let a = stop_hook(&dir, false);
     assert!(a.contains("journal event E"), "{a}");
     assert_eq!(stop_hook(&dir, true), "");
     // Two, A and B: A, then B, then the turn ends, never A again.
-    ok(&dir, &["problem", "0004", "--kind", "env", "--what", "b"]);
+    acked(
+        &dir,
+        &[
+            "problem",
+            "0004",
+            "--kind",
+            "env",
+            "--what",
+            "b",
+            "--blocking",
+        ],
+    );
     let first = stop_hook(&dir, false);
     let second = stop_hook(&dir, true);
     let third = stop_hook(&dir, true);
@@ -607,7 +630,20 @@ fn where_the_harness_wakes_the_session_the_stop_hook_holds_no_turn() {
     let dir = folder("stop-wakes");
     project(&dir, &milestone(), &["0001", "0004"]);
     acked(&dir, &["course", "0001,0004"]);
-    ok(&dir, &["problem", "0001", "--kind", "env", "--what", "a"]);
+    // A blocking problem (one that holds nothing wakes nobody, ticket
+    // 0122), on the item the free slot doesn't take.
+    acked(
+        &dir,
+        &[
+            "problem",
+            "0004",
+            "--kind",
+            "env",
+            "--what",
+            "a",
+            "--blocking",
+        ],
+    );
     assert_eq!(harness_stop_hook(&dir, "claude-code", false), "");
     assert_eq!(harness_stop_hook(&dir, "claude-code", true), "");
     let said = harness_stop_hook(&dir, "codex", false);
@@ -738,10 +774,11 @@ fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
     let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
     assert!(worktree.ends_with(".worktrees/0001"), "{launch}");
     assert_eq!(git(&worktree, &["branch", "--show-current"]), "t0001-x");
-    // The launch is a few lines naming the brief's file (ticket 0102).
+    // The launch is one line naming the brief's file (tickets 0102, 0122).
     let prompt = launch["prompt"].as_str().unwrap_or_default();
     let brief = launch["brief"].as_str().unwrap_or_default();
-    assert!(prompt.starts_with("/work-ticket 0001\n"), "{prompt}");
+    assert!(prompt.starts_with("/work-ticket 0001: "), "{prompt}");
+    assert!(!prompt.contains('\n'), "{prompt}");
     assert!(prompt.contains(brief), "{prompt}");
     let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{brief}: {e}"));
     assert!(brief.contains("Its start is written"), "{brief}");

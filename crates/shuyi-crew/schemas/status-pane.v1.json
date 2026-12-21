@@ -2,16 +2,41 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/ibasho-corp/shuyi-crew/crates/shuyi-crew/schemas/status-pane.v1.json",
   "title": "shuyi-crew/status-pane/v1: the answer of `shuyi-crew status --pane --json`",
-  "description": "Everything Shuyi Studio's pane draws, in one answer read from the store alone: the journal, the last plan `plan` or `status` wrote (`<git common dir>/shuyi-crew/pane/plan.json`), `shuyi-crew.ron` and the machine for the cap. It runs no project command and fetches nothing (ticket 0045, docs/status.md). No clock: an age is a count of journal events. Every user string (`goal`, a run's `title` and `reason`, a group's `name` and `line`) passes `plain::check`: no item id, branch, file path or hold code; a title that doesn't is null. `item` and a run's `session` are keys, never drawn. `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and the `usage` and `why` of `cap`: two calls on one store from one worktree give the same digest; `me` is in it, so two worktrees of one store may give two (ticket 0080). With `--since <digest>` and nothing changed, the answer is `{\"unchanged\": <digest>}` alone. A test checks real answers against this file.",
+  "description": "Everything Shuyi Studio's pane draws, in one answer read from the store alone: the journal, the last plan `plan` or `status` wrote (`<git common dir>/shuyi-crew/pane/plan.json`), `shuyi-crew.ron` and the machine for the cap. It runs no project command and fetches nothing (ticket 0045, docs/status.md). No clock: an age is a count of journal events. Every user string (`goal`, a run's `title` and `reason`, a group's `name` and `line`) passes `plain::check`: no item id, branch, file path or hold code; a title that doesn't is null. `item` and a run's `session` are keys, never drawn. `digest` is SHA-256 of the answer's JSON without `schema`, `digest` and the `usage` and `why` of `cap`: two calls on one store from one worktree give the same digest; `me` is in it, so two worktrees of one store may give two (ticket 0080). With `--since <digest>` and nothing changed, the answer is `{\"unchanged\": <digest>}` alone. Past 64 KiB, without `--whole`, the answer is `bounded`: its counts and the file the whole answer is in (ticket 0122). A test checks real answers against this file.",
   "oneOf": [
     { "$ref": "#/$defs/answer" },
-    { "$ref": "#/$defs/unchanged" }
+    { "$ref": "#/$defs/unchanged" },
+    { "$ref": "#/$defs/bounded" }
   ],
   "$defs": {
     "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "words": {
       "description": "The conductor's words or the project's, for the user; null when there are none.",
       "type": ["string", "null"]
+    },
+    "bounded": {
+      "description": "An answer past its bound (ticket 0122): its size, its runs by state, and the file the whole answer is in, written in the store; `--whole` prints the answer itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "digest", "bounded", "whole"],
+      "properties": {
+        "schema": { "const": "shuyi-crew/status-pane/v1" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "bounded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bytes", "runs", "states"],
+          "properties": {
+            "bytes": { "type": "integer", "minimum": 0 },
+            "runs": { "type": "integer", "minimum": 0 },
+            "states": {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "whole": { "type": "string", "minLength": 1 }
+      }
     },
     "unchanged": {
       "type": "object",

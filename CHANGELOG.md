@@ -27,6 +27,20 @@ section (`docs/releasing.md`).
   pair, once. An agreement is ownership, never a planner edge, and
   moves to the first live agreer when its owner goes before its item
   is done. `agree` quotes a read id; the rest change no item.
+- The conductor's context stays small (0122). `step --prose`, `watch
+  --until-event --prose` and `course --harness <h> --prose` print the
+  conductor's few lines of prose in place of JSON, the step's whole
+  answer in the store's `steps/` folder and each launch's one-line
+  prompt; `status --pane` with no `--json` is the pane in prose. Each,
+  and `journal sessions`, prints at most 1,536 bytes, past which a count
+  per kind and where the whole is; `status --pane --json` past 64 KiB
+  prints its counts and the file of the whole snapshot (`--whole`, the
+  mod's, prints it all). A launch's prompt is one line naming the brief,
+  which holds the data line. `watch --until-event` no longer wakes the
+  conductor for a worker's `report`, `land-step` or a problem that holds
+  nothing. The worker's brief asks for a prose hand-back of at most 5
+  lines and says a failure is the worker's to resolve. `harnesses.ron`
+  has a `ConductorCompactPoint` row.
 - Shuyi Studio for Grok Build (0049): the folder now holds Grok Build's
   manifest (`.cursor-plugin/plugin.json`) and, in `hooks/grok-build.json`,
   the claim rail (`beforeShellExecution` for a commit, `preToolUse` on
