@@ -1407,3 +1407,198 @@ fn an_item_only_its_branch_carries_is_planned_and_started() {
     let worktree = PathBuf::from(launch["worktree"].as_str().unwrap_or_default());
     assert!(worktree.join("fp/0005.json").is_file());
 }
+
+// ---- A run whose pull request merged holds no slot (0183) -----------------
+
+/// A project landing by pull request, its `land.pr_state` `pr_state`, with
+/// an `origin`, and three runs another session started and never
+/// finished, as the record of the engine's run had them: `t2337` and
+/// `t4063`, whose pull requests merged at their branches' tips, and
+/// `t2340`, whose branch has a commit past its merged tip, pushed too.
+/// `t2337` holds a claim, as a run that committed does. `prs.cfg` says
+/// each pull request merged (`pr.<branch> = merged`), read with git itself
+/// so it prints one word on every platform.
+fn stale_runs(name: &str, pr_state: &str) -> PathBuf {
+    let dir = folder(name);
+    project(&dir, &launchable(), &["0001", "0002", "0003", "0004"]);
+    let ron = ron(1).replace(
+        "    session:",
+        &format!("    land: (to: PullRequest, pr_state: Some({pr_state:?})),\n    session:"),
+    );
+    write(&dir, "shuyi-crew.ron", &ron);
+    write(
+        &dir,
+        "prs.cfg",
+        "[pr]\n\tt2337 = merged\n\tt4063 = merged\n\tt2340 = merged\n",
+    );
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "by pull request"]);
+    let origin = dir.with_file_name(format!("{name}-origin.git"));
+    let _ = fs::remove_dir_all(&origin);
+    let origin_text = origin.to_string_lossy().into_owned();
+    git(&dir, &["init", "--quiet", "--bare", &origin_text]);
+    git(&dir, &["remote", "add", "origin", &origin_text]);
+    for (item, past) in [("2337", false), ("4063", false), ("2340", true)] {
+        let branch = format!("t{item}");
+        let worktree = dir.with_file_name(format!("{name}-{item}"));
+        let _ = fs::remove_dir_all(&worktree);
+        let at = worktree.to_string_lossy().into_owned();
+        git(&dir, &["worktree", "add", "--quiet", "-b", &branch, &at]);
+        write(&worktree, &format!("{item}.txt"), "work\n");
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "--quiet", "-m", "work"]);
+        ok(&worktree, &["journal", "start", item]);
+        git(&worktree, &["push", "--quiet", "origin", &branch]);
+        // Its pull request merges.
+        git(
+            &dir,
+            &["merge", "--quiet", "--no-ff", "-m", "merge", &branch],
+        );
+        if past {
+            write(&worktree, &format!("{item}.txt"), "more work\n");
+            git(&worktree, &["commit", "--quiet", "-am", "more work"]);
+            git(&worktree, &["push", "--quiet", "origin", &branch]);
+        }
+        if item == "2337" {
+            acked(&worktree, &["claim", "2337.txt"]);
+        }
+    }
+    git(&dir, &["push", "--quiet", "origin", "main"]);
+    git(&dir, &["fetch", "--quiet", "origin"]);
+    dir
+}
+
+/// The `finish landed` events, each its item and why.
+fn landed_finishes(dir: &Path) -> Vec<(String, String)> {
+    events(dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "finish" && e["outcome"] == "landed")
+        .map(|e| {
+            let field = |k: &str| e[k].as_str().unwrap_or_default().to_owned();
+            (field("item"), field("why"))
+        })
+        .collect()
+}
+
+/// The items `status --json` lists running.
+fn running_in_status(dir: &Path) -> Vec<String> {
+    let out = ok(dir, &["status", "--json", "--agents", "3"]);
+    let value: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    let mut items: Vec<String> = value["running"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["item"].as_str().map(str::to_owned))
+        .collect();
+    items.sort();
+    items
+}
+
+/// The record's stale runs in small: the two merged at their tips are
+/// closed as landed, once, naming their pull requests, and hold no slot;
+/// the one past its merged tip stays a run. On a `main` without ticket
+/// 0183 all three count, and `--agents 3` starts nothing.
+#[test]
+fn a_run_whose_pull_request_merged_at_its_tip_holds_no_slot() {
+    let pr_state = "git config --file prs.cfg pr.{branch}";
+    let dir = stale_runs("merged-runs", pr_state);
+    // An old journal may hold one run as two starts: one finish ends both.
+    let twice = json!({"kind": "start", "item": "4063", "branch": "t4063",
+                       "worktree": dir.with_file_name("merged-runs-4063").to_string_lossy()});
+    journal(&dir, 900, &twice);
+    let said = acked(
+        &dir,
+        &[
+            "course",
+            "0001-0004",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "3",
+        ],
+    );
+    let first = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002"], "{first}");
+    let mut finished = landed_finishes(&dir);
+    finished.sort();
+    let items: Vec<&str> = finished.iter().map(|(i, _)| i.as_str()).collect();
+    assert_eq!(items, ["2337", "4063"], "{finished:?}");
+    for (item, why) in &finished {
+        assert!(why.contains(&format!("pull request of `t{item}`")), "{why}");
+        assert!(why.contains("tip"), "{why}");
+    }
+    let notes = first["notes"].to_string();
+    assert!(!notes.contains("wasn't closed"), "{notes}");
+    // `step` and `status` right after write nothing more.
+    step(&dir, &["--agents", "3"]);
+    assert_eq!(running_in_status(&dir), ["0001", "0002", "2340"]);
+    assert_eq!(landed_finishes(&dir).len(), 2);
+}
+
+/// A new run that changes a file a closed merged run's worktree changes
+/// too pairs with it for no `overlap` or `conflict`; with the run still
+/// running past its merged tip, it does.
+#[test]
+fn a_closed_merged_run_pairs_with_no_new_run() {
+    let dir = stale_runs("merged-pairs", "git config --file prs.cfg pr.{branch}");
+    let answer = step(&dir, &["--agents", "3"]);
+    let worktree = PathBuf::from(
+        answer["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    assert_eq!(landed_finishes(&dir).len(), 2, "{answer}");
+    fs::create_dir_all(worktree.join("src")).unwrap_or_else(|e| panic!("{e}"));
+    write(&worktree, "src/shared.rs", "new run\n");
+    for item in ["2337", "2340"] {
+        let stale = dir.with_file_name(format!("merged-pairs-{item}"));
+        fs::create_dir_all(stale.join("src")).unwrap_or_else(|e| panic!("{e}"));
+        write(&stale, "src/shared.rs", "stale run\n");
+    }
+    let out = crew(&dir, &["watch", "--once"]);
+    assert!(out.status.success(), "{out:?}");
+    let paired: Vec<Value> = events(&dir)
+        .into_iter()
+        .filter(|e| e["kind"] == "overlap" || e["kind"] == "conflict")
+        .collect();
+    let with = |branch: &str| paired.iter().any(|e| e["a"] == branch || e["b"] == branch);
+    assert!(with("t2340"), "the running one pairs: {paired:?}");
+    assert!(!with("t2337"), "{paired:?}");
+    assert!(!with("t4063"), "{paired:?}");
+}
+
+/// A run whose branch moves while its pull request is read is at work: the
+/// tip that merged is no longer its tip, so it isn't closed. The look
+/// itself moves `t2337` here, as a commit of its worker would.
+#[test]
+fn a_run_that_commits_during_the_look_stays_a_run() {
+    let look = "git update-ref refs/heads/t2337 refs/heads/t2340 && \
+                git config --file prs.cfg pr.{branch}";
+    let dir = stale_runs("merged-moving", look);
+    let answer = step(&dir, &["--agents", "3"]);
+    let finished: Vec<String> = landed_finishes(&dir).into_iter().map(|(i, _)| i).collect();
+    assert_eq!(finished, ["4063"], "{answer}");
+}
+
+/// A `land.pr_state` that fails is one note, and the count is today's:
+/// every run still counts, and none is closed.
+#[test]
+fn a_pull_request_read_that_fails_is_one_note_and_the_count_stands() {
+    let dir = stale_runs("merged-unread", &ignoring("exit 1", "{branch}"));
+    let answer = step(&dir, &["--agents", "3"]);
+    assert_eq!(
+        items_of(&answer["launches"]),
+        Vec::<String>::new(),
+        "{answer}"
+    );
+    let notes: Vec<&str> = answer["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|n| n.contains("pull requests merged wasn't read"))
+        .collect();
+    assert_eq!(notes.len(), 1, "{answer}");
+    assert!(notes[0].contains("2 more"), "{answer}");
+    assert_eq!(landed_finishes(&dir), Vec::<(String, String)>::new());
+}
