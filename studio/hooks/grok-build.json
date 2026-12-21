@@ -1,6 +1,19 @@
 {
   "version": 1,
   "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "shuyi-crew hook grok-build beforeShellExecution",
+        "timeout": 30
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "shuyi-crew hook grok-build preToolUse",
+        "matcher": "Write",
+        "timeout": 5
+      }
+    ],
     "preCompact": [
       {
         "command": "shuyi-crew hook grok-build preCompact",

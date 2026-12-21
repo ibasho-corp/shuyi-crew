@@ -36,6 +36,7 @@ import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
   NEXT_GAP,
+  CHIP_ROW_GAP,
   afterRefusal,
   cardSvg,
   chipSvg,
@@ -866,7 +867,7 @@ export const register: Register = on => {
           </Box>
           {/* Only the states some piece is in; no row with nothing to draw (0156). */}
           {legendItems(now).length > 0 && (
-          <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0}>
+          <Box key="legend" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={CHIP_ROW_GAP}>
             {legendItems(now).map((item, i) => (
               <Svg key={`legend-${i}`} source={item.source} alt={item.alt} width={item.width} height={CHIP_HEIGHT} />
             ))}
@@ -880,7 +881,7 @@ export const register: Register = on => {
               room under the bar in its drawing). */}
           <Box key="next" flexDirection="column" rowGap={NEXT_GAP}>
             <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
-            <Box flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
+            <Box key="chips" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={CHIP_ROW_GAP}>
               {chips(now).map(({ group, index }) => {
                 // A still Svg keeps the width it is given: each chip stays
                 // its own small size, and the row wraps by the pane's width.
