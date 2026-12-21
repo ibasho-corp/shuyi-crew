@@ -1295,11 +1295,14 @@ fn pathspecs(args: &[String]) -> Vec<String> {
 
 /// The paths a `git add`'s `args` name as they are: its pathspecs but
 /// globs and magic (`:`), which [`ignored_matching`] and the worktree's
-/// status cover.
+/// status cover, and a word holding a shell expansion (ticket 0128): the
+/// reader expands nothing, so it is never the path the add stages, which
+/// the status names.
 fn added(args: &[String]) -> Vec<String> {
     pathspecs(args)
         .into_iter()
         .filter(|a| !a.contains(['*', '?', '[']) && !a.starts_with(':'))
+        .filter(|a| claim::expansion_in(a).is_none())
         .collect()
 }
 
@@ -1619,6 +1622,19 @@ mod tests {
         assert_eq!(
             added(&["-A".to_owned(), "*.rs".to_owned()]),
             Vec::<String>::new()
+        );
+        // A word with a shell expansion is never a path (ticket 0128):
+        // POSIX, PowerShell and cmd.
+        assert_eq!(
+            added(&words(&[
+                "tickets/$t.md",
+                "${d}/a.rs",
+                "`pwd`/a.rs",
+                "$env:T.md",
+                "%t%.md",
+                "100%.md",
+            ])),
+            ["100%.md"]
         );
     }
 
