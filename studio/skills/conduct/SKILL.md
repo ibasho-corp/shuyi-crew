@@ -46,19 +46,70 @@ before it wakes you, and `course` before it answers, both in your
 background. Your turn answers the user, launches and records the
 handles: the only things only your session can do, each in moments.
 
+**Your own context stays small** (ticket 0122). This chat holds only
+the conducting, so it stays fast and its compactions are rare:
+- **On the thread**, and nothing else: answering the user from
+  `shuyi-crew status --pane` (its prose), the launches with the step's
+  own one-line prompts, the handles' call (`journal sessions`), the
+  watcher, and one-line answers.
+- **Off the thread**, each in a sub-agent started in the background in
+  step 1 of a wake turn, whose short prose hand-back is a wake turn of
+  its own ([`references/off-thread.md`](references/off-thread.md) gives
+  each its brief): **a ticket the user asks for** (the sub-agent
+  searches, reserves the id, writes the file with `write-ticket` and
+  runs the lint; you never write a ticket in this chat, you only commit
+  it and add it to the course); **a question** that `status --pane`
+  doesn't answer; **reading any large output** (a failed command's log,
+  a long report, a diff, a CI log); **a retro's or end report's long
+  parts**. The rule is "off unless listed", not "on unless heavy".
+- **Prose only.** Every `shuyi-crew` call in a wake turn is its prose
+  form (`--prose`, or `status --pane` with no `--json`): a few lines, no
+  JSON, journal lines, diffs, logs or help text. Past its bound a
+  command prints counts and where the whole is; a sub-agent reads the
+  whole if anything needs it. A worker's or a sub-agent's hand-back is
+  prose too, its detail in a file it names. A CI or review event is its
+  worker's: you never fix an item's pull request, and relay one line
+  and the path only where the harness can't reach the worker.
+- **Resolve first.** A failure is handled where it happens, by its
+  worker or a fresh sub-agent; it reaches you only when you or the user
+  must act, and then condensed (the off-thread page's condensing
+  brief): the item and task, the exact error once, the action and whose
+  it is, and the raw file's path.
+- **Silent unless it is the user's.** You write the user a message for
+  only four things: **a PR ready to merge**, **a decision or action that
+  is the user's**, **a failure that reached you** (as condensed), or
+  **an answer to the user's own message**; and once, when the loop
+  stops, the end report (*Deliverables*). Nothing else is said: a wake
+  turn with none of the four (a worker waiting on its own background
+  work, a peer's message, a worker's progress, a launch, a landing the
+  user needn't act on) does its calls and ends with no message at all,
+  not even "nothing new".
+- **You compact at 400K tokens** (`CONDUCTOR_COMPACT_TOKENS` in Shuyi
+  Studio's `studio/hooks/compact.ts`): in Claude Code the mod compacts
+  this chat between turns once it holds that much, and never a worker
+  or a sub-agent. A compaction loses nothing the journal holds: start
+  again from `status` (step 1).
+
 **A wake turn, in this order**, each part one tool call or one message:
 1. **The user first.** A message from them that waits is answered
    first, in a few lines, with the watcher still running. What the work
-   is at comes from `shuyi-crew status --pane --json`: it reads the store
-   alone and answers at once (each run's state, the groups, the cap).
+   is at comes from `shuyi-crew status --pane`, its prose: it reads the
+   store alone and answers at once (each run's state, the groups, the
+   cap). A question it doesn't answer goes off the thread.
    Never run `status`, `plan` or `course --report` to answer the user
    while the course runs: they run the project's commands, which take a
    while.
-2. **Launch** each row of the step's `launches` (the watcher's last
-   line), side by side in one message, each sub-agent in the background
-   with its row's `prompt` as it is and its `model` (step 3). The prompt
-   is a few lines naming the file of the worker's brief (`brief`), which
-   the worker reads: write nothing of your own into a launch.
+2. **Launch** each `launch` line of the step's prose (the end of the
+   watcher's output), side by side in one message, each sub-agent in the
+   background with the line's prompt as it is and its model (step 3).
+   The prompt is one line naming the file of the worker's brief, which
+   the worker reads; the step's whole rows are in the file its first
+   line names, never read into this chat: write nothing of your own into
+   a launch. A step past its bound prints its counts and that file in
+   place of the lines: a sub-agent hands the lines back five at a time,
+   and you launch each batch as it comes
+   ([`references/off-thread.md`](references/off-thread.md), *A step past
+   its bound*).
 3. **One call** for the handles and the usage: `shuyi-crew journal
    sessions --handle <item>=<handle>... --usage <handle> --tokens <n>
    --tool-calls <n> --wall-ms <n>...`, a `--handle` for each worker you
@@ -130,21 +181,24 @@ degrades to the CLI's own check, never to no check.
    code. Read the open tickets, pick the ones that belong to the goal,
    write a short title in the user's words and a few groups, then
    `shuyi-crew course <ids> --title "<words>" --group "<name>=<id>,<id>"
-   --harness <h> --ack R<n>` **in the background**, every item of the
+   --harness <h> --prose --ack R<n>` **in the background**, every item of the
    course in one group; a milestone or ids the user named go as they
    are. End the turn: it plans and makes the first worktrees, which
    takes a while, and the user can talk to you meanwhile. Its exit wakes
    you: give the user its head line, then that turn is a wake turn on its
-   last line, the step's answer (the first launches, the handles' call,
+   end, the step's prose (the first launches, the handles' call,
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the
    watcher runs.
    **The user adds a ticket while the course runs** (ticket 0120): add
-   it, never set the course again. Once the ticket is committed on a
-   branch of its own, `shuyi-crew course --add <id> --group
+   it, never set the course again. A sub-agent writes it, off the thread
+   ([`references/off-thread.md`](references/off-thread.md), *A ticket the
+   user asks for mid-course*; ticket 0122): you never run `write-ticket`
+   in this chat. Once its hand-back names the worktree, commit the
+   ticket there unread and remove that worktree, then `shuyi-crew course --add <id> --group
    "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>] --harness <h>
-   --ack R<n>` **in the background**: the course keeps its title, its
-   groups and every line, and the call's last line is the step's answer,
+   --prose --ack R<n>` **in the background**: the course keeps its title, its
+   groups and every line, and the call ends on the step's prose,
    a wake turn's. The step starts the item on that branch and its brief
    tells the worker so, with its pull request: you write no line of
    your own into the launch
@@ -159,8 +213,8 @@ degrades to the CLI's own check, never to no check.
    "<name>=<ids>"` replaces its items (an item named moves), and
    `"<name>="` removes it. Names and lines carry no ticket id, branch,
    file path or hold code: the call refuses one, naming it.
-2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only to
-   see why an item is held. It starts each item of `run` (and of
+2. **Plan.** `step` plans (step 3); `shuyi-crew plan --json` only in a
+   sub-agent off the thread, to see why an item is held. It starts each item of `run` (and of
    `speculative`, scored against its edges' items: it lands when it
    passes, before or after them, and `land` merges the new main and
    reruns the checks either way; its brief and `context` name those
@@ -171,17 +225,20 @@ degrades to the CLI's own check, never to no check.
    plain words; tell the user that line when it slows or pauses the run.
    No budget question is asked: the runs use the user's subscription.
 3. **Start each item: `step` does it, safe to repeat** (ticket 0102).
-   `shuyi-crew step --harness <h> [--agents <n>]` (or the watcher's or
-   `course`'s last line) prints `shuyi-crew/step/v1` JSON
-   (`crates/shuyi-crew/schemas/step.v1.json`). For each item `plan`
+   `shuyi-crew step --harness <h> --prose [--agents <n>]` (or the end
+   of the watcher's or `course`'s output) prints its prose: a line
+   naming the file its whole `shuyi-crew/step/v1` answer is in
+   (`crates/shuyi-crew/schemas/step.v1.json`; never read it into this
+   chat), then a line per launch (its model and one-line prompt) and a
+   line or a count for each other row. For each item `plan`
    admits it has already fetched `origin` (so another clone's taken
    ticket isn't offered), made the worktree `.worktrees/<item>` and its
    branch from the `main` it lands on, and journaled its start; the
    model and effort come from the project's `graph` (the ticket's
    `model:` and `effort:` lines). Its rows:
    - **`launches`**: launch each through the harness's own sub-agent
-     tool, in the background, side by side, with its `prompt` as it is
-     (it starts `/work-ticket <item>` and names the file of the worker's
+     tool, in the background, side by side, with its prompt as it is
+     (one line: `/work-ticket <item>` and the file of the worker's
      brief of [`references/worker-brief.md`](references/worker-brief.md),
      which the step wrote; the worker reads it and its own pack) and its
      `model`. Then record every
@@ -246,18 +303,19 @@ degrades to the CLI's own check, never to no check.
    recorded: launch through the sub-agent tool for anything else.
 4. **End the turn on the watcher, never on a wait.** Where the harness
    notifies on a background command's exit, run `shuyi-crew watch
-   --until-event --after E<n> --harness <h>` in the background
+   --until-event --after E<n> --harness <h> --prose` in the background
    (`--agents <n>` with a count the user volunteered; `--fetch` too for
    a project landing by pull request, so a landing made elsewhere and
    other clones' runs are seen; the base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One
    watcher runs at a time: start it only when none of yours is running.
    Before it exits it runs `step`: it wakes you with the events, one
-   JSON line each, and the step's answer as its last line (a `finish`
+   prose line each (or their counts), the next `--after`, and the
+   step's prose at the end (a `finish`
    frees a slot, so the next item's launch is there). That turn is the
    wake turn above: the user, the launches, the one call, the watcher
-   again after the last event it printed. A step line with `error`
-   says the step failed: run `step` yourself once, and if it fails
+   again after the last event it printed. A step line saying the step
+   failed: run `step` yourself once, and if it fails
    again, say so to the user with its words. Where
    the harness doesn't notify, run `shuyi-crew watch --once` at each
    step you take anyway, add no polling of your own, and know a conflict

@@ -315,11 +315,13 @@ safe to repeat, run in the conductor's background:
    (`docs/shuyi-crew-ron.md`); an item without them isn't started, and
    is in `not_started` with why.
 4. It prints `shuyi-crew/step/v1` on one line
-   (`crates/shuyi-crew/schemas/step.v1.json`): each launch ready to
-   send: a prompt of a few lines (`/work-ticket <item>`, the data line,
-   and the file of the worker's brief, which it writes to the store's
-   `briefs/<start>.md`), so the conductor writes nothing of its own into
-   a launch, and little; the idle runs the plan offers again (`resume`), the starts
+   (`crates/shuyi-crew/schemas/step.v1.json`), or with `--prose` the
+   conductor's few lines naming the file that JSON is in (the store's
+   `steps/<last event>-<n>.json`, ticket 0122): each launch ready to
+   send: a prompt of one line (`/work-ticket <item>` and the file of the
+   worker's brief, which it writes to the store's `briefs/<start>.md`,
+   the data line its first line after the command), so the conductor
+   writes nothing of its own into a launch, and little; the idle runs the plan offers again (`resume`), the starts
    it made that have no handle yet (`unlaunched`), and what it removed,
    kept or didn't start.
 
@@ -405,6 +407,50 @@ conductor that set it (the course event's `worktree`). It fails open
 (`AGENTS.md` rule 6): without a `shuyi-crew.ron`, or on any error, it
 prints nothing and exits 0, and the turn ends. A harness with no `Stop`
 hook loops in its workflow script or skill only.
+
+## The conductor's own context (0122)
+
+The conductor's chat holds only the conducting, so it stays fast and
+compacts rarely.
+
+- **Prose, bounded.** In a wake turn the conductor runs each command's
+  prose form: `watch --until-event ... --prose`, `step --prose`,
+  `course ... --harness <h> --prose`, `journal sessions` and `status
+  --pane` (no `--json`). Each prints a few lines of prose, never JSON, a
+  journal line, a diff or help text, and at most 1,536 bytes
+  (`PROSE_BYTES` in `crates/shuyi-crew/src/prose.rs`, shared by them
+  all); past it, a count per kind and the file or command that has the
+  whole. The step's whole answer goes to the store's `steps/` folder,
+  and its prose gives each launch its model and one-line prompt.
+  `status --pane --json`, the mod's snapshot, is bounded at 64 KiB
+  (`PANE_JSON_BYTES`), past which it prints its counts and the file the
+  whole is in, the store's `pane.json`; the mod passes `--whole`.
+- **No wake for a worker's own progress.** `watch --until-event` ends
+  on what the conductor acts on, never on a worker's `report`, its
+  landing's steps or queue, its `ask` or `answered`, or a problem that
+  holds nothing: a worker fixes its own failures, and only a `finish`, a
+  blocking problem or a conflict of the course reaches the conductor.
+- **Off the thread.** The conduct skill lists the jobs that run in a
+  sub-agent with a prose hand-back of a few lines
+  (`studio/skills/conduct/references/off-thread.md`): a ticket the user
+  asks for mid-course, a question, reading a large output, a retro's
+  long parts, and the condensing of a failure that must reach the
+  conductor (the item and task, the exact error once, the action and
+  whose it is, the raw file's path).
+- **Silent unless it is the user's.** The conductor writes the user a
+  message only for a PR ready to merge, a decision or action that is
+  theirs, a failure that reached it, or an answer to their own message.
+- **It compacts at 400K tokens.** `CONDUCTOR_COMPACT_TOKENS` in
+  `studio/hooks/compact.ts` is the one place of the figure. In Claude
+  Code the mod marks a session that ran the `conduct` skill, and at the
+  end of a turn of its main loop with 400K tokens or more in context it
+  calls `$.session.compact()`, `/compact`'s call, on the main
+  conversation alone: a worker, a sub-agent or another session keeps
+  Claude Code's own point. Every window setting Claude Code offers is
+  the session's, inherited by its sub-agents, so none is set
+  (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
+  and Grok Build's as to verify). 0042's hooks still write the handoff
+  before it and re-inject the state after it.
 
 ## The end report
 

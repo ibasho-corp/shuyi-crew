@@ -40,11 +40,15 @@ pub const HELP: &str = "\
                                   checks and the next action, the
                                   conductor's groups and lines; --since: one
                                   line when the digest is that one still
-  shuyi-crew status --pane --json [--since <digest>] [--agents <n>]
+  shuyi-crew status --pane [--json [--since <digest>] [--whole]] [--agents <n>]
                                   everything Shuyi Studio's pane draws, from
                                   the store alone (no project command): each
                                   run's state, the conductor's groups and
-                                  their counts, the cap; --since:
+                                  their counts, the cap. Without --json, a
+                                  few lines of prose for the conductor; with
+                                  it, past 64 KiB, the counts and the file
+                                  the whole is in, unless --whole (the
+                                  mod's); --since:
                                   {\"unchanged\":<digest>} when nothing changed
 ";
 
@@ -75,6 +79,8 @@ pub struct Args {
     pub usage: Option<PathBuf>,
     /// The pane's snapshot, from the store alone (ticket 0045).
     pub pane: bool,
+    /// The pane's whole JSON, past its bound (the mod's, ticket 0122).
+    pub whole: bool,
 }
 
 /// `words`, after `status`, as its arguments.
@@ -86,11 +92,15 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
         agents: None,
         usage: None,
         pane: false,
+        whole: false,
     };
     loop {
         words = match words {
-            [] if args.pane && !args.json => {
-                return Err("`status --pane` is JSON only: give `--json` too".to_owned());
+            [] if args.whole && !(args.pane && args.json) => {
+                return Err("`--whole` goes with `status --pane --json`".to_owned());
+            }
+            [] if args.pane && !args.json && args.since.is_some() => {
+                return Err("`--since` goes with `status --pane --json`".to_owned());
             }
             [] if args.pane && args.budget != BUDGET => {
                 return Err("`status --pane` takes no `--budget`".to_owned());
@@ -98,6 +108,10 @@ pub fn parse(mut words: &[&str]) -> Result<Args, String> {
             [] => return Ok(args),
             ["--pane", rest @ ..] => {
                 args.pane = true;
+                rest
+            }
+            ["--whole", rest @ ..] => {
+                args.whole = true;
                 rest
             }
             ["--json", rest @ ..] => {
@@ -818,6 +832,15 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     };
     let note = cap.as_ref().and_then(|c| UsageNote::of(c, false));
     let snapshot = pane_snapshot(root, cap.map(cap_line))?;
+    if !args.json {
+        let why = note.as_ref().map(|n| n.why.as_str());
+        let events = crate::store::Store::open(root)?.events()?;
+        let has_course = crate::course::now(&events).is_some();
+        for line in pane_prose(&snapshot, why, has_course) {
+            println!("{line}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut value = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
     // The digest covers the snapshot, `me` included (a branch switched in
     // this worktree changes it with no journal event, and `--since` must
@@ -836,13 +859,109 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     }
     if let Value::Object(map) = &mut value {
         map.insert("schema".to_owned(), Value::from(PANE_SCHEMA));
-        map.insert("digest".to_owned(), Value::from(digest));
+        map.insert("digest".to_owned(), Value::from(digest.clone()));
+    }
+    let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+    if args.whole || text.len() <= crate::prose::pane_json_limit() {
+        println!("{text}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Past its bound (ticket 0122): the counts, and the file the whole is in.
+    let store = crate::store::Store::open(root)?;
+    let path = store.dir().join("pane.json");
+    std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut states: BTreeMap<String, u32> = BTreeMap::new();
+    for run in &snapshot.runs {
+        *states.entry(state_word(run.state).to_owned()).or_default() += 1;
     }
     println!(
         "{}",
-        serde_json::to_string(&value).map_err(|e| e.to_string())?
+        serde_json::json!({
+            "schema": PANE_SCHEMA,
+            "digest": digest,
+            "bounded": {"bytes": text.len(), "runs": snapshot.runs.len(), "states": states},
+            "whole": path.display().to_string().replace('\\', "/"),
+        })
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// A run's state in words.
+fn state_word(state: shuyi_crew_plan::RunState) -> &'static str {
+    use shuyi_crew_plan::RunState;
+    match state {
+        RunState::Working => "working",
+        RunState::NeedsYou => "needs you",
+        RunState::Waiting => "waiting",
+        RunState::Snag => "snag",
+        RunState::Landed => "landed",
+        RunState::Queued => "queued",
+    }
+}
+
+/// `status --pane`'s prose (ticket 0122): what the conductor answers the
+/// user from, in a few lines: the course, the runs by state, each one that
+/// needs the user or is snagged, and the cap's why. Past the prose bound,
+/// the counts alone. `has_course`: a course is in force, titled or not.
+pub fn pane_prose(
+    snapshot: &shuyi_crew_plan::Pane,
+    cap_why: Option<&str>,
+    has_course: bool,
+) -> Vec<String> {
+    use crate::prose::short;
+    use shuyi_crew_plan::RunState;
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for run in &snapshot.runs {
+        *counts.entry(state_word(run.state).to_owned()).or_default() += 1;
+    }
+    let head = match (&snapshot.goal, has_course) {
+        (Some(goal), _) => format!("The course: {}.", short(goal, 120)),
+        (None, true) => "A course is in force, with no title.".to_owned(),
+        (None, false) => "No course is set.".to_owned(),
+    };
+    let runs = if counts.is_empty() {
+        "No runs.".to_owned()
+    } else {
+        format!("Runs: {}.", crate::prose::counted(&counts))
+    };
+    let cap = snapshot.cap.as_ref().map(|c| {
+        let why = cap_why.map_or(String::new(), |w| format!(" {}", short(w, 160)));
+        format!("Up to {} at once.{why}", c.cap)
+    });
+    let mut lines = vec![head.clone(), runs.clone()];
+    for run in &snapshot.runs {
+        let name = run.title.as_deref().unwrap_or(&run.item);
+        let why = run
+            .reason
+            .as_deref()
+            .map_or(String::new(), |r| format!(": {}", short(r, 160)));
+        match run.state {
+            RunState::NeedsYou => lines.push(format!(
+                "Needs you: {} ({}){why}.",
+                short(name, 80),
+                run.item
+            )),
+            RunState::Snag => lines.push(format!("Snag: {} ({}){why}.", short(name, 80), run.item)),
+            _ => {}
+        }
+    }
+    if snapshot.questions > 0 {
+        lines.push(format!(
+            "{} questions wait for the user.",
+            snapshot.questions
+        ));
+    }
+    lines.extend(cap.clone());
+    crate::prose::bounded(lines, || {
+        let mut over = vec![head, runs];
+        over.push(
+            "Each run that needs you or is snagged is too many to list here: a sub-agent reads \
+             `shuyi-crew status --pane --json`."
+                .to_owned(),
+        );
+        over.extend(cap);
+        over
+    })
 }
 
 /// The pane's snapshot (ticket 0045) from the store alone, with `cap` as
@@ -1154,10 +1273,14 @@ mod tests {
                 agents: None,
                 usage: None,
                 pane: false,
+                whole: false,
             }
         );
         assert!(parse(&["--budget", "0"]).is_err());
-        assert!(parse(&["--pane"]).is_err());
+        // The conductor's prose (ticket 0122); `--whole` is the mod's JSON.
+        assert!(parse(&["--pane"]).is_ok_and(|a| a.pane && !a.json));
+        assert!(parse(&["--pane", "--whole"]).is_err());
+        assert!(parse(&["--pane", "--json", "--whole"]).is_ok_and(|a| a.whole));
         assert!(parse(&["--pane", "--json", "--budget", "9"]).is_err());
         assert!(parse(&["--pane", "--json", "--since", "d"]).is_ok_and(|a| a.pane));
         assert!(parse(&["--frob"]).is_err());

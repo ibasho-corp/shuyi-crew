@@ -829,49 +829,64 @@ function clicks(extra: Partial<Machine> = {}): Machine {
   return { board: CLICKS, ran: [], said: [], agents: LISTED, views: [], tools: [], splits: [], filled: [], toasts: [], ...extra }
 }
 
-test('the desktop map lays one keyed button over each worker it can open, placed from the map\'s own layout', async ($, on) => {
+/**
+ * The desktop map at `columns` lays one keyed button over each worker it
+ * can open, placed from the map's own layout. One test a width (0122): the
+ * three in one ran near the kit's 5 s on CI.
+ */
+async function laysButtons($: any, on: any, columns: number) {
   const m = clicks()
   machine(on, m)
   await start($)
-  for (const columns of [40, 83, 120]) {
-    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
-    const mapWidth = mapWidthFor(columns)
-    const mapHeight = Math.round(mapWidth * mapAspect(CLICKS, mapWidth))
-    const place = placeMap(CLICKS, mapWidth)
-    const want = hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))
-    const buttons = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key ?? b.props.key).startsWith('open-'))
-    expect(buttons.map(b => String(b.key ?? b.props.key)).sort()).toEqual(want.map(h => `open-${h.item}`).sort())
-    // None for the run not listed, a queued or a landed one.
-    for (const item of ['0109', '0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
-    const tree = elements(await ui.drawn())
-    for (const { item, hit } of want) {
-      const span = tree.find(el => el.key === `hit-${item}`)
-      expect(span?.props.position).toBe('absolute')
-      expect(span?.path).toEqual(['map'])
-      const [across, down] = [Math.floor((100 * (hit.x + hit.w)) / place.width), Math.floor((100 * (hit.y + hit.h)) / place.height)]
-      expect(span?.props.width).toBe(`${across}%`)
-      expect(span?.props.height).toBe(`${down}%`)
-      const card = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
-      expect(card?.props.width).toBe(Math.max(1, Math.floor((across * mapWidth) / 100 - (hit.x * mapWidth) / place.width)))
-      expect(card?.props.height).toBe(Math.max(1, Math.floor((down * mapHeight) / 100 - (hit.y * mapHeight) / place.height)))
-      expect(card?.props.isInteractive).toBe(undefined)
-    }
-    // Painted farthest first: no Box covers the hit area of a button painted before it.
-    const order = tree.filter(el => String(el.key).startsWith('hit-')).map(el => String(el.key).slice(4))
-    const hits = new Map(want.map(h => [h.item, h.hit]))
-    order.forEach((item, i) => {
-      const span = hits.get(item)!
-      for (const earlier of order.slice(0, i)) {
-        const h = hits.get(earlier)!
-        const covers = h.x < span.x + span.w - 1e-9 && h.y < span.y + span.h - 1e-9
-        expect(covers).toBe(false)
-      }
-    })
-    // The map keeps its animation.
-    expect((await ui.findAll({ type: 'Svg' }))[0]?.props.isInteractive).toBe(true)
-    expect(leaks(strings(await ui.drawn()))).toEqual([])
-    await ui.unmount()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: columns } } as any)
+  const mapWidth = mapWidthFor(columns)
+  const mapHeight = Math.round(mapWidth * mapAspect(CLICKS, mapWidth))
+  const place = placeMap(CLICKS, mapWidth)
+  const want = hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))
+  const buttons = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key ?? b.props.key).startsWith('open-'))
+  expect(buttons.map(b => String(b.key ?? b.props.key)).sort()).toEqual(want.map(h => `open-${h.item}`).sort())
+  // None for the run not listed, a queued or a landed one.
+  for (const item of ['0109', '0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
+  const tree = elements(await ui.drawn())
+  for (const { item, hit } of want) {
+    const span = tree.find(el => el.key === `hit-${item}`)
+    expect(span?.props.position).toBe('absolute')
+    expect(span?.path).toEqual(['map'])
+    const [across, down] = [Math.floor((100 * (hit.x + hit.w)) / place.width), Math.floor((100 * (hit.y + hit.h)) / place.height)]
+    expect(span?.props.width).toBe(`${across}%`)
+    expect(span?.props.height).toBe(`${down}%`)
+    const card = tree.find(el => el.type === 'Svg' && el.path.includes(`open-${item}`))
+    expect(card?.props.width).toBe(Math.max(1, Math.floor((across * mapWidth) / 100 - (hit.x * mapWidth) / place.width)))
+    expect(card?.props.height).toBe(Math.max(1, Math.floor((down * mapHeight) / 100 - (hit.y * mapHeight) / place.height)))
+    expect(card?.props.isInteractive).toBe(undefined)
   }
+  // Painted farthest first: no Box covers the hit area of a button painted before it.
+  const order = tree.filter(el => String(el.key).startsWith('hit-')).map(el => String(el.key).slice(4))
+  const hits = new Map(want.map(h => [h.item, h.hit]))
+  order.forEach((item, i) => {
+    const span = hits.get(item)!
+    for (const earlier of order.slice(0, i)) {
+      const h = hits.get(earlier)!
+      const covers = h.x < span.x + span.w - 1e-9 && h.y < span.y + span.h - 1e-9
+      expect(covers).toBe(false)
+    }
+  })
+  // The map keeps its animation.
+  expect((await ui.findAll({ type: 'Svg' }))[0]?.props.isInteractive).toBe(true)
+  expect(leaks(strings(await ui.drawn()))).toEqual([])
+  await ui.unmount()
+}
+
+for (const columns of [40, 83, 120]) {
+  test(`the desktop map lays one keyed button over each worker it can open, placed from the map's own layout, at ${columns} columns`, async ($, on) => {
+    await laysButtons($, on, columns)
+  })
+}
+
+test('the map lays no button over a worker on VS Code or the terminal', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  await start($)
   for (const surface of ['vscode', 'terminal'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface } as any)
     expect(elements(await ui.drawn()).filter(el => String(el.key).startsWith('hit-'))).toEqual([])

@@ -41,6 +41,7 @@ mod patch;
 mod plan;
 mod problem;
 mod process;
+mod prose;
 mod refusal;
 mod rehydrate;
 mod report;

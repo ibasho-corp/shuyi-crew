@@ -39,7 +39,7 @@ use crate::store::{
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew step --harness <h> [--agents <n>]
+\x20 shuyi-crew step --harness <h> [--agents <n>] [--prose]
                                   the conductor's bookkeeping, safe to repeat
                                   (docs/course.md): remove the worktrees of
                                   the items that landed (never forced); plan;
@@ -47,7 +47,8 @@ pub const HELP: &str = "\
                                   worktree and branch and journal its start.
                                   Prints each launch ready to send, with the
                                   worker's prompt (shuyi-crew/step/v1 JSON,
-                                  one line)
+                                  one line). --prose: the conductor's form, a
+                                  few lines naming the file the JSON is in
   shuyi-crew journal sessions [--handle <item>=<handle>]...
             [--usage <handle> [--tokens <n>] [--tool-calls <n>] [--wall-ms <n>]]...
             [--harness <h>]
@@ -79,6 +80,8 @@ pub struct Args {
     pub harness: String,
     /// The user's agent count.
     pub agents: Option<u32>,
+    /// The conductor's prose in place of the JSON line (ticket 0122).
+    pub prose: bool,
 }
 
 /// `journal sessions`'s arguments.
@@ -136,6 +139,10 @@ fn step_flags(mut flags: &[&str]) -> Result<Args, String> {
             }
             ["--agents", n, rest @ ..] if args.agents.is_none() => {
                 args.agents = Some(count(n)?);
+                rest
+            }
+            ["--prose", rest @ ..] if !args.prose => {
+                args.prose = true;
                 rest
             }
             [other, ..] => return Err(format!("`step` doesn't take `{other}`")),
@@ -368,37 +375,193 @@ pub fn run(root: &Path, config: &Config, parsed: &Parsed) -> Result<ExitCode, St
     match parsed {
         Parsed::Step(args) => {
             let (answer, _) = step(root, config, args)?;
-            println!("{}", line(&answer)?);
+            if args.prose {
+                let store = Store::open(root)?;
+                println!("{}", prose(&answer, &rows_file(&store, &answer)?));
+            } else {
+                println!("{}", line(&answer)?);
+            }
         }
         Parsed::Sessions(args) => {
             let recorded = record(root, &Store::open(root)?, args)?;
-            for h in &recorded.handles {
-                println!(
-                    "handle  {} {} on {}: {}",
-                    h.item,
-                    h.session,
-                    h.start,
-                    h.event
-                        .as_ref()
-                        .map_or_else(|| "on it already".to_owned(), |e| format!("journaled {e}"))
-                );
-            }
-            for u in &recorded.usage {
-                println!(
-                    "usage   {} {} ({}) on {}: {}",
-                    u.item,
-                    u.session,
-                    u.role,
-                    u.start,
-                    u.event.as_ref().map_or_else(
-                        || "journaled before".to_owned(),
-                        |e| format!("journaled {e}")
-                    )
-                );
+            for line in sessions_prose(&recorded) {
+                println!("{line}");
             }
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What `journal sessions` prints (ticket 0122): a line for each handle and
+/// usage journaled, or, past the prose bound, their counts.
+pub fn sessions_prose(recorded: &Recorded) -> Vec<String> {
+    let mut lines = Vec::new();
+    for h in &recorded.handles {
+        lines.push(format!(
+            "handle  {} {} on {}: {}",
+            h.item,
+            h.session,
+            h.start,
+            h.event
+                .as_ref()
+                .map_or_else(|| "on it already".to_owned(), |e| format!("journaled {e}"))
+        ));
+    }
+    for u in &recorded.usage {
+        lines.push(format!(
+            "usage   {} {} ({}) on {}: {}",
+            u.item,
+            u.session,
+            u.role,
+            u.start,
+            u.event.as_ref().map_or_else(
+                || "journaled before".to_owned(),
+                |e| format!("journaled {e}")
+            )
+        ));
+    }
+    let (handles, usage) = (recorded.handles.len(), recorded.usage.len());
+    crate::prose::bounded(lines, || {
+        vec![format!(
+            "{handles} handles and {usage} sessions' usage journaled, too many to print here; \
+             each is in `shuyi-crew journal`"
+        )]
+    })
+}
+
+/// Writes `answer`, the step's whole JSON, to a file of the store the
+/// prose names (ticket 0122): `steps/<the journal's last event>-<n>.json`,
+/// a new file each answer (two steps can end at one event), so the rows
+/// never pass through the conductor's context. Returns its path.
+pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
+    use std::io::Write as _;
+    let last = store
+        .events()?
+        .last()
+        .map_or_else(|| "E0".to_owned(), |e| e.id.clone());
+    let folder = store.dir().join("steps");
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let text = line(answer)? + "\n";
+    for n in 1..10_000 {
+        let path = folder.join(format!("{last}-{n}.json"));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                return Ok(path.display().to_string().replace('\\', "/"));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "{}: no free name for {last}'s answer",
+        folder.display()
+    ))
+}
+
+/// The step's prose (ticket 0122): where its whole answer is, then a line
+/// for each launch (its model and its one-line prompt, to send as it is),
+/// each run to resume or launch again, and each other row; past the prose
+/// bound, a count per row and the file. No JSON, journal line or help.
+pub fn prose(answer: &StepV1, rows: &str) -> String {
+    if let Some(e) = &answer.error {
+        return format!(
+            "The step failed: {}. Run the step once yourself; if it fails again, tell the user \
+             its words.",
+            crate::prose::short(e, 300)
+        );
+    }
+    let mut lines = vec![format!("The step's whole answer is in `{rows}`.")];
+    for r in &answer.launches {
+        lines.push(format!(
+            "launch {}{} with model `{}`, prompt: {}",
+            r.item,
+            if r.speculative { " (speculative)" } else { "" },
+            r.model,
+            r.prompt
+        ));
+    }
+    for r in &answer.resume {
+        lines.push(format!(
+            "resume {} once, with model `{}` (its last session: {}), prompt: {}",
+            r.item,
+            r.model,
+            r.ended.as_deref().unwrap_or("ended"),
+            r.prompt
+        ));
+    }
+    for r in &answer.unlaunched {
+        let before = r.before.as_deref().map_or(String::new(), |b| {
+            format!(" First: {}", crate::prose::short(b, 300))
+        });
+        lines.push(format!(
+            "unlaunched {}: launch it only if you hold no handle for it, with model `{}`, \
+             prompt: {}{before}",
+            r.item, r.model, r.prompt
+        ));
+    }
+    for a in &answer.ask {
+        lines.push(format!(
+            "ask about {}: {}",
+            a.item,
+            crate::prose::short(&a.why, 300)
+        ));
+    }
+    for d in &answer.detached {
+        lines.push(format!(
+            "detached {} of {}, {}: {}",
+            d.call,
+            d.item,
+            d.state,
+            crate::prose::short(&d.next, 300)
+        ));
+    }
+    for n in &answer.not_started {
+        lines.push(format!(
+            "not started {}: {}",
+            n.item,
+            crate::prose::short(&n.why, 200)
+        ));
+    }
+    for k in &answer.kept {
+        lines.push(format!(
+            "kept {}'s worktree `{}`: {}",
+            k.item,
+            k.worktree,
+            crate::prose::short(&k.why, 200)
+        ));
+    }
+    for n in &answer.notes {
+        lines.push(format!("note: {}", crate::prose::short(n, 200)));
+    }
+    if lines.len() == 1 {
+        lines.push("It started nothing new.".to_owned());
+    }
+    let over = || {
+        let mut counts = std::collections::BTreeMap::new();
+        for (kind, n) in [
+            ("launches", answer.launches.len()),
+            ("to resume", answer.resume.len()),
+            ("unlaunched", answer.unlaunched.len()),
+            ("to ask about", answer.ask.len()),
+            ("detached", answer.detached.len()),
+            ("not started", answer.not_started.len()),
+            ("kept", answer.kept.len()),
+            ("notes", answer.notes.len()),
+        ] {
+            if n > 0 {
+                counts.insert(kind.to_owned(), n);
+            }
+        }
+        vec![format!(
+            "The step has more than fits here ({}): its rows are in `{rows}`. A sub-agent \
+             reads them and hands back each row's line in batches of five, launches first \
+             (the off-thread page, *A step past its bound*).",
+            crate::prose::counted(&counts)
+        )]
+    };
+    crate::prose::bounded(lines, over).join("\n")
 }
 
 /// The answer as the one line it is printed as.
@@ -409,8 +572,14 @@ pub fn line(answer: &StepV1) -> Result<String, String> {
 /// The step run for `watch` or `course`, as the line they print last: its
 /// answer, or, when it failed, a line naming why (also said on standard
 /// error), so the conductor sees a failure where it reads the launches.
-pub fn after(root: &Path, config: &Config, harness: &str, agents: Option<u32>) -> String {
-    after_with(root, config, harness, agents).0
+pub fn after(
+    root: &Path,
+    config: &Config,
+    harness: &str,
+    agents: Option<u32>,
+    prose: bool,
+) -> String {
+    after_with(root, config, harness, agents, prose).0
 }
 
 /// [`after`], and the plan the step made, when it got that far (`course`
@@ -420,10 +589,12 @@ pub fn after_with(
     config: &Config,
     harness: &str,
     agents: Option<u32>,
+    prose: bool,
 ) -> (String, Option<plan::Planned>) {
     let args = Args {
         harness: harness.to_owned(),
         agents,
+        prose,
     };
     let (answer, planned) = match step(root, config, &args) {
         Ok((answer, planned)) => (answer, Some(planned)),
@@ -437,6 +608,14 @@ pub fn after_with(
             (failed, None)
         }
     };
+    if prose {
+        let rows = Store::open(root).and_then(|store| rows_file(&store, &answer));
+        let said = match rows {
+            Ok(rows) => self::prose(&answer, &rows),
+            Err(e) => format!("The step's answer couldn't be kept in a file: {e}"),
+        };
+        return (said, planned);
+    }
     let line =
         line(&answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"));
     (line, planned)
@@ -1283,7 +1462,7 @@ fn row(
     let path = folder.join(format!("{}.md", start.id));
     fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
     let brief = path.to_string_lossy().replace('\\', "/");
-    let prompt = worker_prompt(item, launch.data_line, &brief);
+    let prompt = worker_prompt(item, &brief);
     Ok(LaunchRow {
         item: item.to_owned(),
         start: start.id.clone(),
@@ -1322,6 +1501,43 @@ fn last_end(events: &[Event], start: &Event) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The step's prose (ticket 0122) says every row the conductor acts
+    /// on: a start to ask the user about and a detached landing too, never
+    /// "nothing new" with either waiting.
+    #[test]
+    fn the_prose_names_an_ask_and_a_detached_landing() {
+        let answer = StepV1 {
+            schema: SCHEMA,
+            ask: vec![Ask {
+                item: "0007".to_owned(),
+                start: "E3".to_owned(),
+                branch: "t0007-x".to_owned(),
+                worktree: "D:/r/.worktrees/0007".to_owned(),
+                why: "ask the user whether its worker still runs".to_owned(),
+            }],
+            detached: vec![Detached {
+                item: "0008".to_owned(),
+                call: "land".to_owned(),
+                start: "E4".to_owned(),
+                log: "D:/r/log".to_owned(),
+                state: "gone",
+                code: None,
+                next: "retry it".to_owned(),
+            }],
+            ..StepV1::default()
+        };
+        let said = prose(&answer, "D:/r/.git/shuyi-crew/steps/E4-1.json");
+        assert!(
+            said.contains("ask about 0007: ask the user whether its worker still runs"),
+            "{said}"
+        );
+        assert!(
+            said.contains("detached land of 0008, gone: retry it"),
+            "{said}"
+        );
+        assert!(!said.contains("nothing new"), "{said}");
+    }
 
     fn sessions(words: &[&str]) -> Result<Sessions, String> {
         match parse(words) {
@@ -1390,6 +1606,7 @@ mod tests {
             Some(Ok(Parsed::Step(Args {
                 harness: "claude-code".to_owned(),
                 agents: Some(2),
+                prose: false,
             })))
         );
         for bad in [

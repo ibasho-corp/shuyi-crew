@@ -125,11 +125,14 @@ pub enum Row {
     ReportsWaitingForInput,
     /// Can list and stop its sessions.
     ListAndStopSessions,
+    /// Sets the conductor's compaction point alone, never a worker's
+    /// (ticket 0122).
+    ConductorCompactPoint,
 }
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 13] = [
+    pub const ALL: [Row; 14] = [
         Row::ParallelWorkers,
         Row::WavesAsAScript,
         Row::RehydrateAfterCompaction,
@@ -143,6 +146,7 @@ impl Row {
         Row::UnansweredPermissionPrompt,
         Row::ReportsWaitingForInput,
         Row::ListAndStopSessions,
+        Row::ConductorCompactPoint,
     ];
 
     /// The row's words, as `harness` prints them.
@@ -165,6 +169,7 @@ impl Row {
             }
             Row::ReportsWaitingForInput => "reports a session waiting for input",
             Row::ListAndStopSessions => "can list and stop its sessions",
+            Row::ConductorCompactPoint => "sets the conductor's compaction point alone",
         }
     }
 }

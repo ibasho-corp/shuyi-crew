@@ -81,17 +81,20 @@ brief a course writes.
 The user asks for a ticket to be worked now, while the course runs
 (ticket 0120).
 
-1. **The ticket is committed on a branch first**, with the project's
-   own way of writing one (its `write-ticket` skill): the branch its
+1. **The ticket is committed on a branch first**: the branch its
    worker will use, or the branch of the pull request the user wants it
-   worked in. Never leave it uncommitted in your checkout: a worker's
-   worktree is made from a branch, so the worker would start without
-   its own ticket. Your checkout must not stay on that branch: git
-   gives a branch one worktree, so switch back to the branch you conduct
-   from before the next call.
+   worked in. A sub-agent writes it, never this chat (ticket 0122):
+   [`off-thread.md`](off-thread.md), *A ticket the user asks for
+   mid-course*, gives its brief (it searches, reserves the id, writes the
+   file with the project's `write-ticket` skill in a worktree of its own
+   on that branch, runs the lint, and commits nothing). You then commit
+   it there unread and remove that worktree, in one call. Never leave it
+   uncommitted: a worker's worktree is made from a branch, so the worker
+   would start without its own ticket. Your checkout must not stay on
+   that branch: git gives a branch one worktree.
 2. **One call, in the background:** `shuyi-crew course --add <id>
    --group "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>]
-   --harness <h> --ack R<n>`.
+   --harness <h> --prose --ack R<n>`.
    - **`--add`** joins the item, and every open item it waits on, to
      the course. The goal, the title, the other groups and every line
      stay as they are: restate none of them.
