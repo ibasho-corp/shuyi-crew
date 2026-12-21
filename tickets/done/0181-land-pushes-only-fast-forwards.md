@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0181 — `land` pushes only fast-forwards
@@ -95,19 +95,19 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With that hook installed, a first landing, a second item's
+- [x] With that hook installed, a first landing, a second item's
       landing after the first's record, a rerun after a refused push,
       and a landing of a branch the worker pushed before `main` moved
       all push and land, on the `PullRequest` path and on `LocalMain`;
       on today's `main` the first already fails at push.
-- [ ] Every existing `tests/land.rs` landing runs with that hook
+- [x] Every existing `tests/land.rs` landing runs with that hook
       installed and passes: the regression guard, named on the
       completion notes' `Guard:` line.
-- [ ] A unit test in `land.rs` fails if a push that carries the branch
+- [x] A unit test in `land.rs` fails if a push that carries the branch
       or `main` passes `--no-verify`.
-- [ ] A conflicting merge of `main` into a pushed branch fails the
+- [x] A conflicting merge of `main` into a pushed branch fails the
       landing as a rebase conflict does, and pushes nothing (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -120,11 +120,42 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`land`'s push is a fast-forward of each ref. `refs::commit_on` makes a
+record commit with a parent (`commit_with` stays the parentless one the
+claims and reservations use, so `fix.rs` and `ids.rs` are unchanged),
+and `land.rs`'s `record_after` writes each record of the land ref
+while it is held (the takeover, the push's record, `land --break`'s)
+as a child of the one it replaces. Taking a free lock and letting it go
+are as before; a failed takeover's putting back of the earlier record
+still moves the ref back, by `refs.rs`'s hook-less push, which carries
+no code. The rebase step merges `main` into the branch (`--no-ff`, its
+message `shuyi-crew land <item>: merge <onto>`) when `origin` has the
+branch at a commit the rebase would leave out, with the rebase's
+conflict rules (`land.mechanical` taken from `main`, the deleted-path
+refusal), the sides read the merge's way round. By pull request that
+is `origin`'s branch as read at the step; on a local `main`, which
+never pushes the branch, this clone's `origin/<branch>`, read without
+the network, so a worker's own later push of it isn't refused either.
+Not asked for: a lander killed in that merge leaves it in progress, and
+the next landing of the item aborts it first, as it does a rebase
+(ticket 0031); it knows the merge as its own by its `MERGE_MSG`.
+`push-main` pushed without force already; its arguments and `land`'s
+are now functions a unit test reads. The LocalMain path pushes nothing,
+so "a rerun after a refused push" is tested by pull request only. The
+test fixture's `adopted_elsewhere` and its `moved:` origin step add
+`--no-verify`: they stand in for another landing's hook-less lock push.
+
+Follow-ups: none
+
+Guard: every `tests/land.rs` landing pushes through the pre-push hook
+`refuse_force` installs (every repository the tests make gets it, in
+`identity`), which refuses any update that isn't a fast-forward; on
+the `main` before this fix 8 of them fail at push with it, and with the
+merge rule switched off the new
+`through_a_hook_refusing_force_every_landing_pushes_as_a_fast_forward`,
+`on_a_local_main_a_branch_its_worker_pushed_takes_main_by_a_merge` and
+`a_conflicting_merge_into_a_pushed_branch_fails_and_pushes_nothing`
+fail. `land.rs`'s `a_push_of_code_never_skips_the_hooks_nor_forces`
+fails on a `--no-verify` or a force in `land`'s or `push-main`'s push,
+and `the_land_refs_new_record_is_a_child_of_the_old_one` on a record
+with no parent.

@@ -746,12 +746,24 @@ fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
-/// The branch of the worktree `root`, and whether a rebase is left in
-/// progress there: a rebase detaches `HEAD`, and the branch it works on is
-/// in `rebase-merge/head-name` (or `rebase-apply`'s).
+/// The branch of the worktree `root`, and whether a landing's rebase or
+/// merge is left in progress there: a rebase detaches `HEAD`, and the
+/// branch it works on is in `rebase-merge/head-name` (or
+/// `rebase-apply`'s); a landing's merge of `main` (ticket 0181) keeps the
+/// branch, and its `MERGE_MSG` is the landing's own (a merge of the
+/// user's is not).
 fn worktree_branch(root: &Path) -> Result<(String, bool), String> {
     if let Some(branch) = git::current_branch(root)? {
-        return Ok((branch, false));
+        let path = |name: &str| {
+            git::text(
+                root,
+                &["rev-parse", "--path-format=absolute", "--git-path", name],
+            )
+        };
+        let merging = Path::new(&path("MERGE_HEAD")?).exists()
+            && fs::read_to_string(path("MERGE_MSG")?)
+                .is_ok_and(|m| m.starts_with("shuyi-crew land ") && m.contains(": merge "));
+        return Ok((branch, merging));
     }
     for dir in ["rebase-merge", "rebase-apply"] {
         let path = git::text(
@@ -1474,15 +1486,21 @@ impl Lander<'_> {
         // landing is dead (no lander of the item runs in this clone but
         // this one, and this one holds the lock), so it is aborted, which
         // puts the branch back where it was (ticket 0031).
+        // Its merge of `main` into a pushed branch, the same (ticket 0181).
         if self.rebasing {
+            let what = if git::current_branch(self.root)?.is_some() {
+                "merge"
+            } else {
+                "rebase"
+            };
             eprintln!(
-                "shuyi-crew: an earlier landing of {} left a rebase in progress: aborting it",
+                "shuyi-crew: an earlier landing of {} left a {what} in progress: aborting it",
                 self.item
             );
-            let out = git::run(self.root, &["rebase", "--abort"])?;
+            let out = git::run(self.root, &[what, "--abort"])?;
             if !out.status.success() {
                 return Err(Failure::new(format!(
-                    "an earlier landing left a rebase in progress here, and `git rebase --abort` failed: {}; end it by hand, then land again",
+                    "an earlier landing left a {what} in progress here, and `git {what} --abort` failed: {}; end it by hand, then land again",
                     git::reason(&out)
                 )));
             }

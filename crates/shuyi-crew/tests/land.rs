@@ -2467,6 +2467,56 @@ fn a_conflicting_merge_into_a_pushed_branch_fails_and_pushes_nothing() {
     });
 }
 
+/// Ticket 0181: a lander killed in its merge of `main` into a pushed
+/// branch leaves the merge in progress; run again, it aborts it first.
+#[test]
+fn a_lander_killed_during_its_merge_runs_again_and_aborts_it_first() {
+    let main = folder("kill-merge-of-main/repo");
+    repo(&main, "LocalMain");
+    let origin = main.with_file_name("origin.git");
+    let _ = fs::remove_dir_all(&origin);
+    git(
+        &main,
+        &["init", "--quiet", "--bare", &origin.to_string_lossy()],
+    );
+    git(
+        &main,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1, by a\na2\n")],
+            ..Change::default()
+        },
+    );
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    git(&b, &["push", "--quiet", "--set-upstream", "origin", "b"]);
+    landed(&a, "0001");
+    let before = git(&b, &["rev-parse", "b"]);
+    // The golden conflicts: the merge stops there, and the lander dies.
+    let out = crew_env(&b, &["land", "0002"], &[(KILL, "rebase")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    assert!(stderr(&out).contains("merging main into b"), "{out:?}");
+    assert_eq!(git(&b, &["rev-parse", "b"]), before);
+    let out = crew(&b, &["land", "0002"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        stderr(&out).contains("left a merge in progress: aborting it"),
+        "{out:?}"
+    );
+    assert_eq!(read(&main, "golden.txt"), "a1, by a|a2|b1, by b|b2\n");
+    assert!(descends(&b, &before, "main"), "{before}");
+}
+
 #[test]
 fn a_lander_killed_after_a_merge_runs_again_and_says_the_item_is_on_main() {
     let main = folder("kill-merge/repo");
