@@ -89,7 +89,7 @@ pub struct Signals {
 /// the first of needs-you (a question, a hold for the user), snag (a
 /// failing check, a blocking problem, a `failed` or `problem` hold),
 /// waiting (a refused claim, any other hold), working (a run open) and
-/// queued (to run, or to run as speculative).
+/// queued (to run, or to run as speculative); with none of these, waiting.
 pub fn run_state(s: &Signals) -> Option<RunState> {
     if s.landed && !s.open {
         return Some(RunState::Landed);
@@ -109,6 +109,10 @@ pub fn run_state(s: &Signals) -> Option<RunState> {
         (waiting, RunState::Waiting),
         (s.open, RunState::Working),
         (queued, RunState::Queued),
+        // An item of the course nothing else places (the last plan has no
+        // row for it, from a checkout without its ticket) waits in its
+        // group rather than leave it (ticket 0156).
+        (true, RunState::Waiting),
     ]
     .into_iter()
     .find_map(|(yes, state)| yes.then_some(state))
@@ -136,9 +140,10 @@ pub fn tally(s: &Signals) -> Option<Tally> {
     if s.open {
         return Some(Tally::Running);
     }
-    match s.row? {
-        Row::Run | Row::Speculative => Some(Tally::Ready),
-        Row::Held(_) => Some(Tally::Waiting),
+    match s.row {
+        Some(Row::Run | Row::Speculative) => Some(Tally::Ready),
+        // No row: it waits, as its run does (ticket 0156).
+        Some(Row::Held(_)) | None => Some(Tally::Waiting),
     }
 }
 
@@ -566,7 +571,7 @@ mod tests {
         use RunState::*;
         let held = |c| Some(Row::Held(c));
         vec![
-            ("nothing", with(None, ""), None),
+            ("nothing: waits in its group", with(None, ""), Some(Waiting)),
             ("to run", with(Some(Row::Run), ""), Some(Queued)),
             (
                 "speculative",
@@ -640,7 +645,7 @@ mod tests {
     #[test]
     fn each_item_counts_where_the_table_says() {
         let table: &[(Signals, Option<Tally>)] = &[
-            (signals(None), None),
+            (signals(None), Some(Tally::Waiting)),
             (signals(Some(Row::Run)), Some(Tally::Ready)),
             (signals(Some(Row::Speculative)), Some(Tally::Ready)),
             (signals(Some(Row::Held(Code::Cap))), Some(Tally::Waiting)),

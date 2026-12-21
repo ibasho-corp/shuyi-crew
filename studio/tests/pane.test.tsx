@@ -403,6 +403,8 @@ test('with no course in force the pane draws its whole UI with no one at work: t
     expect(await ui.find({ type: 'Text', text: /^Director is the default until you set a level/ })).not.toBe(undefined)
     // No worker to open.
     expect(elements(await ui.drawn()).filter(el => String(el.key).startsWith('open-'))).toEqual([])
+    // No legend row: nothing to count (0156).
+    expect(elements(await ui.drawn()).filter(el => String(el.key).startsWith('legend-'))).toEqual([])
     const knob = elements(await ui.drawn()).find(el => el.key === 'level-knob')
     if (surface === 'desktop') expect(knob?.props.module).toBe('hooks/knob.tsx')
     expect(leaks(strings(await ui.drawn()))).toEqual([])

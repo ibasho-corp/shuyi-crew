@@ -23,6 +23,13 @@ pub const HELP: &str = "\
                                   and the slots the item reserves (JSON); a
                                   model or effort word it doesn't know is an
                                   error naming the item and the known words
+  shuyi-crew harness allowlist <harness>
+                                  the allowlist proposed for a conductor's
+                                  unattended workers (JSON): the shuyi-crew
+                                  subcommands their brief names, git on
+                                  their own branch and, in a project, its
+                                  checks. Yours to install and to widen:
+                                  it writes no settings file
 ";
 
 /// `harness`'s arguments.
@@ -34,6 +41,8 @@ pub enum Args {
         /// As JSON (ticket 0044).
         json: bool,
     },
+    /// The allowlist proposed for unattended workers (ticket 0142).
+    Allowlist(String),
     /// How to start a session.
     Launch {
         harness: String,
@@ -61,6 +70,8 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
             name: Some((*name).to_owned()),
             json: true,
         }),
+        ["harness", "allowlist", name] => Ok(Args::Allowlist((*name).to_owned())),
+        ["harness", "allowlist", ..] => Err("`harness allowlist` takes a harness".to_owned()),
         ["harness", "launch", harness, item, flags @ ..] => launch_flags(harness, item, flags),
         ["harness", "launch", ..] => {
             Err("`harness launch` takes <harness> <item> --model <pair> --effort <word>".to_owned())
@@ -186,6 +197,28 @@ pub fn run(args: Args) -> Result<ExitCode, String> {
                     None => println!("  model {}: none checked", m.word),
                 }
             }
+        }
+        Args::Allowlist(name) => {
+            let name = harness::canonical(&name).to_owned();
+            matrix.harness(&name)?;
+            // In a project, its own checks and build join the list; the
+            // matrix and the rest need none.
+            let config = shuyi_crew::git::toplevel(std::path::Path::new("."))
+                .ok()
+                .and_then(|root| {
+                    crate::config::load(std::path::Path::new(&root))
+                        .ok()
+                        .flatten()
+                });
+            let (checks, build) = config.as_ref().map_or((&[][..], None), |c| {
+                (
+                    c.commands.checks.as_slice(),
+                    c.crew.as_ref().map(|crew| crew.build.as_str()),
+                )
+            });
+            let rules = shuyi_crew::allowlist::proposed(checks, build);
+            let omitted = shuyi_crew::allowlist::omitted(checks, build);
+            print_json(&shuyi_crew::allowlist::proposal(&name, &rules, &omitted))?;
         }
         Args::Launch {
             harness,
