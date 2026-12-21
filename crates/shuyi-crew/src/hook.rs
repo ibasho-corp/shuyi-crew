@@ -327,6 +327,12 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
                 }
             })
     });
+    // `grok` runs Claude Code's plugins too (its docs, 2026-12-20): there
+    // the Grok Build plugin's hook answers, and this one says nothing, so
+    // one call gets one answer (ticket 0049).
+    if harness == Harness::ClaudeCode && run_by_grok(parsed.as_ref().ok()) {
+        return Answer::Nothing;
+    }
     let cwd = parsed
         .as_ref()
         .ok()
@@ -354,6 +360,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
     let session = input["session_id"]
         .as_str()
         .or_else(|| input["conversation_id"].as_str())
+        .or_else(|| input["sessionId"].as_str())
         .unwrap_or_default()
         .to_owned();
     let once = |why: String| failure(&root, &session, &why);
@@ -387,8 +394,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
         Event::PermissionRequest => permission(&root, &input),
         Event::PreToolUse => {
-            let tool = input["tool_name"].as_str().unwrap_or_default();
-            let tool_input = &input["tool_input"];
+            let (tool, tool_input) = tool_of(&input);
             match (harness, tool) {
                 // The sub-agent ceiling (ticket 0042).
                 (Harness::ClaudeCode, "Agent" | "Task") | (Harness::Codex, "spawn_agent") => {
@@ -608,12 +614,38 @@ fn subagent_id(input: &Value) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+/// The tool a tool event names, and its input: `tool_name` and
+/// `tool_input`, or `grok`'s camelCase `toolName` and `toolInput` (its
+/// hooks docs, 2026-12-20).
+fn tool_of(input: &Value) -> (&str, &Value) {
+    let tool = input["tool_name"]
+        .as_str()
+        .or_else(|| input["toolName"].as_str())
+        .unwrap_or_default();
+    if input["tool_input"].is_null() {
+        (tool, &input["toolInput"])
+    } else {
+        (tool, &input["tool_input"])
+    }
+}
+
+/// Whether `grok`, Grok Build's terminal UI, runs this hook: it gives
+/// every hook process `GROK_HOOK_EVENT`, and its input names the event
+/// `hookEventName` where Claude Code's says `hook_event_name` (its hooks
+/// docs, 2026-12-20).
+fn run_by_grok(input: Option<&Value>) -> bool {
+    std::env::var_os("GROK_HOOK_EVENT").is_some_and(|v| !v.is_empty())
+        || input
+            .is_some_and(|v| v.get("hookEventName").is_some() && v.get("hook_event_name").is_none())
+}
+
 /// The folder the hook's input names: its `cwd`, else Grok Build's first
-/// workspace root.
+/// workspace root (`workspaceRoot` in `grok`).
 fn input_cwd(input: &Value) -> Option<PathBuf> {
     input["cwd"]
         .as_str()
         .or_else(|| input["workspace_roots"][0].as_str())
+        .or_else(|| input["workspaceRoot"].as_str())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
 }
@@ -1051,10 +1083,16 @@ pub fn render(harness: Harness, event: &str, answer: &Answer) -> Option<String> 
             "decision": "block",
             "reason": reason,
         }),
+        // The Agents Window and the editor read `permission`; `grok` reads
+        // `decision` and `reason` (their hooks docs, 2026-12-20): one
+        // answer carries both, so each surface finds its own refusal
+        // (ticket 0049).
         (Harness::GrokBuild, Answer::Deny { agent, user }) => json!({
             "permission": "deny",
             "user_message": user,
             "agent_message": agent,
+            "decision": "deny",
+            "reason": agent,
         }),
         (Harness::GrokBuild, Answer::Context { agent, .. }) => json!({
             "additional_context": agent,
