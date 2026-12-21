@@ -10,8 +10,9 @@
 // to the CLI's own check, never to no check.
 //
 // A model word maps to an argument that was checked, with the date and
-// the source; a word with no mapping for a harness is an error, never a
-// guess or the harness's default.
+// the source; a word with no mapping for a harness is never a guess or
+// the harness's default: the role takes the pair's other member, and a
+// pair with neither is an error (ticket 0180).
 (
     version: 1,
     models: [
@@ -39,10 +40,47 @@
                 ),
             ],
         ),
+        (
+            word: "sonnet-5.5",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-sonnet-5-5",
+                    checked: "2026-12-21",
+                    source: "the claude-api skill's model table (cached 2026-11-03)",
+                ),
+            ],
+        ),
+        (
+            word: "haiku-5.5",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-haiku-5-5",
+                    checked: "2026-12-21",
+                    source: "the claude-api skill's model table (cached 2026-11-03)",
+                ),
+            ],
+        ),
+        (
+            word: "fable-5.2",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-fable-5-2",
+                    checked: "2026-12-21",
+                    source: "the claude-api skill's model table (cached 2026-11-03)",
+                ),
+            ],
+        ),
         // No Codex identifier was checked for these words: launching one
         // on Codex is an error until a row names its argument.
         (word: "gpt-6.1-sol", family: "openai", args: []),
         (word: "gpt-6.1-terra", family: "openai", args: []),
+        (word: "gpt-6.2-sol", family: "openai", args: []),
     ],
     harnesses: [
         (
