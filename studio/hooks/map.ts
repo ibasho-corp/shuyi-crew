@@ -646,7 +646,9 @@ function roomWantLines(r: Room, least: Least, lines: number): number {
 
 /** Whether `list` fits one row of rooms, each at the width it asks. */
 function fitsBand(list: Room[], least: Least): boolean {
-  return list.reduce((sum, r) => sum + roomWant(r, least), 0) <= bandRoom(list.length) + 1e-9
+  // A room counts at the width its name needs on two lines (0161), so a
+  // long name moves to a row with room rather than going one word a line.
+  return list.reduce((sum, r) => sum + roomWantLines(r, least, 2), 0) <= bandRoom(list.length) + 1e-9
 }
 
 /**

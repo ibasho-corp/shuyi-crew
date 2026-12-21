@@ -736,3 +736,23 @@ test('a long room name beside its badge wraps to at most two lines at 606 px, an
     }
   }
 })
+
+test('a long room name beside a room of eight desks moves to a row with room, at most two lines, at 606 and 300 px (0161)', async () => {
+  const spec: [string, Snapshot['runs'][number]['state'][]][] = [
+    ['Renderer', ['working', 'working', 'working', 'working', 'working', 'working', 'needs-you', 'needs-you']],
+    ['Watching and claims and landing', ['working', 'needs-you', 'waiting']],
+    ['Shadows', ['working', 'landed', 'waiting']],
+    ['Tests', ['needs-you']],
+    ['Polish', ['waiting', 'landed']],
+  ]
+  let id = 3000
+  const runs = spec.flatMap(([group, states]) => states.map((state, k) => ({ ...SKETCH.runs[0]!, item: String(id++), title: `Piece ${k + 1}`, group, state })))
+  const groups = spec.map(([name]) => ({ name, ready: 0, running: 1, waiting: 0, landed: 0, line: null }))
+  const board: Snapshot = { ...SKETCH, runs, threads: [], groups }
+  for (const width of [606, 300]) {
+    const placed = placeMap(board, width).rooms.find(r => r.room.name.startsWith('Watching'))!
+    expect(placed.label.lines.length).toBeLessThanOrEqual(2)
+    const right = placed.badge[0]!.box.x - 3
+    for (const line of placed.label.lines) expect(placed.box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(right + 1e-9)
+  }
+})
