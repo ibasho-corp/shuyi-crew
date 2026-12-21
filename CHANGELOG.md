@@ -10,6 +10,15 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- Shuyi Studio for Grok Build (0049): the folder now holds Grok Build's
+  manifest (`.cursor-plugin/plugin.json`) and, in `hooks/grok-build.json`,
+  the claim rail (`beforeShellExecution` for a commit, `preToolUse` on
+  `Write`). `hook grok-build`'s refusal carries both Grok Build's forms
+  (`permission` and `grok`'s `decision`) and it reads `grok`'s camelCase
+  input; `hook claude-code` says nothing where `grok` runs it, so a call
+  is refused once. `studio install`'s Grok Build line drops `--trust`,
+  and `harness grok-build` is titled "Grok Build (Cursor)", its
+  sub-agent refusal `Known`.
 - A ticket the user adds during a course joins it in one call (0120):
   `shuyi-crew course --add <id>... [--group <name>=<ids>] --ack R<n>`
   adds the items, with every open item they wait on, to the course in

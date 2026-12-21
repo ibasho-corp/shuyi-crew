@@ -1898,3 +1898,350 @@ fn the_compaction_and_ceiling_hooks_are_in_each_harnesss_file() {
         }
     }
 }
+
+// Shuyi Studio for Grok Build (ticket 0049): its manifest and hooks file,
+// and each claim hook fed the input its docs state (2026-12-20), in the
+// Agents Window's and the editor's form and in `grok`'s.
+
+/// Runs `hook <harness> <event>` in `dir` with `input` and `env` set; what
+/// it printed, after checking it exited 0 and printed JSON or nothing.
+fn hook_env(dir: &Path, harness: &str, event: &str, input: &Value, env: &[(&str, &str)]) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
+    command
+        .args(["hook", harness, event])
+        .current_dir(dir)
+        .env_remove("GROK_HOOK_EVENT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in env {
+        command.env(k, v);
+    }
+    let mut child = command
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    let text = input.to_string();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+    });
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    let _ = writer.join();
+    assert!(out.status.success(), "hook {harness} {event}: {out:?}");
+    let said = stdout(&out);
+    if !said.is_empty() {
+        let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+        assert!(v.is_object(), "{said}");
+        for banned in [
+            "\"allow\"",
+            "\"ask\"",
+            "updated_input",
+            "updatedPermissions",
+        ] {
+            assert!(!said.contains(banned), "{banned}: {said}");
+        }
+    }
+    said
+}
+
+/// Grok Build's refusal in both its forms: `permission` for the Agents
+/// Window and the editor, `decision` for `grok`, each with the CLI's text.
+fn is_grok_deny(said: &str) -> bool {
+    let v: Value = serde_json::from_str(said).unwrap_or(Value::Null);
+    v["permission"] == "deny"
+        && v["decision"] == "deny"
+        && v["user_message"].as_str().is_some_and(|s| !s.is_empty())
+        && v["agent_message"].as_str().is_some_and(|s| !s.is_empty())
+        && v["reason"] == v["agent_message"]
+}
+
+/// The Agents Window's input of `event` (its hooks docs, 2026-12-20): the
+/// fields every hook gets, then the event's own.
+fn grok_input(event: &str, cwd: &Path, own: &Value) -> Value {
+    let cwd = cwd.to_string_lossy();
+    let mut v = json!({
+        "conversation_id": "c-0049",
+        "generation_id": "g-1",
+        "model": "grok-4.7",
+        "hook_event_name": event,
+        "cursor_version": "3.34.0",
+        "workspace_roots": [cwd],
+        "user_email": null,
+        "transcript_path": null,
+        "cwd": cwd,
+    });
+    for (k, x) in own.as_object().into_iter().flatten() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+/// `grok`'s input of a tool event (its Terminal UI hooks docs,
+/// 2026-12-20): camelCase, with no `conversation_id`.
+fn grok_tui_input(cwd: &Path, tool: &str, tool_input: &Value) -> Value {
+    json!({
+        "hookEventName": "PreToolUse",
+        "sessionId": "t-0049",
+        "cwd": cwd.to_string_lossy(),
+        "workspaceRoot": cwd.to_string_lossy(),
+        "toolName": tool,
+        "toolInput": tool_input,
+    })
+}
+
+#[test]
+fn grok_builds_claim_hooks_refuse_a_held_write_and_commit_and_pass_the_rest() {
+    let main = folder("grok/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    let shell = |command: &str| {
+        grok_input(
+            "beforeShellExecution",
+            &b,
+            &json!({"command": command, "sandbox": false}),
+        )
+    };
+    let write = |path: &str| {
+        grok_input(
+            "preToolUse",
+            &b,
+            &json!({"tool_name": "Write", "tool_use_id": "tu-1", "tool_input": {"file_path": path, "contents": "x"}}),
+        )
+    };
+    // Another command, and a commit of nothing held: untouched.
+    for command in ["git status", "cargo test", "echo git commit"] {
+        assert_eq!(
+            hook_env(
+                &b,
+                "grok-build",
+                "beforeShellExecution",
+                &shell(command),
+                &[]
+            ),
+            "",
+            "{command}"
+        );
+    }
+    // A write: the held path refused with the CLI's words, the free one
+    // passes; in `grok`'s camelCase too.
+    let said = hook_env(&b, "grok-build", "preToolUse", &write("rules.txt"), &[]);
+    assert!(is_grok_deny(&said), "{said}");
+    assert!(said.contains("own:rules.txt"), "{said}");
+    assert_eq!(
+        hook_env(&b, "grok-build", "preToolUse", &write("free.txt"), &[]),
+        ""
+    );
+    let tui = grok_tui_input(&b, "Write", &json!({"file_path": "rules.txt"}));
+    let env = [("GROK_HOOK_EVENT", "PreToolUse")];
+    assert!(is_grok_deny(&hook_env(
+        &b,
+        "grok-build",
+        "preToolUse",
+        &tui,
+        &env
+    )));
+    let tui = grok_tui_input(&b, "Write", &json!({"file_path": "free.txt"}));
+    assert_eq!(hook_env(&b, "grok-build", "preToolUse", &tui, &env), "");
+    // A commit staging the held path: refused.
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let said = hook_env(
+        &b,
+        "grok-build",
+        "beforeShellExecution",
+        &shell("git commit -m x"),
+        &[],
+    );
+    assert!(is_grok_deny(&said), "{said}");
+    assert!(said.contains("own:rules.txt"), "{said}");
+    // The same in a repository without a `shuyi-crew.ron`: nothing at all.
+    let plain = folder("grok/plain");
+    git(&plain, &["init", "--quiet"]);
+    fs::write(plain.join("rules.txt"), "x\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&plain, &["add", "rules.txt"]);
+    for (event, input) in [
+        (
+            "beforeShellExecution",
+            grok_input(
+                "beforeShellExecution",
+                &plain,
+                &json!({"command": "git commit -m x"}),
+            ),
+        ),
+        (
+            "preToolUse",
+            grok_input(
+                "preToolUse",
+                &plain,
+                &json!({"tool_name": "Write", "tool_input": {"file_path": "rules.txt"}}),
+            ),
+        ),
+        (
+            "preToolUse",
+            grok_tui_input(&plain, "Write", &json!({"file_path": "rules.txt"})),
+        ),
+    ] {
+        assert_eq!(
+            hook_env(&plain, "grok-build", event, &input, &[]),
+            "",
+            "{event}"
+        );
+    }
+}
+
+/// `grok` runs Claude Code's plugins too (its docs, 2026-12-20): there the
+/// Claude Code plugin's hook says nothing, so one call gets one refusal,
+/// the Grok Build plugin's.
+#[test]
+fn under_grok_the_claude_code_hook_says_nothing_so_a_held_write_is_refused_once() {
+    let main = folder("grok-twice/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    let (event, claude) = edit_input("claude-code", &b, "rules.txt");
+    // Claude Code's own call is refused, as ever.
+    assert!(is_deny(
+        "claude-code",
+        &hook_env(&b, "claude-code", event, &claude, &[])
+    ));
+    // Run by `grok`: its environment, or its camelCase input, says so.
+    let env = [("GROK_HOOK_EVENT", "PreToolUse")];
+    assert_eq!(hook_env(&b, "claude-code", event, &claude, &env), "");
+    let tui = grok_tui_input(&b, "Edit", &json!({"file_path": "rules.txt"}));
+    assert_eq!(hook_env(&b, "claude-code", event, &tui, &[]), "");
+    let tui = grok_tui_input(&b, "Write", &json!({"file_path": "rules.txt"}));
+    let grok = hook_env(&b, "grok-build", "preToolUse", &tui, &env);
+    assert!(is_grok_deny(&grok), "{grok}");
+}
+
+/// Ticket 0049: Grok Build's manifest names its own hooks file and no MCP
+/// server; each harness's hooks file is named by its own manifest alone,
+/// and each command names its own harness; the claim rail is there, each
+/// hook with a short timeout; no file the plugin runs names a project's
+/// `.claude/settings.json`.
+#[test]
+fn grok_builds_manifest_names_its_hooks_alone_and_the_claim_rail_is_in_it() {
+    let manifest: Value = serde_json::from_str(&repo_file("studio/.cursor-plugin/plugin.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(manifest["name"], "shuyi-studio");
+    assert_eq!(manifest["license"], "MIT OR Apache-2.0");
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(manifest["hooks"], "./hooks/grok-build.json");
+    // Present, so Grok Build doesn't find Codex's `mcp.json` (its plugins
+    // reference: a manifest's field replaces discovery), and empty.
+    assert_eq!(manifest["mcpServers"], json!([]));
+    // Each hooks file, named by its own manifest only.
+    let manifests = [
+        ("studio/.claude-plugin/plugin.json", "claude-code.json"),
+        ("studio/plugin.json", "codex.json"),
+        ("studio/.cursor-plugin/plugin.json", "grok-build.json"),
+    ];
+    for (file, own) in manifests {
+        let text = repo_file(file);
+        for (_, other) in manifests {
+            assert_eq!(text.contains(other), other == own, "{file} and {other}");
+        }
+    }
+    let text = repo_file("studio/hooks/grok-build.json");
+    let file: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(file["version"], 1);
+    for banned in ["\"allow\"", "\"ask\"", "failClosed", "grok-build.json"] {
+        assert!(!text.contains(banned), "{banned}");
+    }
+    let mut rail = Vec::new();
+    for (event, entries) in file["hooks"].as_object().into_iter().flatten() {
+        for entry in entries.as_array().into_iter().flatten() {
+            assert_eq!(
+                entry["command"],
+                format!("shuyi-crew hook grok-build {event}"),
+                "{entry}"
+            );
+            assert!(
+                entry["timeout"]
+                    .as_u64()
+                    .is_some_and(|t| (1..=30).contains(&t)),
+                "a short timeout: {entry}"
+            );
+            rail.push((event.clone(), entry["matcher"].as_str().map(str::to_owned)));
+        }
+    }
+    assert!(
+        rail.contains(&("beforeShellExecution".to_owned(), None)),
+        "{rail:?}"
+    );
+    assert!(
+        rail.contains(&("preToolUse".to_owned(), Some("Write".to_owned()))),
+        "{rail:?}"
+    );
+    // What the plugin runs or reads names no project settings file.
+    let studio = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studio");
+    let mut stack = vec![studio];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "node_modules") {
+                    stack.push(path);
+                }
+            } else if path.extension().is_some_and(|x| x != "md") {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                assert!(!text.contains(".claude/settings"), "{}", path.display());
+            }
+        }
+    }
+}
+
+/// Ticket 0049: `harness grok-build --json` has the row's cells as the
+/// report and the docs read on the day give them, each dated.
+#[test]
+fn grok_builds_row_has_its_title_and_dated_cells() {
+    let dir = outside("grok-row");
+    let out = crew(&dir, &["harness", "grok-build", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let all: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}"));
+    let row = &all["harnesses"][0];
+    assert_eq!(row["title"], "Grok Build (Cursor)", "{all}");
+    let cell = |name: &str| {
+        row["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["row"] == name)
+            .map_or_else(|| panic!("no {name}"), |r| r["cell"].clone())
+    };
+    let spawn = cell("RefuseSubagentSpawn");
+    assert!(
+        spawn["Known"]
+            .as_str()
+            .is_some_and(|s| s.contains("`subagentStart`") && s.contains("2026-12-20")),
+        "{spawn}"
+    );
+    // Not seen in a real surface yet: still to verify, and dated.
+    for name in [
+        "ClaimOnWrite",
+        "RehydrateAfterCompaction",
+        "UnansweredPermissionPrompt",
+        "ReportsWaitingForInput",
+        "ListAndStopSessions",
+    ] {
+        let c = cell(name);
+        assert!(c["ToVerify"].is_string(), "{name}: {c}");
+    }
+    for name in [
+        "ClaimOnWrite",
+        "UnansweredPermissionPrompt",
+        "ReportsWaitingForInput",
+        "ListAndStopSessions",
+    ] {
+        let c = cell(name);
+        assert!(
+            c["ToVerify"]
+                .as_str()
+                .is_some_and(|s| s.contains("2026-12-")),
+            "{name}: {c}"
+        );
+    }
+}

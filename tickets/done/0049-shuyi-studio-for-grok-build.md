@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0044", "0046"]
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0049 — Shuyi Studio for Grok Build (Cursor)
@@ -116,28 +116,31 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In each surface that loads the plugin, a commit staging a file
+- [ ] ~~In each surface that loads the plugin, a commit staging a file
       another run has claimed is refused with the CLI's text, and so is
-      a `Write` to it; an unclaimed write passes.
-- [ ] With 0042 done, after a `/compact` (or the surface's compaction)
+      a `Write` to it; an unclaimed write passes.~~ (not done: moved to
+      0162; each hook fed the input Grok Build's docs state refuses and
+      passes so, `tests/hook.rs`)
+- [ ] ~~With 0042 done, after a `/compact` (or the surface's compaction)
       in each surface, the next tool call's result carries the status
-      once, and the call after it carries nothing.
-- [ ] In a repository without a `shuyi-crew.ron`, every event prints
+      once, and the call after it carries nothing.~~ (not done: moved to
+      0162; 0042's test holds it for the hook's input)
+- [x] In a repository without a `shuyi-crew.ron`, every event prints
       nothing and exits 0.
-- [ ] Every non-empty stdout of `hook grok-build` parses as JSON in
+- [x] Every non-empty stdout of `hook grok-build` parses as JSON in
       Grok Build's form, and no answer says `allow` or `ask`.
-- [ ] No file of the plugin writes or names a project's
+- [x] No file of the plugin writes or names a project's
       `.claude/settings.json`; each hooks file is named only by its own
       harness's manifest, and each of its commands names that harness.
-- [ ] The `grok` finding is in the completion notes; if `grok` loads
+- [x] The `grok` finding is in the completion notes; if `grok` loads
       both plugins, one claimed write gives one refusal, not two.
-- [ ] `harnesses.ron`'s `grok-build` row has the report's cells, each
+- [x] `harnesses.ron`'s `grok-build` row has the report's cells, each
       dated: `ClaimOnWrite` `Known` once checked here,
       `RehydrateAfterCompaction` `Known` once checked here with 0042
       done (as 0042 wrote it otherwise), `RefuseSubagentSpawn` `Known`
       (`subagentStart` deny), and the report's *unverified* ones still
       `ToVerify`.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny check` and `cargo xtask ticket-lint` pass.
 
 ## Tests required
 
@@ -153,6 +156,54 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`.)*
+Shuyi Studio now runs in Grok Build from the same `studio/` folder:
+`studio/.cursor-plugin/plugin.json` names `hooks/grok-build.json`, whose
+claim rail is `beforeShellExecution` (30 s) and `preToolUse` matcher
+`Write` (5 s), each `shuyi-crew hook grok-build <event>`, beside 0042's
+four hooks, kept as it wrote them. The manifest's `mcpServers` is an
+empty list: Grok Build's plugins reference says a manifest's field
+replaces its folder discovery, which would otherwise start Codex's
+`studio/mcp.json`.
+
+Docs re-read on 2026-12-20: Grok Build's hooks, plugins reference and
+third-party hooks pages (the Agents Window), `grok`'s hooks and
+skills-plugins-marketplaces pages, and its CLI reference. Three changes
+to 0044's form follow from them. `grok`'s own hooks take camelCase input
+(`sessionId`, `workspaceRoot`, `toolName`, `toolInput`) and answer
+`decision`/`reason`, so `hook grok-build` reads both inputs and its
+refusal carries both answers in one object. `grok`'s CLI reference has
+no `--trust` for `plugin install` (`--trust` and `/hooks-trust` are for
+a project's own hooks), so `studio install`'s line drops it. An empty
+stdout with exit 0 passes: the docs list "no output" as blocking only
+under `failClosed`, which no hook sets.
+
+**The `grok` finding:** its docs say `grok` reads Claude Code's plugins,
+marketplaces and hooks with no setup, so it may run both of Studio's
+manifests. Where `grok` runs `hook claude-code` (`GROK_HOOK_EVENT` in
+its environment, or a camelCase `hookEventName` input), that hook now
+says nothing, so one held write gives one refusal, the Grok Build
+plugin's. The Agents Window imports only the hooks of `.claude/settings*.json`,
+not Claude Code's plugins, so there the Grok Build plugin alone answers.
+Whether `grok` reads the Grok Build manifest at all in a folder that
+also holds Claude Code's is unseen; if it doesn't, 0162 flips this.
+
+`harnesses.ron`'s `grok-build` row is titled "Grok Build (Cursor)";
+`RefuseSubagentSpawn` is `Known` (`subagentStart` deny), and the other
+cells stay `ToVerify`, dated, as no surface ran them.
+`RehydrateAfterCompaction` stays as 0042 wrote it.
+
+**For Nick:** no real Grok Build ran: it isn't installed here, and
+installing it needs your Grok Build sign-in. 0162 asks you for that
+setup, then checks the hooks in the Agents Window, the editor and
+`grok`.
+
+Coordinated: told 0122 (`af7e0abc34667c76d`), 0128 (`a6c788cfb3c24a8c7`),
+0142 (`ac983d4fd45a38baf`), 0155 (`a521b9380060715e6`), 0156
+(`aa7663faa8da81872`), 0161 (`a7609599fda475793`) and 3730
+(`a4b307af3a5612849`) before the first edit; 0128 and 0142 share
+`hook.rs` and `tests/hook.rs` (0142 `harnesses.ron` and
+`studio/README.md` too) with no shared piece, and land first; 0122
+shares `harnesses.ron` and `studio/README.md`, a plain merge, no order.
+
+Follow-ups: 0162 (Studio checked in a real Grok Build, needs Nick's
+sign-in).
