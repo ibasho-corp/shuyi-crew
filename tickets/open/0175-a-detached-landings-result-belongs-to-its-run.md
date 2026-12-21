@@ -47,13 +47,26 @@ row tells a push for a pull request from a merge. These remain:
   the run is closed, and its worktree can be removed, before anything
   merged.
 
+**The recorded run on Shuyi Engine (0143, 2026-12-20 to 21)** met the
+last of these on every ticket (record
+`D:\shuyi-engine\.worktrees\crew-0143-record.md`, *0.3.0 blockers*):
+the shipped worker brief says to "stay until it lands" and, on `land`'s
+exit 0, to journal `finish landed`. The engine lands by pull request
+and only Nick merges, so a worker would either wait hours on the
+owner's merge or journal a false `landed`. The conductor rewrote each
+brief by hand: the worker waits for green checks and ends, and the
+conductor journals `finish landed` after the merge. Nick, 2026-12-21,
+of the six problem groups the run found: "All six block". This is the
+fourth; it makes this ticket a 0.3.0 blocker (0073). It is a fix
+(0164's `fix` kind), made a 0.3.0 blocker by Nick's word.
+
 ## Nick input
 
 None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/detach.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/tests/unattended.rs`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `studio/skills/conduct/references/worker-brief.md`, `docs/land.md`
+**Touches:** `crates/shuyi-crew/src/detach.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/tests/unattended.rs`, `crates/shuyi-crew/tests/conduct.rs`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `studio/skills/conduct/references/worker-brief.md`, `docs/land.md`
 
 **In:**
 - Admission and the `detached-start` append made one step under the
@@ -68,6 +81,11 @@ None.
 - Exit 0 of `land` told apart from a merge wherever a brief or the
   skill acts on it: pushed for a pull request means the run waits on the
   merge, never `finish landed`.
+- The brief on a `PullRequest` project: the worker stays until its pull
+  request is pushed and its checks are green, not until the merge, and
+  ends without a `finish landed`; the merge is the course's to hear
+  (0134) or the conductor's. On `LocalMain`, `land`'s exit 0 is the
+  landing, as today.
 
 **Out (do not do):**
 - How many uses of a read id a detached landing charges (0176).
@@ -97,6 +115,13 @@ None.
 - [ ] A landing that pushed for a pull request is never journaled
       `landed` by a worker or the conductor following the brief or the
       skill.
+- [ ] A test renders `step`'s brief for a `PullRequest` project and for
+      a `LocalMain` one, and reads it with `references/worker-brief.md`
+      and the conduct skill: on the first, nothing pairs `land`'s exit 0
+      with `finish … landed` or tells the worker to stay until the
+      merge; on the second, exit 0 is the landing. On today's `main` it
+      fails. This is the regression test named on the completion
+      notes' `Guard:` line.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -104,6 +129,8 @@ None.
 - Integration: two concurrent detached admissions; an orphaned start
   past the bound; a re-opened item's reader.
 - Unit: the owner state's four cases.
+- `tests/conduct.rs`: the brief's words for exit 0, rendered for both
+  landing kinds, and the two skill files.
 
 **Estimated size:** medium.
 

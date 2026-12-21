@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: sonnet-5 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117", "0142", "0143"]
+blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117", "0142", "0143", "0180", "0181", "?land-takes-a-worktree-holding-the-workers-report", "0175", "0182", "0183"]
 nick_input: setup
 completed:
 ---
@@ -35,6 +35,15 @@ On Crew's side that needs:
 - **A long run that survives (0042, 0142, 0143)**: the compaction hooks, fresh
   workers after a compaction, detached long calls, and the recorded run
   on the engine, a cap of 3 over at least six tickets.
+- **What the recorded run found (0143)**: its first run on the engine
+  (2026-12-20 to 21) met six problem groups that make this release's
+  promise false, and Nick decided on 2026-12-21: "All six block".
+  `step` can't start an engine ticket (0180); `land`'s push is refused
+  by the engine's pre-push hook (0181); `land` refuses the worker's
+  report the brief puts in its worktree (?land-takes-a-worktree-holding-the-workers-report); the brief journals a
+  false `landed` on a pull-request project (0175); a landed item is
+  offered again and called ready to run (0182); merged runs of other
+  sessions hold the cap (0183). 0143 is run again once they land.
 - **The other harnesses (0048, 0049)**: Codex and Grok Build get the
   same rails.
 - **A one-step install (0115)**: Studio installs from our own marketplace

@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["0142"]
+blocked_by: ["0180", "0181", "?land-takes-a-worktree-holding-the-workers-report", "0175", "0182", "0183"]
 nick_input: none
 completed:
 ---
@@ -22,6 +22,19 @@ engine's tickets to landing with real workers, and 0042 reserved one
 slot. 0042 built the compaction hooks and the sub-agent ceiling; 0142
 builds the fresh worker after a compaction, `land --detach`, the
 restarts and the kept worktrees. This run exercises them together.
+
+**Its first run (2026-12-20 to 21)**, on six engine tickets (3612,
+4050, 4052, 4054, 4133, 4241; record
+`D:\shuyi-engine\.worktrees\crew-0143-record.md`), met the criteria
+only in part, as triaged: 1 only on the conductor (Nick's decision:
+workers are sub-agents that don't compact), 2 only with every landing
+merged by Nick and journaled by hand, none through `land`, 3 by a
+hand-written handover rather than Crew's own path, 4 not at all (no
+`land` completed, the done lines carry no duration), and 5 only for
+its figures, since Nick typed the forced `/compact` himself. It found
+six problem groups, and Nick decided on 2026-12-21: "All six block"
+(0180, 0181, ?land-takes-a-worktree-holding-the-workers-report, 0175, 0182, 0183). This ticket is run again once
+they land, with every landing through `shuyi-crew land`.
 
 ## Nick input
 
