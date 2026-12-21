@@ -7,7 +7,8 @@ and how much Claude asks you; a one-line band above the prompt; and the
 hooks that check Shuyi Crew's claims before an edit or a commit. Its
 design is [`docs/studio-plugins.md`](../docs/studio-plugins.md). In
 Codex it holds the same hooks and a status line in the terminal
-([*In Codex*](#in-codex), ticket 0048); Grok Build comes next (0049).
+([*In Codex*](#in-codex), ticket 0048), and in Grok Build the same hooks
+([*In Grok Build*](#in-grok-build), ticket 0049).
 
 ## Install
 
@@ -81,6 +82,33 @@ failed to start, and the action goes on. Codex's public plugin directory
 refuses plugins with hooks, so Studio comes only from this repository's
 marketplace.
 
+## In Grok Build
+
+Grok Build (Cursor until 2026-11-30) reads the same folder too: its own
+manifest, `.cursor-plugin/plugin.json`, names `hooks/grok-build.json`
+and no MCP server, so it starts neither Codex's server nor Claude Code's
+mod. It has no pane: a Grok Build plugin draws nothing. Install
+`shuyi-crew` first (`cargo install shuyi-crew --locked`), then, for its
+terminal UI:
+
+```text
+grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio
+```
+
+The hooks are `beforeShellExecution` (a `git commit`'s claim, 30 s; any
+other command passes untouched) and `preToolUse` on `Write` (the
+write's claim check, 5 s), with 0042's compaction and sub-agent hooks.
+Each refuses in the CLI's words or says nothing; none ever allows or
+asks. A refusal carries both Grok Build's answers, the Agents Window's
+`permission` and `grok`'s `decision`, so each surface finds its own.
+`grok` also runs Claude Code's plugins: there the Claude Code hooks say
+nothing, so a call is refused once. Grok Build imports the hooks in a
+project's `.claude/settings.json` too, which is one more reason Studio
+never puts a hook there.
+
+These follow Grok Build's docs as read on 2026-12-20; no real Grok Build
+has run them yet, as installing it needs a sign-in (ticket 0162).
+
 ## What it holds
 
 - **`hooks/claude-code.json`**, the settings hooks, each in exec form,
@@ -101,6 +129,8 @@ marketplace.
   sub-agent's (ticket 0122).
 - **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's
   manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
+- **`.cursor-plugin/plugin.json` and `hooks/grok-build.json`**, Grok
+  Build's manifest and its hooks ([*In Grok Build*](#in-grok-build)).
 - **The `conduct` skill**, `skills/conduct/`. It is the skill's one
   text: this repository's `.claude/skills/conduct/SKILL.md` points here.
   Beside it, `skills/conduct/scripts/wave.js`, an example Claude Code

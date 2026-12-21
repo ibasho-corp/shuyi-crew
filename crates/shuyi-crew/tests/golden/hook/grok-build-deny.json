@@ -1,5 +1,7 @@
 {
   "permission": "deny",
   "user_message": "USER",
-  "agent_message": "AGENT"
+  "agent_message": "AGENT",
+  "decision": "deny",
+  "reason": "AGENT"
 }
