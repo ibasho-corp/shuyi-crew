@@ -1,0 +1,12 @@
+{
+  "name": "shuyi-studio",
+  "version": "0.2.0",
+  "description": "Shuyi Studio for Grok Build: the hooks that hold Shuyi Crew's claims before a write or a commit.",
+  "author": { "name": "ibasho-corp" },
+  "homepage": "https://github.com/ibasho-corp/shuyi-crew/tree/main/studio",
+  "repository": "https://github.com/ibasho-corp/shuyi-crew",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["shuyi-crew", "studio", "claims"],
+  "hooks": "./hooks/grok-build.json",
+  "mcpServers": []
+}
