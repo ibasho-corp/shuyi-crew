@@ -872,6 +872,14 @@ export const BAR_HEIGHT = 12
 export const NEXT_GAP = 0.2
 
 /**
+ * The gap between the rows of the "Up next" chips, and of the legend's
+ * items, when they wrap, in cells down (0155): 4 px on the desktop, about
+ * the gap between two chips side by side, so two rows never touch. Not a
+ * step name, for `NEXT_GAP`'s reason.
+ */
+export const CHIP_ROW_GAP = 0.2
+
+/**
  * The "Up next" bar: one segment per group with work to come, as wide as
  * its share. Laid out in percentages at a fixed height, so it stretches
  * with the pane while it stays as thick.
