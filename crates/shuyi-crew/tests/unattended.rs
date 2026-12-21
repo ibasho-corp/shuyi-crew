@@ -229,6 +229,44 @@ fn step_answer(line: &str) -> Value {
     value
 }
 
+/// The time now, as the journal's `at`.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A `detached-start` of `item`'s `land` journaled at `at`, as `land
+/// --detach` writes it, with no supervisor's holder beside its log: its
+/// id.
+fn detached_start(dir: &Path, item: &str, at: u64) -> String {
+    let id = format!("E{}", events(dir).len() + 1);
+    let log = dir.join(format!(".git/shuyi-crew/detached/{item}-land-{at}.log"));
+    journaled(
+        dir,
+        &json!({
+            "v": 1, "id": id, "at": at, "branch": format!("t{item}-x"), "head": "h",
+            "kind": "detached-start", "item": item, "call": "land",
+            "log": log.to_string_lossy(),
+        }),
+    );
+    id
+}
+
+/// Its `detached-finish`, exit `code`: its id.
+fn detached_finish(dir: &Path, item: &str, start: &str, code: i32) -> String {
+    let id = format!("E{}", events(dir).len() + 1);
+    journaled(
+        dir,
+        &json!({
+            "v": 1, "id": id, "at": now(), "branch": format!("t{item}-x"), "head": "h",
+            "kind": "detached-finish", "item": item, "call": "land",
+            "start": start, "code": code,
+        }),
+    );
+    id
+}
+
 /// `step`'s answer on Claude Code, with `agents` slots.
 fn step(dir: &Path, agents: &str) -> Value {
     let out = ok(
@@ -869,13 +907,14 @@ fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
             .as_str()
             .unwrap_or_default(),
     );
-    // A detached landing's start, as `land --detach` journals it.
+    // A detached landing's start, as `land --detach` journals it, its
+    // supervisor not up yet: `starting` (ticket 0175).
     let n = events(&dir).len() + 1;
     let log = dir.join(".git/shuyi-crew/detached/0001-land-1.log");
     journaled(
         &dir,
         &json!({
-            "v": 1, "id": format!("E{n}"), "at": 1, "branch": "t0001-x", "head": "h",
+            "v": 1, "id": format!("E{n}"), "at": now(), "branch": "t0001-x", "head": "h",
             "kind": "detached-start", "item": "0001", "call": "land",
             "log": log.to_string_lossy(),
         }),
@@ -895,7 +934,7 @@ fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
     assert_eq!(of_kind(&dir, "finish"), Vec::<Value>::new());
     let open = step(&dir, "1");
     let row = row(&open["detached"], "0001");
-    assert_eq!(row["state"], "running", "{row}");
+    assert_eq!(row["state"], "starting", "{row}");
     assert_eq!(row["start"], format!("E{n}"));
     assert!(
         row["next"]
@@ -934,5 +973,148 @@ fn a_run_with_a_detached_step_open_is_never_finished_capped_time() {
     );
     // With no detached step open, a call cut off is journaled as before.
     ok(&worktree, &capped);
+    no_settings_written(&dir);
+}
+
+/// Ticket 0175: a `detached-start` whose supervisor wrote no holder is
+/// `starting` up to the bound (the command deadline) and `gone` past it,
+/// in `step`, `status` and admission alike: a starting one is never
+/// replaced, and a gone one is.
+#[test]
+fn an_orphaned_detached_start_is_starting_then_gone_alike_everywhere() {
+    let dir = folder("detached-orphan");
+    project(&dir, &["0001"]);
+    let first = course(&dir, "0001", "1");
+    handles(&dir, &["0001=a1"]);
+    let worktree = PathBuf::from(
+        first["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    let land = |worktree: &Path| {
+        let charter = ok(worktree, &["charter"]);
+        let read = charter
+            .lines()
+            .find_map(|l| l.strip_prefix("read     "))
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no read id in:\n{charter}"))
+            .to_owned();
+        crew(worktree, &["land", "0001", "--detach", "--ack", &read])
+    };
+
+    // Just journaled: starting, and a second `--detach` starts nothing.
+    let young = detached_start(&dir, "0001", now());
+    let row_now = step(&dir, "1");
+    let row = row(&row_now["detached"], "0001");
+    assert_eq!(row["state"], "starting", "{row}");
+    assert_eq!(row["start"], young.as_str());
+    let status = ok(&worktree, &["status"]);
+    assert!(
+        status.contains("clock        detached land 0001: starting for "),
+        "{status}"
+    );
+    let out = land(&worktree);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = text(&out.stderr);
+    assert!(
+        err.contains(&format!("is starting ({young}): nothing started")),
+        "{err}"
+    );
+    assert_eq!(of_kind(&dir, "detached-start").len(), 1);
+
+    // Past the bound with no holder: gone, alike in each reader, and the
+    // next `--detach` takes its place.
+    let old = detached_start(&dir, "0001", 1);
+    let later = step(&dir, "1");
+    let row = &later["detached"][0];
+    assert_eq!(row["state"], "gone", "{row}");
+    assert_eq!(row["start"], old.as_str());
+    let status = ok(&worktree, &["status"]);
+    assert!(
+        status.contains("clock        detached land 0001: gone for "),
+        "{status}"
+    );
+    let out = land(&worktree);
+    assert!(out.status.success(), "{out:?}");
+    let starts = of_kind(&dir, "detached-start");
+    assert_eq!(starts.len(), 3, "{starts:#?}");
+    let new = starts[2]["id"].as_str().unwrap_or_default().to_owned();
+    assert!(text(&out.stdout).starts_with(&format!("detached {new}:")));
+    // Its own supervisor ends it: wait for its finish, whatever its code.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !of_kind(&dir, "detached-finish")
+        .iter()
+        .any(|e| e["start"] == new.as_str())
+    {
+        assert!(std::time::Instant::now() < end, "{:#?}", events(&dir));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // No `no_settings_written` here: the real launch (PowerShell's
+    // `Start-Process` on Windows) writes its own profile folder under the
+    // home it is given, which is no harness's settings.
+}
+
+/// Ticket 0175: `land --detached <item>` reads only the item's current
+/// run's detached landing: a run started after an earlier run's reads none
+/// until it starts one, and says so.
+#[test]
+fn a_reopened_items_reader_reads_no_earlier_runs_detached_landing() {
+    let dir = folder("detached-reopened");
+    project(&dir, &["0001"]);
+    let first = course(&dir, "0001", "1");
+    handles(&dir, &["0001=a1"]);
+    let worktree = PathBuf::from(
+        first["launches"][0]["worktree"]
+            .as_str()
+            .unwrap_or_default(),
+    );
+    let read = || crew(&worktree, &["land", "--detached", "0001"]);
+
+    // The first run's detached landing, finished with exit 1.
+    let earlier = detached_start(&dir, "0001", now());
+    detached_finish(&dir, "0001", &earlier, 1);
+    let out = read();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        text(&out.stdout).starts_with(&format!("detached {earlier}:")),
+        "{out:?}"
+    );
+
+    // That run ends; with none open, nothing since it ended is read.
+    ok(
+        &worktree,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "abandoned",
+            "--branch",
+            "t0001-x",
+        ],
+    );
+    let out = read();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = text(&out.stderr);
+    assert!(err.contains("0001 has no open run"), "{err}");
+    assert!(!text(&out.stdout).contains(&earlier), "{out:?}");
+
+    // A new run of the item reads none until it starts its own.
+    ok(&worktree, &["journal", "start", "0001"]);
+    let out = read();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("0001's open run (E") && err.contains("has started no detached landing"),
+        "{err}"
+    );
+    assert!(!text(&out.stdout).contains(&earlier), "{out:?}");
+    let own = detached_start(&dir, "0001", now());
+    detached_finish(&dir, "0001", &own, 0);
+    let out = read();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        text(&out.stdout).starts_with(&format!("detached {own}:")),
+        "{out:?}"
+    );
     no_settings_written(&dir);
 }

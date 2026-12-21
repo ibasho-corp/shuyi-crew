@@ -2696,3 +2696,54 @@ fn a_detached_landing_that_still_runs_is_named_and_never_journaled_capped() {
     let status = ok(&a, &["status"]);
     assert!(!status.contains("clock        detached"), "{status}");
 }
+
+/// Ticket 0175: two `land --detach` of one item at once start one landing.
+/// Admission and the `detached-start` are one step under the store lock,
+/// so the other reads the first's start (starting or running) and is
+/// refused naming it, and the first's finish is what `land --detached`
+/// prints.
+#[test]
+fn two_detached_landings_of_one_item_at_once_start_one_and_read_its_finish() {
+    let main = folder("detached-twice/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let go = main.with_file_name("go");
+    let _ = fs::remove_file(&go);
+    // Both at once, the checks of whichever starts waiting for the go file.
+    let both: Vec<Child> = (0..2)
+        .map(|_| spawn(&a, &["land", "0001", "--detach"], Some(&go)))
+        .collect();
+    let outs: Vec<Output> = both.into_iter().map(finish).collect();
+    let started: Vec<&Output> = outs.iter().filter(|o| o.status.success()).collect();
+    let refused: Vec<&Output> = outs.iter().filter(|o| o.status.code() == Some(3)).collect();
+    assert_eq!((started.len(), refused.len()), (1, 1), "{outs:#?}");
+    let starts = of_kind(&main, "detached-start", "0001");
+    assert_eq!(starts.len(), 1, "{starts:#?}");
+    let id = starts[0]["id"].as_str().unwrap_or_default().to_owned();
+    let said = String::from_utf8_lossy(&started[0].stdout).into_owned();
+    assert!(said.starts_with(&format!("detached {id}:")), "{said}");
+    let err = stderr(refused[0]);
+    assert!(err.contains("nothing started"), "{err}");
+    assert!(err.contains(&format!("({id})")), "{err}");
+
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    wait_for(&main, |e| e["kind"] == "detached-finish");
+    let finishes = of_kind(&main, "detached-finish", "0001");
+    assert_eq!(finishes.len(), 1, "{finishes:#?}");
+    assert_eq!(finishes[0]["start"], id.as_str());
+    let out = crew(&a, &["land", "--detached", "0001"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        said.starts_with(&format!("detached {id}: `land 0001` finished")),
+        "{said}"
+    );
+    assert!(said.contains("landed 0001 on main"), "{said}");
+}

@@ -317,8 +317,9 @@ pub struct Detached {
     pub start: String,
     /// Where its output goes.
     pub log: String,
-    /// `running`, `finished`, or `gone` (its process ended and journaled
-    /// no finish).
+    /// `starting` (no process recorded yet, within its bound), `running`,
+    /// `finished`, or `gone` (its process ended, or none came up within the
+    /// bound, and it journaled no finish): `crate::detach::State`.
     pub state: &'static str,
     /// A finished one's exit code; `None` while it runs, and for one a
     /// signal ended.
@@ -719,7 +720,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
             )),
         }
     }
-    answer.detached = detached(&events);
+    answer.detached = detached(&events, config.land.to == Target::PullRequest);
     Ok((answer, planned))
 }
 
@@ -757,39 +758,47 @@ fn ask_why(item: &str, start: &str, harness: &str) -> String {
 
 /// The detached steps of the open runs: the last of each item's, and only
 /// one its open run started (journaled after that run's start), never an
-/// earlier run's of the same item.
-fn detached(events: &[Event]) -> Vec<Detached> {
-    let at = |id: &str| events.iter().position(|e| e.id == id);
-    let open: BTreeMap<&str, Option<usize>> = open_starts(events)
+/// earlier run's of the same item. Each in its owner state
+/// ([`crate::detach::State`], ticket 0175). `pull_request`: the project
+/// lands by pull request, where a landing's exit 0 is a push, not a merge.
+fn detached(events: &[Event], pull_request: bool) -> Vec<Detached> {
+    use crate::detach::State;
+    let now = crate::detach::now();
+    let items: BTreeSet<&str> = open_starts(events)
         .into_iter()
-        .filter_map(|s| start_item(s).map(|item| (item.as_str(), at(&s.id))))
+        .filter_map(|s| start_item(s).map(String::as_str))
         .collect();
-    crate::detach::steps(events)
+    items
         .into_iter()
-        .filter(|s| {
-            open.get(s.item.as_str())
-                .is_some_and(|start| at(&s.start) > *start)
-        })
+        .filter_map(|item| crate::detach::of_run(events, item).pop())
         .map(|s| {
-            let (state, code) = match (&s.finish, s.alive()) {
-                (Some((_, code)), _) => ("finished", *code),
-                (None, Some(false)) => ("gone", None),
-                (None, _) => ("running", None),
+            let state = s.state(now);
+            let code = match state {
+                State::Finished(code) => code,
+                _ => None,
             };
             let item = &s.item;
-            let next = match (state, code) {
-                ("running", _) => "It runs on: act on it at a later step, and if no other step \
-                                   is due, end the turn naming it. Never journal it `capped`."
-                    .to_owned(),
-                ("finished", Some(0)) => format!(
-                    "It ended well: `shuyi-crew land --detached {item}` prints what it said."
+            let next = match state {
+                State::Starting | State::Running => {
+                    "It runs on: act on it at a later step, and if \
+                                                     no other step is due, end the turn naming \
+                                                     it. Never journal it `capped`."
+                        .to_owned()
+                }
+                State::Finished(Some(0)) if pull_request => format!(
+                    "It pushed {item} for its pull request: nothing is merged yet, and the run \
+                     waits on that merge. Never journal it `landed` before the pull request \
+                     merged. `shuyi-crew land --detached {item}` prints what it said."
                 ),
-                ("finished", _) => format!(
+                State::Finished(Some(0)) => {
+                    format!("It landed: `shuyi-crew land --detached {item}` prints what it said.")
+                }
+                State::Finished(_) => format!(
                     "It ended with a failure or a hold: `shuyi-crew land --detached {item}` \
                      prints its exit code and its last lines; act on them as on a `land` in \
                      the foreground."
                 ),
-                _ => format!(
+                State::Gone => format!(
                     "Its process is gone and it journaled no finish: read its log, then land \
                      {item} again, detached."
                 ),
@@ -799,7 +808,7 @@ fn detached(events: &[Event]) -> Vec<Detached> {
                 call: s.call,
                 start: s.start,
                 log: s.log,
-                state,
+                state: state.word(),
                 code,
                 next,
             }
@@ -1451,6 +1460,7 @@ fn row(
             main: &report::target(starter.config),
             ended: ended.as_deref(),
             given,
+            pull_request: starter.config.land.to == Target::PullRequest,
         },
         launch,
     );

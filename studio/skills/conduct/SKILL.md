@@ -262,11 +262,18 @@ degrades to the CLI's own check, never to no check.
      a run still open: `running` is acted on at a later step, and if no
      other step is due, your turn ends naming it; `finished` is read
      with `shuyi-crew land --detached <item>` and acted on as a `land`
-     that returned (its `code`: 0 landed, 3 queued or held, else a
-     failed step). Never journal a detached call `capped`.
+     that returned (its `code`: 3 queued or held, else 0 or a failed
+     step; 0 is a landing only on a project that lands on its local
+     main: by pull request it is a push, and the run waits on the
+     merge, never journaled `landed` before it; ticket 0175).
+     `starting` (no process recorded yet, within its bound) is acted on
+     as `running`; `gone` is landed again, detached. Never journal a
+     detached call `capped`.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: the journal-event table says whether to resume it
-     (once), and its row is the launch into its open start. A run you
+     (once; never one whose `ended` says it waits on its pull request's
+     merge: its worker pushed and ended, ticket 0175), and its row is the
+     launch into its open start. A run you
      paused and now resume (a launch, or a message to its handle) is
      resumed after one watcher pass (`shuyi-crew watch --once`): it is
      told of each overlap still open that names it, from the journal
@@ -333,7 +340,14 @@ degrades to the CLI's own check, never to no check.
    it still holds then.
 6. **Its worker lands it** (ticket 0089): the worker runs `shuyi-crew
    report`, then `shuyi-crew land`, in its own session, and stays until
-   it lands or hands back (the worker's brief). A failed landing is its
+   it lands or hands back (the worker's brief). On a project that lands
+   by pull request, `land`'s exit 0 is a push, not a landing (ticket
+   0175): the worker stays until the pull request's checks are green,
+   then ends with `ended-unfinished`, its `why` saying it waits on its
+   pull request's merge, and never journals `landed`. The merge is the
+   course's to hear, or yours: once the pull request merged, `shuyi-crew
+   journal finish <item> landed --start E<n>` if no step has journaled
+   it (`journal-events.md`). A failed landing is its
    worker's to fix there, `land`'s queue serializing the landings as
    before; you neither land nor retry an item whose session is at work.
    **A landing longer than a call** (ticket 0142): where the harness

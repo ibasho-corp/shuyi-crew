@@ -448,3 +448,143 @@ fn the_example_workflow_script_reads_a_step_answer_and_launches_its_rows_as_they
         assert!(!script.contains(never), "`{never}` in the script");
     }
 }
+
+/// Ticket 0175: `land`'s exit 0 is a landing only on a project that lands
+/// on its local main. The brief `step` writes, rendered for each landing
+/// kind, and the skill's pages that read it: on a project that lands by
+/// pull request nothing pairs exit 0 with `finish … landed` or keeps the
+/// worker until the merge, and the words its `why` ends on are the ones
+/// the skill reads to resume no such run; on a local main, exit 0 is the
+/// landing.
+#[test]
+fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
+    use shuyi_crew::conduct::{Place, WAITS_ON_MERGE, worker_brief};
+    use shuyi_crew::harness;
+    use shuyi_crew::roles::Role;
+
+    let matrix = harness::load().unwrap_or_else(|e| panic!("{e}"));
+    let launch = harness::launch(
+        &matrix,
+        "claude-code",
+        "0007",
+        "opus-5.5 / gpt-6.1-sol",
+        "high",
+        Some(1),
+        Role::Worker,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let brief = |pull_request: bool| {
+        flat(&worker_brief(
+            Place {
+                item: "0007",
+                start: "E12",
+                worktree: "D:/r/.worktrees/0007",
+                branch: "t0007-x",
+                scored_against: &[],
+                main: if pull_request { "origin/main" } else { "main" },
+                ended: None,
+                given: None,
+                pull_request,
+            },
+            &launch,
+        ))
+    };
+
+    let by_pr = brief(true);
+    for never in [
+        "finish 0007 landed",
+        "On exit 0",
+        "stay until it lands",
+        "until it lands or",
+        "send your `[shuyi-landed]` lines",
+    ] {
+        assert!(!by_pr.contains(never), "`{never}` in:\n{by_pr}");
+    }
+    for want in [
+        "Exit 0 here is a push, not a landing",
+        "stay until it is pushed and its checks are green, never until its merge",
+        "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --why \
+         \"pushed for pull request #<its number>, checks green: waits on its pull request's \
+         merge\"`, and end",
+        "Never journal it `landed`",
+    ] {
+        assert!(by_pr.contains(want), "no `{want}` in:\n{by_pr}");
+    }
+    assert!(by_pr.contains(WAITS_ON_MERGE), "{by_pr}");
+
+    let local = brief(false);
+    assert!(
+        local.contains(
+            "On exit 0, its last line saying it landed on the local main, `shuyi-crew journal \
+             finish 0007 landed --branch t0007-x`, and send your `[shuyi-landed]` lines"
+        ),
+        "{local}"
+    );
+    assert!(local.contains("stay until it lands"), "{local}");
+    assert!(!local.contains(WAITS_ON_MERGE), "{local}");
+}
+
+/// Ticket 0175, the pages that read the brief: `references/worker-brief.md`
+/// says each landing kind's exit 0 under its kind, and the conduct skill
+/// reads exit 0 the same way and resumes no run whose session ended on
+/// the brief's words ([`WAITS_ON_MERGE`]).
+#[test]
+fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
+    use shuyi_crew::conduct::WAITS_ON_MERGE;
+
+    let page = flat(&read(&skill().join("references/worker-brief.md")));
+    let part = |from: &str, to: &str| -> String {
+        let at = page
+            .find(from)
+            .unwrap_or_else(|| panic!("no `{from}` in worker-brief.md"));
+        let rest = &page[at..];
+        rest[..rest.find(to).unwrap_or(rest.len())].to_owned()
+    };
+    let page_local = part(
+        "**On a project that lands on its local main**",
+        "**On a project that lands by pull request**",
+    );
+    assert!(
+        page_local.contains("exit 0 is the landing")
+            && page_local.contains("`shuyi-crew journal finish <item> landed --branch <branch>`"),
+        "{page_local}"
+    );
+    let page_pr = part("**On a project that lands by pull request**", "## ");
+    for never in ["finish <item> landed", "stays until it lands"] {
+        assert!(!page_pr.contains(never), "`{never}` in:\n{page_pr}");
+    }
+    for want in [
+        "exit 0 is a push, not a landing",
+        "never until its merge",
+        WAITS_ON_MERGE,
+        "never journals the run `landed`",
+    ] {
+        assert!(page_pr.contains(want), "no `{want}` in:\n{page_pr}");
+    }
+    // Before the split, no `On exit 0, … finish <item> landed` stands
+    // apart from a landing kind.
+    assert!(
+        !page.contains("On exit 0, `shuyi-crew journal finish <item> landed"),
+        "{page}"
+    );
+
+    // The skill reads exit 0 the same way, and resumes no run whose
+    // session ended on the brief's words.
+    let main = flat(&read(&skill().join("SKILL.md")));
+    assert!(!main.contains("0 landed, 3 queued or held"), "SKILL.md");
+    for want in [
+        "0 is a landing only on a project that lands on its local main: by pull request it \
+         is a push, and the run waits on the merge, never journaled `landed` before it",
+        "`land`'s exit 0 is a push, not a landing",
+        WAITS_ON_MERGE,
+    ] {
+        assert!(main.contains(want), "SKILL.md lacks `{want}`");
+    }
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    for want in [
+        WAITS_ON_MERGE,
+        "Launch nothing for it, and never journal it `landed` before the merge",
+    ] {
+        assert!(table.contains(want), "journal-events.md lacks `{want}`");
+    }
+}
