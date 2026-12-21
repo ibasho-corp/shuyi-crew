@@ -53,9 +53,76 @@
     { "$ref": "#/$defs/sign-off" },
     { "$ref": "#/$defs/retry" },
     { "$ref": "#/$defs/failed-cleared" },
-    { "$ref": "#/$defs/done-refused" }
+    { "$ref": "#/$defs/done-refused" },
+    { "$ref": "#/$defs/intent" },
+    { "$ref": "#/$defs/reply" },
+    { "$ref": "#/$defs/choice" },
+    { "$ref": "#/$defs/agree" },
+    { "$ref": "#/$defs/note" }
   ],
   "$defs": {
+    "intent": {
+      "description": "A run says it starts on `resources`, and why (v1.2, ticket 3730): every other live run whose claims, predicted footprint or intents share one of them reads it in its inbox (docs/messages.md). `run` is its branch; `paths` the paths it named (left out when it named only resources); `why` at most 2,048 bytes.",
+      "required": ["kind", "run", "resources", "why"],
+      "properties": {
+        "kind": { "const": "intent" },
+        "run": { "type": "string" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "paths": { "type": "array", "items": { "type": "string" } },
+        "why": { "type": "string", "maxLength": 2048 }
+      }
+    },
+    "reply": {
+      "description": "A run's answer to the event `to` (v1.2, ticket 3730). `answer` is the reply's kind (the event's own `kind` is `reply`): `overlap` (me too), `tell_me` (send me your choice), `concern` (holds the run's next commit of `resources` until it answers with an `ack` or an `agree`) or `ack`. `resources` is the part of `to`'s resources it is about. An `overlap` with `with` (and `with_item` when known) was synthesized: a claim took, or was refused on, a resource another live run holds outside a predicted footprint; written once a pair and resource, and addressed to both runs.",
+      "required": ["kind", "to", "run", "answer", "resources", "why"],
+      "properties": {
+        "kind": { "const": "reply" },
+        "to": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "run": { "type": "string" },
+        "answer": { "enum": ["overlap", "tell_me", "concern", "ack"] },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "why": { "type": "string", "maxLength": 2048 },
+        "with": { "type": "string" },
+        "with_item": { "type": "string" }
+      }
+    },
+    "choice": {
+      "description": "A run's decision on `resources` (v1.2, ticket 3730), sent to those who asked `tell_me` on `thread`; `what` at most 2,048 bytes. With `owner` and `from`, the hand-over of an agreement's shared piece: `from`, its owner, let go of its claims before its item was done, and `owner`, the live non-owner whose `agree` came first, builds it now.",
+      "required": ["kind", "run", "resources", "what"],
+      "properties": {
+        "kind": { "const": "choice" },
+        "run": { "type": "string" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "what": { "type": "string", "maxLength": 2048 },
+        "thread": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "owner": { "type": "string" },
+        "from": { "type": "string" }
+      }
+    },
+    "agree": {
+      "description": "`run` agrees that `owner` builds the shared piece of `thread`, its shape `shape` (a signature, a file, a name; at most 2,048 bytes) (v1.2, ticket 3730): ownership, never an order, and no planner edge.",
+      "required": ["kind", "thread", "owner", "shape", "run"],
+      "properties": {
+        "kind": { "const": "agree" },
+        "thread": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "owner": { "type": "string" },
+        "shape": { "type": "string", "maxLength": 2048 },
+        "run": { "type": "string" }
+      }
+    },
+    "note": {
+      "description": "Anything else a run (`main` for the conductor) wants others to read (v1.2, ticket 3730): `text` at most 2,048 bytes, `tags` in its own words, which no code acts on. It never assigns work. One with no `resources` reaches only its `to` runs and the conductor; `re` is the event it answers.",
+      "required": ["kind", "run", "text"],
+      "properties": {
+        "kind": { "const": "note" },
+        "run": { "type": "string" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "re": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "to": { "type": "array", "items": { "type": "string" } },
+        "text": { "type": "string", "maxLength": 2048 }
+      }
+    },
     "start": {
       "description": "A worker started `item` on the event's branch, in `worktree`.",
       "required": ["kind", "item", "worktree"],

@@ -112,8 +112,10 @@ Each line is a JSON object, its schema
   conductor's worker's call denied while nobody answers a prompt
   ([`studio-hooks.md`](studio-hooks.md)), and `detached-start` and
   `detached-finish`, a landing started with `land --detach`
-  ([`land.md`](land.md); ticket 0142), each with its own
-  fields (the schema).
+  ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
+  `agree` and `note`, what runs say to each other while they work
+  ([`messages.md`](messages.md), ticket 3730), each with its own fields
+  (the schema).
 - A `start` that `step` made for an item the plan admitted as
   speculative carries `scored_against` (ticket 0125): each item of its
   `Soft` edges, with the resources the pair shares (`path:<path>` for a
