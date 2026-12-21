@@ -277,13 +277,15 @@ check.
   ```text
   claude plugin install shuyi-studio --marketplace ibasho-corp/shuyi-crew
   codex plugin marketplace add ibasho-corp/shuyi-crew && codex plugin add shuyi-studio@shuyi-crew
-  grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio --trust
+  grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio
   ```
 
   The Codex line was checked against its CLI reference on 2026-12-19
   (0048: `codex plugin add <plugin[@marketplace]>`, the marketplace
-  `shuyi-crew`); the Grok Build line follows its docs as read on
-  2026-12-17, and 0049 checks it on the day it builds its plugin.
+  `shuyi-crew`); the Grok Build line against `grok`'s CLI reference on
+  2026-12-20 (0049: `grok plugin marketplace add`, `grok plugin
+  install`, and no `--trust`, which is `grok`'s launch flag for a
+  project's own hooks). No real `grok` ran it yet: 0162.
 
 ## What each build ticket checks on its day
 

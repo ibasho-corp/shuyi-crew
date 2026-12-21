@@ -15,7 +15,9 @@ pub const HELP: &str = "\
 ";
 
 /// Each harness: its name, its program, and its install line (each
-/// harness's docs, 2026-12-17).
+/// harness's docs, 2026-12-17; `grok`'s re-read 2026-12-20, whose CLI
+/// reference lists no `--trust` for `plugin install`: a plugin's hooks run
+/// once it is enabled, and `/hooks-trust` is for a project's own hooks).
 pub const LINES: [(&str, &str, &str); 3] = [
     (
         "claude-code",
@@ -30,7 +32,7 @@ pub const LINES: [(&str, &str, &str); 3] = [
     (
         "grok-build",
         "grok",
-        "grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio --trust",
+        "grok plugin marketplace add ibasho-corp/shuyi-crew && grok plugin install shuyi-studio",
     ),
 ];
 

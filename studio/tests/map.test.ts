@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
 import { LEVELS, asksAutoUpdate, capLine, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
 import type { Snapshot } from '../types'
@@ -639,6 +639,54 @@ test('the map of a full room stays under one Svg\'s limit, and leaks nothing (01
   for (const mapWidth of WIDTHS) expect(mapSvg(LARGEST, mapWidth).length).toBeLessThan(SVG_LIMIT)
 })
 
+/** A board of one room named long enough to wrap, `working` at work and `needs` needing you, beside a room of one (0161). */
+function badgeBoard(working: number, needs: number): Snapshot {
+  const base = ROOM_BESIDE[0]!
+  const room = 'Studio map badges and counts'
+  const mk = (i: number, state: 'working' | 'needs-you') => ({ ...base.runs[0]!, item: String(2000 + i), title: `Badge piece ${i}`, group: room, state, at_work: true })
+  const runs = [
+    ...Array.from({ length: working }, (_, i) => mk(i, 'working')),
+    ...Array.from({ length: needs }, (_, i) => mk(500 + i, 'needs-you')),
+    { ...base.runs[0]!, item: '2999', title: 'Badge waiting', group: room, state: 'waiting' as const },
+    ...base.runs.filter(r => r.group !== base.runs[0]!.group),
+  ]
+  return { ...base, runs, groups: [{ name: room, ready: 0, running: runs.length, waiting: 0, landed: 0, line: null }, ...base.groups.slice(1)] }
+}
+
+const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
+
+test('a room\'s title bar badges its workers at work and those that need you, beside its name, at 240 and 606 px (0161)', async () => {
+  for (const width of [MAP_MIN, 606]) {
+    for (const [working, needs] of [[7, 2], [7, 0], [0, 2], [0, 0]] as const) {
+      const board = badgeBoard(working, needs)
+      const placed = placeMap(board, width).rooms.find(r => r.room.name.startsWith('Studio map'))!
+      const expected = [...(working > 0 ? [[String(working), '#378ADD']] : []), ...(needs > 0 ? [[String(needs), '#D85A30']] : [])]
+      expect(placed.badge.map(p => [p.text, p.color])).toEqual(expected)
+      const source = mapSvg(board, width)
+      if (working > 0) expect(source).toContain(`<title>${working} at work</title>`)
+      if (needs > 0) expect(source).toContain(`<title>${needs} need you</title>`)
+      const box = placed.box
+      const nameRight = placed.badge.length === 0 ? box.x + 23 + nameWidth(box.w) : placed.badge[0]!.box.x - 3
+      for (const pill of placed.badge) {
+        expect(inside(pill.box, box)).toBe(true)
+        expect(pill.box.y + pill.box.h).toBeLessThanOrEqual(placed.label.bottom)
+      }
+      for (const line of placed.label.lines) expect(box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(nameRight + 1e-9)
+      // The hover and the alt text keep every state's count.
+      expect(source).toContain('1 waiting')
+      expect(mapAlt(board)).toContain('waiting')
+    }
+  }
+})
+
+test('a badge\'s number is capped at 99+ and two pills never pass three characters each (0161)', async () => {
+  expect([0, 9, 99, 100, 5000].map(pillText)).toEqual(['0', '9', '99', '99+', '99+'])
+  const placed = placeMap(badgeBoard(150, 120), 606).rooms.find(r => r.room.name.startsWith('Studio map'))!
+  expect(placed.badge.map(p => p.text)).toEqual(['99+', '99+'])
+  expect(placed.badge.every(p => p.text.length <= 3)).toBe(true)
+  expect(inside(placed.badge[0]!.box, placed.box)).toBe(true)
+})
+
 // 0156: the legend leaves out a count of none; no empty room; no spokes.
 const THREE_STATES: Snapshot = {
   ...SKETCH,
@@ -672,4 +720,39 @@ test('the map draws no spoke between the hub and a room, and still the talking t
     }
   }
   expect(mapSvg(SKETCH, USUAL)).toContain('stroke-dasharray="4 4"')
+})
+
+test('a long room name beside its badge wraps to at most two lines at 606 px, and never runs under the badge at 240 (0161)', async () => {
+  const long = 'Watching and claims and landing'
+  for (const base of [ROOM_BESIDE[0]!, ROOM_BESIDE[1]!]) {
+    const g = base.runs[0]!.group
+    const board = { ...base, runs: base.runs.map(r => (r.group === g ? { ...r, group: long } : r)), groups: base.groups.map((x, i) => (i === 0 ? { ...x, name: long } : x)) }
+    for (const width of [MAP_MIN, 606]) {
+      const placed = placeMap(board, width).rooms.find(r => r.room.name === long)!
+      if (width === 606) expect(placed.label.lines.length).toBeLessThanOrEqual(2)
+      expect(placed.label.lines.length).toBeLessThan(long.split(' ').length)
+      const right = placed.badge.length === 0 ? placed.box.x + placed.box.w - 6 : placed.badge[0]!.box.x - 3
+      for (const line of placed.label.lines) expect(placed.box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(right + 1e-9)
+    }
+  }
+})
+
+test('a long room name beside a room of eight desks moves to a row with room, at most two lines, at 606 and 300 px (0161)', async () => {
+  const spec: [string, Snapshot['runs'][number]['state'][]][] = [
+    ['Renderer', ['working', 'working', 'working', 'working', 'working', 'working', 'needs-you', 'needs-you']],
+    ['Watching and claims and landing', ['working', 'needs-you', 'waiting']],
+    ['Shadows', ['working', 'landed', 'waiting']],
+    ['Tests', ['needs-you']],
+    ['Polish', ['waiting', 'landed']],
+  ]
+  let id = 3000
+  const runs = spec.flatMap(([group, states]) => states.map((state, k) => ({ ...SKETCH.runs[0]!, item: String(id++), title: `Piece ${k + 1}`, group, state })))
+  const groups = spec.map(([name]) => ({ name, ready: 0, running: 1, waiting: 0, landed: 0, line: null }))
+  const board: Snapshot = { ...SKETCH, runs, threads: [], groups }
+  for (const width of [606, 300]) {
+    const placed = placeMap(board, width).rooms.find(r => r.room.name.startsWith('Watching'))!
+    expect(placed.label.lines.length).toBeLessThanOrEqual(2)
+    const right = placed.badge[0]!.box.x - 3
+    for (const line of placed.label.lines) expect(placed.box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(right + 1e-9)
+  }
 })

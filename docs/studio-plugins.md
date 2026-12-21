@@ -3,8 +3,8 @@
 > Drafted in ticket 3721; the evidence is
 > [`research/3721-harness-plugins.md`](research/3721-harness-plugins.md).
 > **Built for Claude Code** in ticket 0046 ([`studio/`](../studio/README.md)),
-> **and for Codex** in 0048 ([*Codex*](#codex), below); Grok Build (0049)
-> is still the draft below. Each build
+> **for Codex** in 0048 ([*Codex*](#codex), below), **and for Grok
+> Build** in 0049 ([*Grok Build*](#grok-build), below). Each build
 > ticket checks its harness's docs again on the day it starts, because
 > every vendor ships weekly.
 
@@ -53,8 +53,8 @@ Engine's ADR-0187 §6).
 
 | Rail | Event (Claude Code; Codex the same; Grok Build in brackets) | Asks the CLI | Built by |
 | --- | --- | --- | --- |
-| Claims before a commit | `PreToolUse` `Bash` whose command is `git commit` (`beforeShellExecution`) | `claim --staged` | 0046 (built) |
-| Claims on an edit | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` (`apply_patch`; `preToolUse` `Write`) | `claim --check <path>`: denies only what a claim would refuse | 0046 (built) |
+| Claims before a commit | `PreToolUse` `Bash` whose command is `git commit` (`beforeShellExecution`) | `claim --staged` | 0046 (built; Grok Build 0049) |
+| Claims on an edit | `PreToolUse` `Edit\|Write\|MultiEdit\|NotebookEdit` (`apply_patch`; `preToolUse` `Write`) | `claim --check <path>`: denies only what a claim would refuse | 0046 (built; Grok Build 0049) |
 | The course's loop | `Stop` on the conductor's chat | 3732's stop hook | 0046 (built) |
 | Re-inject after a compaction | `SessionStart` `compact`, `PreCompact` (`preCompact` records; the next `postToolUse` injects) | `journal --compacted`, `journal --handoff`, `status` | 0042 |
 | Sub-agent ceiling | `PreToolUse` `Agent` (`spawn_agent`; `subagentStart`) | 0042's count | 0042 |
@@ -312,10 +312,65 @@ Codex run of either was not made, for the same reason as the panel.
 
 ## Grok Build
 
-- **Grok Build (Cursor).** The same rails, in its own format. A
-  permission hook that prints malformed JSON blocks, so the
-  no-`shuyi-crew.ron` path prints nothing. It has no pane. A VS Code
-  extension for its editor waits for 3717's eval.
+Built in ticket 0049, from Grok Build's hooks, plugins, third-party
+hooks and Terminal UI docs, and `grok`'s CLI reference, as read on
+2026-12-20. Grok Build (Cursor until 2026-11-30) has three surfaces: the
+Agents Window, the classic editor (a VS Code fork) and the `grok`
+terminal UI. A Grok Build plugin carries hooks, rules, skills and MCP,
+and no UI, so it has no pane; a VS Code extension for its editor waits
+for 3717's eval.
+
+- **The manifest** is `studio/.cursor-plugin/plugin.json`. Its `hooks`
+  names `hooks/grok-build.json`, and its `mcpServers` is empty: a
+  manifest's field replaces Grok Build's folder discovery, which would
+  otherwise start Codex's `studio/mcp.json` (no MCP in Grok Build, Scope
+  of 0049). Each hooks file is named by its own harness's manifest
+  alone, and each of its commands names that harness (a test holds
+  both).
+- **The claim rail**: `beforeShellExecution` (30 s), whose `command` a
+  `git commit` makes `claim --staged`, and `preToolUse` matcher `Write`
+  (5 s), the write's `claim --check`. 0042's `preCompact`,
+  `postToolUse`, `subagentStart` and `subagentStop` stay as it wrote
+  them. Every hook is the one line `shuyi-crew hook grok-build <event>`.
+- **Its answers.** A refusal is `permission: "deny"` with
+  `user_message` and `agent_message` (the Agents Window and the editor),
+  and `decision: "deny"` with `reason` (`grok`'s own hooks), in one
+  object, so each surface finds its own; nothing else is ever printed but
+  0042's `additional_context`. A permission hook that prints malformed
+  JSON blocks even with exit 0, so every path prints one well-formed
+  answer or nothing, and the no-`shuyi-crew.ron` path nothing at all; the
+  docs list "no output" as blocking only under `failClosed`, which no
+  hook sets.
+- **Its input**: the Agents Window's snake_case (`conversation_id`,
+  `workspace_roots`, `cwd`, `tool_name`, `tool_input`, a shell hook's
+  `command`), and `grok`'s camelCase (`sessionId`, `workspaceRoot`,
+  `toolName`, `toolInput`), both read. The `Write` tool's path field is
+  named in neither doc; the hook reads `file_path`, `path`,
+  `target_file` and the other names an edit's path takes.
+- **`grok` and Claude Code's plugin.** `grok` reads Claude Code's
+  plugins, marketplaces and hooks with no setup, so it may run both of
+  Studio's manifests. Where it runs `hook claude-code` (its
+  `GROK_HOOK_EVENT` in the environment, or a camelCase `hookEventName`
+  input), that hook says nothing, and the Grok Build plugin's answers: one
+  held write, one refusal.
+- **No hook in a project's settings.** Grok Build imports the hooks in
+  `.claude/settings.json` (and `.claude/settings.local.json`) by default,
+  so a Studio hook there would run each rail twice; no file of the plugin
+  names it.
+- **Install**, in `grok`: `grok plugin marketplace add
+  ibasho-corp/shuyi-crew && grok plugin install shuyi-studio`
+  (`studio install` prints it). Its CLI reference lists no `--trust` for
+  `plugin install`: `--trust` and `/hooks-trust` are for a project's own
+  hooks.
+
+What was checked, and what wasn't: each hook's input and answer against
+the docs, by the tests in `crates/shuyi-crew/tests/hook.rs`. No real
+Grok Build ran them: it isn't installed on the machine this was built
+on, and installing it needs a Grok Build sign-in, the user's to give.
+Which manifest each surface reads in the one folder, whether `grok` runs
+the Grok Build plugin's hooks as well as Claude Code's, the `Write`
+path's field, and whether 0042's re-inject reaches the agent in `grok`
+(whose docs say a passive event's output is ignored) are 0162's.
 
 ## Install and update
 

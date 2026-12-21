@@ -27,6 +27,15 @@ section (`docs/releasing.md`).
   pair, once. An agreement is ownership, never a planner edge, and
   moves to the first live agreer when its owner goes before its item
   is done. `agree` quotes a read id; the rest change no item.
+- Shuyi Studio for Grok Build (0049): the folder now holds Grok Build's
+  manifest (`.cursor-plugin/plugin.json`) and, in `hooks/grok-build.json`,
+  the claim rail (`beforeShellExecution` for a commit, `preToolUse` on
+  `Write`). `hook grok-build`'s refusal carries both Grok Build's forms
+  (`permission` and `grok`'s `decision`) and it reads `grok`'s camelCase
+  input; `hook claude-code` says nothing where `grok` runs it, so a call
+  is refused once. `studio install`'s Grok Build line drops `--trust`,
+  and `harness grok-build` is titled "Grok Build (Cursor)", its
+  sub-agent refusal `Known`.
 - A conductor's unattended workers: `shuyi-crew harness allowlist
   <harness>` prints the allowlist proposed for them (yours to install;
   it writes no settings), and `hook claude-code PermissionRequest`,

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { LEVELS } from '../hooks/model'
 import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
@@ -1095,6 +1095,27 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk take
   }
 })
 
+test('the rows of the Up next chips and of the legend have a gap when they wrap (0155)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  // More than nothing, and no more than a chip's 18 px height.
+  expect(CHIP_ROW_GAP).toBeGreaterThan(0)
+  expect(CHIP_ROW_GAP * 20).toBeLessThanOrEqual(18) // a desktop row is 20 px
+  for (const surface of ['desktop', 'vscode'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    const tree = elements(await ui.drawn())
+    for (const key of ['chips', 'legend']) {
+      const box = tree.find(el => el.key === key)
+      expect(box?.props.flexWrap).toBe('wrap')
+      expect(box?.props.rowGap).toBe(CHIP_ROW_GAP)
+    }
+    const chip = tree.find(el => el.type === 'Svg' && / next/.test(String(el.props.alt)) && el.props.height === 18)
+    expect(chip?.path.at(-1)).toBe('chips')
+    await ui.unmount()
+  }
+})
+
 test('the Up next bar and its chips have a gap between them (0119)', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)
@@ -1141,4 +1162,19 @@ test('the pane\'s buttons over a room of eleven desks are each at least the mini
     expect(svg?.props.height).toBe(Math.round(mapWidth * mapAspect(board, mapWidth)))
     await ui.unmount()
   }
+})
+
+test('the pane\'s map draws a room\'s badge at the narrowest width (0161)', async ($, on) => {
+  const room = SCREENSHOT.runs.find(r => r.group !== null)!.group
+  const board = { ...SCREENSHOT, runs: SCREENSHOT.runs.map(r => (r.group === room && r.state !== 'landed' && r.state !== 'queued' ? { ...r, state: 'working' as const } : r)) }
+  const m: Machine = { board, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 35 } } as any)
+  const placed = placeMap(board, mapWidthFor(35)).rooms.find(r => r.room.name === room)!
+  const count = placed.badge[0]!
+  expect(count.color).toBe('#378ADD')
+  const source = String((await ui.findAll({ type: 'Svg' }))[0]?.props.source)
+  expect(source).toContain(`<title>${count.count} at work</title>`)
+  await ui.unmount()
 })
