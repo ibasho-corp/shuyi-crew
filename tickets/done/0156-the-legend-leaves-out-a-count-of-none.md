@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-20
 ---
 
 # 0156 — The legend leaves out a count of none
@@ -131,23 +131,23 @@ a landed count that matches what landed in the course.
 
 ## Acceptance criteria
 
-- [ ] On a board with pieces in three states and no thread, the legend
+- [x] On a board with pieces in three states and no thread, the legend
       has exactly three items, none for a count of 0 and none for
       "talking"; with a thread drawn, "talking" too (a test).
-- [ ] With no course in force the pane draws no legend row (a test).
-- [ ] A course in force with items landed in it shows that many in the
+- [x] With no course in force the pane draws no legend row (a test).
+- [x] A course in force with items landed in it shows that many in the
       hub and the legend (a test on the snapshot, or the ticket written
       for it named in the notes).
-- [ ] A course with items landed before and after a `course` re-set
+- [x] A course with items landed before and after a `course` re-set
       shows all of them landed in the band ("N of M landed"), the hub
       and the legend (a test on the snapshot).
-- [ ] A course whose last plan has no row for some of its items lists
+- [x] A course whose last plan has no row for some of its items lists
       each of them waiting in its group's room and counts, and a group
       with no piece on the map draws no room (a test on the snapshot
       and one on `rooms`).
-- [ ] The rendered map has no spoke: no `<line>` joining the hub to a
+- [x] The rendered map has no spoke: no `<line>` joining the hub to a
       room at any width, and the talking thread is still drawn (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
+- [x] The checks in `AGENTS.md` rule 9 pass, and the studio's own tests
       (`studio/tests/`).
 
 ## Tests required
@@ -171,11 +171,22 @@ a landed count that matches what landed in the course.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+- The legend draws only the states some piece is in, and "talking" only
+  while a thread's two runs are both on the board; with nothing to
+  draw, the pane draws no legend row.
+- The landed count: `Board::read` counted only landings after the
+  course's last `course` event, so a re-set (a ticket joining mid-run)
+  dropped every earlier landing from the band, the hub and the legend.
+  It now counts from the course's first `course` event since the last
+  `course-ended` (`course_start` in `status.rs`). No schema change.
+- An item of the course that nothing places (the last plan, written by
+  another checkout, has no row for it) is now a waiting run of its
+  group (`run_state` and `tally` in `pane.rs`), so it is on the map and
+  in its group's counts.
+- `rooms` draws no room for a group with no piece; each room keeps its
+  group's index, so its colour still matches its chip. An empty board
+  still draws its one room (0110).
+- The spokes are gone from `mapSvg`. `HUB_GAP` stays: it keeps the
+  ring clear of the rooms (0119), not a spoke's length.
+
+Follow-ups: none
