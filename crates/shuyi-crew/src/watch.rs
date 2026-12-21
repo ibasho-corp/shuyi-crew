@@ -17,7 +17,7 @@ use crate::claim::{runs, sweep};
 use crate::git;
 use crate::others::{self, Remote};
 use crate::run::ProjectCommand;
-use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
+use crate::store::{Event, Kind, Locked, Store, Writer, landed_branches, parent_holder};
 
 mod overlap;
 
@@ -290,7 +290,7 @@ pub fn pass(
     let (snapshot, seen) = {
         let lock = store.lock()?;
         let seen = lock.events()?.last().map_or(0, overlap::number);
-        (runs(&lock)?, seen)
+        (watched(&lock)?, seen)
     };
     let changes = overlap::read_all(
         root,
@@ -301,7 +301,7 @@ pub fn pass(
     );
     let held = store.lock()?;
     let lock = &held;
-    let branches: Vec<String> = runs(lock)?.into_keys().collect();
+    let branches: Vec<String> = watched(lock)?.into_keys().collect();
     // A sub-agent's branch and its parent are one run (ticket 3708): their
     // pair isn't watched.
     let events = lock.events()?;
@@ -369,6 +369,16 @@ pub fn pass(
         |a, b| holder(a) == holder(b),
     )?);
     Ok((written, notes))
+}
+
+/// The live runs a pass pairs, each branch with its worktree: every run but
+/// one that landed and only kept its claims (ticket 0183), whose work is on
+/// the base. Its claims still hold their resources.
+fn watched(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
+    let landed = landed_branches(&lock.events()?);
+    let mut runs = runs(lock)?;
+    runs.retain(|branch, _| !landed.contains(branch));
+    Ok(runs)
 }
 
 /// What marks a conflicting path mechanical: the base, when it exists

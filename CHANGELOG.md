@@ -12,12 +12,13 @@ section (`docs/releasing.md`).
 
 - A run whose pull request merged holds no slot (0183): for a project
   that lands by pull request, `course`, `step`, `status` and `plan`
-  read once which of this clone's open starts' branches has a pull
-  request merged at its local tip (`land.pr_state`, else `gh`) and
-  journal a `finish landed` for each, whoever started it, so a stale
-  run of another session no longer fills the cap, shows as running or
-  pairs with new runs. A branch past its merged tip stays a run; a read
-  that fails is one note.
+  read which of this clone's open starts has a pull request merged at
+  its branch's local tip (`land.pr_state`, else `gh`) and journal a
+  `finish landed` for each, whoever started it, so a stale run of
+  another session no longer fills the cap. A branch past its merged tip,
+  pushed or not, stays a run; a read that fails is one note. A landed
+  run that kept its claims is no longer listed as running by `status`
+  nor paired by `watch`; its claims still hold their resources.
 - `step` starts a ticket on the half of its model pair its harness runs
   (0180): the matrix knows `sonnet-5.5`, `haiku-5.5`, `fable-5.2`
   (Claude Code arguments checked 2026-12-21) and `gpt-6.2-sol`, and a

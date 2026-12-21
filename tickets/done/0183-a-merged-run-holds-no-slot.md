@@ -118,35 +118,41 @@ None.
 A new module, `merged.rs`, holds the read and the `finish`: `close`
 runs before `course` (without `--harness`; with one, the step does),
 `step`, `status` and `plan` count what runs, for a project that lands
-by pull request. It reads, outside the store's lock, which open start
-of this clone (not a sub-agent's) has a pull request merged at its
+by pull request. Outside the store's lock it reads which open start of
+this clone (not a sub-agent's) has a pull request merged at its
 branch's local tip: `land.pr_state` per branch where the project names
-one, else the one `gh pr list --state closed` of `others.rs`, which
-now also asks for `state` so a merged pull request is told from a
-closed one. It then journals `finish <item> landed --start E<n>`
-through `Locked::finish` under the lock held only to write, skipping a
-start no longer open, so a second caller writes nothing. Every count
-reads the journal after that: the cap, `status`'s running runs, and
-`watch`'s pairs (`claim::runs` is open starts and claims).
+one, else the one `gh pr list --state closed` of `others.rs`, which now
+also asks for `state` so a merged pull request is told from a closed
+one. Under the lock, held only to write, it journals `finish <item>
+landed --start E<n>` where the start is still open and the branch still
+at the tip that was read.
 
-Choices a reader wouldn't expect: `land.pr_state` answers one word, not
-the merged head, so "merged at the tip" there is `merged` with the
-local tip the one pushed to `origin` or already on the main it lands
-on; a squash-merged branch deleted from `origin` stays a run on that
-path (today's count), and `gh`'s path compares the head's commit
-itself. `gh` is run only where `origin` is on GitHub, as `fix` does; a
-project with neither has nothing to read and no note. The
-integration tests fake the pull request host with `land.pr_state` (git
-reading a config file): a fake `gh` on `PATH` isn't found on Windows
-(0121's notes); the `gh` path's decision is unit-tested
-(`merged::tests`, `others::tests`). `fix_cmd::plain_branch` is now
-`pub(crate)` for it. `status --pane`, the stop hook and `watch` don't
-read: they see the `finish` the next `course`, `step`, `status` or
-`plan` writes. A closed run's claims still hold their resources until
-released (Out: 0134).
+Choices a reader wouldn't expect:
+- `land.pr_state` answers one word, not a commit, so its `merged` alone
+  closes nothing: the tip must be on the main it lands on, or be the
+  merged head in `gh`'s list (a squash). A squash on a project that
+  names `land.pr_state` and isn't on GitHub stays a run, today's count.
+- A closed run keeps its claims (Out: 0134), and a branch with claims
+  counts as live in `status` and `watch`. So both now leave out a branch
+  whose last run landed and that did nothing since
+  (`store::landed_branches`), whoever wrote the `finish`; `plan` still
+  plans nothing onto what it holds.
+- `step`'s cleanup (0102) removes the clean worktree a step made for a
+  run closed this way, as after any `finish landed`.
+- The integration tests fake the host with `land.pr_state` (git reading
+  a config file): a fake `gh` on `PATH` isn't found on Windows (0121's
+  notes). The `gh` path's decision is unit-tested; the read itself isn't
+  run by a test.
+- `status --pane`, the stop hook and `watch` don't read: they see the
+  `finish` the next `course`, `step`, `status` or `plan` writes.
 
-Coordinated: told 0175 (`ac4f1febbf8f770cb`) and 0180 (`a0d7d873752e2f76b`) before the first edit, and again for `fix_cmd.rs` and `main.rs`; 0143 (its start in the journal has no session handle) unreachable. 0180 agreed: `CHANGELOG.md` and `step.rs` (different hunks) are line merges, no order. 0175 agreed the same for `step.rs`, `main.rs` and `CHANGELOG.md`, and was told the `finish landed` these commands write, for its skill text.
+CodeRabbit's review of the pull request found that a commit pushed after
+the merge, or made during the read, was closed as landed, that one
+failed `finish` hid the others, that kept claims still showed and paired,
+and that the looks ran under the commands' deadline: all fixed here.
+
+Coordinated: told 0175 (`ac4f1febbf8f770cb`) and 0180 (`a0d7d873752e2f76b`) before the first edit, and again for each further file (0181, `ac183544287310b92`, for the last ones); 0143 (its start in the journal has no session handle) unreachable. 0180, 0175 and 0181 share no piece with this (`CHANGELOG.md`, `step.rs` and `main.rs` are line merges, no order); 0184 (`a76d2414162bd5dea`) lands after this one and keeps both `CHANGELOG.md` entries.
 
 Follow-ups: none.
 
-Guard: `a_run_whose_pull_request_merged_at_its_tip_holds_no_slot`, `a_closed_merged_run_pairs_with_no_new_run` and `a_pull_request_read_that_fails_is_one_note_and_the_count_stands` in `crates/shuyi-crew/tests/course.rs`, with `merged::tests::only_a_run_whose_pull_request_merged_at_its_tip_is_closed` for the `gh` path: the first two fail (three runs count, nothing starts) if `close` stops running.
+Guard: `a_run_whose_pull_request_merged_at_its_tip_holds_no_slot`, `a_closed_merged_run_pairs_with_no_new_run`, `a_run_that_commits_during_the_look_stays_a_run` and `a_pull_request_read_that_fails_is_one_note_and_the_count_stands` in `crates/shuyi-crew/tests/course.rs`, with the unit tests of `merged::tests` and `store::tests::a_landed_branch_is_one_whose_last_run_landed_and_did_nothing_since`.

@@ -152,21 +152,27 @@ Each line is a JSON object, its schema
   `course`, `step`, `status` and `plan` themselves (ticket 0183), for
   every open start of this clone whose pull request merged at its
   branch's local tip, whoever started it, on the course or off it.
-  Before they count what runs, they read the merged pull requests once:
-  the project's `land.pr_state` for each open start's branch where it
-  names one (`merged`, and the local tip the one pushed to `origin` or
-  on the main it lands on), else one `gh pr list --state closed` where
-  `origin` is on GitHub (the merged head's commit is the local tip),
-  within the network deadline and outside the store's lock. Each such
-  start gets `finish <item> landed --start E<n>`, its `why` naming the
-  pull request and the tip the merge was seen at, under the lock held
-  only to write; a second caller finds the `finish` and writes nothing.
-  The closed run takes no slot of the cap, isn't among `status`'s
-  running runs, and pairs with no run for `conflict` or `overlap`. A
-  branch with commits past its merged tip is still work, and stays a
-  run. A read that fails is one note (in `step`'s `notes`, else on
-  stderr), and the count is what it was. Its claims, worktree and
-  branch are left as they are (0134).
+  Before they count what runs, they read the merged pull requests once,
+  outside the store's lock: the project's `land.pr_state` for each open
+  start's branch where it names one, the looks sharing one
+  `network_git_secs`, else one `gh pr list --state closed` where `origin`
+  is on GitHub. A run is closed only on proof that its tip is what
+  merged: `gh`'s merged head is that commit, or `land.pr_state` answers
+  `merged` and the tip is on the main it lands on (a squash is proven by
+  `gh`'s list; without GitHub it stays a run). A branch with commits past
+  its merged tip, pushed or not, is still work, and stays a run. Each
+  proven start gets `finish <item> landed --start E<n>`, its `why` naming
+  the pull request and the tip, under the lock held only to write, where
+  the start is still open and its branch still at that tip: a second
+  caller writes nothing, and a run that commits during the read stays a
+  run. A read or a `finish` that fails is a note (in `step`'s `notes`,
+  else on stderr), and that run still counts. The run's claims are kept
+  and still hold their resources (0134), its branch too; the next `step`
+  removes a clean worktree a step made, as after any `finish landed`.
+- **A landed run's kept claims are no run at work** (ticket 0183): a
+  branch whose last run landed, with no start and no claim since, isn't
+  among `status`'s running runs and pairs with no run for `conflict` or
+  `overlap`. A claim it takes later makes it one again.
 - **Outcomes are a closed set** (ticket 3708): `landed`, `abandoned`,
   `capped:<cap>` (`tool-calls`, `bytes`, `context`, `time`),
   `errored:<class>` (`api`, `usage-limit`, `harness-crash`,

@@ -1414,7 +1414,8 @@ fn an_item_only_its_branch_carries_is_planned_and_started() {
 /// an `origin`, and three runs another session started and never
 /// finished, as the record of the engine's run had them: `t2337` and
 /// `t4063`, whose pull requests merged at their branches' tips, and
-/// `t2340`, whose branch has a commit past its merged tip. `prs.cfg` says
+/// `t2340`, whose branch has a commit past its merged tip, pushed too.
+/// `t2337` holds a claim, as a run that committed does. `prs.cfg` says
 /// each pull request merged (`pr.<branch> = merged`), read with git itself
 /// so it prints one word on every platform.
 fn stale_runs(name: &str, pr_state: &str) -> PathBuf {
@@ -1456,6 +1457,10 @@ fn stale_runs(name: &str, pr_state: &str) -> PathBuf {
         if past {
             write(&worktree, &format!("{item}.txt"), "more work\n");
             git(&worktree, &["commit", "--quiet", "-am", "more work"]);
+            git(&worktree, &["push", "--quiet", "origin", &branch]);
+        }
+        if item == "2337" {
+            acked(&worktree, &["claim", "2337.txt"]);
         }
     }
     git(&dir, &["push", "--quiet", "origin", "main"]);
@@ -1497,6 +1502,10 @@ fn running_in_status(dir: &Path) -> Vec<String> {
 fn a_run_whose_pull_request_merged_at_its_tip_holds_no_slot() {
     let pr_state = "git config --file prs.cfg pr.{branch}";
     let dir = stale_runs("merged-runs", pr_state);
+    // An old journal may hold one run as two starts: one finish ends both.
+    let twice = json!({"kind": "start", "item": "4063", "branch": "t4063",
+                       "worktree": dir.with_file_name("merged-runs-4063").to_string_lossy()});
+    journal(&dir, 900, &twice);
     let said = acked(
         &dir,
         &[
@@ -1518,6 +1527,8 @@ fn a_run_whose_pull_request_merged_at_its_tip_holds_no_slot() {
         assert!(why.contains(&format!("pull request of `t{item}`")), "{why}");
         assert!(why.contains("tip"), "{why}");
     }
+    let notes = first["notes"].to_string();
+    assert!(!notes.contains("wasn't closed"), "{notes}");
     // `step` and `status` right after write nothing more.
     step(&dir, &["--agents", "3"]);
     assert_eq!(running_in_status(&dir), ["0001", "0002", "2340"]);
@@ -1554,6 +1565,19 @@ fn a_closed_merged_run_pairs_with_no_new_run() {
     assert!(with("t2340"), "the running one pairs: {paired:?}");
     assert!(!with("t2337"), "{paired:?}");
     assert!(!with("t4063"), "{paired:?}");
+}
+
+/// A run whose branch moves while its pull request is read is at work: the
+/// tip that merged is no longer its tip, so it isn't closed. The look
+/// itself moves `t2337` here, as a commit of its worker would.
+#[test]
+fn a_run_that_commits_during_the_look_stays_a_run() {
+    let look = "git update-ref refs/heads/t2337 refs/heads/t2340 && \
+                git config --file prs.cfg pr.{branch}";
+    let dir = stale_runs("merged-moving", look);
+    let answer = step(&dir, &["--agents", "3"]);
+    let finished: Vec<String> = landed_finishes(&dir).into_iter().map(|(i, _)| i).collect();
+    assert_eq!(finished, ["4063"], "{answer}");
 }
 
 /// A `land.pr_state` that fails is one note, and the count is today's:
