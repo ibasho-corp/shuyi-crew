@@ -248,10 +248,68 @@ pub fn pauses(event: &Value, runs: &[&str]) -> bool {
         && strings("paths").iter().any(|p| !mechanical.contains(p))
 }
 
+/// The one line the conductor sends a worker with unread events (ticket
+/// 3730), `events` each an id and a kind: a pointer stated as a fact (the
+/// count, the refs and kinds, then `shuyi-crew inbox`), never a peer's
+/// text and never worded as an order. `None` when there is nothing.
+pub fn unread_pointer(run: &str, events: &[(&str, &str)]) -> Option<String> {
+    if events.is_empty() {
+        return None;
+    }
+    let refs: Vec<String> = events
+        .iter()
+        .map(|(id, kind)| format!("{id} {kind}"))
+        .collect();
+    Some(format!(
+        "The journal holds {} unread event{} addressed to `{run}`: {}. `shuyi-crew inbox` \
+         prints them.",
+        events.len(),
+        if events.len() == 1 { "" } else { "s" },
+        refs.join(", ")
+    ))
+}
+
+/// The pointer [`unread_pointer`] writes for journal lines `events` (each
+/// as `shuyi-crew journal` prints it): only their ids and kinds are read.
+pub fn pointer_of(run: &str, events: &[Value]) -> Option<String> {
+    let pairs: Vec<(&str, &str)> = events
+        .iter()
+        .filter_map(|e| Some((e["id"].as_str()?, e["kind"].as_str()?)))
+        .collect();
+    unread_pointer(run, &pairs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // Ticket 3730: the conductor's template, filled from a journal of
+    // peers' messages and overlaps, holds no peer's text and no pause.
+    #[test]
+    fn the_pointer_holds_no_peers_text_and_an_overlap_pauses_nothing() {
+        let journal = [
+            json!({"id": "E5", "kind": "intent", "run": "a", "resources": ["path:x"],
+                   "why": "SECRET-WHY rewrite x"}),
+            json!({"id": "E6", "kind": "reply", "to": "E5", "run": "b", "answer": "overlap",
+                   "resources": ["path:x"], "why": "SECRET-REPLY me too"}),
+            json!({"id": "E7", "kind": "reply", "to": "E5", "run": "a", "answer": "overlap",
+                   "resources": ["path:x"], "why": "SECRET-SYNTH", "with": "b"}),
+            json!({"id": "E8", "kind": "note", "run": "b", "text": "SECRET-NOTE stop now"}),
+            json!({"id": "E9", "kind": "overlap", "a": "a", "b": "b", "resources": ["path:x"]}),
+        ];
+        let line = pointer_of("b", &journal).unwrap_or_default();
+        assert_eq!(
+            line,
+            "The journal holds 5 unread events addressed to `b`: E5 intent, E6 reply, E7 \
+             reply, E8 note, E9 overlap. `shuyi-crew inbox` prints them."
+        );
+        assert!(!line.contains("SECRET"), "{line}");
+        for e in &journal {
+            assert!(!pauses(e, &["a", "b"]), "{e}");
+        }
+        assert_eq!(pointer_of("b", &[]), None);
+    }
 
     #[test]
     fn only_a_non_mechanical_path_between_two_runs_pauses() {

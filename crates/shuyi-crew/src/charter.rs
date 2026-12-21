@@ -283,8 +283,9 @@ pub struct Gate {
 }
 
 /// Whether `words` are a state-changing call: `land <item>` (not `land
-/// --break`), or `claim <path>...` (not `claim --staged`, git's guard,
-/// which takes no read id). Only those two exact forms are exempt: a
+/// --break`), `agree` (ticket 3730), or `claim <path>...` (not `claim
+/// --staged`, git's guard, which takes no read id). Only those two exact
+/// forms are exempt: a
 /// `--staged` or `--break` after a path or an item is still gated.
 pub fn gated(words: &[&str]) -> bool {
     match words {
@@ -292,6 +293,9 @@ pub fn gated(words: &[&str]) -> bool {
         // 0044).
         ["land", "--break", ..] | ["claim", "--staged" | "--check", ..] => false,
         ["land" | "claim", rest @ ..] => !rest.is_empty(),
+        // An agreement changes the plan's ownership (ticket 3730); `say`,
+        // `reply` and `post` change no item, and quote none.
+        ["agree", ..] => true,
         _ => false,
     }
 }

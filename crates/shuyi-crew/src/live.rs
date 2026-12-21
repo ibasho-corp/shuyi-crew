@@ -918,8 +918,33 @@ pub fn claim_paths(
     paths: &[String],
 ) -> Result<claim::Claimed, claim::ClaimError> {
     let wanted = wanted_for(root, commands, paths)?;
+    claim_wanted(root, commands, store, writer, &wanted)
+}
+
+/// Claims `wanted` for this worktree's branch, then records the overlap
+/// each resource it took or was refused on makes with another live run,
+/// outside a predicted footprint (ticket 3730): what the conflict
+/// weights read as a missed pair.
+fn claim_wanted(
+    root: &Path,
+    commands: &Commands,
+    store: &Store,
+    writer: &Writer,
+    wanted: &[claim::Wanted],
+) -> Result<claim::Claimed, claim::ClaimError> {
     let worktree = git::toplevel(root)?;
-    claim::claim(store, root, writer, &worktree, &wanted)
+    let claimed = claim::claim(store, root, writer, &worktree, wanted);
+    let notes = match &claimed {
+        Ok(done) => crate::work::synthesize(root, commands, &done.new, &[]),
+        Err(claim::ClaimError::Refused { held, .. }) => {
+            crate::work::synthesize(root, commands, &[], held)
+        }
+        Err(_) => Vec::new(),
+    };
+    for note in notes {
+        eprintln!("shuyi-crew: {note}");
+    }
+    claimed
 }
 
 /// Checks, claiming nothing, what `paths` write for this worktree's
@@ -947,6 +972,7 @@ fn claim(
     paths: Option<Vec<String>>,
     json: bool,
 ) -> Result<ExitCode, String> {
+    let staged = paths.is_none();
     let paths = match paths {
         Some(paths) => paths,
         None => git::staged(root)?,
@@ -960,7 +986,23 @@ fn claim(
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let done = match claim_paths(root, commands, store, writer, &paths) {
+    let wanted = wanted_for(root, commands, &paths)?;
+    // The commit guard (ticket 3730): a concern on what the commit writes,
+    // unanswered by this run, holds it; a claim of named paths is no
+    // commit.
+    if staged && let Some(text) = crate::work::concern_refusal(root, commands, &wanted)? {
+        if json {
+            let user = "A peer's concern on these files waits for this session's answer.";
+            println!(
+                "{}",
+                claim::check_json(false, &[], false, None, &text, user)
+            );
+        } else {
+            eprintln!("shuyi-crew: {text}");
+        }
+        return Ok(crate::refusal::exit_of(&text));
+    }
+    let done = match claim_wanted(root, commands, store, writer, &wanted) {
         Ok(done) => done,
         Err(claim::ClaimError::Refused { held, text }) if json => {
             let user = held

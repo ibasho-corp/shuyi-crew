@@ -613,6 +613,101 @@ pub enum Kind {
         /// The `start` event of the run.
         start: String,
     },
+    /// A run says it starts on `resources`, and why (ticket 3730): every
+    /// other live run whose claims, predicted footprint or intents share
+    /// one of them hears it (`docs/messages.md`).
+    Intent {
+        /// The run: its branch.
+        run: String,
+        /// The resources it starts on (`path:<path>` for a file).
+        resources: Vec<String>,
+        /// The paths it named, those it gave as resources left out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        paths: Vec<String>,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+    },
+    /// A run's answer to the event `to` (ticket 3730). `answer` is the
+    /// reply's kind: `overlap` (me too), `tell_me` (send me your choice),
+    /// `concern` (it holds the next commit of `resources` until an `ack`
+    /// or an `agree`) or `ack`. An `overlap` with `with` was synthesized,
+    /// not replied: a claim took or was refused on a resource another
+    /// live run holds outside a predicted footprint.
+    Reply {
+        /// The event answered, `E<n>`.
+        to: String,
+        /// The run answering: its branch.
+        run: String,
+        /// `overlap`, `tell_me`, `concern` or `ack`.
+        answer: String,
+        /// What it is about: of `to`'s resources, all of them when not
+        /// given.
+        resources: Vec<String>,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+        /// A synthesized overlap's other run: its branch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with: Option<String>,
+        /// A synthesized overlap's other run's item, when one is known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with_item: Option<String>,
+    },
+    /// A run's decision on `resources` (ticket 3730), sent to those who
+    /// asked `tell_me` on `thread`; or, with `owner`, the hand-over of an
+    /// agreement's shared piece to `owner`, its owner before `from` gone
+    /// before its item was done.
+    Choice {
+        /// The run deciding: its branch.
+        run: String,
+        /// The resources.
+        resources: Vec<String>,
+        /// What it decided, at most [`WHY_BYTES`] bytes.
+        what: String,
+        /// The thread it answers, `E<n>`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+        /// A hand-over's new owner.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+        /// A hand-over's owner before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+    /// `run` agrees that `owner` builds the shared piece of `thread`, its
+    /// shape `shape` (ticket 3730): ownership, never an order.
+    Agree {
+        /// The thread, `E<n>`.
+        thread: String,
+        /// The run that builds the shared piece: its branch.
+        owner: String,
+        /// The piece's shape (a signature, a file, a name), at most
+        /// [`WHY_BYTES`] bytes.
+        shape: String,
+        /// The run agreeing: its branch.
+        run: String,
+    },
+    /// Anything else a run wants others to read (ticket 3730): free text,
+    /// tags in the run's own words. No code acts on its tags, and it never
+    /// assigns work.
+    Note {
+        /// The run: its branch, or `main` for the conductor.
+        run: String,
+        /// The resources it is about; none reaches only `to` and the
+        /// conductor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        resources: Vec<String>,
+        /// The event it answers, `E<n>`.
+        #[serde(rename = "re", default, skip_serializing_if = "Option::is_none")]
+        re: Option<String>,
+        /// Its tags.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
+        /// The runs it is sent to by hand.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        to: Vec<String>,
+        /// The text, at most [`WHY_BYTES`] bytes.
+        text: String,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
@@ -2874,7 +2969,52 @@ mod tests {
         .chain(samples_3708())
         .chain(samples_3732())
         .chain(overlap_samples())
+        .chain(samples_3730())
         .collect()
+    }
+
+    /// The kinds ticket 3730 added, each with only its required fields.
+    fn samples_3730() -> Vec<Kind> {
+        let w = || "w".to_owned();
+        vec![
+            Kind::Intent {
+                run: w(),
+                resources: vec![w()],
+                paths: vec![],
+                why: w(),
+            },
+            Kind::Reply {
+                to: w(),
+                run: w(),
+                answer: w(),
+                resources: vec![w()],
+                why: w(),
+                with: None,
+                with_item: None,
+            },
+            Kind::Choice {
+                run: w(),
+                resources: vec![w()],
+                what: w(),
+                thread: None,
+                owner: None,
+                from: None,
+            },
+            Kind::Agree {
+                thread: w(),
+                owner: w(),
+                shape: w(),
+                run: w(),
+            },
+            Kind::Note {
+                run: w(),
+                resources: vec![],
+                re: None,
+                tags: vec![],
+                to: vec![],
+                text: w(),
+            },
+        ]
     }
 
     /// The kinds ticket 3732 added.

@@ -17,6 +17,7 @@
 //! `new`, `list`, `ready` and `check` keep a game's work items and
 //! decisions, one file per entry (ticket 3709).
 
+mod address;
 mod announce_cmd;
 mod charter;
 mod claim;
@@ -51,6 +52,7 @@ mod store;
 mod studio;
 mod usage_cmd;
 mod watch;
+mod work;
 
 use shuyi_crew::cap::{
     SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs, with_usage,
@@ -99,7 +101,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -147,6 +149,12 @@ const SUBCOMMANDS: &[&str] = &[
     "release",
     "release --holder",
     "watch",
+    "say",
+    "reply",
+    "choice",
+    "agree",
+    "post",
+    "inbox",
     "watch --once",
     "watch --until-event",
     "land",
@@ -212,6 +220,7 @@ fn help() -> String {
         .replace("{CHARTER}", charter::HELP)
         .replace("{GATE}", charter::GATE_HELP)
         .replace("{LIVE}", live::HELP)
+        .replace("{WORK}", work::HELP)
         .replace("{LAND}", land::HELP)
         .replace("{ID}", id::HELP)
         .replace("{HARNESS}", harness_cmd::HELP)
@@ -251,6 +260,7 @@ enum Subcommand {
     Step(step::Parsed),
     Groups(groups::Args),
     Game(game_cmd::Args),
+    Work(work::Work),
 }
 
 fn main() -> ExitCode {
@@ -308,6 +318,7 @@ fn main() -> ExitCode {
         Subcommand::Fix(args) => args.no_credential(),
         Subcommand::Groups(args) => args.no_credential(),
         Subcommand::Game(args) => args.no_credential(),
+        Subcommand::Work(work) => work.no_credential(),
         _ => Ok(()),
     };
     if let Err(e) = texts {
@@ -319,6 +330,7 @@ fn main() -> ExitCode {
             Subcommand::Problem(args) => format!("problem {}", args.item()),
             Subcommand::Course(args) => args.call(),
             Subcommand::Groups(_) => "groups".to_owned(),
+            Subcommand::Work(_) => "agree".to_owned(),
             _ => "claim".to_owned(),
         };
         if let Err(code) = charter::check(root, &config, gate, &call) {
@@ -327,6 +339,12 @@ fn main() -> ExitCode {
     }
     let result = match subcommand {
         Subcommand::Live(live) => live::run(root, &config, live),
+        Subcommand::Work(work) => {
+            let (as_run, json) = gate
+                .as_ref()
+                .map_or((None, false), |g| (g.worker.clone(), g.json));
+            work::run(root, &config, work.with_gate(as_run, json))
+        }
         Subcommand::Plan(args) => plan::run(root, &config, &args),
         Subcommand::Status(args) => status::run(root, &config, &args),
         Subcommand::Context(args) => context::run(root, &config, &args),
@@ -451,7 +469,8 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Course(_)
         | Subcommand::Step(_)
         | Subcommand::Groups(_)
-        | Subcommand::Game(_) => &[],
+        | Subcommand::Game(_)
+        | Subcommand::Work(_) => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -507,6 +526,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     if let Some(parsed) = game_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Game));
     }
+    if let Some(parsed) = work::parse(words) {
+        return Some(parsed.map(Subcommand::Work));
+    }
     live::parse(words).map(|parsed| parsed.map(Subcommand::Live))
 }
 
@@ -553,7 +575,8 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Course(_)
         | Subcommand::Step(_)
         | Subcommand::Groups(_)
-        | Subcommand::Game(_) => {
+        | Subcommand::Game(_)
+        | Subcommand::Work(_) => {
             unreachable!("run by their modules")
         }
     }
