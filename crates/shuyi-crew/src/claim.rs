@@ -119,6 +119,87 @@ pub fn wanted(paths: &[String], listed: Option<serde_json::Value>) -> Result<Vec
     Ok(wanted)
 }
 
+/// The shell expansion `path` holds, if any (ticket 0128): a `$` (POSIX,
+/// PowerShell), a backtick (POSIX's command substitution, PowerShell's
+/// escape) or cmd's `%NAME%`. Such a text is a command's word nobody
+/// expanded, never a path as written.
+pub fn expansion_in(path: &str) -> Option<&'static str> {
+    if path.contains('$') {
+        return Some("`$`");
+    }
+    if path.contains('`') {
+        return Some("a backtick");
+    }
+    // `%NAME%`: two `%` in one part of the path, a name between them.
+    path.split(['/', '\\'])
+        .any(|part| {
+            let pieces: Vec<&str> = part.split('%').collect();
+            pieces.len() > 2 && pieces[1..pieces.len() - 1].iter().any(|n| !n.is_empty())
+        })
+        .then_some("`%…%`")
+}
+
+/// Refuses `wanted` when one of its `path:` resources holds a shell
+/// expansion ([`expansion_in`]), naming the first.
+fn refuse_expansions(wanted: &[Wanted]) -> Result<(), ClaimError> {
+    let found = wanted.iter().find_map(|w| {
+        let path = w.resource.strip_prefix(PATH)?;
+        expansion_in(path).map(|what| (path, what))
+    });
+    match found {
+        Some((path, what)) => Err(ClaimError::NotClaimed(refusal::text(&format!(
+            "the path `{path}` holds {what}, a shell expansion nobody expanded, so it \
+             names no file: nothing is claimed.\nClaim the file's real path."
+        )))),
+        None => Ok(()),
+    }
+}
+
+/// Lets go, under `lock`, of each `path:` claim of `holder` that holds a
+/// shell expansion, which a version before ticket 0128 wrote from a word
+/// nobody expanded: it names no file. The release is journaled and noted.
+/// A pending one, or one with a ref, is another step's to remove.
+fn let_go_of_expansions(
+    lock: &Locked<'_>,
+    writer: &Writer,
+    claims: &mut crate::store::Claims,
+    holder: &str,
+    notes: &mut Vec<String>,
+) -> Result<(), String> {
+    let stale = |c: &Claim| {
+        c.branch == holder
+            && c.pending.is_none()
+            && c.shared.is_none()
+            && c.resource
+                .strip_prefix(PATH)
+                .is_some_and(|p| expansion_in(p).is_some())
+    };
+    let gone: Vec<String> = claims
+        .claims
+        .iter()
+        .filter(|c| stale(c))
+        .map(|c| c.resource.clone())
+        .collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    claims.claims.retain(|c| !stale(c));
+    notes.push(format!(
+        "let go of {} of `{holder}` that held a shell expansion: {}",
+        count(gone.len(), "claim"),
+        gone.join(", ")
+    ));
+    lock.append(
+        Kind::Release {
+            holder: holder.to_owned(),
+            resources: gone,
+            why: "its path held a shell expansion, so it named no file".to_owned(),
+        },
+        writer,
+    )?;
+    lock.write_claims(claims)
+}
+
 /// What [`claim`] did.
 #[derive(Debug, Default)]
 pub struct Claimed {
@@ -375,6 +456,8 @@ pub fn claim(
     wanted: &[Wanted],
 ) -> Result<Claimed, ClaimError> {
     writer.on_branch()?;
+    // Every writer of a claim comes through here (ticket 0128).
+    refuse_expansions(wanted)?;
     let mut done = Claimed {
         notes: sweep(store, root, writer)?,
         ..Claimed::default()
@@ -550,6 +633,7 @@ fn first_phase(
     let open = open_starts(&events);
     let item = open_item(&open, &holder).cloned();
     let mut claims = lock.claims()?;
+    let_go_of_expansions(lock, writer, &mut claims, &holder, &mut done.notes)?;
 
     let mut refusals = held_elsewhere(&claims.claims, wanted, &holder);
     for h in &mut refusals {
