@@ -628,6 +628,22 @@ function roomWant(r: Room, least: Least): number {
   return Math.min(bandRoom(1), Math.max(ROOM_MIN, NAME.left + NAME.right + badgeWidth(r) + word + 1, 2 * PAD + Math.max(1, desks) * least.w))
 }
 
+/**
+ * The width a room asks so its name takes at most `lines` lines beside
+ * its badge (0161), never under `roomWant`: the least units its name's
+ * lines need, found by halving.
+ */
+function roomWantLines(r: Room, least: Least, lines: number): number {
+  const fixed = NAME.left + NAME.right + badgeWidth(r) + 1
+  let [lo, hi] = [0, nameTextWidth(r.name) + 1]
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2
+    if (nameLines(r.name, mid).length <= lines) hi = mid
+    else lo = mid
+  }
+  return Math.max(roomWant(r, least), Math.min(bandRoom(1), fixed + hi))
+}
+
 /** Whether `list` fits one row of rooms, each at the width it asks. */
 function fitsBand(list: Room[], least: Least): boolean {
   return list.reduce((sum, r) => sum + roomWant(r, least), 0) <= bandRoom(list.length) + 1e-9
@@ -663,7 +679,17 @@ function intoBands(list: Room[], least: Least): Room[][] {
 function band(list: Room[], least: Least): Band {
   // A room is never so narrow that a worker's emote covers its name.
   const weights = list.map(r => Math.max(1.4, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
+  // A room asks for its name on two lines where the row has the room,
+  // then on one, else only its longest word (0161): a badge never leaves
+  // a name one word to a line beside empty space.
+  const room = bandRoom(list.length)
   const wants = list.map(r => roomWant(r, least))
+  for (const lines of [2, 1]) {
+    list.forEach((r, i) => {
+      const ask = roomWantLines(r, least, lines)
+      if (wants.reduce((sum, w) => sum + w, 0) - wants[i]! + ask <= room + 1e-9) wants[i] = Math.max(wants[i]!, ask)
+    })
+  }
   const held = list.map(() => false)
   let widths = wants
   for (let pass = 0; pass <= list.length; pass++) {

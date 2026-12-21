@@ -721,3 +721,18 @@ test('the map draws no spoke between the hub and a room, and still the talking t
   }
   expect(mapSvg(SKETCH, USUAL)).toContain('stroke-dasharray="4 4"')
 })
+
+test('a long room name beside its badge wraps to at most two lines at 606 px, and never runs under the badge at 240 (0161)', async () => {
+  const long = 'Watching and claims and landing'
+  for (const base of [ROOM_BESIDE[0]!, ROOM_BESIDE[1]!]) {
+    const g = base.runs[0]!.group
+    const board = { ...base, runs: base.runs.map(r => (r.group === g ? { ...r, group: long } : r)), groups: base.groups.map((x, i) => (i === 0 ? { ...x, name: long } : x)) }
+    for (const width of [MAP_MIN, 606]) {
+      const placed = placeMap(board, width).rooms.find(r => r.room.name === long)!
+      if (width === 606) expect(placed.label.lines.length).toBeLessThanOrEqual(2)
+      expect(placed.label.lines.length).toBeLessThan(long.split(' ').length)
+      const right = placed.badge.length === 0 ? placed.box.x + placed.box.w - 6 : placed.badge[0]!.box.x - 3
+      for (const line of placed.label.lines) expect(placed.box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(right + 1e-9)
+    }
+  }
+})

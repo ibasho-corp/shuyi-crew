@@ -117,4 +117,9 @@ Not what a reader might expect: the ticket's cap read "9+" past 99; it
 is drawn "99+", the three characters its own acceptance line allows
 ("9+" for 100 would read as a smaller number).
 
+After Nick's look at the preview: a band now gives each room the width
+its name needs on two lines, then on one, where the row has it, before
+sharing the rest by desks; so a badge never leaves a long name one word
+to a line beside empty space.
+
 Follow-ups: none
