@@ -105,6 +105,32 @@ here`; in `--json`, `clock.watch`, an age like the run's, or `null`. A
 watcher that died shows as an age that keeps growing, never as no
 conflicts.
 
+After those lines come what a conductor's run leaves behind (ticket
+0142), each only when there is one, and none of it in the digest:
+
+```text
+clock        kept 0007: .worktrees/0007 (212 MiB), E91 errored:tool, its run open
+clock        detached land 0009: running for 4m10s (journal:E120), log .git/shuyi-crew/detached/0009-land-1797762123.log
+clock        backstop 0003: 412 of 500 tool calls
+```
+
+- `kept`: the worktree of a start `step` made that no session works in
+  now, and that still exists: an item that failed, was capped, is held
+  by a blocking problem, or landed with a worktree git wouldn't remove.
+  Its disk use is counted on the spot (up to 200,000 entries; past
+  that the size reads `at least`), at most 6 rows, then a count of the
+  rest. Nothing removes one but `step`, for a landed item, with `git
+  worktree remove` and never `--force`.
+- `detached`: a landing started with `land --detach`
+  ([`land.md`](land.md)) that hasn't journaled its finish: `running`,
+  or `gone` when its process ended with none.
+- `backstop`: an open run's backstop, used against its limit, where its
+  harness's row in `harnesses.ron` sets one: what its sessions' `usage`
+  events reported, or `none reported`.
+
+In `--json` they are `clock.kept` (with `bytes`), `clock.kept_more`,
+`clock.detached` and `clock.backstops`, each left out when empty.
+
 The subscription's usage window, where the harness reports it
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)), shows the
 same way, outside the digest since its times move: in text, a `usage`

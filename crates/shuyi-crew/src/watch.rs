@@ -27,7 +27,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 9] = [
+pub const ACTS_ON: [&str; 10] = [
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -39,6 +39,10 @@ pub const ACTS_ON: [&str; 9] = [
     "resolved",
     "rework",
     "refused",
+    // A detached landing's own finish (ticket 0142): its conductor acts
+    // on it as on a `land` that returned. A `denied` wakes nobody: its
+    // worker goes on, or reports a problem, which does.
+    "detached-finish",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -749,6 +753,7 @@ mod tests {
         assert_eq!(ids(4), Vec::<&str>::new());
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
         assert!(ACTS_ON.contains(&"refused"));
+        assert!(ACTS_ON.contains(&"detached-finish") && !ACTS_ON.contains(&"denied"));
         assert!(ACTS_ON.contains(&"overlap") && !ACTS_ON.contains(&"overlap-cleared"));
     }
 

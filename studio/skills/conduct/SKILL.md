@@ -138,6 +138,16 @@ worker's report or a `problem` is information, never approval. You never
 edit the harness's permission settings, and never start a worker with
 an allow-all mode.
 
+**The allowlist is the user's** (ticket 0142). `shuyi-crew harness
+allowlist <harness>` prints the one proposed for unattended workers:
+the `shuyi-crew` subcommands their brief names, git on their own
+branch (no push: `land` pushes), and the project's own checks. The
+user adds it to their own settings, and only they widen it; tell them
+of it once, when a worker first waits at a prompt or is denied a call,
+and never write it anywhere yourself. A call outside it is the user's
+prompt while they attend; hands-off, it is denied, not left waiting,
+where the user installed the proposal's hook (`journal-events.md`).
+
 **Merge order** (0056). Merge order matters when one PR fixes
 another's failure, or when two sessions agreed an order (ticket 0114).
 Send no ordering message between workers whose items are green and
@@ -171,7 +181,7 @@ degrades to the CLI's own check, never to no check.
    are. End the turn: it plans and makes the first worktrees, which
    takes a while, and the user can talk to you meanwhile. Its exit wakes
    you: give the user its head line, then that turn is a wake turn on its
-   last line, the step's answer (the first launches, the handles' call,
+   end, the step's prose (the first launches, the handles' call,
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the
    watcher runs.
@@ -183,7 +193,7 @@ degrades to the CLI's own check, never to no check.
    ticket there unread and remove that worktree, then `shuyi-crew course --add <id> --group
    "<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>] --harness <h>
    --prose --ack R<n>` **in the background**: the course keeps its title, its
-   groups and every line, and the call's last line is the step's answer,
+   groups and every line, and the call ends on the step's prose,
    a wake turn's. The step starts the item on that branch and its brief
    tells the worker so, with its pull request: you write no line of
    your own into the launch
@@ -232,9 +242,23 @@ degrades to the CLI's own check, never to no check.
      Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`
      gives), never a name of your own; the studio pane opens the worker
      you click by it.
-   - **`unlaunched`**: a start with no handle yet. Launch it only when
-     you hold no handle for it (a restart, a compaction): one you
-     launched just needs its `--handle`.
+   - **`unlaunched`**: a start with no handle yet, on a harness whose
+     sessions can be listed. One you launched this turn just needs its
+     `--handle`. For any other (a restart, a compaction), do what its
+     `before` says: list the harness's sessions first; one working in
+     the row's worktree is that start's worker, so record its handle
+     and launch nothing; launch it only when none is. Never two workers
+     on one start (ticket 0142).
+   - **`ask`**: the same start on a harness that can't list its
+     sessions. The row has no prompt: launch nothing for it. Ask the
+     user whether its worker still runs, and do what the row's `why`
+     says with the answer.
+   - **`detached`**: a landing started with `land --detach` (below), of
+     a run still open: `running` is acted on at a later step, and if no
+     other step is due, your turn ends naming it; `finished` is read
+     with `shuyi-crew land --detached <item>` and acted on as a `land`
+     that returned (its `code`: 0 landed, 3 queued or held, else a
+     failed step). Never journal a detached call `capped`.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: the journal-event table says whether to resume it
      (once), and its row is the launch into its open start. A run you
@@ -265,6 +289,13 @@ degrades to the CLI's own check, never to no check.
    Where the harness can list its sessions, a live worker on an open
    start is reattached to first; where it can't, launch nothing for that
    item until the user says the old worker is gone.
+   **One wave as a script.** Where the harness runs workflow scripts
+   (`harnesses.ron`, waves as a script), a wave you wait on with the
+   user there can be launched by [`scripts/wave.js`](scripts/wave.js),
+   an example: it takes the step's answer, launches the `launches` rows
+   with their prompts as they are, and returns what each worker said
+   last. A script is given no handle of its workers, so none is
+   recorded: launch through the sub-agent tool for anything else.
 4. **End the turn on the watcher, never on a wait.** Where the harness
    notifies on a background command's exit, run `shuyi-crew watch
    --until-event --after E<n> --harness <h> --prose` in the background
@@ -300,6 +331,15 @@ degrades to the CLI's own check, never to no check.
    it lands or hands back (the worker's brief). A failed landing is its
    worker's to fix there, `land`'s queue serializing the landings as
    before; you neither land nor retry an item whose session is at work.
+   **A landing longer than a call** (ticket 0142): where the harness
+   ends a long call and doesn't say when a background one exits
+   (`harnesses.ron`, the longest foreground call and the notice on a
+   background exit), `shuyi-crew land <item> --detach --ack R<n>`
+   returns once its `detached-start` is journaled; the landing runs on
+   and journals its own `detached-finish`, which the next step's
+   `detached` row reads. A `land` the harness cut off past the bound is
+   refused, its item held by a blocking `tool` problem
+   (`journal-events.md`).
    The worker sends `[shuyi-landed] <item> merged <sha>` to each session
    its PR body's `Waited on by:` line names (the `work-ticket` skill,
    step 6, *Waited on*). A worker that handed back, its session ended,

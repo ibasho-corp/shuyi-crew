@@ -902,11 +902,14 @@ export const register: Register = on => {
               </Box>
             ))}
           </Box>
+          {/* Only the states some piece is in; no row with nothing to draw (0156). */}
+          {legendItems(now).length > 0 && (
           <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0}>
             {legendItems(now).map((item, i) => (
               <Svg key={`legend-${i}`} source={item.source} alt={item.alt} width={item.width} height={CHIP_HEIGHT} />
             ))}
           </Box>
+          )}
         </Box>
         <Box flexDirection="column">
           <Text dimColor>Up next</Text>

@@ -40,6 +40,9 @@ pub struct Place<'a> {
     /// The `main` it lands on, which it merges when told (`origin/main`
     /// for a project landing by pull request).
     pub main: &'a str,
+    /// For a run a fresh worker takes over, how its last session ended
+    /// (ticket 0142); `None` for a run's first worker.
+    pub ended: Option<&'a str>,
     /// The branch was given as the item joined the course (ticket 0120):
     /// it already carries the item.
     pub given: Option<Given>,
@@ -120,6 +123,21 @@ pub fn scored_line(items: &[ScoredAgainst], main: &str) -> Option<String> {
     ))
 }
 
+/// The line of a brief whose worker takes a run over (ticket 0142): the
+/// session before it ended (`ended`, as the journal has it) with the
+/// start open, at a compaction, a limit or a hand-back. It goes on from
+/// the progress note and the branch, and redoes nothing committed.
+pub fn take_over_line(ended: &str, main: &str) -> String {
+    format!(
+        "- **You take this run over.** The session before you ended ({ended}) with the work \
+         unfinished; its start, branch, worktree and claims are yours now. Before anything \
+         else after your pack, read the ticket's `## Progress` and the branch's own commits \
+         (`git log {main}..HEAD`), and `git status` for what it left uncommitted. Go on from \
+         there: redo nothing already committed, and announce again only if you edit a file \
+         the note doesn't name."
+    )
+}
+
 /// A worker's launch prompt (ticket 0102): the typed skill command and
 /// the file its brief is in, on one line (ticket 0122). Every word of it
 /// is written out in the conductor's turn, so the brief, the data line
@@ -158,6 +176,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         branch,
         scored_against,
         main,
+        ended,
         given,
     } = place;
     let slots = launch.slots;
@@ -176,6 +195,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              `{item}`. Its start is written ({start}); never start another."
         ),
     ];
+    lines.extend(ended.map(|ended| take_over_line(ended, main)));
     lines.extend(given);
     lines.extend(scored_line(scored_against, main));
     lines.extend([
@@ -331,6 +351,7 @@ mod prompt_tests {
             branch: "t0007-x",
             scored_against: &[],
             main: "origin/main",
+            ended: None,
             given: None,
         };
         let prompt = worker_brief(place, &launch);
@@ -434,6 +455,7 @@ mod prompt_tests {
             branch: "t0007-x",
             scored_against: &scored,
             main: "origin/main",
+            ended: None,
             given: None,
         };
         let brief = worker_brief(place, &launch);

@@ -333,3 +333,118 @@ fn every_hand_back_is_a_few_prose_lines_with_a_file_for_the_detail() {
     }
     // The brief file `step` writes says the same: `conduct.rs`'s own test.
 }
+
+/// The words after each `marker` in `text`, cut at the first character
+/// that isn't a letter, a digit, `-` or `_`.
+fn words_after<'a>(text: &'a str, marker: &str) -> Vec<&'a str> {
+    text.match_indices(marker)
+        .map(|(at, _)| {
+            let rest = &text[at + marker.len()..];
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+                .unwrap_or(rest.len());
+            &rest[..end]
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Ticket 0142: the skill's example Claude Code workflow script is read
+/// here, in CI. It begins with its `meta`; it reads only what `step`'s
+/// answer holds (each field against `step.v1.json`); it names only
+/// subcommands `shuyi-crew` has; it launches the `launches` rows alone,
+/// each `prompt` as it is; and it holds nothing that allows every call,
+/// forces anything, or a script can't run.
+#[test]
+fn the_example_workflow_script_reads_a_step_answer_and_launches_its_rows_as_they_are() {
+    let script = read(&skill().join("scripts/wave.js")).replace("\r\n", "\n");
+    let main = read(&skill().join("SKILL.md"));
+    assert!(
+        main.contains("](scripts/wave.js)"),
+        "SKILL.md doesn't name the script"
+    );
+
+    // A workflow script begins with its `meta`, a plain literal.
+    assert!(script.starts_with("export const meta = {\n"), "{script}");
+    let meta = &script[..script.find("\n}\n").unwrap_or(0)];
+    for field in ["name: '", "description: '", "phases: ["] {
+        assert!(meta.contains(field), "no `{field}` in its meta: {meta}");
+    }
+    assert!(!meta.contains('$') && !meta.contains('`'), "{meta}");
+    // Each `phase()` it calls is one its meta names.
+    let phases = words_after(&script, "phase('");
+    assert!(!phases.is_empty(), "it calls no phase");
+    for phase in phases {
+        assert!(meta.contains(&format!("title: '{phase}'")), "{phase}");
+    }
+
+    // What it reads of the answer is in the answer's schema.
+    let schema = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas/step.v1.json"));
+    let schema: serde_json::Value = serde_json::from_str(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let lists = words_after(&script, "answer.");
+    assert!(lists.contains(&"launches"), "{lists:?}");
+    for list in &lists {
+        assert!(
+            schema["properties"].get(*list).is_some(),
+            "`answer.{list}` isn't in step.v1.json"
+        );
+    }
+    assert!(
+        script.contains("answer.schema !== 'shuyi-crew/step/v1'"),
+        "it takes any answer"
+    );
+    let launch = &schema["$defs"]["launch"]["properties"];
+    let fields = words_after(&script, "row.");
+    for field in ["prompt", "model", "effort", "item", "start"] {
+        assert!(fields.contains(&field), "it reads no `row.{field}`");
+    }
+    for field in fields {
+        assert!(
+            launch.get(field).is_some(),
+            "`row.{field}` isn't a launch row's"
+        );
+    }
+
+    // Every subcommand it names is one `shuyi-crew` has.
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .arg("--help")
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let help =
+        String::from_utf8_lossy(&help.stdout).into_owned() + &String::from_utf8_lossy(&help.stderr);
+    let named = words_after(&script, "shuyi-crew ");
+    assert!(named.contains(&"step"), "{named:?}");
+    for sub in named {
+        assert!(
+            help.contains(&format!("shuyi-crew {sub} ")),
+            "`shuyi-crew {sub}` isn't a subcommand"
+        );
+    }
+
+    // It launches the `launches` rows alone, each prompt as it is, in the
+    // worktree the step made.
+    assert_eq!(script.matches("agent(").count(), 1, "one launch site");
+    assert!(script.contains("agent(row.prompt, {"), "{script}");
+    assert!(
+        script.contains("const rows = answer.launches || []"),
+        "{script}"
+    );
+    for never in [
+        "row.prompt +",
+        "${row.prompt}",
+        "isolation",
+        "bypassPermissions",
+        "dangerously",
+        "dontAsk",
+        "permission-mode",
+        "--force",
+        "Date.now",
+        "Math.random",
+        "new Date",
+        "require(",
+        "import ",
+        "process.",
+    ] {
+        assert!(!script.contains(never), "`{never}` in the script");
+    }
+}
