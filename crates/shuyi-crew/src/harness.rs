@@ -370,6 +370,10 @@ pub struct Launch {
     pub budget_line: String,
     /// [`DATA_LINE`].
     pub data_line: &'static str,
+    /// The pair's other word, when the matrix doesn't know it and the role
+    /// passed it over: named, so a typo is seen (ticket 0180).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// The brief's sentence on sub-agents for an item that reserved `slots`:
@@ -453,9 +457,11 @@ pub fn role(name: &str) -> Result<Role, String> {
 /// when the project has no such key).
 ///
 /// A member of the pair whose word has no argument checked for the
-/// harness is unavailable, and the role takes the other (the roles'
-/// rule); with neither, or a word the matrix doesn't know, it is an
-/// error naming the ticket and the known words.
+/// harness, or that the matrix doesn't know, is unavailable, and the role
+/// takes the other (the roles' rule, ticket 0180); an unknown word the
+/// role passed over is named in the launch's `note`, so a typo is seen.
+/// With neither member mapped it is an error naming each unknown word,
+/// the ticket and the known words.
 pub fn launch(
     harnesses: &Harnesses,
     harness: &str,
@@ -474,29 +480,43 @@ pub fn launch(
         )
     })?;
     let effort = Effort::of_ticket(item, effort)?;
-    // A word the matrix doesn't know is an error, whichever member it is.
-    for word in [&pair.first, &pair.second] {
-        if !harnesses.words().contains(&word.as_str()) {
-            return Err(harnesses
-                .model_arg(harness, item, word)
-                .err()
-                .unwrap_or_default());
-        }
-    }
+    // A word the matrix doesn't know is unavailable, as a known word with
+    // no argument here is: the role takes the other member (ticket 0180).
+    let unknown: Vec<&str> = [pair.first.as_str(), pair.second.as_str()]
+        .into_iter()
+        .filter(|word| !harnesses.words().contains(word))
+        .collect();
     let mapped = |word: &str| harnesses.model_arg(harness, item, word).is_ok();
     let available = Available {
         first: mapped(&pair.first),
         second: mapped(&pair.second),
     };
     let Some(assigned) = roles::assign(role, &pair, effort, available, None) else {
-        // Neither member maps: the first's error names the ticket and the
-        // words.
-        return Err(harnesses
-            .model_arg(harness, item, &pair.first)
-            .err()
-            .unwrap_or_default());
+        // Neither member maps: each unknown word's error, else the
+        // first's, names the ticket and the words.
+        let words: Vec<&str> = if unknown.is_empty() {
+            vec![pair.first.as_str()]
+        } else {
+            unknown
+        };
+        return Err(words
+            .into_iter()
+            .filter_map(|word| harnesses.model_arg(harness, item, word).err())
+            .collect::<Vec<_>>()
+            .join("; "));
     };
     let mapping = harnesses.model_arg(harness, item, &assigned.model)?;
+    let note = unknown
+        .iter()
+        .find(|word| **word != assigned.model)
+        .map(|word| {
+            format!(
+                "ticket {item}'s model word `{word}` isn't in harnesses.ron, so `{harness}` \
+                 launches its other word, `{}`: the known words are {}",
+                assigned.model,
+                harnesses.words().join(", ")
+            )
+        });
     let slots = agents.unwrap_or(1).max(1);
     Ok(Launch {
         item: item.to_owned(),
@@ -512,6 +532,7 @@ pub fn launch(
         subagents_line: subagents_line(slots),
         budget_line: budget_line(h),
         data_line: DATA_LINE,
+        note,
     })
 }
 
@@ -714,6 +735,88 @@ mod tests {
             "{err}"
         );
         assert!(h.harness("vim").is_err());
+    }
+
+    /// The engine's two pairs of 2026-12-21, which `step` refused (0180).
+    #[test]
+    fn the_engines_pairs_launch_their_claude_word() {
+        let h = matrix();
+        for (pair, word, arg) in [
+            (
+                "sonnet-5.5 / gpt-6.2-sol",
+                "sonnet-5.5",
+                "claude-sonnet-5-5",
+            ),
+            ("opus-5.5 / gpt-6.2-sol", "opus-5.5", "claude-opus-5-5"),
+        ] {
+            let l = launch(
+                &h,
+                "claude-code",
+                "4052",
+                pair,
+                "medium",
+                None,
+                Role::Worker,
+            )
+            .unwrap_or_else(|e| panic!("{pair}: {e}"));
+            assert_eq!((l.model_word.as_str(), l.model.as_str()), (word, arg));
+            assert_eq!(l.note, None, "{pair}: both words are known");
+        }
+    }
+
+    #[test]
+    fn an_unknown_openai_word_is_passed_over_with_a_note() {
+        let h = matrix();
+        let l = launch(
+            &h,
+            "claude-code",
+            "0042",
+            "sonnet-5.5 / gpt-9-typo",
+            "high",
+            None,
+            Role::Worker,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(l.model, "claude-sonnet-5-5");
+        let note = l.note.unwrap_or_default();
+        assert!(note.contains("ticket 0042"), "{note}");
+        assert!(note.contains("`gpt-9-typo`"), "{note}");
+        assert!(note.contains("`sonnet-5.5`"), "{note}");
+    }
+
+    #[test]
+    fn an_unknown_claude_word_on_claude_code_is_refused_by_name() {
+        let h = matrix();
+        let err = launch(
+            &h,
+            "claude-code",
+            "0042",
+            "sonnet-9 / gpt-6.2-sol",
+            "high",
+            None,
+            Role::Worker,
+        )
+        .err()
+        .unwrap_or_default();
+        assert!(err.contains("ticket 0042"), "{err}");
+        assert!(err.contains("`sonnet-9`"), "{err}");
+        assert!(err.contains("sonnet-5.5"), "{err}");
+        // Both unknown: each is named.
+        let err = launch(
+            &h,
+            "claude-code",
+            "0042",
+            "sonnet-9 / gpt-9",
+            "high",
+            None,
+            Role::Worker,
+        )
+        .err()
+        .unwrap_or_default();
+        assert!(
+            err.contains("`sonnet-9`") && err.contains("`gpt-9`"),
+            "{err}"
+        );
     }
 
     #[test]

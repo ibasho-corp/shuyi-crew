@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0180 — `step` starts a ticket on the half its harness runs
@@ -88,19 +88,19 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `harness launch --harness claude-code` on `sonnet-5.5 /
+- [x] `harness launch --harness claude-code` on `sonnet-5.5 /
       gpt-6.2-sol` and on `opus-5.5 / gpt-6.2-sol` gives the Claude
       word's checked argument (`claude-sonnet-5-5` and `claude-opus-5-5`
       if the table on the day says so); on today's `main` both fail.
-- [ ] A pair whose OpenAI word is unknown launches on `claude-code`
+- [x] A pair whose OpenAI word is unknown launches on `claude-code`
       from its Claude word, with a note naming the unknown word (a test).
-- [ ] A pair whose Claude word is unknown, on `claude-code`, is refused
+- [x] A pair whose Claude word is unknown, on `claude-code`, is refused
       naming that word, the ticket and the known words (a test).
-- [ ] `step` in a course on a temp project whose fake `items` lists a
+- [x] `step` in a course on a temp project whose fake `items` lists a
       ticket with `sonnet-5.5 / gpt-6.2-sol` launches it on
       `claude-code` (`tests/conduct.rs`): the regression test for the
       record's refusal, named on the completion notes' `Guard:` line.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -113,11 +113,29 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`harnesses.ron` gains `sonnet-5.5` (`claude-sonnet-5-5`), `haiku-5.5`
+(`claude-haiku-5-5`) and `fable-5.2` (`claude-fable-5-2`), each
+checked 2026-12-21 against the `claude-api` skill's model table (cached
+2026-11-03), and `gpt-6.2-sol` with no Codex argument. Of that table's
+other rows, only the current model of each line went in; the Mythos
+models (verified organizations only) and the older generations did not.
+`harness::launch` treats a word the matrix doesn't know as unavailable,
+like a known word with no argument there: the role takes the other
+member, and the launch carries a `note` naming the word. Only a pair
+with neither member mapped is refused, naming each unknown word, the
+ticket and the known words. `step` says the note once in its answer's
+`notes` (a `LaunchRow` field that isn't serialized, so `step.v1.json`
+is unchanged). Outside the `Touches:` line: `src/step.rs` (the note
+into `notes`) and `src/harness_cmd.rs` (the `harness launch` help).
+The `conduct.rs` tests sit in one module of their own, with their own
+fixture helpers, as the file is shared with 0175.
+
+Follow-ups: none
+
+Guard: `tests/conduct.rs`'s `a_step_starts_the_half_its_harness_runs`
+(`step` in a course starts `sonnet-5.5 / gpt-6.2-sol` and `opus-5.5 /
+gpt-6.2-sol` on Claude Code, and a pair whose OpenAI word is unknown
+with one note), both failing on the `main` before this fix, and
+`harness.rs`'s `the_engines_pairs_launch_their_claude_word`,
+`an_unknown_openai_word_is_passed_over_with_a_note` and
+`an_unknown_claude_word_on_claude_code_is_refused_by_name`.

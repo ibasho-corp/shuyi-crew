@@ -588,3 +588,185 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
         assert!(table.contains(want), "journal-events.md lacks `{want}`");
     }
 }
+
+/// `step` starts an engine ticket of 2026-12-21 on Claude Code (ticket
+/// 0180): its pair `sonnet-5.5 / gpt-6.2-sol` was refused, the words not
+/// in the matrix; a pair whose `OpenAI` word is unknown starts from its
+/// Claude word, the word named in a note. All in one place, as this file
+/// is shared.
+mod a_step_starts_the_half_its_harness_runs {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use serde_json::{Value, json};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn ok(dir: &Path, args: &[&str]) -> String {
+        let home = dir.with_file_name("home");
+        fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+        let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .args(args)
+            .current_dir(dir)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+        assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    }
+
+    /// `args` with a fresh read id (ticket 3705).
+    fn acked(dir: &Path, args: &[&str]) -> String {
+        let charter = ok(dir, &["charter"]);
+        let read = charter
+            .lines()
+            .find_map(|l| l.strip_prefix("read     "))
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no read id in:\n{charter}"))
+            .to_owned();
+        let mut all = args.to_vec();
+        all.extend(["--ack", &read]);
+        ok(dir, &all)
+    }
+
+    fn print_file(path: &str) -> String {
+        if cfg!(windows) {
+            format!("type {}", path.replace('/', "\\"))
+        } else {
+            format!("cat {path}")
+        }
+    }
+
+    fn ignoring(command: &str, placeholder: &str) -> String {
+        if cfg!(windows) {
+            format!("{command} & rem {placeholder}")
+        } else {
+            format!("{command} # {placeholder}")
+        }
+    }
+
+    /// A project whose fake `items` lists two ready tickets of `pairs`.
+    fn project(name: &str, pairs: [&str; 2]) -> PathBuf {
+        let top = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("conduct")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let dir = top.join("repo");
+        fs::create_dir_all(dir.join("fp")).unwrap_or_else(|e| panic!("{e}"));
+        let write = |file: &str, text: &str| {
+            fs::write(dir.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        let ids = ["0001", "0002"];
+        let items: Vec<Value> = ids
+            .iter()
+            .zip(pairs)
+            .map(|(id, pair)| {
+                json!({"id": id, "title": id, "branch": format!("t{id}-x"),
+                       "model": pair, "effort": "medium"})
+            })
+            .collect();
+        for id in ids {
+            let fp = json!({
+                "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+                "resources": [],
+            });
+            write(&format!("fp/{id}.json"), &fp.to_string());
+        }
+        write("items.txt", &(ids.join("\n") + "\n"));
+        write("graph.json", &json!({ "items": items }).to_string());
+        write("conflicts.json", &json!({"pairs": []}).to_string());
+        let ron = format!(
+            "(\n    version: 1,\n    commands: (\n        items: {:?},\n        \
+             items_none: Some(\"No ticket is ready.\"),\n        footprint: {:?},\n        \
+             conflicts: {:?},\n        graph: Some({:?}),\n        \
+             checks: [\"fixture check --all\"],\n    ),\n    \
+             session: Some((cores: 1, memory_mib: 1, disk_mib: 1)),\n)\n",
+            print_file("items.txt"),
+            print_file("fp/{id}.json"),
+            ignoring(&print_file("conflicts.json"), "{ids}"),
+            print_file("graph.json"),
+        );
+        write("shuyi-crew.ron", &ron);
+        git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+        git(&dir, &["config", "user.name", "test"]);
+        git(&dir, &["config", "user.email", "test@example.invalid"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "--quiet", "-m", "start"]);
+        dir
+    }
+
+    /// The course's first `step` answer, and the launches' items.
+    fn first_step(dir: &Path) -> Value {
+        let said = acked(
+            dir,
+            &[
+                "course",
+                "0001-0002",
+                "--harness",
+                "claude-code",
+                "--agents",
+                "2",
+            ],
+        );
+        let line = said.lines().last().unwrap_or_default();
+        serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {said}"))
+    }
+
+    fn launch_of<'a>(answer: &'a Value, item: &str) -> &'a Value {
+        answer["launches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["item"] == item)
+            .unwrap_or_else(|| panic!("no launch of {item}: {answer}"))
+    }
+
+    /// The regression test for the engine run's refusal (0143's record).
+    #[test]
+    fn the_engines_pairs_start_on_claude_code() {
+        let dir = project(
+            "engine-pairs",
+            ["sonnet-5.5 / gpt-6.2-sol", "opus-5.5 / gpt-6.2-sol"],
+        );
+        let answer = first_step(&dir);
+        assert_eq!(answer["not_started"], json!([]), "{answer}");
+        let sonnet = launch_of(&answer, "0001");
+        assert_eq!(sonnet["model"], "claude-sonnet-5-5", "{sonnet}");
+        assert_eq!(sonnet["model_word"], "sonnet-5.5");
+        let opus = launch_of(&answer, "0002");
+        assert_eq!(opus["model"], "claude-opus-5-5", "{opus}");
+        let notes = answer["notes"].to_string();
+        assert!(!notes.contains("harnesses.ron"), "{notes}");
+    }
+
+    #[test]
+    fn an_unknown_openai_word_starts_with_a_note() {
+        let dir = project(
+            "unknown-openai",
+            ["sonnet-5.5 / gpt-9-typo", "opus-5.5 / gpt-6.2-sol"],
+        );
+        let answer = first_step(&dir);
+        assert_eq!(answer["not_started"], json!([]), "{answer}");
+        assert_eq!(launch_of(&answer, "0001")["model"], "claude-sonnet-5-5");
+        let notes: Vec<&str> = answer["notes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|n| n.contains("`gpt-9-typo`"))
+            .collect();
+        assert_eq!(notes.len(), 1, "{answer}");
+        assert!(notes[0].contains("ticket 0001"), "{notes:?}");
+    }
+}
