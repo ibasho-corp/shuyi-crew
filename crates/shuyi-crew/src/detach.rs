@@ -1,0 +1,426 @@
+//! `land <item> --detach` (ticket 0142, `docs/land.md`): a long call on a
+//! harness that ends a tool call at a time limit and doesn't say when a
+//! background command exits.
+//!
+//! The call returns once its `detached-start` is in the journal. The
+//! landing runs on under a supervisor, a second `shuyi-crew` that holds
+//! none of the caller's streams: it runs the same `land`, its output kept
+//! in a log, and journals the `detached-finish` with its exit code. The
+//! caller reads that finish at its next step (`land --detached <item>`,
+//! `step`, `status`), never by polling. A supervisor that dies with no
+//! finish leaves the step open, for the user to see in `status`; the next
+//! `land` of the item takes its place.
+//!
+//! A detached call's return is never a `capped` finish: its outcome is its
+//! own `detached-finish` (`journal finish` refuses the one while the other
+//! is open).
+
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::process;
+use crate::refusal;
+use crate::store::{Event, Kind, Store, Writer};
+
+/// The supervisor's own argument: `shuyi-crew detached-supervise`. Never
+/// typed: `land --detach` starts it.
+pub const SUPERVISE: &str = "detached-supervise";
+
+/// The `detached-start` event the supervisor answers for; set on the
+/// landing it runs too, which says so that it is no foreground call.
+pub const START: &str = "SHUYI_CREW_DETACHED";
+/// The supervised call's arguments, a JSON array.
+const ARGS: &str = "SHUYI_CREW_DETACHED_ARGS";
+/// The supervised call's item.
+const ITEM: &str = "SHUYI_CREW_DETACHED_ITEM";
+/// The file its output goes to.
+const LOG: &str = "SHUYI_CREW_DETACHED_LOG";
+/// This program, for the launcher that starts the supervisor on Windows.
+#[cfg(windows)]
+const SELF: &str = "SHUYI_CREW_DETACHED_SELF";
+
+/// The one call that detaches.
+pub const LAND: &str = "land";
+
+/// How many of a log's last lines `land --detached` prints.
+const TAIL: usize = 40;
+
+/// A detached step, as the journal has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// Its `detached-start` event.
+    pub start: String,
+    /// When it started, seconds since the Unix epoch.
+    pub at: u64,
+    /// The item.
+    pub item: String,
+    /// The call.
+    pub call: String,
+    /// Its log.
+    pub log: String,
+    /// Its `detached-finish`: the event and the exit code. `None` while it
+    /// is open.
+    pub finish: Option<(String, Option<i32>)>,
+}
+
+impl Step {
+    /// Whether its supervisor still runs, as the record beside its log
+    /// says; `None` when there is no record (not started yet, or gone
+    /// before it wrote one).
+    pub fn alive(&self) -> Option<bool> {
+        let text = fs::read_to_string(holder_path(Path::new(&self.log))).ok()?;
+        let mut parts = text.split_whitespace();
+        let pid = parts.next()?.parse().ok()?;
+        let started = parts.next()?.parse().ok()?;
+        Some(process::alive(pid, started))
+    }
+}
+
+/// The last detached step of each item and call, in the journal's order:
+/// a later `detached-start` of the same item and call takes an earlier
+/// one's place, finished or not.
+pub fn steps(events: &[Event]) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    for e in events {
+        match &e.kind {
+            Kind::DetachedStart { item, call, log } => {
+                steps.retain(|s| !(s.item == *item && s.call == *call));
+                steps.push(Step {
+                    start: e.id.clone(),
+                    at: e.at,
+                    item: item.clone(),
+                    call: call.clone(),
+                    log: log.clone(),
+                    finish: None,
+                });
+            }
+            Kind::DetachedFinish { start, code, .. } => {
+                if let Some(step) = steps.iter_mut().find(|s| s.start == *start) {
+                    step.finish = Some((e.id.clone(), *code));
+                }
+            }
+            _ => {}
+        }
+    }
+    steps
+}
+
+/// The detached steps with no finish.
+pub fn open(events: &[Event]) -> Vec<Step> {
+    steps(events)
+        .into_iter()
+        .filter(|s| s.finish.is_none())
+        .collect()
+}
+
+/// The record of a supervisor, beside its log: its process id and start
+/// time.
+fn holder_path(log: &Path) -> PathBuf {
+    log.with_extension("holder")
+}
+
+/// Starts `words` (a `land <item> ...` call, its `--detach` taken out, its
+/// `--ack` kept) detached, in the worktree `root`: journals its
+/// `detached-start`, starts its supervisor and returns.
+pub fn start(root: &Path, item: &str, words: &[String]) -> Result<ExitCode, String> {
+    let store = Store::open(root)?;
+    let events = store.events()?;
+    if let Some(step) = open(&events)
+        .into_iter()
+        .find(|s| s.item == item && s.call == LAND)
+        && step.alive() == Some(true)
+    {
+        return Err(refusal::text(&format!(
+            "the detached landing of {item} still runs ({}): nothing started.\n\
+             Its output is in {}; read its finish with `shuyi-crew land --detached {item}`.",
+            step.start, step.log
+        )));
+    }
+    let folder = store.dir().join("detached");
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let log = folder.join(format!("{item}-{LAND}-{nanos}.log"));
+    fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
+    let log_text = log.to_string_lossy().replace('\\', "/");
+    let writer = Writer::here(root);
+    let event = store.lock()?.append(
+        Kind::DetachedStart {
+            item: item.to_owned(),
+            call: LAND.to_owned(),
+            log: log_text.clone(),
+        },
+        &writer,
+    )?;
+    let args = serde_json::to_string(words).map_err(|e| e.to_string())?;
+    let env = [
+        (START, event.id.as_str()),
+        (ARGS, args.as_str()),
+        (ITEM, item),
+        (LOG, log_text.as_str()),
+    ];
+    if let Err(why) = launch(&env) {
+        // Nothing runs: the step is closed at once, with no exit code.
+        let closed = store.lock()?.append(
+            Kind::DetachedFinish {
+                item: item.to_owned(),
+                call: LAND.to_owned(),
+                start: event.id.clone(),
+                code: None,
+            },
+            &writer,
+        );
+        return Err(match closed {
+            Ok(_) => format!("the landing couldn't be detached: {why}"),
+            Err(e) => format!(
+                "the landing couldn't be detached: {why}; and {} stays open: {e}",
+                event.id
+            ),
+        });
+    }
+    println!(
+        "detached {}: `land {item}` runs on, its output in {log_text}; it journals its own \
+         finish, which `shuyi-crew land --detached {item}` reads",
+        event.id
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Starts the supervisor, holding none of this process's streams, so the
+/// caller's tool call ends when this process does.
+#[cfg(not(windows))]
+fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+    use std::os::unix::process::CommandExt as _;
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = Command::new(me);
+    command
+        .arg(SUPERVISE)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // Its own process group: a Ctrl-C at the caller doesn't reach it.
+        .process_group(0);
+    // Never waited for: it outlives this process, which is the point
+    // (the one such spawn `deadline`'s guard lets through).
+    command.spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// Starts the supervisor, holding none of this process's streams, so the
+/// caller's tool call ends when this process does.
+///
+/// A child the standard library starts on Windows inherits every
+/// inheritable handle of its parent, the caller's pipes among them, and a
+/// harness waits on those pipes. `Start-Process` starts one that inherits
+/// none (measured, ticket 0142), so the supervisor starts through it.
+#[cfg(windows)]
+fn launch(env: &[(&str, &str)]) -> Result<(), String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let script = format!(
+        "Start-Process -WindowStyle Hidden -FilePath $env:{SELF} -ArgumentList '{SUPERVISE}'"
+    );
+    let mut command = Command::new("powershell.exe");
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .envs(env.iter().copied())
+        .env(SELF, me)
+        .stdin(Stdio::null());
+    // It only starts the supervisor, and returns: a command's deadline.
+    let out = shuyi_crew::deadline::output(
+        &mut command,
+        shuyi_crew::deadline::get().command,
+        "`powershell.exe`",
+    )?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "`Start-Process` failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+/// The supervisor (`shuyi-crew detached-supervise`): runs the call its
+/// environment names, its output in the log, and journals its finish.
+pub fn supervise() -> ExitCode {
+    let read = |name: &str| std::env::var(name).map_err(|_| format!("`{name}` isn't set"));
+    let run = || -> Result<Option<i32>, String> {
+        let (start, item, log) = (read(START)?, read(ITEM)?, PathBuf::from(read(LOG)?));
+        let words: Vec<String> =
+            serde_json::from_str(&read(ARGS)?).map_err(|e| format!("`{ARGS}`: {e}"))?;
+        let root = Path::new(".");
+        let store = Store::open(root)?;
+        let holder = holder_path(&log);
+        let pid = std::process::id();
+        if let Some(started) = process::started(pid) {
+            let _ = fs::write(&holder, format!("{pid} {started}\n"));
+        }
+        let out = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&log)
+            .map_err(|e| format!("{}: {e}", log.display()))?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        // Waited for whole (the one such wait `deadline`'s guard lets
+        // through here): it is the same `land` a caller would run, which
+        // keeps every deadline itself, and nobody waits on this process.
+        let status = Command::new(me)
+            .args(&words)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .status();
+        let code = match &status {
+            Ok(status) => status.code(),
+            Err(_) => None,
+        };
+        let journaled = store.lock().and_then(|locked| {
+            locked.append(
+                Kind::DetachedFinish {
+                    item,
+                    call: LAND.to_owned(),
+                    start,
+                    code,
+                },
+                &Writer::here(root),
+            )
+        });
+        // The holder goes only once the finish is written: without either,
+        // the step would read as still running when nobody runs it.
+        journaled?;
+        let _ = fs::remove_file(&holder);
+        status.map_err(|e| format!("the call couldn't start: {e}"))?;
+        Ok(code)
+    };
+    match run() {
+        Ok(Some(code)) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Ok(None) => ExitCode::FAILURE,
+        Err(why) => {
+            // Its streams go nowhere: the log is where a reader looks.
+            if let Ok(log) = std::env::var(LOG) {
+                let _ = OpenOptions::new().append(true).open(log).and_then(|mut f| {
+                    use std::io::Write as _;
+                    writeln!(
+                        f,
+                        "shuyi-crew: the detached call's supervisor failed: {why}"
+                    )
+                });
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `land --detached <item>`: the item's last detached landing, as its
+/// caller would have seen it in the foreground. Exit 3 while it is open;
+/// else its own exit code, with its output's last lines.
+pub fn read(root: &Path, item: &str) -> Result<ExitCode, String> {
+    let store = Store::open(root)?;
+    let events = store.events()?;
+    let Some(step) = steps(&events)
+        .into_iter()
+        .find(|s| s.item == item && s.call == LAND)
+    else {
+        return Err(format!(
+            "no detached landing of {item} is in the journal: `shuyi-crew land {item} --detach` \
+             starts one"
+        ));
+    };
+    let tail = || -> String {
+        let text = fs::read_to_string(&step.log).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(TAIL)..].join("\n")
+    };
+    match &step.finish {
+        None => {
+            let state = match step.alive() {
+                Some(true) => "still runs",
+                Some(false) => {
+                    "is open, and its process is gone: it wrote no finish; run `land` again"
+                }
+                None => "is open, and no process of it is recorded",
+            };
+            Err(refusal::text(&format!(
+                "the detached landing of {item} ({}) {state}.\nIts output so far is in {}.",
+                step.start, step.log
+            )))
+        }
+        Some((finish, code)) => {
+            println!(
+                "detached {}: `land {item}` finished ({finish}), {}; its output's last lines, \
+                 from {}:",
+                step.start,
+                code.map_or_else(|| "with no exit code".to_owned(), |c| format!("exit {c}")),
+                step.log
+            );
+            println!("{}", tail());
+            Ok(match code {
+                Some(code) => ExitCode::from(u8::try_from(*code).unwrap_or(1)),
+                None => ExitCode::FAILURE,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(id: u64, kind: Kind) -> Event {
+        Event {
+            v: crate::store::VERSION,
+            id: format!("E{id}"),
+            at: id,
+            branch: None,
+            head: None,
+            kind,
+        }
+    }
+
+    fn began(id: u64, item: &str) -> Event {
+        event(
+            id,
+            Kind::DetachedStart {
+                item: item.to_owned(),
+                call: LAND.to_owned(),
+                log: format!("{item}.log"),
+            },
+        )
+    }
+
+    fn ended(id: u64, item: &str, start: u64, code: Option<i32>) -> Event {
+        event(
+            id,
+            Kind::DetachedFinish {
+                item: item.to_owned(),
+                call: LAND.to_owned(),
+                start: format!("E{start}"),
+                code,
+            },
+        )
+    }
+
+    /// A step is open until its own finish, and a later start of the same
+    /// item and call takes its place.
+    #[test]
+    fn a_step_is_open_until_its_finish_or_a_later_start_of_its_item() {
+        let events = [began(1, "a"), began(2, "b"), ended(3, "a", 1, Some(0))];
+        let open_now: Vec<String> = open(&events).into_iter().map(|s| s.start).collect();
+        assert_eq!(open_now, ["E2"]);
+        let all = steps(&events);
+        assert_eq!(all[0].finish, Some(("E3".to_owned(), Some(0))));
+
+        // `b`'s supervisor died with no finish: its next start replaces it.
+        let events = [began(2, "b"), began(4, "b")];
+        let open_now: Vec<String> = open(&events).into_iter().map(|s| s.start).collect();
+        assert_eq!(open_now, ["E4"]);
+        // A finish naming the replaced start closes nothing.
+        let events = [began(2, "b"), began(4, "b"), ended(5, "b", 2, None)];
+        assert_eq!(open(&events).len(), 1);
+    }
+}

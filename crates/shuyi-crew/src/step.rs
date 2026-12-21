@@ -219,10 +219,20 @@ pub struct StepV1 {
     /// The idle runs the plan offers again (a session ended with the start
     /// open): resume one as the conduct skill's journal-event table says.
     pub resume: Vec<LaunchRow>,
-    /// The starts a `step` made whose worker's handle isn't journaled: a
-    /// conductor that holds no handle for one (after a restart or a
-    /// compaction) launches it; one that launched it records the handle.
+    /// The starts a `step` made whose worker's handle isn't journaled, on
+    /// a harness whose sessions can be listed: each row's `before` says to
+    /// list them first. A session working in the row's worktree is its
+    /// worker (the conductor records its handle and launches nothing);
+    /// only when none is does the conductor launch it (ticket 0142).
     pub unlaunched: Vec<LaunchRow>,
+    /// The same starts on a harness whose sessions can't be listed: a
+    /// worker may be running on each, and nothing can tell. No prompt is
+    /// given: the conductor launches nothing for one until the user says
+    /// its worker is gone (ticket 0142).
+    pub ask: Vec<Ask>,
+    /// The detached steps of the open runs (`land --detach`, ticket
+    /// 0142): one still running, or its finish, read here.
+    pub detached: Vec<Detached>,
     /// The items admitted but not started, each with why.
     pub not_started: Vec<NotStarted>,
     /// What else it found, in a line each.
@@ -278,6 +288,38 @@ pub struct Kept {
     pub why: String,
 }
 
+/// A start whose worker may be running, on a harness that can't say.
+#[derive(Debug, Clone, Serialize)]
+pub struct Ask {
+    pub item: String,
+    /// Its `start` event.
+    pub start: String,
+    pub branch: String,
+    pub worktree: String,
+    /// What to ask the user, and what to do with each answer.
+    pub why: String,
+}
+
+/// A detached step of an open run.
+#[derive(Debug, Clone, Serialize)]
+pub struct Detached {
+    pub item: String,
+    /// The call: `land`.
+    pub call: String,
+    /// Its `detached-start` event.
+    pub start: String,
+    /// Where its output goes.
+    pub log: String,
+    /// `running`, `finished`, or `gone` (its process ended and journaled
+    /// no finish).
+    pub state: &'static str,
+    /// A finished one's exit code; `None` while it runs, and for one a
+    /// signal ended.
+    pub code: Option<i32>,
+    /// What to do with it.
+    pub next: String,
+}
+
 /// An item admitted, not started.
 #[derive(Debug, Clone, Serialize)]
 pub struct NotStarted {
@@ -314,6 +356,10 @@ pub struct LaunchRow {
     /// <why>`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<String>,
+    /// What to do before sending `prompt`, on an `unlaunched` row: its
+    /// worker may be running already (ticket 0142).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
 }
 
 /// Runs `step` or `journal sessions` in the conductor's checkout `root`,
@@ -443,14 +489,24 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
                 made.insert(row.start.clone());
                 answer.launches.push(*row);
             }
-            Ok(Started::Resume(row)) => answer.resume.push(*row),
+            Ok(Started::Resume(mut row)) => {
+                // A conductor gone between this launch and its `journal
+                // sessions` would be offered the same resume again: where
+                // the harness lists its sessions, it looks there first.
+                if lists_sessions(&matrix, &row.harness) {
+                    row.before = Some(before_line(&row.item, &row.worktree));
+                }
+                answer.resume.push(*row);
+            }
             Err(why) => answer.not_started.push(NotStarted { item, why }),
         }
     }
     let events = store.events()?;
     for start in open_starts(&events) {
         let Kind::Start {
-            harness: Some(_), ..
+            harness: Some(launched_on),
+            worktree,
+            ..
         } = &start.kind
         else {
             continue;
@@ -459,16 +515,117 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         {
             continue;
         }
+        let item = start_item(start).map_or("", String::as_str);
+        // A start with no handle is a worker never launched, or one whose
+        // conductor was gone before it recorded the handle: the harness
+        // it was launched on says which, where it can (ticket 0142).
+        if !lists_sessions(&matrix, launched_on) {
+            answer.ask.push(Ask {
+                item: item.to_owned(),
+                start: start.id.clone(),
+                branch: start.branch.clone().unwrap_or_default(),
+                worktree: worktree.clone(),
+                why: ask_why(item, &start.id, launched_on),
+            });
+            continue;
+        }
         match starter.row_of(start, false, None) {
-            Ok(row) => answer.unlaunched.push(row),
+            Ok(mut row) => {
+                row.before = Some(before_line(item, worktree));
+                answer.unlaunched.push(row);
+            }
             Err(why) => answer.notes.push(format!(
-                "{}'s start {} has no handle, and no launch can be made of it: {why}",
-                start_item(start).map_or("", String::as_str),
+                "{item}'s start {} has no handle, and no launch can be made of it: {why}",
                 start.id
             )),
         }
     }
+    answer.detached = detached(&events);
     Ok((answer, planned))
+}
+
+/// Whether the harness `name` can list its sessions, as the matrix has
+/// it: only a `Known` cell is leaned on, and an unknown harness can't.
+pub fn lists_sessions(matrix: &Harnesses, name: &str) -> bool {
+    matrix
+        .harness(harness::canonical(name))
+        .is_ok_and(|h| h.has(harness::Row::ListAndStopSessions))
+}
+
+/// An `unlaunched` row's `before`: look for its worker first.
+fn before_line(item: &str, worktree: &str) -> String {
+    format!(
+        "This start has no handle on it: its worker was never launched, or it runs and its \
+         handle was lost with the conductor before it. List the harness's sessions first. \
+         One working in `{worktree}` is this start's worker: record it (`shuyi-crew journal \
+         sessions --handle {item}=<its handle>`) and launch nothing. Only when none is, send \
+         `prompt` and record the new handle. Never have two workers on one start."
+    )
+}
+
+/// An `ask` row's `why`.
+fn ask_why(item: &str, start: &str, harness: &str) -> String {
+    format!(
+        "{item}'s start {start} has no handle on it, and {harness} can't list its sessions: a \
+         worker may be running on it, and nothing here can tell. Launch nothing for it. Ask \
+         the user whether that worker still runs. If it does, record it (`shuyi-crew journal \
+         sessions --handle {item}=<its handle>`); once the user says it is gone, end its \
+         session in the journal (`shuyi-crew journal finish {item} ended-unfinished --start \
+         {start} --why \"its worker was lost with the conductor\"`), and the next step \
+         offers the run again under `resume`."
+    )
+}
+
+/// The detached steps of the open runs: the last of each item's, and only
+/// one its open run started (journaled after that run's start), never an
+/// earlier run's of the same item.
+fn detached(events: &[Event]) -> Vec<Detached> {
+    let at = |id: &str| events.iter().position(|e| e.id == id);
+    let open: BTreeMap<&str, Option<usize>> = open_starts(events)
+        .into_iter()
+        .filter_map(|s| start_item(s).map(|item| (item.as_str(), at(&s.id))))
+        .collect();
+    crate::detach::steps(events)
+        .into_iter()
+        .filter(|s| {
+            open.get(s.item.as_str())
+                .is_some_and(|start| at(&s.start) > *start)
+        })
+        .map(|s| {
+            let (state, code) = match (&s.finish, s.alive()) {
+                (Some((_, code)), _) => ("finished", *code),
+                (None, Some(false)) => ("gone", None),
+                (None, _) => ("running", None),
+            };
+            let item = &s.item;
+            let next = match (state, code) {
+                ("running", _) => "It runs on: act on it at a later step, and if no other step \
+                                   is due, end the turn naming it. Never journal it `capped`."
+                    .to_owned(),
+                ("finished", Some(0)) => format!(
+                    "It ended well: `shuyi-crew land --detached {item}` prints what it said."
+                ),
+                ("finished", _) => format!(
+                    "It ended with a failure or a hold: `shuyi-crew land --detached {item}` \
+                     prints its exit code and its last lines; act on them as on a `land` in \
+                     the foreground."
+                ),
+                _ => format!(
+                    "Its process is gone and it journaled no finish: read its log, then land \
+                     {item} again, detached."
+                ),
+            };
+            Detached {
+                item: s.item,
+                call: s.call,
+                start: s.start,
+                log: s.log,
+                state,
+                code,
+                next,
+            }
+        })
+        .collect()
 }
 
 /// The clone's step lock, held until dropped.
@@ -1113,6 +1270,7 @@ fn row(
             branch,
             scored_against,
             main: &report::target(starter.config),
+            ended: ended.as_deref(),
             given,
         },
         launch,
@@ -1141,6 +1299,7 @@ fn row(
         prompt,
         brief,
         ended,
+        before: None,
     })
 }
 

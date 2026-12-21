@@ -43,7 +43,7 @@ use crate::store::{Kind, LandHolder, LandLock, Store, Writer, open_starts, start
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
-\x20 shuyi-crew land <item> [--every <seconds>] [--wait <seconds>]
+\x20 shuyi-crew land <item> [--every <seconds>] [--wait <seconds>] [--detach]
                                   land <item>, this branch: take the land
                                   lock, rebase, run the land steps and
                                   checks of the shuyi-crew.ron of the main
@@ -52,7 +52,16 @@ pub const HELP: &str = "\
                                   main. While another landing holds the
                                   lock, it returns at once, exit 3, queued,
                                   saying what frees it; --wait waits at most
-                                  that long, looking every <seconds> (10)
+                                  that long, looking every <seconds> (10).
+                                  --detach, on a harness that ends a long
+                                  call and doesn't say when a background
+                                  one exits: return once the landing's
+                                  detached-start is journaled; it runs on
+                                  and journals its own detached-finish
+  shuyi-crew land --detached <item>
+                                  read <item>'s last detached landing: exit
+                                  3 while it runs, else its own exit code
+                                  and its output's last lines
   shuyi-crew land --break         free the land ref of a lander gone before
                                   its push (one on another machine)
   shuyi-crew floor push-main <yes|no>
@@ -107,7 +116,12 @@ pub enum Args {
         every: u64,
         /// Seconds to wait at most; `None`, as long as it takes.
         wait: Option<u64>,
+        /// Return once the landing's start is journaled (ticket 0142):
+        /// `main` starts it detached, and this module never sees it set.
+        detach: bool,
     },
+    /// Read an item's last detached landing.
+    Detached(String),
     /// Free a land ref taken before its push.
     Break,
     /// Record the floor answer to `push-main`.
@@ -121,6 +135,8 @@ pub enum Args {
 pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
     Some(match words {
         ["land", "--break"] => Ok(Args::Break),
+        ["land", "--detached", item] => check_id(item).map(|()| Args::Detached((*item).to_owned())),
+        ["land", "--detached", ..] => Err("`land --detached` takes an item".to_owned()),
         ["land", item, flags @ ..] if !item.starts_with("--") => land_flags(item, flags),
         ["land", ..] => Err("`land` takes an item, or `--break`".to_owned()),
         ["floor", "push-main", answer @ ("yes" | "no")] => Ok(Args::Floor((*answer).to_owned())),
@@ -133,7 +149,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
 
 fn land_flags(item: &str, mut flags: &[&str]) -> Result<Args, String> {
     check_id(item)?;
-    let (mut every, mut wait) = (10, None);
+    let (mut every, mut wait, mut detach) = (10, None, false);
     // A number of seconds no clock can add (`u64::MAX`) is refused here,
     // so no deadline below overflows.
     let seconds = |flag: &str, n: &str| {
@@ -149,7 +165,12 @@ fn land_flags(item: &str, mut flags: &[&str]) -> Result<Args, String> {
                     item: item.to_owned(),
                     every,
                     wait,
+                    detach,
                 });
+            }
+            ["--detach", rest @ ..] => {
+                detach = true;
+                rest
             }
             ["--every", n, rest @ ..] => {
                 every = seconds("--every", n)?;
@@ -168,7 +189,9 @@ fn land_flags(item: &str, mut flags: &[&str]) -> Result<Args, String> {
 pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String> {
     let store = Store::open(root)?;
     match args {
-        Args::Land { item, every, wait } => land(
+        Args::Land {
+            item, every, wait, ..
+        } => land(
             root,
             config,
             &store,
@@ -176,6 +199,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             Duration::from_secs(every),
             wait.map(Duration::from_secs),
         ),
+        Args::Detached(item) => crate::detach::read(root, &item),
         Args::Break => break_ref(root, config, &store),
         Args::Floor(answer) => {
             let event = store.lock()?.append(
@@ -241,6 +265,7 @@ fn land(
             land.main
         ));
     }
+    cut_off_bound(root, store, item, config.retry.bound)?;
     // A rebase an earlier landing left in progress (it was killed) is the
     // dead attempt's: it is aborted once the lock is held (`rebase`).
     if !rebasing && !clean(root)? {
@@ -308,6 +333,175 @@ fn land(
         ),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The item's landings cut off before their finish (ticket 0142): a
+/// foreground or background call its harness ended at a time limit, which
+/// leaves a `take` in the journal and nothing after it. They are counted
+/// apart from the failures 3732's bound counts.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CutOff {
+    /// How many in a row, up to now.
+    count: u32,
+    /// The steps the last of them finished, each with its time.
+    steps: Vec<String>,
+}
+
+/// One landing of the scan below, from its `take`.
+#[derive(Default)]
+struct Attempt {
+    /// Started with `--detach`: never a capped call.
+    detached: bool,
+    steps: Vec<String>,
+}
+
+/// The landings of `item` cut off in a row, the one whose `take` is the
+/// journal's last word on it included: the caller holds the item's lander
+/// lock, so no landing of it runs. A landing that ended (it landed, a step
+/// failed, its lock was let go of for another reason than its lander
+/// being gone, or kept after a failure) starts the count again, as does a
+/// `resolved` of the item. One stopped from outside (a Ctrl-C) is cut off.
+/// A detached landing is never counted: its outcome is its own finish.
+fn cut_off(events: &[crate::store::Event], item: &str) -> CutOff {
+    let mut out = CutOff::default();
+    let mut open: Option<Attempt> = None;
+    let mut detaching = false;
+    let cut = |attempt: Option<Attempt>, out: &mut CutOff| {
+        if let Some(attempt) = attempt
+            && !attempt.detached
+        {
+            out.count += 1;
+            out.steps = attempt.steps;
+        }
+    };
+    for event in events {
+        match &event.kind {
+            Kind::DetachedStart { item: i, call, .. } if i == item && call == "land" => {
+                detaching = true;
+            }
+            // A detached landing that ended before its `take` (a refusal
+            // at its first check) leaves no flag for the next foreground
+            // `take` to be mistaken by.
+            Kind::DetachedFinish { item: i, call, .. } if i == item && call == "land" => {
+                detaching = false;
+            }
+            Kind::LandLock {
+                item: i, action, ..
+            } if i == item && action == "take" => {
+                cut(open.take(), &mut out);
+                open = Some(Attempt {
+                    detached: std::mem::take(&mut detaching),
+                    steps: Vec::new(),
+                });
+            }
+            Kind::LandLock {
+                item: i,
+                action,
+                why,
+                ..
+            } if i == item && (action == "release" || action == "keep") => {
+                if why.starts_with("stopped at") {
+                    // Stopped from outside before its finish: cut off too.
+                    cut(open.take(), &mut out);
+                } else {
+                    open = None;
+                    out = CutOff::default();
+                }
+            }
+            Kind::LandStep {
+                item: i,
+                step,
+                ok,
+                ms,
+                ..
+            } if i == item => {
+                if !ok || step == "push" || step == "merge" {
+                    open = None;
+                    out = CutOff::default();
+                } else if let Some(attempt) = &mut open {
+                    attempt.steps.push(match ms {
+                        Some(ms) => format!("{step} {ms} ms"),
+                        None => step.clone(),
+                    });
+                }
+            }
+            Kind::LandReleased { item: i, why, .. } if i == item => {
+                if why.starts_with("stopped at") {
+                    // Stopped from outside before its finish: cut off too.
+                    cut(open.take(), &mut out);
+                } else if why != "holder-gone" && why != "broken" {
+                    open = None;
+                    out = CutOff::default();
+                }
+            }
+            Kind::Resolved { item: i, .. } if i == item => {
+                open = None;
+                out = CutOff::default();
+            }
+            _ => {}
+        }
+    }
+    cut(open, &mut out);
+    out
+}
+
+/// What the capped-call bound's problem starts with: one is written once.
+const CUT_OFF_WHAT: &str = "`land` was cut off before its finish";
+
+/// Holds `item` once its landings were cut off past `bound` (ticket
+/// 0142): a blocking `tool` problem naming the steps and their times,
+/// written once, and a refusal, so the call isn't tried again. A detached
+/// landing (its supervisor sets [`crate::detach::START`]) is never held
+/// by it: detaching is the way out.
+fn cut_off_bound(root: &Path, store: &Store, item: &str, bound: u32) -> Result<(), String> {
+    if std::env::var_os(crate::detach::START).is_some() {
+        return Ok(());
+    }
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    let cut = cut_off(&events, item);
+    if cut.count <= bound {
+        return Ok(());
+    }
+    let open = crate::problem::open_problems(&events)
+        .into_iter()
+        .find(|p| {
+            matches!(&p.kind, Kind::Problem { item: i, what, .. }
+                if i == item && what.starts_with(CUT_OFF_WHAT))
+        })
+        .map(|p| p.id.clone());
+    let problem = if let Some(id) = open {
+        id
+    } else {
+        let steps = if cut.steps.is_empty() {
+            "it finished no step".to_owned()
+        } else {
+            format!("it finished {}", cut.steps.join(", "))
+        };
+        lock.append(
+            Kind::Problem {
+                item: item.to_owned(),
+                class: "tool".to_owned(),
+                what: format!(
+                    "{CUT_OFF_WHAT} {} times in a row, past the bound of {bound}: the \
+                     harness ends the call before the landing ends. The last time, {steps}, \
+                     and was cut off in the step after.",
+                    cut.count
+                ),
+                reference: None,
+                blocking: true,
+            },
+            &Writer::here(root),
+        )?
+        .id
+    };
+    Err(refusal::text(&format!(
+        "landing {item} was cut off {} times in a row, past the bound of {bound}: it is held \
+         by the blocking problem {problem}, and isn't tried again.\n\
+         Land it detached, `shuyi-crew land {item} --detach --ack R<n>`, which no call's time \
+         limit ends; `shuyi-crew problem {item} --resolve {problem} --ack R<n>` lifts the hold.",
+        cut.count
+    )))
 }
 
 /// What the target says of the item before the lock: `None` to go on to
@@ -769,7 +963,10 @@ impl Lander<'_> {
                 Err(Failure::new("stopped"))
             } else if let Step::Take { lock, .. } = step {
                 match self.take(*lock, every, wait) {
-                    Ok(Took::Taken) => Ok(()),
+                    Ok(Took::Taken) => {
+                        crash_point("taken");
+                        Ok(())
+                    }
                     Ok(Took::Queued(text)) => return Err(refusal::text(&text)),
                     Err(failure) => Err(failure),
                 }
@@ -1863,6 +2060,19 @@ impl Lander<'_> {
         out
     }
 
+    /// A `land-lock` `keep`: this landing ended (`why`) with the land ref
+    /// still held, so the journal says it ended, and a later landing never
+    /// reads it as cut off (ticket 0142).
+    fn kept(&self, why: &str) {
+        let _ = self.note(Kind::LandLock {
+            item: self.item.to_owned(),
+            lock: lock_name(Lock::Ref).to_owned(),
+            action: "keep".to_owned(),
+            why: why.to_owned(),
+            attempt: None,
+        });
+    }
+
     /// After a failure (`why`): the lock let go of when `releases` (its
     /// `land-released` written), or kept, a pushed one, or the earlier
     /// push's record put back on it. What the failure's message adds.
@@ -1886,21 +2096,24 @@ impl Lander<'_> {
                         let _ = write!(out, "; the land lock is let go of{again}");
                     }
                     Err(e) => {
+                        self.kept(why);
                         let _ = write!(out, "; the land lock couldn't be let go of: {e}");
                     }
                 }
             }
-            Some(Held::Ref(commit)) => match &self.adopted {
+            Some(Held::Ref(commit)) => {
+                self.kept(why);
                 // Taken over from an earlier push of this item: that push's
                 // record is put back, and holds the lock.
-                Some(earlier) => out.push_str(&restore(self.root, &commit, earlier)),
-                None => {
+                if let Some(earlier) = &self.adopted {
+                    out.push_str(&restore(self.root, &commit, earlier));
+                } else {
                     let _ = write!(
                         out,
                         "; the land lock is kept until its pull request merges or closes"
                     );
                 }
-            },
+            }
         }
         out
     }
@@ -3099,7 +3312,7 @@ mod tests {
     fn the_arguments_are_read_and_bad_ones_refused() {
         assert!(matches!(
             parsed(&["land", "0001"]),
-            Ok(Args::Land { ref item, every: 10, wait: None }) if item == "0001"
+            Ok(Args::Land { ref item, every: 10, wait: None, detach: false }) if item == "0001"
         ));
         assert!(matches!(
             parsed(&["land", "0001", "--wait", "5", "--every", "1"]),
@@ -3281,6 +3494,151 @@ mod tests {
             return;
         }
         panic!("in five runs, the command never ended before its limit");
+    }
+
+    fn lock_event(item: &str, action: &str, why: &str) -> Kind {
+        Kind::LandLock {
+            item: item.to_owned(),
+            lock: "ref".to_owned(),
+            action: action.to_owned(),
+            why: why.to_owned(),
+            attempt: None,
+        }
+    }
+
+    fn take() -> Kind {
+        lock_event("0001", "take", "taken")
+    }
+
+    fn step_event(step: &str, ok: bool) -> Kind {
+        Kind::LandStep {
+            item: "0001".to_owned(),
+            step: step.to_owned(),
+            ok,
+            code: None,
+            log: None,
+            commit: None,
+            paths: vec![],
+            ms: Some(1_500),
+        }
+    }
+
+    fn released_event(why: &str) -> Kind {
+        Kind::LandReleased {
+            item: "0001".to_owned(),
+            item_branch: "a".to_owned(),
+            attempt: None,
+            why: why.to_owned(),
+        }
+    }
+
+    fn detached_event() -> Kind {
+        Kind::DetachedStart {
+            item: "0001".to_owned(),
+            call: "land".to_owned(),
+            log: "x.log".to_owned(),
+        }
+    }
+
+    /// 0001's landings cut off in a journal of `kinds`, in their order.
+    fn cut_off_in(kinds: Vec<Kind>) -> CutOff {
+        let events: Vec<_> = kinds
+            .into_iter()
+            .zip(1u64..)
+            .map(|(kind, n)| crate::store::Event {
+                v: crate::store::VERSION,
+                id: format!("E{n}"),
+                at: n,
+                branch: None,
+                head: None,
+                kind,
+            })
+            .collect();
+        cut_off(&events, "0001")
+    }
+
+    /// Ticket 0142: a landing whose `take` has nothing after it was cut
+    /// off, and the last one's steps are what the problem names.
+    #[test]
+    fn a_take_with_nothing_after_it_is_a_landing_cut_off() {
+        assert_eq!(cut_off_in(vec![]), CutOff::default());
+        // One cut off after its checks, the next after nothing: two, and
+        // the last one's steps (none) are what the problem names.
+        let two = cut_off_in(vec![
+            take(),
+            step_event("rebase", true),
+            step_event("checks", true),
+            released_event("holder-gone"),
+            take(),
+        ]);
+        assert_eq!(two.count, 2);
+        assert_eq!(two.steps, Vec::<String>::new());
+        let one = cut_off_in(vec![take(), step_event("checks", true)]);
+        assert_eq!(
+            (one.count, one.steps.as_slice()),
+            (1, &["checks 1500 ms".to_owned()][..])
+        );
+        // Another item's events count nothing.
+        assert_eq!(
+            cut_off_in(vec![lock_event("0002", "take", "taken")]).count,
+            0
+        );
+        // Stopped from outside before its finish: cut off, as a harness
+        // ending the call does it where the lander hears the signal.
+        for stop in [
+            released_event("stopped at checks"),
+            lock_event("0001", "keep", "stopped at push"),
+        ] {
+            let stopped = cut_off_in(vec![take(), stop.clone()]);
+            assert_eq!(stopped.count, 1, "{stop:?}");
+        }
+    }
+
+    /// Ticket 0142: a landing that ended, in any way the journal says,
+    /// starts the count again, and a detached one is never counted.
+    #[test]
+    fn a_landing_that_ended_or_ran_detached_is_never_one_cut_off() {
+        for end in [
+            step_event("checks", false),
+            step_event("push", true),
+            step_event("merge", true),
+            lock_event("0001", "release", "landed"),
+            lock_event("0001", "keep", "failed at checks"),
+            released_event("failed at checks"),
+            released_event("closed"),
+            Kind::Resolved {
+                item: "0001".to_owned(),
+                problem: "E1".to_owned(),
+                why: None,
+            },
+        ] {
+            let ended = cut_off_in(vec![take(), take(), end.clone()]);
+            assert_eq!(ended.count, 0, "{end:?}");
+        }
+        // A detached landing is never one, open or not; the foreground
+        // one before it still is.
+        let mixed = cut_off_in(vec![
+            take(),
+            detached_event(),
+            take(),
+            released_event("holder-gone"),
+            detached_event(),
+            take(),
+        ]);
+        assert_eq!(mixed.count, 1);
+        // One that finished before its `take` leaves nothing behind: the
+        // foreground landing after it, cut off, counts.
+        let refused = cut_off_in(vec![
+            detached_event(),
+            Kind::DetachedFinish {
+                item: "0001".to_owned(),
+                call: "land".to_owned(),
+                start: "E1".to_owned(),
+                code: Some(1),
+            },
+            take(),
+        ]);
+        assert_eq!(refused.count, 1);
     }
 
     #[test]
