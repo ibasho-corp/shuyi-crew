@@ -28,7 +28,8 @@ pub const HELP: &str = "\
                                   every other live run whose claims,
                                   footprint or intents share one hears it;
                                   it prints who and why. No --ack: it
-                                  changes no item
+                                  changes no item; <text> says why, never
+                                  a secret value or a file's contents
   shuyi-crew reply E<n> --kind overlap|tell-me|concern|ack [--on <resource>]...
             --why <text> [--as <run>] [--json]
                                   answer E<n>: me too, tell me your choice,
@@ -36,23 +37,30 @@ pub const HELP: &str = "\
                                   commit of those resources until it acks
                                   or agrees), or an ack; --on: the part of
                                   E<n>'s resources it is about (all of
-                                  them when not given)
+                                  them when not given); <text> says why,
+                                  never a secret value or a file's contents
   shuyi-crew choice <resource>... --what <text> [--thread E<n>] [--as <run>]
-            [--json]                this run's decision, for those who asked
-                                  tell-me in the thread
+            [--json]
+                                  this run's decision, for those who asked
+                                  tell-me in the thread; <text> says what,
+                                  never a secret value or a file's contents
   shuyi-crew agree E<n> --owner <run> --shape <text> --ack R<n> [--as <run>]
-            [--json]                <run> builds the shared piece of E<n>'s
-                                  thread, its shape <text>: ownership, never
-                                  an order or a planner edge
+            [--json]
+                                  <run> builds the shared piece of E<n>'s
+                                  thread, its shape <text>: ownership,
+                                  never an order or a planner edge; <text>
+                                  never a secret value or a file's contents
   shuyi-crew post [--on <path|resource>]... [--re E<n>] [--tag <word>]...
             [--to <run>]... <text> [--as <run>] [--json]
                                   a note for the runs that share its
                                   resources (none: --to's and the
                                   conductor's): progress, a hand-off, a
                                   problem that blocks nothing. It never
-                                  assigns work
+                                  assigns work; <text> is never a secret
+                                  value or a file's contents
   shuyi-crew journal [--for <run>] [--since E<n>] [--on <resource>] [--kind <k>]
-            [--tag <word>] [--json]   the journal's events that match every
+            [--tag <word>] [--json]
+                                  the journal's events that match every
                                   filter given, one JSON line each
   shuyi-crew inbox [--as <run>] [--since E<n>] [--budget <bytes>] [--peek]
             [--pr-lines | --pointer] [--json]
@@ -63,7 +71,7 @@ pub const HELP: &str = "\
                                   marks nothing; --pr-lines: one `Overlap:`
                                   line per overlap thread, for the PR body;
                                   --pointer (with --peek): the conductor's
-                                  one line for the worker, no peer's text
+                                  one line for the worker, no peer's text.
                                   <run> is a run's branch or item, or `main`
                                   for the conductor; a run speaks only for
                                   itself, and only the conductor reads

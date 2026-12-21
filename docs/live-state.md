@@ -108,8 +108,10 @@ Each line is a JSON object, its schema
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
-  `answered`, a `session` or a `finish` of its start), each with its own
-  fields (the schema).
+  `answered`, a `session` or a `finish` of its start), and `intent`,
+  `reply`, `choice`, `agree` and `note`, what runs say to each other
+  while they work ([`messages.md`](messages.md), ticket 3730), each with
+  its own fields (the schema).
 - A `start` that `step` made for an item the plan admitted as
   speculative carries `scored_against` (ticket 0125): each item of its
   `Soft` edges, with the resources the pair shares (`path:<path>` for a

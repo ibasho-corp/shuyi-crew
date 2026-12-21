@@ -798,8 +798,8 @@ mod tests {
             })
             .collect();
         // problem, its resolve, journal finish, release --force, report,
-        // fix claim.
-        assert_eq!(writers.len(), 6, "{writers:#?}");
+        // fix claim; say, reply, choice, agree and post (ticket 3730).
+        assert_eq!(writers.len(), 11, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

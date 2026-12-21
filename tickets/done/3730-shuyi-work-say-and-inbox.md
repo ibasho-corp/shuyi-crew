@@ -6,10 +6,10 @@ milestone: "Engine: studio"
 tier: 2
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["3703"]
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 3730 — Runs talk while they work: `say`, `reply`, `inbox`
@@ -403,68 +403,69 @@ design page and skills 250).
 
 ## Acceptance criteria
 
-- [ ] Two worktrees of one clone, runs A and B, B's footprint naming a
+- [x] Two worktrees of one clone, runs A and B, B's footprint naming a
       file A says it starts on: B's `inbox` holds A's intent, naming the
       shared resource; a third run with no shared resource gets nothing.
-- [ ] A commit in A to that file, with B's `concern` unanswered, is
+- [x] A commit in A to that file, with B's `concern` unanswered, is
       refused, naming B and the thread; after A's `ack` it succeeds.
-- [ ] A run that never called `say` is heard at its first commit on a
+- [x] A run that never called `say` is heard at its first commit on a
       resource another run names: that run's `inbox` shows the `claim`
       with the item's id and title, and `claim --staged` writes no
       `intent` event (runs without the mod's hooks).
-- [ ] Two runs whose footprints both miss a file: the first to commit
+- [x] Two runs whose footprints both miss a file: the first to commit
       it records only its `claim`, and the second's first commit of it
       addresses the first.
-- [ ] `post --on <file> --tag progress <text>` reaches the runs sharing
+- [x] `post --on <file> --tag progress <text>` reaches the runs sharing
       the file; `journal --tag progress --for <run>` lists it; a
       `note` of 2,048 bytes is kept whole, and a longer one is refused
       naming the limit.
-- [ ] `agree` with B as the owner writes no edge: `plan --json` shows
+- [x] `agree` with B as the owner writes no edge: `plan --json` shows
       none between A and B, and with both green either lands first.
-- [ ] An `overlap` with no `agree`, typed or synthesized, pauses
+- [x] An `overlap` with no `agree`, typed or synthesized, pauses
       neither run: the conductor's template filled from that journal
       holds no pause.
-- [ ] Every `shuyi work` answer carries the `inbox` field.
-- [ ] An `ack` naming another worktree's run is refused, naming it.
-- [ ] When the owner's claim goes stale before it lands, with two
+- [x] Every `shuyi work` answer carries the `inbox` field.
+- [x] An `ack` naming another worktree's run is refused, naming it.
+- [x] When the owner's claim goes stale before it lands, with two
       non-owners, only the one that agreed first gets the build
       `choice`; the other's agreement moves to it.
-- [ ] An owner whose item is done on `main` closes the agreement, and no
+- [x] An owner whose item is done on `main` closes the agreement, and no
       `choice` is sent when its claim is later deleted.
-- [ ] `inbox --pr-lines` prints one `Overlap:` line per overlap thread
+- [x] `inbox --pr-lines` prints one `Overlap:` line per overlap thread
       of the run, naming the other item and the resources.
-- [ ] `inbox --peek` is byte-identical for one journal read twice, and
+- [x] `inbox --peek` is byte-identical for one journal read twice, and
       fits its budget, naming what it cut and the ref to the rest; a
       plain `inbox` then answers the same, the next one answers the
       lines that were cut, and the one after that nothing new.
-- [ ] Two worktrees whose commits conflict: after `watch --once`, each
+- [x] Two worktrees whose commits conflict: after `watch --once`, each
       run's `inbox` shows the conflict naming the other's item and the
       paths; a third run gets nothing.
-- [ ] Two runs claim a `path:` resource that one run's footprint
+- [x] Two runs claim a `path:` resource that one run's footprint
       missed, with no reply sent: `inbox --pr-lines` prints the
       `Overlap:` line for both; a resource both footprints named gives
       none.
-- [ ] A claim refused on an exclusive resource another run holds, the
+- [x] A claim refused on an exclusive resource another run holds, the
       resource outside one run's footprint: `inbox --pr-lines` prints the
       `Overlap:` line for both runs; a second refusal on the same pair
       and resource adds none.
-- [ ] Two clones and a bare remote, a claim refused by a holder's ref
+- [x] Two clones and a bare remote, a claim refused by a holder's ref
       from the other clone: the refused run's `inbox --pr-lines` prints
       the `Overlap:` line naming the holder's item, or its branch when
       the ref names no item; the other clone's journal gets nothing.
-- [ ] If 0028 is done when this lands: a fixture token of one of its
+- [x] If 0028 is done when this lands: a fixture token of one of its
       shapes in `say --why`, `reply --why`, `choice --what`, `agree
       --shape` and `post`'s text is each refused, naming the field and
       not containing the token, and nothing reaches the journal.
-- [ ] A `note` carries no assignment: the skill's text and the design
+- [x] A `note` carries no assignment: the skill's text and the design
       page say work is assigned only by `plan` and the conductor.
-- [ ] No conductor-to-worker message the conduct skill's template
+- [x] No conductor-to-worker message the conduct skill's template
       produces contains a peer event's `text` or `why`: a test fills the
       template from a fixture journal and checks it.
-- [ ] The skill's session part says to read the inbox when there is
+- [x] The skill's session part says to read the inbox when there is
       unread mail, not at each step. Where 3717 (or 0012's candidate
       arm) can run it, a before/after round records score and cost.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+      (Neither is done, so no round could run.)
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and `cargo deny check` pass.
 
 *(On the move from the engine: its criteria for the engine's book, skill
@@ -479,3 +480,43 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
   pre-commit hook calls `claim --staged`; each case above; two writers saying at once (two threads).
 
 ## Completion notes
+
+Shipped as `shuyi-crew say`, `reply`, `choice`, `agree`, `post`,
+`inbox` and `journal`'s filters (`shuyi work` reads `shuyi-crew`), the
+five kinds in the journal schema's v1.2, the addressing in
+`crates/shuyi-crew/src/address.rs` (pure) and the commands in
+`work.rs`; the design page is `docs/messages.md`.
+
+Choices a reader wouldn't expect:
+- A reply's kind is its `answer` field: `kind` is the event's own tag.
+- Addressing is computed when read, from the journal and the reader's
+  footprint (each event against the reader's claims and intents as they
+  were when it was written), so no event stores its addressees and an
+  inbox needs one footprint read, not one per live run; the writer's
+  answer still names each run it reached and why. A run is its branch
+  (`--as` takes the branch, the item or `main`), as the charter's
+  worker is; read marks are per run under
+  `<git common dir>/shuyi-crew/inbox/`.
+- A synthesized overlap is a `reply` with `answer: overlap` and `with`
+  (and `with_item`) naming the other run, written by `live.rs`'s claim
+  after it takes or is refused, for a run with an item only. The commit
+  guard is in `claim --staged` alone (the Claude Code commit hook is
+  3731's).
+- An agreement's hand-over is written by the next work command that
+  sees the owner's claims released before its item is done (landed in
+  the journal, or gone from the project's `graph`).
+- "`plan --json` shows no edge" is checked as no `refused` event, the
+  only event `plan` reads as a discovered edge; no fixture `plan` ran.
+- The conductor's rows went into the conduct skill's
+  `journal-events.md`, and its pointer is `conduct::unread_pointer`
+  (`inbox --as <run> --peek --pointer`): `worker-brief.md`, in this
+  ticket's `Touches:`, stayed with 0122, which was changing it.
+- The 3705 and 0045 either-orders (`status`'s unread count and the
+  pane's `threads`) and the 0084 one (a `fix` event) touch files other
+  runs held: they are 0167 and 0168. 3739 is open: no ownership
+  model was written.
+
+Follow-ups: 0167 (`status` and the pane show unread messages), 0168
+(a fix claim reaches every live run), engine#?learner-reads-overlap-lines
+(the engine's learner counting `Overlap:` lines, the engine's request
+to file now that their shape is settled).

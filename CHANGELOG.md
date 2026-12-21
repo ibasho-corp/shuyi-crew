@@ -10,6 +10,23 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- Runs talk while they work (3730, `docs/messages.md`): `shuyi-crew
+  say`, `reply` (overlap, tell-me, concern, ack), `choice`, `agree` and
+  `post` journal `intent`, `reply`, `choice`, `agree` and `note` events
+  (the journal schema's v1.2), each reaching the live runs whose
+  claims, footprint or intents share its resources, or that take part
+  in its thread, and naming them; `shuyi-crew inbox` prints a run's
+  unread events by thread within a byte budget, marking read only what
+  it printed (`--peek`, `--pr-lines` for the PR body's `Overlap:`
+  lines, `--pointer` for the conductor), and `journal` takes `--for`,
+  `--since`, `--on`, `--kind` and `--tag`. Every answer ends with the
+  run's unread count. `claim --staged` refuses a commit on which a
+  peer's concern waits for the run's ack or agreement, and a claim
+  that takes or is refused on a resource another live run holds,
+  outside a predicted footprint, records a synthesized overlap for the
+  pair, once. An agreement is ownership, never a planner edge, and
+  moves to the first live agreer when its owner goes before its item
+  is done. `agree` quotes a read id; the rest change no item.
 - A ticket the user adds during a course joins it in one call (0120):
   `shuyi-crew course --add <id>... [--group <name>=<ids>] --ack R<n>`
   adds the items, with every open item they wait on, to the course in

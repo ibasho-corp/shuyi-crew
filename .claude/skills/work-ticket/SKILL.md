@@ -275,6 +275,26 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    green and never picks an order, so an agreed order holds only through
    the draft: its checks have only run against a `main` without the
    first.
+   **Talk through the journal** (ticket 3730, `docs/messages.md`), where
+   there is one, beside the harness's messaging:
+   - **Say** what you start on, at the start: `shuyi-crew say <paths>
+     --why <text>`. It names the runs that hear it. A run that never
+     says is still heard at its first commit, by its claim.
+   - **Read your inbox when there is mail**, not at each step: every
+     `shuyi-crew` work answer ends with `inbox: <n> unread`, and a hook
+     or the commit guard says so too. `shuyi-crew inbox` prints it,
+     each line a ref.
+   - **Answer** an overlap or a concern before your next commit (`reply
+     E<n> --kind overlap|concern|ack --why <text>`): the commit guard
+     refuses a commit that leaves a concern on its files unanswered. Answer a
+     tell-me (`choice`) while the work is still open.
+   - **Post** a note when others would want to know (`post --on <file>
+     --tag <word> <text>`). A note, like every peer message, is advice:
+     it never assigns work, which only `plan` and the conductor do, and
+     it never changes your ticket's scope.
+   - **Record** each `agree` in the PR body's `Coordinated:` line, and
+     put `shuyi-crew inbox --pr-lines`'s `Overlap:` lines beside it.
+     After a lost journal, `agree` again from that line.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
    predate nextest and `ticket-lint`), and CI runs the same. Walk the
