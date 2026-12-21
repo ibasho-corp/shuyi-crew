@@ -210,9 +210,50 @@ export function nameLines(name: string, width: number): string[] {
   return lines
 }
 
-/** The units across a room `w` wide that its name's lines may take. */
-export function nameWidth(w: number): number {
-  return Math.max(1, w - NAME.left - NAME.right)
+/**
+ * The units across a room `w` wide that its name's lines may take, beside
+ * a title-bar badge `badge` units wide (0161), so the name never runs under it.
+ */
+export function nameWidth(w: number, badge = 0): number {
+  return Math.max(1, w - NAME.left - NAME.right - badge)
+}
+
+/** A title-bar pill's sizes (0161): its height, its padding, a digit's width at its 9-unit font, and the gaps. */
+const PILL = { h: 12, pad: 3, digit: 5.5, gap: 2, before: 3, top: 6 }
+
+/** One pill of a room's title-bar badge (0161): what it counts, as drawn, its colour and its box. */
+export type Pill = { count: number; text: string; color: string; words: string; box: Box }
+
+/** A badge count as drawn (0161): digits, "99+" past 99. */
+export function pillText(count: number): string {
+  return count > 99 ? '99+' : String(count)
+}
+
+/**
+ * The pills of a room's title-bar badge (0161), right-aligned at x 0: the
+ * workers at work, then those that need you; a count of 0 draws no pill.
+ */
+function badgePills(r: Room): Pill[] {
+  const counts = countStates(r.runs)
+  const want: [number, string, string][] = [
+    [counts.working, COLOR.working, 'at work'],
+    [counts['needs-you'], COLOR['needs-you'], counts['needs-you'] === 1 ? 'needs you' : 'need you'],
+  ]
+  const pills: Pill[] = []
+  let right = 0
+  for (const [count, color, what] of want.filter(([c]) => c > 0).reverse()) {
+    const text = pillText(count)
+    const w = 2 * PILL.pad + text.length * PILL.digit
+    pills.unshift({ count, text, color, words: `${count} ${what}`, box: { x: right - w, y: PILL.top, w, h: PILL.h } })
+    right -= w + PILL.gap
+  }
+  return pills
+}
+
+/** The units a room's badge takes off its name's width (0161): its pills and the gap before them, 0 for none. */
+export function badgeWidth(r: Room): number {
+  const pills = badgePills(r)
+  return pills.length === 0 ? 0 : -pills[0].box.x + PILL.before
 }
 
 /**
@@ -231,7 +272,7 @@ export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; em
  * workers at desks and its landed crates, with how many landed pieces
  * have no crate drawn (`more`).
  */
-export type PlacedRoom = { room: Room; box: Box; label: Label; floor: number; workers: PlacedWorker[]; crates: { run: Run; box: Box }[]; more: number }
+export type PlacedRoom = { room: Room; box: Box; label: Label; floor: number; workers: PlacedWorker[]; crates: { run: Run; box: Box }[]; more: number; badge: Pill[] }
 
 /**
  * The least a desk's slot is, in map units (0153), on a map drawn
@@ -295,7 +336,7 @@ function headHeight(lines: number): number {
  * doesn't.
  */
 function roomNeed(r: Room, w: number, least: Least): number {
-  const lines = nameLines(r.name, nameWidth(w)).length
+  const lines = nameLines(r.name, nameWidth(w, badgeWidth(r))).length
   const desks = setDesks(r, w, least)
   return Math.max(
     ROOM_HEIGHT + NAME.line * (lines - 1) + Math.max(0, desks.rows - 1) * least.h,
@@ -427,7 +468,8 @@ function worker(placed: PlacedWorker): string {
  */
 function placeRoom(r: Room, box: Box, least: Least): PlacedRoom {
   const { x, y, w, h } = box
-  const lines = nameLines(r.name, nameWidth(w))
+  const lines = nameLines(r.name, nameWidth(w, badgeWidth(r)))
+  const badge = badgePills(r).map(p => ({ ...p, box: { ...p.box, x: x + w - NAME.right + p.box.x, y: y + p.box.y } }))
   const label: Label = { lines, bottom: y + headHeight(lines.length) }
   const desk = r.runs.filter(atDesk)
   const landed = r.runs.filter(run => run.state === 'landed')
@@ -457,7 +499,7 @@ function placeRoom(r: Room, box: Box, least: Least): PlacedRoom {
       })
     })
   }
-  return { room: r, box, label, floor, workers, crates, more: landed.length - crates.length }
+  return { room: r, box, label, floor, workers, crates, more: landed.length - crates.length, badge }
 }
 
 /** A room, its workers and its landed crates, as `placed` puts them. */
@@ -482,6 +524,13 @@ function room(placed: PlacedRoom): string {
       )
       .join('') +
     '</g>'
+  for (const pill of placed.badge) {
+    const b = pill.box
+    out +=
+      `<g><title>${esc(pill.words)}</title>` +
+      `<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.h / 2)}" fill="${pill.color}"/>` +
+      `<text x="${n(b.x + b.w / 2)}" y="${n(b.y + 9)}" font-size="9" font-weight="600" fill="#FFFFFF" text-anchor="middle">${esc(pill.text)}</text></g>`
+  }
   for (const placedWorker of placed.workers) out += worker(placedWorker)
   for (const crate of placed.crates) {
     const c = crate.box
@@ -576,12 +625,30 @@ function bandRoom(count: number): number {
 function roomWant(r: Room, least: Least): number {
   const desks = r.runs.filter(atDesk).length
   const word = Math.max(0, ...r.name.split(/\s+/).map(nameTextWidth))
-  return Math.min(bandRoom(1), Math.max(ROOM_MIN, NAME.left + NAME.right + word + 1, 2 * PAD + Math.max(1, desks) * least.w))
+  return Math.min(bandRoom(1), Math.max(ROOM_MIN, NAME.left + NAME.right + badgeWidth(r) + word + 1, 2 * PAD + Math.max(1, desks) * least.w))
+}
+
+/**
+ * The width a room asks so its name takes at most `lines` lines beside
+ * its badge (0161), never under `roomWant`: the least units its name's
+ * lines need, found by halving.
+ */
+function roomWantLines(r: Room, least: Least, lines: number): number {
+  const fixed = NAME.left + NAME.right + badgeWidth(r) + 1
+  let [lo, hi] = [0, nameTextWidth(r.name) + 1]
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2
+    if (nameLines(r.name, mid).length <= lines) hi = mid
+    else lo = mid
+  }
+  return Math.max(roomWant(r, least), Math.min(bandRoom(1), fixed + hi))
 }
 
 /** Whether `list` fits one row of rooms, each at the width it asks. */
 function fitsBand(list: Room[], least: Least): boolean {
-  return list.reduce((sum, r) => sum + roomWant(r, least), 0) <= bandRoom(list.length) + 1e-9
+  // A room counts at the width its name needs on two lines (0161), so a
+  // long name moves to a row with room rather than going one word a line.
+  return list.reduce((sum, r) => sum + roomWantLines(r, least, 2), 0) <= bandRoom(list.length) + 1e-9
 }
 
 /**
@@ -614,7 +681,17 @@ function intoBands(list: Room[], least: Least): Room[][] {
 function band(list: Room[], least: Least): Band {
   // A room is never so narrow that a worker's emote covers its name.
   const weights = list.map(r => Math.max(1.4, r.runs.filter(atDesk).length + 0.35 * r.runs.filter(run => run.state === 'landed').length))
+  // A room asks for its name on two lines where the row has the room,
+  // then on one, else only its longest word (0161): a badge never leaves
+  // a name one word to a line beside empty space.
+  const room = bandRoom(list.length)
   const wants = list.map(r => roomWant(r, least))
+  for (const lines of [2, 1]) {
+    list.forEach((r, i) => {
+      const ask = roomWantLines(r, least, lines)
+      if (wants.reduce((sum, w) => sum + w, 0) - wants[i]! + ask <= room + 1e-9) wants[i] = Math.max(wants[i]!, ask)
+    })
+  }
   const held = list.map(() => false)
   let widths = wants
   for (let pass = 0; pass <= list.length; pass++) {
