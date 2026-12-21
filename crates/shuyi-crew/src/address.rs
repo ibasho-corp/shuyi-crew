@@ -373,7 +373,7 @@ pub fn holding(events: &[Event], reader: &Reader<'_>, writes: &[String]) -> Vec<
                     .collect();
                 (!on.is_empty() && !answered(e)).then(|| Holding {
                     concern: e.id.clone(),
-                    from: e.branch.clone().unwrap_or_default(),
+                    from: sender(e).to_owned(),
                     resources: on,
                 })
             }
@@ -846,6 +846,14 @@ mod tests {
             holding(&events, &p, &["path:x".to_owned()]),
             Vec::<Holding>::new()
         );
+        // A concern a sub-agent raised names its parent's run as sender.
+        let events = vec![
+            ev(1, "p", intent("p", &["path:x"])),
+            ev(2, "b-child", reply("E1", "b", "concern", &["path:x"])),
+        ];
+        let held = holding(&events, &p, &["path:x".to_owned()]);
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert_eq!(held[0].from, "b");
     }
 
     #[test]

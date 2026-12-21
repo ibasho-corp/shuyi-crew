@@ -148,11 +148,13 @@ harm to the repository (engine ADR-0187 §1). A lost journal loses its
 waiting concerns, so a commit then goes through: a concern is advice,
 and its guard makes sure it is read, not that it is never lost.
 Agreements outlive it in each PR body's `Coordinated:` line. After a
-lost journal, the old thread's ref is gone too, so the runs recreate
-one: the owner says again what it builds (`say`), which starts a new
+lost journal, the runs and the old thread's ref are gone too, so each
+run is re-established first: `shuyi-crew journal start <item>` in its
+own worktree, then `shuyi-crew charter` there for a fresh read id. The
+owner then says again what it builds (`say`), which starts a new
 thread, and each non-owner records its agreement on that new ref from
 its `Coordinated:` line (`agree <the new E<n>> --owner <run> --shape
-<text>`, with a fresh read id).
+<text> --ack R<n>`).
 
 ## Missed pairs: the synthesized overlap
 

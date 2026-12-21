@@ -452,6 +452,29 @@ fn notes_are_found_by_tag_and_the_inbox_keeps_its_budget() {
     assert!(rest.contains("short 2"), "{rest}");
     assert!(!rest.contains("parser half done"), "{rest}");
     assert_eq!(ok(&b, &["inbox"]), "nothing unread\n");
+
+    // A sub-agent's note is its parent run's: `journal --for` lists it as
+    // the parent's own.
+    let child = main.with_file_name("repo-t1-child");
+    let _ = fs::remove_dir_all(&child);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "t1-child",
+            &child.to_string_lossy(),
+        ],
+    );
+    ok(&child, &["journal", "start", "0001", "--parent", "t1"]);
+    let id = id_of(&child, &["post", "from the sub-agent", "--json"]);
+    let notes = of_kind(&main, "note");
+    let note = notes.iter().find(|n| n["id"] == id.as_str());
+    assert_eq!(note.map(|n| n["run"].clone()), Some(json!("t1")));
+    let mine = ok(&main, &["journal", "--for", "t1", "--kind", "note"]);
+    assert!(mine.contains(&format!("\"id\":\"{id}\"")), "{mine}");
 }
 
 /// Acceptance 6, 10 and 11: an agreement writes no planner edge; when its

@@ -875,7 +875,7 @@ fn journal_filtered(here: &Here<'_>, runs: &[Peer], f: &Filter) -> Result<ExitCo
             ids.extend(
                 events
                     .iter()
-                    .filter(|e| e.branch.as_deref() == Some(run.run.as_str()))
+                    .filter(|e| address::sender(e) == run.run)
                     .map(|e| e.id.clone()),
             );
             Some(ids)
