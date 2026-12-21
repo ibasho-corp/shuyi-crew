@@ -142,7 +142,9 @@ turns long, and the worker reads it itself.
     skill, step 6).
   - **On a project that lands by pull request**, exit 0 is a push, not
     a landing (its last line says it pushed for the pull request), and
-    nothing is merged until the user merges it. The worker stays until
+    nothing is merged until the user merges it. `land` opens no pull
+    request: the worker opens it if none is open from its branch (the
+    `work-ticket` skill, step 6). The worker stays until
     the pull request is pushed and its checks are green, never until
     its merge: a failing check is its to fix and land again. Once green,
     `shuyi-crew journal finish <item> ended-unfinished --branch

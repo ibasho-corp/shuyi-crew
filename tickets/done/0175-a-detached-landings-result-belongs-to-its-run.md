@@ -157,22 +157,33 @@ such run, the conductor journaling `landed` once the pull request
 merged if no step has (0183 adds that step). `step`'s `detached` row
 for exit 0 says the same per kind.
 
+The supervisor takes its step before it runs anything: it writes its
+holder, then reads under the store lock that the step is still open. One
+that comes up after its step was replaced, or can't write its holder,
+runs nothing.
+
 Not expected: the `starting` state is new in `step.v1.json` and
 `status.v1.json` (an added enum value), and `kept.rs`, `allowlist.rs`
-(a test's `Place`), `tests/land.rs` and the schemas changed outside the
+(a test's `Place`), `tests/land.rs`, the schemas and this repository's
+`work-ticket` skill (its own "stays until it lands") changed outside the
 Touches line.
 
 Guard: `exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill`
 in `crates/shuyi-crew/tests/conduct.rs` (fails on main);
 `two_detached_landings_of_one_item_at_once_start_one_and_read_its_finish`
 in `tests/land.rs`; `an_orphaned_detached_start_is_starting_then_gone_alike_everywhere`
-and `a_reopened_items_reader_reads_no_earlier_runs_detached_landing` in
-`tests/unattended.rs`; `the_owner_state_reads_starting_running_gone_and_finished`
+`a_reopened_items_reader_reads_no_earlier_runs_detached_landing` and
+`a_late_supervisor_of_a_replaced_detached_start_runs_nothing` in
+`tests/unattended.rs`; `the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind`
+in `tests/conduct.rs`; `the_owner_state_reads_starting_running_gone_and_finished`
 in `detach.rs`.
 
 Coordinated: told 0180 (`a0d7d873752e2f76b`) and 0183 (`aeb82cd44e2c3e8b4`) before the first edit
 Coordinated: 0143 (its start in the journal has no session handle) unreachable
 Coordinated: 0180 (disjoint hunks in `step.rs`, `tests/conduct.rs`, `CHANGELOG.md`: no shared piece, no order; first finished lands first)
 Coordinated: 0183 (disjoint hunks in `step.rs`, `main.rs`, `CHANGELOG.md`: no shared piece, no order; first finished lands first)
+
+Coordinated: 0181 (`ac183544287310b92`; disjoint hunks in `tests/land.rs`, `docs/land.md`, `CHANGELOG.md`; 0175 lands first)
+Coordinated: 0184 (`a76d2414162bd5dea`; `CHANGELOG.md`; 0175 lands first)
 
 Follow-ups: none

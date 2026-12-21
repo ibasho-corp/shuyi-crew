@@ -1110,6 +1110,20 @@ fn a_reopened_items_reader_reads_no_earlier_runs_detached_landing() {
     assert!(!text(&out.stdout).contains(&earlier), "{out:?}");
     let own = detached_start(&dir, "0001", now());
     detached_finish(&dir, "0001", &own, 0);
+    // A sub-agent's start on the item is part of that run, not a new one.
+    let part = worktree.with_file_name("0001-part");
+    git(
+        &worktree,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "t0001-x-part",
+            &part.to_string_lossy(),
+        ],
+    );
+    ok(&part, &["journal", "start", "0001", "--parent", "t0001-x"]);
     let out = read();
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(
@@ -1117,4 +1131,37 @@ fn a_reopened_items_reader_reads_no_earlier_runs_detached_landing() {
         "{out:?}"
     );
     no_settings_written(&dir);
+}
+
+/// Ticket 0175: a supervisor that comes up after its step was replaced (or
+/// closed) runs nothing: admission let one other landing take its place,
+/// and two never run.
+#[test]
+fn a_late_supervisor_of_a_replaced_detached_start_runs_nothing() {
+    let dir = folder("detached-late");
+    project(&dir, &["0001"]);
+    course(&dir, "0001", "1");
+    let late = detached_start(&dir, "0001", 1);
+    let taken = detached_start(&dir, "0001", now());
+    let folder = dir.join(".git/shuyi-crew/detached");
+    fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+    let log = folder.join("late.log");
+    fs::write(&log, "").unwrap_or_else(|e| panic!("{e}"));
+    let before = events(&dir).len();
+    let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .arg("detached-supervise")
+        .current_dir(&dir)
+        .env("SHUYI_CREW_DETACHED", &late)
+        .env("SHUYI_CREW_DETACHED_ITEM", "0001")
+        .env("SHUYI_CREW_DETACHED_LOG", &log)
+        .env("SHUYI_CREW_DETACHED_ARGS", "[\"land\",\"0001\"]")
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!out.status.success(), "{out:?}");
+    let said = fs::read_to_string(&log).unwrap_or_else(|e| panic!("{e}"));
+    assert!(said.contains("took its place: nothing was run"), "{said}");
+    assert!(!log.with_extension("holder").exists());
+    assert_eq!(events(&dir).len(), before, "nothing journaled");
+    let row = &step(&dir, "1")["detached"][0];
+    assert_eq!(row["start"], taken.as_str(), "{row}");
 }

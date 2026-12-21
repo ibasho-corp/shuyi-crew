@@ -286,7 +286,8 @@ fn land_line(item: &str, worktree: &str, branch: &str, slots: u32, pull_request:
              pushed and its checks are green, never until its merge, or until you hand it \
              back: {report} Exit 0 here is a push, not a landing: its last line says it \
              pushed for the pull request, and nothing is merged until the user merges it. \
-             Wait for that pull request's checks (`gh pr checks <its number> --watch`); a \
+             `land` opens no pull request: if none is open from your branch, open it (the \
+             `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks <its number> --watch`); a \
              failing one is yours to fix on your branch, then land again. Once they are \
              green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} --why \
              \"pushed for pull request #<its number>, checks green: {WAITS_ON_MERGE}\"`, and \

@@ -207,11 +207,14 @@ pub fn open(events: &[Event]) -> Vec<Step> {
 /// that ended a run of the item, else none (every step of the item is the
 /// current one's: a landing no run started).
 pub fn run_of<'e>(events: &'e [Event], item: &str) -> (Option<&'e Event>, Option<usize>) {
-    if let Some(start) = open_starts(events)
+    let open: Vec<&Event> = open_starts(events)
         .into_iter()
-        .rev()
-        .find(|s| start_item(s).is_some_and(|i| i == item))
-    {
+        .filter(|s| start_item(s).is_some_and(|i| i == item))
+        .collect();
+    // A sub-agent's start is part of its parent's run, never a new one: a
+    // landing its parent started before it is still the run's.
+    let own = |s: &&&Event| matches!(&s.kind, Kind::Start { parent: None, .. });
+    if let Some(start) = open.iter().rev().find(own).or(open.last()).copied() {
         return (Some(start), events.iter().position(|e| e.id == start.id));
     }
     let ended = events.iter().rposition(|e| match &e.kind {
@@ -379,6 +382,47 @@ fn launch(env: &[(&str, &str)]) -> Result<(), String> {
     }
 }
 
+/// Takes the step `start` of `item` for this process, before it runs
+/// anything (ticket 0175): writes its holder, then reads, under the store
+/// lock admission takes, that the step is still open. Admission after that
+/// reads the holder (running); one before it has already replaced the
+/// step, whose late supervisor then runs nothing, so one landing runs. A
+/// holder that can't be written would read as gone while the landing ran,
+/// so it runs nothing either, and the step is closed with no exit code.
+fn take(store: &Store, root: &Path, item: &str, start: &str, holder: &Path) -> Result<(), String> {
+    let pid = std::process::id();
+    let written = process::started(pid)
+        .ok_or_else(|| "this process's start time can't be read".to_owned())
+        .and_then(|at| {
+            fs::write(holder, format!("{pid} {at}\n"))
+                .map_err(|e| format!("{}: {e}", holder.display()))
+        });
+    let locked = store.lock()?;
+    if !open(&locked.events()?).iter().any(|s| s.start == start) {
+        let _ = fs::remove_file(holder);
+        return Err(format!(
+            "{start} is closed, or a later detached landing of {item} took its place: \
+             nothing was run"
+        ));
+    }
+    if let Err(why) = written {
+        locked.append(
+            Kind::DetachedFinish {
+                item: item.to_owned(),
+                call: LAND.to_owned(),
+                start: start.to_owned(),
+                code: None,
+            },
+            &Writer::here(root),
+        )?;
+        let _ = fs::remove_file(holder);
+        return Err(format!(
+            "its holder couldn't be written: {why}: nothing was run"
+        ));
+    }
+    Ok(())
+}
+
 /// The supervisor (`shuyi-crew detached-supervise`): runs the call its
 /// environment names, its output in the log, and journals its finish.
 pub fn supervise() -> ExitCode {
@@ -390,10 +434,7 @@ pub fn supervise() -> ExitCode {
         let root = Path::new(".");
         let store = Store::open(root)?;
         let holder = holder_path(&log);
-        let pid = std::process::id();
-        if let Some(started) = process::started(pid) {
-            let _ = fs::write(&holder, format!("{pid} {started}\n"));
-        }
+        take(&store, root, &item, &start, &holder)?;
         let out = OpenOptions::new()
             .append(true)
             .create(true)

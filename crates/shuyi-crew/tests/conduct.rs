@@ -502,6 +502,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     }
     for want in [
         "Exit 0 here is a push, not a landing",
+        "`land` opens no pull request: if none is open from your branch, open it",
         "stay until it is pushed and its checks are green, never until its merge",
         "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --why \
          \"pushed for pull request #<its number>, checks green: waits on its pull request's \
