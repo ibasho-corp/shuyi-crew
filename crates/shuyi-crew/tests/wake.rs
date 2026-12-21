@@ -289,14 +289,20 @@ fn past_the_bound_course_step_and_sessions_print_counts_and_where_the_whole_is()
     for h in &handles {
         args.extend(["--handle", h.as_str()]);
     }
-    let sessions = ok_env(&dir, &args, &[("SHUYI_CREW_PROSE_BYTES", "120")]);
-    assert_eq!(
-        sessions.trim(),
-        format!(
-            "{n} handles and 0 sessions' usage journaled, too many to print here; each is in \
-             `shuyi-crew journal`"
-        )
+    // Under the bound, a line a handle; a bound one byte short of those
+    // lines prints the counts (the machine's cap decides how many: from
+    // three, the counts are the shorter).
+    let lines = ok(&dir, &args);
+    assert_eq!(lines.lines().count(), n, "{lines}");
+    let counts = format!(
+        "{n} handles and 0 sessions' usage journaled, too many to print here; each is in \
+         `shuyi-crew journal`"
     );
+    if lines.len() > counts.len() + 1 {
+        let short = (lines.len() - 1).to_string();
+        let sessions = ok_env(&dir, &args, &[("SHUYI_CREW_PROSE_BYTES", short.as_str())]);
+        assert_eq!(sessions.trim(), counts);
+    }
 
     // Under the bound: the step's prose, its rows by path, a line a launch.
     let step = ok(&dir, &["step", "--harness", "claude-code", "--prose"]);
