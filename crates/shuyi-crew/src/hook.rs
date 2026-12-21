@@ -387,17 +387,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         }),
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
         Event::PreToolUse => {
-            // `grok`'s own hooks name them in camelCase (its docs,
-            // 2026-12-20).
-            let tool = input["tool_name"]
-                .as_str()
-                .or_else(|| input["toolName"].as_str())
-                .unwrap_or_default();
-            let tool_input = if input["tool_input"].is_null() {
-                &input["toolInput"]
-            } else {
-                &input["tool_input"]
-            };
+            let (tool, tool_input) = tool_of(&input);
             match (harness, tool) {
                 // The sub-agent ceiling (ticket 0042).
                 (Harness::ClaudeCode, "Agent" | "Task") | (Harness::Codex, "spawn_agent") => {
@@ -528,6 +518,21 @@ fn subagent_id(input: &Value) -> Option<&str> {
         .iter()
         .find_map(|k| input[*k].as_str())
         .filter(|s| !s.is_empty())
+}
+
+/// The tool a tool event names, and its input: `tool_name` and
+/// `tool_input`, or `grok`'s camelCase `toolName` and `toolInput` (its
+/// hooks docs, 2026-12-20).
+fn tool_of(input: &Value) -> (&str, &Value) {
+    let tool = input["tool_name"]
+        .as_str()
+        .or_else(|| input["toolName"].as_str())
+        .unwrap_or_default();
+    if input["tool_input"].is_null() {
+        (tool, &input["toolInput"])
+    } else {
+        (tool, &input["tool_input"])
+    }
 }
 
 /// Whether `grok`, Grok Build's terminal UI, runs this hook: it gives
