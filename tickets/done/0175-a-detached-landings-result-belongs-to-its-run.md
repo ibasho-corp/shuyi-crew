@@ -153,8 +153,9 @@ is a push: the worker stays until the pull request's checks are green,
 then journals `ended-unfinished` with a `why` ending in
 `conduct::WAITS_ON_MERGE`, and never `finish landed`; the conduct
 skill's `resume` and journal-event rows read those words and resume no
-such run, the conductor journaling `landed` once the pull request
-merged if no step has (0183 adds that step). `step`'s `detached` row
+such run. The first `step` or `status` after the merge journals `landed`
+on proof of the tip (0183); nothing wakes on the merge itself (0134),
+and the conductor sends the `[shuyi-landed]` lines. `step`'s `detached` row
 for exit 0 says the same per kind.
 
 The supervisor takes its step before it runs anything: it writes its
@@ -176,7 +177,8 @@ in `tests/land.rs`; `an_orphaned_detached_start_is_starting_then_gone_alike_ever
 `a_late_supervisor_of_a_replaced_detached_start_runs_nothing` in
 `tests/unattended.rs`; `the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind`
 in `tests/conduct.rs`; `the_owner_state_reads_starting_running_gone_and_finished`
-in `detach.rs`.
+and `a_step_stays_its_runs_past_a_childs_start_and_a_late_correction` in
+`detach.rs`.
 
 Coordinated: told 0180 (`a0d7d873752e2f76b`) and 0183 (`aeb82cd44e2c3e8b4`) before the first edit
 Coordinated: 0143 (its start in the journal has no session handle) unreachable

@@ -270,8 +270,9 @@ pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 /// lands on its local main, `land`'s exit 0 is the landing, and the worker
 /// journals it `landed`. On one that lands by pull request (`pull_request`)
 /// exit 0 is a push: the worker stays until the pull request's checks are
-/// green, never until its merge, and ends without a `finish landed`; the
-/// merge is heard by the course or journaled by the conductor.
+/// green, never until its merge, and ends without a `finish landed`: the
+/// course's next `step` or `status` after the merge writes it (0183), and
+/// the conductor sends the `[shuyi-landed]` lines.
 fn land_line(item: &str, worktree: &str, branch: &str, slots: u32, pull_request: bool) -> String {
     let report = format!(
         "`shuyi-crew report {item} --file {worktree}/work-report.json --agents {slots} \
@@ -287,12 +288,13 @@ fn land_line(item: &str, worktree: &str, branch: &str, slots: u32, pull_request:
              back: {report} Exit 0 here is a push, not a landing: its last line says it \
              pushed for the pull request, and nothing is merged until the user merges it. \
              `land` opens no pull request: if none is open from your branch, open it (the \
-             `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks <its number> --watch`); a \
-             failing one is yours to fix on your branch, then land again. Once they are \
+             `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks \
+             <its number> --watch`); a failing one is yours to fix on your branch, then land again. Once they are \
              green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} --why \
              \"pushed for pull request #<its number>, checks green: {WAITS_ON_MERGE}\"`, and \
-             end. Never journal it `landed` and send no `[shuyi-landed]` line: the merge is \
-             heard by the course or journaled by the conductor. Hand it back when you can't \
+             end. Never journal it `landed` and send no `[shuyi-landed]` line: the \
+             course's next `step` or `status` after the merge journals it, and your conductor \
+             sends those lines. Hand it back when you can't \
              make it green: `shuyi-crew journal finish {item} ended-unfinished --branch \
              {branch} --why <what is left>`, and end."
         )

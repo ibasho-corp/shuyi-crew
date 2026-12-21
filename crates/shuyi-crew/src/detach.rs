@@ -203,31 +203,65 @@ pub fn open(events: &[Event]) -> Vec<Step> {
 
 /// `item`'s current run, as a detached step's reader takes it (ticket
 /// 0175): its open start, if one is open; and the position in `events`
-/// after which a step is that run's: the open start's, else the last event
-/// that ended a run of the item, else none (every step of the item is the
-/// current one's: a landing no run started).
+/// after which a step is that run's.
+///
+/// The run is the item's last one that isn't a sub-agent's: a sub-agent's
+/// start (it names a parent) is part of its parent's run, also when it
+/// outlives it. While a start of the item is open, the position is the
+/// run's first start (a branch started again while open is one run). With
+/// none open it is where that run first ended: a later correction of its
+/// outcome, or an older run's, moves nothing, so a landing made since
+/// stays readable. With no start at all there is none: every step of the
+/// item is read, a landing no run started.
 pub fn run_of<'e>(events: &'e [Event], item: &str) -> (Option<&'e Event>, Option<usize>) {
+    let of_item = |s: &Event| start_item(s).is_some_and(|i| i == item);
+    let starts: Vec<(usize, &Event)> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| of_item(e))
+        .collect();
+    let own = |s: &&(usize, &Event)| matches!(&s.1.kind, Kind::Start { parent: None, .. });
+    let Some(&(at, run)) = starts.iter().rev().find(own).or(starts.last()) else {
+        return (None, None);
+    };
     let open: Vec<&Event> = open_starts(events)
         .into_iter()
-        .filter(|s| start_item(s).is_some_and(|i| i == item))
+        .filter(|s| of_item(s))
         .collect();
-    // A sub-agent's start is part of its parent's run, never a new one: a
-    // landing its parent started before it is still the run's.
-    let own = |s: &&&Event| matches!(&s.kind, Kind::Start { parent: None, .. });
-    if let Some(start) = open.iter().rev().find(own).or(open.last()).copied() {
-        return (Some(start), events.iter().position(|e| e.id == start.id));
+    let is_open = |id: &str| open.iter().any(|s| s.id == id);
+    if let Some(last) = open.last().copied() {
+        let first = starts
+            .iter()
+            .find(|(_, s)| s.branch == run.branch && is_open(&s.id))
+            .map_or(at, |(first, _)| *first);
+        let shown = if is_open(&run.id) { run } else { last };
+        return (Some(shown), Some(first));
     }
-    let ended = events.iter().rposition(|e| match &e.kind {
-        Kind::Finish {
-            item: i,
-            outcome,
-            start,
-            ..
-        } => i == item && finish_closes(outcome, start.as_ref()),
-        Kind::OutcomeUnknown { item: i, .. } => i == item,
-        _ => false,
-    });
-    (None, ended)
+    let its_start = |id: &str| {
+        starts
+            .iter()
+            .any(|(_, s)| s.id == id && s.branch == run.branch)
+    };
+    let ended = events
+        .iter()
+        .enumerate()
+        .skip(at)
+        .find(|(_, e)| match &e.kind {
+            Kind::Finish {
+                item: i,
+                outcome,
+                start,
+                ..
+            } => {
+                i == item
+                    && finish_closes(outcome, start.as_ref())
+                    && start.as_ref().is_none_or(|s| its_start(s))
+            }
+            Kind::OutcomeUnknown { start, .. } => its_start(start),
+            _ => false,
+        })
+        .map_or(at, |(ended, _)| ended);
+    (None, Some(ended))
 }
 
 /// The detached steps of `item`'s current run ([`run_of`]), in the
@@ -585,6 +619,91 @@ mod tests {
                 code,
             },
         )
+    }
+
+    /// `E<n>` with `kind`'s fields, on `branch`, as the journal has it.
+    fn on(id: u64, branch: &str, kind: serde_json::Value) -> Event {
+        let mut line = serde_json::json!({"v": crate::store::VERSION, "id": format!("E{id}"),
+            "at": id, "branch": branch, "head": "h"});
+        if let (Some(line), serde_json::Value::Object(kind)) = (line.as_object_mut(), kind) {
+            line.extend(kind);
+        }
+        serde_json::from_value(line).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// The `detached-start`s read for item `a` in `events`.
+    fn read_of(events: &[Event]) -> Vec<String> {
+        of_run(events, "a").into_iter().map(|s| s.start).collect()
+    }
+
+    /// A step is its run's by where that run began, and first ended: not by
+    /// a sub-agent's start, a second start of the run, nor a correction of
+    /// an outcome written after the step (ticket 0175).
+    #[test]
+    fn a_step_stays_its_runs_past_a_childs_start_and_a_late_correction() {
+        use serde_json::json;
+        let start = |id, branch: &str| {
+            on(
+                id,
+                branch,
+                json!({"kind": "start", "item": "a", "worktree": branch}),
+            )
+        };
+        let child = |id| {
+            on(
+                id,
+                "c",
+                json!({"kind": "start", "item": "a", "worktree": "c", "parent": "p"}),
+            )
+        };
+        let landed = |id, start: &str| {
+            on(
+                id,
+                "p",
+                json!({"kind": "finish", "item": "a", "outcome": "landed", "start": start}),
+            )
+        };
+        let lost = |id, start: &str| {
+            on(
+                id,
+                "p",
+                json!({"kind": "outcome-unknown", "item": "a", "start": start, "why": "gone"}),
+            )
+        };
+
+        // A sub-agent's start, and one that outlives its parent's.
+        let mut events = vec![start(1, "p"), began(2, "a"), child(3)];
+        assert_eq!(read_of(&events), ["E2"]);
+        events.push(landed(4, "E1"));
+        assert_eq!(open_starts(&events).len(), 1, "the child's stays open");
+        assert_eq!(read_of(&events), ["E2"]);
+
+        // The run's branch started again while it is open.
+        assert_eq!(
+            read_of(&[start(1, "p"), began(2, "a"), start(3, "p")]),
+            ["E2"]
+        );
+
+        // A landing no run started, after the run was lost: its real
+        // outcome, written later, hides nothing.
+        let mut events = vec![start(1, "p"), lost(2, "E1"), began(3, "a")];
+        assert_eq!(read_of(&events), ["E3"]);
+        events.push(landed(4, "E1"));
+        assert_eq!(read_of(&events), ["E3"]);
+        // The run's own landing is not read once it ended.
+        assert_eq!(
+            read_of(&[start(1, "p"), began(2, "a"), landed(3, "E1")]),
+            Vec::<String>::new()
+        );
+        // An older run's correction hides nothing of the open one's.
+        let events = [
+            start(1, "p"),
+            lost(2, "E1"),
+            start(3, "q"),
+            began(4, "a"),
+            landed(5, "E1"),
+        ];
+        assert_eq!(read_of(&events), ["E4"]);
     }
 
     /// The owner state's four cases (ticket 0175): a finish is finished
