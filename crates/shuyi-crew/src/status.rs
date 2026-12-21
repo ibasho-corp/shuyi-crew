@@ -26,7 +26,8 @@ use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, Store, asking, idle, open_item, open_refusals, open_starts, session_of,
+    Event, Kind, Store, asking, idle, landed_branches, open_item, open_refusals, open_starts,
+    session_of,
 };
 
 /// The help lines of this subcommand.
@@ -157,6 +158,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         None => None,
     };
     let now = charter::read(root, &config.commands)?;
+    // A run whose pull request merged is no run here (ticket 0183).
+    crate::merged::say(root, config);
     // One snapshot of the store: the plan, the running rows and the ages
     // all come from what `wave` read under one lock.
     let planned = plan::wave(root, config, args.agents, args.usage.as_deref())?;
@@ -177,6 +180,8 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             by_branch.insert(b, number(e));
         }
     }
+    // A run that landed and kept its claims isn't running (ticket 0183).
+    let landed = landed_branches(&events);
     let input = StatusInput {
         brief,
         rules: charter::rule_ids(&now.text),
@@ -184,6 +189,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         cap: planned.cap.map(cap_line),
         running: live
             .iter()
+            .filter(|r| r.started || !landed.contains(&r.branch))
             .map(|r| RunningIn {
                 item: r.item.clone(),
                 branch: r.branch.clone(),
