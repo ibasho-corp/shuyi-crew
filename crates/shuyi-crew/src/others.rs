@@ -68,6 +68,8 @@ struct Pr {
     url: String,
     /// Its head's commit, when `gh` gave it.
     oid: Option<String>,
+    /// Whether it merged (`state` `MERGED`), not only closed.
+    merged: bool,
 }
 
 /// Finds the runs of other clones on `origin` and fetches their branches
@@ -239,7 +241,7 @@ fn prs(root: &Path, state: &str) -> Result<(Vec<Pr>, bool), String> {
         "--limit",
         &limit,
         "--json",
-        "number,url,headRefName,headRefOid,headRepository,headRepositoryOwner",
+        "number,url,state,headRefName,headRefOid,headRepository,headRepositoryOwner",
     ];
     let name = format!("`gh pr list --state {state}`");
     let name = name.as_str();
@@ -263,8 +265,26 @@ fn prs(root: &Path, state: &str) -> Result<(Vec<Pr>, bool), String> {
     Ok((prs, count < PR_LIMIT))
 }
 
-/// `gh pr list --json number,url,headRefName,headRefOid,headRepository,
-/// headRepositoryOwner`'s answer read: the pull requests whose head's
+/// The merged pull requests whose head is a branch on `origin`, each with
+/// its head's commit, by the one `gh pr list --state closed` read (ticket
+/// 0183: this clone's runs whose pull request merged at their tip).
+pub fn merged(root: &Path) -> Result<Vec<crate::merged::MergedPr>, String> {
+    let (closed, _) = prs(root, "closed")?;
+    Ok(closed
+        .into_iter()
+        .filter(|pr| pr.merged)
+        .filter_map(|pr| {
+            Some(crate::merged::MergedPr {
+                oid: pr.oid?,
+                branch: pr.branch,
+                url: pr.url,
+            })
+        })
+        .collect())
+}
+
+/// `gh pr list --json number,url,state,headRefName,headRefOid,
+/// headRepository,headRepositoryOwner`'s answer read: the pull requests whose head's
 /// repository is `repo` (`<owner>/<repo>`, any case), and how many it
 /// listed in all.
 fn parse_prs(text: &str, repo: &str) -> Result<(Vec<Pr>, usize), String> {
@@ -300,6 +320,7 @@ fn parse_prs(text: &str, repo: &str) -> Result<(Vec<Pr>, usize), String> {
             branch: branch.to_owned(),
             url,
             oid: field(&["headRefOid"]).map(str::to_owned),
+            merged: field(&["state"]).is_some_and(|s| s.eq_ignore_ascii_case("merged")),
         });
     }
     Ok((prs, list.len()))
@@ -333,11 +354,11 @@ mod tests {
     #[test]
     fn only_a_pull_request_whose_head_is_on_origin_counts() {
         let text = r#"[
-            {"number": 7, "url": "https://github.com/o/r/pull/7", "headRefName": "t1",
+            {"number": 7, "url": "https://github.com/o/r/pull/7", "state": "MERGED", "headRefName": "t1",
              "headRefOid": "c7", "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "O"}},
             {"number": 8, "url": "https://github.com/o/r/pull/8", "headRefName": "t2",
              "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "fork"}},
-            {"number": 9, "headRefName": "t3",
+            {"number": 9, "state": "CLOSED", "headRefName": "t3",
              "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "o"}},
             {"number": 10, "headRefName": "t4", "headRepository": null}
         ]"#;
@@ -350,11 +371,13 @@ mod tests {
                     branch: "t1".to_owned(),
                     url: "https://github.com/o/r/pull/7".to_owned(),
                     oid: Some("c7".to_owned()),
+                    merged: true,
                 },
                 Pr {
                     branch: "t3".to_owned(),
                     url: "#9".to_owned(),
                     oid: None,
+                    merged: false,
                 },
             ]
         );
@@ -370,6 +393,7 @@ mod tests {
             branch: branch.to_owned(),
             url: format!("#{branch}"),
             oid: oid.map(str::to_owned),
+            merged: true,
         };
         let tips: BTreeMap<String, String> = [
             ("merged", "m1"),

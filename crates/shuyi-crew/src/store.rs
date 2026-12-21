@@ -2305,6 +2305,42 @@ pub fn open_starts(events: &[Event]) -> Vec<&Event> {
     Replay::of(events).open
 }
 
+/// The branches whose last run landed (a `finish landed`), with no start,
+/// no other end and no claim of theirs since: what they still hold is
+/// kept, never a run at work (ticket 0183). One that claims again after it
+/// landed is at work again.
+pub fn landed_branches(events: &[Event]) -> BTreeSet<String> {
+    let of_start: BTreeMap<&str, &String> = events
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::Start { .. }))
+        .filter_map(|e| Some((e.id.as_str(), e.branch.as_ref()?)))
+        .collect();
+    let mut landed = BTreeSet::new();
+    for e in events {
+        match &e.kind {
+            Kind::Finish { outcome, start, .. } if finish_closes(outcome, start.as_ref()) => {
+                let branch = match start {
+                    Some(id) => of_start.get(id.as_str()).copied(),
+                    None => e.branch.as_ref(),
+                };
+                let Some(branch) = branch else { continue };
+                if Outcome::read(outcome) == Outcome::Landed {
+                    landed.insert(branch.clone());
+                } else {
+                    landed.remove(branch);
+                }
+            }
+            Kind::Start { .. } | Kind::Claim { .. } => {
+                if let Some(branch) = &e.branch {
+                    landed.remove(branch);
+                }
+            }
+            _ => {}
+        }
+    }
+    landed
+}
+
 /// The session handle `start`'s run has now: the last `session` or
 /// `own-session` event's, or the start's own.
 pub fn session_of(events: &[Event], start: &Event) -> Option<String> {
@@ -2488,6 +2524,34 @@ mod tests {
             std::env::temp_dir().join(format!("shuyi-crew-store-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         Store::at(dir).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    // Ticket 0183: a branch is landed until it works again; how its run
+    // ended otherwise, or a claim made since, says it isn't.
+    #[test]
+    fn a_landed_branch_is_one_whose_last_run_landed_and_did_nothing_since() {
+        let event = |n: u32, branch: &str, kind: &str| {
+            let line =
+                format!(r#"{{"v":1,"id":"E{n}","at":1,"branch":"{branch}","head":"h",{kind}}}"#);
+            serde_json::from_str::<Event>(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+        };
+        let start = r#""kind":"start","item":"1","worktree":"w""#;
+        let claim = r#""kind":"claim","resources":["path:a"]"#;
+        let finish = |outcome: &str, start: &str| {
+            format!(r#""kind":"finish","item":"1","outcome":"{outcome}","start":"{start}""#)
+        };
+        let mut events = vec![
+            event(1, "a", start),
+            event(2, "a", claim),
+            event(3, "b", start),
+            // Another run's session writes `a`'s finish.
+            event(4, "main", &finish("landed", "E1")),
+            event(5, "b", &finish("abandoned", "E3")),
+        ];
+        let landed = |events: &[Event]| landed_branches(events).into_iter().collect::<Vec<_>>();
+        assert_eq!(landed(&events), ["a"]);
+        events.push(event(6, "a", claim));
+        assert_eq!(landed(&events), Vec::<String>::new());
     }
 
     // Ticket 0024: the lock is waited for up to a bound, and its holder

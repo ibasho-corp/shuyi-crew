@@ -645,6 +645,8 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     if let Some(note) = fetch(root, config) {
         answer.notes.push(note);
     }
+    // A run whose pull request merged holds no slot (ticket 0183).
+    answer.notes.extend(crate::merged::close(root, config));
     remove_landed(root, &store, &mut answer)?;
 
     let planned = plan::wave(root, config, args.agents, None)?;

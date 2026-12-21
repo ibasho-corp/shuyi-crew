@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0183 — A merged run holds no slot
@@ -91,7 +91,7 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A temp project with `--agents 3`, two open starts of another
+- [x] A temp project with `--agents 3`, two open starts of another
       session whose pull requests the fake `gh` lists merged at their
       branches' tips, and one whose branch has a commit past its merged
       tip: `course` reports the cap with one running, not three; each
@@ -100,10 +100,10 @@ None.
       running (`tests/course.rs`). On today's `main` all three count.
       This is the regression test named on the completion notes'
       `Guard:` line.
-- [ ] A new run whose files touch a closed merged run's gets no
+- [x] A new run whose files touch a closed merged run's gets no
       `conflict` or `overlap` with it (a test).
-- [ ] A `gh` that fails gives one note and today's count (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A `gh` that fails gives one note and today's count (a test).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -115,11 +115,44 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A new module, `merged.rs`, holds the read and the `finish`: `close`
+runs before `course` (without `--harness`; with one, the step does),
+`step`, `status` and `plan` count what runs, for a project that lands
+by pull request. Outside the store's lock it reads which open start of
+this clone (not a sub-agent's) has a pull request merged at its
+branch's local tip: `land.pr_state` per branch where the project names
+one, else the one `gh pr list --state closed` of `others.rs`, which now
+also asks for `state` so a merged pull request is told from a closed
+one. Under the lock, held only to write, it journals `finish <item>
+landed --start E<n>` where the start is still open and the branch still
+at the tip that was read.
+
+Choices a reader wouldn't expect:
+- `land.pr_state` answers one word, not a commit, so its `merged` alone
+  closes nothing: the tip must be on the main it lands on, or be the
+  merged head in `gh`'s list (a squash). A squash on a project that
+  names `land.pr_state` and isn't on GitHub stays a run, today's count.
+- A closed run keeps its claims (Out: 0134), and a branch with claims
+  counts as live in `status` and `watch`. So both now leave out a branch
+  whose last run landed and that did nothing since
+  (`store::landed_branches`), whoever wrote the `finish`; `plan` still
+  plans nothing onto what it holds.
+- `step`'s cleanup (0102) removes the clean worktree a step made for a
+  run closed this way, as after any `finish landed`.
+- The integration tests fake the host with `land.pr_state` (git reading
+  a config file): a fake `gh` on `PATH` isn't found on Windows (0121's
+  notes). The `gh` path's decision is unit-tested; the read itself isn't
+  run by a test.
+- `status --pane`, the stop hook and `watch` don't read: they see the
+  `finish` the next `course`, `step`, `status` or `plan` writes.
+
+CodeRabbit's review of the pull request found that a commit pushed after
+the merge, or made during the read, was closed as landed, that one
+failed `finish` hid the others, that kept claims still showed and paired,
+and that the looks ran under the commands' deadline: all fixed here.
+
+Coordinated: told 0175 (`ac4f1febbf8f770cb`) and 0180 (`a0d7d873752e2f76b`) before the first edit, and again for each further file (0181, `ac183544287310b92`, for the last ones); 0143 (its start in the journal has no session handle) unreachable. 0180, 0175 and 0181 share no piece with this (`CHANGELOG.md`, `step.rs` and `main.rs` are line merges, no order); 0184 (`a76d2414162bd5dea`) lands after this one and keeps both `CHANGELOG.md` entries.
+
+Follow-ups: none.
+
+Guard: `a_run_whose_pull_request_merged_at_its_tip_holds_no_slot`, `a_closed_merged_run_pairs_with_no_new_run`, `a_run_that_commits_during_the_look_stays_a_run` and `a_pull_request_read_that_fails_is_one_note_and_the_count_stands` in `crates/shuyi-crew/tests/course.rs`, with the unit tests of `merged::tests` and `store::tests::a_landed_branch_is_one_whose_last_run_landed_and_did_nothing_since`.

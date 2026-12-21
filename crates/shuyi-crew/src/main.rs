@@ -37,6 +37,7 @@ mod kept;
 mod land;
 mod live;
 mod mcp;
+mod merged;
 mod others;
 mod patch;
 mod plan;
