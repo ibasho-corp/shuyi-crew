@@ -344,6 +344,9 @@ condensed hand-back's case is a recorded hand-back (`tests/golden/wake/`)
 against a generated 5,000-line log: Shuyi Crew makes no model call.
 Ticket id 0174 was reserved by a mistaken second `next-id` run and is
 unused.
+`studio/tests/pane.test.tsx`'s desktop-buttons test is split into one
+test a width, its assertions unchanged: the three widths in one ran at
+the test kit's 5 s on CI (4.8 s on `main`).
 
 Follow-ups: 0172 (the conductor's compaction point in Codex and Grok
 Build).
