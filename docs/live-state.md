@@ -108,10 +108,14 @@ Each line is a JSON object, its schema
   conductor's groups and lines (below, ticket 0045), and `ask` and
   `answered`, a worker's question to the user in its own session (ticket
   0089: its run reads needs-you on the pane from an `ask` until an
-  `answered`, a `session` or a `finish` of its start), and `intent`,
-  `reply`, `choice`, `agree` and `note`, what runs say to each other
-  while they work ([`messages.md`](messages.md), ticket 3730), each with
-  its own fields (the schema).
+  `answered`, a `session` or a `finish` of its start), and `denied`, a
+  conductor's worker's call denied while nobody answers a prompt
+  ([`studio-hooks.md`](studio-hooks.md)), and `detached-start` and
+  `detached-finish`, a landing started with `land --detach`
+  ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
+  `agree` and `note`, what runs say to each other while they work
+  ([`messages.md`](messages.md), ticket 3730), each with its own fields
+  (the schema).
 - A `start` that `step` made for an item the plan admitted as
   speculative carries `scored_against` (ticket 0125): each item of its
   `Soft` edges, with the resources the pair shares (`path:<path>` for a
@@ -767,7 +771,7 @@ conductor's (3708), which reads the event.
 watcher exits 0 at the first pass after which the journal holds an
 event with a later id of a kind the conduct skill acts on (`conflict`,
 `cleared`, `overlap`, `finish`, `outcome-unknown`, `problem`, `resolved`,
-`report`, `rework`, `land-step`, `refused`), whoever wrote it: its own pass, a
+`report`, `rework`, `land-step`, `refused`, `detached-finish`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
 run. A `conflict`, `cleared` or `overlap` counts only where one side is a run of
 the course in force, a branch a start of one of its items was on, or,

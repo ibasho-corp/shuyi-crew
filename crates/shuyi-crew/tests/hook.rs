@@ -249,13 +249,14 @@ fn is_deny(harness: &str, said: &str) -> bool {
 const HARNESSES: [&str; 3] = ["claude-code", "codex", "grok-build"];
 
 /// Every event of every harness `hook` takes (tickets 0044, 0042).
-const EVERY_EVENT: [(&str, &str); 16] = [
+const EVERY_EVENT: [(&str, &str); 17] = [
     ("claude-code", "PreToolUse"),
     ("claude-code", "Stop"),
     ("claude-code", "PreCompact"),
     ("claude-code", "SessionStart"),
     ("claude-code", "SubagentStart"),
     ("claude-code", "SubagentStop"),
+    ("claude-code", "PermissionRequest"),
     ("codex", "PreToolUse"),
     ("codex", "Stop"),
     ("codex", "SessionStart"),

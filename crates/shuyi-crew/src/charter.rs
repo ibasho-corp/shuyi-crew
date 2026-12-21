@@ -283,15 +283,16 @@ pub struct Gate {
 }
 
 /// Whether `words` are a state-changing call: `land <item>` (not `land
-/// --break`), `agree` (ticket 3730), or `claim <path>...` (not `claim
-/// --staged`, git's guard, which takes no read id). Only those two exact
-/// forms are exempt: a
+/// --break` nor `land --detached <item>`), `agree` (ticket 3730), or
+/// `claim <path>...` (not `claim --staged`, git's guard, which takes no
+/// read id). Only those two exact forms are exempt: a
 /// `--staged` or `--break` after a path or an item is still gated.
 pub fn gated(words: &[&str]) -> bool {
     match words {
         // `claim --check` claims nothing, so it quotes no read id (ticket
         // 0044).
-        ["land", "--break", ..] | ["claim", "--staged" | "--check", ..] => false,
+        // `land --detached` only reads a detached landing (ticket 0142).
+        ["land", "--break" | "--detached", ..] | ["claim", "--staged" | "--check", ..] => false,
         ["land" | "claim", rest @ ..] => !rest.is_empty(),
         // An agreement changes the plan's ownership (ticket 3730); `say`,
         // `reply` and `post` change no item, and quote none.

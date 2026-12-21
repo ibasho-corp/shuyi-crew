@@ -323,6 +323,29 @@ safe to repeat, run in the conductor's background:
    it made that have no handle yet (`unlaunched`), and what it removed,
    kept or didn't start.
 
+**One worker on a start** (ticket 0142). A conductor that is killed
+and started again finds its starts in the journal, never makes a second
+one, and must not launch a second worker on one. A start with a handle
+on it is offered to nobody. One with none is `unlaunched`, its row's
+`before` saying to list the harness's sessions first: a session working
+in the row's worktree is that start's worker, reattached by recording
+its handle, and only with none is the row launched. On a harness that
+can't list its sessions (its `harnesses.ron` row), the start is under
+`ask` instead, with no prompt at all: nothing is launched for it until
+the user says whether its worker still runs. A step also names each
+open detached landing (`detached`, [`land.md`](land.md)).
+
+**A fresh worker after a compaction** (ticket 0142). A conductor's
+worker whose chat the harness compacts is told by the hook to go on
+only to its next checkpoint (a commit, its ticket's `## Progress`),
+then end its session with `journal finish <item> capped:context`. The
+run is then idle, its start open, and the next step offers it under
+`resume`, in the same worktree and branch; its brief says the fresh
+worker takes the run over and reads the progress note and the branch
+first. Recording the new handle is a `session` event on the same start.
+Nothing is released and no `outcome-unknown` is written in between, and
+no hook gives a budget or usage figure.
+
 Two steps never run at once in a clone (a lock in the store), so one
 item is never started twice. `watch --until-event --harness <h>` runs
 the step before it exits and prints its answer after the events, as its
