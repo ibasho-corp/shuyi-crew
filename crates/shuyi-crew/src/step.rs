@@ -489,7 +489,15 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
                 made.insert(row.start.clone());
                 answer.launches.push(*row);
             }
-            Ok(Started::Resume(row)) => answer.resume.push(*row),
+            Ok(Started::Resume(mut row)) => {
+                // A conductor gone between this launch and its `journal
+                // sessions` would be offered the same resume again: where
+                // the harness lists its sessions, it looks there first.
+                if lists_sessions(&matrix, &row.harness) {
+                    row.before = Some(before_line(&row.item, &row.worktree));
+                }
+                answer.resume.push(*row);
+            }
             Err(why) => answer.not_started.push(NotStarted { item, why }),
         }
     }
@@ -568,15 +576,21 @@ fn ask_why(item: &str, start: &str, harness: &str) -> String {
     )
 }
 
-/// The detached steps of the open runs: the last of each item's.
+/// The detached steps of the open runs: the last of each item's, and only
+/// one its open run started (journaled after that run's start), never an
+/// earlier run's of the same item.
 fn detached(events: &[Event]) -> Vec<Detached> {
-    let open: BTreeSet<&str> = open_starts(events)
+    let at = |id: &str| events.iter().position(|e| e.id == id);
+    let open: BTreeMap<&str, Option<usize>> = open_starts(events)
         .into_iter()
-        .filter_map(|s| start_item(s).map(String::as_str))
+        .filter_map(|s| start_item(s).map(|item| (item.as_str(), at(&s.id))))
         .collect();
     crate::detach::steps(events)
         .into_iter()
-        .filter(|s| open.contains(s.item.as_str()))
+        .filter(|s| {
+            open.get(s.item.as_str())
+                .is_some_and(|start| at(&s.start) > *start)
+        })
         .map(|s| {
             let (state, code) = match (&s.finish, s.alive()) {
                 (Some((_, code)), _) => ("finished", *code),

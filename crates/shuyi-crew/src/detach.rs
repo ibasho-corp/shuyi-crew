@@ -290,8 +290,10 @@ pub fn supervise() -> ExitCode {
                 &Writer::here(root),
             )
         });
-        let _ = fs::remove_file(&holder);
+        // The holder goes only once the finish is written: without either,
+        // the step would read as still running when nobody runs it.
         journaled?;
+        let _ = fs::remove_file(&holder);
         status.map_err(|e| format!("the call couldn't start: {e}"))?;
         Ok(code)
     };

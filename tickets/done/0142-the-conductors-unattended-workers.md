@@ -205,5 +205,18 @@ Coordinated: 0048 and 0129 merged first, and `main` with them is merged in here
 Coordinated: 0120 (`store.rs`, `journal-event.v1.json`, `step.rs`, the conduct skill) landed first (#126), and `main` with it is merged in here
 Coordinated: 0128 (`hook.rs`, `tests/hook.rs`) lands first, 0142 second
 
-Follow-ups: none (0143, the recorded run, was split off with this
-ticket).
+After CodeRabbit's review (#132), fixed here: a fetch is allowed only
+as `git fetch origin` or `git fetch --prune origin`; a check the
+proposal can't allow as written (several commands, or `{jobs}`) is
+listed under `omitted`; the deny hook waits at most 2 s for the lock
+and denies even when the denial can't be journaled; the supervisor keeps
+its holder until its finish is journaled; `step`'s `detached` rows and
+the cut-off count see only the right landing; a resume row on a harness
+that lists sessions has `before`; `kept` goes by a worktree's last
+owner; the status reserve widens disk use; the skill reads denials for
+the end report and tells a push from a merge.
+
+Follow-ups: 0175 (who owns a detached landing's result: one admission
+at a time, a recoverable owner, the reader by run, pushed told from
+merged), 0176 (a detached landing charges its read id once). 0143, the
+recorded run, was split off with this ticket.

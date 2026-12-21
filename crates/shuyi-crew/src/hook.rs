@@ -425,6 +425,10 @@ you are away. Nothing for you to do now: it is in the end report.";
 /// The most bytes of a denied call the journal keeps.
 const DENIED_CALL: usize = 200;
 
+/// The longest wait, in seconds, for the store's lock to journal a denial:
+/// well inside the 5 seconds the proposed hook entry gives the call.
+const DENIED_LOCK_SECS: u64 = 2;
+
 /// A permission request (ticket 0142). A conductor's worker (the
 /// sub-agent whose handle is on an open start) gets no answer while the
 /// mode is hands-off, so its request is denied, not left waiting, and the
@@ -449,15 +453,24 @@ fn permission(root: &Path, input: &Value) -> Result<Answer, String> {
     let item = crate::store::start_item(start).cloned().unwrap_or_default();
     let tool = input["tool_name"].as_str().unwrap_or("?").to_owned();
     let call = denied_call(&input["tool_input"]);
-    store.lock()?.append(
-        crate::store::Kind::Denied {
-            item: item.clone(),
-            start: start.id.clone(),
-            tool: tool.clone(),
-            call,
-        },
-        &crate::store::Writer::here(root),
-    )?;
+    // The request is already a hands-off worker's: it is denied even when
+    // the denial can't be journaled, and the lock is waited on only
+    // briefly, so the answer reaches the harness within the hook's timeout
+    // rather than leaving the worker at a prompt nobody answers.
+    let journaled = store.lock_within(DENIED_LOCK_SECS).and_then(|locked| {
+        locked.append(
+            crate::store::Kind::Denied {
+                item: item.clone(),
+                start: start.id.clone(),
+                tool: tool.clone(),
+                call,
+            },
+            &crate::store::Writer::here(root),
+        )
+    });
+    if let Err(e) = journaled {
+        eprintln!("shuyi-crew: the denial of {item}'s `{tool}` call wasn't journaled: {e}");
+    }
     Ok(Answer::Deny {
         agent: format!(
             "denied, not paused: this `{tool}` call is outside what the user's settings allow, \

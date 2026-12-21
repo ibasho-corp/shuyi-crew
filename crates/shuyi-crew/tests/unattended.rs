@@ -111,11 +111,13 @@ fn ignoring(command: &str, placeholder: &str) -> String {
     }
 }
 
-/// A fresh main checkout for the test `name`, its home beside it.
+/// A fresh main checkout for the test `name`, its home beside it: one
+/// of this process's own, so two runs of the suite at once never remove
+/// each other's.
 fn folder(name: &str) -> PathBuf {
     let top = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("unattended")
-        .join(name);
+        .join(format!("{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&top);
     let dir = top.join("repo");
     fs::create_dir_all(dir.join("fp")).unwrap_or_else(|e| panic!("{e}"));

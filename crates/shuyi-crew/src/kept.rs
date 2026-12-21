@@ -192,13 +192,17 @@ impl Extra {
             let Kind::Start {
                 item,
                 worktree,
-                harness: Some(_),
+                harness,
                 ..
             } = &start.kind
             else {
                 continue;
             };
-            if !seen.insert(worktree.as_str()) || !Path::new(worktree).is_dir() {
+            // Every start counts toward the worktree's last owner, a
+            // session the user started (no harness) included: only a
+            // conductor's, still the last, is listed.
+            if !seen.insert(worktree.as_str()) || harness.is_none() || !Path::new(worktree).is_dir()
+            {
                 continue;
             }
             if let Some(why) = why_kept(events, start, &open) {
@@ -286,11 +290,19 @@ impl Extra {
         }
     }
 
-    /// The same with every time at `widest`, for the budget's reserve.
+    /// The same with every time at `widest` and every disk use at its
+    /// widest, for the budget's reserve: the reserve, and so the digested
+    /// over-budget note, changes neither as time passes nor as a kept
+    /// worktree grows.
     #[must_use]
     pub fn widened(mut self, widest: u64) -> Self {
         for d in &mut self.detached {
             d.seconds = widest;
+        }
+        for k in &mut self.kept {
+            k.bytes = u64::MAX;
+            k.size = size(u64::MAX);
+            k.at_least = true;
         }
         self
     }
@@ -425,5 +437,14 @@ mod tests {
         }
         let wide = extra.clone().widened(99);
         assert_eq!(wide.detached[0].seconds, 99);
+        // A kept worktree's disk use is at its widest too, so the reserve
+        // doesn't move as the folder grows.
+        let grown = |bytes: u64| {
+            let mut e = extra.clone();
+            e.kept[0].bytes = bytes;
+            e.kept[0].size = size(bytes);
+            e.widened(99).text(|s| format!("{s}s"))
+        };
+        assert_eq!(grown(1), grown(5 << 30));
     }
 }

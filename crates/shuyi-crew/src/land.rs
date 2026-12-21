@@ -379,6 +379,12 @@ fn cut_off(events: &[crate::store::Event], item: &str) -> CutOff {
             Kind::DetachedStart { item: i, call, .. } if i == item && call == "land" => {
                 detaching = true;
             }
+            // A detached landing that ended before its `take` (a refusal
+            // at its first check) leaves no flag for the next foreground
+            // `take` to be mistaken by.
+            Kind::DetachedFinish { item: i, call, .. } if i == item && call == "land" => {
+                detaching = false;
+            }
             Kind::LandLock {
                 item: i, action, ..
             } if i == item && action == "take" => {
@@ -3620,6 +3626,19 @@ mod tests {
             take(),
         ]);
         assert_eq!(mixed.count, 1);
+        // One that finished before its `take` leaves nothing behind: the
+        // foreground landing after it, cut off, counts.
+        let refused = cut_off_in(vec![
+            detached_event(),
+            Kind::DetachedFinish {
+                item: "0001".to_owned(),
+                call: "land".to_owned(),
+                start: "E1".to_owned(),
+                code: Some(1),
+            },
+            take(),
+        ]);
+        assert_eq!(refused.count, 1);
     }
 
     #[test]

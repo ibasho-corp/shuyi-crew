@@ -129,9 +129,14 @@ runs unattended, and a call outside what the user allows would wait at
 a prompt nobody answers. `shuyi-crew harness allowlist <harness>`
 prints a proposal (JSON) for the user to add to their own settings: the
 `shuyi-crew` subcommands a worker's brief names, git on its own branch
-(status, diff, log, show, add, commit, fetch and merge of `origin`; no
-push, which `land` makes), and, in a project, its `shuyi-crew.ron`'s
-`checks` and its `crew.build`. For Claude Code it is given as
+(status, diff, log, show, add, commit, merge of `origin`, and a fetch
+of `origin` only as `git fetch origin` or `git fetch --prune origin`,
+which can write no local branch; no push, which `land` makes), and, in
+a project, its `shuyi-crew.ron`'s `checks` and its `crew.build`. A check
+it can't allow as written (a line of several commands, or one with
+`{jobs}`, a number only when it runs) is listed under `omitted` with
+why: without a rule of the user's own, a worker is denied it while the
+user is away. For Claude Code it is given as
 `permissions.allow` rules too, with one hook entry,
 `shuyi-crew hook claude-code PermissionRequest`. The command writes no
 file: the settings are the user's, and only they widen the list. The
@@ -146,7 +151,10 @@ is hands-off, so nobody answers a prompt. It then denies the call
 was denied, not paused, to go on without it, and to report a blocking
 `tool` problem if the work can't; and it journals a `denied` event (the
 item, its start, the tool, and the call's first line unless it has a
-credential's shape). In attended mode, for the conductor's own calls
+credential's shape). It waits at most 2 seconds for the journal's lock,
+and denies the call even when the denial can't be journaled (it says so
+on stderr), so the answer reaches the harness within the entry's
+5-second timeout. In attended mode, for the conductor's own calls
 and for any other sub-agent it prints nothing: the prompt is the
 user's. It never allows a call. On a harness with no such event, a
 waiting worker is the conductor's to hold (the conduct skill's

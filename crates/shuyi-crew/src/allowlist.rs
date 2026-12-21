@@ -22,17 +22,21 @@ pub const CREW: [&str; 9] = [
 /// has checked out, or only reads. No `push` (`land` pushes), no
 /// `checkout`, `switch`, `reset`, `rebase`, `branch`, `worktree`, `clean`
 /// or `stash`, and no `config`.
-pub const GIT: [&str; 9] = [
+pub const GIT: [&str; 8] = [
     "git status",
     "git diff",
     "git log",
     "git show",
     "git add",
     "git commit",
-    "git fetch origin",
     "git merge origin/",
     "git rev-parse",
 ];
+
+/// Git allowed only as written: a fetch updates only origin's
+/// remote-tracking refs. With arguments after it, a fetch could write a
+/// local branch (`git fetch origin main:other`, `+main:main`).
+pub const GIT_EXACT: [&str; 2] = ["git fetch origin", "git fetch --prune origin"];
 
 /// What a proposed rule may never hold: a rule with one of these words
 /// could push, force, or run anything.
@@ -91,12 +95,15 @@ pub fn proposed(checks: &[String], build: Option<&str>) -> Vec<Rule> {
         .iter()
         .map(|s| open(format!("shuyi-crew {s}")))
         .chain(GIT.iter().map(|g| open((*g).to_owned())))
+        .chain(GIT_EXACT.iter().map(|g| Rule {
+            words: (*g).to_owned(),
+            open: false,
+        }))
         .collect();
     for line in checks.iter().map(String::as_str).chain(build) {
         let line = line.trim();
-        // A check that is a shell script of its own (`a && b`, a pipe) is
-        // left out: the user allows such a line in their own words.
-        if !line.is_empty() && segments(line).len() == 1 && rules.iter().all(|r| r.words != line) {
+        if !line.is_empty() && omitted_why(line).is_none() && rules.iter().all(|r| r.words != line)
+        {
             rules.push(Rule {
                 words: line.to_owned(),
                 open: false,
@@ -104,6 +111,34 @@ pub fn proposed(checks: &[String], build: Option<&str>) -> Vec<Rule> {
         }
     }
     rules
+}
+
+/// Why the check or build `line` has no rule of the proposal, `None` when
+/// it is allowed as written. Each one left out is named in the proposal,
+/// so the user knows which lines need a rule in their own words.
+#[must_use]
+pub fn omitted_why(line: &str) -> Option<&'static str> {
+    if segments(line).len() != 1 {
+        Some("a shell line of several commands: allow each in your own words")
+    } else if line.contains("{jobs}") {
+        Some("its `{jobs}` is a number only when it runs, so no rule written now matches it")
+    } else {
+        None
+    }
+}
+
+/// The project's checks and build that have no rule of the proposal, each
+/// with why ([`omitted_why`]).
+#[must_use]
+pub fn omitted(checks: &[String], build: Option<&str>) -> Vec<(String, &'static str)> {
+    checks
+        .iter()
+        .map(String::as_str)
+        .chain(build)
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter_map(|l| omitted_why(l).map(|why| (l.to_owned(), why)))
+        .collect()
 }
 
 /// The commands of a shell line: split at `&&`, `||`, `;`, `|` and a new
@@ -137,18 +172,24 @@ pub const DENY_HOOK: &str = "shuyi-crew hook claude-code PermissionRequest";
 /// The proposal for `harness`, as JSON: the commands, and for Claude Code
 /// the fragment of the user's own settings that allows them.
 #[must_use]
-pub fn proposal(harness: &str, rules: &[Rule]) -> Value {
+pub fn proposal(harness: &str, rules: &[Rule], omitted: &[(String, &str)]) -> Value {
     let commands: Vec<Value> = rules
         .iter()
         .map(|r| json!({ "command": r.words, "arguments": r.open }))
+        .collect();
+    let omitted: Vec<Value> = omitted
+        .iter()
+        .map(|(line, why)| json!({ "command": line, "why": why }))
         .collect();
     let mut out = json!({
         "harness": harness,
         "install": "Yours to add to your own settings for the harness, and yours alone to \
                     widen: Shuyi Crew writes no settings file, and no worker runs in a mode \
                     that allows every call. A call outside these rules is asked of you, or \
-                    denied while you are away.",
+                    denied while you are away. A check under `omitted` has no rule here: \
+                    without one of yours, a worker is denied it while you are away.",
         "commands": commands,
+        "omitted": omitted,
     });
     if harness == "claude-code" {
         out["settings"] = json!({
@@ -238,7 +279,8 @@ mod tests {
             "shuyi-crew land 0007 --ack R12",
             "git status",
             "git add -A && git commit -m x",
-            "git fetch origin main",
+            "git fetch origin",
+            "git fetch --prune origin",
             "git merge origin/main",
             "cargo fmt --all --check",
             "cargo xtask crew",
@@ -256,6 +298,10 @@ mod tests {
             "git statusx",
             "git checkout main",
             "git fetch upstream",
+            "git fetch origin main",
+            "git fetch origin main:other",
+            "git fetch origin +main:main",
+            "git fetch --prune origin +main:main",
             "git merge other",
             "git commit -m x; rm -rf /",
             "git status && curl example.invalid",
@@ -274,7 +320,7 @@ mod tests {
     #[test]
     fn no_rule_allows_every_call_pushes_or_forces() {
         let rules = rules();
-        let proposal = proposal("claude-code", &rules);
+        let proposal = proposal("claude-code", &rules, &[]);
         let allow = proposal["settings"]["permissions"]["allow"]
             .as_array()
             .unwrap_or_else(|| panic!("{proposal}"));
@@ -304,11 +350,46 @@ mod tests {
             assert!(!text.contains(banned), "{banned}");
         }
         // Another harness gets the commands, and no settings of Claude Code's.
-        let other = super::proposal("codex", &rules);
+        let other = super::proposal("codex", &rules, &[]);
         assert!(other.get("settings").is_none(), "{other}");
         assert_eq!(
             other["commands"].as_array().map(Vec::len),
             Some(rules.len())
+        );
+    }
+
+    #[test]
+    fn a_check_with_no_rule_is_named_with_why() {
+        let checks = [
+            "cargo fmt --all --check".to_owned(),
+            "cargo build --jobs {jobs}".to_owned(),
+            "cargo fmt --all --check && cargo clippy".to_owned(),
+        ];
+        let rules = proposed(&checks, Some("cargo xtask crew"));
+        assert!(covers(&rules, "cargo fmt --all --check"));
+        assert!(
+            !rules.iter().any(|r| r.words.contains("{jobs}")),
+            "{rules:?}"
+        );
+        let left = omitted(&checks, Some("cargo xtask crew"));
+        let lines: Vec<&str> = left.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "cargo build --jobs {jobs}",
+                "cargo fmt --all --check && cargo clippy"
+            ]
+        );
+        let proposal = proposal("claude-code", &rules, &left);
+        assert_eq!(
+            proposal["omitted"].as_array().map(Vec::len),
+            Some(2),
+            "{proposal}"
+        );
+        assert!(
+            proposal["omitted"][0]["why"]
+                .as_str()
+                .is_some_and(|w| w.contains("{jobs}"))
         );
     }
 }

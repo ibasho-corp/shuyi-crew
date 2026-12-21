@@ -217,7 +217,8 @@ pub fn run(args: Args) -> Result<ExitCode, String> {
                 )
             });
             let rules = shuyi_crew::allowlist::proposed(checks, build);
-            print_json(&shuyi_crew::allowlist::proposal(&name, &rules))?;
+            let omitted = shuyi_crew::allowlist::omitted(checks, build);
+            print_json(&shuyi_crew::allowlist::proposal(&name, &rules, &omitted))?;
         }
         Args::Launch {
             harness,
