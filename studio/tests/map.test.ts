@@ -685,6 +685,8 @@ test('a badge\'s number is capped at 99+ and two pills never pass three characte
   expect(placed.badge.map(p => p.text)).toEqual(['99+', '99+'])
   expect(placed.badge.every(p => p.text.length <= 3)).toBe(true)
   expect(inside(placed.badge[0]!.box, placed.box)).toBe(true)
+})
+
 // 0156: the legend leaves out a count of none; no empty room; no spokes.
 const THREE_STATES: Snapshot = {
   ...SKETCH,
