@@ -4,7 +4,7 @@ title: "Taste memory: the agent writes its predicted answer before each question
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: ["3712", "engine#3758"]

@@ -5,10 +5,10 @@ type: infra
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0184 — Every open ticket runs on Opus 5.6 and Sonnet 5.6
@@ -63,13 +63,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] On `claude-code`, `opus-5.6` launches `claude-opus-5-6` and
+- [x] On `claude-code`, `opus-5.6` launches `claude-opus-5-6` and
       `sonnet-5.6` launches `claude-sonnet-5-6` (a test).
-- [ ] `opus-5.5`, `sonnet-5.5` and `sonnet-5` still launch their own
+- [x] `opus-5.5`, `sonnet-5.5` and `sonnet-5` still launch their own
       models (a test).
-- [ ] No `model:` line in `tickets/open/` or `tickets/TEMPLATE.md` names
+- [x] No `model:` line in `tickets/open/` or `tickets/TEMPLATE.md` names
       an older Opus or Sonnet, but those of 0175, 0181 and 0183.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -80,4 +80,20 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`harnesses.ron` gains `opus-5.6` (`claude-opus-5-6`) and `sonnet-5.6`
+(`claude-sonnet-5-6`), checked 2026-12-21 against Anthropic's models
+overview; the three older words keep their rows. 45 open tickets, the
+template and `tickets/README.md` name the 5.6 words. In 0012, the effort
+sweep measures Opus 5.6, and its Context still cites the Opus 5.5 section
+of the migration guide, which is what was read then. `roles.rs`'s fixed
+efforts say they are not measured on Opus 5.6. Fixtures keep the older
+words, which also shows that they still work.
+
+Outside this pull request: 15 tickets not yet on `main` (the
+conductor's checkout) still name 5.5; they move there.
+
+Coordinated: told 0175, 0181 and 0183 before the first ticket edit;
+`CHANGELOG.md` alone is shared, they land first, and 0184 merges `main`
+after them, keeping every entry.
+
+Follow-ups: none

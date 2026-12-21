@@ -40,7 +40,7 @@ pub struct Harnesses {
     pub harnesses: Vec<Harness>,
 }
 
-/// A model word (`opus-5.5`) and its argument in each harness that has
+/// A model word (`opus-5.6`) and its argument in each harness that has
 /// one checked.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

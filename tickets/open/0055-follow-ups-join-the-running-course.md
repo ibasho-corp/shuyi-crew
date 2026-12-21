@@ -3,7 +3,7 @@ id: "0055"
 title: "A worker's follow-up tickets join the running course once its item lands, are planned in a later wave, and are held only where a parked title or the user's input holds any item, so nobody closes them out by hand"
 type: feature
 milestone: "Engine: studio"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: ["3732", "3752"]

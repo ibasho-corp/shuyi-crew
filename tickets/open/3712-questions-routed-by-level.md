@@ -4,7 +4,7 @@ title: "Questions are routed by the user's level and the decision's class, asked
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3710", "engine#3758"]

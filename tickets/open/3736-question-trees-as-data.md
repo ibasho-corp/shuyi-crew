@@ -4,7 +4,7 @@ title: "Question trees as data in shuyi-crew-plan: the askable questions are com
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3701", "3703", "3708", "3710", "3712", "3714", "3732", "engine#3735", "engine#3758"]

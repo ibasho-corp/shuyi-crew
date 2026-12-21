@@ -3,7 +3,7 @@ id: "0012"
 title: "A candidate arm measures a Shuyi Crew change before it lands: the conductor at a named commit against main's, on a small brief of Crew's own, with score and cost on the PR"
 type: feature
 milestone: "Engine: studio"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3717"]
@@ -189,7 +189,7 @@ lists the exact steps once 3717 has settled where the runs execute.
   a secret of one environment that only the round's job uses. A fork PR
   starts nothing.
 - **An effort sweep.** The arm can run one brief at `medium`, `high` and
-  `xhigh` on Opus 5.5, k >= 3 each, scored on cost per completed task
+  `xhigh` on Opus 5.6, k >= 3 each, scored on cost per completed task
   and the capped share. Its first sweep covers the workers' effort and
   the validator's and retro's fixed efforts (3708). The result is
   recorded as the effort's provenance in `tickets/README.md`; the

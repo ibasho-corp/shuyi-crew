@@ -40,7 +40,7 @@ id: "0001"
 title: Short imperative title
 type: feature        # feature | infra | decision | bug | research
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol    # the Claude / OpenAI pair, as Shuyi Engine's
+model: opus-5.6 / gpt-6.1-sol    # the Claude / OpenAI pair, as Shuyi Engine's
 effort: medium       # low | medium | high | xhigh | max
 status: todo         # todo | in-progress | blocked | done
 blocked_by: []       # "0002", "3701", "engine#3756", "engine#?graph-command"

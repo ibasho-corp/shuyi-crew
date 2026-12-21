@@ -3,7 +3,7 @@ id: "0054"
 title: "A review level in shuyi-crew.ron decides which green pull requests land without the user: every one waits for them at engineer, the player-facing ones at designer, none at one-shot, and at director the player-facing ones land and are reviewed together at the course's end"
 type: feature
 milestone: "Engine: studio"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3710", "3712", "3732"]

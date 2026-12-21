@@ -3,7 +3,7 @@ id: "0182"
 title: "A landed item is never offered again: `step` and `plan` drop an item whose last finish is `landed`, and the end report counts it landed, never ready to run"
 type: bug
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: []
