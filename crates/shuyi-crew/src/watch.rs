@@ -22,8 +22,12 @@ use crate::store::{Event, Kind, Locked, Store, Writer, parent_holder};
 mod overlap;
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
-/// 3708): `watch --until-event` ends on one of them.
-pub const ACTS_ON: [&str; 11] = [
+/// 3708): `watch --until-event` ends on one of them. A worker's own
+/// progress wakes nobody (ticket 0122): its `report`, its landing's steps
+/// (a failed one is its to fix; a session that ends on it writes the
+/// `finish` that wakes), a `land-queued`, a non-blocking `problem`
+/// ([`after`]), an `ask` or `answered`, a peer's message.
+pub const ACTS_ON: [&str; 9] = [
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -33,9 +37,7 @@ pub const ACTS_ON: [&str; 11] = [
     "outcome-unknown",
     "problem",
     "resolved",
-    "report",
     "rework",
-    "land-step",
     "refused",
 ];
 
@@ -53,6 +55,9 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             Kind::Conflict { a, b, .. }
             | Kind::Cleared { a, b, .. }
             | Kind::Overlap { a, b, .. } => ours.contains(a.as_str()) || ours.contains(b.as_str()),
+            // A problem that holds nothing is noted for the end report,
+            // from the journal: it needs nothing of the conductor now.
+            Kind::Problem { blocking, .. } => *blocking,
             _ => true,
         })
         .filter(|e| {
@@ -119,6 +124,103 @@ pub fn wake_lines(events: &[&Event]) -> Result<Vec<String>, String> {
         events.len(),
         counts.join(", ")
     )])
+}
+
+/// What `--until-event --prose` prints of `events` (ticket 0122), the
+/// ones [`after`] gave: a line of prose each, then the next `--after`; past
+/// the prose bound, a count per kind. No JSON, and no line a journal
+/// record's (`E<n>` first).
+pub fn wake_prose(events: &[&Event]) -> Vec<String> {
+    let last = events.last().map_or("", |e| e.id.as_str());
+    let next = format!("Handled through {last}: the next watcher is `--after {last}`.");
+    let mut lines: Vec<String> = events.iter().map(|e| said(e)).collect();
+    lines.push(next.clone());
+    crate::prose::bounded(lines, || {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for e in events {
+            *counts.entry(kind_of(e)).or_default() += 1;
+        }
+        vec![
+            format!(
+                "{} events woke you ({}), too many to print here: a sub-agent reads them with \
+                 `shuyi-crew journal`, and `shuyi-crew status --pane` says where each run is.",
+                events.len(),
+                crate::prose::counted(&counts)
+            ),
+            next,
+        ]
+    })
+}
+
+/// An event's kind word.
+fn kind_of(e: &Event) -> String {
+    serde_json::to_value(&e.kind)
+        .ok()
+        .and_then(|v| v["kind"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// One event the conductor acts on, as a line of prose.
+fn said(e: &Event) -> String {
+    use crate::prose::short;
+    let list = |paths: &[String]| short(&paths.join(", "), 200);
+    match &e.kind {
+        Kind::Conflict {
+            a,
+            b,
+            paths,
+            mechanical,
+            ..
+        } => {
+            let only = if !paths.is_empty() && paths.iter().all(|p| mechanical.contains(p)) {
+                ", every one mechanical"
+            } else {
+                ""
+            };
+            format!("A conflict: `{a}` and `{b}` on {}{only}.", list(paths))
+        }
+        Kind::Cleared { a, b, .. } => format!("Cleared: `{a}` and `{b}` merge again."),
+        Kind::Overlap {
+            a, b, resources, ..
+        } => format!(
+            "An overlap: `{a}` and `{b}` both change {} before either commits.",
+            list(resources)
+        ),
+        Kind::Finish {
+            item, outcome, why, ..
+        } => match why {
+            Some(why) => format!("{item}'s session ended {outcome}: {}.", short(why, 200)),
+            None => format!("{item}'s session ended {outcome}."),
+        },
+        Kind::OutcomeUnknown { item, why, .. } => {
+            format!(
+                "{item}'s worker is gone without a finish: {}.",
+                short(why, 200)
+            )
+        }
+        Kind::Problem {
+            item, class, what, ..
+        } => format!(
+            "A blocking {class} problem on {item}: {}.",
+            short(what, 200)
+        ),
+        Kind::Resolved { item, .. } => format!("{item}'s problem is resolved."),
+        Kind::Rework { item, caused_by } => {
+            format!("{item} is to be redone, because of {caused_by}.")
+        }
+        Kind::Refused {
+            resources,
+            holder_branch,
+            holder_item,
+            ..
+        } => format!(
+            "A claim of `{}` was refused on {}, held by {}.",
+            e.branch.as_deref().unwrap_or("a run"),
+            list(resources),
+            holder_item.as_deref().unwrap_or(holder_branch)
+        ),
+        _ => format!("A {} event.", kind_of(e)),
+    }
 }
 
 /// One pass: lets go of runs that are gone (the sweep takes the store's
@@ -648,6 +750,168 @@ mod tests {
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
         assert!(ACTS_ON.contains(&"refused"));
         assert!(ACTS_ON.contains(&"overlap") && !ACTS_ON.contains(&"overlap-cleared"));
+    }
+
+    /// `kind`'s fields as event `E<n>` on `branch`, as a run journals it.
+    fn journaled(n: u64, branch: &str, kind: serde_json::Value) -> Event {
+        let mut line = serde_json::json!({
+            "v": crate::store::VERSION, "id": format!("E{n}"), "at": 0,
+            "branch": branch, "head": "h",
+        });
+        if let (Some(line), serde_json::Value::Object(kind)) = (line.as_object_mut(), kind) {
+            line.extend(kind);
+        }
+        serde_json::from_value(line).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// A worker's own progress wakes nobody (ticket 0122): its claims, its
+    /// report, its usage, its landing's steps and queue, its question and
+    /// answer, and a problem that holds nothing. A blocking one does.
+    #[test]
+    fn a_workers_own_progress_wakes_nobody() {
+        let b = "t0001-x";
+        let events = [
+            started(1, b, "0001"),
+            journaled(
+                2,
+                b,
+                serde_json::json!({"kind": "claim", "resources": ["path:a.rs"]}),
+            ),
+            journaled(
+                3,
+                b,
+                serde_json::json!({"kind": "ask", "item": "0001", "start": "E1"}),
+            ),
+            journaled(
+                4,
+                b,
+                serde_json::json!({"kind": "answered", "item": "0001", "start": "E1"}),
+            ),
+            journaled(
+                5,
+                b,
+                serde_json::json!({
+                    "kind": "report", "item": "0001", "start": "E1", "report": "out/r",
+                    "paths": "out/p", "changed": 2, "outside": 0, "first": [], "most_at_once": 1,
+                }),
+            ),
+            journaled(
+                6,
+                b,
+                serde_json::json!({
+                    "kind": "usage", "item": "0001", "start": "E1", "role": "worker",
+                    "harness": "claude-code", "effort": "high", "crew": "0.2.0", "config": "c",
+                    "harnesses": "h",
+                }),
+            ),
+            journaled(
+                7,
+                b,
+                serde_json::json!({
+                    "kind": "land-queued", "item": "0001", "behind": "0002",
+                }),
+            ),
+            journaled(
+                8,
+                b,
+                serde_json::json!({
+                    "kind": "problem", "item": "0001", "class": "env", "what": "slow disk",
+                    "blocking": false,
+                }),
+            ),
+            journaled(
+                9,
+                b,
+                serde_json::json!({"kind": "overlap-cleared", "a": b, "b": "t0002-y"}),
+            ),
+        ];
+        assert_eq!(
+            after(&events, 1)
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            Vec::<&str>::new()
+        );
+        let mut held = events.to_vec();
+        held.push(journaled(
+            10,
+            b,
+            serde_json::json!({
+                "kind": "problem", "item": "0001", "class": "env", "what": "no disk",
+                "blocking": true,
+            }),
+        ));
+        let woke: Vec<&str> = after(&held, 1).iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(woke, ["E10"]);
+    }
+
+    /// A failure its worker fixes itself (ticket 0122): the checks step of
+    /// its landing fails, it repairs the test and lands. Nothing of it
+    /// wakes the conductor but the landing's `finish`, which frees a slot.
+    #[test]
+    fn a_failure_the_worker_fixes_itself_wakes_nobody() {
+        let b = "t0001-x";
+        let step = |n: u64, ok: bool| {
+            journaled(
+                n,
+                b,
+                serde_json::json!({
+                    "kind": "land-step", "item": "0001", "step": "checks", "ok": ok,
+                    "code": if ok { 0 } else { 101 }, "log": "out/checks.log", "commit": null,
+                    "paths": [],
+                }),
+            )
+        };
+        let events = [started(1, b, "0001"), step(2, false), step(3, true)];
+        assert_eq!(
+            after(&events, 1).len(),
+            0,
+            "the failed and the passing step wake nobody"
+        );
+        let mut landed = events.to_vec();
+        landed.push(journaled(
+            4,
+            b,
+            serde_json::json!({
+                "kind": "finish", "item": "0001", "outcome": "landed", "start": "E1",
+            }),
+        ));
+        let woke = after(&landed, 1);
+        assert_eq!(
+            woke.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["E4"]
+        );
+        let said = wake_prose(&woke);
+        assert_eq!(said[0], "0001's session ended landed.");
+        assert!(said.iter().all(|l| !l.contains("checks")), "{said:?}");
+    }
+
+    #[test]
+    fn past_its_bound_the_prose_wake_is_counts_not_lines() {
+        let b = "t0001-x";
+        let events: Vec<Event> = (1..=200)
+            .map(|n| {
+                journaled(
+                    n,
+                    b,
+                    serde_json::json!({
+                        "kind": "rework", "item": "0001", "caused_by": "a decision of the user's",
+                    }),
+                )
+            })
+            .collect();
+        let woke: Vec<&Event> = events.iter().collect();
+        let said = wake_prose(&woke);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(
+            said[0].starts_with("200 events woke you (rework 200)"),
+            "{said:?}"
+        );
+        assert_eq!(
+            said[1],
+            "Handled through E200: the next watcher is `--after E200`."
+        );
+        assert!(crate::prose::leaks(&said.join("\n")).is_empty(), "{said:?}");
     }
 
     /// `item` started on `branch`, as event `E<n>`.

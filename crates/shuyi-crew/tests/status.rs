@@ -1614,8 +1614,30 @@ fn two_pane_calls_on_one_store_are_the_same_bytes_and_since_says_unchanged() {
     assert_eq!(changed["plan_age"], 3, "{changed}");
     assert_ne!(changed["digest"], a["digest"]);
 
-    // `--pane` is JSON only: bad usage, exit 2.
-    assert_eq!(crew(&dir, &["status", "--pane"]).status.code(), Some(2));
+    // `--pane` alone is the conductor's prose (ticket 0122): no JSON.
+    let prose = crew(&dir, &["status", "--pane"]);
+    assert!(prose.status.success(), "{prose:?}");
+    let said = String::from_utf8_lossy(&prose.stdout);
+    assert!(
+        said.lines()
+            .all(|l| serde_json::from_str::<Value>(l).is_err()),
+        "{said}"
+    );
+    assert!(
+        said.contains("Runs:") || said.contains("No runs."),
+        "{said}"
+    );
+    // `--since` and `--whole` are the JSON's.
+    assert_eq!(
+        crew(&dir, &["status", "--pane", "--since", "d"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        crew(&dir, &["status", "--pane", "--whole"]).status.code(),
+        Some(2)
+    );
     // Without a shuyi-crew.ron, nothing on stdout, exit 0.
     let bare = folder("pane-bare");
     git(&bare, &["init", "--quiet"]);

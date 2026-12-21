@@ -120,16 +120,31 @@ pub fn scored_line(items: &[ScoredAgainst], main: &str) -> Option<String> {
     ))
 }
 
-/// A worker's launch prompt (ticket 0102): the typed skill command, the
-/// data line, and the file its brief is in. It is short on purpose: the
-/// conductor sends it as it is, and every word of it is written out in
-/// the conductor's turn, so the brief itself goes in a file.
-pub fn worker_prompt(item: &str, data_line: &str, brief: &str) -> String {
+/// A worker's launch prompt (ticket 0102): the typed skill command and
+/// the file its brief is in, on one line (ticket 0122). Every word of it
+/// is written out in the conductor's turn, so the brief, the data line
+/// first after the command, goes in the file.
+pub fn worker_prompt(item: &str, brief: &str) -> String {
     format!(
-        "/work-ticket {item}\n\n{data_line}\n\nYour brief, from your conductor: read the \
-         file `{brief}` whole before anything else, and follow it."
+        "/work-ticket {item}: your brief, from your conductor, is the file `{brief}`: read it \
+         whole before anything else, and follow it."
     )
 }
+
+/// The worker's brief's line on its failures (ticket 0122).
+const RESOLVE_FIRST: &str = "- **Resolve first:** a failure is yours to resolve where it happens (a \
+     failing check or test, a failed landing step, your pull request's CI and review comments), \
+     and wakes nobody. It reaches the conductor only when the conductor or the user must act: a \
+     decision or setup that is the user's (asked in your own session), a blocking `problem`, or \
+     an item you hand back.";
+
+/// The worker's brief's line on its hand-back (ticket 0122).
+const HAND_BACK: &str = "- **Your hand-back is prose:** the message your session ends on is at \
+     most 5 plain lines: the pull request and whether it is green and ready, what the user must \
+     add or decide, the tickets you wrote, what is still open. No JSON, journal line, diff, log \
+     or command output: the detail stays in a file you name by its full path. A failure that \
+     must reach the conductor is three things: the item and task, the exact error once, the \
+     action needed and whose it is, then the raw file's path.";
 
 /// A worker's brief (ticket 0102): the typed skill command, then the
 /// brief's lines (`studio/skills/conduct/references/worker-brief.md`,
@@ -213,6 +228,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              the most at once) and the problems you wrote. Write it to \
              `{worktree}/work-report.json`, uncommitted."
         ),
+        RESOLVE_FIRST.to_owned(),
+        HAND_BACK.to_owned(),
         format!(
             "- **You land your own item**, and stay until it lands or you hand it back: \
              `shuyi-crew report {item} --file {worktree}/work-report.json --agents {slots} \
@@ -360,16 +377,27 @@ mod prompt_tests {
         for never in ["list_sessions", "get_session"] {
             assert!(!prompt.contains(never), "`{never}` in:\n{prompt}");
         }
-        let short = worker_prompt("0007", DATA_LINE, "D:/r/.git/shuyi-crew/briefs/E12.md");
-        assert!(short.starts_with("/work-ticket 0007\n\n"), "{short}");
-        assert_eq!(short.matches(DATA_LINE).count(), 1, "{short}");
+        // The prompt is one line naming the brief (ticket 0122); the data
+        // line is the brief's, once, after the command.
+        let short = worker_prompt("0007", "D:/r/.git/shuyi-crew/briefs/E12.md");
+        assert!(short.starts_with("/work-ticket 0007: "), "{short}");
+        assert!(!short.contains('\n'), "{short}");
+        assert!(!short.contains(DATA_LINE), "{short}");
         assert!(
-            short.ends_with(
-                "`D:/r/.git/shuyi-crew/briefs/E12.md` whole before anything else, and follow it."
-            ),
+            short.contains("`D:/r/.git/shuyi-crew/briefs/E12.md`: read it whole"),
             "{short}"
         );
-        assert!(short.len() < 700, "{} bytes: {short}", short.len());
+        assert!(short.len() < 200, "{} bytes: {short}", short.len());
+        assert_eq!(prompt.matches(DATA_LINE).count(), 1, "{prompt}");
+        // Its hand-back is prose, its failures its own (ticket 0122).
+        for want in [
+            "**Your hand-back is prose:**",
+            "at most 5 plain lines",
+            "full path",
+            "**Resolve first:**",
+        ] {
+            assert!(prompt.contains(want), "no `{want}` in:\n{prompt}");
+        }
     }
 
     /// A speculative item's brief names each item it was scored against

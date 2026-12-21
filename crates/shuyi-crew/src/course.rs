@@ -110,6 +110,8 @@ pub enum Args {
         /// The harness `step` launches the first workers in, when given,
         /// and the user's agent count.
         harness: Option<(String, Option<u32>)>,
+        /// The conductor's prose in place of the step's JSON (ticket 0122).
+        prose: bool,
     },
     /// End it.
     End,
@@ -216,7 +218,10 @@ pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
     })
 }
 
-fn course_flags(mut words: &[&str]) -> Result<Args, String> {
+fn course_flags(words: &[&str]) -> Result<Args, String> {
+    let prose = words.contains(&"--prose");
+    let kept: Vec<&str> = words.iter().copied().filter(|w| *w != "--prose").collect();
+    let mut words = &kept[..];
     let (mut goal, mut fill, mut title, mut groups) = (Vec::new(), false, None, Vec::new());
     let (mut harness, mut agents) = (None, None);
     let (mut add, mut branches, mut prs) = (false, Vec::new(), Vec::new());
@@ -272,8 +277,8 @@ fn course_flags(mut words: &[&str]) -> Result<Args, String> {
             }
         };
     }
-    if agents.is_some() && harness.is_none() {
-        return Err("`--agents` goes with `--harness <h>`".to_owned());
+    if (agents.is_some() || prose) && harness.is_none() {
+        return Err("`--agents` and `--prose` go with `--harness <h>`".to_owned());
     }
     for (item, pr) in prs {
         let given = branches
@@ -297,6 +302,7 @@ fn course_flags(mut words: &[&str]) -> Result<Args, String> {
             groups,
             branches,
             harness: harness.map(|h| (h, agents)),
+            prose,
         }));
     }
     if !branches.is_empty() {
@@ -311,7 +317,31 @@ fn course_flags(mut words: &[&str]) -> Result<Args, String> {
         title,
         groups,
         harness: harness.map(|h| (h, agents)),
+        prose,
     })
+}
+
+/// A course's answer `text`, as the conductor's prose when `prose`
+/// (ticket 0122): its lines when they fit the prose bound, else its head
+/// line and a count of the rest, which `shuyi-crew status` gives whole.
+fn bounded(text: String, prose: bool) -> String {
+    if !prose {
+        return text;
+    }
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let (head, rest) = (
+        lines.first().cloned().unwrap_or_default(),
+        lines.len().saturating_sub(1),
+    );
+    let mut said = crate::prose::bounded(lines, || {
+        vec![
+            crate::prose::short(&head, 300),
+            format!("and {rest} lines more, too many to print here: `shuyi-crew status` gives them whole"),
+        ]
+    })
+    .join("\n");
+    said.push('\n');
+    said
 }
 
 /// The ids `course --add` names: each word, or each part of `a,b`.
@@ -400,6 +430,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             title,
             groups,
             harness,
+            prose,
         } => {
             let listing = listing(root, config)?.ok_or_else(|| {
                 format!(
@@ -436,7 +467,8 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             // plans, and the course answers with its plan.
             let (step, planned) = match harness {
                 Some((harness, agents)) => {
-                    let (line, planned) = crate::step::after_with(root, config, &harness, agents);
+                    let (line, planned) =
+                        crate::step::after_with(root, config, &harness, agents, prose);
                     (Some(line), planned)
                 }
                 None => (None, None),
@@ -447,7 +479,10 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             };
             print!(
                 "{}",
-                answer(&event, &unfolded.waves, &planned.plan, &listing)
+                bounded(
+                    answer(&event, &unfolded.waves, &planned.plan, &listing),
+                    prose
+                )
             );
             if let Some(line) = step {
                 println!("{line}");
@@ -501,6 +536,8 @@ pub struct Added {
     pub branches: Vec<GivenBranch>,
     /// The harness to run `step` for after it, and its agent count.
     pub harness: Option<(String, Option<u32>)>,
+    /// The conductor's prose in place of the step's JSON (ticket 0122).
+    pub prose: bool,
 }
 
 /// `course --add`: items joined to the course in force, each with every
@@ -569,7 +606,8 @@ fn add(
     drop(lock);
     let (step, planned) = match added.harness {
         Some((harness, agents)) => {
-            let (line, planned) = crate::step::after_with(root, config, &harness, agents);
+            let (line, planned) =
+                crate::step::after_with(root, config, &harness, agents, added.prose);
             (Some(line), planned)
         }
         None => (None, None),
@@ -583,7 +621,10 @@ fn add(
     let groups = crate::groups::in_force(&events);
     print!(
         "{}",
-        added_answer(&event, (&after, &groups), &waves, &planned.plan, &listing)
+        bounded(
+            added_answer(&event, (&after, &groups), &waves, &planned.plan, &listing),
+            added.prose
+        )
     );
     if let Some(line) = step {
         println!("{line}");
@@ -1815,6 +1856,7 @@ mod tests {
                     items: vec!["0040".to_owned(), "0041".to_owned()],
                 }],
                 harness: None,
+                prose: false,
             }))
         );
         assert!(matches!(parse(&["course"]), Some(Err(_))));
@@ -1848,6 +1890,7 @@ mod tests {
                     pr: Some(120),
                 }],
                 harness: None,
+                prose: false,
             })))
         );
         assert!(matches!(

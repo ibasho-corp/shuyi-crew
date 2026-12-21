@@ -1,0 +1,4 @@
+0042's landing failed at the checks step, and its worker can't fix it alone.
+The error: "error[E0308]: mismatched types: the save format's version field is a u16 in one crate and a u32 in the other".
+The action is the user's: decide which width the save format keeps; the worker changes the other crate once it has the answer.
+The raw log is {log}.

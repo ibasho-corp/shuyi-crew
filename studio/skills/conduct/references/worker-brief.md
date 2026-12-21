@@ -4,8 +4,9 @@ Each brief is short: the item's ticket and its context pack carry the
 task. **The worker's brief is written by Shuyi Crew** (ticket 0102): for
 each row of `shuyi-crew step`'s `launches`, `resume` and `unlaunched`
 it writes the brief, built from the lines below, to a file of the store
-(the row's `brief`), and the row's `prompt` is a few lines naming it,
-after `/work-ticket <item>` and the data line; send it as it is. This page
+(the row's `brief`), and the row's `prompt` is one line naming it,
+after `/work-ticket <item>` (ticket 0122: the data line is the brief's);
+send it as it is. This page
 says what it holds, and the briefs `step` doesn't print (a retry's, a
 validator's, a retro's, a sub-agent's), whose lines marked *(launch)*
 `shuyi-crew harness launch` prints; paste them as printed.
@@ -94,6 +95,23 @@ turns long, and the worker reads it itself.
   changed if you list them (the conductor computes them anyway), the
   sub-agents used (the total and the most at once) and the problems you
   wrote. Write it to `<path>/work-report.json`, uncommitted.
+- **Resolve first** (ticket 0122): a failure is yours to resolve
+  where it happens, in your session: a failing check or test, a failed
+  landing step, your pull request's CI and its review comments. It
+  reaches the conductor only when the conductor or the user must act:
+  a decision or setup that is the user's (asked in your own session, as
+  above), a blocking `problem`, or an item you hand back. Anything else
+  you fix, and it wakes nobody.
+- **Your hand-back is prose** (ticket 0122): the message your session
+  ends on, which reaches the conductor's chat, is at most 5 plain lines
+  (never more than about 10): the pull request and whether it is green
+  and ready, what the user must add or decide, the tickets you wrote,
+  what is still open. No JSON, journal line, diff, log or command
+  output: the detail stays in a file you name by its full path (your
+  report, a log). A failure that must reach the conductor is said as
+  [`off-thread.md`](off-thread.md)'s condensing brief says: the item and
+  task, the exact error once, the action and whose it is, and the raw
+  file's path.
 - **You land your own item** (ticket 0089), and stay until it lands or
   you hand it back: `shuyi-crew report <item> --file
   <path>/work-report.json --agents <slots> --branch <branch>`; for a

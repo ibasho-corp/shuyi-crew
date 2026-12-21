@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0122 — The conductor keeps its context small
@@ -221,53 +221,53 @@ None. (The decision is made above; the technical choices are below.)
 
 ## Acceptance criteria
 
-- [ ] The conduct skill lists the jobs that run off the conductor's
+- [x] The conduct skill lists the jobs that run off the conductor's
       thread, and `references/off-thread.md` gives each a brief and a
       hand-back of at most about 10 lines; the mid-course ticket's
       brief writes and lints the ticket and commits nothing.
-- [ ] A test reads the skill and fails if it tells the conductor to
+- [x] A test reads the skill and fails if it tells the conductor to
       write a ticket itself (a `write-ticket` step in its own chat)
       rather than through a sub-agent.
-- [ ] On Claude Code, the conductor's session compacts at 400K tokens
+- [x] On Claude Code, the conductor's session compacts at 400K tokens
       (or, by option 3, asks for `/compact` past 400K), and a worker's
       session started in the same course keeps the harness's default:
       shown by a test of the mod or the hook, and the option used named
       in the completion notes with the docs page and date checked.
-- [ ] `harnesses.ron` has the conductor's compaction point for each
+- [x] `harnesses.ron` has the conductor's compaction point for each
       harness, each cell `Known` with its date and source, or `No` /
       `ToVerify` with what stands in for it.
-- [ ] Past its bound, `step`, `journal sessions`, `course` and `status
+- [x] Past its bound, `step`, `journal sessions`, `course` and `status
       --pane --json` print counts and where the whole is, not lines (a
       test each, with a temp repository).
-- [ ] A test over a recorded wake turn (a fixture course: one landed
+- [x] A test over a recorded wake turn (a fixture course: one landed
       item, one launch, one worker hand-back, one CI event) collects
       every tool result the conductor's skill calls for in that turn,
       and fails if they total more than 2 KB or if any of them parses
       as JSON, holds a journal line (`E<n>` event record), a diff hunk
       or a command's help text. The launch rows are read from the file
       the prose names, not from the turn's output.
-- [ ] The worker brief and `references/off-thread.md` ask for a prose
+- [x] The worker brief and `references/off-thread.md` ask for a prose
       hand-back of a few lines with a file for the detail, and a test
       reads them for it.
-- [ ] The recorded wake-turn test has a turn whose only events are a
+- [x] The recorded wake-turn test has a turn whose only events are a
       worker waiting on its background work and a peer message between
       two workers: the watcher doesn't end on them (no wake turn), and
       where a fixture forces the wake the turn's message to the user
       is empty. A turn with a PR ready to merge, a decision that is the
       user's, a failure that reached it, or a user message has one.
-- [ ] A recorded case, a large JSON failure log (thousands of lines)
+- [x] A recorded case, a large JSON failure log (thousands of lines)
       of an item's worker that needs the user's decision: the condensed
       hand-back that reaches the conductor is a few prose lines naming
       the item and task, the exact error message, and the next action
       and whose it is, and names the file with the raw log; a test
       checks each of the three against the fixture's expected values
       and that no raw log line reaches the conductor.
-- [ ] A recorded case of a failure the worker fixes itself (a failing
+- [x] A recorded case of a failure the worker fixes itself (a failing
       test it repairs): nothing reaches the conductor and no wake turn
       starts for it (a test over the journal and the watcher).
-- [ ] `docs/charter.md` no longer says Shuyi Crew builds nothing for
+- [x] `docs/charter.md` no longer says Shuyi Crew builds nothing for
       the conductor's context, and names this ticket.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -283,3 +283,67 @@ None. (The decision is made above; the technical choices are below.)
   `crates/shuyi-crew/tests/conduct.rs`).
 
 ## Completion notes
+
+The conductor's chat holds only the conducting now.
+
+- **Off the thread.** The conduct skill lists what stays on the thread
+  ("off unless listed") and the jobs that run in a sub-agent; the new
+  `references/off-thread.md` gives each its brief and a prose hand-back
+  of at most 5 lines: the mid-course ticket (searched, numbered, written
+  and linted in a worktree of its own, nothing committed: the conductor
+  commits it unread and runs 0120's `course --add`), a question, a large
+  output, a retro's long parts, and the condensing brief (the item and
+  task, the exact error once, the action and whose it is, the raw
+  file). `references/course.md`'s *Adding to it* says the same.
+- **Prose, bounded.** `step --prose`, `watch --until-event --prose` and
+  `course --harness <h> --prose` print prose in place of JSON, and
+  `status --pane` without `--json` is the pane in prose (it was an
+  error). Each, and `journal sessions`, prints at most 1,536 bytes
+  (`PROSE_BYTES`, `crates/shuyi-crew/src/prose.rs`), past which a count
+  per kind and where the whole is. The step's whole answer goes to the
+  store's `steps/<last event>.json`, named on the prose's first line;
+  each launch is a line with its model and its prompt, now one line
+  (`/work-ticket <item>` and the brief's file; the data line is the
+  brief's). `status --pane --json` is bounded at 64 KiB, past which its
+  counts and the store's `pane.json`; the mod passes `--whole`. 0121's
+  `WAKE_LINES` bound of the JSON form is unchanged.
+- **No wake for a worker's progress.** `watch::after` no longer ends on
+  a `report`, a `land-step` (a failed one is its worker's; a session
+  ending on it writes the `finish` that wakes) or a problem that holds
+  nothing; the stop hook reads the same list.
+- **Silent unless it is the user's**, **resolve first** and the prose
+  hand-back are in the skill, the worker-brief page and the brief file
+  `step` writes.
+- **400K.** Option 1 of Scope: Claude Code's docs, read 2026-12-20
+  (code.claude.com/docs/en/model-config, *Context window and
+  auto-compaction*; env-vars; sub-agents, *Set the auto-compact window
+  for one subagent*), say every control of the window (`/autocompact`,
+  `autoCompactWindow`, `--autocompact`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
+  `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`) is the session's or the user's and
+  reaches its sub-agents, so options 2's flag would reach the workers.
+  The mod's API (Claude Code 2.1.353) gives `$.session.compact()`,
+  `/compact`'s call on the main conversation alone, and the context's
+  tokens: the mod marks a session that ran the `conduct` skill
+  (`skill.prompt`), and at the end of a turn of its main loop (no
+  `agentId`) with 400K tokens or more it compacts
+  (`studio/hooks/compact.ts`, `CONDUCTOR_COMPACT_TOKENS`). Note for
+  Nick: Claude Code's own default (`auto`) already compacts near 400K
+  on today's 1M models; the mod holds the conductor to it where a saved
+  1M window, a resumed chat or an older Claude Code would not.
+  `harnesses.ron` has the row `ConductorCompactPoint`: Claude Code
+  `Known`, Codex and Grok Build `ToVerify` (0172), a bare MCP client
+  `No`.
+- `docs/charter.md` no longer says Shuyi Crew builds no compactor;
+  `docs/course.md` has *The conductor's own context (0122)*.
+
+Not expected: the recorded wake-turn test's "turn whose message is
+empty" is checked on the skill's words (it lists the four things the
+conductor speaks for and says a turn with none ends with no message):
+the message is the model's, which no test of Shuyi Crew runs. The
+condensed hand-back's case is a recorded hand-back (`tests/golden/wake/`)
+against a generated 5,000-line log: Shuyi Crew makes no model call.
+Ticket id 0174 was reserved by a mistaken second `next-id` run and is
+unused.
+
+Follow-ups: 0172 (the conductor's compaction point in Codex and Grok
+Build).

@@ -1,8 +1,15 @@
 # The charter and the refusal
 
 A harness compacts a long chat, and a compaction can silently drop a
-standing rule. Shuyi Crew builds no compactor; it makes a dropped rule
-show (ticket 3705, after Shuyi Engine's ADR-0187 §4). Each call that
+standing rule. Shuyi Crew writes no summariser and makes no model call:
+the harness compacts. Since ticket 0122 it does keep the conductor's own
+context small and sets when it compacts: what a command prints into the
+conductor's turn is a few lines of prose with the whole in a file, every
+non-trivial job runs in a sub-agent off the conductor's thread, and in
+Claude Code Shuyi Studio's mod compacts the conductor's chat at 400K
+tokens ([`course.md`](course.md), *The conductor's own context*). What
+a compaction still drops, it makes show (ticket 3705, after Shuyi
+Engine's ADR-0187 §4). Each call that
 changes state quotes a **read id** that only a fresh read of the
 charter gives, so the rules were printed into the chat again since the
 last compaction, the last change of the charter, and at most 25 such

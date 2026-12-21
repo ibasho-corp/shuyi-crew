@@ -118,7 +118,7 @@ pub const HELP: &str = "\
                                   one pass, then exit 0: to check now, from
                                   a script or between waves
   shuyi-crew watch --until-event --after E<n> [--every <seconds>] [--base <ref>]
-            [--fetch] [--harness <h> [--agents <n>]]
+            [--fetch] [--harness <h> [--agents <n>]] [--prose]
                                   the loop, until the first pass after which
                                   the journal holds an event the conduct
                                   skill acts on with an id after E<n>,
@@ -126,7 +126,10 @@ pub const HELP: &str = "\
                                   E<n> is kept as the conductor's last
                                   handled event, which the stop hook reads;
                                   --harness: before it exits, it runs `step`
-                                  and prints its answer as the last line
+                                  and prints its answer as the last line;
+                                  --prose: the conductor's form, a line of
+                                  prose an event and the step's prose,
+                                  bounded (ticket 0122)
 ";
 
 /// A live-state subcommand, its arguments checked.
@@ -178,6 +181,9 @@ pub enum Live {
         /// With `until`, the harness `step` launches in, run before it
         /// exits (ticket 0102), and the user's agent count.
         step: Option<(String, Option<u32>)>,
+        /// With `until`, the conductor's prose in place of JSON lines
+        /// (ticket 0122).
+        prose: bool,
     },
 }
 
@@ -567,9 +573,13 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
     let (mut every, mut once, mut base, mut fetch) = (60, false, None, false);
     let (mut until, mut after) = (false, None);
     let (mut harness, mut agents) = (None, None);
+    let mut prose = false;
     loop {
         flags = match flags {
             [] => {
+                if prose && !until {
+                    return Err("`--prose` goes with `--until-event`".to_owned());
+                }
                 let until = match (until, after) {
                     (true, Some(n)) if !once => Some(n),
                     (false, None) => None,
@@ -598,7 +608,12 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
                     fetch,
                     until,
                     step,
+                    prose,
                 });
+            }
+            ["--prose", rest @ ..] => {
+                prose = true;
+                rest
             }
             ["--harness", h, rest @ ..] if harness.is_none() => {
                 harness = Some((*h).to_owned());
@@ -751,6 +766,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             fetch,
             until,
             step,
+            prose,
         } => loop {
             // The conductor's last handled event, for the stop hook (ticket
             // 3732): what it waits past is what it has handled.
@@ -782,14 +798,22 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 let events = store.events()?;
                 let new = watch::after(&events, n);
                 if !new.is_empty() {
-                    for line in watch::wake_lines(&new)? {
+                    let lines = if prose {
+                        watch::wake_prose(&new)
+                    } else {
+                        watch::wake_lines(&new)?
+                    };
+                    for line in lines {
                         println!("{line}");
                     }
                     // The bookkeeping the events call for, done before the
                     // session wakes, so it wakes with the launches ready
                     // (ticket 0102).
                     if let Some((harness, agents)) = &step {
-                        println!("{}", crate::step::after(root, config, harness, *agents));
+                        println!(
+                            "{}",
+                            crate::step::after(root, config, harness, *agents, prose)
+                        );
                     }
                     break;
                 }

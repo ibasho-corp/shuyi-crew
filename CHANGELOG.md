@@ -10,6 +10,21 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- The conductor's context stays small (0122). `step --prose`, `watch
+  --until-event --prose` and `course --harness <h> --prose` print the
+  conductor's few lines of prose in place of JSON, the step's whole
+  answer in the store's `steps/` folder and each launch's one-line
+  prompt; `status --pane` with no `--json` is the pane in prose. Each,
+  and `journal sessions`, prints at most 1,536 bytes, past which a count
+  per kind and where the whole is; `status --pane --json` past 64 KiB
+  prints its counts and the file of the whole snapshot (`--whole`, the
+  mod's, prints it all). A launch's prompt is one line naming the brief,
+  which holds the data line. `watch --until-event` no longer wakes the
+  conductor for a worker's `report`, `land-step` or a problem that holds
+  nothing. The worker's brief asks for a prose hand-back of at most 5
+  lines and says a failure is the worker's to resolve. `harnesses.ron`
+  has a `ConductorCompactPoint` row.
+
 - A ticket the user adds during a course joins it in one call (0120):
   `shuyi-crew course --add <id>... [--group <name>=<ids>] --ack R<n>`
   adds the items, with every open item they wait on, to the course in

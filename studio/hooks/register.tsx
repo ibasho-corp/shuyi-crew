@@ -78,6 +78,7 @@ import {
   runName,
   snagDraft,
 } from './model'
+import { COMPACT_INSTRUCTIONS, compactsNow, isConductSkill } from './compact'
 
 /** The pane's id, and the command that opens it. */
 const PANE = 'studio'
@@ -111,6 +112,7 @@ const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { sh
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
+const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
 const install = atom({ plugin: 'shuyi-studio', key: 'install' } as const, null, { shape: 'install-1' })
 const asksUpdates = atom({ plugin: 'shuyi-studio', key: 'asksAutoUpdate' } as const, false)
 
@@ -318,7 +320,8 @@ async function refresh($: any, root: string): Promise<void> {
       // No usage reading: the cap is the machine's.
     }
     const before: Snapshot | null = await read($, snapshot)
-    const argv = ['shuyi-crew', 'status', '--pane', '--json']
+    // `--whole`: the mod reads the snapshot past the conductor's bound (0122).
+    const argv = ['shuyi-crew', 'status', '--pane', '--json', '--whole']
     if (before !== null) argv.push('--since', before.digest)
     const ran = await $.process.run(argv, { cwd: root, timeoutMs: READ_MS })
     if (ran.exitCode !== 0) return
@@ -537,6 +540,30 @@ const PRESS_WAIT_MS = DROP_WAIT_MS
  * untouched.
  */
 let active: Cli | null = null
+/** Whether a conductor's compaction is under way, so a second turn's end asks for none. */
+let isCompacting = false
+
+/**
+ * Compacts the conductor's chat (0122) at the end of a turn of its main
+ * loop (`agentId` absent) once its context holds CONDUCTOR_COMPACT_TOKENS:
+ * `/compact`'s call, on the main conversation alone. One that fails (a
+ * turn already under way) is asked again at the next turn's end.
+ */
+async function compactConductor($: any, agentId: string | undefined): Promise<void> {
+  if (isCompacting || agentId !== undefined) return
+  try {
+    if (!(await read($, isConductor))) return
+    const usage = await $.session.usage()
+    if (!compactsNow(true, agentId, usage?.context?.tokens)) return
+    isCompacting = true
+    await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+  } catch {
+    // A turn under way: the next turn's end asks again.
+  } finally {
+    isCompacting = false
+  }
+}
+
 /** Set as `session.start` finds the root, before its awaits, so a second start opens nothing twice. */
 let isStarting = false
 let hasOpenedPane = false
@@ -579,10 +606,21 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (active?.canRun !== true) return done
+    if (active === null) return done
+    // The conductor's own turn compacts it past its point (0122).
+    void compactConductor($, e.agentId)
+    if (active.canRun !== true) return done
     void refresh($, active.root)
     void refreshAgents($)
     return done
+  })
+
+  // A session that ran the conduct skill is the conductor (0122): typed
+  // `/conduct`, the Skill tool's, or the plugin's `shuyi-studio:conduct`.
+  on('skill.prompt', async ($, e, next) => {
+    const prompted = await next(e)
+    if (active !== null && isConductSkill(e.skill)) await update($, isConductor, () => true)
+    return prompted
   })
 
   on('tool.call', async ($, e, next) => {
