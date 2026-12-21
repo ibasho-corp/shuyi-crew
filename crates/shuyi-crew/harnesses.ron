@@ -17,6 +17,18 @@
     version: 1,
     models: [
         (
+            word: "opus-5.6",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-opus-5-6",
+                    checked: "2026-12-21",
+                    source: "Anthropic's models overview (platform.claude.com/docs/en/models/overview)",
+                ),
+            ],
+        ),
+        (
             word: "opus-5.5",
             family: "claude",
             args: [
@@ -25,6 +37,18 @@
                     arg: "claude-opus-5-5",
                     checked: "2026-12-15",
                     source: "the claude-api skill's model table (cached 2026-11-03)",
+                ),
+            ],
+        ),
+        (
+            word: "sonnet-5.6",
+            family: "claude",
+            args: [
+                (
+                    harness: "claude-code",
+                    arg: "claude-sonnet-5-6",
+                    checked: "2026-12-21",
+                    source: "Anthropic's models overview (platform.claude.com/docs/en/models/overview)",
                 ),
             ],
         ),

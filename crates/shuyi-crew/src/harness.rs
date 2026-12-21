@@ -703,7 +703,7 @@ mod tests {
         .unwrap_or_default();
         assert!(err.contains("ticket 0042"), "{err}");
         assert!(err.contains("`opus-9`"), "{err}");
-        assert!(err.contains("opus-5.5, sonnet-5"), "{err}");
+        assert!(err.contains("opus-5.6, opus-5.5, sonnet-5.6"), "{err}");
         // Known, but with no argument checked on this harness.
         let err = launch(
             &h,
@@ -735,6 +735,33 @@ mod tests {
             "{err}"
         );
         assert!(h.harness("vim").is_err());
+    }
+
+    /// The words this repository's tickets write now, and the older ones
+    /// another project's tickets still do (0184): each its own model.
+    #[test]
+    fn the_new_words_and_the_older_ones_launch_their_own_model() {
+        let h = matrix();
+        for (word, arg) in [
+            ("opus-5.6", "claude-opus-5-6"),
+            ("sonnet-5.6", "claude-sonnet-5-6"),
+            ("opus-5.5", "claude-opus-5-5"),
+            ("sonnet-5.5", "claude-sonnet-5-5"),
+            ("sonnet-5", "claude-sonnet-5"),
+        ] {
+            let l = launch(
+                &h,
+                "claude-code",
+                "0184",
+                &format!("{word} / gpt-6.1-sol"),
+                "medium",
+                None,
+                Role::Worker,
+            )
+            .unwrap_or_else(|e| panic!("{word}: {e}"));
+            assert_eq!((l.model_word.as_str(), l.model.as_str()), (word, arg));
+            assert_eq!(l.note, None, "{word}");
+        }
     }
 
     /// The engine's two pairs of 2026-12-21, which `step` refused (0180).
