@@ -1331,7 +1331,7 @@ impl Lander<'_> {
                     attempt: Some(self.attempt.clone()),
                     ..record.clone()
                 };
-                let new = refs::commit_with(self.root, &adopting.message())?;
+                let new = record_after(self.root, &commit, &adopting)?;
                 if let Err(why) = refs::replace(self.root, LAND_REF, &commit, &new) {
                     // The update may have reached `origin` all the same: the
                     // ref says whether it is this landing's now.
@@ -1536,13 +1536,30 @@ impl Lander<'_> {
         self.fork = git::text(self.root, &["merge-base", &self.before, &self.onto])?;
         let mut taken = if self.fork == self.onto {
             Vec::new()
+        } else if let Some(tip) = self.pushed_tip(fetch) {
+            // A pushed branch is never rewritten: `main` comes in by a
+            // merge, so the push is a fast-forward (ticket 0181).
+            eprintln!(
+                "shuyi-crew: merging {onto} into {}, which {} has at {tip}: a rebase would rewrite it",
+                self.branch,
+                refs::REMOTE
+            );
+            let message = format!("shuyi-crew land {}: merge {onto}", self.item);
+            let out = rebase(
+                self.root,
+                &["merge", "--no-ff", "--no-edit", "-m", &message, &self.onto],
+            )?;
+            if !out.status.success() {
+                crash_point("rebase");
+            }
+            self.resolve(out, onto, Bring::Merge)?
         } else {
             eprintln!("shuyi-crew: rebasing {} on {onto}", self.branch);
             let out = rebase(self.root, &["rebase", "--no-autosquash", &self.onto])?;
             if !out.status.success() {
                 crash_point("rebase");
             }
-            self.resolve(out, onto)?
+            self.resolve(out, onto, Bring::Rebase)?
         };
         taken.sort();
         taken.dedup();
@@ -1551,29 +1568,57 @@ impl Lander<'_> {
         Ok(())
     }
 
-    /// Goes on with a rebase on `onto` whose last command gave `out`,
-    /// each conflict `land.mechanical` names taken from `main`, until it
-    /// ends: the paths taken. Any other conflict, or one in a path the
-    /// item deleted and `main` changed, aborts it and fails.
-    fn resolve(&mut self, mut out: Output, onto: &str) -> Result<Vec<String>, Failure> {
+    /// The item's branch's commit on `origin` that a rebase on `onto`
+    /// would leave out, if any (ticket 0181): `onto` is merged in then.
+    /// By pull request (`fetch`), `origin`'s branch as read at this step;
+    /// on a local `main`, this clone's `origin/<branch>`, read without the
+    /// network. Only a commit the branch has counts: a branch that went
+    /// its own way since is rebased as before.
+    fn pushed_tip(&self, fetch: bool) -> Option<String> {
+        let tip = if fetch {
+            self.remote_branch.clone()
+        } else {
+            let name = format!("refs/remotes/{}/{}^{{commit}}", refs::REMOTE, self.branch);
+            git::run(self.root, &["rev-parse", "--verify", "--quiet", &name])
+                .ok()
+                .filter(|out| out.status.success())
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        };
+        tip.filter(|tip| {
+            is_ancestor(self.root, tip, &self.before) && !is_ancestor(self.root, tip, &self.onto)
+        })
+    }
+
+    /// Goes on with a rebase on `onto`, or a merge of it (`bring`), whose
+    /// last command gave `out`, each conflict `land.mechanical` names
+    /// taken from `main`, until it ends: the paths taken. Any other
+    /// conflict, or one in a path the item deleted and `main` changed,
+    /// aborts it and fails.
+    fn resolve(
+        &mut self,
+        mut out: Output,
+        onto: &str,
+        bring: Bring,
+    ) -> Result<Vec<String>, Failure> {
         let main = self.config.land.main.clone();
         let mut taken = Vec::new();
         while !out.status.success() {
             let conflicted = conflicted(self.root)?;
+            let what = bring.what();
             if conflicted.is_empty() {
-                abort_rebase(self.root);
+                bring.abort(self.root);
                 return Err(Failure::new(format!(
-                    "the rebase on {onto} failed: {}",
+                    "the {what} {onto} failed: {}",
                     git::reason(&out)
                 )));
             }
-            let mechanical = self.mechanical(&conflicted)?;
+            let mechanical = self.mechanical(&conflicted, bring)?;
             let left: Vec<&String> = conflicted
                 .iter()
                 .filter(|p| !mechanical.contains(p))
                 .collect();
             if !left.is_empty() {
-                abort_rebase(self.root);
+                bring.abort(self.root);
                 let list = left
                     .iter()
                     .map(|p| p.as_str())
@@ -1582,33 +1627,34 @@ impl Lander<'_> {
                 let _ = self.step_event(Journaled::Rebase, false, None, None, None, Vec::new());
                 return Err(Failure::new(match self.config.land.mechanical {
                     Some(_) => format!(
-                        "the rebase on {onto} conflicts in {list}, which `land.mechanical` doesn't take from {main}"
+                        "the {what} {onto} conflicts in {list}, which `land.mechanical` doesn't take from {main}"
                     ),
                     None => format!(
-                        "the rebase on {onto} conflicts in {list} (no `land.mechanical` takes a conflict from {main})"
+                        "the {what} {onto} conflicts in {list} (no `land.mechanical` takes a conflict from {main})"
                     ),
                 }));
             }
             // A path the item's commit deleted and `main` changed: taking
             // `main`'s side would bring it back on the item, and nothing
             // after the rebase need remove it again (ticket 0031).
+            let (main_stage, item_stage) = bring.stages();
             let mut deleted = Vec::new();
             for path in &conflicted {
                 let stages = stages(self.root, path)?;
-                if stages.contains(&2) && !stages.contains(&3) {
+                if stages.contains(&main_stage) && !stages.contains(&item_stage) {
                     deleted.push(path.as_str());
                 }
             }
             if !deleted.is_empty() {
-                abort_rebase(self.root);
+                bring.abort(self.root);
                 let _ = self.step_event(Journaled::Rebase, false, None, None, None, Vec::new());
                 return Err(Failure::new(format!(
-                    "the rebase on {onto} conflicts in {}, which the item deleted and {main} changed: taking {main}'s side would bring it back on the item, so it isn't taken, even though `land.mechanical` names it; bring the item up to date with {main} by hand",
+                    "the {what} {onto} conflicts in {}, which the item deleted and {main} changed: taking {main}'s side would bring it back on the item, so it isn't taken, even though `land.mechanical` names it; bring the item up to date with {main} by hand",
                     deleted.join(", ")
                 )));
             }
             for path in &conflicted {
-                let ours = git::run(self.root, &["checkout", "--ours", "--", path])?;
+                let ours = git::run(self.root, &["checkout", bring.main_side(), "--", path])?;
                 if ours.status.success() {
                     git::text(self.root, &["add", "--", path])?;
                 } else {
@@ -1618,7 +1664,10 @@ impl Lander<'_> {
             }
             taken.extend(conflicted);
             let nothing = git::run(self.root, &["diff", "--cached", "--quiet"])?;
-            out = if nothing.status.success() {
+            out = if bring == Bring::Merge {
+                // A merge commits once, even with nothing of `main`'s left.
+                rebase(self.root, &["commit", "--quiet", "--no-edit"])?
+            } else if nothing.status.success() {
                 rebase(self.root, &["rebase", "--skip"])?
             } else {
                 rebase(self.root, &["rebase", "--continue"])?
@@ -1629,7 +1678,7 @@ impl Lander<'_> {
 
     /// Which of `conflicted` the project's `land.mechanical` takes from
     /// `main`; none without it.
-    fn mechanical(&self, conflicted: &[String]) -> Result<Vec<String>, Failure> {
+    fn mechanical(&self, conflicted: &[String], bring: Bring) -> Result<Vec<String>, Failure> {
         let Some(line) = &self.config.land.mechanical else {
             return Ok(Vec::new());
         };
@@ -1655,7 +1704,7 @@ impl Lander<'_> {
                 .map(str::to_owned)
                 .collect()),
             Err(why) => {
-                abort_rebase(self.root);
+                bring.abort(self.root);
                 Err(Failure::new(why))
             }
         }
@@ -1849,25 +1898,14 @@ impl Lander<'_> {
                 &self.attempt,
             )
         };
-        let new = refs::commit_with(self.root, &record.message())?;
+        // The branch is a descendant of its own pushed tip (`rebase`), and
+        // the record of the one it replaces: the push fast-forwards both.
+        let new = record_after(self.root, &old, &record)?;
         eprintln!("shuyi-crew: pushing {}", self.branch);
         let branch = format!("refs/heads/{}", self.branch);
-        let pushed = git::run(
-            self.root,
-            &[
-                "push",
-                "--quiet",
-                "--atomic",
-                &format!("--force-with-lease={LAND_REF}:{old}"),
-                &format!(
-                    "--force-with-lease={branch}:{}",
-                    self.remote_branch.as_deref().unwrap_or("")
-                ),
-                refs::REMOTE,
-                &format!("{new}:{LAND_REF}"),
-                &format!("{head}:{branch}"),
-            ],
-        );
+        let args = push_args(&old, &new, &branch, self.remote_branch.as_deref(), &head);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let pushed = git::run(self.root, &args);
         // A push that timed out is one that reports a failure: it may have
         // reached `origin` (ticket 0024).
         let (success, code, reason) = match &pushed {
@@ -2117,6 +2155,44 @@ impl Lander<'_> {
         }
         out
     }
+}
+
+/// The commit of `record`, a child of `old`, the land ref's record it
+/// replaces while the lock is held (ticket 0181): its push, `land`'s
+/// own through the project's hooks or a swap, is a fast-forward. Only a
+/// new lock (a new ref) starts from a commit with no parent.
+fn record_after(root: &Path, old: &str, record: &Record) -> Result<String, String> {
+    refs::commit_on(root, &record.message(), Some(old))
+}
+
+/// `land`'s push: the land ref from `old` to `new` and the branch, the
+/// full ref `branch`, from `remote` (none: a new branch) to `head`, in one
+/// atomic update, each leased on what the landing last saw. It goes
+/// through the project's hooks, since it carries code, and forces
+/// nothing: `new` is a child of `old`, and `head` a descendant of
+/// `remote` (ticket 0181).
+fn push_args(old: &str, new: &str, branch: &str, remote: Option<&str>, head: &str) -> Vec<String> {
+    vec![
+        "push".to_owned(),
+        "--quiet".to_owned(),
+        "--atomic".to_owned(),
+        format!("--force-with-lease={LAND_REF}:{old}"),
+        format!("--force-with-lease={branch}:{}", remote.unwrap_or("")),
+        refs::REMOTE.to_owned(),
+        format!("{new}:{LAND_REF}"),
+        format!("{head}:{branch}"),
+    ]
+}
+
+/// `push-main`'s push of `commit` as `main`, the full ref: through the
+/// project's hooks, as a fast-forward or not at all.
+fn push_main_args(main: &str, commit: &str) -> Vec<String> {
+    vec![
+        "push".to_owned(),
+        "--quiet".to_owned(),
+        refs::REMOTE.to_owned(),
+        format!("{commit}:{main}"),
+    ]
 }
 
 /// After a failed landing that took over its own earlier push's lock:
@@ -2545,7 +2621,53 @@ fn sleep(pause: Duration) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Runs a git rebase command, no editor opened.
+/// How the branch takes `main` in: a rebase, or a merge when `origin`
+/// has the branch at a commit a rebase would leave out (ticket 0181).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bring {
+    Rebase,
+    Merge,
+}
+
+impl Bring {
+    /// What its failures call it, before `onto`.
+    const fn what(self) -> &'static str {
+        match self {
+            Self::Rebase => "rebase on",
+            Self::Merge => "merge of",
+        }
+    }
+
+    /// The side of a conflict that is `main`'s: a rebase replays the
+    /// item's commits on `main` (ours), a merge takes `main` into the
+    /// item (theirs).
+    const fn main_side(self) -> &'static str {
+        match self {
+            Self::Rebase => "--ours",
+            Self::Merge => "--theirs",
+        }
+    }
+
+    /// The index stages of a conflict that are `main`'s and the item's.
+    const fn stages(self) -> (u8, u8) {
+        match self {
+            Self::Rebase => (2, 3),
+            Self::Merge => (3, 2),
+        }
+    }
+
+    /// Ends it, if in progress, the branch as it was.
+    fn abort(self, root: &Path) {
+        match self {
+            Self::Rebase => abort_rebase(root),
+            Self::Merge => {
+                let _ = git::run(root, &["merge", "--abort"]);
+            }
+        }
+    }
+}
+
+/// Runs a git rebase or merge command, no editor opened.
 fn rebase(root: &Path, args: &[&str]) -> Result<Output, String> {
     // `rebase.updateRefs` would move other branches at the item's commits,
     // which a failure doesn't put back: off, whatever the user's config.
@@ -3041,7 +3163,7 @@ fn break_ref(root: &Path, config: &Config, store: &Store) -> Result<ExitCode, St
             adopter: None,
             ..record.clone()
         };
-        let new = refs::commit_with(root, &cleared.message())?;
+        let new = record_after(root, &commit, &cleared)?;
         refs::replace(root, LAND_REF, &commit, &new)?;
         journal(Kind::LandLock {
             item: record.item.clone(),
@@ -3151,10 +3273,9 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
     };
     // The commit itself, not the branch, which a landing may move meanwhile.
     // A git that doesn't start is a failed push too, journaled as one.
-    let why = match git::run(
-        root,
-        &["push", "--quiet", refs::REMOTE, &format!("{commit}:{name}")],
-    ) {
+    let args = push_main_args(&name, &commit);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let why = match git::run(root, &args) {
         Ok(out) => (!out.status.success()).then(|| git::reason(&out)),
         Err(e) => Some(e),
     };
@@ -3340,6 +3461,66 @@ mod tests {
             assert!(parsed(bad).is_err(), "{bad:?}");
         }
         assert!(parse(&["journal"]).is_none());
+    }
+
+    /// No push that carries code, the branch's or `main`'s, skips the
+    /// project's hooks or forces (ticket 0181): a hook that refuses a
+    /// forced update is the project's rule, and `land` keeps it.
+    #[test]
+    fn a_push_of_code_never_skips_the_hooks_nor_forces() {
+        let land = push_args("old", "new", "refs/heads/t1-x", Some("tip"), "head");
+        let main = push_main_args("refs/heads/main", "head");
+        for args in [&land, &main] {
+            assert_eq!(args[0], "push", "{args:?}");
+            for arg in args {
+                assert_ne!(arg, "--no-verify", "{args:?}");
+                assert_ne!(arg, "--force", "{args:?}");
+                assert_ne!(arg, "-f", "{args:?}");
+                assert!(!arg.starts_with('+'), "a forced refspec: {args:?}");
+            }
+        }
+        // The leases stay: compare-and-swap on what the landing last saw.
+        assert!(land.contains(&format!("--force-with-lease={LAND_REF}:old")));
+        assert!(land.contains(&"--force-with-lease=refs/heads/t1-x:tip".to_owned()));
+        assert!(land.contains(&"--atomic".to_owned()));
+        assert!(land.contains(&format!("new:{LAND_REF}")));
+        assert!(land.contains(&"head:refs/heads/t1-x".to_owned()));
+        // A branch not yet on `origin` is leased on its absence.
+        let first = push_args("old", "new", "refs/heads/t1-x", None, "head");
+        assert!(first.contains(&"--force-with-lease=refs/heads/t1-x:".to_owned()));
+    }
+
+    /// Each record the lock's holder writes is a child of the one it
+    /// replaces, so its push is a fast-forward (ticket 0181).
+    #[test]
+    fn the_land_refs_new_record_is_a_child_of_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-record-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        git::text(&dir, &["init", "--quiet"]).unwrap_or_else(|e| panic!("{e}"));
+        let me = Me {
+            host: "box".to_owned(),
+            pid: 42,
+            started: 1_765_500_000,
+        };
+        let taken = Record::taken("0001", "t0001-x", "main", &me, "c0ffee-1765500000-42");
+        let old = refs::commit_with(&dir, &taken.message()).unwrap_or_else(|e| panic!("{e}"));
+        let pushed = Record {
+            pushed: Some(Pushed {
+                base: "b".to_owned(),
+                head: "h".to_owned(),
+                tree: "t".to_owned(),
+            }),
+            ..taken
+        };
+        let new = record_after(&dir, &old, &pushed).unwrap_or_else(|e| panic!("{e}"));
+        let parents = git::text(&dir, &["rev-list", "--parents", "-n", "1", &new])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parents, format!("{new} {old}"));
+        let message =
+            git::text(&dir, &["log", "-1", "--format=%B", &new]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(Record::parse(&message), Some(pushed));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -274,13 +274,24 @@ fn claim_message(name: &str, resource: &str, branch: &str, item: Option<&str>) -
 /// A commit of the empty tree with no parent whose message is `message`
 /// and a random nonce, so no two are the same commit.
 pub fn commit_with(root: &Path, message: &str) -> Result<String, String> {
+    commit_on(root, message, None)
+}
+
+/// [`commit_with`], a child of `parent` when given (a commit this clone
+/// has), so that a push replacing `parent` with it is a fast-forward,
+/// which a project's pre-push hook refusing forced updates lets through
+/// (ticket 0181).
+pub fn commit_on(root: &Path, message: &str, parent: Option<&str>) -> Result<String, String> {
     // Standard input is empty: the empty tree.
     let tree = git::text(root, &["hash-object", "-t", "tree", "-w", "--stdin"])?;
     let message = format!("{message}\nNonce: {:016x}\n", nonce());
-    let args = ["commit-tree", &tree, "-m", &message];
+    let mut args = vec!["commit-tree", &tree, "-m", &message];
+    if let Some(parent) = parent {
+        args.extend(["-p", parent]);
+    }
     let out = git::finish(
         git::command(root)
-            .args(args)
+            .args(&args)
             .env("GIT_AUTHOR_NAME", IDENTITY)
             .env("GIT_AUTHOR_EMAIL", IDENTITY_EMAIL)
             .env("GIT_COMMITTER_NAME", IDENTITY)

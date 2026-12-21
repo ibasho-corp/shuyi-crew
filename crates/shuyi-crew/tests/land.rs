@@ -212,6 +212,9 @@ fn fixture_checks() {
                         "push",
                         "--quiet",
                         "--force",
+                        // Another landing's lock push, which skips the
+                        // hooks: it carries no code.
+                        "--no-verify",
                         "origin",
                         &format!("{commit}:refs/shuyi-crew/land"),
                     ],
@@ -424,6 +427,53 @@ fn identity(dir: &Path) {
     git(dir, &["config", "user.email", "test@example.invalid"]);
     git(dir, &["config", "commit.gpgsign", "false"]);
     git(dir, &["config", "core.autocrlf", "false"]);
+    refuse_force(dir);
+}
+
+/// The words the fixture's pre-push hook refuses an update with.
+const NEEDS_FORCE: &str = "a push never needs force";
+/// A file in a clone's git folder that makes its pre-push hook refuse
+/// every push: a push refused for another reason than force.
+const REFUSE_PUSH: &str = "refuse-push";
+
+/// Installs in `dir` a pre-push hook that refuses any update of a ref
+/// whose old commit isn't an ancestor of the new one (ticket 0181): a
+/// project's rule (Shuyi Engine's pre-push hook has one), written here.
+/// A new ref and a deleted one pass; with [`REFUSE_PUSH`] in the git
+/// folder, nothing does. Every landing of these tests pushes through it,
+/// so a `land` that needs force fails them all: the guard.
+fn refuse_force(dir: &Path) {
+    let hooks = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+    );
+    let hooks = PathBuf::from(hooks);
+    fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
+    let hook = hooks.join("pre-push");
+    let script = format!(
+        "#!/bin/sh\n\
+         none() {{ case \"$1\" in *[!0]*) return 1 ;; *) return 0 ;; esac; }}\n\
+         if [ -f \"$(git rev-parse --git-common-dir)/{REFUSE_PUSH}\" ]; then\n\
+         \techo \"pre-push: refused, as the test asks\" >&2\n\
+         \texit 1\n\
+         fi\n\
+         while read -r local_ref local_sha remote_ref remote_sha; do\n\
+         \tnone \"$local_sha\" && continue\n\
+         \tnone \"$remote_sha\" && continue\n\
+         \tif ! git merge-base --is-ancestor \"$remote_sha\" \"$local_sha\" 2>/dev/null; then\n\
+         \t\techo \"pre-push: $remote_ref: {NEEDS_FORCE}\" >&2\n\
+         \t\texit 1\n\
+         \tfi\n\
+         done\n\
+         exit 0\n"
+    );
+    fs::write(&hook, script).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 /// The command running the fixture's step `name`, then `args`.
@@ -1214,6 +1264,8 @@ fn adopted_elsewhere(clone: &Path) {
             "push",
             "--quiet",
             "--force",
+            // That landing's lock push, which skips the hooks.
+            "--no-verify",
             "origin",
             &format!("{commit}:refs/shuyi-crew/land"),
         ],
@@ -2238,6 +2290,181 @@ fn a_lander_killed_after_its_push_runs_again_and_pushes_no_new_commit() {
     merge_pr(&one, "a");
     assert_eq!(git(&origin, &["rev-parse", "main"]), pushed);
     assert_eq!(git(&origin, &["show", "main:VERSION"]), "2");
+}
+
+/// Whether `a` is an ancestor of `b` in `dir`.
+fn descends(dir: &Path, a: &str, b: &str) -> bool {
+    Command::new("git")
+        .args(["merge-base", "--is-ancestor", a, b])
+        .current_dir(dir)
+        .status()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"))
+        .success()
+}
+
+/// Ticket 0181: through a hook refusing any forced update, a first
+/// landing, one whose push was refused run again, a second item's after
+/// the first's record, and one of a branch its worker pushed before
+/// `main` moved all push, each ref a fast-forward, and land.
+#[test]
+fn through_a_hook_refusing_force_every_landing_pushes_as_a_fast_forward() {
+    let (origin, one, two) = clones("fast-forward");
+    // 0001's worker pushes its branch before `main` moves.
+    branch(
+        &one,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1, by a\na2\n")],
+            ..Change::default()
+        },
+    );
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    let worker = git(&one, &["rev-parse", "a"]);
+
+    // 0002, in the other clone, lands first: its push refused once (the
+    // lock let go of), then run again.
+    branch(
+        &two,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    let refuse = two.join(".git").join(REFUSE_PUSH);
+    fs::write(&refuse, "").unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&two, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("failed at push"), "{err}");
+    assert!(err.contains("refused, as the test asks"), "{err}");
+    assert!(err.contains("the land lock is let go of"), "{err}");
+    assert_eq!(land_ref(&two), "");
+    fs::remove_file(&refuse).unwrap_or_else(|e| panic!("{e}"));
+    let out = crew(&two, &["land", "0002"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!stderr(&out).contains(NEEDS_FORCE), "{out:?}");
+    // The pushed record is a child of the record the lock was taken with.
+    land_message(&two);
+    let parents = git(&two, &["rev-list", "--parents", "-n", "1", "FETCH_HEAD"]);
+    assert_eq!(parents.split_whitespace().count(), 2, "{parents}");
+    merge_pr(&two, "b");
+
+    // 0001, after 0002's record: `main` moved, and its pushed branch takes
+    // it by a merge, never rewritten; the golden both changed is taken
+    // from `main` and blessed again.
+    let out = ok(&one, &["land", "0001"]);
+    assert!(out.contains("held until it merges or closes"), "{out}");
+    let pushed = git(&origin, &["rev-parse", "a"]);
+    assert!(descends(&origin, &worker, &pushed), "{worker} {pushed}");
+    assert!(descends(&origin, "main", &pushed), "{pushed}");
+    assert_eq!(
+        git(&origin, &["show", "a:golden.txt"]),
+        "a1, by a|a2|b1, by b|b2"
+    );
+    // The worker's own push of the branch passes the hook too: it is the
+    // landed commit already.
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    merge_pr(&one, "a");
+    assert_eq!(git(&origin, &["rev-parse", "main"]), pushed);
+}
+
+/// Ticket 0181, on a local `main`: a branch its worker pushed takes
+/// `main` by a merge, so the worker's push of it and the user's push of
+/// `main` stay fast-forwards through a hook refusing force.
+#[test]
+fn on_a_local_main_a_branch_its_worker_pushed_takes_main_by_a_merge() {
+    let main = folder("fast-forward-local/repo");
+    repo(&main, "LocalMain");
+    let origin = main.with_file_name("origin.git");
+    let _ = fs::remove_dir_all(&origin);
+    git(
+        &main,
+        &["init", "--quiet", "--bare", &origin.to_string_lossy()],
+    );
+    git(
+        &main,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&main, &["push", "--quiet", "origin", "main"]);
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1, by a\na2\n")],
+            ..Change::default()
+        },
+    );
+    git(&a, &["push", "--quiet", "--set-upstream", "origin", "a"]);
+    let worker = git(&a, &["rev-parse", "a"]);
+    let b = item(
+        &main,
+        "b",
+        &Change {
+            code: &[("b.txt", "b1, by b\nb2\n")],
+            ..Change::default()
+        },
+    );
+    // A first landing, then a second item's after it.
+    landed(&b, "0002");
+    let out = crew(&a, &["land", "0001"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("merging main into a"), "{out:?}");
+    let head = git(&a, &["rev-parse", "a"]);
+    assert_eq!(git(&main, &["rev-parse", "main"]), head);
+    assert!(descends(&a, &worker, &head), "{worker} {head}");
+    assert_eq!(read(&main, "golden.txt"), "a1, by a|a2|b1, by b|b2\n");
+    git(&a, &["push", "--quiet", "origin", "a"]);
+    git(&main, &["push", "--quiet", "origin", "main"]);
+    assert_eq!(git(&origin, &["rev-parse", "main"]), head);
+}
+
+/// Ticket 0181: a merge of `main` into a pushed branch that conflicts
+/// outside `land.mechanical` fails the landing at its rebase step, as a
+/// rebase's conflict does, and pushes nothing.
+#[test]
+fn a_conflicting_merge_into_a_pushed_branch_fails_and_pushes_nothing() {
+    let (origin, one, two) = clones("fast-forward-conflict");
+    branch(
+        &one,
+        "a",
+        &Change {
+            code: &[("a.txt", "a1, by a\na2\n")],
+            ..Change::default()
+        },
+    );
+    git(&one, &["push", "--quiet", "origin", "a"]);
+    let worker = git(&one, &["rev-parse", "a"]);
+    branch(
+        &two,
+        "b",
+        &Change {
+            code: &[("a.txt", "a1, by b\na2\n")],
+            ..Change::default()
+        },
+    );
+    ok(&two, &["land", "0002"]);
+    merge_pr(&two, "b");
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("failed at rebase"), "{err}");
+    assert!(
+        err.contains("the merge of origin/main conflicts in code/a.txt"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("the branch is back at {worker}")),
+        "{err}"
+    );
+    assert!(err.contains("the land lock is let go of"), "{err}");
+    assert_eq!(git(&origin, &["rev-parse", "a"]), worker);
+    assert_eq!(land_ref(&one), "");
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), worker);
+    assert_eq!(git(&one, &["status", "--porcelain"]), "");
+    find(&events(&one), |e| {
+        is(e, "land-step", "0001", "step", "rebase") && e["ok"] == false
+    });
 }
 
 #[test]
