@@ -908,9 +908,9 @@ impl<'a> Board<'a> {
         course: Option<&crate::course::Now>,
         now: u64,
     ) -> Self {
-        // The course's landings, those after its event; with no course in
-        // force the board holds no item (ticket 0110), so none.
-        let window = course.map_or(now, |c| number_of(&c.id));
+        // The course's landings, those after its first event; with no
+        // course in force the board holds no item (ticket 0110), so none.
+        let window = course.map_or(now, |c| course_start(events, number_of(&c.id)));
         let landed: BTreeSet<&str> = events
             .iter()
             .filter(|e| number(e) > window)
@@ -1031,6 +1031,22 @@ fn plan_row(row: &plan::PlanRow) -> Option<shuyi_crew_plan::Row> {
 }
 
 /// `E<n>`'s `n`.
+/// The number of the event that set the course in force, whose `course`
+/// event is number `last`: the first `course` event since the last
+/// `course-ended` before it, as a re-set (a ticket joining it mid-run)
+/// writes another `course` event and keeps its landings (ticket 0156).
+fn course_start(events: &[Event], last: u64) -> u64 {
+    let mut start = None;
+    for e in events.iter().take_while(|e| number(e) <= last) {
+        match e.kind {
+            Kind::CourseEnded {} => start = None,
+            Kind::Course { .. } => start = start.or(Some(number(e))),
+            _ => {}
+        }
+    }
+    start.unwrap_or(last)
+}
+
 fn number_of(id: &str) -> u64 {
     id.trim_start_matches('E').parse().unwrap_or(0)
 }
@@ -1332,5 +1348,58 @@ mod tests {
         let checks = failing_checks(&events);
         assert_eq!(checks.len(), 1);
         assert_eq!((checks[0].item.as_str(), checks[0].event), ("a", 1));
+    }
+
+    // Ticket 0156: a course re-set (a ticket joining it mid-run) writes
+    // another `course` event; the items landed before it still count.
+    #[test]
+    fn a_course_counts_its_landings_before_and_after_a_re_set() {
+        let set = |id| {
+            let kind = Kind::Course {
+                goal: "g".to_owned(),
+                items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+                fill: false,
+                title: None,
+                groups: Vec::new(),
+                outside: Vec::new(),
+                worktree: None,
+            };
+            event(id, kind)
+        };
+        let landed = |id, item: &str| {
+            let kind = Kind::Finish {
+                item: item.to_owned(),
+                outcome: "landed".to_owned(),
+                start: None,
+                why: None,
+            };
+            event(id, kind)
+        };
+        let events = [
+            landed(1, "c"),
+            set(2),
+            landed(3, "a"),
+            set(4),
+            landed(5, "b"),
+            event(6, Kind::CourseEnded {}),
+            set(7),
+            set(8),
+        ];
+        assert_eq!(course_start(&events, 4), 2);
+        assert_eq!(course_start(&events, 8), 7);
+        let now = crate::course::Now {
+            id: "E4".to_owned(),
+            goal: "g".to_owned(),
+            items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+            fill: false,
+            title: None,
+            groups: Vec::new(),
+            outside: Vec::new(),
+            worktree: None,
+            branches: Vec::new(),
+        };
+        let board = Board::read(&events[..5], None, Some(&now), 5);
+        // Both landed in the course count; the one before it began doesn't.
+        assert_eq!(board.landed, BTreeSet::from(["a", "b"]));
     }
 }
