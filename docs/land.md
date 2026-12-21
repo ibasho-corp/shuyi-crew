@@ -240,6 +240,45 @@ the journal) writes the missing `merge` event and ends, exit 0. The
 tests kill a lander at each of these points (`SHUYI_CREW_LAND_KILL`, a
 debug build's hook) and run it again.
 
+### A landing longer than a call
+
+Some harnesses end a call that runs too long, and don't say when a
+background one exits (`harnesses.ron`: the longest foreground call, the
+notice on a background exit). There a landing whose checks outlast a
+call is started detached (ticket 0142):
+
+```text
+shuyi-crew land <item> --detach --ack R<n>
+```
+
+It journals a `detached-start` (the item, the call, its log) and
+returns at once, exit 0, having started the same `land` in a process of
+its own, outside the caller's: the harness ending the call doesn't end
+it. That process journals its own `detached-finish` with the landing's
+exit code. `shuyi-crew land --detached <item>` reads the last one: exit
+3 with `still runs` while it does, else the landing's own exit code and
+its output's last lines; it changes nothing and takes no `--ack`. A
+second `--detach` while one runs starts nothing. The next `step` names
+it under `detached`, `status` in its clock block, and a
+`detached-finish` wakes a conductor's watcher.
+
+A detached landing's return is never the harness cutting a call off, so
+`journal finish <item> capped:time` is refused while the item has a
+detached step with no finish.
+
+**Cut off past the bound.** A `land` the harness ends mid-step leaves
+its `land-lock` `taken` in the journal with nothing after it: no step's
+failure, no push, no release. `land` counts those for the item, apart
+from failures and never as attempts, back to the last landing that
+ended on its own (to tell the two apart, a landing that ends with the
+ref still held, a push that waits on its pull request, journals
+`land-lock` `keep`). Past `retry.bound` in a row
+([`course.md`](course.md)), the next `land` of the item refuses, exit
+3, and writes one blocking `tool` problem naming the steps the last one
+finished and their times: running it again the same way would be cut
+off again. Land it detached, then resolve the problem. A detached
+landing is never counted.
+
 ### A failure
 
 A step that fails (a command's exit other than 0, a conflict that isn't
@@ -414,7 +453,9 @@ Every step is an event ([`live-state.md`](live-state.md)):
 
 - `land-lock`: the lock taken (`taken`, or `adopted`, its own pushed
   lock taken over; its `attempt`), or let go of with the item on `main`
-  (`landed`, `merged`), or a takeover cleared (`adopter broken`). A
+  (`landed`, `merged`), or a takeover cleared (`adopter broken`), or a
+  landing that ended with the ref still its own (`keep`, ticket 0142:
+  a push waiting on its pull request). A
   journal written before ticket 0031 also has `wait` and the releases
   below;
 - `land-queued`: a `land` queued (ticket 0031): the item, and the
@@ -430,7 +471,9 @@ Every step is an event ([`live-state.md`](live-state.md)):
   each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
-- `floor`, and `push-main` (`started`, then `pushed` or `failed`).
+- `floor`, and `push-main` (`started`, then `pushed` or `failed`);
+- `detached-start` and `detached-finish` (ticket 0142): a landing
+  started with `--detach`, and its own end with its exit `code`.
 
 When ticket 3752 is done, `land` writes its `landed` event when the
 item is on `main`, an open `land-queued` is one of its waits on the item

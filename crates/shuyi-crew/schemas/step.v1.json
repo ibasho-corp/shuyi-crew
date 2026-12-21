@@ -38,9 +38,43 @@
       "items": { "$ref": "#/$defs/launch" }
     },
     "unlaunched": {
-      "description": "Each start a `step` made whose worker's handle isn't journaled: launched already by a conductor that hasn't recorded its handle, or never launched (a restart, a compaction).",
+      "description": "Each start a `step` made whose worker's handle isn't journaled, on a harness whose sessions can be listed (harnesses.ron's ListAndStopSessions): launched already by a conductor that didn't record its handle, or never launched (a restart, a compaction). Each row's `before` says to list the sessions first: one working in the row's worktree is its worker, whose handle is recorded and nothing launched (ticket 0142).",
       "type": "array",
       "items": { "$ref": "#/$defs/launch" }
+    },
+    "ask": {
+      "description": "The same starts on a harness whose sessions can't be listed (ticket 0142): a worker may be running on each and nothing can tell, so no prompt is given, and nothing is launched for one until the user answers. `why` says what to ask and what to do with each answer.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "start", "branch", "worktree", "why"],
+        "properties": {
+          "item": { "type": "string" },
+          "start": { "$ref": "#/$defs/event" },
+          "branch": { "type": "string" },
+          "worktree": { "type": "string" },
+          "why": { "type": "string" }
+        }
+      }
+    },
+    "detached": {
+      "description": "The detached steps of the open runs, the last of each item's (`land --detach`, ticket 0142): one that runs on is acted on at a later step and never journaled `capped`; a finished one's `code` is the landing's own exit code (0 landed, 3 queued or held, else a failure), read whole with `land --detached <item>`.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "call", "start", "log", "state", "code", "next"],
+        "properties": {
+          "item": { "type": "string" },
+          "call": { "enum": ["land"] },
+          "start": { "$ref": "#/$defs/event", "description": "Its `detached-start` event." },
+          "log": { "type": "string", "description": "The file its output goes to, in the store." },
+          "state": { "enum": ["running", "finished", "gone"], "description": "`gone`: its process ended and journaled no finish." },
+          "code": { "type": ["integer", "null"], "description": "A finished one's exit code; null while it runs, and for one a signal ended." },
+          "next": { "type": "string", "description": "What to do with it." }
+        }
+      }
     },
     "not_started": {
       "description": "Each item the plan admitted that `step` didn't start, with why (no model or effort in the project's graph, a model word the harness doesn't know, a folder in the way, git's refusal).",
@@ -86,7 +120,8 @@
         "slots": { "type": "integer", "minimum": 1, "description": "The slots the item reserves, its worker counted in them." },
         "prompt": { "type": "string", "description": "The worker's launch prompt: `/work-ticket <item>`, the data line, and the file of its brief. Short on purpose; sent as it is." },
         "brief": { "type": "string", "description": "The file in the store that holds the worker's brief, named by its start." },
-        "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." }
+        "ended": { "type": "string", "description": "For a run to resume: how its last session ended, `E<n> <outcome>[: <why>]`." },
+        "before": { "type": "string", "description": "On an `unlaunched` row: what to do before sending `prompt` (list the harness's sessions; a live one in this worktree is this start's worker)." }
       }
     }
   }

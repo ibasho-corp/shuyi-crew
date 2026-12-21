@@ -88,6 +88,7 @@ impl Harness {
                 ("SessionStart", Event::SessionStart),
                 ("SubagentStart", Event::SubagentStart),
                 ("SubagentStop", Event::SubagentStop),
+                ("PermissionRequest", Event::PermissionRequest),
             ],
             Harness::Codex => &[
                 ("PreToolUse", Event::PreToolUse),
@@ -128,6 +129,10 @@ pub enum Event {
     SubagentStart,
     /// A sub-agent stops: its record goes.
     SubagentStop,
+    /// A tool call is about to ask the user for permission (Claude
+    /// Code's): a conductor's worker's is denied while nobody answers
+    /// (ticket 0142).
+    PermissionRequest,
 }
 
 impl Event {
@@ -209,6 +214,7 @@ fn failure_line(why: &str) -> Answer {
 pub fn every_user_text() -> Vec<String> {
     let mut texts = claim::every_user_text();
     texts.push(NOT_CLAIMED_USER.to_owned());
+    texts.push(DENIED_USER.to_owned());
     // Shuyi Studio's status line for Codex (ticket 0048).
     texts.extend(crate::mcp::every_user_text());
     for answer in [unreadable("x"), failure_line("x")] {
@@ -386,6 +392,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
                 .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
         }),
         Event::BeforeShell => call.shell(input["command"].as_str().unwrap_or_default()),
+        Event::PermissionRequest => permission(&root, &input),
         Event::PreToolUse => {
             let (tool, tool_input) = tool_of(&input);
             match (harness, tool) {
@@ -415,6 +422,93 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         }
     };
     done.unwrap_or_else(once)
+}
+
+/// The user's line when a worker's permission request is denied.
+pub const DENIED_USER: &str = "Shuyi Crew turned down a step that needed your approval, since \
+you are away. Nothing for you to do now: it is in the end report.";
+
+/// The most bytes of a denied call the journal keeps.
+const DENIED_CALL: usize = 200;
+
+/// The longest wait, in seconds, for the store's lock to journal a denial:
+/// well inside the 5 seconds the proposed hook entry gives the call.
+const DENIED_LOCK_SECS: u64 = 2;
+
+/// A permission request (ticket 0142). A conductor's worker (the
+/// sub-agent whose handle is on an open start) gets no answer while the
+/// mode is hands-off, so its request is denied, not left waiting, and the
+/// denial journaled. Any other request (the user's own session, a worker
+/// while the user attends) is left to the harness: the user answers it.
+/// It never allows a call, and never touches a permission rule.
+fn permission(root: &Path, input: &Value) -> Result<Answer, String> {
+    let Some(agent) = agent_of(input) else {
+        return Ok(Answer::Nothing);
+    };
+    let store = crate::store::Store::open(root)?;
+    let events = store.events()?;
+    if crate::course::attention(&events) != shuyi_crew_plan::Attention::HandsOff {
+        return Ok(Answer::Nothing);
+    }
+    let Some(start) = crate::store::open_starts(&events)
+        .into_iter()
+        .find(|s| crate::store::session_of(&events, s).as_deref() == Some(agent))
+    else {
+        return Ok(Answer::Nothing);
+    };
+    let item = crate::store::start_item(start).cloned().unwrap_or_default();
+    let tool = input["tool_name"].as_str().unwrap_or("?").to_owned();
+    let call = denied_call(&input["tool_input"]);
+    // The request is already a hands-off worker's: it is denied even when
+    // the denial can't be journaled, and the lock is waited on only
+    // briefly, so the answer reaches the harness within the hook's timeout
+    // rather than leaving the worker at a prompt nobody answers.
+    let journaled = store.lock_within(DENIED_LOCK_SECS).and_then(|locked| {
+        locked.append(
+            crate::store::Kind::Denied {
+                item: item.clone(),
+                start: start.id.clone(),
+                tool: tool.clone(),
+                call,
+            },
+            &crate::store::Writer::here(root),
+        )
+    });
+    if let Err(e) = journaled {
+        eprintln!("shuyi-crew: the denial of {item}'s `{tool}` call wasn't journaled: {e}");
+    }
+    Ok(Answer::Deny {
+        agent: format!(
+            "denied, not paused: this `{tool}` call is outside what the user's settings allow, \
+             and nobody answers a permission prompt while the mode is hands-off. Shuyi Crew \
+             journaled the denial; it never widens the allowlist, and neither do you. Don't \
+             try the call again in another form. Go on with what doesn't need it; if the item \
+             can't go on without it, report it (`shuyi-crew problem {item} --kind tool --what \
+             <the call and why it is needed> --blocking --ack R<n>`) and stop at your next \
+             checkpoint."
+        ),
+        user: DENIED_USER.to_owned(),
+    })
+}
+
+/// What the journal keeps of a denied call: a shell command's first line,
+/// or the file a tool names, cut to [`DENIED_CALL`] bytes; nothing for a
+/// text with a credential's shape.
+fn denied_call(tool_input: &Value) -> Option<String> {
+    let text = ["command", "file_path", "url"]
+        .iter()
+        .find_map(|k| tool_input[*k].as_str())?
+        .lines()
+        .next()?
+        .trim();
+    if text.is_empty() || shuyi_crew::secret::find(text).is_some() {
+        return None;
+    }
+    let mut end = text.len().min(DENIED_CALL);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(text[..end].to_owned())
 }
 
 /// The input's `agent_id`: the sub-agent a hook fires in, when it does
@@ -950,6 +1044,16 @@ pub fn render(harness: Harness, event: &str, answer: &Answer) -> Option<String> 
     let value = match (harness, answer) {
         // Grok Build has no `Stop` here: nothing to continue.
         (_, Answer::Nothing) | (Harness::GrokBuild, Answer::Continue(_)) => return None,
+        // A permission request is denied in its own shape (ticket 0142).
+        (Harness::ClaudeCode, Answer::Deny { agent, user }) if event == "PermissionRequest" => {
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "decision": { "behavior": "deny", "message": agent },
+                },
+                "systemMessage": user,
+            })
+        }
         (Harness::ClaudeCode | Harness::Codex, Answer::Deny { agent, user }) => json!({
             "hookSpecificOutput": {
                 "hookEventName": event,

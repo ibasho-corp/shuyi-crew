@@ -32,6 +32,11 @@ turns long, and the worker reads it itself.
 - **The data line**, once, as above.
 - **Where:** your worktree `<path>`, your branch `t<id>-<slug>`, your
   item `<item>`. Its start is written; never start another.
+- **You take this run over** (ticket 0142), only in a `resume` row's
+  brief, with how the session before ended: the start, the branch, the
+  worktree and the claims are the fresh worker's now; after its pack it
+  reads the ticket's `## Progress`, the branch's own commits and `git
+  status`, and goes on from there, redoing nothing already committed.
 - **Speculative** (ticket 0125), only for an item `step` started as
   speculative (its start's `scored_against`; a clean item's brief has
   no such line): it was scored against `<item>` on `<resources>`; that
@@ -63,7 +68,12 @@ turns long, and the worker reads it itself.
   ceiling, never an order.
 - **Your limits** *(launch: `budget_line`)*: said once; crossing the
   backstop ends the session, recorded as capped, and a fresh worker
-  goes on from your progress note and your branch.
+  goes on from your progress note and your branch. Where the harness
+  compacts a chat, the line says so too: after a compaction the worker
+  goes on only to its next checkpoint (a commit, the progress note),
+  then ends its session `capped:context` as the hook's hand-off says,
+  and a fresh worker takes the run over (ticket 0142). No line of a
+  brief or a hook gives a budget or a usage figure.
 - **Progress:** keep the ticket's `## Progress` current at each commit
   and before a hand-off, not after every step.
 - **The user answers in your session** (ticket 0089). What only the

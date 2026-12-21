@@ -23,7 +23,7 @@ mod overlap;
 
 /// The kinds the conduct skill's journal-event table acts on (ticket
 /// 3708): `watch --until-event` ends on one of them.
-pub const ACTS_ON: [&str; 11] = [
+pub const ACTS_ON: [&str; 12] = [
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -37,6 +37,10 @@ pub const ACTS_ON: [&str; 11] = [
     "rework",
     "land-step",
     "refused",
+    // A detached landing's own finish (ticket 0142): its conductor acts
+    // on it as on a `land` that returned. A `denied` wakes nobody: its
+    // worker goes on, or reports a problem, which does.
+    "detached-finish",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -647,6 +651,7 @@ mod tests {
         assert_eq!(ids(4), Vec::<&str>::new());
         assert!(ACTS_ON.contains(&"problem") && ACTS_ON.contains(&"conflict"));
         assert!(ACTS_ON.contains(&"refused"));
+        assert!(ACTS_ON.contains(&"detached-finish") && !ACTS_ON.contains(&"denied"));
         assert!(ACTS_ON.contains(&"overlap") && !ACTS_ON.contains(&"overlap-cleared"));
     }
 
