@@ -352,7 +352,7 @@ fn a_claim_is_the_start_signal_and_a_missed_pair_is_an_overlap_line() {
     let inbox = ok(&b, &["inbox"]);
     assert!(inbox.contains("claim by `t1` (0001 Title 0001)"), "{inbox}");
     assert!(inbox.contains("path:shared.rs"), "{inbox}");
-    assert!(of_kind(&main, "intent").is_empty());
+    assert_eq!(of_kind(&main, "intent"), Vec::<Value>::new());
 
     assert!(commit(&a, "missed.rs", "a\n").status.success());
     let inbox = ok(&b, &["inbox"]);
@@ -426,7 +426,7 @@ fn notes_are_found_by_tag_and_the_inbox_keeps_its_budget() {
     );
     let tagged = ok(&main, &["journal", "--tag", "progress", "--for", "t2"]);
     assert!(tagged.contains(&format!("\"id\":\"{id}\"")), "{tagged}");
-    assert!(ok(&main, &["journal", "--tag", "nothing"]).is_empty());
+    assert_eq!(ok(&main, &["journal", "--tag", "nothing"]), "");
     assert!(ok(&b, &["inbox", "--peek"]).contains("#progress: parser half done"));
 
     let whole = "x".repeat(2048);
@@ -493,7 +493,7 @@ fn an_agreement_is_ownership_and_moves_to_the_first_agreer_when_its_owner_goes()
     }
     // No planner edge: the plan reads a `refused` event as one, and an
     // agreement writes none.
-    assert!(of_kind(&main, "refused").is_empty());
+    assert_eq!(of_kind(&main, "refused"), Vec::<Value>::new());
     // The owner goes: its worktree removed, the watcher lets it go.
     git(
         &main,
@@ -629,7 +629,7 @@ fn a_refusal_from_another_clone_is_the_refused_runs_overlap_alone() {
     let refused = commit(&b, "rules.txt", "b\n");
     assert!(!refused.status.success(), "{refused:?}");
     assert_eq!(ok(&b, &["inbox", "--pr-lines"]), "Overlap: 0001 on rules\n");
-    assert!(of_kind(&one, "reply").is_empty());
+    assert_eq!(of_kind(&one, "reply"), Vec::<Value>::new());
 }
 
 /// Acceptance 18: a credential in any free text is refused, naming the
