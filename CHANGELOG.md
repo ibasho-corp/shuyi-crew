@@ -50,6 +50,10 @@ section (`docs/releasing.md`).
   sentence (Claude Code's `Agent`, Codex's `spawn_agent`, Grok Build's
   `subagentStart`), and `step` journals each item's `agents` on its
   `start` (0042).
+- A `git add` word holding a shell expansion (`$`, a backtick, `%NAME%`)
+  is never claimed as a path: the commit hook claims what the worktree
+  stages. `claim` refuses a path holding one, naming it, and a run's next
+  claim lets go of one an older version stored (0128).
 - `watch --until-event` ends on a `conflict`, `cleared` or `overlap`
   only where one side is a run of the course in force (with no course, a run of
   this clone): the others are journaled and wake nobody, and the stop

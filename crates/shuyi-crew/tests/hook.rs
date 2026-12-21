@@ -497,6 +497,116 @@ fn a_commit_through_the_powershell_tool_is_claimed_or_denied_as_through_bash() {
     }
 }
 
+/// A word of a `git add` that holds a shell expansion is never claimed as
+/// a path: the commit claims what the worktree stages (ticket 0128), in a
+/// POSIX shell, in PowerShell and in cmd's form.
+#[test]
+fn a_git_add_of_a_shell_expansion_claims_the_staged_file_never_the_word() {
+    let main = folder("expansion/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let tool = |name: &str, command: &str| {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "cwd": a.to_string_lossy(),
+            "tool_name": name,
+            "tool_input": {"command": command},
+        })
+    };
+    fs::create_dir_all(a.join("tickets/open")).unwrap_or_else(|e| panic!("{e}"));
+    for (n, (name, command)) in [
+        (
+            "Bash",
+            "t=0001; git add \"tickets/open/$t.md\" && git commit -m x",
+        ),
+        (
+            "PowerShell",
+            "git add \"tickets/open/$env:t.md\"; git commit -m x",
+        ),
+        ("Bash", "git add tickets/open/%t%.md && git commit -m x"),
+        (
+            "Bash",
+            "git add tickets/open/`cat id`.md && git commit -m x",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = format!("tickets/open/000{n}.md");
+        fs::write(a.join(&file), "t\n").unwrap_or_else(|e| panic!("{e}"));
+        git(&a, &["add", &file]);
+        assert_eq!(
+            hook(&a, "claude-code", "PreToolUse", &tool(name, command)),
+            "",
+            "{command}"
+        );
+        let claims = fs::read_to_string(store(&a).join("claims.ron")).unwrap_or_default();
+        assert!(
+            claims.contains(&format!("path:{file}")),
+            "{command}: {claims}"
+        );
+        for bad in ["$", "%", "`"] {
+            assert!(!claims.contains(bad), "{command}: {claims}");
+        }
+    }
+}
+
+/// `claim` refuses a path holding a shell expansion, naming it, and writes
+/// nothing; a claim an older version wrote with one is let go of by its
+/// run's next claim, and journaled (ticket 0128).
+#[test]
+fn claim_refuses_a_path_with_a_shell_expansion_and_lets_go_of_a_stored_one() {
+    let main = folder("expansion-claim/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    // Each is staged under its name, as only a file so named can be.
+    let staged = |dir: &Path, path: &str| {
+        fs::create_dir_all(dir.join("a")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(dir.join(path), "x\n").unwrap_or_else(|e| panic!("{e}"));
+        git(dir, &["add", path]);
+        crew(dir, &["claim", "--staged"])
+    };
+    for path in ["a/$x.md", "a/`x`.md", "a/%x%.md"] {
+        let out = staged(&a, path);
+        assert_eq!(out.status.code(), Some(3), "{path}: {out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(said.contains(&format!("the path `{path}` holds")), "{said}");
+        assert!(!store(&a).join("claims.ron").exists(), "{path}");
+        git(&a, &["rm", "--quiet", "--cached", path]);
+        fs::remove_file(a.join(path)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    // A `%` alone is a name's own character.
+    let out = staged(&a, "a/100%.md");
+    assert!(out.status.success(), "{out:?}");
+
+    // What an older version stored for `a`.
+    let file = store(&a).join("claims.ron");
+    let claims = fs::read_to_string(&file).unwrap_or_default();
+    assert!(claims.contains("\"path:a/100%.md\""), "{claims}");
+    let stored = claims.replace("\"path:a/100%.md\"", "\"path:t/$t.md\"");
+    fs::write(&file, stored).unwrap_or_else(|e| panic!("{e}"));
+    // `b`'s claim leaves `a`'s alone; `a`'s next claim lets go of it.
+    let out = staged(&b, "a/b.md");
+    assert!(out.status.success(), "{out:?}");
+    let claims = fs::read_to_string(&file).unwrap_or_default();
+    assert!(claims.contains("path:t/$t.md"), "{claims}");
+    let out = staged(&a, "a/next.md");
+    assert!(out.status.success(), "{out:?}");
+    let claims = fs::read_to_string(&file).unwrap_or_default();
+    assert!(!claims.contains('$'), "{claims}");
+    assert!(claims.contains("path:a/100%.md"), "{claims}");
+    assert!(claims.contains("path:a/next.md"), "{claims}");
+    let released = events_of(&a, "release");
+    assert!(
+        released
+            .iter()
+            .any(|e| e.to_string().contains("path:t/$t.md")),
+        "{released:?}"
+    );
+}
+
 /// The journal's events of `kind`, read from `dir`'s store.
 fn events_of(dir: &Path, kind: &str) -> Vec<Value> {
     fs::read_to_string(store(dir).join("journal.jsonl"))
