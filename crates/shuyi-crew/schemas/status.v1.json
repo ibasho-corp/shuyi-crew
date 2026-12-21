@@ -93,7 +93,66 @@
             },
             { "type": "null" }
           ]
+        },
+        "kept": {
+          "description": "The worktrees `step` made that no session works now (ticket 0142): a failed, capped, held or problem-holding item's, kept until the user asks, or a landed one git wouldn't remove. Six at most; absent when none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "worktree", "why", "bytes", "size"],
+            "properties": {
+              "item": { "type": "string" },
+              "worktree": { "type": "string", "description": "From the checkout's root when under it." },
+              "why": { "type": "string", "description": "How its run ended, or what holds it." },
+              "bytes": { "type": "integer", "minimum": 0, "description": "Its files' bytes." },
+              "size": { "type": "string", "description": "The same for a reader, in whole units rounded up: `118 MiB`." },
+              "at_least": { "const": true, "description": "`bytes` is a lower bound: the folder has more entries than a status sums." }
+            }
+          }
+        },
+        "kept_more": { "type": "integer", "minimum": 1, "description": "How many more worktrees are kept than `kept` lists." },
+        "detached": {
+          "description": "The detached steps with no finish (`land --detach`, ticket 0142); absent when none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "call", "since", "seconds", "state", "log"],
+            "properties": {
+              "item": { "type": "string" },
+              "call": { "enum": ["land"] },
+              "since": { "type": "string", "pattern": "^journal:E[1-9][0-9]*$" },
+              "seconds": { "type": "integer", "minimum": 0 },
+              "state": { "enum": ["running", "gone"], "description": "`gone`: its process ended and journaled no finish." },
+              "log": { "type": "string" }
+            }
+          }
+        },
+        "backstops": {
+          "description": "Each open run's backstop, used and limit, where its harness sets one in harnesses.ron (ticket 0142); absent when none does.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item"],
+            "properties": {
+              "item": { "type": "string" },
+              "tool_calls": { "$ref": "#/$defs/used" },
+              "bytes": { "$ref": "#/$defs/used" }
+            }
+          }
         }
+      }
+    },
+    "used": {
+      "description": "What a run used of a backstop: `used` from its `usage` events, null when none reported it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["used", "limit"],
+      "properties": {
+        "used": { "type": ["integer", "null"], "minimum": 0 },
+        "limit": { "type": "integer", "minimum": 0 }
       }
     },
     "unchanged": {

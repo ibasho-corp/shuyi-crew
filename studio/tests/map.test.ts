@@ -638,3 +638,38 @@ test('the map of a full room stays under one Svg\'s limit, and leaks nothing (01
   }
   for (const mapWidth of WIDTHS) expect(mapSvg(LARGEST, mapWidth).length).toBeLessThan(SVG_LIMIT)
 })
+
+// 0156: the legend leaves out a count of none; no empty room; no spokes.
+const THREE_STATES: Snapshot = {
+  ...SKETCH,
+  runs: SKETCH.runs.filter(run => ['working', 'waiting', 'queued'].includes(run.state)),
+  threads: [],
+}
+
+test('the legend draws only the states some piece is in, and talking only with a thread drawn', async () => {
+  const states = new Set(THREE_STATES.runs.map(run => run.state))
+  expect(legendItems(THREE_STATES).length).toBe(states.size)
+  expect(legendItems(THREE_STATES).some(item => / 0 |^0 |talking/.test(item.alt))).toBe(false)
+  expect(legendItems(SKETCH).at(-1)?.alt).toBe('talking')
+  // A thread whose runs are not on the board is not drawn, so no "talking".
+  const stale = { ...THREE_STATES, threads: [{ runs: ['9998', '9999'], unread: 0 }] }
+  expect(legendItems(stale).some(item => item.alt === 'talking')).toBe(false)
+  expect(mapSvg(SKETCH, USUAL).match(/class="th"/g)?.length).toBe(1)
+  expect(legendItems(NO_COURSE)).toEqual([])
+})
+
+test('a group with no piece on the map draws no room, and the rooms keep their colours', async () => {
+  const empty = { ...SKETCH, groups: [...SKETCH.groups, { ...SKETCH.groups[0]!, name: 'Smoother courses', line: null }] }
+  expect(mapSvg(empty, USUAL)).not.toContain('>Smoother courses</text>')
+  expect(placeMap(empty, USUAL).rooms.map(r => r.room.index)).toEqual(placeMap(SKETCH, USUAL).rooms.map(r => r.room.index))
+  expect(placeMap(NO_COURSE, USUAL).rooms.length).toBe(1)
+})
+
+test('the map draws no spoke between the hub and a room, and still the talking thread', async () => {
+  for (const board of [SKETCH, LARGEST, ...FULL_ROOMS]) {
+    for (const width of WIDTHS) {
+      expect(mapSvg(board, width)).not.toContain('<line')
+    }
+  }
+  expect(mapSvg(SKETCH, USUAL)).toContain('stroke-dasharray="4 4"')
+})

@@ -1,7 +1,7 @@
 // The studio map and the pane's other drawings, as SVG text: pure
 // functions of the snapshot, laid out as pane-v4.html shows. Today's goal
 // glows at the hub, ringed by one segment per piece in its state's colour;
-// a room per group sits on a spoke, thicker where more work went; pixel
+// a room per group with a piece on the map sits around it; pixel
 // workers sit at desks in each room, each state in its pose, and a piece
 // with no session at work is an empty desk with its state's mark; a dashed
 // thread joins two runs that talk. The legend of every emote is drawn
@@ -142,10 +142,13 @@ export function rooms(snapshot: Snapshot): Room[] {
     }
     room.runs.push(run)
   }
-  // An empty board (0110, no course in force) still draws its room, with
-  // no one in it, ready for a course to start.
-  if (list.length === 0) list.push({ name: groupName(null), line: null, runs: [], index: 0 })
-  return list
+  // A group with no piece on the map draws no room (0156: Nick saw an
+  // empty room); an empty board (0110, no course in force) still draws
+  // its one room, with no one in it, ready for a course to start.
+  // Each keeps its group's index, so its colour still matches its chip.
+  const kept = list.filter(r => r.runs.length > 0)
+  if (kept.length === 0) return [{ name: groupName(null), line: null, runs: [], index: 0 }]
+  return kept
 }
 
 /** Whether a run has a worker at a desk (queued pieces wait in the ring only). */
@@ -832,19 +835,11 @@ export function mapSvg(snapshot: Snapshot, mapWidth: number): string {
   const { height, hubY, rooms: placed } = place
   const cx = WIDTH / 2
   const boxes = new Map(placed.map(p => [p.room.name, p.box]))
-  const spokes = placed
-    .map(({ room: r, box }) => {
-      const end = box.y < hubY ? box.y + box.h - 2 : box.y + 2
-      const weight = Math.min(6, 2 + r.runs.filter(run => run.state !== 'queued').length)
-      return `<line x1="${cx}" y1="${hubY}" x2="${n(box.x + box.w / 2)}" y2="${n(end)}" stroke-width="${weight}"/>`
-    })
-    .join('')
   return (
     // Its own size, which the pane scales to the `width` the mod gives it,
     // the height following (the size probes, 2026-12-17).
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
     `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${LANDED}</defs>` +
-    `<g stroke="#5F5E5A" stroke-linecap="round">${spokes}</g>` +
     placed.map(room).join('') +
     snapshot.threads.map(t => thread(t, snapshot.runs, boxes)).join('') +
     hub(snapshot, cx, hubY) +
@@ -974,7 +969,9 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
     id === 'shuyi-landed'
       ? `${SYMBOLS.match(/<symbol id="chibi-crate"[^]*?<\/symbol>/)?.[0] ?? ''}${LANDED}`
       : (SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? '')
-  const items = LEGEND.map(([state, words]) => {
+  // Only the states some piece is in (0156), and "talking" only while
+  // the map draws a thread: one whose two runs are both on it.
+  const items = LEGEND.filter(([state]) => counts[state] > 0).map(([state, words]) => {
     const emote = EMOTES[state]
     const mark =
       emote === undefined
@@ -986,7 +983,8 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
   const talk =
     `<use href="#chibi-em-talk" x="0" y="3" width="14" height="12"/>` +
     `<path d="M16 9h12" stroke="${TALK}" stroke-width="1.5" stroke-dasharray="3 2"/>`
-  items.push(legendItem(talk, 28, '', TALK, 'talking', symbol('chibi-em-talk')))
+  const talking = snapshot.threads.some(t => t.runs.every(item => snapshot.runs.some(run => run.item === item)))
+  if (talking) items.push(legendItem(talk, 28, '', TALK, 'talking', symbol('chibi-em-talk')))
   return items
 }
 

@@ -14,7 +14,10 @@ with `shuyi-crew mode attended --ack R<n>`. Then:
   leaves the machine) is never taken: its item is held with a blocking
   problem naming what waits for the user;
 - a permission prompt is never answered for the user: its worker is
-  held as `journal-events.md` says;
+  held as `journal-events.md` says. Where the user installed the
+  proposed allowlist's hook (`shuyi-crew harness allowlist <harness>`),
+  a worker's call outside the list is denied at once instead of
+  waiting, journaled as `denied`, and the worker goes on (ticket 0142);
 - the end report (`shuyi-crew course --report`) lists what waits on the
   user, the one that frees the most first.
 
