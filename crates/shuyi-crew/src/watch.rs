@@ -134,26 +134,32 @@ pub fn wake_lines(events: &[&Event]) -> Result<Vec<String>, String> {
 /// ones [`after`] gave: a line of prose each, then the next `--after`; past
 /// the prose bound, a count per kind. No JSON, and no line a journal
 /// record's (`E<n>` first).
+#[cfg(test)]
 pub fn wake_prose(events: &[&Event]) -> Vec<String> {
+    wake_prose_in(events, crate::prose::limit())
+}
+
+/// [`wake_prose`] within `bytes`: what the bound leaves beside the step's
+/// prose printed after it. The next `--after` line is always kept.
+pub fn wake_prose_in(events: &[&Event], bytes: usize) -> Vec<String> {
     let last = events.last().map_or("", |e| e.id.as_str());
     let next = format!("Handled through {last}: the next watcher is `--after {last}`.");
-    let mut lines: Vec<String> = events.iter().map(|e| said(e)).collect();
-    lines.push(next.clone());
-    crate::prose::bounded(lines, || {
+    let lines: Vec<String> = events.iter().map(|e| said(e)).collect();
+    let left = bytes.saturating_sub(next.len() + 1);
+    let mut said = crate::prose::bounded_in(lines, left, || {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for e in events {
             *counts.entry(kind_of(e)).or_default() += 1;
         }
-        vec![
-            format!(
-                "{} events woke you ({}), too many to print here: a sub-agent reads them with \
-                 `shuyi-crew journal`, and `shuyi-crew status --pane` says where each run is.",
-                events.len(),
-                crate::prose::counted(&counts)
-            ),
-            next,
-        ]
-    })
+        vec![format!(
+            "{} events woke you ({}), too many to print here: a sub-agent reads them with \
+             `shuyi-crew journal`, and `shuyi-crew status --pane` says where each run is.",
+            events.len(),
+            crate::prose::counted(&counts)
+        )]
+    });
+    said.push(next);
+    said
 }
 
 /// An event's kind word.
@@ -183,13 +189,27 @@ fn said(e: &Event) -> String {
             };
             format!("A conflict: `{a}` and `{b}` on {}{only}.", list(paths))
         }
-        Kind::Cleared { a, b, .. } => format!("Cleared: `{a}` and `{b}` merge again."),
+        Kind::Cleared { a, b, why } => match why {
+            Some(why) => format!("Cleared: `{a}` and `{b}`: {}.", short(why, 200)),
+            None => format!("Cleared: `{a}` and `{b}` merge again."),
+        },
         Kind::Overlap {
-            a, b, resources, ..
-        } => format!(
-            "An overlap: `{a}` and `{b}` both change {} before either commits.",
-            list(resources)
-        ),
+            a,
+            b,
+            resources,
+            uncommitted,
+            ..
+        } => {
+            let still = if uncommitted.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} not committed yet)", list(uncommitted))
+            };
+            format!(
+                "An overlap: `{a}` and `{b}` both change {}{still}.",
+                list(resources)
+            )
+        }
         Kind::Finish {
             item, outcome, why, ..
         } => match why {
@@ -889,6 +909,54 @@ mod tests {
         let said = wake_prose(&woke);
         assert_eq!(said[0], "0001's session ended landed.");
         assert!(said.iter().all(|l| !l.contains("checks")), "{said:?}");
+    }
+
+    /// What the step's prose leaves of the bound is the wake's (ticket
+    /// 0122): past it, the counts; the next `--after` stays. A cleared
+    /// pair says why when the journal does.
+    #[test]
+    fn the_wake_fits_beside_the_step_and_a_clearing_says_why() {
+        let b = "t0001-x";
+        let events = [
+            journaled(
+                1,
+                b,
+                serde_json::json!({
+                    "kind": "cleared", "a": b, "b": "t0002-y", "why": "t0002-y is no longer a live run",
+                }),
+            ),
+            journaled(
+                2,
+                b,
+                serde_json::json!({"kind": "cleared", "a": b, "b": "t0003-z"}),
+            ),
+            journaled(
+                3,
+                b,
+                serde_json::json!({
+                    "kind": "cleared", "a": b, "b": "t0004-w",
+                    "why": "t0004-w is no longer a live run: its worker landed it and the step removed its worktree",
+                }),
+            ),
+        ];
+        let woke: Vec<&Event> = events.iter().collect();
+        let whole = wake_prose_in(&woke, 1536);
+        assert_eq!(
+            whole[0],
+            "Cleared: `t0001-x` and `t0002-y`: t0002-y is no longer a live run."
+        );
+        assert_eq!(whole[1], "Cleared: `t0001-x` and `t0003-z` merge again.");
+        let total: usize = whole.iter().map(|l| l.len() + 1).sum();
+        let tight = wake_prose_in(&woke, total - 1);
+        assert!(
+            tight[0].starts_with("3 events woke you (cleared 3)"),
+            "{tight:?}"
+        );
+        assert_eq!(
+            tight[1],
+            "Handled through E3: the next watcher is `--after E3`."
+        );
+        assert!(crate::prose::fits(&tight, total - 1), "{tight:?}");
     }
 
     #[test]

@@ -39,29 +39,58 @@ user's*); otherwise it acts on it and says nothing.
 
 ## A ticket the user asks for mid-course
 
-Brief: the user's words for the ticket, as they said them; then:
+Brief: the user's words for the ticket, as they said them, and the
+branch of the pull request they want it worked in, if they named one;
+then:
 
 1. Search the open and done tickets and the work in flight for one that
    already covers it (`write-ticket`'s first step). One that does: hand
-   back its id and title, and write nothing.
-2. Reserve the next id (`write-ticket`'s rule), and add a worktree of
-   its own for the worker's future branch: `git worktree add
-   <scratch>/<id> -b t<id>-<slug> origin/main`, `<scratch>` a folder
-   outside the conductor's checkout.
+   back its id, its title, and whether it is on `main` or which branch
+   carries it, and write nothing.
+2. Choose the id without reserving it (`cargo xtask next-id ticket
+   --dry-run`), and add a worktree of its own for the worker's branch,
+   `<scratch>` a folder outside the conductor's checkout: for a new
+   branch, `git worktree add <scratch>/<id> -b t<id>-<slug>
+   origin/main`; for the pull request's branch the user named, `git
+   worktree add <scratch>/<id> <branch>` (no `-b`: the worker works in
+   that pull request). Then, in that worktree, reserve the id for its
+   branch (`cargo xtask next-id reserve ticket <id>`); if another
+   reservation took it, choose again.
 3. Write the ticket there with the project's `write-ticket` skill, and
    run its lint (`cargo xtask ticket-lint` here). Fix what it names.
 4. **Commit nothing** and push nothing, `write-ticket`'s step 7
    included: the conductor's bookkeeping commits it.
-5. Hand back: the id, the title in the user's words, the branch, and
-   the worktree's path.
+5. Hand back: the id, the title in the user's words, the branch, the
+   pull request's number when it was the user's, and the worktree's
+   path.
 
-The conductor then does its bookkeeping, two calls and no reading:
+**An existing ticket** (step 1 found one): no commit. One on `main`:
+`shuyi-crew course --add <id> --group "<name>=<id>" --harness <h>
+--prose --ack R<n>`, with no `--branch`; one a branch carries: the same
+with `--branch <id>=<branch>` (and `--pr <id>=<n>` for its pull
+request).
+
+**A new ticket**: the conductor then does its bookkeeping, two calls and
+no reading:
 `git -C <worktree> add tickets && git -C <worktree> commit -m "Ticket
 <id>: <title>" && git worktree remove <worktree>` (the ticket file is
 never read into its chat), then `shuyi-crew course --add <id> --group
-"<name>=<id>" --branch <id>=t<id>-<slug> --harness <h> --ack R<n>` in
-the background ([`course.md`](course.md), *Adding to it*). Its exit is a
+"<name>=<id>" --branch <id>=<branch> [--pr <id>=<n>] --harness <h>
+--prose --ack R<n>` in the background ([`course.md`](course.md), *Adding to it*). Its exit is a
 wake turn: launch the row it prints.
+
+## A step past its bound
+
+When the step's prose is its counts and the file its rows are in (more
+launches than fit the bound), the items are already started: their
+launches mustn't wait.
+
+Brief: the rows file's path, read only. Hand back each row's line as
+the step's prose would print it (`launch <item> with model `<m>`,
+prompt: <prompt>`, and the `resume`, `unlaunched`, `ask` and `detached`
+rows), five lines a hand-back, launches first; the conductor launches
+each batch as it arrives, then records the handles in one call, and
+asks for the next batch until none is left.
 
 ## A question the user asks
 

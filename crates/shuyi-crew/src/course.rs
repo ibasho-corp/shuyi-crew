@@ -322,18 +322,20 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
 }
 
 /// A course's answer `text`, as the conductor's prose when `prose`
-/// (ticket 0122): its lines when they fit the prose bound, else its head
-/// line and a count of the rest, which `shuyi-crew status` gives whole.
-fn bounded(text: String, prose: bool) -> String {
+/// (ticket 0122): its lines when they fit what the prose bound leaves
+/// beside the `step` prose printed after it, else its head line and a
+/// count of the rest, which `shuyi-crew status` gives whole.
+fn bounded(text: String, prose: bool, step: Option<&str>) -> String {
     if !prose {
         return text;
     }
+    let left = crate::prose::limit().saturating_sub(step.map_or(0, |s| s.len() + 1));
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let (head, rest) = (
         lines.first().cloned().unwrap_or_default(),
         lines.len().saturating_sub(1),
     );
-    let mut said = crate::prose::bounded(lines, || {
+    let mut said = crate::prose::bounded_in(lines, left, || {
         vec![
             crate::prose::short(&head, 300),
             format!("and {rest} lines more, too many to print here: `shuyi-crew status` gives them whole"),
@@ -477,13 +479,8 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 Some(planned) => planned,
                 None => plan::wave(root, config, None, None)?,
             };
-            print!(
-                "{}",
-                bounded(
-                    answer(&event, &unfolded.waves, &planned.plan, &listing),
-                    prose
-                )
-            );
+            let said = answer(&event, &unfolded.waves, &planned.plan, &listing);
+            print!("{}", bounded(said, prose, step.as_deref()));
             if let Some(line) = step {
                 println!("{line}");
             }
@@ -623,7 +620,8 @@ fn add(
         "{}",
         bounded(
             added_answer(&event, (&after, &groups), &waves, &planned.plan, &listing),
-            added.prose
+            added.prose,
+            step.as_deref()
         )
     );
     if let Some(line) = step {

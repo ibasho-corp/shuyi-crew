@@ -45,10 +45,33 @@ pub fn pane_json_limit() -> usize {
         .unwrap_or(PANE_JSON_BYTES)
 }
 
-/// `lines` joined, when they fit in [`limit`]; else `over`'s lines, which
-/// count what didn't fit and say where the whole is.
+/// What a command prints when even its counts don't fit (a deep
+/// checkout's long path): no path cut short, which would name no file.
+pub const TOO_LONG: &str = "Too much to print here: a sub-agent runs the same command without \
+     `--prose` and reads its answer.";
+
+/// `lines`, when they fit in [`limit`]; else `over`'s lines, which count
+/// what didn't fit and say where the whole is; else [`TOO_LONG`].
 pub fn bounded(lines: Vec<String>, over: impl FnOnce() -> Vec<String>) -> Vec<String> {
-    if fits(&lines, limit()) { lines } else { over() }
+    bounded_in(lines, limit(), over)
+}
+
+/// [`bounded`] within `bytes`: what is left of the bound once a part
+/// printed with these lines has taken its share.
+pub fn bounded_in(
+    lines: Vec<String>,
+    bytes: usize,
+    over: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
+    if fits(&lines, bytes) {
+        return lines;
+    }
+    let over = over();
+    if fits(&over, bytes) {
+        over
+    } else {
+        vec![TOO_LONG.to_owned()]
+    }
 }
 
 /// Whether `lines`, one a line, fit in `bytes`.
@@ -121,6 +144,9 @@ mod tests {
         assert_eq!(out, ["200 lines"]);
         let few = bounded(vec!["one".to_owned()], || vec!["never".to_owned()]);
         assert_eq!(few, ["one"]);
+        // Counts that don't fit either: no path cut short.
+        let long = bounded_in(vec!["x".repeat(50)], 40, || vec!["y".repeat(45)]);
+        assert_eq!(long, [TOO_LONG]);
     }
 
     #[test]

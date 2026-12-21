@@ -430,18 +430,34 @@ pub fn sessions_prose(recorded: &Recorded) -> Vec<String> {
 }
 
 /// Writes `answer`, the step's whole JSON, to a file of the store the
-/// prose names (ticket 0122): `steps/<the journal's last event>.json`, so
-/// the rows never pass through the conductor's context. Returns its path.
+/// prose names (ticket 0122): `steps/<the journal's last event>-<n>.json`,
+/// a new file each answer (two steps can end at one event), so the rows
+/// never pass through the conductor's context. Returns its path.
 pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
+    use std::io::Write as _;
     let last = store
         .events()?
         .last()
         .map_or_else(|| "E0".to_owned(), |e| e.id.clone());
     let folder = store.dir().join("steps");
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let path = folder.join(format!("{last}.json"));
-    fs::write(&path, line(answer)? + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path.display().to_string().replace('\\', "/"))
+    let text = line(answer)? + "\n";
+    for n in 1..10_000 {
+        let path = folder.join(format!("{last}-{n}.json"));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                return Ok(path.display().to_string().replace('\\', "/"));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!(
+        "{}: no free name for {last}'s answer",
+        folder.display()
+    ))
 }
 
 /// The step's prose (ticket 0122): where its whole answer is, then a line
@@ -476,10 +492,29 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
         ));
     }
     for r in &answer.unlaunched {
+        let before = r.before.as_deref().map_or(String::new(), |b| {
+            format!(" First: {}", crate::prose::short(b, 300))
+        });
         lines.push(format!(
             "unlaunched {}: launch it only if you hold no handle for it, with model `{}`, \
-             prompt: {}",
+             prompt: {}{before}",
             r.item, r.model, r.prompt
+        ));
+    }
+    for a in &answer.ask {
+        lines.push(format!(
+            "ask about {}: {}",
+            a.item,
+            crate::prose::short(&a.why, 300)
+        ));
+    }
+    for d in &answer.detached {
+        lines.push(format!(
+            "detached {} of {}, {}: {}",
+            d.call,
+            d.item,
+            d.state,
+            crate::prose::short(&d.next, 300)
         ));
     }
     for n in &answer.not_started {
@@ -509,6 +544,8 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             ("launches", answer.launches.len()),
             ("to resume", answer.resume.len()),
             ("unlaunched", answer.unlaunched.len()),
+            ("to ask about", answer.ask.len()),
+            ("detached", answer.detached.len()),
             ("not started", answer.not_started.len()),
             ("kept", answer.kept.len()),
             ("notes", answer.notes.len()),
@@ -518,8 +555,9 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             }
         }
         vec![format!(
-            "The step has more than fits here ({}): its rows are in `{rows}`, one launch each \
-             with its `model` and its one-line `prompt`.",
+            "The step has more than fits here ({}): its rows are in `{rows}`. A sub-agent \
+             reads them and hands back each row's line in batches of five, launches first \
+             (the off-thread page, *A step past its bound*).",
             crate::prose::counted(&counts)
         )]
     };
@@ -1463,6 +1501,43 @@ fn last_end(events: &[Event], start: &Event) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The step's prose (ticket 0122) says every row the conductor acts
+    /// on: a start to ask the user about and a detached landing too, never
+    /// "nothing new" with either waiting.
+    #[test]
+    fn the_prose_names_an_ask_and_a_detached_landing() {
+        let answer = StepV1 {
+            schema: SCHEMA,
+            ask: vec![Ask {
+                item: "0007".to_owned(),
+                start: "E3".to_owned(),
+                branch: "t0007-x".to_owned(),
+                worktree: "D:/r/.worktrees/0007".to_owned(),
+                why: "ask the user whether its worker still runs".to_owned(),
+            }],
+            detached: vec![Detached {
+                item: "0008".to_owned(),
+                call: "land".to_owned(),
+                start: "E4".to_owned(),
+                log: "D:/r/log".to_owned(),
+                state: "gone",
+                code: None,
+                next: "retry it".to_owned(),
+            }],
+            ..StepV1::default()
+        };
+        let said = prose(&answer, "D:/r/.git/shuyi-crew/steps/E4-1.json");
+        assert!(
+            said.contains("ask about 0007: ask the user whether its worker still runs"),
+            "{said}"
+        );
+        assert!(
+            said.contains("detached land of 0008, gone: retry it"),
+            "{said}"
+        );
+        assert!(!said.contains("nothing new"), "{said}");
+    }
 
     fn sessions(words: &[&str]) -> Result<Sessions, String> {
         match parse(words) {

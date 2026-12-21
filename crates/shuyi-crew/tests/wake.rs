@@ -235,7 +235,7 @@ fn rows_of(prose: &str) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
-const SMALL: (&str, &str) = ("SHUYI_CREW_PROSE_BYTES", "200");
+const SMALL: (&str, &str) = ("SHUYI_CREW_PROSE_BYTES", "600");
 
 /// Past its bound, `course --prose`'s answer and its step print counts and
 /// where the whole is, and `journal sessions` the counts: never a line
@@ -289,7 +289,7 @@ fn past_the_bound_course_step_and_sessions_print_counts_and_where_the_whole_is()
     for h in &handles {
         args.extend(["--handle", h.as_str()]);
     }
-    let sessions = ok_env(&dir, &args, &[("SHUYI_CREW_PROSE_BYTES", "30")]);
+    let sessions = ok_env(&dir, &args, &[("SHUYI_CREW_PROSE_BYTES", "120")]);
     assert_eq!(
         sessions.trim(),
         format!(
@@ -327,12 +327,22 @@ fn past_the_bound_the_pane_prints_counts_and_where_the_whole_is() {
     let prose = ok(&dir, &["status", "--pane"]);
     assert!(leaks(&prose).is_empty(), "{prose}");
     assert!(prose.contains("Runs: "), "{prose}");
+    // A course with no title is still a course.
+    assert!(
+        prose.contains("A course is in force, with no title."),
+        "{prose}"
+    );
     let small = ok_env(
         &dir,
         &["status", "--pane"],
         &[("SHUYI_CREW_PROSE_BYTES", "30")],
     );
-    assert!(small.contains("too many to list here"), "{small}");
+    // Not even the counts fit: no path cut short, the command to run.
+    assert_eq!(
+        small.trim(),
+        "Too much to print here: a sub-agent runs the same command without `--prose` and reads \
+         its answer."
+    );
 
     let bounded = ok_env(
         &dir,
@@ -342,6 +352,13 @@ fn past_the_bound_the_pane_prints_counts_and_where_the_whole_is() {
     let v: Value =
         serde_json::from_str(bounded.trim()).unwrap_or_else(|e| panic!("{e}: {bounded}"));
     assert_eq!(v["bounded"]["runs"], 6, "{v}");
+    // The bounded answer is one of the pane schema's answers.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas/status-pane.v1.json");
+    let schema: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator.iter_errors(&v).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?} in {v}");
     assert!(v.get("runs").is_none(), "{v}");
     let whole = v["whole"].as_str().unwrap_or_default();
     let kept: Value = serde_json::from_str(&fs::read_to_string(whole).unwrap_or_default())

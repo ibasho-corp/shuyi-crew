@@ -78,7 +78,8 @@ the conducting, so it stays fast and its compactions are rare:
 - **Silent unless it is the user's.** You write the user a message for
   only four things: **a PR ready to merge**, **a decision or action that
   is the user's**, **a failure that reached you** (as condensed), or
-  **an answer to the user's own message**. Nothing else is said: a wake
+  **an answer to the user's own message**; and once, when the loop
+  stops, the end report (*Deliverables*). Nothing else is said: a wake
   turn with none of the four (a worker waiting on its own background
   work, a peer's message, a worker's progress, a launch, a landing the
   user needn't act on) does its calls and ends with no message at all,
@@ -104,7 +105,11 @@ the conducting, so it stays fast and its compactions are rare:
    The prompt is one line naming the file of the worker's brief, which
    the worker reads; the step's whole rows are in the file its first
    line names, never read into this chat: write nothing of your own into
-   a launch.
+   a launch. A step past its bound prints its counts and that file in
+   place of the lines: a sub-agent hands the lines back five at a time,
+   and you launch each batch as it comes
+   ([`references/off-thread.md`](references/off-thread.md), *A step past
+   its bound*).
 3. **One call** for the handles and the usage: `shuyi-crew journal
    sessions --handle <item>=<handle>... --usage <handle> --tokens <n>
    --tool-calls <n> --wall-ms <n>...`, a `--handle` for each worker you

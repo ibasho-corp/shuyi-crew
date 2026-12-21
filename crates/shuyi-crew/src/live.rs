@@ -798,22 +798,24 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 let events = store.events()?;
                 let new = watch::after(&events, n);
                 if !new.is_empty() {
+                    // The bookkeeping the events call for, done before the
+                    // session wakes, so it wakes with the launches ready
+                    // (ticket 0102); its prose shares the bound (0122).
+                    let stepped = step.as_ref().map(|(harness, agents)| {
+                        crate::step::after(root, config, harness, *agents, prose)
+                    });
                     let lines = if prose {
-                        watch::wake_prose(&new)
+                        let left = crate::prose::limit()
+                            .saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
+                        watch::wake_prose_in(&new, left)
                     } else {
                         watch::wake_lines(&new)?
                     };
                     for line in lines {
                         println!("{line}");
                     }
-                    // The bookkeeping the events call for, done before the
-                    // session wakes, so it wakes with the launches ready
-                    // (ticket 0102).
-                    if let Some((harness, agents)) = &step {
-                        println!(
-                            "{}",
-                            crate::step::after(root, config, harness, *agents, prose)
-                        );
+                    if let Some(stepped) = stepped {
+                        println!("{stepped}");
                     }
                     break;
                 }

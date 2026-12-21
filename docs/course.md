@@ -317,7 +317,7 @@ safe to repeat, run in the conductor's background:
 4. It prints `shuyi-crew/step/v1` on one line
    (`crates/shuyi-crew/schemas/step.v1.json`), or with `--prose` the
    conductor's few lines naming the file that JSON is in (the store's
-   `steps/<last event>.json`, ticket 0122): each launch ready to
+   `steps/<last event>-<n>.json`, ticket 0122): each launch ready to
    send: a prompt of one line (`/work-ticket <item>` and the file of the
    worker's brief, which it writes to the store's `briefs/<start>.md`,
    the data line its first line after the command), so the conductor

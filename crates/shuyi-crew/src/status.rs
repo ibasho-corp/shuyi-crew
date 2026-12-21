@@ -834,7 +834,9 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     let snapshot = pane_snapshot(root, cap.map(cap_line))?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
-        for line in pane_prose(&snapshot, why) {
+        let events = crate::store::Store::open(root)?.events()?;
+        let has_course = crate::course::now(&events).is_some();
+        for line in pane_prose(&snapshot, why, has_course) {
             println!("{line}");
         }
         return Ok(ExitCode::SUCCESS);
@@ -900,17 +902,22 @@ fn state_word(state: shuyi_crew_plan::RunState) -> &'static str {
 /// `status --pane`'s prose (ticket 0122): what the conductor answers the
 /// user from, in a few lines: the course, the runs by state, each one that
 /// needs the user or is snagged, and the cap's why. Past the prose bound,
-/// the counts alone.
-pub fn pane_prose(snapshot: &shuyi_crew_plan::Pane, cap_why: Option<&str>) -> Vec<String> {
+/// the counts alone. `has_course`: a course is in force, titled or not.
+pub fn pane_prose(
+    snapshot: &shuyi_crew_plan::Pane,
+    cap_why: Option<&str>,
+    has_course: bool,
+) -> Vec<String> {
     use crate::prose::short;
     use shuyi_crew_plan::RunState;
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for run in &snapshot.runs {
         *counts.entry(state_word(run.state).to_owned()).or_default() += 1;
     }
-    let head = match &snapshot.goal {
-        Some(goal) => format!("The course: {}.", short(goal, 120)),
-        None => "No course is set.".to_owned(),
+    let head = match (&snapshot.goal, has_course) {
+        (Some(goal), _) => format!("The course: {}.", short(goal, 120)),
+        (None, true) => "A course is in force, with no title.".to_owned(),
+        (None, false) => "No course is set.".to_owned(),
     };
     let runs = if counts.is_empty() {
         "No runs.".to_owned()

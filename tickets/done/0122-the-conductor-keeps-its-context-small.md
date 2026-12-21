@@ -301,7 +301,7 @@ The conductor's chat holds only the conducting now.
   error). Each, and `journal sessions`, prints at most 1,536 bytes
   (`PROSE_BYTES`, `crates/shuyi-crew/src/prose.rs`), past which a count
   per kind and where the whole is. The step's whole answer goes to the
-  store's `steps/<last event>.json`, named on the prose's first line;
+  store's `steps/<last event>-<n>.json`, named on the prose's first line;
   each launch is a line with its model and its prompt, now one line
   (`/work-ticket <item>` and the brief's file; the data line is the
   brief's). `status --pane --json` is bounded at 64 KiB, past which its
