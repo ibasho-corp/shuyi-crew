@@ -364,6 +364,13 @@ section (`docs/releasing.md`).
   its journal's open start. `announce --step` prints the step a
   project's `work-ticket` follows, so the prose is the pinned
   release's (0066).
+- Shuyi Crew starts fewer git processes (0196): a simple landing 35 in
+  place of 48, an edit's hook 2 in place of 5, a commit's 5 in place of
+  10, `status` 3 in place of 8 and `journal` 1 in place of 3. The branch
+  and the commit of an event are read in one process, each time anew, and
+  the clone's git folder is asked for once a call. `watch` reads its
+  worktree's commit at each pass: its events no longer carry the commit
+  it was at when the watcher started.
 
 ### `shuyi-crew-plan`
 

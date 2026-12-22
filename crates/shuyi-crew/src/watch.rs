@@ -342,6 +342,9 @@ pub fn pass(
     // the runs are read anew, and each pair's last state with them.
     let held = store.lock()?;
     let lock = &held;
+    // Who writes too: the merges, the project's `resources` command and the
+    // wait for the lock took time, and `HEAD` may have moved (ticket 0196).
+    let writer = &Writer::here(root);
     let now = Runs::read(lock)?;
     // A run that ended by `finish` or `release`, not by the sweep, leaves
     // its pairs too: nothing merges them again. So does another clone's

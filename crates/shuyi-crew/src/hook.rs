@@ -287,29 +287,22 @@ pub fn read_capped(input: impl Read, cap: usize) -> Result<Vec<u8>, String> {
 
 /// Where the hook stands.
 enum Root {
-    /// The root of the worktree the folder is in.
-    Found(PathBuf),
+    /// The worktree the folder is in.
+    Found(git::Place),
     /// The folder is in no repository.
     None,
     /// `git` can't run.
     NoGit,
 }
 
-/// The root of the worktree `dir` is in, by `git rev-parse
-/// --show-toplevel`.
+/// The worktree `dir` is in: its root, its clone and its writer, in one
+/// git process, since a user pays for it at every edit (ticket 0196).
 fn find_root(dir: &Path) -> Root {
-    // `git::run` fails only when `git` doesn't start.
-    match git::run(dir, &["rev-parse", "--show-toplevel"]) {
+    // `git::place` fails only when `git` doesn't start.
+    match git::place(dir) {
         Err(_) => Root::NoGit,
-        Ok(out) if out.status.success() => {
-            let top = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            if top.is_empty() {
-                Root::None
-            } else {
-                Root::Found(PathBuf::from(top))
-            }
-        }
-        Ok(_) => Root::None,
+        Ok(Some(place)) => Root::Found(place),
+        Ok(None) => Root::None,
     }
 }
 
@@ -339,8 +332,8 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         .and_then(input_cwd)
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| here.to_path_buf());
-    let root = match find_root(&cwd) {
-        Root::Found(root) if root.join(config::FILE).is_file() => root,
+    let place = match find_root(&cwd) {
+        Root::Found(place) if place.root.join(config::FILE).is_file() => place,
         Root::Found(_) | Root::None => return Answer::Nothing,
         Root::NoGit => {
             // No git to find the root: a `shuyi-crew.ron` in the folder or
@@ -352,6 +345,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
             };
         }
     };
+    let root = place.root.clone();
     let input = match parsed {
         Ok(input) => input,
         Err(why) if event.refuses() => return unreadable(&why),
@@ -371,6 +365,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
     };
     shuyi_crew::deadline::set(config.deadlines.get());
     let call = Call {
+        place: &place,
         root: &root,
         cwd: &cwd,
         commands: &config.commands,
@@ -380,7 +375,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         | Event::SessionStart
         | Event::PostToolUse
         | Event::SubagentStart
-        | Event::SubagentStop => lifecycle(harness, event, &root, &session, &input),
+        | Event::SubagentStop => lifecycle(harness, event, &place, &session, &input),
         Event::Stop => stophook::wakes_on_background_exit(harness.word()).and_then(|wakes| {
             // A harness that wakes the session on a background exit holds
             // no turn: the conductor's watcher wakes it (ticket 0098).
@@ -401,7 +396,7 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
                     let key = input["tool_use_id"]
                         .as_str()
                         .map_or_else(|| fresh_key(&session), str::to_owned);
-                    ceiling(&root, &input, &key, None)
+                    ceiling(&place, &input, &key, None)
                 }
                 (Harness::ClaudeCode | Harness::Codex, "Bash") | (Harness::GrokBuild, "Shell") => {
                     call.shell(tool_input["command"].as_str().unwrap_or_default())
@@ -527,8 +522,14 @@ fn fresh_key(session: &str) -> String {
 
 /// The sub-agent ceiling for a spawn recorded as `key`, the sub-agent's
 /// own id `child` when the harness gives it (ticket 0042).
-fn ceiling(root: &Path, input: &Value, key: &str, child: Option<&str>) -> Result<Answer, String> {
-    let writer = crate::store::Writer::here(root);
+fn ceiling(
+    place: &git::Place,
+    input: &Value,
+    key: &str,
+    child: Option<&str>,
+) -> Result<Answer, String> {
+    let root = &place.root;
+    let writer = Writer::of(place);
     let branch = writer.read_branch()?;
     Ok(
         match rehydrate::spawn(root, branch, agent_of(input), key, child)? {
@@ -546,13 +547,14 @@ fn ceiling(root: &Path, input: &Value, key: &str, child: Option<&str>) -> Result
 fn lifecycle(
     harness: Harness,
     event: Event,
-    root: &Path,
+    place: &git::Place,
     session: &str,
     input: &Value,
 ) -> Result<Answer, String> {
+    let root = place.root.as_path();
     let agent = agent_of(input);
     let worker = || -> Result<String, String> {
-        crate::store::Writer::here(root)
+        Writer::of(place)
             .read_branch()?
             .map(str::to_owned)
             .ok_or_else(|| "HEAD is detached: no worker to hand off".to_owned())
@@ -584,7 +586,7 @@ fn lifecycle(
         (Harness::GrokBuild, Event::SubagentStart) => {
             let child = subagent_id(input);
             let key = child.map_or_else(|| fresh_key(session), str::to_owned);
-            ceiling(root, input, &key, child)
+            ceiling(place, input, &key, child)
         }
         (_, Event::SubagentStart) => {
             if let Some(child) = agent {
@@ -593,9 +595,7 @@ fn lifecycle(
             Ok(Answer::Nothing)
         }
         (_, Event::SubagentStop) => {
-            let branch = crate::store::Writer::here(root)
-                .read_branch()?
-                .map(str::to_owned);
+            let branch = Writer::of(place).read_branch()?.map(str::to_owned);
             let child = subagent_id(input).or(agent);
             // The child's id names the record; the spawner's is unknown
             // here, so the worker's start is the branch's.
@@ -684,6 +684,9 @@ fn said_before(root: &Path, session: &str) -> bool {
 
 /// One hook call in a Crew repository.
 struct Call<'a> {
+    /// The worktree, as the hook read it when it began. Its `at` holds only
+    /// until a project's command or a `git status` runs.
+    place: &'a git::Place,
     /// The worktree's root.
     root: &'a Path,
     /// The folder the call runs in.
@@ -715,8 +718,8 @@ impl Call<'_> {
         // The worktree the commit runs in: the one its `cd` and `-C` name,
         // else this one.
         let other;
-        let (root, commands): (&Path, &config::Commands) = if commit.dirs.is_empty() {
-            (self.root, self.commands)
+        let (place, commands): (&git::Place, &config::Commands) = if commit.dirs.is_empty() {
+            (self.place, self.commands)
         } else {
             let dir = self.base(commit);
             if !dir.is_dir() {
@@ -724,14 +727,14 @@ impl Call<'_> {
                 return Ok(Answer::Nothing);
             }
             match find_root(&dir) {
-                Root::Found(r) if r == self.root => (self.root, self.commands),
+                Root::Found(p) if p.root == self.root => (self.place, self.commands),
                 // Another clone's checkout: its `shuyi-crew.ron` isn't this
                 // session's to run (CodeRabbit on PR #102).
-                Root::Found(r) if !self.same_clone(&r)? => return Ok(Answer::Nothing),
-                Root::Found(r) => match crew_config(&r)? {
+                Root::Found(p) if !self.same_clone(&p) => return Ok(Answer::Nothing),
+                Root::Found(p) => match crew_config(&p.root)? {
                     Some(config) => {
-                        other = (r, config);
-                        (other.0.as_path(), &other.1.commands)
+                        other = (p, config);
+                        (&other.0, &other.1.commands)
                     }
                     // Not a Crew worktree: nothing of Shuyi Crew's to check.
                     None => return Ok(Answer::Nothing),
@@ -740,6 +743,7 @@ impl Call<'_> {
                 Root::NoGit => return Err("`git` can't run".to_owned()),
             }
         };
+        let root = place.root.as_path();
         let mut paths = worktree_paths(root)?;
         for c in calls.iter().filter(|c| c.sub == "add" && !c.lost) {
             let base = self.base(c);
@@ -755,7 +759,7 @@ impl Call<'_> {
             for p in added(&c.args) {
                 let rel = if Path::new(&p).is_absolute() || Path::new(&p).has_root() {
                     match self.owner(&base, &p)? {
-                        Some((r, Some(rel))) if r == root => rel,
+                        Some((p, Some(rel))) if p.root == root => rel,
                         _ => continue,
                     }
                 } else {
@@ -788,8 +792,7 @@ impl Call<'_> {
             return Ok(Answer::Nothing);
         }
         let store = Store::open(root)?;
-        let writer = Writer::here(root);
-        match live::claim_paths(root, commands, &store, &writer, &paths) {
+        match live::claim_paths(place, commands, &store, &paths) {
             Ok(_) => Ok(Answer::Nothing),
             Err(claim::ClaimError::Refused { held, text }) => Ok(Answer::Deny {
                 user: held
@@ -811,22 +814,27 @@ impl Call<'_> {
     /// branch of the worktree it is in, not the one the `cwd` names (ticket
     /// 0101): a file under another worktree is that worktree's.
     fn edit(&self, paths: &[String]) -> Result<Answer, String> {
-        let mut by_root: Vec<(PathBuf, Vec<String>)> = Vec::new();
+        let mut by_root: Vec<(git::Place, Vec<String>)> = Vec::new();
         for p in paths {
-            let Some((root, Some(rel))) = self.owner(self.cwd, p)? else {
+            let Some((place, Some(rel))) = self.owner(self.cwd, p)? else {
                 continue;
             };
-            match by_root.iter_mut().find(|(r, _)| *r == root) {
+            match by_root.iter_mut().find(|(p, _)| p.root == place.root) {
                 Some((_, v)) => v.push(rel),
-                None => by_root.push((root, vec![rel])),
+                None => by_root.push((place, vec![rel])),
             }
         }
         // Every worktree is checked, so one whose check can't be made
         // never hides another's refusal (CodeRabbit on PR #102).
         let mut answer = Answer::Nothing;
         let mut failed = None;
-        for (root, paths) in by_root {
-            match self.check_in(&root, paths) {
+        for (i, (mut place, paths)) in by_root.into_iter().enumerate() {
+            // An earlier worktree's `resources` command may have moved this
+            // one's `HEAD`: its writer is asked for again (ticket 0196).
+            if i > 0 {
+                place.at = None;
+            }
+            match self.check_in(&place, paths) {
                 Ok(Answer::Nothing) => {}
                 Ok(deny @ Answer::Deny { .. }) => return Ok(deny),
                 Ok(other) => answer = other,
@@ -841,8 +849,9 @@ impl Call<'_> {
         }
     }
 
-    /// The edit check of `paths` in the worktree `root`.
-    fn check_in(&self, root: &Path, mut paths: Vec<String>) -> Result<Answer, String> {
+    /// The edit check of `paths` in the worktree `place`.
+    fn check_in(&self, place: &git::Place, mut paths: Vec<String>) -> Result<Answer, String> {
+        let root = place.root.as_path();
         paths.sort();
         paths.dedup();
         let other;
@@ -851,7 +860,7 @@ impl Call<'_> {
         } else {
             // Another clone's checkout: its `shuyi-crew.ron` isn't this
             // session's to run (CodeRabbit on PR #102).
-            if !self.same_clone(root)? {
+            if !self.same_clone(place) {
                 return Ok(Answer::Nothing);
             }
             match crew_config(root)? {
@@ -863,8 +872,7 @@ impl Call<'_> {
             }
         };
         let store = Store::open(root)?;
-        let writer = Writer::here(root);
-        let checked = live::check_paths(root, commands, &store, &writer, &paths)?;
+        let checked = live::check_paths(place, commands, &store, &paths)?;
         Ok(match &checked.verdict {
             claim::Verdict::Granted => Answer::Nothing,
             claim::Verdict::Refused(_) => Answer::Deny {
@@ -878,14 +886,11 @@ impl Call<'_> {
         })
     }
 
-    /// Whether the worktree `root` is one of this clone's: its git common
+    /// Whether the worktree `place` is one of this clone's: its git common
     /// dir is this call's root's. Only then is its `shuyi-crew.ron` read and
     /// its commands run.
-    fn same_clone(&self, root: &Path) -> Result<bool, String> {
-        Ok(same_dir(
-            &git::common_dir(root)?,
-            &git::common_dir(self.root)?,
-        ))
+    fn same_clone(&self, place: &git::Place) -> bool {
+        same_dir(&place.common, &self.place.common)
     }
 
     /// The folder `call` runs in: the hook's `cwd`, moved by its `cd`s and
@@ -901,7 +906,11 @@ impl Call<'_> {
     /// gives it (this call's root when it is that folder), and the path
     /// relative to it, `None` for the root itself (ticket 0101). With no
     /// such folder, this call's root, as before. `None` in no repository.
-    fn owner(&self, base: &Path, path: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {
+    fn owner(
+        &self,
+        base: &Path,
+        path: &str,
+    ) -> Result<Option<(git::Place, Option<String>)>, String> {
         let full = normal(&{
             let p = Path::new(path);
             if p.is_absolute() || p.has_root() {
@@ -912,13 +921,13 @@ impl Call<'_> {
         });
         let Some(top) = full.ancestors().find(|d| d.join(".git").exists()) else {
             return Ok(Some((
-                self.root.to_path_buf(),
+                self.place.clone(),
                 repo_relative(self.root, base, path),
             )));
         };
         let rel = repo_relative(top, top, &full.to_string_lossy());
         if same_dir(top, self.root) {
-            return Ok(Some((self.root.to_path_buf(), rel)));
+            return Ok(Some((self.place.clone(), rel)));
         }
         match find_root(top) {
             Root::Found(r) => Ok(Some((r, rel))),

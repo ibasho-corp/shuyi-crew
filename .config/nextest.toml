@@ -3,6 +3,19 @@
 # `cargo test --workspace --doc` runs them after it. Locally the default
 # profile runs; CI chooses `--profile ci`.
 
+# Every test runs with a git configuration of the tests' own, which turns
+# git's background maintenance off (ticket 0196): else each commit, fetch
+# and push of a test repository starts a `git maintenance run`. nextest
+# calls setup scripts experimental.
+experimental = ["setup-scripts"]
+
+[scripts.setup.git-config]
+command = "cargo xtask nextest-git-config"
+
+[[profile.default.scripts]]
+filter = "all()"
+setup = "git-config"
+
 # CI's `test` job: every test runs, so one leg names every failure. No
 # retry: a retried pass would hide a flaky test. A test past 60 seconds
 # is reported `SLOW`, and one past 15 such periods (15 minutes) is ended
