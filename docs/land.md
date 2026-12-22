@@ -255,12 +255,28 @@ It journals a `detached-start` (the item, the call, its log) and
 returns at once, exit 0, having started the same `land` in a process of
 its own, outside the caller's: the harness ending the call doesn't end
 it. That process journals its own `detached-finish` with the landing's
-exit code. `shuyi-crew land --detached <item>` reads the last one: exit
-3 with `still runs` while it does, else the landing's own exit code and
-its output's last lines; it changes nothing and takes no `--ack`. A
-second `--detach` while one runs starts nothing. The next `step` names
-it under `detached`, `status` in its clock block, and a
+exit code. `shuyi-crew land --detached <item>` reads the last one of the
+item's current run (its open run's, never an earlier run's; with no run
+open, the last since its last run ended): exit 3 with `still runs` while
+it does, else the landing's own exit code and its output's last lines;
+it changes nothing and takes no `--ack`. Exit 0 is a landing on a
+project that lands on its local main, and a push (its last line says
+`pushed`) on one that lands by pull request: nothing is merged then, and
+the run waits on the pull request's merge (ticket 0175). The next `step`
+names it under `detached`, `status` in its clock block, and a
 `detached-finish` wakes a conductor's watcher.
+
+**Who owns it** (ticket 0175). A detached step is in one of four states,
+which admission, `step` and `status` read the same way: `starting` (its
+`detached-start` is journaled and its supervisor has written no holder
+yet, for at most the command deadline), `running` (the holder names a
+live process), `gone` (the holder names a process that ended, or none
+was written within that bound) and `finished` (its `detached-finish` is
+journaled). A second `--detach` of the item reads that state under the
+same store lock as the `detached-start` it would append: while the open
+step is `starting` or `running` it starts nothing and names the open
+step, so the first's finish stays the one read; only a `gone` step is
+replaced.
 
 A detached landing's return is never the harness cutting a call off, so
 `journal finish <item> capped:time` is refused while the item has a

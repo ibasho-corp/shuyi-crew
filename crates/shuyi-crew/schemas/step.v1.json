@@ -59,7 +59,7 @@
       }
     },
     "detached": {
-      "description": "The detached steps of the open runs, the last of each item's (`land --detach`, ticket 0142): one that runs on is acted on at a later step and never journaled `capped`; a finished one's `code` is the landing's own exit code (0 landed, 3 queued or held, else a failure), read whole with `land --detached <item>`.",
+      "description": "The detached steps of the open runs, the last of each item's (`land --detach`, ticket 0142): one that runs on is acted on at a later step and never journaled `capped`; a finished one's `code` is the landing's own exit code (0 landed, or on a project that lands by pull request pushed for it, which is no merge; 3 queued or held; else a failure), read whole with `land --detached <item>`.",
       "type": "array",
       "items": {
         "type": "object",
@@ -70,7 +70,7 @@
           "call": { "enum": ["land"] },
           "start": { "$ref": "#/$defs/event", "description": "Its `detached-start` event." },
           "log": { "type": "string", "description": "The file its output goes to, in the store." },
-          "state": { "enum": ["running", "finished", "gone"], "description": "`gone`: its process ended and journaled no finish." },
+          "state": { "enum": ["starting", "running", "finished", "gone"], "description": "`starting`: no process of it recorded yet, within its bound (ticket 0175); `gone`: its process ended, or none came up within the bound, and it journaled no finish." },
           "code": { "type": ["integer", "null"], "description": "A finished one's exit code; null while it runs, and for one a signal ended." },
           "next": { "type": "string", "description": "What to do with it." }
         }
