@@ -473,13 +473,21 @@ compacts rarely.
 - **Silent unless it is the user's.** The conductor writes the user a
   message only for a PR ready to merge, a decision or action that is
   theirs, a failure that reached it, or an answer to their own message.
-- **It compacts at 400K tokens.** `CONDUCTOR_COMPACT_TOKENS` in
-  `studio/hooks/compact.ts` is the one place of the figure. In Claude
-  Code the mod marks a session that ran the `conduct` skill, and at the
-  end of a turn of its main loop with 400K tokens or more in context it
-  calls `$.session.compact()`, `/compact`'s call, on the main
-  conversation alone: a worker, a sub-agent or another session keeps
-  Claude Code's own point. Every window setting Claude Code offers is
+- **It compacts at about 400K tokens, by Claude Code's own
+  auto-compaction.** On its `auto` window (400K on today's 1M models)
+  Claude Code compacts the chat by itself a little before that. A user
+  who set a larger window (`/autocompact 1M`) types `/compact` in the
+  conductor's chat at about 400K.
+- **The mod also asks at 400K, and the Claude desktop app refuses it.**
+  `CONDUCTOR_COMPACT_TOKENS` in `studio/hooks/compact.ts` is the one
+  place of the figure. The mod marks a session that ran the `conduct`
+  skill, and at the end of a turn of its main loop with 400K tokens or
+  more in context it calls `$.session.compact()`, `/compact`'s call, on
+  the main conversation alone, never on a worker, a sub-agent or
+  another session. In the desktop app that call is refused today ("not
+  available in a headless (-p / SDK) session yet": Claude Code 2.1.354,
+  2026-12-22, ticket 0143), and the mod shows no error, so don't count
+  on it there. Every window setting Claude Code offers is
   the session's, inherited by its sub-agents, so none is set
   (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
   and Grok Build's as to verify). 0042's hooks still write the handoff

@@ -12,6 +12,10 @@
 // (no `agentId`), once its context holds `CONDUCTOR_COMPACT_TOKENS`.
 // `$.session.compact()` is `/compact`'s call, on the main conversation
 // alone: a sub-agent's or another session's context is never touched.
+// The Claude desktop app refuses that call today ("not available in a
+// headless (-p / SDK) session yet", Claude Code 2.1.354, 2026-12-22,
+// ticket 0143): there the auto-compact window alone compacts the chat,
+// or the user's own `/compact`.
 
 /** The conductor's compaction point, in tokens: its one place (docs/course.md). */
 export const CONDUCTOR_COMPACT_TOKENS = 400_000

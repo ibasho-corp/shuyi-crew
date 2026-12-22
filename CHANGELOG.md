@@ -129,7 +129,10 @@ section (`docs/releasing.md`).
   conductor for a worker's `report`, `land-step` or a problem that holds
   nothing. The worker's brief asks for a prose hand-back of at most 5
   lines and says a failure is the worker's to resolve. `harnesses.ron`
-  has a `ConductorCompactPoint` row.
+  has a `ConductorCompactPoint` row: Claude Code's own auto-compaction
+  compacts the conductor's chat at about 400K tokens, and a user who set
+  a larger window types `/compact`, as the Claude desktop app refuses
+  Shuyi Studio's own call for it today (0143).
 - Shuyi Studio for Grok Build (0049): the folder now holds Grok Build's
   manifest (`.cursor-plugin/plugin.json`) and, in `hooks/grok-build.json`,
   the claim rail (`beforeShellExecution` for a commit, `preToolUse` on

@@ -84,11 +84,13 @@ the conducting, so it stays fast and its compactions are rare:
   work, a peer's message, a worker's progress, a launch, a landing the
   user needn't act on) does its calls and ends with no message at all,
   not even "nothing new".
-- **You compact at 400K tokens** (`CONDUCTOR_COMPACT_TOKENS` in Shuyi
-  Studio's `studio/hooks/compact.ts`): in Claude Code the mod compacts
-  this chat between turns once it holds that much, and never a worker
-  or a sub-agent. A compaction loses nothing the journal holds: start
-  again from `status` (step 1).
+- **This chat compacts at about 400K tokens**, by Claude Code's own
+  auto-compaction. Shuyi Studio's mod asks for it at 400K too
+  (`studio/hooks/compact.ts`), but the Claude desktop app refuses that
+  call today, so don't count on it. You can't compact this chat
+  yourself: a user who set a larger window types `/compact` here. A
+  compaction loses nothing the journal holds: start again from `status`
+  (step 1).
 
 **A wake turn, in this order**, each part one tool call or one message:
 1. **The user first.** A message from them that waits is answered
