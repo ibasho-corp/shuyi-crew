@@ -128,6 +128,12 @@ fn the_skill_asks_the_user_for_no_count() {
         text.contains("only when the user volunteered one"),
         "--agents appears only as a count the user volunteered"
     );
+    // The course keeps it (ticket 0193): no later call is told again.
+    assert!(
+        text.contains("the course keeps it"),
+        "a count is given once"
+    );
+    assert!(!text.contains("[--agents <n>]"), "a call repeats the count");
     assert!(
         text.contains("The cap already reads the usage window"),
         "step 2 says the cap reads the window"

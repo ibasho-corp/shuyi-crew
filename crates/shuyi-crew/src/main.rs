@@ -83,7 +83,8 @@ usage:
                                   machine fits, at the need shuyi-crew.ron's
                                   `session` sets, slowed by the usage window
                                   `usage record` kept (or <file>), and at
-                                  most <n> when you give a count
+                                  most <n> when you give a count, else the
+                                  limit the course in force keeps
   shuyi-crew items                print the project's ready items, one a
                                   line, its id first, as its own command
                                   lists them: no live runs, no cap. To
@@ -709,9 +710,24 @@ fn pinned_by(flags: &[&str]) -> ExitCode {
     }
 }
 
+/// The count `given`, else the one kept by the course in force in the
+/// store here. A folder outside a clone, or a clone with no store, keeps
+/// none, and no store is made for the look.
+fn kept_limit(given: Option<u32>) -> Result<Option<u32>, String> {
+    let dir = match git::common_dir(Path::new(".")) {
+        Ok(common) => common.join(store::DIR),
+        Err(_) => return Ok(given),
+    };
+    if given.is_some() || !dir.is_dir() {
+        return Ok(given);
+    }
+    Ok(course::limit(&store::Store::at(dir)?.events()?, None))
+}
+
 /// Prints the run's cap. The worktrees are measured where the program
 /// runs, at the need the `shuyi-crew.ron` there sets, or the default; the
-/// usage window is `file`'s, or the one `usage record` kept.
+/// usage window is `file`'s, or the one `usage record` kept, and the count
+/// `agents`, or the one the course in force keeps (ticket 0193).
 fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
     let (need, whose) = match config::load(Path::new(".")) {
         Ok(Some(config)) => match config.session_need() {
@@ -737,6 +753,10 @@ fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
     );
     let reading = match usage_cmd::reading(Path::new("."), file) {
         Ok(reading) => reading,
+        Err(e) => return error(&e),
+    };
+    let agents = match kept_limit(agents) {
+        Ok(agents) => agents,
         Err(e) => return error(&e),
     };
     let cap = with_usage(

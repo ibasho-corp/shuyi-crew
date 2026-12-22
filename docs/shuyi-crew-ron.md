@@ -413,8 +413,9 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   warning naming it, what is gone, and that `shuyi-crew watch --once`
   lets go of it; one whose liveness can't be read is said too.
 - The cap is `cap`'s: the lowest of the building sessions the machine
-  fits, the usage window's share and `--agents` when the user gave one
-  (below).
+  fits, the usage window's share and the user's count: `--agents`, else
+  the limit the course in force keeps (below; [`course.md`](course.md),
+  *The user's limit*).
 - The planner's weights and thresholds are its defaults: nothing
   learned yet.
 - The planner's `check` runs on the graph first; an item a problem names
@@ -489,7 +490,7 @@ fits: its logical cores, its free memory and the free disk on the
 worktrees' volume, each divided by what `session` says one session needs
 (each at least 1), and the lowest of the three. The cap is automatic:
 the user names a goal, never a count. An agent count the user
-volunteers caps it again (`shuyi-crew cap --agents <n>` prints both and
+volunteers caps it again, and a course keeps it (`shuyi-crew cap --agents <n>` prints both and
 why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).

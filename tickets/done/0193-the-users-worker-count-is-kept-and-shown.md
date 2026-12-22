@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0193 — The user's worker count is kept and shown
@@ -111,20 +111,20 @@ build a `Kind::Course` and need the new field: one line each.
 
 ## Acceptance criteria
 
-- [ ] After a course set with `--agents 3` and more items ready, a
+- [x] After a course set with `--agents 3` and more items ready, a
       `step` without `--agents` starts no fourth worker, and its cap's
       `bound` is `agents` (the guard).
-- [ ] The same course gives `agents` 3 in `plan`'s cap, `status --json`,
+- [x] The same course gives `agents` 3 in `plan`'s cap, `status --json`,
       `status --pane --json` and `cap`, and `course --add` and the
       watcher's step start no fourth worker, all without `--agents`.
-- [ ] `step --agents 2` lowers the kept limit, for the next `step` too;
+- [x] `step --agents 2` lowers the kept limit, for the next `step` too;
       `plan --agents 5` and `status --agents 5` don't change it.
-- [ ] A watcher started with `--agents 3`, the limit then changed to 2:
+- [x] A watcher started with `--agents 3`, the limit then changed to 2:
       its step plans with 2.
-- [ ] A step given the kept limit again journals no `course-added`.
-- [ ] A kept limit above the machine's number gives the machine's.
-- [ ] A journal whose `course` has no `agents` plans as today.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and Shuyi Studio's tests.
+- [x] A step given the kept limit again journals no `course-added`.
+- [x] A kept limit above the machine's number gives the machine's.
+- [x] A journal whose `course` has no `agents` plans as today.
+- [x] The checks in `AGENTS.md` rule 9 pass, and Shuyi Studio's tests.
 
 ## Tests required
 
@@ -139,4 +139,31 @@ build a `Kind::Course` and need the new field: one line each.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`course` and `course-added` carry an optional `agents`; `course::now`
+folds the last one given, `course::limit` gives a call's own count or the
+kept one, and `plan::wave`, the pane and `cap` all plan with it.
+`course::keep_limit` writes a changed limit for `step` and a starting
+watcher.
+
+Choices a reader wouldn't expect:
+- `limit` is applied by `measure_cap`'s two callers, `wave` and the pane,
+  not inside it: `wave` holds the journal already, so nothing is read
+  twice (0196).
+- A watcher started with a count and no course gives it to its step only
+  if there is still no course then. A course set meanwhile holds, with
+  its limit or with none.
+- `course --add <id already there> --agents <n>` is accepted when `<n>`
+  changes the limit; the same limit is still "nothing is written".
+- `cap` in a clone whose journal can't be read is an error, not a number
+  without the user's limit.
+- `endreport.rs` changed too, one line of a test.
+- The tests hold on any machine: the guard's course of 3 checks its cap
+  against the sessions the machine fits, and the others lower the limit
+  to 1 (the watcher's from 3 to 1, not to 2).
+
+Guard: `a_course_keeps_the_users_limit_for_every_later_call`
+(`tests/course.rs`), through `step`, `plan`, `course --add` and the
+watcher; `an_old_watcher_never_puts_back_a_limit_changed_since`
+(`tests/wake.rs`). Both fail with the kept limit ignored.
+
+Follow-ups: none.

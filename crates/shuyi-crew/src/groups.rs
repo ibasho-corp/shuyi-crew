@@ -418,6 +418,7 @@ mod tests {
                 .collect(),
             outside: vec![],
             worktree: None,
+            agents: None,
         }
     }
 

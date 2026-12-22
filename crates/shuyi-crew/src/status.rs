@@ -829,7 +829,9 @@ fn course_line(events: &[crate::store::Event]) -> Option<CourseLine> {
 /// store alone, the journal and the last plan written, and the machine
 /// for the cap. It runs no project command.
 fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
-    let cap = match plan::measure_cap(root, config, args.agents, args.usage.as_deref()) {
+    let events = crate::store::Store::open(root)?.events()?;
+    let agents = crate::course::limit(&events, args.agents);
+    let cap = match plan::measure_cap(root, config, agents, args.usage.as_deref()) {
         Ok(cap) => Some(cap),
         Err(e) => {
             eprintln!("shuyi-crew: warning: the pane's cap is left out: {e}");
@@ -840,7 +842,6 @@ fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     let snapshot = pane_snapshot(root, cap.map(cap_line))?;
     if !args.json {
         let why = note.as_ref().map(|n| n.why.as_str());
-        let events = crate::store::Store::open(root)?.events()?;
         let has_course = crate::course::now(&events).is_some();
         for line in pane_prose(&snapshot, why, has_course) {
             println!("{line}");
@@ -1511,6 +1512,7 @@ mod tests {
                 groups: Vec::new(),
                 outside: Vec::new(),
                 worktree: None,
+                agents: None,
             };
             event(id, kind)
         };
@@ -1536,6 +1538,7 @@ mod tests {
         assert_eq!(course_start(&events, 4), 2);
         assert_eq!(course_start(&events, 8), 7);
         let now = crate::course::Now {
+            agents: None,
             id: "E4".to_owned(),
             goal: "g".to_owned(),
             items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],

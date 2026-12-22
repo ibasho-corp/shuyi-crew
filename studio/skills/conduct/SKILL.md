@@ -134,7 +134,9 @@ look up a command's help in a wake turn: the lines here are exact.
 `t<id>-<slug>`, in one worktree, toward one PR; this chat conducts
 several at once, up to the run's cap, which is automatic: what the
 machine fits, slowed by the harness's usage window. Never ask the user
-for a count; pass `--agents <n>` only when the user volunteered one. A
+for a count; pass `--agents <n>` only when the user volunteered one,
+once: to `course`, and the course keeps it for every later call (ticket
+0193). A count they change goes to the next `step`, once too. A
 sub-agent a worker starts works the same item, in the
 worker's worktree and branch, or on a branch of its own started with
 `shuyi-crew journal start <item> --parent <worker's branch>`.
@@ -227,7 +229,7 @@ degrades to the CLI's own check, never to no check.
    plain words; tell the user that line when it slows or pauses the run.
    No budget question is asked: the runs use the user's subscription.
 3. **Start each item: `step` does it, safe to repeat** (ticket 0102).
-   `shuyi-crew step --harness <h> --prose [--agents <n>]` (or the end
+   `shuyi-crew step --harness <h> --prose` (or the end
    of the watcher's or `course`'s output) prints its prose: a line
    naming the file its whole `shuyi-crew/step/v1` answer is in
    (`crates/shuyi-crew/schemas/step.v1.json`; never read it into this
@@ -320,8 +322,7 @@ degrades to the CLI's own check, never to no check.
 4. **End the turn on the watcher, never on a wait.** Where the harness
    notifies on a background command's exit, run `shuyi-crew watch
    --until-event --after E<n> --harness <h> --prose` in the background
-   (`--agents <n>` with a count the user volunteered; `--fetch` too for
-   a project landing by pull request, so a landing made elsewhere and
+   (`--fetch` too for a project landing by pull request, so a landing made elsewhere and
    other clones' runs are seen, on its next event: a merge on the host
    wakes no watcher, 0134; the base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One

@@ -87,6 +87,10 @@ test('the guard fails a board that would leak', async () => {
 test('the cap says the usage window when it binds, and the count otherwise', async () => {
   expect(capLine(SKETCH.cap)).toBe('Automatic, up to 10 at once')
   expect(capLine(LARGEST.cap)).toBe('Up to 3 at once while most of this five-hour window is used')
+  // The user's own count, when it is what binds (0193).
+  const asked = { ...SKETCH.cap!, cap: 3, agents: 3 }
+  expect(capLine({ ...asked, bound: 'agents' })).toBe('Up to 3 at once, as you asked')
+  expect(capLine({ ...asked, cap: 2, bound: 'machine' })).toBe('Automatic, up to 2 at once')
   expect(capLine(null)).toBe(null)
 })
 

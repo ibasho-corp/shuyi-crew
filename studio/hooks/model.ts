@@ -137,6 +137,7 @@ export function landedLine(snapshot: Snapshot): string {
 export function capLine(cap: Cap | null): string | null {
   if (cap === null) return null
   if (cap.bound === 'usage' && cap.why !== undefined && cap.why !== '') return cap.why
+  if (cap.bound === 'agents') return `Up to ${cap.cap} at once, as you asked`
   return `Automatic, up to ${cap.cap} at once`
 }
 
