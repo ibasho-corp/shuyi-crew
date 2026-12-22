@@ -55,6 +55,7 @@ mod stophook;
 mod store;
 mod studio;
 mod usage_cmd;
+mod waiting;
 mod watch;
 mod work;
 

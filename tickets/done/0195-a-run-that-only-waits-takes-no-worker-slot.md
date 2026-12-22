@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0195 — A run that only waits takes no worker slot
@@ -121,23 +121,23 @@ which build a `Kind::Finish` and need the new field.
 
 ## Acceptance criteria
 
-- [ ] Cap 3, one run at work, one waiting on its merge and one waiting
+- [x] Cap 3, one run at work, one waiting on its merge and one waiting
       for the lock that is held: `step` starts two new items and gives
       no `resume` row (the guard).
-- [ ] The same from a journal with no `waits`, with the events E302,
+- [x] The same from a journal with no `waits`, with the events E302,
       E303 and E306 have.
-- [ ] An item that writes an exclusive resource a waiting run holds is
+- [x] An item that writes an exclusive resource a waiting run holds is
       still held.
-- [ ] The lock free and two runs in its queue: one `resume` row, the
+- [x] The lock free and two runs in its queue: one `resume` row, the
       first's, ahead of the new items; with that run resumed and its
       `land` not run yet, the second still waits.
-- [ ] A pull request closed unmerged: its run is offered again.
-- [ ] A run that ended `capped`, `errored`, or `ended-unfinished` with
+- [x] A pull request closed unmerged: its run is offered again.
+- [x] A run that ended `capped`, `errored`, or `ended-unfinished` with
       neither wait is offered as today.
-- [ ] A claims-only branch whose item also has a started run doesn't
+- [x] A claims-only branch whose item also has a started run doesn't
       raise the number of workers started.
-- [ ] Every waiting run is in the step's `waiting` and its prose.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] Every waiting run is in the step's `waiting` and its prose.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -150,4 +150,37 @@ which build a `Kind::Finish` and need the new field.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Done as Scope says. A run that only waits is one of the plan's runs with
+no slot (`waiting.rs`), and the run whose turn it is takes a slot before
+any item. The lander's look at the lock (`see`) is a function `land`,
+`step`, `plan`, `status` and `course` share.
+
+What a reader wouldn't expect:
+- The run whose turn it is isn't weighed against the others: its work is
+  done, and two runs of one queue that `conflicts` holds apart would wait
+  on each other for good. What the planner holds an item for on its own
+  (off the course, past its retry bound, the user, a refused claim)
+  passes it over, as a blocking problem does.
+- A lock held by the push of a run that itself waits for the lock is that
+  run's turn, whoever is ahead: only its next `land` can go on.
+- A wait for a merge also ends when the pull request merged without the
+  branch's tip: 0183 leaves that run open as work, and no merge is still
+  to come. Where `gh` is read, an open pull request on the branch keeps
+  the wait.
+- The step's `waiting` rows have a `lock` word (`held`, `free`,
+  `unread`) beside `held_by`, so a run waiting while the lock is free
+  says so.
+- The stop hook and `course --report` don't look at the lock or the pull
+  requests: to them such a run waits on.
+- A pull request closed on purpose, its branch kept on `origin` and no
+  `land.pr_state` named: `step` offers that run under `resume`, with a
+  note that its pull request closed unmerged, and the runs behind it stay
+  under `waiting`, held by it. The lock rule is as it was.
+
+Guard: `tests/course.rs`
+`a_run_that_only_waits_takes_no_slot_and_is_not_offered` and
+`an_older_journals_runs_that_wait_take_no_slot`, both seen to fail with
+the waits not read; `wave.rs`
+`a_slot_is_given_back_only_for_a_run_the_planner_counts`.
+
+Follow-ups: none.

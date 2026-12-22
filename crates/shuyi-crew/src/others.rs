@@ -265,22 +265,35 @@ fn prs(root: &Path, state: &str) -> Result<(Vec<Pr>, bool), String> {
     Ok((prs, count < PR_LIMIT))
 }
 
-/// The merged pull requests whose head is a branch on `origin`, each with
-/// its head's commit, by the one `gh pr list --state closed` read (ticket
-/// 0183: this clone's runs whose pull request merged at their tip).
-pub fn merged(root: &Path) -> Result<Vec<crate::merged::MergedPr>, String> {
+/// The merged and closed pull requests whose head is a branch on `origin`,
+/// each with its head's commit, by the one `gh pr list --state closed` read
+/// (ticket 0183: this clone's runs whose pull request merged at their tip;
+/// ticket 0195: those whose pull request closed unmerged).
+pub fn ended_prs(root: &Path) -> Result<Vec<crate::merged::EndedPr>, String> {
     let (closed, _) = prs(root, "closed")?;
     Ok(closed
         .into_iter()
-        .filter(|pr| pr.merged)
         .filter_map(|pr| {
-            Some(crate::merged::MergedPr {
+            Some(crate::merged::EndedPr {
                 oid: pr.oid?,
                 branch: pr.branch,
                 url: pr.url,
+                merged: pr.merged,
             })
         })
         .collect())
+}
+
+/// The branches on `origin` with an open pull request, every one read: an
+/// error when `gh`'s list may be cut.
+pub fn open_branches(root: &Path) -> Result<BTreeSet<String>, String> {
+    let (open, complete) = prs(root, "open")?;
+    if !complete {
+        return Err(format!(
+            "`gh pr list` gave {PR_LIMIT} open pull requests, perhaps not all"
+        ));
+    }
+    Ok(open.into_iter().map(|pr| pr.branch).collect())
 }
 
 /// `gh pr list --json number,url,state,headRefName,headRefOid,

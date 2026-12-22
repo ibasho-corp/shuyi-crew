@@ -184,7 +184,15 @@ Each line is a JSON object, its schema
   close the start. `capped`, `errored` and `ended-unfinished` end a
   session of an open run (refused when its start isn't open): the start
   stays open, the run is **idle**, takes no slot, and `plan` offers its
-  item again, to resume in the same worktree and branch. A reader takes
+  item again, to resume in the same worktree and branch, unless it only
+  waits: `ended-unfinished --waits merge` (its pull request's merge) or
+  `--waits lock` (the land lock, [`land.md`](land.md)) says there is
+  nothing for a worker to do yet, so it isn't offered, and its claims are
+  held as a run's (ticket 0195). A finish without `waits` reads as one
+  when its `why` has the worker's brief's words, or its landing is still
+  queued. The read of ticket 0183 ends a wait for a merge that won't
+  come: a pull request closed unmerged, or merged without the branch's
+  tip. A reader takes
   an outcome word it doesn't know, an older journal's, as `other`,
   never as a failure, and it closes the run as it did when written.
   `--why` says why in at most 2,048 bytes; longer is refused, never cut.

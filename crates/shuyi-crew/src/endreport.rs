@@ -40,7 +40,7 @@ pub struct Input<'a> {
 
 /// The end report of the project in `root`.
 pub fn run(root: &Path, config: &Config) -> Result<String, String> {
-    let planned = plan::wave(root, config, None, None)?;
+    let planned = plan::wave(root, config, None, None, None)?;
     let listing = course::listing(root, config)?;
     let now = course::now(&planned.events);
     let input = Input {
@@ -500,6 +500,7 @@ mod tests {
                     outcome: "landed".to_owned(),
                     start: None,
                     why: None,
+                    waits: None,
                 },
             ),
             event(

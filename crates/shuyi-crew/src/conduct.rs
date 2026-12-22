@@ -266,8 +266,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
 
 /// The words a brief closes a `land` with on a project that lands by pull
 /// request (ticket 0175): its exit 0 is a push, and the run waits on the
-/// merge. The conduct skill's `resume` row reads them in a session's
-/// `ended`, and resumes no such run.
+/// merge. A `finish` with no `waits` that holds them reads as one that
+/// waits for its merge (ticket 0195).
 pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 
 /// The brief's line on landing (tickets 0089 and 0175). On a project that
@@ -283,7 +283,10 @@ fn land_line(item: &str, file: &str, branch: &str, slots: u32, pull_request: boo
          --branch {branch}`; for a sign-off item, ask for the sign-off as above, and on the \
          user's yes `shuyi-crew sign-off {item} --ack R<n>`; then `shuyi-crew land {item} \
          --ack R<n>`. Exit 3 is queued or held, never a failure: land again when its last \
-         line says. A failed step is yours: fix it on your branch and land again."
+         line says. If your session ends while it is queued, its last call is `shuyi-crew \
+         journal finish {item} ended-unfinished --branch {branch} --waits lock --why \"queued \
+         for the land lock\"`: a step offers the run again at its turn. A failed step is \
+         yours: fix it on your branch and land again."
     );
     if pull_request {
         format!(
@@ -294,8 +297,8 @@ fn land_line(item: &str, file: &str, branch: &str, slots: u32, pull_request: boo
              `land` opens no pull request: if none is open from your branch, open it (the \
              `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks \
              <its number> --watch`); a failing one is yours to fix on your branch, then land again. Once they are \
-             green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} --why \
-             \"pushed for pull request #<its number>, checks green: {WAITS_ON_MERGE}\"`, and \
+             green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} \
+             --waits merge --why \"pushed for pull request #<its number>, checks green: {WAITS_ON_MERGE}\"`, and \
              end. Never journal it `landed` and send no `[shuyi-landed]` line: the \
              course's next `step` or `status` after the merge journals it, and your conductor \
              sends those lines. Hand it back when you can't \

@@ -273,11 +273,15 @@ degrades to the CLI's own check, never to no check.
      `starting` (no process recorded yet, within its bound) is acted on
      as `running`; `gone` is landed again, detached. Never journal a
      detached call `capped`.
+   - **`waiting`**: a run that only waits, for its pull request's merge
+     or for the land lock (ticket 0195). Do nothing for it: it takes no
+     worker slot, its files are still held, and the step offers it under
+     `resume` when there is something for a worker to do.
    - **`resume`**: an idle run the plan offers again, with how its last
-     session `ended`: the journal-event table says whether to resume it
-     (once; never one whose `ended` says it waits on its pull request's
-     merge: its worker pushed and ended, ticket 0175), and its row is the
-     launch into its open start. **Record the handle after a message as
+     session `ended`: resume it once, as the journal-event table says,
+     and its row is the launch into its open start. A finished run whose
+     turn at the land lock came, or whose pull request closed unmerged,
+     is one too (ticket 0195). **Record the handle after a message as
      after a launch** (ticket 0186): a message resumes the ended worker
      under its own id, and nothing journals it, so give the same
      `--handle <item>=<handle>` again in the handles' call; without it
@@ -354,8 +358,8 @@ degrades to the CLI's own check, never to no check.
    it lands or hands back (the worker's brief). On a project that lands
    by pull request, `land`'s exit 0 is a push, not a landing (ticket
    0175): the worker stays until the pull request's checks are green,
-   then ends with `ended-unfinished`, its `why` saying it waits on its
-   pull request's merge, and never journals `landed`. **The merge wakes
+   then ends with `ended-unfinished --waits merge`, takes no worker slot
+   from there (ticket 0195), and never journals `landed`. **The merge wakes
    nobody** (0134): the first `step`, `status`, `plan` or `course` after
    it, the watcher's step on another event included, journals the
    `finish landed`, on proof that the branch's tip is what merged

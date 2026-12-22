@@ -129,7 +129,11 @@ turns long, and the worker reads it itself.
   for a sign-off item, ask for the sign-off as above, and on the user's
   yes in your session `shuyi-crew sign-off <item> --ack R<n>`; then
   `shuyi-crew land <item> --ack R<n>`. Exit 3 is queued or held, never
-  a failure: land again when its last line says. A failed step is
+  a failure: land again when its last line says. A session that ends
+  while its landing is queued ends with `shuyi-crew journal finish
+  <item> ended-unfinished --branch <branch> --waits lock --why "queued
+  for the land lock"`: the run takes no worker slot, and a step offers
+  it again at its turn (ticket 0195). A failed step is
   yours: fix it on your branch and land again, the map drawing you snag
   meanwhile. Hand it back only when you can't make it land (its checks
   keep failing past the retry bound, or a blocking `problem`):
@@ -150,8 +154,8 @@ turns long, and the worker reads it itself.
     the pull request is pushed and its checks are green, never until
     its merge: a failing check is its to fix and land again. Once green,
     `shuyi-crew journal finish <item> ended-unfinished --branch
-    <branch> --why "pushed for pull request #<n>, checks green: waits on
-    its pull request's merge"`, and it ends. It never journals the run
+    <branch> --waits merge --why "pushed for pull request #<n>, checks
+    green: waits on its pull request's merge"`, and it ends. It never journals the run
     `landed` and sends no `[shuyi-landed]` line: the course's next
     `step` or `status` after the merge journals it, and the conductor
     sends those lines (`journal-events.md`).

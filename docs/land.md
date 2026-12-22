@@ -323,6 +323,20 @@ finished and their times: running it again the same way would be cut
 off again. Land it detached, then resolve the problem. A detached
 landing is never counted.
 
+**Its place in the queue** (ticket 0195). A run whose session ended
+while its landing is queued (`journal finish <item> ended-unfinished
+--waits lock`) takes no worker slot. `step`, `plan`, `status` and `course`
+look at the lock as the next `land` would, changing nothing, and only
+while such a run waits. Once the lock is free, or the next `land` would
+let go of it, they offer one run to resume, before any new item: the
+first by its `land-queued`, less one a blocking problem or the user holds
+back. While a run at work is ahead in that queue, none is. A lock the
+run's own earlier push holds is its turn at once. Without `land.pr_state`,
+a pull request closed with its branch kept on `origin` keeps the lock
+(above): its own run is offered again, as `gh` lists the pull request
+closed, and its next `land` takes the lock over; the others wait, the
+step's `waiting` naming that item as the holder.
+
 ### A failure
 
 A step that fails (a command's exit other than 0, a conflict that isn't
