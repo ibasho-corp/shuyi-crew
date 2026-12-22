@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: ["0180", "0181", "0137", "0175", "0182", "0183"]
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0143 — A recorded conductor run on Shuyi Engine
@@ -77,28 +77,20 @@ None.
       its progress note, and the successor redoes no work already
       committed (the journal and the branch show it).
 - [ ] ~~No worker is stopped below its budget unless it reported a compaction.~~ (not done: dropped, the forced replacement was itself such a stop: the conductor ended 4077's first worker below its budget, on purpose, to test the take-over)
-- [ ] Each `land` step in the recorded run has its duration in the
+- [x] Each `land` step in the recorded run has its duration in the
       journal, and the notes give, for each landed ticket, the wait from
       its last `land` step to the merge and from the merge to the
       `landed` line, and the share of calls that hit the harness's
       tool-call limit. (Reworded: it asked for the `done` line's
       duration too. The notes say why there is none.)
-- [ ] The recorded run's notes give its wall-clock time and the same
+- [x] The recorded run's notes give its wall-clock time and the same
       tickets' summed worker time.
 - [ ] ~~The user typed no `/compact` or `/clear` in the recorded run.~~ (not done: moved to 0190)
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - None beyond the run itself: its journal and its notes are the record.
-
-## Progress
-
-- The doc correction and the completion notes are written, but for the
-  places marked `FILL`, which need the run's end: 3747's landing, each
-  worker's final usage, the wall-clock time. Then tick criteria 5, 6 and
-  the checks', drop this section, and run `cargo xtask ticket done
-  0143`, rule 9 and `shuyi-crew land`.
 
 ## Completion notes
 
@@ -106,14 +98,13 @@ The run is the second one, "Crew 0.3.0 course", conducted by another
 session on Shuyi Engine on 2026-12-21 and 22 (times are UTC-5) with the
 Shuyi Crew of `main` at c0deaa2e. This session turned its record into
 these notes and checked the times, durations and events against the
-engine's journal (E212 to FILL), the merges against GitHub, and 4077's
-commits against its branch. Token, call and worker-time figures, and
-the calls past the time limit, are the record's alone: the journal
-doesn't hold them. The records are
+engine's journal (E212 to E488), the merges against GitHub, and 4077's
+commits against its branch. The calls past the time limit are the
+record's alone, counted by the workers themselves. The records are
 `D:\shuyi-engine\.worktrees\crew-0143-record-2.md` and, for the first
 run, `crew-0143-record.md` beside it.
 
-**What ran.** Seven tickets: 3079, 4250, 4077, 3747, 4248 and 2847, and
+**What ran.** Seven tickets, all landed: 3079, 4250, 4077, 3747, 4248 and 2847, and
 3240, which Nick added during the run. `step` started four (3079, 4250,
 2847, 3240); the conductor started 4077, 3747 and 4248 by hand, because
 a `step` took 8 to 17 minutes and its slots were held by finished
@@ -130,14 +121,14 @@ and Nick's merge.
 | 3240 | #1116 | 2 | 7.1 s | 106.1 s | 43.7 s |
 | 4248 | #1117 | 1 | 1.7 s | 18.8 s | 22.4 s |
 | 4077 | #1118 | 2 | 6.3 s | 77.4 s | 50.1 s |
-| 3747 | FILL | FILL | FILL | FILL | FILL |
+| 3747 | #1119 | 1 | 2.0 s | 31.3 s | 21.1 s |
 
-The seconds are summed over a ticket's runs. In the six landed so far,
-all 39 `land-step` events (13 runs of 3 steps) passed and each has its
+The seconds are summed over a ticket's runs. All 42 `land-step` events
+(14 runs of 3 steps) passed and each has its
 `ms`: a rebase took 1.0 to 5.8 s, the checks 16.2 to 89.0 s, a push 19.4
-to 66.6 s, 14 min 10 s in all. No renumber commit: the journal has no
+to 66.6 s, 15 min 04 s in all. No renumber commit: the journal has no
 `renumber` step (the engine names no such command, so `land` couldn't
-make one), and no commit of the six pull requests is one.
+make one), and no commit of the seven pull requests is one.
 
 **The waits.** The `finish landed` line has no duration, and shouldn't:
 since 0183 a `step` writes it when it sees that the pull request merged,
@@ -152,7 +143,7 @@ because the conductor wrote them by hand. What a user waits for is this:
 | 3240 | 27 min 43 s | 5 min 47 s | 33 min 30 s | 28 s |
 | 4248 | 36 min 23 s | 36 min 41 s | 1 h 13 min 04 s | 25 s |
 | 4077 | 26 min 05 s | 11 min 56 s | 38 min 01 s | 24 s |
-| 3747 | FILL | FILL | FILL | FILL |
+| 3747 | 28 min 50 s | 5 min 27 s | 34 min 17 s | 43 s |
 
 "Green" is the worker's own `ended-unfinished` line; the conductor saw
 2847's checks green about 8 minutes before it. 2847's `landed` line came
@@ -198,16 +189,30 @@ for Crew's own path.
 | Ticket | Tokens | Calls | Past the limit | Worker time |
 |---|---|---|---|---|
 | 2847 | 301,633 | 99 | 5 | 2 h 06 min 08 s |
-| 4250 | FILL | FILL | FILL | FILL |
-| 3079 (two workers) | FILL | FILL | FILL | FILL |
-| 3240 | FILL | FILL | FILL | FILL |
-| 4248 | FILL | FILL | FILL | FILL |
-| 4077 (two workers) | FILL | FILL | FILL | FILL |
-| 3747 | FILL | FILL | FILL | FILL |
-| All | FILL | FILL | FILL (FILL %) | FILL |
+| 4250 | 431,402 | 122 | 4 | 2 h 41 min 35 s |
+| 3079, first worker | 916,026 | 355 | 6 | 5 h 09 min 12 s |
+| 3079, second | 384,363 | 175 | 1 | 2 h 29 min 23 s |
+| 3240 | 405,704 | 99 | 4 | 2 h 12 min 04 s |
+| 4248 | 355,038 | 70 | 2 | 53 min 14 s |
+| 4077, first worker | 244,574 | not reported | 4 | about 23 min |
+| 4077, second | 260,244 | 76 | 1 | 1 h 23 min 20 s |
+| 3747 | 440,987 | 233 | 3 to 6 | 2 h 04 min 33 s |
+| All | 3,739,971 | 1,229 | 30 to 33 | about 19 h 23 min |
 
-Wall-clock: FILL, from the `course` call at 22:33:49 on 2026-12-21 to
-3747's `landed` line at FILL. Summed worker time: FILL.
+Tokens, calls and time are the harness's, as journaled in E479 to E483
+and E485 to E488. About 2.5 % of the calls hit the limit; that is a
+little high, since 4 of the 30 to 33 are of 4077's first worker, whose
+calls aren't in the 1,229 (it was stopped, so the harness reported
+neither its calls nor its time). 3747's two counts may overlap.
+
+Wall-clock: 19 h 23 min 56 s, from the `course` call at 22:33:49 on
+2026-12-21 to 3747's `landed` line at 17:57:45 on 2026-12-22 (19 h 34
+min from the conductor's session start). Summed worker time: about 19 h
+23 min, 18 h 59 min 32 s of it reported by the harness; it counts the
+time a worker waited on CI. The two are equal by chance: the workers ran
+side by side at first, then one after another in the landing queue.
+A green pull request waited for its merge for 7 h 17 min in all, 6 h 07
+min of it 3079's overnight.
 
 **The first run** (2026-12-20 to 21, six tickets) stands in Context: 15
 h 16 min of wall-clock, 7 h 34 min 46 s of worker time, and no `land`
@@ -223,7 +228,7 @@ many git processes).
 aren't written yet, because Nick wants no 0.3.1 ticket work until 0.3.0
 is out; this list is what 0.3.1's tickets are written from. An id in
 brackets is an open ticket that already covers the line, in whole or
-part. Ids not on `main` yet are in the conductor's worktree.
+part. 0097's wider text and 0185 and 0190 aren't on `main` yet.
 
 For 0.3.1, slots and order:
 - The order the user gave isn't kept, and `step` doesn't say why a
@@ -242,6 +247,8 @@ For 0.3.1, noise:
   are named as peers in a new worker's brief (0147, for other clones').
 - `step` warns that a run "looks dead ... yet it counts as running" just
   after closing it as landed itself.
+- `course --report` names an open problem of an earlier course (E105,
+  3612's) without saying that it isn't this course's.
 - An overlap already told is raised again when one file joins it.
 - Past its bound the output is only a count, and doesn't say how many
   events are the course's own.
@@ -260,6 +267,8 @@ For 0.3.1, briefs, branches and messages:
 - A worker hands back "green" with review threads still open (0185).
 - `course` points to `status` for the lines it cut, which the skill
   forbids during a course.
+- `step` leaves the worktree of a start it didn't make, by design, and
+  doesn't say so.
 - `context` can pass the 120 s limit of a call.
 - The app's Auto-fix binds each worker's pull request to the conductor's
   chat, so whole reviews land there (0097).
@@ -297,8 +306,14 @@ From the first run's list, not ticketed and not checked again since:
 - An agreed landing order with a session off the course can't be
   recorded.
 - The usage of a run `step` didn't start needs another command, and a
-  resumed worker's usage is journaled only once.
+  resumed worker's usage is journaled only once. Seen again in this run:
+  one such start makes `journal sessions --usage` journal nothing for
+  any session, and `journal usage` takes no session id.
 - The end reason of a failed detached landing is only in its log.
+
+Not ours: an engine test on Windows,
+`binary::a_running_server_moves_its_program_aside_so_a_build_can_write_a_fresh_one`,
+failed once under load. Its ticket is Shuyi Engine's own.
 
 **A correction made here**, outside this ticket's first Scope: our pages
 said that Shuyi Studio compacts the conductor's chat at 400K tokens.
@@ -314,4 +329,4 @@ call, not from Shuyi Studio's own.
 
 Coordinated: no peers
 
-Follow-ups: 0190 (the conductor's chat compacts with nothing typed).
+Follow-ups: 0190 (the conductor's chat compacts with nothing typed; filed after the release, so its file isn't on `main` yet).
