@@ -15,7 +15,8 @@ use crate::others;
 use crate::report;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
-    Event, FinishBy, Kind, Locked, Outcome, StartWith, Store, WHY_BYTES, Writer, session_of,
+    Event, FinishBy, Kind, Locked, Outcome, StartWith, Store, WAITS_UNFINISHED, WHY_BYTES, Waits,
+    Writer, session_of,
 };
 use crate::watch;
 
@@ -37,7 +38,7 @@ pub const HELP: &str = "\
                                   it started so and no conductor's handle is
                                   on: never a conductor's worker's to pass
   shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
-            [--why <text>]
+            [--waits merge|lock] [--why <text>]
                                   ... and ends it. <outcome> is one of:
                                   landed, abandoned (they close <item>'s
                                   open start on this branch, on <b>, or
@@ -51,8 +52,12 @@ pub const HELP: &str = "\
                                   there is no such start. --start names one
                                   run: use it to finish a run you saw
                                   earlier; --branch whichever is open there
-                                  now; <text> says why, never a secret value
-                                  or a file's contents
+                                  now; --waits, with ended-unfinished only:
+                                  nothing is left but its pull request's
+                                  merge, or its turn at the land lock, so
+                                  the run takes no slot and isn't offered
+                                  until then; <text> says why, never a
+                                  secret value or a file's contents
   shuyi-crew journal usage <item> --harness <h> --role <r> --effort <e>
             --file <json> [--branch <b> | --start E<n>]
                                   journal one session's usage, keyed to
@@ -194,7 +199,7 @@ pub enum Live {
 pub enum Note {
     Usage(Box<UsageArgs>),
     Start(String, StartWith),
-    Finish(String, Outcome, FinishBy, Option<String>),
+    Finish(String, Outcome, FinishBy, Option<String>, Option<Waits>),
     Rework(String, String),
     /// `journal ask <item>` (false) or `journal answered <item>` (true),
     /// ticket 0089.
@@ -382,15 +387,19 @@ fn start_flags(item: String, mut flags: &[&str]) -> Result<Live, String> {
 /// `journal finish <item> <outcome>`'s flags.
 fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live, String> {
     let outcome = Outcome::parse(outcome)?;
-    let (mut by, mut why) = (None, None);
+    let (mut by, mut why, mut waits) = (None, None, None);
     loop {
         flags = match flags {
             [] => {
+                if waits.is_some() && outcome != Outcome::EndedUnfinished {
+                    return Err(WAITS_UNFINISHED.to_owned());
+                }
                 return Ok(Live::Note(Note::Finish(
                     item,
                     outcome,
                     by.unwrap_or(FinishBy::Here),
                     why,
+                    waits,
                 )));
             }
             ["--branch", b, rest @ ..] if by.is_none() => {
@@ -401,13 +410,20 @@ fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live,
                 by = Some(FinishBy::Start((*e).to_owned()));
                 rest
             }
+            ["--waits", w, rest @ ..] if waits.is_none() => {
+                waits = Some(
+                    Waits::read(w)
+                        .ok_or_else(|| format!("`--waits` is `merge` or `lock`, not `{w}`"))?,
+                );
+                rest
+            }
             ["--why", w, rest @ ..] if why.is_none() => {
                 why = Some((*w).to_owned());
                 rest
             }
             _ => {
                 return Err("`journal finish <item> <outcome>` takes nothing more, or \
-                     `--branch <b>` or `--start E<n>`, and `--why <text>`"
+                     `--branch <b>` or `--start E<n>`, `--waits merge|lock` and `--why <text>`"
                     .to_owned());
             }
         };
@@ -682,7 +698,7 @@ impl Live {
     /// is opened, so a refused call writes nothing.
     pub fn no_credential(&self) -> Result<(), String> {
         match self {
-            Live::Note(Note::Finish(_, _, _, Some(why)))
+            Live::Note(Note::Finish(_, _, _, Some(why), _))
             | Live::Release {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),
@@ -758,8 +774,8 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                     lock.append(kind, &writer)?
                 }
                 Note::Start(item, with) => start(root, &lock, &item, &with, &writer)?,
-                Note::Finish(item, outcome, by, why) => {
-                    lock.finish(&item, &outcome, why.as_deref(), &by, &writer)?
+                Note::Finish(item, outcome, by, why, waits) => {
+                    lock.finish_waiting(&item, &outcome, (why.as_deref(), waits), &by, &writer)?
                 }
                 Note::Rework(item, caused_by) => {
                     lock.append(Kind::Rework { item, caused_by }, &writer)?

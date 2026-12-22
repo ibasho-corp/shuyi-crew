@@ -36,9 +36,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+use shuyi_crew::conduct::WAITS_ON_MERGE;
 
 use crate::git;
 use crate::refusal::text as refused;
@@ -145,6 +147,11 @@ pub enum Kind {
         /// Why, in a line, if given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// On `ended-unfinished`, what the run only waits for (ticket
+        /// 0195): [`Waits`]'s word. None in an event written before, or
+        /// for work left undone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waits: Option<String>,
     },
     /// The worker of `start` went away (its branch or worktree is gone)
     /// before it said how `item` ended.
@@ -1259,6 +1266,19 @@ impl LandHolder {
     }
 }
 
+/// How many times [`Store::try_land`] tries a lock that a look may have.
+const LOOKED_AT: u32 = 10;
+
+/// What a look at the land lock of a local `main` saw
+/// ([`Store::land_held`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LandHeld {
+    /// No lander holds it.
+    Free,
+    /// A lander does, as its record says, if it can be read.
+    By(Option<LandHolder>),
+}
+
 /// The land lock of a project landing on its local `main`, or a lander's
 /// own lock of its item, held until this is dropped or its process ends.
 pub struct LandLock {
@@ -1459,12 +1479,46 @@ impl Store {
     /// Takes the land lock for `holder` (who lands what), or `Ok(None)`
     /// while another lander holds it. The system lets go of it when its
     /// process ends, a crash too.
+    ///
+    /// Tried a few times in a moment: a look at the lock
+    /// ([`Self::land_held`]) has it for an instant, and must not make a
+    /// landing queue (ticket 0195).
     pub fn try_land(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
-        try_file_lock(
-            &self.dir.join(LAND_LOCK),
-            &self.dir.join(LAND_HOLDER),
-            holder,
-        )
+        for _ in 0..LOOKED_AT {
+            let taken = try_file_lock(
+                &self.dir.join(LAND_LOCK),
+                &self.dir.join(LAND_HOLDER),
+                holder,
+            )?;
+            if taken.is_some() {
+                return Ok(taken);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(None)
+    }
+
+    /// Whether a lander holds the land lock now, and who. The lock itself
+    /// says it, tried and let go of at once, never its record: a lander
+    /// that just took it has written none yet, and one that crashed left
+    /// its own. Nothing is written.
+    pub fn land_held(&self) -> Result<LandHeld, String> {
+        let path = self.dir.join(LAND_LOCK);
+        let file = match OpenOptions::new().write(true).open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(LandHeld::Free),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(LandHeld::Free),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let record = fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default();
+                Ok(LandHeld::By(LandHolder::read(&record)))
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                Err(format!("{}: can't be looked at: {e}", path.display()))
+            }
+        }
     }
 
     /// Takes the lock of `holder.item`'s lander in this clone (ticket
@@ -1897,6 +1951,20 @@ impl Locked<'_> {
         by: &FinishBy,
         writer: &Writer,
     ) -> Result<Event, String> {
+        self.finish_waiting(item, outcome, (why, None), by, writer)
+    }
+
+    /// [`Self::finish`], its why beside what the run only waits for now,
+    /// if it does (ticket 0195): refused with an outcome other than
+    /// `ended-unfinished`.
+    pub fn finish_waiting(
+        &self,
+        item: &str,
+        outcome: &Outcome,
+        (why, waits): (Option<&str>, Option<Waits>),
+        by: &FinishBy,
+        writer: &Writer,
+    ) -> Result<Event, String> {
         within_why(why)?;
         let events = self.events()?;
         let replay = Replay::of(&events);
@@ -1995,13 +2063,13 @@ impl Locked<'_> {
         // A detached call's return is never a call cut off at its time
         // limit (ticket 0142): its outcome is its own `detached-finish`.
         never_capped_while_detached(&events, item, outcome)?;
-        let start = start.id.clone();
         self.append_any(
             Kind::Finish {
                 item: item.to_owned(),
                 outcome: outcome.word(),
-                start: Some(start),
+                start: Some(start.id.clone()),
                 why: why.map(str::to_owned),
+                waits: waits_word(outcome, waits)?,
             },
             writer,
         )
@@ -2480,6 +2548,102 @@ pub fn idle(events: &[Event], start: &Event) -> bool {
         }
     }
     idle
+}
+
+/// What a run whose session ended only waits for (ticket 0195): there is
+/// nothing for a worker to do until it comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Waits {
+    /// Its pull request's merge.
+    Merge,
+    /// The land lock, which another landing holds.
+    Lock,
+}
+
+/// Why `--waits` is refused with another outcome.
+pub const WAITS_UNFINISHED: &str =
+    "`--waits` goes with `ended-unfinished` alone: any other outcome leaves nothing to wait for";
+
+/// The word of `waits` on a `finish` with `outcome`: refused with any but
+/// `ended-unfinished`.
+fn waits_word(outcome: &Outcome, waits: Option<Waits>) -> Result<Option<String>, String> {
+    if waits.is_some() && *outcome != Outcome::EndedUnfinished {
+        return Err(WAITS_UNFINISHED.to_owned());
+    }
+    Ok(waits.map(|w| w.word().to_owned()))
+}
+
+impl Waits {
+    /// Its word, in a `finish` and on the command line.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Lock => "lock",
+        }
+    }
+
+    /// The one `word` names.
+    pub fn read(word: &str) -> Option<Self> {
+        [Self::Merge, Self::Lock]
+            .into_iter()
+            .find(|w| w.word() == word)
+    }
+}
+
+/// What `start`'s [`idle`] run only waits for, as its last `finish` says
+/// (ticket 0195). One that says nothing (an older journal's, or a call
+/// that forgot it) waits for its merge when its `why` holds the brief's
+/// words ([`WAITS_ON_MERGE`]), else for the lock while its landing is
+/// still queued ([`queued_at`]). `None` for a run at work, and for one
+/// with work left: any outcome but `ended-unfinished`, or neither wait.
+pub fn waits(events: &[Event], start: &Event) -> Option<Waits> {
+    if !idle(events, start) {
+        return None;
+    }
+    let (outcome, why, waits) = events.iter().rev().find_map(|e| match &e.kind {
+        Kind::Finish {
+            start: Some(s),
+            outcome,
+            why,
+            waits,
+            ..
+        } if *s == start.id => Some((outcome, why, waits)),
+        _ => None,
+    })?;
+    if Outcome::read(outcome) != Outcome::EndedUnfinished {
+        return None;
+    }
+    if let Some(said) = waits.as_deref().and_then(Waits::read) {
+        return Some(said);
+    }
+    if why.as_ref().is_some_and(|w| w.contains(WAITS_ON_MERGE)) {
+        return Some(Waits::Merge);
+    }
+    queued_at(events, start).map(|_| Waits::Lock)
+}
+
+/// Where `start`'s run stands in the queue for the land lock: the index
+/// in `events` of its first `land-queued` since its start with no `take` of
+/// the lock by it after it. `None` when it isn't queued. Its own are its
+/// item's from its branch, or from no branch (written while `HEAD` was
+/// detached): the item may have a run on another.
+pub fn queued_at(events: &[Event], start: &Event) -> Option<usize> {
+    let item = start_item(start)?;
+    let from = events.iter().position(|e| e.id == start.id)?;
+    let mut queued = None;
+    let own = |e: &Event| e.branch.is_none() || e.branch == start.branch;
+    for (at, e) in events.iter().enumerate().skip(from) {
+        match &e.kind {
+            _ if !own(e) => {}
+            Kind::LandQueued { item: i, .. } if i == item => queued = queued.or(Some(at)),
+            Kind::LandLock {
+                item: i, action, ..
+            } if i == item && action == "take" => queued = None,
+            _ => {}
+        }
+    }
+    queued
 }
 
 /// Whether `handle`, given for `start`'s run, is news to journal: new to
@@ -3014,7 +3178,127 @@ mod tests {
             outcome: "ended-unfinished".to_owned(),
             start: Some(s()),
             why: None,
+            waits: None,
         }));
+    }
+
+    /// Ticket 0195: what an idle run waits for, over journals with the
+    /// `waits` field and without: the field first, then the brief's words,
+    /// then the queue; and no wait for a run at work or with work left.
+    #[test]
+    fn an_idle_run_waits_for_what_its_finish_says_or_its_queue() {
+        let journal = |kinds: Vec<serde_json::Value>| -> Vec<Event> {
+            let start = serde_json::json!({"kind": "start", "item": "1", "worktree": "w"});
+            std::iter::once(start)
+                .chain(kinds)
+                .enumerate()
+                .map(|(i, mut kind)| {
+                    kind["v"] = 1.into();
+                    kind["id"] = format!("E{}", i + 1).into();
+                    kind["at"] = 1.into();
+                    kind["branch"] = "a".into();
+                    kind["head"] = "h".into();
+                    serde_json::from_value(kind).unwrap_or_else(|e| panic!("{e}"))
+                })
+                .collect()
+        };
+        let finish = |outcome: &str, why: &str, waits: Option<&str>| {
+            let mut f = serde_json::json!({"kind": "finish", "item": "1", "outcome": outcome,
+                                           "start": "E1", "why": why});
+            if let Some(waits) = waits {
+                f["waits"] = waits.into();
+            }
+            f
+        };
+        let queued = |item: &str| {
+            serde_json::json!({"kind": "land-queued", "item": item, "behind": "2",
+                               "behind_branch": "b", "attempt": null})
+        };
+        let take = || {
+            serde_json::json!({"kind": "land-lock", "item": "1", "lock": "ref",
+                               "action": "take", "why": "taken"})
+        };
+        let words = format!("pushed for pull request #7: {WAITS_ON_MERGE}");
+        let unfinished = |why: &str| finish("ended-unfinished", why, None);
+        let session = serde_json::json!({"kind": "session", "start": "E1", "session": "s"});
+        for (kinds, want) in [
+            // The field says it, whatever the rest does.
+            (
+                vec![finish("ended-unfinished", "x", Some("merge"))],
+                Some(Waits::Merge),
+            ),
+            (
+                vec![finish("ended-unfinished", &words, Some("lock"))],
+                Some(Waits::Lock),
+            ),
+            // An older journal, or a word of a later one.
+            (vec![unfinished(&words)], Some(Waits::Merge)),
+            (vec![queued("1"), unfinished("x")], Some(Waits::Lock)),
+            (vec![queued("1"), unfinished(&words)], Some(Waits::Merge)),
+            (
+                vec![queued("1"), finish("ended-unfinished", "x", Some("moon"))],
+                Some(Waits::Lock),
+            ),
+            // Neither: work is left.
+            (vec![unfinished("x")], None),
+            (vec![queued("2"), unfinished("x")], None),
+            (vec![queued("1"), take(), unfinished("x")], None),
+            (vec![finish("capped:context", &words, None)], None),
+            (vec![queued("1"), finish("errored:api", "x", None)], None),
+            // At work, before its end and once resumed.
+            (vec![queued("1")], None),
+            (vec![unfinished(&words), session], None),
+        ] {
+            let events = journal(kinds);
+            assert_eq!(waits(&events, &events[0]), want, "{events:?}");
+        }
+        // Another branch's run of the item has a place of its own.
+        let mut events = journal(vec![queued("1"), unfinished("x")]);
+        events[1].branch = Some("b".to_owned());
+        assert_eq!(waits(&events, &events[0]), None);
+        // Its place is its first look since it last had the lock.
+        let events = journal(vec![queued("1"), take(), queued("1"), queued("1")]);
+        assert_eq!(queued_at(&events, &events[0]), Some(3));
+    }
+
+    /// Ticket 0195: a look at the local land lock sees its holder and
+    /// writes nothing, and a record a crash left holds nothing.
+    #[test]
+    fn a_look_at_the_land_lock_sees_who_holds_it_and_leaves_it() {
+        let store = temp("land-held");
+        let held = || store.land_held().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(held(), LandHeld::Free);
+        let holder = LandHolder {
+            item: "1".to_owned(),
+            branch: "a".to_owned(),
+            attempt: None,
+        };
+        let taken = store.try_land(&holder).unwrap_or_else(|e| panic!("{e}"));
+        assert!(taken.is_some());
+        assert_eq!(held(), LandHeld::By(Some(holder.clone())));
+        drop(taken);
+        assert_eq!(held(), LandHeld::Free);
+        let record = |text: &str| {
+            let path = store.dir().join(LAND_HOLDER);
+            fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        record(&holder.text());
+        assert_eq!(held(), LandHeld::Free);
+        // Taken, its record not written yet.
+        let taken = store.try_land(&holder);
+        record("");
+        assert_eq!(held(), LandHeld::By(None));
+        drop(taken);
+        // A look that has the lock for a moment makes no landing queue.
+        let path = store.dir().join(LAND_LOCK);
+        let look = File::open(&path).unwrap_or_else(|e| panic!("{e}"));
+        look.lock().unwrap_or_else(|e| panic!("{e}"));
+        let looks = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(look);
+        });
+        assert!(store.try_land(&holder).is_ok_and(|taken| taken.is_some()));
+        assert!(looks.join().is_ok());
     }
 
     /// Ticket 0186: who is on a run. A start `step` made is live once a
@@ -3073,6 +3357,7 @@ mod tests {
                 outcome: "ended-unfinished".to_owned(),
                 start: Some("E1".to_owned()),
                 why: None,
+                waits: None,
             },
         ));
         assert_eq!(says(&events), (false, false, true, false));
@@ -3108,6 +3393,7 @@ mod tests {
                     outcome: "landed".to_owned(),
                     start: None,
                     why: None,
+                    waits: None,
                 },
             ),
             event(
@@ -3133,6 +3419,7 @@ mod tests {
                     outcome: "landed".to_owned(),
                     start: start.map(str::to_owned),
                     why: None,
+                    waits: None,
                 },
             )
         };
@@ -3173,6 +3460,7 @@ mod tests {
                 outcome: w(),
                 start: None,
                 why: None,
+                waits: None,
             },
             Kind::OutcomeUnknown {
                 item: w(),
@@ -3497,6 +3785,7 @@ mod tests {
             outcome: w(),
             start: Some("E1".to_owned()),
             why: None,
+            waits: None,
         })
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(finish["start"], "E1");
@@ -3917,6 +4206,7 @@ mod tests {
                 outcome: "landed".to_owned(),
                 start: None,
                 why: None,
+                waits: None,
             },
             &here("main"),
         )
@@ -4047,6 +4337,7 @@ mod tests {
             outcome: "landed".to_owned(),
             start: None,
             why: None,
+            waits: None,
         };
         lock.append_any(unlinked.clone(), &here("b"))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -4077,6 +4368,7 @@ mod tests {
             outcome: "landed".to_owned(),
             start: None,
             why: None,
+            waits: None,
         };
         lock.append_any(unplaced, &here("main"))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -4112,6 +4404,7 @@ mod tests {
             outcome: "landed".to_owned(),
             start: None,
             why: None,
+            waits: None,
         };
         let late = |lock: &Locked<'_>, id: &str| {
             lock.finish(
@@ -4219,6 +4512,7 @@ mod tests {
             outcome: "landed".to_owned(),
             start: None,
             why: None,
+            waits: None,
         };
         assert!(lock.append(finish, &here("a")).is_err());
         assert_eq!(lock.events().map(|e| e.len()), Ok(0));

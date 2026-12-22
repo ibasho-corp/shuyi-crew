@@ -6,6 +6,7 @@
 //! the cap.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::claim;
 use crate::config::Config;
 use crate::course::{self, Planning};
+use crate::land::Look;
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
@@ -27,6 +29,7 @@ use crate::store::{
     start_item,
 };
 use crate::usage_cmd;
+use crate::waiting::{self, Turn, Waiting};
 use crate::{git, refs};
 
 /// `plan`'s arguments.
@@ -90,31 +93,68 @@ pub struct Planned {
     /// What each speculative item was scored against, and on which
     /// resources (ticket 0125): `step` journals it on the item's start.
     pub scored: BTreeMap<String, Vec<ScoredAgainst>>,
+    /// The runs that only wait (ticket 0195), less the one offered: in
+    /// `live` with no slot.
+    pub waiting: Vec<Waiting>,
+    /// The run whose turn at the land lock it is, first in the plan's
+    /// `run`: `step` resumes this start, whatever others its item has.
+    pub turn: Option<Turn>,
+    /// What the look at the land lock had to say.
+    pub notes: Vec<String>,
+}
+
+impl Planned {
+    /// Says the notes on stderr: for a command whose answer has none.
+    pub fn say(&self) {
+        for note in &self.notes {
+            eprintln!("shuyi-crew: {note}");
+        }
+    }
 }
 
 /// Runs `plan` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
     // A run whose pull request merged takes no slot (ticket 0183).
-    crate::merged::say(root, config);
-    let planned = wave(root, config, args.agents, args.usage.as_deref())?;
+    let over = crate::merged::say(root, config);
+    let planned = wave(
+        root,
+        config,
+        args.agents,
+        args.usage.as_deref(),
+        Some(&over),
+    )?;
+    planned.say();
     write_pane(root, &planned);
     if planned.cap.is_none() {
         if args.json {
             print_json(&planned.plan)?;
         } else {
             println!("nothing is ready");
+            print!("{}", waiting_lines(&planned.waiting));
         }
         return Ok(ExitCode::SUCCESS);
     }
     if args.json {
         print_json(&planned.plan)?;
-    } else if let Some(line) = wave::nothing_to_start(&planned.plan, &planned.ready, &planned.live)
-    {
-        println!("{line}");
     } else {
-        print!("{}", wave::text(&planned.plan));
+        let waits = |r: &LiveRun| planned.waiting.iter().any(|w| w.branch == r.branch);
+        let working: Vec<LiveRun> = planned.live.iter().filter(|r| !waits(r)).cloned().collect();
+        match wave::nothing_to_start(&planned.plan, &planned.ready, &working) {
+            Some(line) => println!("{line}"),
+            None => print!("{}", wave::text(&planned.plan)),
+        }
+        print!("{}", waiting_lines(&planned.waiting));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// A line for each run that only waits.
+fn waiting_lines(waiting: &[Waiting]) -> String {
+    let mut out = String::new();
+    for w in waiting {
+        let _ = writeln!(out, "waiting      {} for {}", w.item, w.text());
+    }
+    out
 }
 
 /// Plans what can run now in the project's root `root`, under the cap of
@@ -135,12 +175,22 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
 /// An item the journal says landed ([`landed_items`]) is dropped, whatever
 /// `items` and `graph` still list, and said on stderr: they read the
 /// checkout, which can be behind the main it landed on (ticket 0182).
+///
+/// A run that only waits ([`crate::waiting`], ticket 0195) takes no slot
+/// and isn't offered, its claims held. `over` is what
+/// [`crate::merged::close`] read: the starts whose wait for a merge ended
+/// unmerged, offered as any idle run. Given it, the land lock is looked at
+/// too when a run waits for it, and the run whose turn it is takes a free
+/// slot before any item. `None` looks at neither: every such run waits.
 pub fn wave(
     root: &Path,
     config: &Config,
     agents: Option<u32>,
     usage: Option<&Path>,
+    over: Option<&BTreeSet<String>>,
 ) -> Result<Planned, String> {
+    let none_over = BTreeSet::new();
+    let ended = over.unwrap_or(&none_over);
     let commands = &config.commands;
     let listing_of = ProjectCommand::new("commands.items", &commands.items, &[]);
     let none = commands.items_none.as_deref();
@@ -154,11 +204,12 @@ pub fn wave(
             titles.insert(item.id.clone(), title.clone());
         }
     }
-    let (live, events, refused) = live_runs(root)?;
+    let (live, events, refused) = live_runs(root, ended)?;
     drop_landed(&events, &mut ids, &mut listing);
     let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
         || !course::worked(&events).is_empty();
     if ids.is_empty() && (listing.is_none() || !on_course) {
+        let (waiting, _, notes) = looked(root, config, &events, over);
         return Ok(Planned {
             plan: shuyi_crew_plan::Plan::new(),
             cap: None,
@@ -167,6 +218,9 @@ pub fn wave(
             ready: ids,
             titles,
             scored: BTreeMap::new(),
+            waiting,
+            turn: None,
+            notes,
         });
     }
 
@@ -174,12 +228,13 @@ pub fn wave(
         items,
         no_footprint,
         conflicts,
-        seen: (live, events, refused),
+        seen: (mut live, events, refused),
     } = answered(
         root,
         config,
         &elsewhere,
         (live, events, refused),
+        ended,
         &mut ids,
         &mut listing,
     )?;
@@ -192,35 +247,33 @@ pub fn wave(
     }
     let cap = cap_of(root, config, course::limit(&events, agents), usage)?;
 
-    // A sign-off item worked and waiting for the user frees its slot.
-    let running: Vec<shuyi_crew_plan::Running> = wave::running(&live)
-        .into_iter()
-        .filter(|r| !planning.awaiting.contains(&r.item.0))
-        .collect();
-    let graph = graph_of(&ids, &items, &no_footprint, &live);
-    let (mut graph, by_branch) = wave::refusals(graph, &refused, &running);
-    let (planned_items, not_ready) = planning.items(std::mem::take(&mut graph.items));
-    graph.items = planned_items;
-    let problems = shuyi_crew_plan::check(&graph);
-    let had = graph.items.len();
-    let (graph, warnings) = wave::sound(graph, &problems);
-    for warning in warnings {
+    let (mut waiting, look, notes) = looked(root, config, &events, over);
+    let sources = Sources {
+        ids: &ids,
+        items: &items,
+        no_footprint: &no_footprint,
+        conflicts: &conflicts,
+        events: &events,
+        refused: &refused,
+        planning: &planning,
+        cap: cap.cap,
+    };
+    let turn = look.and_then(|look| sources.turn(&waiting, &live, &look));
+    let made = match &turn {
+        Some(turn) => sources.plan(&with_turn(&live, turn, true))?,
+        None => sources.plan(&live)?,
+    };
+    for warning in &made.warnings {
         eprintln!("shuyi-crew: {warning}");
     }
-    if had > 0 && graph.items.is_empty() {
-        return Err("no ready item is sound: nothing to plan".to_owned());
+    let mut plan = made.plan;
+    if let Some(turn) = &turn {
+        plan.run
+            .insert(0, shuyi_crew_plan::ItemId::new(turn.item.as_str()));
+        // Offered, it is no run in flight, as any idle run.
+        waiting.retain(|w| w.start != turn.start);
+        live.retain(|r| r.started || r.branch != turn.branch);
     }
-    let planned: BTreeSet<&str> = graph.items.iter().map(|i| i.id.as_str()).collect();
-    let params = planning.params(
-        wave::params(
-            wave::cap(cap.cap, &live),
-            wave::verdicts(&conflicts, &planned),
-            problem::holds(&events),
-            by_branch,
-        ),
-        not_ready,
-    );
-    let mut plan = shuyi_crew_plan::plan(&graph, &running, &params);
     // An item a run works is never held: the planner leaves it out too.
     plan.held.extend(
         no_footprint
@@ -229,14 +282,163 @@ pub fn wave(
             .map(|(id, e)| shuyi_crew_plan::no_footprint(id.as_str(), e)),
     );
     Ok(Planned {
-        scored: scored(&plan, &graph, &running),
+        scored: scored(&plan, &made.graph, &made.running),
         plan,
         cap: Some(cap),
         live,
         events,
         ready: ids,
         titles,
+        waiting,
+        turn,
+        notes,
     })
+}
+
+/// The runs of `events` that only wait, with the look at the land lock and
+/// its notes; no look without `over` ([`wave`]).
+fn looked(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    over: Option<&BTreeSet<String>>,
+) -> (Vec<Waiting>, Option<Look>, Vec<String>) {
+    let Some(over) = over else {
+        return (waiting::of(events, &BTreeSet::new()), None, Vec::new());
+    };
+    let mut waiting = waiting::of(events, over);
+    let (look, notes) = waiting::look(root, config, &mut waiting);
+    (waiting, look, notes)
+}
+
+/// `live` with the run `turn` at work, as it is once offered (one that
+/// isn't among them, its pull request closed, joins them); or, not
+/// `at_work`, without any run of its item that waits, so the item is
+/// planned as any other.
+fn with_turn(live: &[LiveRun], turn: &Turn, at_work: bool) -> Vec<LiveRun> {
+    let own = |r: &LiveRun| r.branch == turn.branch;
+    let mut runs: Vec<LiveRun> = live
+        .iter()
+        .filter(|r| at_work || r.started || r.item != turn.item)
+        .cloned()
+        .map(|mut r| {
+            r.started |= own(&r);
+            r
+        })
+        .collect();
+    if at_work && !runs.iter().any(own) {
+        runs.push(LiveRun {
+            item: turn.item.clone(),
+            branch: turn.branch.clone(),
+            claims: Vec::new(),
+            started: true,
+        });
+    }
+    runs
+}
+
+/// All a plan is made from but the live runs.
+struct Sources<'a> {
+    ids: &'a [String],
+    items: &'a [(String, Footprint)],
+    no_footprint: &'a [(String, String)],
+    conflicts: &'a Conflicts,
+    events: &'a [Event],
+    refused: &'a [Refused],
+    planning: &'a Planning,
+    /// The run's cap.
+    cap: u32,
+}
+
+/// A plan as the planner made it, and what it was given.
+struct Made {
+    plan: shuyi_crew_plan::Plan,
+    graph: shuyi_crew_plan::Graph,
+    running: Vec<shuyi_crew_plan::Running>,
+    /// What was left out of the graph, and why.
+    warnings: Vec<String>,
+}
+
+impl Sources<'_> {
+    /// The planner's running items of `live`: a sign-off item worked and
+    /// waiting for the user frees its slot.
+    fn running(&self, live: &[LiveRun]) -> Vec<shuyi_crew_plan::Running> {
+        wave::running(live)
+            .into_iter()
+            .filter(|r| !self.planning.awaiting.contains(&r.item.0))
+            .collect()
+    }
+
+    /// The plan beside the `live` runs.
+    fn plan(&self, live: &[LiveRun]) -> Result<Made, String> {
+        let running = self.running(live);
+        let graph = graph_of(self.ids, self.items, self.no_footprint, live);
+        let (mut graph, by_branch) = wave::refusals(graph, self.refused, &running);
+        let (planned_items, not_ready) = self.planning.items(std::mem::take(&mut graph.items));
+        graph.items = planned_items;
+        let problems = shuyi_crew_plan::check(&graph);
+        let had = graph.items.len();
+        let (graph, warnings) = wave::sound(graph, &problems);
+        if had > 0 && graph.items.is_empty() {
+            for warning in &warnings {
+                eprintln!("shuyi-crew: {warning}");
+            }
+            return Err("no ready item is sound: nothing to plan".to_owned());
+        }
+        let planned: BTreeSet<&str> = graph.items.iter().map(|i| i.id.as_str()).collect();
+        let params = self.planning.params(
+            wave::params(
+                wave::cap(self.cap, live, &running),
+                wave::verdicts(self.conflicts, &planned),
+                problem::holds(self.events),
+                by_branch,
+            ),
+            not_ready,
+        );
+        Ok(Made {
+            plan: shuyi_crew_plan::plan(&graph, &running, &params),
+            graph,
+            running,
+            warnings,
+        })
+    }
+
+    /// The item of `waiting` offered now, if one is: the first in the land
+    /// lock's queue that nothing holds, while a slot is free (ticket 0195).
+    /// Its work is done, so another item's files or the pair's score never
+    /// hold it (two runs of one queue would wait on each other for good);
+    /// what the planner holds an item for on its own does (off the course,
+    /// past its retry bound, the user), and it is passed over.
+    fn turn(&self, waiting: &[Waiting], live: &[LiveRun], look: &Look) -> Option<Turn> {
+        if !wave::slot_free(self.cap, live, &self.running(live)) {
+            return None;
+        }
+        let held: BTreeSet<String> = problem::holds(self.events)
+            .into_iter()
+            .map(|(_, item)| item)
+            .chain(self.refused.iter().map(|r| r.item.clone()))
+            .collect();
+        waiting::turns(self.events, waiting, &held, look)
+            .into_iter()
+            .find(|turn| {
+                let id = shuyi_crew_plan::ItemId::new(turn.item.as_str());
+                self.plan(&with_turn(live, turn, false)).is_ok_and(|made| {
+                    let plan = made.plan;
+                    plan.run.contains(&id)
+                        || plan.speculative.contains(&id)
+                        || plan
+                            .held
+                            .iter()
+                            .any(|h| h.item == id && beside_others(h.why.code))
+                })
+            })
+    }
+}
+
+/// Whether an item is held only for what runs beside it.
+const fn beside_others(code: shuyi_crew_plan::Code) -> bool {
+    use shuyi_crew_plan::Code;
+    matches!(code, Code::Cap | Code::Exclusive | Code::Lift | Code::Score)
 }
 
 /// What the project's commands answered for the items a plan reads
@@ -260,6 +462,7 @@ fn answered(
     config: &Config,
     elsewhere: &BTreeMap<String, PathBuf>,
     seen: Seen,
+    over: &BTreeSet<String>,
     ids: &mut Vec<String>,
     listing: &mut Option<GraphV1>,
 ) -> Result<Answered, String> {
@@ -300,7 +503,7 @@ fn answered(
             .collect();
         conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
-        (live, events, refused) = live_runs(root)?;
+        (live, events, refused) = live_runs(root, over)?;
         // One that landed while the project's commands ran is no longer
         // live: the journal the plan is made from drops it too.
         let landed = drop_landed(&events, ids, listing);
@@ -787,11 +990,14 @@ pub type Seen = (Vec<LiveRun>, Vec<Event>, Vec<Refused>);
 /// kept its claims after it finished) is a run too, its item
 /// `branch:<branch>`, taking no slot, so no item that a claim would refuse
 /// is planned beside it. Returned with the journal they were read from,
-/// under the same lock, and the open refused claims ([`refused`]).
-pub fn live_runs(root: &Path) -> Result<Seen, String> {
+/// under the same lock, and the open refused claims ([`refused`]). A run
+/// that only waits is one with `started` false, under its own item (ticket
+/// 0195), unless its start is in `over` ([`waiting::of`]).
+pub fn live_runs(root: &Path, over: &BTreeSet<String>) -> Result<Seen, String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
     let events = lock.events()?;
+    let waiting = waiting::of(&events, over);
     let claims = lock.claims()?.claims;
     let (refused, elsewhere) = refused(root, &events);
     let held_by = |branch: &str| -> Vec<(String, bool)> {
@@ -806,8 +1012,9 @@ pub fn live_runs(root: &Path) -> Result<Seen, String> {
         .filter_map(|start| {
             // An idle run (its session ended, no successor yet) takes no
             // slot: its start stays open, and the plan offers its item to
-            // resume in it (ticket 3708).
-            if idle(&events, start) {
+            // resume in it (ticket 3708), unless it only waits.
+            let at_work = !idle(&events, start);
+            if !at_work && !waiting.iter().any(|w| w.start == start.id) {
                 return None;
             }
             // A sub-agent's branch is its parent's run (ticket 3708): its
@@ -825,7 +1032,7 @@ pub fn live_runs(root: &Path) -> Result<Seen, String> {
                 item: item.clone(),
                 branch: branch.clone(),
                 claims: held_by(branch),
-                started: true,
+                started: at_work,
             })
         })
         .collect();

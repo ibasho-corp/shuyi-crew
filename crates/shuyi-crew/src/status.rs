@@ -159,10 +159,17 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     };
     let now = charter::read(root, &config.commands)?;
     // A run whose pull request merged is no run here (ticket 0183).
-    crate::merged::say(root, config);
+    let over = crate::merged::say(root, config);
     // One snapshot of the store: the plan, the running rows and the ages
     // all come from what `wave` read under one lock.
-    let planned = plan::wave(root, config, args.agents, args.usage.as_deref())?;
+    let planned = plan::wave(
+        root,
+        config,
+        args.agents,
+        args.usage.as_deref(),
+        Some(&over),
+    )?;
+    planned.say();
     plan::write_pane(root, &planned);
     let (note, widest_note) = (
         planned.cap.as_ref().and_then(|c| UsageNote::of(c, false)),
@@ -1346,6 +1353,7 @@ mod tests {
                 outcome: "landed".to_owned(),
                 start: Some(start.to_owned()),
                 why: None,
+                waits: None,
             };
             on(event(id, kind), "main")
         };
@@ -1391,6 +1399,7 @@ mod tests {
             outcome: "landed".to_owned(),
             start: start.map(str::to_owned),
             why: None,
+            waits: None,
         };
         on(event(id, kind), b)
     }
@@ -1484,6 +1493,7 @@ mod tests {
                 outcome: "abandoned".to_owned(),
                 start: None,
                 why: None,
+                waits: None,
             },
             ..step(4, "b", true)
         };
@@ -1522,6 +1532,7 @@ mod tests {
                 outcome: "landed".to_owned(),
                 start: None,
                 why: None,
+                waits: None,
             };
             event(id, kind)
         };

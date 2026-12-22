@@ -511,7 +511,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
         "Exit 0 here is a push, not a landing",
         "`land` opens no pull request: if none is open from your branch, open it",
         "stay until it is pushed and its checks are green, never until its merge",
-        "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --why \
+        "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits merge --why \
          \"pushed for pull request #<its number>, checks green: waits on its pull request's \
          merge\"`, and end",
         "Never journal it `landed`",
@@ -519,6 +519,9 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
         assert!(by_pr.contains(want), "no `{want}` in:\n{by_pr}");
     }
     assert!(by_pr.contains(WAITS_ON_MERGE), "{by_pr}");
+    // A worker that ends while its landing is queued says so (0195).
+    let queued = "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits lock";
+    assert!(by_pr.contains(queued), "{by_pr}");
 
     let local = brief(false);
     assert!(
@@ -530,6 +533,8 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     );
     assert!(local.contains("stay until it lands"), "{local}");
     assert!(!local.contains(WAITS_ON_MERGE), "{local}");
+    assert!(local.contains(queued), "{local}");
+    assert!(!local.contains("--waits merge"), "{local}");
 }
 
 /// The sentences of `text` that tell a worker to write or leave a file
@@ -637,8 +642,8 @@ fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
 
 /// Ticket 0175, the pages that read the brief: `references/worker-brief.md`
 /// says each landing kind's exit 0 under its kind, and the conduct skill
-/// reads exit 0 the same way and resumes no run whose session ended on
-/// the brief's words ([`WAITS_ON_MERGE`]).
+/// reads exit 0 the same way. Ticket 0195: the pages name both `--waits`
+/// calls and the step's `waiting`, and every `resume` row is resumed.
 #[test]
 fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
     use shuyi_crew::conduct::WAITS_ON_MERGE;
@@ -668,6 +673,7 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
         "exit 0 is a push, not a landing",
         "never until its merge",
         WAITS_ON_MERGE,
+        "--waits merge",
         "never journals the run `landed`",
     ] {
         assert!(page_pr.contains(want), "no `{want}` in:\n{page_pr}");
@@ -679,21 +685,30 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
         "{page}"
     );
 
-    // The skill reads exit 0 the same way, and resumes no run whose
-    // session ended on the brief's words.
+    assert!(page.contains("--waits lock"), "worker-brief.md");
+
+    // The skill reads exit 0 the same way, and every `resume` row is one
+    // to resume: the runs that wait are the step's `waiting`.
     let main = flat(&read(&skill().join("SKILL.md")));
     assert!(!main.contains("0 landed, 3 queued or held"), "SKILL.md");
     for want in [
         "0 is a landing only on a project that lands on its local main: by pull request it \
          is a push, and the run waits on the merge, never journaled `landed` before it",
         "`land`'s exit 0 is a push, not a landing",
-        WAITS_ON_MERGE,
+        "--waits merge",
+        "**`waiting`**: a run that only waits",
     ] {
         assert!(main.contains(want), "SKILL.md lacks `{want}`");
     }
+    assert!(!main.contains("never one whose `ended`"), "SKILL.md");
     let table = flat(&read(&skill().join("references/journal-events.md")));
+    assert!(
+        !table.contains("is not resumed"),
+        "journal-events.md keeps a `resume` row not to resume"
+    );
     for want in [
-        WAITS_ON_MERGE,
+        "`waits` is `merge`",
+        "`waits` is `lock`",
         "Launch nothing for it, and never journal it `landed` before the merge",
         // The merge is seen at the next command, closed on the tip's proof,
         // and its lines are the conductor's to send.

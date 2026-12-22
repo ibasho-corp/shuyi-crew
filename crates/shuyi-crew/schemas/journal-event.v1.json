@@ -158,7 +158,8 @@
         "item": { "type": "string" },
         "outcome": { "type": "string" },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
-        "why": { "type": "string", "maxLength": 2048 }
+        "why": { "type": "string", "maxLength": 2048 },
+        "waits": { "enum": ["merge", "lock"], "description": "On `ended-unfinished` only (ticket 0195): the run's work is done, and it only waits, for its pull request's merge or for the land lock, so it takes no worker slot. Absent in an older event, and for work left undone." }
       }
     },
     "outcome-unknown": {

@@ -42,7 +42,7 @@ use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::report::WORK_REPORT;
 use crate::run::{self, ProjectCommand, check_id};
-use crate::store::{Kind, LandHolder, LandLock, Store, Writer, open_starts, start_item};
+use crate::store::{Kind, LandHeld, LandHolder, LandLock, Store, Writer, open_starts, start_item};
 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
@@ -1079,14 +1079,6 @@ impl Lander<'_> {
         Ok(self)
     }
 
-    /// Says `what` on standard error, unless it was said already.
-    fn say_once(&mut self, what: String) {
-        if !self.said.contains(&what) {
-            eprintln!("shuyi-crew: {what}");
-            self.said.push(what);
-        }
-    }
-
     fn note(&self, kind: Kind) -> Result<(), String> {
         self.store
             .lock()?
@@ -1454,115 +1446,13 @@ impl Lander<'_> {
         }
     }
 
-    /// What this lander sees of the land ref `record`.
+    /// What this lander sees of the land ref `record` ([`see`]), what the
+    /// look has to say said once.
     fn see(&mut self, record: &Record, me: &Me, deadline: Option<Instant>) -> LockHeld {
-        match &record.pushed {
-            None => {
-                let here = record.host == me.host;
-                LockHeld::Taken {
-                    here,
-                    alive: !here || process::alive(record.pid, record.started),
-                }
-            }
-            Some(pushed) => {
-                // Its own main, whatever this lander's profile names.
-                let main = &record.main;
-                let merged = fetch_main(self.root, main).is_ok()
-                    && merged(self.root, &format!("origin/{main}"), pushed);
-                let pr = self.pr_state(record, deadline);
-                // The branch gone is read only when the project's command
-                // doesn't say: an open pull request's branch may be gone.
-                let closed = !merged
-                    && pr == PrState::Unnamed
-                    && matches!(
-                        refs::listed(self.root, &format!("refs/heads/{}", record.branch)),
-                        Ok(None)
-                    );
-                if pr == PrState::Merged && !merged {
-                    self.say_once(format!(
-                        "{}'s pull request is merged, but {}'s `{main}` doesn't have its recorded push ({}): the merge was of an earlier push, so the land lock is kept until this one lands",
-                        record.item,
-                        refs::REMOTE,
-                        pushed.head
-                    ));
-                }
-                let adopting = record
-                    .adopter
-                    .as_ref()
-                    .is_some_and(|a| a.host != me.host || process::alive(a.pid, a.started));
-                LockHeld::Pushed {
-                    merged,
-                    closed,
-                    pr,
-                    adopting,
-                }
-            }
-        }
-    }
-
-    /// What the project's `land.pr_state` says of `record`'s pull request:
-    /// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
-    /// when it fails, prints another word, or isn't done by `deadline` or
-    /// within [`PR_STATE_TIME`] (it is stopped then).
-    fn pr_state(&mut self, record: &Record, deadline: Option<Instant>) -> PrState {
-        let Some(line) = &self.config.land.pr_state else {
-            return PrState::Unnamed;
-        };
-        // The branch comes from `origin`: one the shell would read as more
-        // than a name never reaches it. Such a push (made before the
-        // project named `pr_state`) is read as without it, by `origin`
-        // alone, so it never holds the queue for good.
-        if !branch_name(&record.branch) {
-            self.say_once(format!(
-                "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name: its lock is read by {} alone",
-                record.branch,
-                refs::REMOTE
-            ));
-            return PrState::Unnamed;
-        }
-        let command = ProjectCommand::new(
-            "land.pr_state",
-            line,
-            &[("{branch}", record.branch.as_str())],
-        );
-        let limit = Instant::now() + PR_STATE_TIME;
-        let limit = deadline.map_or(limit, |d| d.min(limit));
-        let answer = capture(self.root, &command, None, None, Some(limit)).and_then(|ran| {
-            // An answer that came after its limit (its output read in the
-            // grace) is never used: the look was over.
-            if Instant::now() >= limit {
-                return Err(format!("{} answered after its time was up", command.name()));
-            }
-            if STOPPED.load(Ordering::SeqCst) {
-                return Err(format!("{}: stopped", command.name()));
-            }
-            if !ran.status.success() {
-                return Err(format!("{} {}", command.name(), exited(ran.status)));
-            }
-            // A prefix of its answer is no answer: `closed` read before
-            // more output came would free a lock it never said to.
-            if !ran.complete {
-                return Err(format!(
-                    "{} printed more than {BOUNDED_OUTPUT} bytes, or ended while something it started still held its output",
-                    command.name()
-                ));
-            }
-            let out = String::from_utf8_lossy(&ran.stdout).into_owned();
-            pr_word(&out).ok_or_else(|| {
-                format!(
-                    "{} printed `{}`, not `open`, `merged` or `closed`",
-                    command.name(),
-                    out.trim()
-                )
-            })
-        });
-        match answer {
-            Ok(pr) => pr,
-            Err(why) => {
-                self.say_once(format!("{why}: the land lock is kept"));
-                PrState::Unread
-            }
-        }
+        let said = &mut self.said;
+        see(self.root, &self.config, record, me, deadline, &mut |what| {
+            say_once(said, what);
+        })
     }
 
     /// Aborts the rebase or merge an earlier landing left in progress here,
@@ -2377,6 +2267,226 @@ fn restore(root: &Path, adopting: &str, earlier: &str) -> String {
              this landing's to replace"
         ),
     }
+}
+
+/// Says `what` on standard error, unless `said` has it already.
+fn say_once(said: &mut Vec<String>, what: String) {
+    if !said.contains(&what) {
+        eprintln!("shuyi-crew: {what}");
+        said.push(what);
+    }
+}
+
+/// What a lander (`me`) of the project's `config` sees of the land ref
+/// `record`, changing nothing: a landing and [`look`] read it alike. `say`
+/// is given what a person should hear of it.
+fn see(
+    root: &Path,
+    config: &Config,
+    record: &Record,
+    me: &Me,
+    deadline: Option<Instant>,
+    say: &mut dyn FnMut(String),
+) -> LockHeld {
+    match &record.pushed {
+        None => {
+            let here = record.host == me.host;
+            LockHeld::Taken {
+                here,
+                alive: !here || process::alive(record.pid, record.started),
+            }
+        }
+        Some(pushed) => {
+            // Its own main, whatever this lander's profile names.
+            let main = &record.main;
+            let merged =
+                fetch_main(root, main).is_ok() && merged(root, &format!("origin/{main}"), pushed);
+            let pr = pr_state(root, config, record, deadline, say);
+            // The branch gone is read only when the project's command
+            // doesn't say: an open pull request's branch may be gone.
+            let closed = !merged
+                && pr == PrState::Unnamed
+                && matches!(
+                    refs::listed(root, &format!("refs/heads/{}", record.branch)),
+                    Ok(None)
+                );
+            if pr == PrState::Merged && !merged {
+                say(format!(
+                    "{}'s pull request is merged, but {}'s `{main}` doesn't have its recorded push ({}): the merge was of an earlier push, so the land lock is kept until this one lands",
+                    record.item,
+                    refs::REMOTE,
+                    pushed.head
+                ));
+            }
+            let adopting = record
+                .adopter
+                .as_ref()
+                .is_some_and(|a| a.host != me.host || process::alive(a.pid, a.started));
+            LockHeld::Pushed {
+                merged,
+                closed,
+                pr,
+                adopting,
+            }
+        }
+    }
+}
+
+/// What the project's `land.pr_state` says of `record`'s pull request:
+/// [`PrState::Unnamed`] without it, and [`PrState::Unread`], said once,
+/// when it fails, prints another word, or isn't done by `deadline` or
+/// within [`PR_STATE_TIME`] (it is stopped then).
+fn pr_state(
+    root: &Path,
+    config: &Config,
+    record: &Record,
+    deadline: Option<Instant>,
+    say: &mut dyn FnMut(String),
+) -> PrState {
+    let Some(line) = &config.land.pr_state else {
+        return PrState::Unnamed;
+    };
+    // The branch comes from `origin`: one the shell would read as more
+    // than a name never reaches it. Such a push (made before the
+    // project named `pr_state`) is read as without it, by `origin`
+    // alone, so it never holds the queue for good.
+    if !branch_name(&record.branch) {
+        say(format!(
+            "`land.pr_state` isn't run for the branch `{}`, which isn't a plain branch name: its lock is read by {} alone",
+            record.branch,
+            refs::REMOTE
+        ));
+        return PrState::Unnamed;
+    }
+    let command = ProjectCommand::new(
+        "land.pr_state",
+        line,
+        &[("{branch}", record.branch.as_str())],
+    );
+    let limit = Instant::now() + PR_STATE_TIME;
+    let limit = deadline.map_or(limit, |d| d.min(limit));
+    let answer = capture(root, &command, None, None, Some(limit)).and_then(|ran| {
+        // An answer that came after its limit (its output read in the
+        // grace) is never used: the look was over.
+        if Instant::now() >= limit {
+            return Err(format!("{} answered after its time was up", command.name()));
+        }
+        if STOPPED.load(Ordering::SeqCst) {
+            return Err(format!("{}: stopped", command.name()));
+        }
+        if !ran.status.success() {
+            return Err(format!("{} {}", command.name(), exited(ran.status)));
+        }
+        // A prefix of its answer is no answer: `closed` read before
+        // more output came would free a lock it never said to.
+        if !ran.complete {
+            return Err(format!(
+                "{} printed more than {BOUNDED_OUTPUT} bytes, or ended while something it started still held its output",
+                command.name()
+            ));
+        }
+        let out = String::from_utf8_lossy(&ran.stdout).into_owned();
+        pr_word(&out).ok_or_else(|| {
+            format!(
+                "{} printed `{}`, not `open`, `merged` or `closed`",
+                command.name(),
+                out.trim()
+            )
+        })
+    });
+    match answer {
+        Ok(pr) => pr,
+        Err(why) => {
+            say(format!("{why}: the land lock is kept"));
+            PrState::Unread
+        }
+    }
+}
+
+/// What a look at the land lock saw (ticket 0195).
+pub struct Look {
+    seen: Seen,
+    /// The branch this checkout's project lands on.
+    main: String,
+}
+
+/// The lock as looked at.
+enum Seen {
+    /// Nobody holds it.
+    Free,
+    /// Held, by whom: the local `main`'s, or a record this program can't
+    /// read.
+    Held(String),
+    /// The land ref's record, and what a lander sees of it.
+    Ref(Box<Record>, LockHeld),
+}
+
+impl Look {
+    /// Who holds the lock; `None` when it is free, or the next `land`
+    /// would let go of it.
+    pub fn holder(&self) -> Option<String> {
+        match &self.seen {
+            Seen::Free => None,
+            Seen::Held(who) => Some(who.clone()),
+            Seen::Ref(record, held) => {
+                (!matches!(verdict(*held, false), LockVerdict::Free(_))).then(|| record.holder())
+            }
+        }
+    }
+
+    /// Whether a `land` of `item` on `branch` would go on now: the lock is
+    /// free, or it is held by that landing's own push, taken over.
+    pub fn lets(&self, item: &str, branch: &str) -> bool {
+        match &self.seen {
+            Seen::Free => true,
+            Seen::Held(_) => false,
+            Seen::Ref(record, held) => {
+                let mine =
+                    record.item == item && record.branch == branch && record.main == self.main;
+                matches!(
+                    verdict(*held, mine),
+                    LockVerdict::Free(_) | LockVerdict::Adopt
+                )
+            }
+        }
+    }
+}
+
+/// Looks at the land lock as a `land` in `root` would ([`see`]), and
+/// changes nothing: no lock taken or let go of, no event. What the look has
+/// to say goes to `notes`.
+pub fn look(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    notes: &mut Vec<String>,
+) -> Result<Look, String> {
+    let main = config.land.main.clone();
+    let seen = if config.land.to == Target::PullRequest {
+        match refs::listed(root, LAND_REF)? {
+            None => Seen::Free,
+            Some(commit) => match refs::message(root, LAND_REF, &commit)
+                .as_deref()
+                .and_then(Record::parse)
+            {
+                None => Seen::Held(format!(
+                    "{LAND_REF} at {commit}, which isn't a land lock this program reads"
+                )),
+                Some(record) => {
+                    let held = see(root, config, &record, &me(), None, &mut |what| {
+                        notes.push(what);
+                    });
+                    Seen::Ref(Box::new(record), held)
+                }
+            },
+        }
+    } else {
+        match store.land_held()? {
+            LandHeld::Free => Seen::Free,
+            LandHeld::By(holder) => Seen::Held(Holding::file(holder).who()),
+        }
+    };
+    Ok(Look { seen, main })
 }
 
 /// The state `out`, a `land.pr_state`'s output, says: one word, any case.

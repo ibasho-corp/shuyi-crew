@@ -111,7 +111,7 @@ pub fn answer_in(
         .or_else(|| number(&now.id))
         .unwrap_or(0);
     let mut reasons = unhandled(&events, after);
-    let planned = plan::wave(&root, &config, None, None)?;
+    let planned = plan::wave(&root, &config, None, None, None)?;
     reasons.extend(admitted(&planned.plan));
     let record: Record = serde_json::from_str(&store.stop_hook_record()).unwrap_or_default();
     let had = if record.session == session_id {

@@ -33,9 +33,26 @@
       "items": { "$ref": "#/$defs/launch" }
     },
     "resume": {
-      "description": "Each idle run the plan offers again (its session ended, its start open), with how it ended: the conduct skill's journal-event table says whether to resume it.",
+      "description": "Each idle run the plan offers again (its session ended, its start open), with how it ended: the conduct skill's journal-event table says how to resume it. A run that only waits is under `waiting` instead.",
       "type": "array",
       "items": { "$ref": "#/$defs/launch" }
+    },
+    "waiting": {
+      "description": "Each run that only waits (ticket 0195): its session ended with its part done. It takes no slot and is offered under `resume` only when there is something for a worker to do: its pull request closed unmerged, or its turn at the land lock came with a slot free. Its files are still held.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "start", "branch", "waits_for"],
+        "properties": {
+          "item": { "type": "string" },
+          "start": { "$ref": "#/$defs/event" },
+          "branch": { "type": "string" },
+          "waits_for": { "enum": ["merge", "lock"] },
+          "lock": { "enum": ["held", "free", "unread"], "description": "Waiting for the lock: what the look at it saw. `free`: a run ahead of it lands first, or no slot is free." },
+          "held_by": { "type": "string", "description": "Who holds the lock, when it is held." }
+        }
+      }
     },
     "unlaunched": {
       "description": "Each start a `step` made whose worker's handle isn't journaled, on a harness whose sessions can be listed (harnesses.ron's ListAndStopSessions): launched already by a conductor that didn't record its handle, or never launched (a restart, a compaction). Each row's `before` says to list the sessions first: one working in the row's worktree is its worker, whose handle is recorded and nothing launched (ticket 0142).",

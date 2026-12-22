@@ -10,6 +10,18 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A run that only waits takes no worker slot (0195). `journal finish
+  <item> ended-unfinished --waits merge|lock` says that a run's part is
+  done and it waits for its pull request's merge or for the land lock; an
+  older journal's is told by its `why` or its queued landing. `plan`,
+  `step`, `status` and `course` no longer offer it as work to resume, so
+  ready items start in its place, while its files still hold others back.
+  It is offered again when its pull request closed unmerged, or, one run
+  at a time and before any new item, when its turn at the lock comes. The
+  step's answer lists such runs under `waiting`, each with what it waits
+  for and, while the lock it waits for is held, who holds it; `course
+  --report` counts them apart from the items being worked on. A branch that only holds claims no longer
+  raises the number of workers started when its item has a run too.
 - A course keeps the user's worker limit (0193). `--agents <n>` on
   `course`, `course --add`, `step` or `watch --until-event` is journaled
   with the course, and every later plan uses it untold: a `step`, the

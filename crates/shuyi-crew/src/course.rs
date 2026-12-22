@@ -426,15 +426,22 @@ fn group(text: &str) -> Result<Group, String> {
     })
 }
 
+/// [`crate::merged::say`], for the calls of `args` that run no step.
+fn close_merged(root: &Path, config: &Config, args: &Args) -> Option<BTreeSet<String>> {
+    matches!(
+        args,
+        Args::Course { harness: None, .. } | Args::Add(Added { harness: None, .. })
+    )
+    .then(|| crate::merged::say(root, config))
+}
+
 /// Runs `args` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String> {
     let store = Store::open(root)?;
     let writer = Writer::here(root);
     // A run whose pull request merged takes no slot (ticket 0183): the
     // step closes it where one runs, else it is closed here.
-    if let Args::Course { harness: None, .. } | Args::Add(Added { harness: None, .. }) = &args {
-        crate::merged::say(root, config);
-    }
+    let over = close_merged(root, config, &args);
     match args {
         Args::Course {
             goal,
@@ -489,7 +496,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             };
             let planned = match planned {
                 Some(planned) => planned,
-                None => plan::wave(root, config, None, None)?,
+                None => plan::wave(root, config, None, None, over.as_ref())?,
             };
             let said = answer(&event, &unfolded.waves, &planned, &listing);
             print!("{}", bounded(said, prose, step.as_deref()));
@@ -497,7 +504,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 println!("{line}");
             }
         }
-        Args::Add(added) => add(root, config, &store, &writer, added)?,
+        Args::Add(added) => add(root, config, &store, &writer, added, over.as_ref())?,
         Args::End => {
             let event = store.lock()?.append(Kind::CourseEnded {}, &writer)?;
             println!(
@@ -555,13 +562,14 @@ pub struct Added {
 /// open item it waits on that the course doesn't hold, and branches given
 /// for items that already have one. Each given branch's worktree is made
 /// first, so an item only that branch carries is read there; nothing is
-/// written when any check fails.
+/// written when any check fails. `over` as [`plan::wave`] takes it.
 fn add(
     root: &Path,
     config: &Config,
     store: &Store,
     writer: &Writer,
     added: Added,
+    over: Option<&BTreeSet<String>>,
 ) -> Result<(), String> {
     let events = store.events()?;
     let course = now(&events).ok_or_else(|| {
@@ -627,7 +635,7 @@ fn add(
     };
     let planned = match planned {
         Some(planned) => planned,
-        None => plan::wave(root, config, None, None)?,
+        None => plan::wave(root, config, None, None, over)?,
     };
     let events = store.events()?;
     let after = now(&events).unwrap_or(course);
@@ -842,6 +850,8 @@ fn item_lines(
                 "held ({}): {reason}",
                 shuyi_crew_plan::code_word(held.why.code)
             )
+        } else if let Some(w) = planned.waiting.iter().find(|w| w.item == id.0) {
+            format!("waits for {}", w.text())
         } else {
             "running".to_owned()
         };
@@ -1757,6 +1767,7 @@ mod tests {
             outcome: "capped:context".to_owned(),
             start: None,
             why: None,
+            waits: None,
         };
         assert_eq!(failure_of(&queued), None);
         assert_eq!(failure_of(&capped), None);

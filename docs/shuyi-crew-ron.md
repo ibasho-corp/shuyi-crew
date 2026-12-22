@@ -403,7 +403,10 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   slot off the cap. A branch that holds claims with no open start (it
   claimed before it started, or kept its claims after it finished) is a
   run too, `branch:<branch>`, taking no slot, so nothing a claim would
-  refuse beside it is planned. A `path:` resource held exclusively, which
+  refuse beside it is planned. So is a run that only waits, for its pull
+  request's merge or the land lock, under its own item (ticket 0195): it
+  isn't offered, and `plan` prints a `waiting` line for it on its text
+  form. A `path:` resource held exclusively, which
   only an older version could claim, stops `plan` (exit 1) until its
   branch lets go of it. The cap in a why's `cap: n of m running`
   counts these branches on both sides.

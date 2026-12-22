@@ -36,11 +36,14 @@ pub struct Input<'a> {
     pub bound: (u32, bool),
     /// The user's attention.
     pub attention: Attention,
+    /// The items whose run only waits, for its merge or the land lock
+    /// (ticket 0195).
+    pub waiting: Vec<String>,
 }
 
 /// The end report of the project in `root`.
 pub fn run(root: &Path, config: &Config) -> Result<String, String> {
-    let planned = plan::wave(root, config, None, None)?;
+    let planned = plan::wave(root, config, None, None, None)?;
     let listing = course::listing(root, config)?;
     let now = course::now(&planned.events);
     let input = Input {
@@ -53,6 +56,7 @@ pub fn run(root: &Path, config: &Config) -> Result<String, String> {
             config.retry.bound != crate::config::RETRY_BOUND,
         ),
         attention: course::attention(&planned.events),
+        waiting: planned.waiting.iter().map(|w| w.item.clone()).collect(),
     };
     Ok(render(&input))
 }
@@ -181,10 +185,11 @@ fn failed_text(input: &Input<'_>, id: &str, name: &str, freeing: &str) -> String
 }
 
 /// The items a run works now: an open start the plan neither offers again
-/// nor holds, and not landed.
+/// nor holds, that doesn't only wait, and not landed.
 fn at_work(input: &Input<'_>, landed: &BTreeSet<String>) -> usize {
     let planned: BTreeSet<&str> = ready(input)
         .chain(input.plan.held.iter().map(|h| h.item.as_str()))
+        .chain(input.waiting.iter().map(String::as_str))
         .collect();
     let working: BTreeSet<&str> = open_starts(input.events)
         .into_iter()
@@ -228,6 +233,14 @@ fn outcome(input: &Input<'_>, held: &Held) -> String {
     }
     if at_work > 0 {
         open.push(format!("{at_work} are being worked on"));
+    }
+    let to_land: BTreeSet<&String> = input
+        .waiting
+        .iter()
+        .filter(|id| counted(input, id) && !landed.contains(*id))
+        .collect();
+    if !to_land.is_empty() {
+        open.push(format!("{} are done and wait to land", to_land.len()));
     }
     if ready > 0 {
         open.push(format!("{ready} are ready to run"));
@@ -456,6 +469,7 @@ mod tests {
             events: &events(),
             bound: (2, false),
             attention: Attention::HandsOff,
+            waiting: Vec::new(),
         })
     }
 
@@ -500,6 +514,7 @@ mod tests {
                     outcome: "landed".to_owned(),
                     start: None,
                     why: None,
+                    waits: None,
                 },
             ),
             event(

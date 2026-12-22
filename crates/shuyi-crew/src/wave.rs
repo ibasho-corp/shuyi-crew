@@ -28,7 +28,9 @@ pub struct LiveRun {
     /// Whether it has an open `start`. A branch that holds claims with
     /// none (it claimed before it started, or kept its claims after it
     /// finished) is a run whose item is `branch:<branch>`: its claims
-    /// count, and it takes no slot of the cap ([`cap`]).
+    /// count, and it takes no slot of the cap ([`cap`]). A run that only
+    /// waits, for its merge or the land lock, is one too, under its own
+    /// item (ticket 0195).
     pub started: bool,
 }
 
@@ -217,12 +219,14 @@ pub fn running(live: &[LiveRun]) -> Vec<Running> {
         .collect()
 }
 
-/// The cap the planner plans with, `cap` agents beside the `live` runs:
-/// each started run beyond one an item (two branches that started the
-/// same item, which the planner, keeping one running entry an item, sees
-/// as one) takes a slot off it; each branch holding claims with no start,
-/// which the planner counts as running, gives its slot back.
-pub fn cap(cap: u32, live: &[LiveRun]) -> u32 {
+/// The cap the planner plans with, `cap` agents beside the `live` runs,
+/// of which it is given `running` ([`running`]'s, less those a caller
+/// leaves out): each started run beyond one an item (two branches that
+/// started the same item, which the planner, keeping one running entry an
+/// item, sees as one) takes a slot off it; each entry of `running` with no
+/// started run (a branch holding claims, a run that only waits) gives its
+/// slot back. One the planner doesn't count gives none (ticket 0195).
+pub fn cap(cap: u32, live: &[LiveRun], running: &[Running]) -> u32 {
     let started: Vec<&str> = live
         .iter()
         .filter(|r| r.started)
@@ -230,8 +234,18 @@ pub fn cap(cap: u32, live: &[LiveRun]) -> u32 {
         .collect();
     let items: BTreeSet<&str> = started.iter().copied().collect();
     let extra = u32::try_from(started.len() - items.len()).unwrap_or(u32::MAX);
-    let holders = u32::try_from(live.len() - started.len()).unwrap_or(u32::MAX);
+    let holders = running
+        .iter()
+        .filter(|r| !items.contains(r.item.as_str()))
+        .count();
+    let holders = u32::try_from(holders).unwrap_or(u32::MAX);
     cap.saturating_sub(extra).saturating_add(holders)
+}
+
+/// Whether a slot of `cap` is free beside the `live` runs, `running` as
+/// [`cap`] takes them.
+pub fn slot_free(agents: u32, live: &[LiveRun], running: &[Running]) -> bool {
+    usize::try_from(cap(agents, live, running)).is_ok_and(|cap| cap > running.len())
 }
 
 /// The verdicts of `conflicts`' rows on two of `ids`: a row `together:
@@ -721,7 +735,7 @@ mod tests {
             r,
             [Running::new("9").with_claimed(vec!["held".into(), "path:x".into()])]
         );
-        assert_eq!(cap(4, &live), 4);
+        assert_eq!(cap(4, &live, &running(&live)), 4);
         let items = [(
             "1".to_owned(),
             footprint(&[], &[("held", Kind::Ordinary(10))]),
@@ -729,7 +743,7 @@ mod tests {
         let p = plan(
             &graph(&items, &live),
             &r,
-            &params(cap(4, &live), vec![], vec![], vec![]),
+            &params(cap(4, &live, &running(&live)), vec![], vec![], vec![]),
         );
         assert!(p.run.is_empty(), "{p:?}");
         assert_eq!(p.held[0].why.line, "1 waits: apart from 9: both write held");
@@ -749,7 +763,7 @@ mod tests {
             r,
             [Running::new("9").with_claimed(vec!["ra".into(), "rb".into()])]
         );
-        assert_eq!(cap(3, &live), 2);
+        assert_eq!(cap(3, &live, &running(&live)), 2);
         let items = [
             ("1".to_owned(), footprint(&[], &[("rb", Kind::Append)])),
             ("2".to_owned(), footprint(&["x.rs"], &[])),
@@ -759,7 +773,7 @@ mod tests {
         let p = plan(
             &graph(&items, &live),
             &r,
-            &params(cap(3, &live), vec![], vec![], vec![]),
+            &params(cap(3, &live, &running(&live)), vec![], vec![], vec![]),
         );
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         let whys: Vec<&str> = p.held.iter().map(|h| h.why.line.as_str()).collect();
@@ -811,17 +825,52 @@ mod tests {
             ("1".to_owned(), footprint(&[], &[("r", Kind::Exclusive)])),
             ("2".to_owned(), footprint(&["x.rs"], &[])),
         ];
-        assert_eq!(cap(1, &live), 2);
+        assert_eq!(cap(1, &live, &running(&live)), 2);
         let p = plan(
             &graph(&items, &live),
             &running(&live),
-            &params(cap(1, &live), vec![], vec![], vec![]),
+            &params(cap(1, &live, &running(&live)), vec![], vec![], vec![]),
         );
         assert_eq!(p.run, [ItemId::from("2")], "{p:?}");
         assert_eq!(
             p.held[0].why.line,
             "1 waits: apart from branch:b: both write r"
         );
+    }
+
+    // Ticket 0195: a slot is given back only for a run the planner counts.
+    // A branch with claims alone whose item also has a started run is one
+    // entry with it, and one the caller leaves out is none.
+    #[test]
+    fn a_slot_is_given_back_only_for_a_run_the_planner_counts() {
+        let run = |item: &str, branch: &str, started: bool| LiveRun {
+            item: item.to_owned(),
+            branch: branch.to_owned(),
+            claims: vec![],
+            started,
+        };
+        let live = [run("9", "a", true), run("9", "b", false)];
+        assert_eq!(cap(2, &live, &running(&live)), 2);
+        let items = ["1", "2", "3"].map(|id| (id.to_owned(), footprint(&[id], &[])));
+        let started = |live: &[LiveRun], agents: u32| {
+            let running = running(live);
+            let params = params(cap(agents, live, &running), vec![], vec![], vec![]);
+            plan(&graph(&items, live), &running, &params).run.len()
+        };
+        assert_eq!(started(&live, 2), 1);
+        // Two that only wait, each its own item, and one at work.
+        let waits = [
+            run("9", "a", true),
+            run("8", "b", false),
+            run("7", "c", false),
+        ];
+        assert_eq!(started(&waits, 3), 2);
+        assert!(slot_free(3, &waits, &running(&waits)));
+        assert!(!slot_free(1, &waits, &running(&waits)));
+        // Two branches of one waiting item are one entry.
+        let twice = [run("8", "b", false), run("8", "c", false)];
+        assert_eq!(cap(1, &twice, &running(&twice)), 2);
+        assert_eq!(cap(1, &twice, &[]), 1);
     }
 
     fn refusal(item: &str, on: Option<&str>, holder: &str) -> Refused {

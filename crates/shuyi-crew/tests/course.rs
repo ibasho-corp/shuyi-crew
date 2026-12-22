@@ -1992,3 +1992,384 @@ fn a_live_run_off_the_course_keeps_its_footprint_even_one_started_meanwhile() {
         ]
     );
 }
+
+// ---- A run that only waits takes no slot (0195) ---------------------------
+
+/// A project landing by pull request, six items ready, 0001 and 0004 both
+/// writing the exclusive resource `schema`; a course of them with
+/// `--agents 3` (the fewest slots a CI runner has), whose first step
+/// started 0001, 0002 and 0003, a worker's handle on each. `prs.cfg` says
+/// each pull request open, and 0001's push holds the land lock on `origin`.
+fn three_runs(name: &str) -> PathBuf {
+    let dir = folder(name);
+    let ids = ["0001", "0002", "0003", "0004", "0005", "0006"];
+    let items: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({"id": id, "title": id, "branch": format!("t{id}-x"),
+                   "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"})
+        })
+        .collect();
+    project(&dir, &json!({ "items": items }), &ids);
+    for id in ["0001", "0004"] {
+        let fp = json!({
+            "paths": [{"path": format!("src/{id}.rs"), "planned": false, "reasons": []}],
+            "resources": [{"id": "schema", "kind": "Exclusive", "reasons": []}],
+        });
+        write(&dir, &format!("fp/{id}.json"), &fp.to_string());
+    }
+    let ron = ron(1).replace(
+        "    session:",
+        "    land: (to: PullRequest, pr_state: Some(\"git config --file prs.cfg \
+         pr.{branch}\")),\n    session:",
+    );
+    write(&dir, "shuyi-crew.ron", &ron);
+    for id in ids {
+        pr_is(&dir, id, "open");
+    }
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "by pull request"]);
+    let origin = dir.with_file_name(format!("{name}-origin.git"));
+    let _ = fs::remove_dir_all(&origin);
+    let origin = origin.to_string_lossy().into_owned();
+    git(&dir, &["init", "--quiet", "--bare", &origin]);
+    git(&dir, &["remote", "add", "origin", &origin]);
+    git(&dir, &["push", "--quiet", "origin", "main"]);
+    let course = [
+        "course",
+        "0001-0006",
+        "--harness",
+        "claude-code",
+        "--agents",
+        "3",
+    ];
+    let said = acked(&dir, &course);
+    let first = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002", "0003"]);
+    for id in ["0001", "0002", "0003"] {
+        work(&worktree_of(&dir, id), id);
+        sessions(&dir, &["--handle", &format!("{id}=a{id}")]);
+    }
+    git(
+        &worktree_of(&dir, "0001"),
+        &["push", "--quiet", "origin", "HEAD"],
+    );
+    hold_lock(&dir, "0001");
+    dir
+}
+
+fn worktree_of(dir: &Path, item: &str) -> PathBuf {
+    dir.join(".worktrees").join(item)
+}
+
+/// The land lock on `origin` as `item`'s `land` leaves it once it pushed.
+fn hold_lock(dir: &Path, item: &str) {
+    let rev = |rev: &str| git(&worktree_of(dir, item), &["rev-parse", rev]);
+    let message = format!(
+        "Land refs/shuyi-crew/land\n\nItem: {item}\nBranch: t{item}-x\nMain: main\nHost: h\n\
+         Pid: 1\nStarted: 1\nState: pushed\nBase: {}\nHead: {}\nTree: {}\n",
+        rev("HEAD~1"),
+        rev("HEAD"),
+        rev("HEAD^{tree}"),
+    );
+    let commit = git(dir, &["commit-tree", "HEAD^{tree}", "-m", &message]);
+    let push = format!("{commit}:refs/shuyi-crew/land");
+    git(dir, &["push", "--quiet", "--force", "origin", &push]);
+}
+
+fn free_lock(dir: &Path) {
+    git(dir, &["push", "--quiet", "origin", ":refs/shuyi-crew/land"]);
+}
+
+/// The next event, journaled as a run on `item`'s branch would.
+fn next_event(dir: &Path, item: &str, kind: &Value) {
+    let mut kind = kind.clone();
+    kind["branch"] = json!(format!("t{item}-x"));
+    let n = u32::try_from(events(dir).len() + 1).unwrap_or_else(|e| panic!("{e}"));
+    journal(dir, n, &kind);
+}
+
+/// `item`'s `land` queued behind 0001.
+fn queue(dir: &Path, item: &str) {
+    let queued = json!({"kind": "land-queued", "item": item, "behind": "0001",
+                        "behind_branch": "t0001-x", "attempt": null});
+    next_event(dir, item, &queued);
+}
+
+/// `item`'s session ends `outcome`, with `flags`.
+fn ends(dir: &Path, item: &str, outcome: &str, flags: &[&str]) {
+    let mut all = vec!["journal", "finish", item, outcome];
+    all.extend(flags);
+    ok(&worktree_of(dir, item), &all);
+}
+
+/// What `prs.cfg` says of `item`'s pull request.
+fn pr_is(dir: &Path, item: &str, state: &str) {
+    let key = format!("pr.t{item}-x");
+    git(dir, &["config", "--file", "prs.cfg", &key, state]);
+}
+
+/// The step after 0001 ended waiting for its merge and 0002 for the lock,
+/// 0003 at work, under a cap of 3: two new items start, and nothing is to
+/// resume. 0004 writes what 0001 holds, so it waits.
+fn two_wait_and_two_start(dir: &Path) {
+    let plan = plan(dir, "3");
+    assert_eq!(code(&plan, "0004"), "exclusive", "{plan}");
+    assert!(
+        plan.to_string()
+            .contains("apart from 0001: both write schema")
+    );
+    let answer = step(dir, &[]);
+    assert_eq!(
+        items_of(&answer["resume"]),
+        Vec::<String>::new(),
+        "{answer}"
+    );
+    assert_eq!(items_of(&answer["launches"]), ["0005", "0006"], "{answer}");
+    let waiting = &answer["waiting"];
+    assert_eq!(items_of(waiting), ["0001", "0002"], "{answer}");
+    assert_eq!(waiting[0]["waits_for"], "merge", "{answer}");
+    assert_eq!(waiting[0]["branch"], "t0001-x", "{answer}");
+    assert_eq!(waiting[1]["waits_for"], "lock", "{answer}");
+    assert_eq!(waiting[1]["lock"], "held", "{answer}");
+    let by = waiting[1]["held_by"].as_str().unwrap_or_default();
+    assert!(by.contains("0001 on `t0001-x`"), "{answer}");
+    // Still so with the cap full, in one line of the prose.
+    sessions(dir, &["--handle", "0005=a5", "--handle", "0006=a6"]);
+    let prose = ok(dir, &["step", "--harness", "claude-code", "--prose"]);
+    let line = prose
+        .lines()
+        .find(|l| l.starts_with("waiting"))
+        .unwrap_or_else(|| panic!("{prose}"));
+    assert!(line.contains("0001 for its pull request's merge"), "{line}");
+    assert!(
+        line.contains("0002 for the land lock, held by 0001"),
+        "{line}"
+    );
+}
+
+/// The guard: on a `main` without ticket 0195 both runs that wait are
+/// `resume` rows, they fill the cap and nothing new starts.
+#[test]
+fn a_run_that_only_waits_takes_no_slot_and_is_not_offered() {
+    let dir = three_runs("waits");
+    ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+    queue(&dir, "0002");
+    ends(&dir, "0002", "ended-unfinished", &["--waits", "lock"]);
+    two_wait_and_two_start(&dir);
+}
+
+/// The same from the journal of the run that found it, whose `finish`
+/// events have no `waits`: the merge is in words, the lock in the queue.
+#[test]
+fn an_older_journals_runs_that_wait_take_no_slot() {
+    let dir = three_runs("waits-older");
+    queue(&dir, "0002");
+    ends(
+        &dir,
+        "0002",
+        "ended-unfinished",
+        &["--why", "0001 lands first"],
+    );
+    let why = "pushed for pull request #7, checks green: waits on its pull request's merge";
+    ends(&dir, "0001", "ended-unfinished", &["--why", why]);
+    assert!(events(&dir).iter().all(|e| e.get("waits").is_none()));
+    two_wait_and_two_start(&dir);
+}
+
+/// `--waits` goes with `ended-unfinished` alone, and is one of two words.
+#[test]
+fn a_finish_waits_only_when_ended_unfinished() {
+    let dir = three_runs("waits-refused");
+    let before = events(&dir).len();
+    for (outcome, waits) in [
+        ("landed", "merge"),
+        ("capped:context", "lock"),
+        ("ended-unfinished", "user"),
+    ] {
+        let args = ["journal", "finish", "0001", outcome, "--waits", waits];
+        let out = crew(&worktree_of(&dir, "0001"), &args);
+        assert!(!out.status.success(), "{outcome} {waits}: {out:?}");
+    }
+    assert_eq!(events(&dir).len(), before);
+}
+
+/// The lock free, 0003 queued before 0002: one is offered, the first, ahead
+/// of the new items, though `conflicts` holds the two apart; with it resumed
+/// and its `land` not run yet, the second still waits; once it took the
+/// lock, the second's turn comes. One a blocking problem holds is passed
+/// over, and a look that fails leaves them waiting, with a note.
+#[test]
+fn the_first_in_the_locks_queue_is_offered_alone_and_first() {
+    let dir = three_runs("waits-turn");
+    for item in ["0003", "0002"] {
+        queue(&dir, item);
+        ends(&dir, item, "ended-unfinished", &["--waits", "lock"]);
+    }
+    let apart = json!({"pairs": [{"a": "0002", "b": "0003", "together": false, "trusted": true,
+                                  "score_permille": 900, "reasons": ["both"]}]});
+    write(&dir, "conflicts.json", &apart.to_string());
+    free_lock(&dir);
+
+    let blocked = [
+        "problem",
+        "0003",
+        "--kind",
+        "env",
+        "--what",
+        "x",
+        "--blocking",
+    ];
+    acked(&worktree_of(&dir, "0003"), &blocked);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0002"]));
+    let problem = events(&dir)
+        .into_iter()
+        .rfind(|e| e["kind"] == "problem")
+        .unwrap_or_default();
+    let problem = problem["id"].as_str().unwrap_or_default().to_owned();
+    acked(
+        &dir,
+        &["problem", "0003", "--resolve", &problem, "--why", "done"],
+    );
+
+    // No slot free: nobody's turn, and it is said.
+    let full = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&full["resume"]), Vec::<String>::new(), "{full}");
+    assert_eq!(items_of(&full["waiting"]), ["0002", "0003"], "{full}");
+    assert_eq!(full["waiting"][0]["lock"], "free", "{full}");
+
+    let first = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&first["resume"]), ["0003"], "{first}");
+    assert_eq!(items_of(&first["launches"]), Vec::<String>::new());
+    assert_eq!(items_of(&first["waiting"]), ["0002"], "{first}");
+
+    sessions(&dir, &["--handle", "0003=a0003"]);
+    let still = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&still["resume"]), Vec::<String>::new(), "{still}");
+    assert_eq!(items_of(&still["waiting"]), ["0002"], "{still}");
+
+    let take = json!({"kind": "land-lock", "item": "0003", "lock": "ref", "action": "take",
+                      "why": "taken"});
+    next_event(&dir, "0003", &take);
+    let second = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&second["resume"]), ["0002"], "{second}");
+    assert_eq!(items_of(&second["launches"]), Vec::<String>::new());
+
+    git(&dir, &["remote", "set-url", "origin", "./no-such-origin"]);
+    let unread = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&unread["resume"]), Vec::<String>::new());
+    assert_eq!(unread["waiting"][0]["lock"], "unread", "{unread}");
+    let notes = unread["notes"].to_string();
+    assert!(notes.contains("the land lock wasn't read"), "{unread}");
+}
+
+/// The lock held by the push of a run that itself says it waits for the
+/// lock: only that run's next `land` can go on, so it is its turn.
+#[test]
+fn a_run_whose_own_push_holds_the_lock_is_offered() {
+    let dir = three_runs("waits-own");
+    for item in ["0002", "0001"] {
+        queue(&dir, item);
+        ends(&dir, item, "ended-unfinished", &["--waits", "lock"]);
+    }
+    let answer = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&answer["resume"]), ["0001"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), ["0002"], "{answer}");
+}
+
+/// A pull request closed unmerged: its run has work again and is offered,
+/// with a note; `land.pr_state` frees its lock too, so the run queued for
+/// it has its turn. While the read fails, it waits on, with 0183's note.
+#[test]
+fn a_run_whose_pull_request_closed_unmerged_is_offered_again() {
+    let dir = three_runs("waits-closed");
+    ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+    pr_is(&dir, "0001", "gibberish");
+    let unread = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&unread["waiting"]), ["0001"], "{unread}");
+    let notes = unread["notes"].to_string();
+    assert!(
+        notes.contains("pull requests merged wasn't read"),
+        "{notes}"
+    );
+
+    queue(&dir, "0002");
+    ends(&dir, "0002", "ended-unfinished", &["--waits", "lock"]);
+    pr_is(&dir, "0001", "closed");
+    let answer = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&answer["resume"]), ["0002", "0001"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), Vec::<String>::new());
+    let notes = answer["notes"].to_string();
+    assert!(notes.contains("closed unmerged"), "{notes}");
+}
+
+/// The lock still held by the push of a run with no merge to come (its
+/// worker was cut off; a pull request closed with its branch kept is the
+/// same): that run is offered, though `conflicts` holds it apart from the
+/// one queued behind it, which waits on.
+#[test]
+fn the_locks_owner_is_offered_though_a_queued_run_is_apart_from_it() {
+    let dir = three_runs("waits-owner");
+    queue(&dir, "0002");
+    ends(&dir, "0002", "ended-unfinished", &["--waits", "lock"]);
+    ends(&dir, "0001", "capped:context", &[]);
+    let apart = json!({"pairs": [{"a": "0001", "b": "0002", "together": false, "trusted": true,
+                                  "score_permille": 900, "reasons": ["both"]}]});
+    write(&dir, "conflicts.json", &apart.to_string());
+    // `status` offers it too, and lists it as no running run.
+    let status = ok(&dir, &["status", "--json", "--agents", "2"]);
+    let status: Value = serde_json::from_str(&status).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(items_of(&status["next_wave"]["run"]), ["0001"], "{status}");
+    assert!(
+        !items_of(&status["running"]).contains(&"0001".to_owned()),
+        "{status}"
+    );
+    let answer = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&answer["resume"]), ["0001"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), ["0002"], "{answer}");
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(report.contains("1 are being worked on"), "{report}");
+    assert!(report.contains("1 are done and wait to land"), "{report}");
+}
+
+/// A run of 0003 in another clone, known by the claim it refused, is one
+/// with this clone's run of 0003: it gives no slot back, so with three at
+/// work under a cap of 3 nothing starts.
+#[test]
+fn a_branch_with_claims_alone_of_a_started_item_gives_no_slot_back() {
+    let dir = three_runs("waits-claims");
+    let commit = git(&dir, &["rev-parse", "HEAD"]);
+    let name = "refs/shuyi-crew/claims/res/r";
+    git(
+        &dir,
+        &["push", "--quiet", "origin", &format!("{commit}:{name}")],
+    );
+    let refused = json!({"kind": "refused", "resources": ["r"], "holder_branch": "elsewhere",
+                         "holder_item": "0003", "refs": [{"name": name, "commit": commit}]});
+    next_event(&dir, "0002", &refused);
+    let answer = step(&dir, &[]);
+    assert_eq!(items_of(&answer["launches"]), Vec::<String>::new());
+}
+
+/// A run with work left is offered as before: capped, errored, or handed
+/// back with neither wait, one that queued and then took the lock too.
+#[test]
+fn a_run_with_work_left_is_offered_again() {
+    let dir = three_runs("waits-not");
+    ends(&dir, "0001", "capped:context", &[]);
+    ends(&dir, "0002", "errored:api", &[]);
+    queue(&dir, "0003");
+    let take = json!({"kind": "land-lock", "item": "0003", "lock": "ref", "action": "take",
+                      "why": "taken"});
+    next_event(&dir, "0003", &take);
+    ends(
+        &dir,
+        "0003",
+        "ended-unfinished",
+        &["--why", "a check still fails"],
+    );
+    let answer = step(&dir, &[]);
+    let resume = items_of(&answer["resume"]);
+    assert_eq!(resume, ["0001", "0002", "0003"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), Vec::<String>::new());
+}

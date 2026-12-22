@@ -20,7 +20,12 @@
 //! stays a run. `land.pr_state` answers one word, no commit, so its
 //! `merged` counts only where the tip is on the main it lands on, or
 //! `gh`'s list has that very commit as the merged head (a squash).
+//!
+//! The same read says which run waits for a merge that won't come (ticket
+//! 0195): its pull request closed unmerged, or merged without its tip. Such
+//! a run has work again, and the plan offers it.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -32,7 +37,7 @@ use crate::config::Config;
 use crate::course::target_main;
 use crate::fix_cmd::plain_branch;
 use crate::run::ProjectCommand;
-use crate::store::{FinishBy, Kind, Outcome, Store, Writer, open_starts, start_item};
+use crate::store::{FinishBy, Kind, Outcome, Store, Waits, Writer, open_starts, start_item, waits};
 use crate::{git, others, refs};
 
 /// An open start of this clone, with its branch's local tip.
@@ -42,60 +47,105 @@ struct Run {
     item: String,
     branch: String,
     tip: String,
+    /// It only waits for its pull request's merge (ticket 0195).
+    waits: bool,
 }
 
-/// A merged pull request as `gh` lists it: its head's branch, its URL and
-/// its head's commit.
+/// A merged or closed pull request as `gh` lists it: its head's branch, its
+/// URL and its head's commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MergedPr {
+pub struct EndedPr {
     /// The head's branch.
     pub branch: String,
     /// Its URL, or `#<number>`.
     pub url: String,
-    /// The head's commit when it merged.
+    /// The head's commit when it ended.
     pub oid: String,
+    /// Whether it merged.
+    pub merged: bool,
+}
+
+/// What [`close`] read.
+#[derive(Debug, Default)]
+pub struct Read {
+    /// The notes to say.
+    pub notes: Vec<String>,
+    /// The starts whose wait for a merge is over with their work not in.
+    pub over: BTreeSet<String>,
+}
+
+/// The runs found, each with what to say of it, and the reads that failed.
+#[derive(Debug, Default)]
+struct Found {
+    /// Those whose tip merged, with their `finish`'s `why`.
+    merged: Vec<(Run, String)>,
+    /// Those that wait for a merge that won't come, with why.
+    over: Vec<(Run, String)>,
+    failed: Vec<String>,
 }
 
 /// Closes each open start of this clone whose pull request merged at its
 /// branch's local tip with a `finish landed`, and returns the notes to
-/// say: one per run closed, and one for a read that failed. A project
-/// that doesn't land by pull request has none to read.
-pub fn close(root: &Path, config: &Config) -> Vec<String> {
+/// say: one per run closed, one per run whose wait for its merge is over
+/// unmerged (its start is in `over`, for [`crate::plan::wave`]), and one for
+/// a read that failed. A project that doesn't land by pull request has none
+/// to read.
+pub fn close(root: &Path, config: &Config) -> Read {
+    let failed = |e: &str| Read {
+        notes: vec![unread(e)],
+        ..Read::default()
+    };
     if config.land.to != Target::PullRequest {
-        return Vec::new();
+        return Read::default();
     }
     let store = match Store::open(root) {
         Ok(store) => store,
-        Err(e) => return vec![unread(&e)],
+        Err(e) => return failed(&e),
     };
     let runs = match store.events() {
         Ok(events) => runs(root, &events),
-        Err(e) => return vec![unread(&e)],
+        Err(e) => return failed(&e),
     };
     if runs.is_empty() {
-        return Vec::new();
+        return Read::default();
     }
-    let (found, mut notes) = match &config.land.pr_state {
+    let found = match &config.land.pr_state {
         Some(line) => by_pr_state(root, config, line, &runs),
         None => match by_gh(root) {
-            Some(Ok(prs)) => (merged_at_tip(&runs, &prs), Vec::new()),
-            Some(Err(e)) => (Vec::new(), vec![unread(&e)]),
-            None => (Vec::new(), Vec::new()),
+            Some(Ok(prs)) => listed(root, &runs, &prs),
+            Some(Err(e)) => return failed(&e),
+            None => return Read::default(),
         },
     };
-    if found.is_empty() {
-        return notes;
+    let mut read = Read::default();
+    match found.failed.as_slice() {
+        [] => {}
+        [only] => read.notes.push(unread(only)),
+        [first, rest @ ..] => read
+            .notes
+            .push(unread(&format!("{first}; and {} more", rest.len()))),
     }
-    notes.extend(finish(root, &store, &found));
-    notes
+    if !found.merged.is_empty() {
+        read.notes.extend(finish(root, &store, &found.merged));
+    }
+    for (run, why) in found.over {
+        read.notes.push(format!(
+            "{}'s run {} waits for a merge that won't come: {why}; it is offered again",
+            run.item, run.start
+        ));
+        read.over.insert(run.start);
+    }
+    read
 }
 
 /// [`close`], its notes said on stderr: for a command whose answer has no
-/// notes of its own.
-pub fn say(root: &Path, config: &Config) {
-    for note in close(root, config) {
+/// notes of its own. Returns [`Read::over`].
+pub fn say(root: &Path, config: &Config) -> BTreeSet<String> {
+    let read = close(root, config);
+    for note in read.notes {
         eprintln!("shuyi-crew: {note}");
     }
+    read.over
 }
 
 /// The note for a read that failed.
@@ -121,6 +171,7 @@ fn runs(root: &Path, events: &[crate::store::Event]) -> Vec<Run> {
                 item: item.clone(),
                 branch: branch.clone(),
                 tip,
+                waits: waits(events, s) == Some(Waits::Merge),
             })
         })
         .collect()
@@ -144,15 +195,66 @@ fn commit(root: &Path, rev: &str) -> Option<String> {
 /// The runs whose pull request merged at their tip, each with the `why`
 /// of its `finish`: by `gh`'s list, the merged head's commit is the
 /// branch's local tip.
-fn merged_at_tip(runs: &[Run], prs: &[MergedPr]) -> Vec<(Run, String)> {
+fn merged_at_tip(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, String)> {
     runs.iter()
         .filter_map(|run| {
             let pr = prs
                 .iter()
-                .find(|pr| pr.branch == run.branch && pr.oid == run.tip)?;
+                .find(|pr| pr.merged && pr.branch == run.branch && pr.oid == run.tip)?;
             Some((run.clone(), why(&pr.url, &run.tip)))
         })
         .collect()
+}
+
+/// The runs that wait for a merge `prs`, `gh`'s list, says won't come, each
+/// with why: the branch's pull request closed unmerged at its local tip, or
+/// merged at another commit. One that merged at the tip is
+/// [`merged_at_tip`]'s.
+fn unmerged(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, String)> {
+    runs.iter()
+        .filter(|run| run.waits)
+        .filter_map(|run| {
+            let own = |pr: &&EndedPr| pr.branch == run.branch;
+            if prs
+                .iter()
+                .filter(own)
+                .any(|pr| pr.merged && pr.oid == run.tip)
+            {
+                return None;
+            }
+            let pr = prs
+                .iter()
+                .filter(own)
+                .find(|pr| pr.merged || pr.oid == run.tip)?;
+            let how = if pr.merged {
+                "merged without the branch's tip"
+            } else {
+                "closed unmerged"
+            };
+            Some((run.clone(), format!("pull request {} {how}", pr.url)))
+        })
+        .collect()
+}
+
+/// What `gh`'s list `prs` says of `runs`. A branch may have an open pull
+/// request beside one that ended: that one's merge is still to come, so the
+/// open ones are read too before a wait is over, and only then.
+fn listed(root: &Path, runs: &[Run], prs: &[EndedPr]) -> Found {
+    let mut found = Found {
+        merged: merged_at_tip(runs, prs),
+        over: unmerged(runs, prs),
+        failed: Vec::new(),
+    };
+    if !found.over.is_empty() {
+        match others::open_branches(root) {
+            Ok(open) => found.over.retain(|(run, _)| !open.contains(&run.branch)),
+            Err(e) => {
+                found.over.clear();
+                found.failed.push(e);
+            }
+        }
+    }
+    found
 }
 
 /// A `finish`'s `why`: the pull request, and where its merge was seen.
@@ -161,29 +263,24 @@ fn why(pr: &str, tip: &str) -> String {
     format!("pull request {pr} merged, seen at the branch's tip {short}; closed by `shuyi-crew`")
 }
 
-/// The merged pull requests `gh` lists, where `origin` is on GitHub;
+/// The merged and closed pull requests `gh` lists, where `origin` is on GitHub;
 /// `None` where there is no such `origin`, so nothing to read.
-fn by_gh(root: &Path) -> Option<Result<Vec<MergedPr>, String>> {
+fn by_gh(root: &Path) -> Option<Result<Vec<EndedPr>, String>> {
     let url = git::text(root, &["remote", "get-url", refs::REMOTE]).ok()?;
-    url.contains("github.com").then(|| others::merged(root))
+    url.contains("github.com").then(|| others::ended_prs(root))
 }
 
 /// The runs `land.pr_state` says merged, where the branch's local tip is
 /// proven to be what merged: it is on the main it lands on, or `gh`'s list
 /// has it as the merged head. A tip only pushed proves nothing: a branch
-/// pushed to again after its merge still answers `merged`. Every look
-/// shares one network deadline, and the failed ones are one note.
-fn by_pr_state(
-    root: &Path,
-    config: &Config,
-    line: &str,
-    runs: &[Run],
-) -> (Vec<(Run, String)>, Vec<String>) {
+/// pushed to again after its merge still answers `merged`. A run that waits
+/// for its merge waits no more once the answer is `closed`, or `merged` with
+/// its tip not proven to be in. Every look shares one network deadline.
+fn by_pr_state(root: &Path, config: &Config, line: &str, runs: &[Run]) -> Found {
     let main = target_main(config);
     let end = Instant::now() + Duration::from_secs(deadline::get().network_git);
-    let mut found = Vec::new();
+    let mut found = Found::default();
     let mut unproven: Vec<Run> = Vec::new();
-    let mut failed: Vec<String> = Vec::new();
     for run in runs {
         if !plain_branch(&run.branch) {
             continue;
@@ -192,7 +289,12 @@ fn by_pr_state(
         match state(root, &command, end) {
             PrState::Merged => {}
             PrState::Unknown(e) => {
-                failed.push(e);
+                found.failed.push(e);
+                continue;
+            }
+            PrState::Closed if run.waits => {
+                let why = "`land.pr_state` says its pull request closed unmerged".to_owned();
+                found.over.push((run.clone(), why));
                 continue;
             }
             _ => continue,
@@ -203,27 +305,33 @@ fn by_pr_state(
             // A `finish`'s why is bounded; a branch's name isn't.
             let name = run.branch.get(..200).unwrap_or(&run.branch);
             let pr = format!("of `{name}` (`land.pr_state`: merged)");
-            found.push((run.clone(), why(&pr, &run.tip)));
+            found.merged.push((run.clone(), why(&pr, &run.tip)));
         } else {
             unproven.push(run.clone());
         }
     }
     if !unproven.is_empty() {
-        match by_gh(root) {
-            Some(Ok(prs)) => found.extend(merged_at_tip(&unproven, &prs)),
-            Some(Err(e)) => failed.push(e),
-            None => {}
+        let merged = match by_gh(root) {
+            Some(Ok(prs)) => Some(merged_at_tip(&unproven, &prs)),
+            Some(Err(e)) => {
+                found.failed.push(e);
+                None
+            }
+            None => Some(Vec::new()),
+        };
+        if let Some(merged) = merged {
+            let past = unproven
+                .into_iter()
+                .filter(|run| run.waits && !merged.iter().any(|(m, _)| m == run))
+                .map(|run| {
+                    let why = "its pull request merged without the branch's tip".to_owned();
+                    (run, why)
+                });
+            found.over.extend(past);
+            found.merged.extend(merged);
         }
     }
-    let notes = match failed.as_slice() {
-        [] => Vec::new(),
-        [first, rest @ ..] => vec![unread(&if rest.is_empty() {
-            first.clone()
-        } else {
-            format!("{first}; and {} more", rest.len())
-        })],
-    };
-    (found, notes)
+    found
 }
 
 /// What `command`, a `land.pr_state`, answers by `end`.
@@ -304,15 +412,54 @@ mod tests {
             item: format!("i{start}"),
             branch: branch.to_owned(),
             tip: tip.to_owned(),
+            waits: false,
         }
     }
 
-    fn pr(branch: &str, oid: &str) -> MergedPr {
-        MergedPr {
+    fn pr(branch: &str, oid: &str) -> EndedPr {
+        EndedPr {
             branch: branch.to_owned(),
             url: format!("https://github.com/o/r/pull/{branch}"),
             oid: oid.to_owned(),
+            merged: true,
         }
+    }
+
+    // Ticket 0195: a run that waits for its merge waits no more once its
+    // pull request closed unmerged at its tip, or merged without it. One
+    // whose tip merged, one closed at an earlier tip, and one that doesn't
+    // wait are none of these.
+    #[test]
+    fn a_wait_is_over_when_its_pull_request_ended_without_its_tip() {
+        let waits = |start: &str, branch: &str| Run {
+            waits: true,
+            ..run(start, branch, "tip")
+        };
+        let closed = |branch: &str, oid: &str| EndedPr {
+            merged: false,
+            ..pr(branch, oid)
+        };
+        let runs = [
+            waits("E1", "closed"),
+            waits("E2", "past"),
+            waits("E3", "in"),
+            waits("E4", "earlier"),
+            waits("E5", "open"),
+            run("E6", "unfinished", "tip"),
+        ];
+        let prs = [
+            closed("closed", "tip"),
+            pr("past", "before"),
+            closed("in", "tip"),
+            pr("in", "tip"),
+            closed("earlier", "before"),
+            closed("unfinished", "tip"),
+        ];
+        let over = unmerged(&runs, &prs);
+        let starts: Vec<&str> = over.iter().map(|(r, _)| r.start.as_str()).collect();
+        assert_eq!(starts, ["E1", "E2"], "{over:?}");
+        assert!(over[0].1.contains("closed unmerged"), "{over:?}");
+        assert!(over[1].1.contains("without the branch's tip"), "{over:?}");
     }
 
     // Ticket 0183: a run whose pull request merged at its local tip is

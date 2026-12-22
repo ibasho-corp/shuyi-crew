@@ -36,6 +36,7 @@ use crate::store::{
     Event, GivenBranch, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer,
     claimed_while_idle, open_starts, session_of, start_item, takes, unlaunched,
 };
+use crate::waiting::Waiting;
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -230,6 +231,9 @@ pub struct StepV1 {
     /// The idle runs the plan offers again (a session ended with the start
     /// open): resume one as the conduct skill's journal-event table says.
     pub resume: Vec<LaunchRow>,
+    /// The runs that only wait, for their pull request's merge or the land
+    /// lock (ticket 0195): no slot, no `resume` row, nothing to do for one.
+    pub waiting: Vec<Waiting>,
     /// The starts a `step` made whose worker's handle isn't journaled, on
     /// a harness whose sessions can be listed: each row's `before` says to
     /// list them first. A session working in the row's worktree is its
@@ -500,6 +504,7 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             r.prompt
         ));
     }
+    lines.extend(waiting_line(&answer.waiting));
     for r in &answer.unlaunched {
         let before = r.before.as_deref().map_or(String::new(), |b| {
             format!(" First: {}", crate::prose::short(b, 300))
@@ -552,6 +557,7 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
         for (kind, n) in [
             ("launches", answer.launches.len()),
             ("to resume", answer.resume.len()),
+            ("waiting", answer.waiting.len()),
             ("unlaunched", answer.unlaunched.len()),
             ("to ask about", answer.ask.len()),
             ("detached", answer.detached.len()),
@@ -571,6 +577,31 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
         )]
     };
     crate::prose::bounded(lines, over).join("\n")
+}
+
+/// The prose's one line on the runs that only wait (ticket 0195).
+fn waiting_line(waiting: &[Waiting]) -> Option<String> {
+    // Each wait once, its items beside each other: a queue names its lock's
+    // holder one time, and no item is cut off.
+    let mut waits: Vec<(String, Vec<&str>)> = Vec::new();
+    for w in waiting {
+        let text = w.text();
+        match waits.iter_mut().find(|(t, _)| *t == text) {
+            Some((_, items)) => items.push(&w.item),
+            None => waits.push((text, vec![&w.item])),
+        }
+    }
+    let each: Vec<String> = waits
+        .iter()
+        .map(|(text, items)| {
+            format!(
+                "{} for {}",
+                items.join(", "),
+                crate::prose::short(text, 300)
+            )
+        })
+        .collect();
+    (!each.is_empty()).then(|| format!("waiting, nothing to do: {}", each.join("; ")))
 }
 
 /// The answer as the one line it is printed as.
@@ -652,10 +683,13 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         answer.notes.push(note);
     }
     // A run whose pull request merged holds no slot (ticket 0183).
-    answer.notes.extend(crate::merged::close(root, config));
+    let merges = crate::merged::close(root, config);
+    answer.notes.extend(merges.notes);
     remove_landed(root, &store, &mut answer)?;
 
-    let planned = plan::wave(root, config, args.agents, None)?;
+    let planned = plan::wave(root, config, args.agents, None, Some(&merges.over))?;
+    answer.notes.extend(planned.notes.iter().cloned());
+    answer.waiting.clone_from(&planned.waiting);
     plan::write_pane(root, &planned);
     let listing = course::listing(root, config)?;
     let starter = Starter {
@@ -675,7 +709,8 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
-        match starter.start(&item, speculative, scored) {
+        let turn = planned.turn.as_ref().filter(|t| t.item == item);
+        match starter.start(&item, turn.map(|t| t.start.as_str()), speculative, scored) {
             Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
                 answer.notes.extend(row.note.take());
@@ -1263,11 +1298,13 @@ struct Starter<'a> {
 }
 
 impl Starter<'_> {
-    /// Starts `item`: its idle run resumed, or its worktree and branch
+    /// Starts `item`: its idle run resumed (that of the start `turn`, when
+    /// it is that run's turn at the land lock), or its worktree and branch
     /// made and its start journaled.
     fn start(
         &self,
         item: &str,
+        turn: Option<&str>,
         speculative: bool,
         scored: &[ScoredAgainst],
     ) -> Result<Started, String> {
@@ -1275,7 +1312,8 @@ impl Starter<'_> {
         let open = open_starts(&events);
         if let Some(start) = open
             .iter()
-            .find(|s| start_item(s).map(String::as_str) == Some(item))
+            .filter(|s| start_item(s).map(String::as_str) == Some(item))
+            .find(|s| turn.is_none_or(|turn| s.id == turn))
         {
             let ended = last_end(&events, start);
             return self

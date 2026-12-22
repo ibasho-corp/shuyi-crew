@@ -353,7 +353,8 @@ safe to repeat, run in the conductor's background:
    send: a prompt of one line (`/work-ticket <item>` and the file of the
    worker's brief, which it writes to the store's `briefs/<start>.md`,
    the data line its first line after the command), so the conductor
-   writes nothing of its own into a launch, and little; the idle runs the plan offers again (`resume`), the starts
+   writes nothing of its own into a launch, and little; the idle runs the plan offers again (`resume`), the runs that only wait
+   (`waiting`, ticket 0195), the starts
    it made that have no handle yet (`unlaunched`), and what it removed,
    kept or didn't start.
 
