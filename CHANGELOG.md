@@ -10,6 +10,12 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A landed item is never offered again (0182): `plan`, `step`, `status`
+  and `course` drop an item the journal says landed, with no start
+  since, whatever the project's `items` and `graph` still list (a
+  checkout behind its main), and say so in one note each; `course
+  --report` counts it landed, never ready to run, and counts the items
+  being worked on. A new `journal start` opens it again.
 - A detached landing's result belongs to its run (0175). `land
   --detach` admits under the same store lock as the `detached-start` it
   journals, so a second one at once starts nothing and names the first;

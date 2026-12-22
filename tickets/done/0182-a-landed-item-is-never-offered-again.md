@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0182 — A landed item is never offered again
@@ -84,19 +84,19 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A course of two items on a temp project whose fake `items` keeps
+- [x] A course of two items on a temp project whose fake `items` keeps
       listing both after one has `finish landed`: `step` neither
       launches nor lists the landed one in `not_started`, `plan` doesn't
       plan it, `status`'s `next` line doesn't name it, and each says
       once that it is landed (`tests/conduct.rs`). On today's `main`
       `step` offers it. This is the regression test named on the
       completion notes' `Guard:` line.
-- [ ] With both landed and still listed, `course --report` says
+- [x] With both landed and still listed, `course --report` says
       "Landed 2 of 2" and "nothing is left open", and never "ready to
       run" (`tests/course.rs`).
-- [ ] A landed item given a new `journal start` by hand is planned
+- [x] A landed item given a new `journal start` by hand is planned
       again (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -109,11 +109,42 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`plan::wave`, which `plan`, `step`, `status`, `course`, the end report
+and the stop hook all plan with, drops each item the journal says landed
+(`plan::landed_items`) from the project's `items` and `graph` alike, with
+one note on stderr for each that `items` lists. It drops them twice: before
+any `footprint` runs, and again from the journal the plan is made from,
+for an item that lands while the project's commands run.
+
+Choices a reader wouldn't expect:
+- Scope says "last finish is `landed`"; here a landing stands until a
+  `start` of the item follows it. Another run's later end (a stale
+  duplicate `abandoned`) would else offer the landed item again.
+- The `graph` is filtered too: a landed course item that `items` no
+  longer lists but `graph` does was held, and so counted as waiting on
+  other work.
+- `course`'s answer says `landed at E<n>` for a landed item its goal
+  names; without that, an item neither planned nor held read `running`.
+- The end report has one more count, "are being worked on": an item with
+  an open run was in none of the counts, so a landed item started again
+  would have left "nothing is left open". Its "ready to run" counts only
+  the course's items, as its held ones did, so `--fill`'s are out.
+
+- `tests/plan.rs`'s claim test expected a landed item to be planned again
+  beside its kept claim: its expectation was the bug, and is changed.
+
+An item that waits on a landed one stays held while the checkout is
+behind: the project's `items` doesn't list it as ready yet. Bringing the
+checkout up to date is 0134's.
+
+Coordinated: told 0181 (`ac183544287310b92`) before the first edit; it
+shares only `CHANGELOG.md` and lands first, and this merges `main` after
+it and keeps both lines.
+
+Follow-ups: none.
+
+Guard: `a_landed_item_still_listed_is_offered_by_no_command` in
+`crates/shuyi-crew/tests/conduct.rs`, with
+`the_end_report_counts_a_landed_item_still_listed_as_landed` and
+`a_landed_item_started_again_by_hand_is_planned_again` in
+`crates/shuyi-crew/tests/course.rs`; all three fail on the code before.
