@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0192 — A course's step reads only the course
@@ -98,19 +98,19 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a course of 3 items, `step` runs `footprint` the same number
+- [x] With a course of 3 items, `step` runs `footprint` the same number
       of times, and gives `conflicts` the same ids, with 10 ready items
       off the course and with 200 (a test that counts the calls: the
       guard).
-- [ ] The same holds for `course`, `course --add`, `status` and `plan`.
-- [ ] For the same project, what is planned to run, to run as
+- [x] The same holds for `course`, `course --add`, `status` and `plan`.
+- [x] For the same project, what is planned to run, to run as
       speculative and to be held on the course, with every why, is what
       reading every footprint gives, a live run off the course included.
-- [ ] With `--fill`, and with no course, the plan is today's.
-- [ ] On Shuyi Engine, or a clone of it, a `step` that starts at most
+- [x] With `--fill`, and with no course, the plan is today's.
+- [x] On Shuyi Engine, or a clone of it, a `step` that starts at most
       one worker answers within 60 s; the notes give the measured time.
       While a course runs on the engine, measure on a clone.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -123,4 +123,42 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Done as Scope says. Measured on 2026-12-22 on a throwaway clone of Shuyi
+Engine (its `main` at 22bee355d, 520 ready items, its own git directory
+and origin), a course of six items, the machine building for others
+meanwhile:
+
+| Call | Before | After |
+|---|---|---|
+| `course` (six items) | not run | 30.1 s |
+| `step`, starting one worker | not run (8 min 12 s on the engine, Context) | 27.5 s |
+| `step`, starting none | not run | 44.2 s |
+| `plan`, one live run | 935.8 s | 46.1 s |
+
+The two `plan --json` answers, 520 items with one live run, are the same
+byte for byte.
+
+What a reader might not expect:
+- The read after the project's commands can ask for more: a run that
+  started, or a course that changed, meanwhile has its footprints read in
+  one more turn, and `conflicts` is run again with them.
+- `plan` fails for want of any footprint only when every ready item was
+  read and none could be. A course whose own footprints all fail, beside
+  ready items off it, is held `no-footprint`, as it was when one of those
+  others had a footprint.
+- A shared resource takes the strictest kind the footprints read give it.
+  A project that gives one resource two kinds in two items' footprints
+  could see the other kind when only an item off the course names the
+  stricter; `docs/shuyi-crew-ron.md` says so.
+
+Guard: `a_courses_calls_read_the_same_footprints_whatever_is_ready_off_it`
+(`tests/course.rs`) counts the calls of `course`, `course --add`, `plan`,
+`status` and `step` beside 10 and 200 ready items off the course; the
+watcher's step is `step`'s own code. The plan staying the same is
+`the_courses_footprints_alone_give_the_plan_every_footprint_gives`
+(`plan.rs`), over 200 made-up graphs.
+
+Coordinated: told 0127 (`ac592d46a68fa4f6b`) and 0143 (`local_a58cc640-0a6c-41c1-8a21-53b28cbcf34b`) before the first edit
+Coordinated: 0127 (only `CHANGELOG.md` shared, one bullet each; no shared piece, first finished lands first)
+
+Follow-ups: none.
