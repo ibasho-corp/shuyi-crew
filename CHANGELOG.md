@@ -36,6 +36,12 @@ section (`docs/releasing.md`).
   word it doesn't know is passed over like a word with no argument
   there, named once in the answer's `notes` (`harness launch`: its
   `note`); only a pair with no member mapped is refused.
+- `land` pushes only fast-forwards (0181), so a project whose pre-push
+  hook refuses a forced update lands through it: each record of the
+  land ref written while it is held is a child of the one it replaces,
+  and a branch `origin` already has at a commit a rebase would leave
+  out takes `main` by a merge instead. No push that carries code skips
+  the hooks.
 - Runs talk while they work (3730, `docs/messages.md`): `shuyi-crew
   say`, `reply` (overlap, tell-me, concern, ack), `choice`, `agree` and
   `post` journal `intent`, `reply`, `choice`, `agree` and `note` events
