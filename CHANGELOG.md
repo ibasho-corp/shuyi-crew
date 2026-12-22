@@ -8,8 +8,49 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
+
+One session sets a course and runs its tickets and their blockers in
+waves until nothing is ready. The first release that holds Shuyi Studio,
+the plugin that draws the course beside the chat and holds its claims.
+
 ### `shuyi-crew`
 
+- A course (3732, `docs/course.md`): `shuyi-crew course <goal>` unfolds
+  a milestone or ids of the project's new `commands.graph` into those
+  items and every item they wait on, in waves; `plan` takes them first
+  and, without `--fill`, nothing off the course; `course --report` and
+  `--end`. `mode hands-off|attended` holds or asks what needs the user,
+  `retry` hands out the next fix attempt up to `retry.bound` (2 by
+  default), `clear-failed` lets a failed item run again, and `land`
+  refuses a sign-off item until `sign-off` records the user's yes at its
+  patch.
+- `status --pane --json` is Shuyi Studio's whole snapshot, read from the
+  store alone: each run's state, and the groups and lines the conductor
+  sets with `shuyi-crew groups`, under a read id (0045).
+- `shuyi-crew hook <harness> <event>` is the one command Studio's hooks
+  call: it claims what a `git commit` stages and checks an edit's path
+  against other runs' claims, in Claude Code's, Codex's or Grok Build's
+  JSON, and says nothing without a `shuyi-crew.ron` (0044). `claim
+  --check` says whether a claim would be granted and makes none, `claim
+  --staged` takes `--json`, `land` refuses a branch that changed a path
+  another live run holds, and `studio install` prints the line that
+  installs Studio.
+- `plan` notes an item whose footprint names no path and no resource
+  (0022).
+- Shuyi Studio's pane and map in Claude Code (0096, 0099, 0103, 0108,
+  0109, 0119, 0153, 0155, 0156, 0161): a room per group, sized so every
+  desk can be clicked, its title counting the workers at work and those
+  that need you; a legend of the states in use; "Up next" below. A run
+  the user's own session works opens too, where the app can open a
+  session in a split view. "How much I ask you" is a slider on the
+  desktop and buttons elsewhere, showing director by default: setting
+  it puts "Set the level to …" in the chat, and Shuyi Crew doesn't yet
+  store or apply a level.
+- Teammates get only released versions of Shuyi Studio: once this
+  release is tagged, the marketplace names the plugin at the tag (0117).
+- Studio's `conduct` skill is the only copy of the conductor's steps
+  (0083, 0085).
 - A run that only waits takes no worker slot (0195). `journal finish
   <item> ended-unfinished --waits merge|lock` says that a run's part is
   done and it waits for its pull request's merge or for the land lock; an
@@ -180,7 +221,7 @@ section (`docs/releasing.md`).
   re-read about once a second; without a `shuyi-crew.ron` it offers no
   tool and an empty line. Shuyi Studio's folder now holds Codex's
   manifest (`plugin.json`), its server (`mcp.json`) and its hooks
-  (`hooks/codex.json`, each `shuyi-crew hook codex PreToolUse`), and
+  (`hooks/codex.json`, each calling `shuyi-crew hook codex <event>`), and
   `harness codex` its cells as re-checked (0048).
 - `shuyi-crew journal --handoff` prints a worker's state, written from
   the journal and the claims, never the chat, and keeps it beside the
@@ -249,12 +290,12 @@ section (`docs/releasing.md`).
   `sources` is newer, it says the build is older than its sources and
   runs it. `--version`, the help and `studio` always answer for the
   installed program (0115).
-- Shuyi Studio installs in one step and installs `shuyi-crew` itself: its
-  band offers *Install Shuyi Crew <version>* where it isn't there and
+- In Claude Code, Shuyi Studio installs in one step and installs
+  `shuyi-crew` itself: its band offers *Install Shuyi Crew <version>* where it isn't there and
   *Update Shuyi Crew to <version>* where it is older than the plugin, one
   press each (`cargo install shuyi-crew --version <plugin's> --locked`);
   it names rustup.rs where cargo is missing and shows cargo's last line
-  where the install fails. Its hooks start through git and the plugin's
+  where the install fails. Its Claude Code hooks start through git and the plugin's
   `hooks/rail.sh`, which exits 0 and prints nothing until `shuyi-crew` is
   installed, so no hook fails before. A copy installed from the
   marketplace asks once for its auto-update, and the plugin has an icon
@@ -403,12 +444,23 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew-plan`
 
-- Attended, `plan` no longer holds an item that needs a decision, a
-  setup or a sign-off with `Code::Human`: it is offered to run as any
-  other, and its worker asks the user in its own session. Hands-off
-  still holds it with `Code::HandsOff`. `PaneRun::at_work` says whether
-  a session is at work on a run, and `Signals::question` also reads a
-  worker's own question (0089).
+- A course (3732): `unfold` is a goal's items and every open item they
+  wait on, in waves; `Params` takes the `Course`, the user's
+  `Attention`, the failed and signed-off items; `Item` says whether it
+  needs the user (`Human`) or is parked. New codes: `Parked`, `Failed`,
+  `OffCourse` and, hands-off, `HandsOff`. Attended, an item that needs a
+  decision, a setup or a sign-off is offered to run, and its worker asks
+  the user in its own session (0089).
+- The pane (0045): `pane()` builds the snapshot, with its groups, lines
+  and counts, and `check_plain` refuses a string a user reads that holds
+  an id, a branch, a path or a hold code. A run names its session
+  (0086), this worktree's run is named (0080), `at_work` says whether a
+  session is at work on it (0089, 0186), and a landed count holds across
+  a course set again (0156).
+- A speculative item's `Soft` edge says `scored against`, no longer
+  `lands after` (0125).
+- `paths_overlap` is public: whether two footprint entries can name one
+  file (0111).
 
 ## 0.2.0 — the loop, fixed and hardened
 

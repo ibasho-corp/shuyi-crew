@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "shuyi-crew"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ctrlc",
  "jsonschema",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "shuyi-crew-plan"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ron",
  "serde",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "serde",
