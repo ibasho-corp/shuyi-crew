@@ -156,7 +156,8 @@ Choices a reader wouldn't expect:
   worktree's root: a run started with an older brief writes one. Its name
   moved to `report.rs`, which `land`'s refusal reads too.
 - With the ids now known, 0073 and 0143 name 0137 for its placeholder and
-  0074 names `engine#4063` for its own.
+  0074 names `engine#4063` for its own; the xtask test that pinned 0074's
+  placeholder pins the id in its `blocked_by`.
 
 Coordinated: no peers
 
