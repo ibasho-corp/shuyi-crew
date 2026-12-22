@@ -1,7 +1,9 @@
 //! `shuyi-crew plan`: what can run now. It runs the project's `items`,
-//! then `footprint` for each item, then `conflicts` once for all of them;
-//! reads the live runs from the store, under its lock; and hands the
-//! planner the graph, the runs and the cap.
+//! then `footprint` for each item, then `conflicts` once for all of them
+//! (with a course in force and no `--fill`, only for the course's items
+//! and those a live run works, ticket 0192); reads the live runs from the
+//! store, under its lock; and hands the planner the graph, the runs and
+//! the cap.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -120,6 +122,11 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
 /// kept): the project's `items`, each one's `footprint`, `conflicts` once
 /// for all, and the live runs from the store, under its lock.
 ///
+/// With a course in force and no `--fill`, only the footprints of the
+/// course's items and of those a live run works are read, and `conflicts`
+/// is given those alone ([`to_read`]): the planner holds any other item
+/// `off-course` before it looks at either (ticket 0192).
+///
 /// An item whose footprint can't be read is held (`no-footprint`) and the
 /// others planned; when none can be, it is an error. A pair `conflicts`
 /// gives no row, and a run whose branch or worktree is gone, are said on
@@ -147,46 +154,35 @@ pub fn wave(
             titles.insert(item.id.clone(), title.clone());
         }
     }
-    drop_landed(&Store::open(root)?.events()?, &mut ids, &mut listing);
-    let on_course = |events: &[Event]| {
-        course::now(events).is_some_and(|c| !c.items.is_empty())
-            || !course::worked(events).is_empty()
-    };
-    if ids.is_empty() {
-        let (live, events, _) = live_runs(root)?;
-        if listing.is_none() || !on_course(&events) {
-            return Ok(Planned {
-                plan: shuyi_crew_plan::Plan::new(),
-                cap: None,
-                live,
-                events,
-                ready: ids,
-                titles,
-                scored: BTreeMap::new(),
-            });
-        }
+    let (live, events, refused) = live_runs(root)?;
+    drop_landed(&events, &mut ids, &mut listing);
+    let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
+        || !course::worked(&events).is_empty();
+    if ids.is_empty() && (listing.is_none() || !on_course) {
+        return Ok(Planned {
+            plan: shuyi_crew_plan::Plan::new(),
+            cap: None,
+            live,
+            events,
+            ready: ids,
+            titles,
+            scored: BTreeMap::new(),
+        });
     }
 
-    let (mut items, mut no_footprint) = if ids.is_empty() {
-        (Vec::new(), Vec::new())
-    } else {
-        footprints(root, &commands.footprint, &ids, &elsewhere)?
-    };
-    // The checkout's `conflicts` doesn't know an item only its branch
-    // carries: its pairs are left to the footprints.
-    let given: Vec<String> = items
-        .iter()
-        .map(|(id, _)| id.clone())
-        .filter(|id| !elsewhere.contains_key(id))
-        .collect();
-    let conflicts = conflicts_of(root, &commands.conflicts, &given)?;
-
-    let (live, events, refused) = live_runs(root)?;
-    // One that landed while the project's commands ran is no longer live:
-    // the journal the plan is made from drops it too.
-    let landed = drop_landed(&events, &mut ids, &mut listing);
-    items.retain(|(id, _)| !landed.contains_key(id));
-    no_footprint.retain(|(id, _)| !landed.contains_key(id));
+    let Answered {
+        items,
+        no_footprint,
+        conflicts,
+        seen: (live, events, refused),
+    } = answered(
+        root,
+        config,
+        &elsewhere,
+        (live, events, refused),
+        &mut ids,
+        &mut listing,
+    )?;
     let planning = Planning::read(root, config, listing, &events);
     for note in gone_runs(root)? {
         eprintln!("shuyi-crew: {note}");
@@ -201,7 +197,8 @@ pub fn wave(
         .into_iter()
         .filter(|r| !planning.awaiting.contains(&r.item.0))
         .collect();
-    let (mut graph, by_branch) = wave::refusals(wave::graph(&items, &live), &refused, &running);
+    let graph = graph_of(&ids, &items, &no_footprint, &live);
+    let (mut graph, by_branch) = wave::refusals(graph, &refused, &running);
     let (planned_items, not_ready) = planning.items(std::mem::take(&mut graph.items));
     graph.items = planned_items;
     let problems = shuyi_crew_plan::check(&graph);
@@ -240,6 +237,117 @@ pub fn wave(
         ready: ids,
         titles,
     })
+}
+
+/// What the project's commands answered for the items a plan reads
+/// ([`to_read`]), and the store as read after them.
+struct Answered {
+    /// The items with their footprints.
+    items: Vec<(String, Footprint)>,
+    /// Those whose footprint can't be read, each with why.
+    no_footprint: Vec<(String, String)>,
+    /// `conflicts`' answer for the items.
+    conflicts: Conflicts,
+    /// The live runs, the journal and the open refused claims.
+    seen: Seen,
+}
+
+/// Runs the project's `footprint` for each of `ids` the plan reads, then
+/// `conflicts` once for all of them, `seen` the store as read before. An
+/// item that lands meanwhile is dropped from `ids` and `listing`.
+fn answered(
+    root: &Path,
+    config: &Config,
+    elsewhere: &BTreeMap<String, PathBuf>,
+    seen: Seen,
+    ids: &mut Vec<String>,
+    listing: &mut Option<GraphV1>,
+) -> Result<Answered, String> {
+    let commands = &config.commands;
+    let (mut live, mut events, mut refused) = seen;
+    let (mut items, mut no_footprint): Footprints = (Vec::new(), Vec::new());
+    let mut conflicts = Conflicts { pairs: Vec::new() };
+    // The store is read again after the project's commands: a run that
+    // started, or a course that changed, meanwhile has its footprints read
+    // in one more turn. Each turn reads an item not read yet, so it ends.
+    let wanted = loop {
+        let wanted = to_read(ids, &events, &live);
+        let new: Vec<String> = wanted
+            .iter()
+            .filter(|id| !items.iter().any(|(i, _)| i == *id))
+            .filter(|id| !no_footprint.iter().any(|(i, _)| i == *id))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            break wanted;
+        }
+        let (more, unreadable) = footprints(root, &commands.footprint, &new, elsewhere);
+        items.extend(more);
+        no_footprint.extend(unreadable);
+        if let Some((_, first)) = no_footprint.first()
+            && no_footprint.len() == ids.len()
+        {
+            return Err(format!(
+                "no ready item has a footprint, so nothing can be planned: {first}"
+            ));
+        }
+        // The checkout's `conflicts` doesn't know an item only its branch
+        // carries: its pairs are left to the footprints.
+        let given: Vec<String> = items
+            .iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| !elsewhere.contains_key(id))
+            .collect();
+        conflicts = conflicts_of(root, &commands.conflicts, &given)?;
+
+        (live, events, refused) = live_runs(root)?;
+        // One that landed while the project's commands ran is no longer
+        // live: the journal the plan is made from drops it too.
+        let landed = drop_landed(&events, ids, listing);
+        items.retain(|(id, _)| !landed.contains_key(id));
+        no_footprint.retain(|(id, _)| !landed.contains_key(id));
+    };
+    no_footprint.retain(|(id, _)| wanted.contains(id));
+    Ok(Answered {
+        items,
+        no_footprint,
+        conflicts,
+        seen: (live, events, refused),
+    })
+}
+
+/// The items of `ids`, in their order, whose footprints a plan needs: with
+/// a course in force and no `--fill`, those on it and those a `live` run
+/// works; else every one (ticket 0192).
+fn to_read(ids: &[String], events: &[Event], live: &[LiveRun]) -> Vec<String> {
+    let only = course::now(events).filter(|c| !c.fill).map(|c| c.items);
+    ids.iter()
+        .filter(|id| {
+            only.as_ref()
+                .is_none_or(|only| only.contains(id) || live.iter().any(|r| r.item == **id))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The graph of `items`, each with its footprint, beside the `live` runs,
+/// and of the others of `ids`, the ready ones, whose footprints weren't
+/// read: with none, for the planner to hold them `off-course`. Those of
+/// `no_footprint` are left out ([`shuyi_crew_plan::no_footprint`]).
+fn graph_of(
+    ids: &[String],
+    items: &[(String, Footprint)],
+    no_footprint: &[(String, String)],
+    live: &[LiveRun],
+) -> shuyi_crew_plan::Graph {
+    let mut graph = wave::graph(items, live);
+    graph.items.extend(
+        ids.iter()
+            .filter(|id| !items.iter().any(|(i, _)| i == *id))
+            .filter(|id| !no_footprint.iter().any(|(i, _)| i == *id))
+            .map(|id| shuyi_crew_plan::Item::new(id.as_str())),
+    );
+    graph
 }
 
 /// The items whose work is in, each with its landing's event: a `finish
@@ -410,13 +518,13 @@ fn ready_elsewhere(
 /// command `template` in `root` (in its worktree for an item only its
 /// given branch carries, ticket 0120), and each item whose footprint can't
 /// be read, with why: it is held, never started (what it writes is unknown),
-/// and the others are planned. An error when no item's can be read.
+/// and the others are planned.
 fn footprints(
     root: &Path,
     template: &str,
     ids: &[String],
     elsewhere: &BTreeMap<String, PathBuf>,
-) -> Result<Footprints, String> {
+) -> Footprints {
     let mut items = Vec::new();
     let mut no_footprint: Vec<(String, String)> = Vec::new();
     for id in ids {
@@ -446,12 +554,7 @@ fn footprints(
             }
         }
     }
-    match no_footprint.first() {
-        Some((_, first)) if items.is_empty() => Err(format!(
-            "no ready item has a footprint, so nothing can be planned: {first}"
-        )),
-        _ => Ok((items, no_footprint)),
-    }
+    (items, no_footprint)
 }
 
 /// The project's `conflicts` answer, its command `template`, for `ids`
@@ -833,4 +936,126 @@ fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
         });
     }
     (found, elsewhere)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use shuyi_crew_plan::{Course, ItemId, Running};
+
+    /// The next of a fixed sequence of numbers, under `below`.
+    fn next(state: &mut u32, below: u32) -> u32 {
+        *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (*state >> 16) % below
+    }
+
+    /// A made-up footprint: files out of 12, and shared resources, each
+    /// with the one kind the project gives it.
+    fn made_up(state: &mut u32) -> Footprint {
+        let paths: Vec<Value> = (0..next(state, 3))
+            .map(|_| {
+                let path = format!("src/{}.rs", next(state, 12));
+                json!({"path": path, "planned": false, "reasons": []})
+            })
+            .collect();
+        let kinds = [
+            json!("Exclusive"),
+            json!("Append"),
+            json!({"Ordinary": 200}),
+            json!({"Semantic": 300}),
+        ];
+        let resources: Vec<Value> = kinds
+            .iter()
+            .enumerate()
+            .filter(|_| next(state, 5) == 0)
+            .map(|(n, kind)| json!({"id": format!("r{n}"), "kind": kind, "reasons": []}))
+            .collect();
+        serde_json::from_value(json!({"paths": paths, "resources": resources}))
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Over made-up graphs with live runs on the course and off it, the
+    /// plan that reads only [`to_read`]'s footprints and conflicts is the
+    /// one that reads them all, whole: what runs, what runs as speculative,
+    /// what is held and every why (ticket 0192).
+    #[test]
+    fn the_courses_footprints_alone_give_the_plan_every_footprint_gives() {
+        let (mut ran, mut speculative, mut apart) = (0, 0, 0);
+        for seed in 0..200 {
+            let mut state = seed;
+            let ids: Vec<String> = (1..=24).map(|n| format!("{n:04}")).collect();
+            let all: Vec<(String, Footprint)> = ids
+                .iter()
+                .map(|id| (id.clone(), made_up(&mut state)))
+                .collect();
+            let course: Vec<String> = ids
+                .iter()
+                .filter(|_| next(&mut state, 3) == 0)
+                .cloned()
+                .collect();
+            let mut live: Vec<LiveRun> = Vec::new();
+            for id in &ids {
+                if next(&mut state, 10) == 0 {
+                    live.push(LiveRun {
+                        item: id.clone(),
+                        branch: format!("t{id}"),
+                        claims: vec![(format!("path:src/{}.rs", next(&mut state, 12)), false)],
+                        started: true,
+                    });
+                }
+            }
+            let mut pairs = Vec::new();
+            for (i, a) in ids.iter().enumerate() {
+                for b in &ids[i + 1..] {
+                    if next(&mut state, 8) == 0 {
+                        pairs.push(json!({
+                            "a": a, "b": b, "together": next(&mut state, 2) == 0,
+                            "trusted": next(&mut state, 2) == 0,
+                            "score_permille": next(&mut state, 1000), "reasons": ["made up"],
+                        }));
+                    }
+                }
+            }
+            let conflicts: Conflicts =
+                serde_json::from_value(json!({"pairs": pairs})).unwrap_or_else(|e| panic!("{e}"));
+            let event: Event = serde_json::from_value(json!({
+                "v": 1, "id": "E1", "at": 1, "kind": "course", "goal": "g",
+                "items": course, "fill": false,
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+            let planned = |read: &[String]| {
+                let items: Vec<(String, Footprint)> = all
+                    .iter()
+                    .filter(|(id, _)| read.contains(id))
+                    .cloned()
+                    .collect();
+                let graph = graph_of(&ids, &items, &[], &live);
+                let given: BTreeSet<&str> = read.iter().map(String::as_str).collect();
+                let running: Vec<Running> = wave::running(&live);
+                let params = wave::params(8, wave::verdicts(&conflicts, &given), vec![], vec![])
+                    .with_course(Some(Course::new(
+                        course.iter().map(|i| ItemId::new(i.as_str())).collect(),
+                    )));
+                shuyi_crew_plan::plan(&graph, &running, &params)
+            };
+            let read = to_read(&ids, std::slice::from_ref(&event), &live);
+            assert!(read.len() < ids.len(), "seed {seed} leaves none unread");
+            let plan = planned(&read);
+            assert_eq!(plan, planned(&ids), "seed {seed}");
+            ran += plan.run.len();
+            speculative += plan.speculative.len();
+            apart += plan
+                .held
+                .iter()
+                .filter(|h| h.why.line.contains("apart from"))
+                .count();
+        }
+        // The graphs are worth comparing: each outcome comes up.
+        assert!(
+            ran > 0 && speculative > 0 && apart > 0,
+            "{ran} {speculative} {apart}"
+        );
+    }
 }

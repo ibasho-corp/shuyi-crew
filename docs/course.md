@@ -39,6 +39,13 @@ quotes a fresh read id like every state-changing call
   top-level blocker comes first. Without `--fill`, a ready item off the
   course is held with code `off-course`, and a slot the course can't use
   stays idle; with it, the slot takes the item after the course's own.
+- **Planning reads only the course** without `--fill` (ticket 0192):
+  the project's `footprint` runs for the ready items on the course and
+  for those a live run works, on the course or off it, and `conflicts`
+  is given those alone. So a call's time follows the course's size, not
+  the number of ready items. The others are listed with their titles,
+  held `off-course`, their footprints unread. With `--fill`, every ready
+  item is read, as any could take a slot.
 - **The title and the groups** are the conductor's words, in the user's
   terms: a short title ("3D rendering") and a few groups ("lighting",
   "shadows"), each with its items, which must be on the course. They

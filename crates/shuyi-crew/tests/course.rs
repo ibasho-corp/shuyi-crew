@@ -1660,3 +1660,214 @@ fn a_landed_item_started_again_by_hand_is_planned_again() {
     journal(&dir, n + 1, &stale);
     assert_eq!(plan(&dir, "2")["run"], json!(["0002"]));
 }
+
+// ---- A course's plan reads only the course (0192) -------------------------
+
+/// Makes `dir`'s `footprint` and `conflicts` commands log each call, a line
+/// each, to `.git/calls.log`. The first `footprint` call also appends
+/// `.git/late.jsonl` to the journal, when a test writes one: an event of
+/// another run, journaled while the project's commands run.
+fn logged(dir: &Path) {
+    let (log, late, journal, empty, then) = if cfg!(windows) {
+        (
+            r".git\calls.log",
+            r".git\late.jsonl",
+            r".git\shuyi-crew\journal.jsonl",
+            "type nul",
+            "&",
+        )
+    } else {
+        (
+            ".git/calls.log",
+            ".git/late.jsonl",
+            ".git/shuyi-crew/journal.jsonl",
+            ":",
+            ";",
+        )
+    };
+    let footprint = [
+        format!(">>{log} echo footprint {{id}}"),
+        format!("{}>>{journal}", print_file(".git/late.jsonl")),
+        format!("{empty}>{late}"),
+        print_file("fp/{id}.json"),
+    ]
+    .join(then);
+    let conflicts = [
+        format!(">>{log} echo conflicts {{ids}}"),
+        print_file("conflicts.json"),
+    ]
+    .join(then);
+    let ron = ron(1)
+        .replace(
+            &format!("{:?}", print_file("fp/{id}.json")),
+            &format!("{footprint:?}"),
+        )
+        .replace(
+            &format!("{:?}", ignoring(&print_file("conflicts.json"), "{ids}")),
+            &format!("{conflicts:?}"),
+        );
+    write(dir, "shuyi-crew.ron", &ron);
+    write(dir, ".git/late.jsonl", "");
+    write(dir, ".git/calls.log", "");
+}
+
+/// The calls logged since the last look, each command's in order.
+fn calls(dir: &Path) -> Vec<String> {
+    let log = fs::read_to_string(dir.join(".git/calls.log")).unwrap_or_else(|e| panic!("{e}"));
+    write(dir, ".git/calls.log", "");
+    log.lines().map(|l| l.trim().to_owned()).collect()
+}
+
+/// A project of the three items of a course and `off` ready items off it,
+/// every one launchable, its calls logged.
+fn beside(name: &str, off: usize) -> PathBuf {
+    let dir = folder(name);
+    let ids: Vec<String> = (1..=3 + off).map(|n| format!("{n:04}")).collect();
+    let graph: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({"id": id, "title": format!("item {id}"), "branch": format!("t{id}-x"),
+                   "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"})
+        })
+        .collect();
+    let ready: Vec<&str> = ids.iter().map(String::as_str).collect();
+    project(&dir, &json!({"items": graph}), &ready);
+    logged(&dir);
+    git(&dir, &["commit", "--quiet", "-am", "logged"]);
+    dir
+}
+
+/// The guard: what a course's calls ask of the project's `footprint` and
+/// `conflicts` doesn't grow with the ready items off the course. It counts
+/// calls, never seconds.
+#[test]
+fn a_courses_calls_read_the_same_footprints_whatever_is_ready_off_it() {
+    let asked = |name: &str, off: usize| {
+        let dir = beside(name, off);
+        let mut asked = Vec::new();
+        acked(&dir, &["course", "0001,0002"]);
+        asked.push(("course", calls(&dir)));
+        acked(&dir, &["course", "--add", "0003"]);
+        asked.push(("course --add", calls(&dir)));
+        ok(&dir, &["plan"]);
+        asked.push(("plan", calls(&dir)));
+        ok(&dir, &["status"]);
+        asked.push(("status", calls(&dir)));
+        let step = step(&dir, &["--agents", "1"]);
+        assert_eq!(items_of(&step["launches"]), ["0001"], "{step}");
+        asked.push(("step", calls(&dir)));
+        asked
+    };
+    let few = asked("few-off", 10);
+    assert_eq!(few, asked("many-off", 200));
+    let read = |ids: &[&str]| {
+        let mut lines: Vec<String> = ids.iter().map(|id| format!("footprint {id}")).collect();
+        lines.push(format!("conflicts {}", ids.join(" ")));
+        lines
+    };
+    for (call, lines) in &few {
+        let ids: &[&str] = if *call == "course" {
+            &["0001", "0002"]
+        } else {
+            &["0001", "0002", "0003"]
+        };
+        assert_eq!(*lines, read(ids), "{call}");
+    }
+}
+
+/// With `--fill`, and with no course, every ready item is read, as before.
+#[test]
+fn a_filling_course_and_no_course_read_every_ready_item() {
+    let dir = beside("fill-reads-all", 2);
+    let all = "conflicts 0001 0002 0003 0004 0005";
+    ok(&dir, &["plan"]);
+    let none = calls(&dir);
+    assert_eq!(none.len(), 6, "{none:?}");
+    assert_eq!(none[5], all);
+    acked(&dir, &["course", "0001", "--fill"]);
+    calls(&dir);
+    // Two slots, so a machine with few cores plans the same.
+    assert_eq!(runs(&plan(&dir, "2")), ["0001", "0002"]);
+    assert_eq!(calls(&dir), none);
+}
+
+/// A ready item off the course is listed `off-course` though its
+/// `footprint` would fail, with no warning, beside its title in `status`'
+/// pane; a course item whose own fails is held, and `plan` doesn't fail.
+#[test]
+fn an_off_course_item_with_no_footprint_is_held_off_course_unwarned() {
+    let dir = beside("off-unread", 1);
+    fs::remove_file(dir.join("fp/0004.json")).unwrap_or_else(|e| panic!("{e}"));
+    acked(&dir, &["course", "0001"]);
+    let out = crew(&dir, &["plan", "--json", "--agents", "4"]);
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("0004"), "{said}");
+    let p: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(runs(&p), ["0001"]);
+    assert_eq!(code(&p, "0004"), "off-course");
+    let pane = fs::read_to_string(dir.join(".git/shuyi-crew/pane/plan.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let pane: Value = serde_json::from_str(&pane).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(pane["titles"]["0004"], "item 0004", "{pane}");
+
+    fs::remove_file(dir.join("fp/0001.json")).unwrap_or_else(|e| panic!("{e}"));
+    let p = plan(&dir, "4");
+    assert_eq!(runs(&p), Vec::<String>::new());
+    let held = p["held"].as_array().map_or_default(Vec::clone);
+    assert!(
+        held.iter()
+            .any(|h| h["item"] == "0001" && h["why"]["code"] == "no-footprint"),
+        "{p}"
+    );
+    assert_eq!(code(&p, "0002"), "off-course");
+}
+
+/// A live run's item off the course keeps its footprint, so the course's
+/// items are held apart from it, also when it starts while the project's
+/// commands run: the second read of the store sees it.
+#[test]
+fn a_live_run_off_the_course_keeps_its_footprint_even_one_started_meanwhile() {
+    let dir = beside("live-off", 5);
+    let schema = json!({
+        "paths": [],
+        "resources": [{"id": "schema", "kind": "Exclusive", "reasons": ["named"]}],
+    });
+    for id in ["0001", "0008"] {
+        write(&dir, &format!("fp/{id}.json"), &schema.to_string());
+    }
+    acked(&dir, &["course", "0001,0002"]);
+    assert_eq!(runs(&plan(&dir, "4")), ["0001", "0002"]);
+    calls(&dir);
+
+    let n = events(&dir).len() + 1;
+    let start = json!({"v": 1, "id": format!("E{n}"), "at": 1, "branch": "t0008-x",
+                       "head": "h1", "kind": "start", "item": "0008",
+                       "worktree": dir.to_string_lossy()});
+    write(&dir, ".git/late.jsonl", &format!("{start}\n"));
+    let meanwhile = plan(&dir, "4");
+    assert_eq!(
+        calls(&dir),
+        [
+            "footprint 0001",
+            "footprint 0002",
+            "conflicts 0001 0002",
+            "footprint 0008",
+            "conflicts 0001 0002 0008",
+        ]
+    );
+    // And as any later plan reads it, its start in the first read.
+    let after = plan(&dir, "4");
+    assert_eq!(meanwhile, after);
+    assert_eq!(runs(&after), ["0002"]);
+    assert_eq!(code(&after, "0001"), "exclusive");
+    assert_eq!(
+        calls(&dir),
+        [
+            "footprint 0001",
+            "footprint 0002",
+            "footprint 0008",
+            "conflicts 0001 0002 0008",
+        ]
+    );
+}

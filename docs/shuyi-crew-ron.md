@@ -209,7 +209,7 @@ line (ticket 0018).
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
-| `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two) | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
+| `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two); on a course without `--fill`, for the course's items and the running ones only | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
 | `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock, exit 3, queued, and what frees it; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
@@ -244,7 +244,7 @@ exclusively, which only an older version could claim
 ### Standard error
 
 A command's standard error is never parsed, and it isn't pasted into
-every answer either: `plan` runs `footprint` once per ready item, and a
+every answer either: `plan` runs `footprint` once per item it reads, and a
 command that builds first writes pages of progress (ticket 0026). It is
 kept in the store, `<git common dir>/shuyi-crew/stderr/<run>/<field>.log`
 (`<run>` is one call of `shuyi-crew`: `<seconds since the Unix
@@ -341,6 +341,16 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
 
 ### How `plan` reads them
 
+- With a course in force and no `--fill`, `footprint` is run only for
+  the ready items that are on the course or that a live run works, and
+  `conflicts` is given those alone. Any other ready item is listed, held
+  `off-course`, its footprint unread: a `footprint` that would fail for
+  it isn't seen, and a kind it alone would give a shared resource isn't
+  counted. With `--fill`, or no course, every ready item is read. The
+  journal is read again after the commands: a run that started
+  meanwhile has its item's footprint read then, and `conflicts` run once
+  more with it. Whatever plans does the same: `course`, `step`, the
+  watcher's step, `status` and `plan` (ticket 0192).
 - Each item's paths are `path:` resources and its resources are
   declared with the mode their `kind` names. A resource two footprints
   give two kinds takes the stricter, in either order: `Exclusive`; else,
@@ -373,8 +383,9 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
 - An item whose `footprint` command fails or whose
   answer isn't footprint v1 is held, code `no-footprint`, its why naming
   the command and the error, and the other items are planned: what it
-  writes is unknown, so it is never started. When no ready item's
-  footprint can be read, `plan` fails (exit 1) naming the command. A
+  writes is unknown, so it is never started. When every ready item's
+  footprint is read and none can be, `plan` fails (exit 1) naming the
+  command. A
   failing `items` command, and a `conflicts` answer that can't be read,
   fail `plan` as before.
 - An item whose `finish landed` in the journal has no `start` after it

@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A course's step reads only the course (0192). With a course in force
+  and no `--fill`, `course`, `step`, the watcher's step, `status` and
+  `plan` run the project's `footprint` only for the course's items and
+  those a live run works, and give `conflicts` those alone: a step on a
+  project of 500 ready tickets no longer reads all 500. A ready item off
+  the course is still listed, held `off-course`, also when its
+  `footprint` would fail.
 - A pass of `watch` holds the store's lock only to read the runs and to
   write its events (0127), never while it merges, so `course`, `journal`
   and `step` no longer time out behind it. Before it writes, it reads
