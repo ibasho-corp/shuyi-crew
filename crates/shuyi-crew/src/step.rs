@@ -33,8 +33,8 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, GivenBranch, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer, idle,
-    open_starts, session_of, start_item,
+    Event, GivenBranch, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer,
+    claimed_while_idle, open_starts, session_of, start_item, takes, unlaunched,
 };
 
 /// The help lines of this subcommand.
@@ -53,7 +53,8 @@ pub const HELP: &str = "\
             [--usage <handle> [--tokens <n>] [--tool-calls <n>] [--wall-ms <n>]]...
             [--harness <h>]
                                   journal each sub-agent's <handle> on
-                                  <item>'s open start, and each ended
+                                  <item>'s open start (the same one again
+                                  once a message resumed it), and each ended
                                   session's usage, only what its harness
                                   reported, keyed to the start its <handle>
                                   is on, given late or not, once; plans
@@ -691,6 +692,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     }
     let events = store.events()?;
     for start in open_starts(&events) {
+        if let Some(note) = resumed_note(&events, start) {
+            answer.notes.push(note);
+        }
         let Kind::Start {
             harness: Some(launched_on),
             worktree,
@@ -699,8 +703,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         else {
             continue;
         };
-        if made.contains(&start.id) || idle(&events, start) || session_of(&events, start).is_some()
-        {
+        if made.contains(&start.id) || !unlaunched(&events, start) {
             continue;
         }
         let item = start_item(start).map_or("", String::as_str);
@@ -738,6 +741,28 @@ pub fn lists_sessions(matrix: &Harnesses, name: &str) -> bool {
     matrix
         .harness(harness::canonical(name))
         .is_ok_and(|h| h.has(harness::Row::ListAndStopSessions))
+}
+
+/// The note on an idle run whose branch claimed since its last session
+/// ended (ticket 0186): a message may have resumed that session, which
+/// nothing journals, so the run stays idle and is offered again. The one
+/// call that records its worker comes first, as the prose cuts a long
+/// note. `None` for any other run, and for a sub-agent's branch.
+fn resumed_note(events: &[Event], start: &Event) -> Option<String> {
+    let Kind::Start {
+        item, parent: None, ..
+    } = &start.kind
+    else {
+        return None;
+    };
+    claimed_while_idle(events, start).then(|| {
+        let handle = session_of(events, start).unwrap_or_else(|| "<its handle>".to_owned());
+        format!(
+            "{item}: did you message its worker? Then record it, and resume nothing: `shuyi-crew \
+             journal sessions --handle {item}={handle}`. Its branch claimed files since its \
+             session ended."
+        )
+    })
 }
 
 /// An `unlaunched` row's `before`: look for its worker first.
@@ -881,14 +906,16 @@ fn record(root: &Path, store: &Store, args: &Sessions) -> Result<Recorded, Strin
         .collect::<Result<Vec<_>, String>>()?;
 
     for (item, handle, start) in handles {
-        let event = if session_of(&events, start).as_deref() == Some(handle.as_str()) {
-            None
-        } else {
+        // The same handle again is news only on an idle run: a message
+        // resumed its session (ticket 0186).
+        let event = if takes(&events, start, handle) {
             let kind = Kind::Session {
                 start: start.id.clone(),
                 session: handle.clone(),
             };
             Some(lock.append(kind, &writer_of(start))?.id)
+        } else {
+            None
         };
         recorded.handles.push(Handle {
             item: item.clone(),

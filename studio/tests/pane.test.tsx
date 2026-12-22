@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { LEVELS } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
+import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -824,14 +824,22 @@ function elements(node: unknown, path: string[] = []): { type?: string; key?: st
 const CLICKS = withSessions(SKETCH)
 const LISTED = CLICKS.runs.filter(r => r.session != null && r.item !== '0109').map(r => r.session as string)
 
+/** The line a press that opened nothing left in the pane (0186), if any. */
+function whyLines(tree: unknown): string[] {
+  return elements(tree)
+    .filter(el => el.type === 'Text')
+    .map(el => el.children.filter(c => typeof c === 'string').join(''))
+    .filter(text => /(so nothing opens|opened from here|refused to open it)\.$/.test(text))
+}
+
 /** A machine with the sketch's workers and the stubs 0086 reads. */
 function clicks(extra: Partial<Machine> = {}): Machine {
   return { board: CLICKS, ran: [], said: [], agents: LISTED, views: [], tools: [], splits: [], filled: [], toasts: [], ...extra }
 }
 
 /**
- * The desktop map at `columns` lays one keyed button over each worker it
- * can open, placed from the map's own layout. One test a width (0122): the
+ * The desktop map at `columns` lays one keyed button over each desk, a
+ * worker's it can open or not (0186), placed from the map's own layout. One test a width (0122): the
  * three in one ran near the kit's 5 s on CI.
  */
 async function laysButtons($: any, on: any, columns: number) {
@@ -842,11 +850,12 @@ async function laysButtons($: any, on: any, columns: number) {
   const mapWidth = mapWidthFor(columns)
   const mapHeight = Math.round(mapWidth * mapAspect(CLICKS, mapWidth))
   const place = placeMap(CLICKS, mapWidth)
-  const want = hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))
+  const want = hitMap(CLICKS, mapWidth)
+  expect(want.map(h => h.item)).toContain('0109')
   const buttons = (await ui.findAll({ type: 'Button' })).filter(b => String(b.key ?? b.props.key).startsWith('open-'))
   expect(buttons.map(b => String(b.key ?? b.props.key)).sort()).toEqual(want.map(h => `open-${h.item}`).sort())
-  // None for the run not listed, a queued or a landed one.
-  for (const item of ['0109', '0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
+  // None for a queued or a landed one.
+  for (const item of ['0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
   const tree = elements(await ui.drawn())
   for (const { item, hit } of want) {
     const span = tree.find(el => el.key === `hit-${item}`)
@@ -878,7 +887,7 @@ async function laysButtons($: any, on: any, columns: number) {
 }
 
 for (const columns of [40, 83, 120]) {
-  test(`the desktop map lays one keyed button over each worker it can open, placed from the map's own layout, at ${columns} columns`, async ($, on) => {
+  test(`the desktop map lays one keyed button over each desk, placed from the map's own layout, at ${columns} columns`, async ($, on) => {
     await laysButtons($, on, columns)
   })
 }
@@ -911,9 +920,16 @@ test('a press opens the worker: the view, else the split view, else a draft nami
     await ui.press({ key })
     await ui.unmount()
   }
+  const line = async () => {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    const said = whyLines(await ui.drawn())
+    await ui.unmount()
+    return said
+  }
   // The view.
   await press('open-0103')
   expect(m.views).toEqual([sessionOf('0103')])
+  expect(await line()).toEqual([])
   expect(tools).toEqual([])
   expect(m.filled).toEqual([])
   // Denied, with the split view listed: the split view.
@@ -927,6 +943,7 @@ test('a press opens the worker: the view, else the split view, else a draft nami
   m.isSplitRefused = true
   await press('open-0105')
   expect(m.filled).toEqual(['open the session of Jump shadow'])
+  expect(await line()).toEqual(["Jump shadow: its worker can't be opened, as the app no longer lists its session or refused to open it."])
   // Absent: the draft; a run with no title is named by its group.
   m.tools = []
   m.filled = []
@@ -984,7 +1001,9 @@ test('on the terminal a press on a run\'s dot opens its worker, and a toast says
   await ui.press({ key: 'open-0103' })
   expect(m.views).toEqual([sessionOf('0103')])
   expect(m.toasts?.some(t => /main conversation/.test(t))).toBe(true)
-  expect(await ui.find({ type: 'Button', key: 'open-0109' })).toBe(undefined)
+  // Every desk's dot takes a press (0186); a queued or a landed one's none.
+  expect(await ui.find({ type: 'Button', key: 'open-0109' })).not.toBe(undefined)
+  for (const item of ['0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
   await ui.unmount()
 })
 
@@ -1024,15 +1043,17 @@ const OWNED = { ...CLICKS, runs: CLICKS.runs.map(r => (r.item === '0109' ? { ...
 
 for (const tools of [[SPLIT], []]) {
   const listed = tools.length > 0
-  test(`a run the user's own session works ${listed ? 'draws as one to open where the split view is listed' : 'draws none where the split view isn\'t listed'}`, async ($, on) => {
+  test(`a run the user's own session works ${listed ? 'opens where the split view is listed' : 'says why where the split view isn\'t listed'}, and no id is drawn`, async ($, on) => {
     const m = clicks({ board: OWNED, tools })
     machine(on, m)
+    on('tool.call', () => ({ result: {}, text: 'shown' }))
     await start($)
     for (const surface of ['desktop', 'terminal'] as const) {
       const ui = await $.ui.mount({ ...PANE, surface } as any)
-      const button = await ui.find({ type: 'Button', key: 'open-0109' })
-      if (listed) expect(button).not.toBe(undefined)
-      else expect(button).toBe(undefined)
+      await ui.press({ key: 'open-0109' })
+      expect(whyLines(await ui.drawn())).toEqual(
+        listed ? [] : ["Lighting tests: its worker can't be opened, as the app no longer lists its session or refused to open it."],
+      )
       // A helper's run draws as one to open either way.
       expect(await ui.find({ type: 'Button', key: 'open-0103' })).not.toBe(undefined)
       // Never a queued or a landed one.
@@ -1075,7 +1096,7 @@ test('a press on a run the user\'s own session works opens it with the split vie
   for (const text of m.toasts!) expect(text.includes(OWN)).toBe(false)
 })
 
-test('a press on a snag\'s empty desk drafts the question; a needs-you desk takes no press; no id in a draft (0089)', async ($, on) => {
+test('a press on a snag\'s empty desk drafts the question; a needs-you desk says why nothing opens; no id in a draft (0089, 0186)', async ($, on) => {
   const listed = BETWEEN.runs.filter(r => r.session != null).map(r => r.session as string)
   const m = clicks({ board: BETWEEN, agents: listed })
   machine(on, m)
@@ -1084,10 +1105,13 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk take
   for (const surface of ['desktop', 'terminal'] as const) {
     m.filled = []
     const ui = await $.ui.mount({ ...PANE, surface } as any)
-    // The snag's desk takes a press, which drafts the question by its title
-    // and opens nothing; the needs-you desk has no button.
-    expect(await ui.find({ type: 'Button', key: 'open-0105' })).toBe(undefined)
+    // The needs-you desk says why nothing opens; the snag's drafts the
+    // question by its title, opens nothing, and takes that line away.
+    await ui.press({ key: 'open-0105' })
+    expect(whyLines(await ui.drawn())).toEqual(['Jump shadow: no worker is at work on it right now, so nothing opens.'])
+    expect(m.filled).toEqual([])
     await ui.press({ key: 'open-0109' })
+    expect(whyLines(await ui.drawn())).toEqual([])
     expect(m.filled).toEqual(['What went wrong with Lighting tests?'])
     expect(m.views).toEqual([])
     // A worker at work opens as before.
@@ -1108,6 +1132,71 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk take
       if (r.session != null) expect(text.includes(r.session)).toBe(false)
     }
   }
+})
+
+test('on the board of a course with two resumed workers and a start never launched, the two at work open and every other desk says why (0186)', async ($, on) => {
+  const m = clicks({ board: RESUMED, agents: [sessionOf('0175'), sessionOf('0181')] })
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    for (const item of ['0175', '0181']) {
+      m.views = []
+      await ui.press({ key: `open-${item}` })
+      expect(m.views).toEqual([sessionOf(item)])
+      expect(whyLines(await ui.drawn())).toEqual([])
+    }
+    m.views = []
+    for (const r of RESUMED.runs.filter(r => r.at_work === false)) {
+      await ui.press({ key: `open-${r.item}` })
+      const lines = whyLines(await ui.drawn())
+      expect(lines).toEqual([`${r.title}: no worker is at work on it right now, so nothing opens.`])
+      expect(leaks(lines)).toEqual([])
+    }
+    expect(m.views).toEqual([])
+    await ui.unmount()
+  }
+  expect(m.filled).toEqual([])
+})
+
+test('a press on a worker the app can\'t open says why: no session recorded, or one it doesn\'t list; the line goes at the next press, or when that run changes (0186)', async ($, on) => {
+  // 0103 is at work with no session recorded; 0104's isn't one the app lists.
+  const runs = CLICKS.runs.map(r => (r.item === '0103' ? { ...r, session: null, at_work: true } : r))
+  const board = { ...CLICKS, runs }
+  const m = clicks({ board, agents: LISTED.filter(id => id !== sessionOf('0104')) })
+  machine(on, m)
+  on('turn.complete', () => ({ text: '' }))
+  await start($)
+  const refresh = async (digit: string, change: (r: (typeof runs)[number]) => (typeof runs)[number]) => {
+    m.board = { ...board, digest: `sha256:${digit.repeat(64)}`, runs: runs.map(change) }
+    const reads = m.ran.filter(argv => argv[1] === 'status').length
+    await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+    await until(() => m.ran.filter(argv => argv[1] === 'status').length > reads, 'the next snapshot read')
+  }
+  const unrecorded = "Shared shader: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here."
+  const unlisted = "Cascaded shadows: its worker can't be opened, as the app no longer lists its session or refused to open it."
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  const lines = async () => whyLines(await ui.drawn())
+  await ui.press({ key: 'open-0103' })
+  expect(await lines()).toEqual([unrecorded])
+  await ui.press({ key: 'open-0104' })
+  expect(await lines()).toEqual([unlisted])
+  expect([...m.views!, ...m.filled!]).toEqual([])
+  // A press that opens a worker takes it away.
+  await ui.press({ key: 'open-0106' })
+  expect(await lines()).toEqual([])
+  // Another run's change leaves it; its own takes it away.
+  await ui.press({ key: 'open-0104' })
+  await refresh('4', r => (r.item === '0106' ? { ...r, reason: 'nearly done' } : r))
+  expect(await lines()).toEqual([unlisted])
+  await refresh('5', r => (r.item === '0104' ? { ...r, reason: 'nearly done' } : r))
+  let left = await lines()
+  for (let i = 0; i < 100 && left.length > 0; i++) {
+    await new Promise<void>(r => ((globalThis as any).setTimeout as (run: () => void, ms: number) => unknown)(r, 10))
+    left = await lines()
+  }
+  expect(left).toEqual([])
+  await ui.unmount()
 })
 
 test('the rows of the Up next chips and of the legend have a gap when they wrap (0155)', async ($, on) => {

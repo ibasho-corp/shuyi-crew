@@ -10,6 +10,16 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- At work means a live worker (0186). In `status --pane` a start `step`
+  made that no worker's handle is on is `waiting`, `at_work` false; a
+  run is `working` only while `at_work`, whatever an older plan held;
+  and a group's `running` counts the live runs, its `waiting` the open
+  runs with none. A worker a message resumed can be recorded: `journal
+  sessions --handle` and `journal start --session` or `--own` journal
+  the handle an idle run already has, and `step` notes an idle run whose
+  branch claimed since its session ended, with the call that records it.
+  In Shuyi Studio every desk of the map takes a press, and one that
+  opens nothing says why in a line under it.
 - `land` takes the worktree of a worker that followed its brief (0137):
   the brief has the worker write its report to `<git common
   dir>/shuyi-crew/reports/<branch>.json`, no longer to an uncommitted

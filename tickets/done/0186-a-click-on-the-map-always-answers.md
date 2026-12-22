@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-22
 ---
 
 # 0186 — A click on the map always answers
@@ -144,22 +144,22 @@ A suggested plan; the CLI comes first, since the pane draws its answer.
 
 ## Acceptance criteria
 
-- [ ] On the board above (a never-launched start, two runs resumed under
+- [x] On the board above (a never-launched start, two runs resumed under
       their own handles, recorded again, the rest held), the count at
       work is 2, the people at desks are those two, and both open.
-- [ ] A start by `step` with no handle is `waiting` with `at_work`
+- [x] A start by `step` with no handle is `waiting` with `at_work`
       false until its handle is recorded; a user's own start with no
       handle is `working`.
-- [ ] The same handle given on an idle run journals one event, and the
+- [x] The same handle given on an idle run journals one event, and the
       run takes its slot again and leaves `step`'s `resume`; given
       again, it journals none.
-- [ ] In every fixture board, the number of runs `working` equals the
+- [x] In every fixture board, the number of runs `working` equals the
       number of those drawn as a person at work, and no `working` run is
       an empty desk.
-- [ ] Every run at a desk has a button on the desktop and the terminal,
+- [x] Every run at a desk has a button on the desktop and the terminal,
       and each press opens a worker, drafts, or shows its line; no id or
       handle is in any line.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and the mod's own tests.
+- [x] The checks in `AGENTS.md` rule 9 pass, and the mod's own tests.
 
 ## Tests required
 
@@ -181,4 +181,33 @@ A suggested plan; the CLI comes first, since the pane draws its answer.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Done as Scope says. The second sighting of 2026-12-21 (0175 at an empty
+lit desk, 0181 waiting while its group counted 2 running, "Up next" one
+short of the legend) and `journal sessions` answering "on it already" to
+a resumed worker are causes 2 and 3; none of 0175, 0181, 0182, 0183 and
+0137 had fixed any of the four.
+
+What a reader might not expect:
+- "Up next" is a group's `ready` and `waiting`, so an open run with no
+  worker now counts there. A worker at its desk whose own claim was
+  refused is `waiting` in the legend and not in "Up next": it has begun.
+- An open run with no worker is `waiting` even when the last plan offers
+  it again (`run`): it was `working` before.
+- `Signals` has `live` in place of `PaneItem`'s `idle`; `hitButtons`
+  lost its `pressable`, as every desk has a button.
+- `step`'s note comes for any idle run whose branch claimed since its
+  session ended, also one the plan holds, which has no `resume` row.
+- The line also goes at a press on a level's stop, as at any press in
+  the pane.
+
+Nick's sign-off is on the live mod, on this ticket's landing turn.
+
+Guard: `the_state_and_the_counts_read_one_fact_on_every_set_of_signals`
+(`pane.rs`, every row with every set of facts), and `map.test.ts`'s "the
+count at work is the people drawn at work", over every board
+`fixtures.ts` exports. A resumed worker's record:
+`a_worker_resumed_by_a_message_is_recorded_and_no_longer_offered`.
+
+Coordinated: no peers reachable: 0143 (its start in the journal has no session handle)
+
+Follow-ups: none.

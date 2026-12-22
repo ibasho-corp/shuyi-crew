@@ -879,6 +879,59 @@ mod a_step_starts_the_half_its_harness_runs {
         assert_eq!(notes.len(), 1, "{answer}");
         assert!(notes[0].contains("ticket 0001"), "{notes:?}");
     }
+
+    /// Ticket 0186: a message resumes an ended worker under its own id. A
+    /// claim of its branch since it ended gets a note naming the one call
+    /// that records it, beside its `resume` row; the call puts the run
+    /// back at work, so the next step offers no second worker for it.
+    #[test]
+    fn a_worker_resumed_by_a_message_is_recorded_and_no_longer_offered() {
+        let pair = "opus-5.5 / gpt-6.1-sol";
+        let dir = project("resumed", [pair, pair]);
+        let first = first_step(&dir);
+        let tree = launch_of(&first, "0001")["worktree"].clone();
+        let tree = PathBuf::from(tree.as_str().unwrap_or_default());
+        let record = ["journal", "sessions", "--handle", "0001=a1"];
+        ok(&dir, &[&record[..], &["--handle", "0002=a2"]].concat());
+        let step = || -> (Vec<String>, String) {
+            let said = ok(&dir, &["step", "--harness", "claude-code", "--agents", "2"]);
+            let answer: Value =
+                serde_json::from_str(said.trim()).unwrap_or_else(|e| panic!("{e}: {said}"));
+            let resume = answer["resume"].as_array().into_iter().flatten();
+            let resume = resume.filter_map(|r| r["item"].as_str().map(str::to_owned));
+            (resume.collect(), answer["notes"].to_string())
+        };
+        let call = "shuyi-crew journal sessions --handle 0001=a1";
+        ok(&tree, &["journal", "finish", "0001", "ended-unfinished"]);
+        let (resume, notes) = step();
+        assert_eq!(resume, ["0001"]);
+        assert!(!notes.contains(call), "{notes}");
+
+        // It works again, unrecorded: still offered, with the note, which
+        // the prose keeps whole up to the call.
+        acked(&tree, &["claim", "src/0001.rs"]);
+        let (resume, notes) = step();
+        assert_eq!(resume, ["0001"]);
+        assert_eq!(notes.matches(call).count(), 1, "{notes}");
+        let prose = ok(
+            &dir,
+            &[
+                "step",
+                "--harness",
+                "claude-code",
+                "--agents",
+                "2",
+                "--prose",
+            ],
+        );
+        assert!(prose.contains(call), "{prose}");
+
+        ok(&dir, &record);
+        let (resume, notes) = step();
+        assert_eq!(resume, Vec::<String>::new());
+        assert!(!notes.contains(call), "{notes}");
+    }
+
     /// What `args` prints on stdout, and its note that `item` landed, said
     /// once on stderr.
     fn noted(dir: &Path, args: &[&str], item: &str, at: &str) -> String {

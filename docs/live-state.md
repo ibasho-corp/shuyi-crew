@@ -189,7 +189,13 @@ Each line is a JSON object, its schema
 - `start --session <handle>` records the worker's session (the
   harness's task or session id). On an open start, a handle new to it
   journals a `session` event: a successor took the run over, which is
-  live again. The same handle again journals nothing. It is the
+  live again. The same handle again journals nothing, but on an idle
+  run, where it is journaled too: a message resumes an ended session
+  under its own id, and the run is live again (ticket 0186; `journal
+  sessions --handle` and `--own` alike). An idle run whose branch has
+  claimed since its session ended gets a note from `step`, naming the
+  call that records its worker: a sign, never proof, so the run stays
+  idle until that call. It is the
   conductor's record of its worker (ticket 0086).
 - `start --own <handle>` records the session's own handle (ticket
   0087): a session the user started, never a conductor's worker. It

@@ -151,8 +151,8 @@ export function rooms(snapshot: Snapshot): Room[] {
   return kept
 }
 
-/** Whether a run has a worker at a desk (queued pieces wait in the ring only). */
-function atDesk(run: Run): boolean {
+/** Whether a run is at a desk, a worker's or an empty one: each takes a press (0186). Queued pieces wait in the ring only. */
+export function atDesk(run: Run): boolean {
   return run.state !== 'landed' && run.state !== 'queued'
 }
 
@@ -846,20 +846,19 @@ function percent(part: number, whole: number): number {
 
 /**
  * The buttons over a map drawn `mapWidth` by `mapHeight` CSS pixels, one
- * per worker or desk that `pressable` allows (a worker to open, or a
- * snag's empty desk, 0089), in the order they are painted: farthest from
+ * per run at a desk, a worker's or an empty one (0186: every desk answers
+ * a press), in the order they are painted: farthest from
  * the map's top-left first (the lower row of rooms, then the room at the
  * right, then in a room its lower row of desks, then the desk at the
  * right), so no Box, which takes the pointer over all it spans, covers a
  * button painted before it.
  */
-export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number, pressable: (run: Run) => boolean): HitButton[] {
+export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: number): HitButton[] {
   const place = placeMap(snapshot, mapWidth)
   const [kx, ky] = [mapWidth / place.width, mapHeight / place.height]
   const columns = mapWidth / PX_PER_COLUMN
   return place.rooms
     .flatMap(r => r.workers.map(w => ({ ...w, box: r.box })))
-    .filter(w => pressable(w.run))
     .sort((a, b) => b.box.y - a.box.y || b.box.x - a.box.x || b.hit.y - a.hit.y || b.hit.x - a.hit.x)
     .map(({ item, run, hit }) => {
       const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]

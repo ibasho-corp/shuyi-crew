@@ -1456,6 +1456,121 @@ fn a_worker_that_asks_or_fixes_its_landing_is_a_session_at_work() {
     let _ = fs::remove_dir_all(&t2);
 }
 
+/// Ticket 0186: the board Nick saw. A start `step` made is no worker
+/// until its handle is recorded; a session's end empties the desk; a
+/// message resumes the same session, whose handle given again puts its
+/// worker back, journaled once. The state, `at_work` and the group's
+/// counts say the same at each point.
+#[test]
+fn a_run_is_at_work_only_with_a_live_worker_and_a_resumed_one_is_again() {
+    let dir = folder("pane-resumed");
+    project(&dir, 3);
+    apart(&dir, 3);
+    ok(&dir, &["plan", "--agents", "3"]);
+    course(&dir, &["0001", "0002", "0003"]);
+    append(
+        &dir,
+        "t0001-a",
+        &json!({"kind": "start", "item": "0001", "worktree": "elsewhere",
+                "harness": "claude-code", "effort": "medium", "agents": 1}),
+    );
+    // A session the user started, with no handle: at work all the same.
+    start(&dir, "0002", "t0002-b");
+    // 0001's state, whether it is at work and its session, then the one
+    // group's ready, running and waiting; at every point the runs working
+    // are the runs at work, and what comes next is all the rest.
+    let said = || {
+        let (snapshot, _) = pane(&dir, &[]);
+        let runs = snapshot["runs"].as_array().cloned().unwrap_or_default();
+        let of = |f: &dyn Fn(&Value) -> bool| runs.iter().filter(|r| f(r)).count();
+        let group = snapshot["groups"][0].clone();
+        assert_eq!(
+            of(&|r| r["state"] == "working"),
+            of(&|r| r["at_work"] == true),
+            "{snapshot}"
+        );
+        assert_eq!(
+            json!(of(&|r| r["at_work"] == true)),
+            group["running"],
+            "{snapshot}"
+        );
+        let run = run_of(&snapshot, "0001");
+        json!([
+            run["state"],
+            run["at_work"],
+            run["session"],
+            group["ready"],
+            group["running"],
+            group["waiting"]
+        ])
+    };
+    let events = || {
+        fs::read_to_string(journal(&dir))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let record = || ok(&dir, &["journal", "sessions", "--handle", "0001=a1"]);
+    assert_eq!(said(), json!(["waiting", false, null, 1, 1, 1]));
+    record();
+    assert_eq!(said(), json!(["working", true, "a1", 1, 2, 0]));
+    // The same handle on a run that isn't idle journals nothing.
+    let before = events();
+    assert!(record().contains("on it already"));
+    assert_eq!(events(), before);
+
+    ok(
+        &dir,
+        &[
+            "journal",
+            "finish",
+            "0001",
+            "ended-unfinished",
+            "--branch",
+            "t0001-a",
+        ],
+    );
+    assert_eq!(said(), json!(["waiting", false, null, 1, 1, 1]));
+    // A message resumed it: the same handle is journaled, once.
+    let before = events();
+    assert!(record().contains("journaled E"));
+    assert_eq!(events(), before + 1);
+    assert_eq!(said(), json!(["working", true, "a1", 1, 2, 0]));
+    assert!(record().contains("on it already"));
+    assert_eq!(events(), before + 1);
+}
+
+/// Ticket 0186: `journal start` takes the handle a run has again too, a
+/// conductor's `--session` and a session's own `--own`, once it is idle,
+/// and only then.
+#[test]
+fn a_start_takes_the_same_handle_again_only_on_an_idle_run() {
+    let dir = folder("start-same-handle");
+    project(&dir, 2);
+    let count = |kind: &str| {
+        fs::read_to_string(journal(&dir))
+            .unwrap_or_default()
+            .matches(&format!("\"kind\":\"{kind}\""))
+            .count()
+    };
+    for (item, branch, flag, kind, made) in [
+        ("0001", "t0001-a", "--session", "session", 0),
+        ("0002", "t0002-b", "--own", "own-session", 1),
+    ] {
+        let tree = worktree(&dir, branch);
+        let start = || ok(&tree, &["journal", "start", item, flag, "a1"]);
+        start();
+        start();
+        assert_eq!(count(kind), made, "{flag}");
+        ok(&tree, &["journal", "finish", item, "ended-unfinished"]);
+        start();
+        assert_eq!(count(kind), made + 1, "{flag}");
+        start();
+        assert_eq!(count(kind), made + 1, "{flag}");
+        let _ = fs::remove_dir_all(&tree);
+    }
+}
+
 #[test]
 fn the_pane_counts_the_groups_the_conductor_names_and_moves() {
     let dir = folder("pane-groups");

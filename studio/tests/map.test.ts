@@ -2,9 +2,10 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
-import { LEVELS, asksAutoUpdate, capLine, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
+import { LEVELS, asksAutoUpdate, capLine, countStates, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
 import type { Snapshot } from '../types'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
+import * as fixtures from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
 /** The map's usual width on the desktop, in CSS pixels: a pane body of 83 columns. */
@@ -235,6 +236,38 @@ test('a piece with no session at work draws as an empty desk with its state\'s m
   expect(leaks(svgWords(between))).toEqual([])
 })
 
+/** Every board `fixtures.ts` exports, alone or in a list, so a new one is held too. */
+const EVERY_BOARD: [string, Snapshot][] = Object.entries(fixtures).flatMap(([name, value]) =>
+  (Array.isArray(value) ? value : [value])
+    .filter((v): v is Snapshot => typeof v === 'object' && v !== null && 'runs' in v)
+    .map((board): [string, Snapshot] => [name, board]),
+)
+
+/** What a board says of its runs at work, each way the pane says it. */
+function atWorkSaid(board: Snapshot) {
+  const place = placeMap(board, USUAL)
+  const workers = place.rooms.flatMap(r => r.workers)
+  return {
+    counted: countStates(board.runs).working,
+    people: drawing(mapSvg(board, USUAL)).match(/class="chibi-fa"/g)?.length ?? 0,
+    badges: place.rooms.flatMap(r => r.badge).filter(p => p.words.endsWith('at work')).reduce((sum, p) => sum + p.count, 0),
+    legend: Number(legendItems(board).map(i => /^(\d+) at work$/.exec(i.alt)?.[1]).find(n => n !== undefined) ?? 0),
+    emptyDesks: workers.filter(w => w.desk && w.run.state === 'working').length,
+  }
+}
+
+test('the count at work is the people drawn at work, on every fixture board, and no working piece is an empty desk (0186\'s guard)', async () => {
+  expect(EVERY_BOARD.length).toBeGreaterThan(15)
+  for (const [name, board] of EVERY_BOARD) {
+    const { counted, people, badges, legend, emptyDesks } = atWorkSaid(board)
+    expect({ name, people, badges, legend, emptyDesks }).toEqual({ name, people: counted, badges: counted, legend: counted, emptyDesks: 0 })
+  }
+  expect(atWorkSaid(fixtures.RESUMED).people).toBe(2)
+  // The board as the CLI answered it before: a working run with no worker.
+  const before = { ...fixtures.RESUMED, runs: fixtures.RESUMED.runs.map(r => (r.item === '0175' ? { ...r, session: null, at_work: false } : r)) }
+  expect(atWorkSaid(before)).toMatchObject({ counted: 2, people: 1, emptyDesks: 1 })
+})
+
 test('the guard fails a worker moved without its hit area', async () => {
   const workers = placeMap(CROWDED, USUAL).rooms.flatMap(r => r.workers)
   const moved = { ...workers[3]!.body, x: workers[3]!.body.x + workers[3]!.hit.w }
@@ -248,7 +281,7 @@ test('each button over the map is its hit area scaled, painted so none covers an
       const mapWidth = mapWidthFor(columns)
       const place = placeMap(board, mapWidth)
       const mapHeight = Math.round((mapWidth * place.height) / WIDTH)
-      const buttons = hitButtons(board, mapWidth, mapHeight, run => run.session != null)
+      const buttons = hitButtons(board, mapWidth, mapHeight)
       const hits = new Map(hitMap(board, mapWidth).map(h => [h.item, h.hit]))
       expect(buttons.map(b => b.item).sort()).toEqual([...hits.keys()].sort())
       buttons.forEach((b, i) => {
@@ -292,8 +325,6 @@ test('each button over the map is its hit area scaled, painted so none covers an
       })
     }
   }
-  // Only the workers `canOpen` allows.
-  expect(hitButtons(SKETCH, 600, 500, () => false)).toEqual([])
   const card = cardSvg(40, 90)
   expect(card).toContain('fill-opacity="0.01"')
   expect(svgWords(card)).toEqual([])
@@ -476,7 +507,7 @@ test('a desk keeps a size you can click: at least 32 by 32 CSS pixels, inside it
     for (const mapWidth of WIDTHS) {
       const place = placeMap(board, mapWidth)
       const mapHeight = heightFor(place, mapWidth)
-      const buttons = hitButtons(board, mapWidth, mapHeight, () => true)
+      const buttons = hitButtons(board, mapWidth, mapHeight)
       const workers = place.rooms.flatMap(r => r.workers)
       expect(workers.length).toBe(board.runs.filter(r => r.state !== 'queued' && r.state !== 'landed').length)
       expect(buttons.length).toBe(workers.length)
@@ -593,7 +624,7 @@ test('a landed mark gives way: never bigger than the smallest worker in its room
           expect(w.hit.h * k).toBeGreaterThanOrEqual(MIN_DESK)
         }
       }
-      expect(underMinimum(place, mapWidth, hitButtons(board, mapWidth, heightFor(place, mapWidth), () => true))).toEqual([])
+      expect(underMinimum(place, mapWidth, hitButtons(board, mapWidth, heightFor(place, mapWidth)))).toEqual([])
     }
   }
   // The two rooms of the ticket: 4 desks and 1 landed, 2 desks and 6 landed.

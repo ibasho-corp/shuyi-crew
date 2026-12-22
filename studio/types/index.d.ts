@@ -21,9 +21,11 @@ export type Run = {
    */
   session?: string | null
   /**
-   * Whether a session is at work on it (0089): a run of it is open and
-   * not idle. A piece at a desk with none draws as an empty desk. Absent
-   * from a CLI before it, read as at work.
+   * Whether a worker is at work on it (0089, 0186): a run of it is open,
+   * not idle, and not one `step` started that no worker's handle is on.
+   * `state` is `working` only where it is true. A piece at a desk with
+   * none draws as an empty desk. Absent from a CLI before it, read as at
+   * work.
    */
   at_work?: boolean
 }
@@ -75,6 +77,9 @@ export type Snapshot = {
  */
 export type Refusal = { since: number; ticks: number }
 
+/** Why the last press on a desk opened nothing (0186): the line under the map, and the `item` pressed, a key never drawn. */
+export type Unopened = { item: string; line: string }
+
 /** What the mod found when the session started in a Crew repository. */
 export type Cli = {
   /** The repository's root, which holds `shuyi-crew.ron`. */
@@ -103,6 +108,8 @@ declare module 'claude-code' {
       refused: Shaped<Record<string, string>>
       /** This session's last refused edit, while the map still draws it amber. */
       refusal: Shaped<Refusal | null>
+      /** The last press's line, where it opened nothing, until the next press or that run changes (0186). */
+      unopened: Shaped<Unopened | null>
       /** The ids of this session's agents (`$.agent.list()`): the workers the map may open (0086). Keys, never drawn. */
       agents: Shaped<string[]>
       /** Whether the app lists `mcp__ccd_window__open_session_in`: the map then opens a worker of any handle (0096). */
