@@ -17,8 +17,12 @@ shuyi-crew push-main
 ```
 
 `land` runs in the item's worktree, on its branch, with nothing
-uncommitted. It knows none of the project's files (`AGENTS.md`, rule
-4): every fix is a command the project's `shuyi-crew.ron` names
+uncommitted: no changed file and no untracked one, since a failed
+landing's cleanup would remove it. A worktree with one is refused, exit
+1, naming the paths, at most 10 and then how many more; a worker's
+report goes in the store, not there (`<git common
+dir>/shuyi-crew/reports/<branch>.json`, ticket 0137). It knows
+none of the project's files (`AGENTS.md`, rule 4): every fix is a command the project's `shuyi-crew.ron` names
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md), `land`).
 
 ## The target's `shuyi-crew.ron` judges the item
@@ -58,7 +62,8 @@ can't land a result the user never saw. The patch's identity is
 journal holds an open start of the item on this branch, and that run
 journaled no `report` event, `land` holds it before the lock, exit 3,
 landing nothing, its last line naming the call to run first:
-`shuyi-crew report <item> --file <json>`. The end report and the
+`shuyi-crew report <item> --file <json>` (or without `--file`, for the
+branch's own file in the store). The end report and the
 course's counts (the paths outside the footprint, the sub-agents'
 overrun) read that event, so the order is a guard, not a sentence in
 the worker's brief. A hold is a refusal, never a failure: no step ran,

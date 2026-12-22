@@ -257,6 +257,7 @@ mod tests {
                 start: "E12",
                 worktree: "/w/.worktrees/0007",
                 branch: "t0007-x",
+                report: "/w/.git/shuyi-crew/reports/t0007-x.json",
                 scored_against: &[],
                 main: "main",
                 ended: Some("E3 capped:context"),

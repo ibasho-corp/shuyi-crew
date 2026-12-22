@@ -38,6 +38,7 @@ use crate::patch;
 use crate::process;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
+use crate::report::WORK_REPORT;
 use crate::run::{self, ProjectCommand, check_id};
 use crate::store::{Kind, LandHolder, LandLock, Store, Writer, open_starts, start_item};
 
@@ -268,10 +269,14 @@ fn land(
     cut_off_bound(root, store, item, config.retry.bound)?;
     // A rebase an earlier landing left in progress (it was killed) is the
     // dead attempt's: it is aborted once the lock is held (`rebase`).
-    if left.is_none() && !clean(root)? {
-        return Err(
-            "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
-        );
+    if left.is_none() {
+        let changes = changes(root)?;
+        if !changes.is_empty() {
+            return Err(format!(
+                "the worktree has changes: commit them, or set them aside, before landing: {}",
+                named(&changes, &store.report_file(&branch))
+            ));
+        }
     }
     let before = git::text(
         root,
@@ -1535,10 +1540,12 @@ impl Lander<'_> {
         }
         // Looked at again now the lock is held: a change made while it
         // waited is the user's, and a failure's cleanup would take it.
-        if !clean(self.root)? {
-            return Err(Failure::new(
-                "the worktree changed while the landing waited for the lock: commit the change, or set it aside, then land again",
-            ));
+        let changes = changes(self.root)?;
+        if !changes.is_empty() {
+            return Err(Failure::new(format!(
+                "the worktree changed while the landing waited for the lock: commit the change, or set it aside, then land again: {}",
+                named(&changes, &self.store.report_file(&self.branch))
+            )));
         }
         // A commit made while it waited would be lost by a failure's reset
         // to where the branch was before: the landing starts again instead.
@@ -2324,11 +2331,57 @@ fn branch_name(branch: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
-/// Whether the worktree has no change and no untracked file, whatever the
-/// user's `status.showUntrackedFiles` says: a failure's cleanup removes the
+/// The worktree's changed and untracked paths, whatever the user's
+/// `status.showUntrackedFiles` says: a failure's cleanup removes the
 /// untracked files, so none may be there when the landing starts.
-fn clean(root: &Path) -> Result<bool, String> {
-    git::text(root, &["status", "--porcelain", "--untracked-files=all"]).map(|s| s.is_empty())
+fn changes(root: &Path) -> Result<Vec<String>, String> {
+    // `-z` prints each path as it is, and without renames each entry is
+    // one path after its two letters and a space.
+    let args = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        "--no-renames",
+    ];
+    let out = git::run(root, &args)?;
+    if !out.status.success() {
+        return Err(format!("`git status` failed: {}", git::reason(&out)));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.get(3..).unwrap_or(entry).to_owned())
+        .collect())
+}
+
+/// The most paths a refusal of a worktree with changes names.
+const NAMED: usize = 10;
+
+/// `changes` for a refusal (ticket 0137): at most [`NAMED`] of them, then
+/// how many more; and, when one is a worker's report, `report`, the file
+/// it belongs in.
+fn named(changes: &[String], report: &Path) -> String {
+    let first: Vec<String> = changes
+        .iter()
+        .take(NAMED)
+        .map(|p| format!("`{p}`"))
+        .collect();
+    let mut text = first.join(", ");
+    if changes.len() > NAMED {
+        let _ = write!(text, " and {} more", changes.len() - NAMED);
+    }
+    if changes
+        .iter()
+        .any(|p| p.rsplit('/').next() == Some(WORK_REPORT))
+    {
+        let _ = write!(
+            text,
+            ". A worker's `{WORK_REPORT}` belongs outside the worktree, in `{}`, where `shuyi-crew report` reads it",
+            report.to_string_lossy().replace('\\', "/")
+        );
+    }
+    text
 }
 
 /// Moves `name` (a full ref) from `old` to `new` when `worktree` has it

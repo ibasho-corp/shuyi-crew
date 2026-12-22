@@ -22,9 +22,11 @@ use crate::store::{Event, Kind, Store, Writer, open_starts, start_item};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew report <item> --file <json> [--agents <n>] [--branch <b>]
+\x20 shuyi-crew report <item> [--file <json>] [--agents <n>] [--branch <b>]
                                   check a worker's report (work-report/v1, at
-                                  most 4096 bytes) and journal it with the
+                                  most 4096 bytes; without --file, the one in
+                                  <git common dir>/shuyi-crew/reports/, named
+                                  <branch>.json) and journal it with the
                                   paths its branch (this one, or <b>) changed
                                   against the main it lands on, and how many
                                   fall outside the predicted footprint; its
@@ -37,6 +39,12 @@ pub const REPORT_BYTES: usize = 4096;
 
 /// A work report's tag.
 pub const SCHEMA: &str = "shuyi-crew/work-report/v1";
+
+/// The name a worker's report had at its worktree's root, where a brief
+/// before ticket 0137 put it: every such run writes one, so the watcher
+/// reads no overlap in it, and `land`, refusing it there, says where it
+/// belongs.
+pub const WORK_REPORT: &str = "work-report.json";
 
 /// How many paths outside the footprint the event names.
 const FIRST: usize = 5;
@@ -103,7 +111,8 @@ pub struct Subagents {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     item: String,
-    file: String,
+    /// `None` for the branch's own ([`Store::report_file`]).
+    file: Option<String>,
     agents: Option<u32>,
     branch: Option<String>,
 }
@@ -113,7 +122,7 @@ pub struct Args {
 pub fn parse(words: &[&str]) -> Option<Result<Args, String>> {
     let ["report", item, flags @ ..] = words else {
         return match words {
-            ["report"] => Some(Err("`report` takes an item and --file <json>".to_owned())),
+            ["report"] => Some(Err("`report` takes an item".to_owned())),
             _ => None,
         };
     };
@@ -144,7 +153,6 @@ fn flags_of(item: &str, mut flags: &[&str]) -> Result<Args, String> {
             [other, ..] => return Err(format!("`report` doesn't take `{other}`")),
         };
     }
-    let file = file.ok_or("`report <item>` needs --file <json>")?;
     Ok(Args {
         item: item.to_owned(),
         file,
@@ -256,9 +264,30 @@ fn inside(path: &str, footprint: &Footprint, listed: &BTreeSet<String>) -> bool 
     }) || footprint.resources.iter().any(|r| listed.contains(&r.id))
 }
 
+/// The report's bytes: `--file`'s, or those of the branch's own file in
+/// the store (ticket 0137).
+fn read(root: &Path, args: &Args) -> Result<Vec<u8>, String> {
+    if let Some(file) = &args.file {
+        return std::fs::read(file).map_err(|e| format!("{file}: {e}"));
+    }
+    let branch = match &args.branch {
+        Some(b) => b.clone(),
+        None => git::branch(root)?,
+    };
+    let path = Store::open(root)?.report_file(&branch);
+    std::fs::read(&path).map_err(|e| {
+        let path = path.to_string_lossy().replace('\\', "/");
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!("no report at `{path}`: write it there, or name its file with --file <json>")
+        } else {
+            format!("{path}: {e}")
+        }
+    })
+}
+
 /// Runs `report` in the worktree `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
-    let bytes = std::fs::read(&args.file).map_err(|e| format!("{}: {e}", args.file))?;
+    let bytes = read(root, args)?;
     let report = check(&bytes, &args.item)?;
     let rev = match &args.branch {
         Some(b) => format!("refs/heads/{b}"),

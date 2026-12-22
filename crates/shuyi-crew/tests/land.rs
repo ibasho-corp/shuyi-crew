@@ -770,6 +770,103 @@ fn a_started_item_with_no_report_is_held_and_lands_after_its_report() {
     assert!(main.join("notes/a").exists());
 }
 
+/// The backquoted text after `before` in `text`.
+fn quoted<'a>(text: &'a str, before: &str) -> &'a str {
+    text.split_once(&format!("{before}`"))
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .map_or_else(|| panic!("no {before}`...` in:\n{text}"), |(q, _)| q)
+}
+
+/// The words after `shuyi-crew` of the call `text` prints that starts with
+/// `start`; `file`, a path in it, is one word whatever is in it.
+fn call_words(text: &str, start: &str, file: &str) -> Vec<String> {
+    let at = text
+        .find(&format!("`{start}"))
+        .unwrap_or_else(|| panic!("no `{start}` in:\n{text}"));
+    quoted(&text[at..], "")
+        .replace(file, "{file}")
+        .split_whitespace()
+        .skip(1)
+        .map(|w| w.replace("{file}", file))
+        .collect()
+}
+
+/// Ticket 0137: a worker that does to the letter what the brief `step`
+/// wrote it says about files (its report written where the brief says,
+/// then the brief's `report` and `land` calls) lands, its worktree
+/// without a change after its report.
+#[test]
+fn a_worker_that_follows_its_brief_to_the_letter_lands() {
+    let main = folder("brief/repo");
+    repo(&main, "LocalMain");
+    let print = |file: &str| {
+        if cfg!(windows) {
+            format!("type {file}")
+        } else {
+            format!("cat {file}")
+        }
+    };
+    let ron = ron("LocalMain")
+        .replacen("\"exit 0\"", "\"echo 0001\"", 1)
+        .replacen("\"x {id}\"", &format!("{:?}", print("{id}.json")), 1)
+        .replacen(
+            "        checks:",
+            &format!(
+                "        graph: Some({:?}),\n        checks:",
+                print("graph.json")
+            ),
+            1,
+        );
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        main.join("0001.json"),
+        r#"{"paths":[{"path":"notes/a","planned":false,"reasons":[]}],"resources":[]}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        main.join("graph.json"),
+        r#"{"items":[{"id":"0001","title":"one","branch":"t0001-x","model":"opus-5.5 / gpt-6.1-sol","effort":"high"}]}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "--quiet", "-m", "commands"]);
+
+    let step = ok(&main, &["step", "--harness", "claude-code"]);
+    let step: Value = serde_json::from_str(&step).unwrap_or_else(|e| panic!("{e}: {step}"));
+    let launch = &step["launches"][0];
+    assert_eq!(launch["item"], "0001", "{step}");
+    let field = |name: &str| launch[name].as_str().unwrap_or_else(|| panic!("{step}"));
+    let brief = fs::read_to_string(field("brief")).unwrap_or_else(|e| panic!("{e}"));
+    let worktree = PathBuf::from(field("worktree"));
+    commit(
+        &worktree,
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+
+    let file = quoted(&brief, "Write it to ");
+    fs::rename(work_report(&main, "0001"), file).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let run = |words: &[String]| {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        crew(&worktree, &words)
+    };
+    let report = call_words(&brief, "shuyi-crew report 0001", file);
+    let out = run(&report);
+    assert!(out.status.success(), "{report:?}: {out:?}");
+    let changes = git(
+        &worktree,
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    let land = call_words(&brief, "shuyi-crew land 0001", file);
+    assert_eq!(land, ["land", "0001", "--ack", "R<n>"]);
+    let out = run(&land[..2]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(main.join("notes/a").exists());
+    assert_eq!(changes, "", "the worktree after the brief's `report`");
+}
+
 #[test]
 fn an_item_with_no_start_lands_with_no_report() {
     let main = folder("report-none/repo");
@@ -2000,6 +2097,44 @@ fn a_mechanical_file_main_deleted_is_left_deleted() {
     assert_eq!(journal[rebase]["paths"], serde_json::json!(["golden.txt"]));
     assert!(!main.join("golden.txt").exists());
     assert_eq!(read(&main, "code/b.txt"), "b1, by b\nb2\n");
+}
+
+/// Ticket 0137: a refusal of a worktree with changes names them, at most
+/// ten and then how many more, and says where a worker's report belongs
+/// when one of them is a report.
+#[test]
+fn a_worktree_with_changes_is_refused_naming_them() {
+    let main = folder("changes/repo");
+    repo(&main, "LocalMain");
+    let a = worktree(&main, "a");
+    let write = |name: &str| fs::write(a.join(name), "x\n").unwrap_or_else(|e| panic!("{e}"));
+    let refused = || {
+        let out = crew(&a, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        stderr(&out)
+    };
+    write("VERSION");
+    write("a loose file.txt");
+    let err = refused();
+    assert!(
+        err.contains("before landing: `VERSION`, `a loose file.txt`\n"),
+        "{err}"
+    );
+    assert!(!err.contains("report"), "{err}");
+    // Fifteen: ten named, the rest counted. The report is past the tenth,
+    // and where it belongs is said all the same.
+    for n in 10..22 {
+        write(&format!("n{n}"));
+    }
+    write("work-report.json");
+    let err = refused();
+    assert_eq!(err.matches("`n").count(), 8, "{err}");
+    assert!(err.contains("`n17` and 5 more"), "{err}");
+    assert!(!err.contains("`n18`"), "{err}");
+    assert!(
+        err.contains("belongs outside the worktree") && err.contains("shuyi-crew/reports/a.json`"),
+        "{err}"
+    );
 }
 
 #[test]

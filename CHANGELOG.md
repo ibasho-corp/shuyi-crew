@@ -10,6 +10,12 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- `land` takes the worktree of a worker that followed its brief (0137):
+  the brief has the worker write its report to `<git common
+  dir>/shuyi-crew/reports/<branch>.json`, no longer to an uncommitted
+  file in its worktree, which `land` refuses. `shuyi-crew report <item>`
+  reads that file when `--file` is left out, and `land`'s refusal of a
+  worktree with changes names them, at most 10 and then how many more.
 - A landed item is never offered again (0182): `plan`, `step`, `status`
   and `course` drop an item the journal says landed, with no start
   since, whatever the project's `items` and `graph` still list (a

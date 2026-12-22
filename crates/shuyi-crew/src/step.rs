@@ -1458,12 +1458,19 @@ fn row(
         Kind::Start { scored_against, .. } => scored_against.as_slice(),
         _ => &[],
     };
+    let store = starter.store;
+    let report = store.report_file(branch);
+    // Its folder, so the worker only writes the file (ticket 0137).
+    if let Some(folder) = report.parent() {
+        fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
     let text = worker_brief(
         Place {
             item,
             start: &start.id,
             worktree,
             branch,
+            report: &report.to_string_lossy().replace('\\', "/"),
             scored_against,
             main: &report::target(starter.config),
             ended: ended.as_deref(),
@@ -1472,7 +1479,6 @@ fn row(
         },
         launch,
     );
-    let store = starter.store;
     // The brief in a file of the store, named by its start, so the launch
     // the conductor writes out is a few lines (ticket 0102).
     let folder = store.dir().join("briefs");

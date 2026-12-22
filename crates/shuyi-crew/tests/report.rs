@@ -117,6 +117,31 @@ fn last_report(dir: &Path) -> Value {
         .unwrap_or_else(|| panic!("no report event"))
 }
 
+/// Ticket 0137: with no `--file`, the report is the branch's own file in
+/// the store, and a missing one is refused naming it.
+#[test]
+fn without_a_file_the_report_is_the_branchs_own_in_the_store() {
+    let (root, dir) = project("default");
+    git(&dir, &["switch", "--quiet", "-c", "team/t0001"]);
+    ok(&dir, &["journal", "start", "0001"]);
+    let out = crew(&dir, &["report", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        err.contains("no report at `")
+            && err.contains("/.git/shuyi-crew/reports/team/t0001.json`: write it there"),
+        "{err}"
+    );
+    let folder = dir.join(".git/shuyi-crew/reports/team");
+    fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+    fs::rename(report(&root, None), folder.join("t0001.json")).unwrap_or_else(|e| panic!("{e}"));
+    ok(&dir, &["report", "0001"]);
+    assert_eq!(last_report(&dir)["item"], "0001");
+    // From another checkout of the clone, `--branch` names whose.
+    git(&dir, &["switch", "--quiet", "trunk"]);
+    ok(&dir, &["report", "0001", "--branch", "team/t0001"]);
+}
+
 #[test]
 fn a_report_over_its_limit_is_refused() {
     let (root, dir) = project("limit");

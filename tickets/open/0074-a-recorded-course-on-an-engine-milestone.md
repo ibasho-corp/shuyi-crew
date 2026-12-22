@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3732", "engine#?graph-command"]
+blocked_by: ["3732", "engine#4063"]
 nick_input: none
 completed:
 ---
@@ -27,8 +27,7 @@ milestone nor its `nick_input`, and Shuyi Crew parses no ticket file
 engine answers `graph` v1, which is the engine's own ticket to write
 and work (its `AGENTS.md`, *Sibling repositories*).
 
-It waits on that engine ticket, not yet written: `blocked_by` names it
-`engine#?graph-command`, which its id replaces once it exists.
+It waits on that engine ticket, `engine#4063`.
 
 ## Nick input
 

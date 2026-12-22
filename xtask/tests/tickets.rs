@@ -76,10 +76,11 @@ fn a_blocker_not_yet_a_ticket_is_never_done() {
     }
 }
 
-/// Ticket 0079's own: 0074 waits on the engine's `graph` command, a
-/// ticket not yet written, by the placeholder, not by its prose.
+/// Ticket 0079's own: 0074 waits on the engine's `graph` command by its
+/// `blocked_by`, not by its prose: `engine#4063`, the ticket that took the
+/// place of the placeholder it was written with.
 #[test]
-fn ticket_0074_waits_on_the_engines_unwritten_ticket() {
+fn ticket_0074_waits_on_the_engines_graph_ticket() {
     let tickets = repository().join("tickets");
     let path = std::fs::read_dir(tickets.join("open"))
         .unwrap_or_else(|e| panic!("{e}"))
@@ -93,8 +94,9 @@ fn ticket_0074_waits_on_the_engines_unwritten_ticket() {
     let Some(path) = path else { return };
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        text.contains("engine#?graph-command"),
-        "0074's blocked_by lost its placeholder"
+        text.lines()
+            .any(|l| l.starts_with("blocked_by:") && l.contains("\"engine#4063\"")),
+        "0074's blocked_by lost the engine's ticket"
     );
     let answer = ready(&tickets, &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
     assert!(!ids(&answer.value).contains(&"0074"), "{answer:?}");

@@ -350,7 +350,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    and stays until its pull request's checks are green (never until the
    merge, and never journaling it `landed`: this repository lands by
    pull request, ticket 0175) or hands it back, as its brief says
-   (`shuyi-crew report`, then `shuyi-crew land`): a landing whose checks
+   (its report written to the file of the store the brief names, never in
+   the worktree, `shuyi-crew report`, then `shuyi-crew land`): a landing whose checks
    fail is fixed in this session and landed again, the map drawing it
    snag and opening this session meanwhile. The conductor only starts
    tracks: it neither lands an item nor handles its failed landing.
