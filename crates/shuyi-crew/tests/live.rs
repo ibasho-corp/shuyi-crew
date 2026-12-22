@@ -8,6 +8,9 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+mod trace;
+use trace::Trace;
+
 /// A refusal's exit code, apart from an error's 1 (ticket 0029).
 const REFUSED: Option<i32> = Some(3);
 
@@ -1274,4 +1277,99 @@ fn a_helpers_own_handle_never_takes_its_conductors_place_in_either_order() {
     for dir in [&a, &b, &c] {
         let _ = fs::remove_dir_all(dir);
     }
+}
+
+// ---- How many git processes a read starts (ticket 0196) -------------------
+
+/// `shuyi-crew args` in `dir`, traced.
+fn traced(dir: &Path, args: &[&str]) -> Trace {
+    let trace = Trace::new(&dir.with_file_name(format!("trace-{}", args[0])));
+    let out = trace
+        .on(&mut Command::new(env!("CARGO_BIN_EXE_shuyi-crew")))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert!(out.status.success(), "{out:?}");
+    trace
+}
+
+// Guard of ticket 0196: `journal`, which only reads, asks for the store's
+// place alone, and `status` for it once.
+#[test]
+fn journal_and_status_ask_git_each_thing_once() {
+    let main = folder("count/repo");
+    repo(&main);
+    let a = worktree(&main, "a");
+    ok(&a, &["journal", "start", "0001"]);
+    traced(&a, &["journal"]).assert_own("`journal`", 1);
+    let status = traced(&a, &["status"]);
+    status.assert_own("`status`", 3);
+    let own = status.own();
+    let common = own.iter().filter(|l| l.contains("--git-common-dir"));
+    assert_eq!(common.count(), 1, "{own:#?}");
+}
+
+// Ticket 0196: a watcher runs for hours, so each pass reads who writes its
+// events again; one that kept its first pass's would journal an old `head`.
+#[test]
+fn a_watchers_later_pass_journals_the_commit_its_worktree_is_at_then() {
+    let (main, dirs) = conflicting("watch-head", &["a", "b"]);
+    let log = main.with_file_name("watch-head.log");
+    let err = fs::File::create(&log).unwrap_or_else(|e| panic!("{e}"));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["watch", "--every", "1", "--base", "main"])
+        .current_dir(&main)
+        .stdout(std::process::Stdio::null())
+        .stderr(err)
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let said = || fs::read_to_string(&log).unwrap_or_default();
+    // What `f` gives once it gives something, the watcher ended first on a
+    // hang, so it never outlives the test.
+    let mut wait = |what: &str, f: &dyn Fn() -> Option<String>| -> String {
+        for _ in 0..HANG_SECS * 10 {
+            if let Some(found) = f() {
+                return found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("no {what} within {HANG_SECS}s; its stderr:\n{}", said());
+    };
+    let head_of = |kind: &'static str| {
+        let main = main.clone();
+        move || {
+            of_kind(&events(&main), kind)
+                .first()
+                .and_then(|e| e["head"].as_str().map(str::to_owned))
+        }
+    };
+    let old = git(&main, &["rev-parse", "HEAD"]);
+    let first = wait("conflict", &head_of("conflict"));
+
+    // The watcher's own worktree moves on. A pass that ends after a pass
+    // has ended since then began after the commit.
+    git(
+        &main,
+        &["commit", "--quiet", "--allow-empty", "-m", "moved on"],
+    );
+    let new = git(&main, &["rev-parse", "HEAD"]);
+    let common = git(
+        &main,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let pass = Path::new(&common).join("shuyi-crew/watch.pass");
+    let passed = || fs::read_to_string(&pass).ok();
+    let at_commit = passed();
+    wait("later pass", &|| {
+        passed().filter(|p| Some(p) != at_commit.as_ref())
+    });
+    git(&dirs[1], &["reset", "--quiet", "--hard", "main"]);
+    let later = wait("cleared", &head_of("cleared"));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(first, old);
+    assert_eq!(later, new, "the second pass's event has the new commit");
 }

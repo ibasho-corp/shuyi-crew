@@ -878,8 +878,16 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// The writer in `dir`'s worktree.
+    /// The writer in `dir`'s worktree now: git is asked each time, in one
+    /// process (ticket 0196). A writer is a value to pass on, never past
+    /// what can move `HEAD`: a git command that writes, a project's command
+    /// or a wait (a lock, a poll, a sleep). When the one process can't say
+    /// both, two calls tell a branch with no commit from a detached `HEAD`
+    /// and from a git that can't answer (ticket 0013).
     pub fn here(dir: &Path) -> Self {
+        if let Some(at) = git::at(dir) {
+            return Self::read(at);
+        }
         let mut unreadable = None;
         let branch = git::current_branch(dir).unwrap_or_else(|e| {
             unreadable = Some(e);
@@ -893,6 +901,23 @@ impl Writer {
             branch,
             head,
             unreadable,
+        }
+    }
+
+    /// The writer of `place`, as it was read; asked again when that read
+    /// couldn't say.
+    pub fn of(place: &git::Place) -> Self {
+        place
+            .at
+            .clone()
+            .map_or_else(|| Self::here(&place.root), Self::read)
+    }
+
+    fn read((branch, head): git::At) -> Self {
+        Self {
+            branch,
+            head: Some(head),
+            unreadable: None,
         }
     }
 

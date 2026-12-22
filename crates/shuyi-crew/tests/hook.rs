@@ -9,6 +9,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+mod trace;
+use trace::Trace;
+
 /// The `resources` command's script, a git alias run by git's own `sh`
 /// on every platform: each held path (`rules.txt`, `new.rs`, `ignored.rs`)
 /// and `gen/held.rs`) is its own exclusive resource `own:<path>`; any other path needs none.
@@ -2355,4 +2358,62 @@ fn grok_builds_row_has_its_title_and_dated_cells() {
             "{name}: {c}"
         );
     }
+}
+
+// ---- How many git processes a hook starts (ticket 0196) -------------------
+
+/// Runs the Claude Code hook of `event` in `dir` with `input`, traced.
+fn traced(dir: &Path, name: &str, event: &str, input: &Value) -> Trace {
+    let trace = Trace::new(&dir.with_file_name(format!("trace-{name}")));
+    let mut child = trace
+        .on(&mut Command::new(env!("CARGO_BIN_EXE_shuyi-crew")))
+        .args(["hook", "claude-code", event])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    stdin
+        .write_all(input.to_string().as_bytes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(stdin);
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(stdout(&out), "", "{out:?}");
+    trace
+}
+
+// Guard of ticket 0196: a user pays for these at every edit and commit.
+#[test]
+fn an_edits_and_a_commits_hook_start_no_more_git_processes_than_their_limits() {
+    let main = folder("count/repo");
+    project(&main);
+    // No `resources` command: the fixture's runs git itself.
+    let ron = fs::read_to_string(main.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron.replace("resources: Some(\"git res\"),", "");
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "--all", "-m", "no resources"]);
+    // No `origin`: with one, each check also fetches its claims.
+    git(&main, &["remote", "remove", "origin"]);
+    let a = worktree(&main, "a");
+
+    let (event, input) = edit_input("claude-code", &a, &a.join("free.txt").to_string_lossy());
+    traced(&a, "edit", event, &input).assert_own("an edit's hook", 2);
+
+    let command = |line: &str| {
+        json!({
+            "session_id": "s1",
+            "hook_event_name": "PreToolUse",
+            "cwd": a.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": line},
+        })
+    };
+    traced(&a, "shell", "PreToolUse", &command("ls")).assert_own("a shell call's hook", 1);
+
+    fs::write(a.join("free.txt"), "changed\n").unwrap_or_else(|e| panic!("{e}"));
+    let commit = command("git commit -am x");
+    traced(&a, "commit", "PreToolUse", &commit).assert_own("a commit's hook", 4);
 }

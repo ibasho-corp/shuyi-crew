@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0196 — Shuyi Crew starts fewer git processes
@@ -164,32 +164,32 @@ in a failure's cleanup, and the main worktree's `HEAD` around
 
 ## Acceptance criteria
 
-- [ ] One simple landing on a local `main`, the count test's, starts at
+- [x] One simple landing on a local `main`, the count test's, starts at
       most 40 git processes of Crew's own (48 today). The test's limit is
       the number reached, with no room to spare, and a failure prints the
       commands (the guard).
-- [ ] The hook of an edit starts at most 3 (5 today), `journal` 1 (3
+- [x] The hook of an edit starts at most 3 (5 today), `journal` 1 (3
       today), and `status` asks for the common dir once (6 today): tests
       that count.
-- [ ] A check that commits during a landing: the next event's `head` is
+- [x] A check that commits during a landing: the next event's `head` is
       the new commit, and what is published is what the checks above
       accept, as today.
-- [ ] A commit made, and a branch switched, while a landing waits for
+- [x] A commit made, and a branch switched, while a landing waits for
       the lock still stop it.
-- [ ] A folder asked about before it is a repository, then after, gets
+- [x] A folder asked about before it is a repository, then after, gets
       the right common dir; two clones asked about in one process each
       get their own.
-- [ ] A watcher whose worktree gets a new commit between two passes
+- [x] A watcher whose worktree gets a new commit between two passes
       journals the second pass's events with the new `head`.
-- [ ] No branch or commit is held in a `static` or a cache.
-- [ ] Under `cargo nextest run`, a landing by pull request in the tests
+- [x] No branch or commit is held in a `static` or a cache.
+- [x] Under `cargo nextest run`, a landing by pull request in the tests
       starts no `git maintenance run`, on `origin`'s side either (a
       test).
-- [ ] The completion notes give the process counts before and after, by
+- [x] The completion notes give the process counts before and after, by
       command: the simple landing, the 44 `land` tests, one edit's hook
       and one commit's hook; and say how much of the 44 tests' gain is
       point 3's.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -208,4 +208,50 @@ in a failure's cleanup, and the main worktree's `HEAD` around
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Done as Scope says. Git processes, counted by `GIT_TRACE2_EVENT` into a
+folder (one file and one `start` event a process, never `GIT_TRACE`'s
+lines), one run each:
+
+| Call | Before | After |
+|---|---|---|
+| A simple landing on a local `main` | 48 | 35 |
+| An edit's hook | 5 | 2 |
+| A commit's hook | 10 | 4 |
+| `status` | 8 | 3 |
+| `journal` | 3 | 1 |
+| The 44 `land` tests, the fixtures' own git included | 10,811 | 8,429 |
+
+Of the 44 tests' 2,382 fewer, 540 are point 3's: every `maintenance run`
+(540 before, 0 after). The rest is the one process for branch and commit,
+the common directory's cache and `land`'s repeats, give or take the polls
+of the tests that wait. The hooks, `status` and `journal` are counted in
+a project with no `origin` and no `resources` command; with an `origin`
+a check also fetches its claims, as before, and with a `resources`
+command the hook asks for its writer again after that command.
+
+What a reader might not expect:
+- The one call is `rev-parse HEAD --abbrev-ref=loose HEAD`, not the
+  Context's `--symbolic-full-name`: `loose` shortens a branch exactly as
+  `symbolic-ref --short` does, also one that shares a tag's name.
+- The count tests ask for the exact number: a gain fails them too, so the
+  limit always is the number reached.
+- `journal start|finish|usage|rework|ask` and the never-run push of
+  `push-main` now read their writer once the lock is held, at no extra
+  call. `claim` still passes its writer through its own wait for the
+  lock, as before: the claims' calls are out of Scope.
+- A kept common directory that is gone is asked for again.
+- `cargo xtask nextest-git-config` is nextest's setup script (a feature
+  nextest calls experimental). The tests no longer read the user's own
+  global git configuration under nextest; under `cargo test` they do.
+
+Guard: `a_simple_landing_starts_no_more_git_processes_than_its_limit`
+(`tests/land.rs`), `an_edits_and_a_commits_hook_start_no_more_git_processes_than_their_limits`
+(`tests/hook.rs`), `journal_and_status_ask_git_each_thing_once` and
+`a_watchers_later_pass_journals_the_commit_its_worktree_is_at_then`
+(`tests/live.rs`), `no_static_keeps_an_answer_of_gits_but_the_common_dirs`
+(`git.rs`), and `under_nextest_a_landing_by_pull_request_starts_no_maintenance`.
+
+Coordinated: told 0127, 0143 and 0192 before the first edit; 0127 and
+0192 share `CHANGELOG.md` alone, and both bullets stay.
+
+Follow-ups: none.

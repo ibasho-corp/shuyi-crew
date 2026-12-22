@@ -720,7 +720,8 @@ fn start(
 pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String> {
     let commands = &config.commands;
     let store = Store::open(root)?;
-    let writer = Writer::here(root);
+    // The writer is read where an event needs it, never before what can
+    // move `HEAD` (ticket 0196): `journal` alone writes none.
     match live {
         Live::Journal => {
             // Read first, so a journal this build can't read is an error;
@@ -731,8 +732,10 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             }
         }
         Live::Note(note) => {
-            writer.on_branch()?;
+            // Read once the lock is held: the wait for it can be long.
             let lock = store.lock()?;
+            let writer = Writer::here(root);
+            writer.on_branch()?;
             let event = match note {
                 Note::Usage(args) => {
                     let kind = usage_event(root, &args, &lock.events()?, &writer)?;
@@ -754,10 +757,10 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             let worker = charter::worker(root, worker.as_deref())?;
             print!("{}", crate::rehydrate::handoff(root, &worker, None)?);
         }
-        Live::Claim { paths, json } => return claim(root, commands, &store, &writer, paths, json),
-        Live::Check { paths, json } => return check(root, commands, &store, &writer, &paths, json),
+        Live::Claim { paths, json } => return claim(root, commands, &store, paths, json),
+        Live::Check { paths, json } => return check(root, commands, &store, &paths, json),
         Live::Release { holder, force } => {
-            release(root, &store, &writer, holder, force.as_deref())?;
+            release(root, &store, &Writer::here(root), holder, force.as_deref())?;
         }
         Live::Watch {
             every,
@@ -775,8 +778,7 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             {
                 store.handled(n)?;
             }
-            let (events, notes) =
-                watch_pass(&store, root, &writer, config, base.as_deref(), fetch)?;
+            let (events, notes) = watch_pass(&store, root, config, base.as_deref(), fetch)?;
             for note in notes {
                 eprintln!("shuyi-crew: {note}");
             }
@@ -833,7 +835,6 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
 fn watch_pass(
     store: &Store,
     root: &Path,
-    writer: &Writer,
     config: &Config,
     base: Option<&str>,
     fetch: bool,
@@ -845,7 +846,10 @@ fn watch_pass(
         (None, Vec::new())
     };
     let resources = config.commands.resources.as_deref();
-    let (events, more) = watch::pass(store, root, writer, &base, resources, remote.as_ref())?;
+    // Each pass's own, read after its fetch: a watcher runs for hours, and
+    // its worktree's `HEAD` moves meanwhile (ticket 0196).
+    let writer = Writer::here(root);
+    let (events, more) = watch::pass(store, root, &writer, &base, resources, remote.as_ref())?;
     notes.extend(more);
     store.passed(
         SystemTime::now()
@@ -935,31 +939,45 @@ pub fn wanted_for(
 }
 
 /// Claims what `paths` write for this worktree's branch: `claim`'s work,
-/// which the commit hook runs in process too (ticket 0044).
+/// which the commit hook runs in process (ticket 0044), `place` the
+/// worktree as the hook read it.
 pub fn claim_paths(
-    root: &Path,
+    place: &git::Place,
     commands: &Commands,
     store: &Store,
-    writer: &Writer,
     paths: &[String],
 ) -> Result<claim::Claimed, claim::ClaimError> {
+    let root = &place.root;
     let wanted = wanted_for(root, commands, paths)?;
-    claim_wanted(root, commands, store, writer, &wanted)
+    let writer = writer_after(place, commands);
+    let worktree = root.to_string_lossy();
+    claim_wanted(root, commands, store, &writer, &worktree, &wanted)
 }
 
-/// Claims `wanted` for this worktree's branch, then records the overlap
-/// each resource it took or was refused on makes with another live run,
-/// outside a predicted footprint (ticket 3730): what the conflict
-/// weights read as a missed pair.
+/// The writer of `place` once [`wanted_for`] has run: as `place` read it
+/// when the project names no `resources` command, else asked again, since
+/// a project's command can move `HEAD` (ticket 0196).
+fn writer_after(place: &git::Place, commands: &Commands) -> Writer {
+    if commands.resources.is_some() {
+        Writer::here(&place.root)
+    } else {
+        Writer::of(place)
+    }
+}
+
+/// Claims `wanted` for the branch of `worktree`, its root as git gives it,
+/// then records the overlap each resource it took or was refused on makes
+/// with another live run, outside a predicted footprint (ticket 3730):
+/// what the conflict weights read as a missed pair.
 fn claim_wanted(
     root: &Path,
     commands: &Commands,
     store: &Store,
     writer: &Writer,
+    worktree: &str,
     wanted: &[claim::Wanted],
 ) -> Result<claim::Claimed, claim::ClaimError> {
-    let worktree = git::toplevel(root)?;
-    let claimed = claim::claim(store, root, writer, &worktree, wanted);
+    let claimed = claim::claim(store, root, writer, worktree, wanted);
     let notes = match &claimed {
         Ok(done) => crate::work::synthesize(root, commands, &done.new, &[]),
         Err(claim::ClaimError::Refused { held, .. }) => {
@@ -975,16 +993,16 @@ fn claim_wanted(
 
 /// Checks, claiming nothing, what `paths` write for this worktree's
 /// branch: `claim --check`'s work, which the edit hook runs in process
-/// too (ticket 0044).
+/// (ticket 0044), `place` the worktree as the hook read it.
 pub fn check_paths(
-    root: &Path,
+    place: &git::Place,
     commands: &Commands,
     store: &Store,
-    writer: &Writer,
     paths: &[String],
 ) -> Result<claim::Checked, String> {
-    let wanted = wanted_for(root, commands, paths)?;
-    claim::check(store, root, writer.read_branch()?, &wanted)
+    let wanted = wanted_for(&place.root, commands, paths)?;
+    let writer = writer_after(place, commands);
+    claim::check(store, &place.root, writer.read_branch()?, &wanted)
 }
 
 /// `claim`: maps the paths to resources through the project's `resources`
@@ -994,7 +1012,6 @@ fn claim(
     root: &Path,
     commands: &Commands,
     store: &Store,
-    writer: &Writer,
     paths: Option<Vec<String>>,
     json: bool,
 ) -> Result<ExitCode, String> {
@@ -1028,7 +1045,9 @@ fn claim(
         }
         return Ok(crate::refusal::exit_of(&text));
     }
-    let done = match claim_wanted(root, commands, store, writer, &wanted) {
+    let writer = Writer::here(root);
+    let worktree = git::toplevel(root)?;
+    let done = match claim_wanted(root, commands, store, &writer, &worktree, &wanted) {
         Ok(done) => done,
         Err(claim::ClaimError::Refused { held, text }) if json => {
             let user = held
@@ -1079,11 +1098,12 @@ fn check(
     root: &Path,
     commands: &Commands,
     store: &Store,
-    writer: &Writer,
     paths: &[String],
     json: bool,
 ) -> Result<ExitCode, String> {
-    let checked = check_paths(root, commands, store, writer, paths)?;
+    let wanted = wanted_for(root, commands, paths)?;
+    let writer = Writer::here(root);
+    let checked = claim::check(store, root, writer.read_branch()?, &wanted)?;
     let agent = claim::check_agent(&checked);
     let (held, unknown, code): (&[claim::Held], bool, u8) = match &checked.verdict {
         claim::Verdict::Granted => (&[], false, 0),

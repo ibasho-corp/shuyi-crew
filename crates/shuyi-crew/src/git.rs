@@ -3,8 +3,10 @@
 //! network call (`push`, `fetch`, `ls-remote`) runs under the network
 //! deadline (ticket 0024, [`crate::deadline`]).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, PoisonError};
 
 use crate::deadline;
 
@@ -83,13 +85,43 @@ pub fn reason(out: &Output) -> String {
         .map_or_else(|| out.status.to_string(), str::to_owned)
 }
 
-/// The clone's common directory, which every worktree of it shares.
+/// The common directories git named to this process, by the absolute folder
+/// it was asked about (ticket 0196). This is the only answer of git's kept
+/// for a process: a branch, a commit or a worktree's root can change while
+/// it runs, so none is ever kept here.
+static COMMON_DIRS: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
+
+/// Keeps `common` as the common directory of the folder `dir`.
+fn remember_common_dir(dir: &Path, common: &Path) {
+    if let Ok(dir) = std::path::absolute(dir) {
+        COMMON_DIRS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(dir, common.to_path_buf());
+    }
+}
+
+/// The clone's common directory, which every worktree of it shares. Git is
+/// asked once a process for a folder; a failure isn't kept, nor an answer
+/// whose directory is gone.
 pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
-    text(
+    let known = std::path::absolute(dir).ok().and_then(|dir| {
+        COMMON_DIRS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&dir)
+            .cloned()
+    });
+    if let Some(common) = known.filter(|c| c.is_dir()) {
+        return Ok(common);
+    }
+    let common = text(
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
-    .map(PathBuf::from)
+    .map(PathBuf::from)?;
+    remember_common_dir(dir, &common);
+    Ok(common)
 }
 
 /// The root of the worktree `dir` is in.
@@ -131,6 +163,104 @@ pub fn head(dir: &Path) -> Result<Option<String>, String> {
         Some(1) => Ok(None),
         _ => Err(failed(&args, &out)),
     }
+}
+
+/// The branch checked out, `None` when `HEAD` is detached, and the commit
+/// `HEAD` is at, as one git process read both.
+pub type At = (Option<String>, String);
+
+/// What `rev-parse HEAD --abbrev-ref=loose HEAD` printed: the commit, then
+/// the branch, shortened as `symbolic-ref --short` shortens it, or `HEAD`
+/// when detached (a branch of that name is printed `heads/HEAD`). `None`
+/// for anything else.
+fn read_at(commit: &str, name: &str) -> Option<At> {
+    let full = is_commit_id(commit) && !name.is_empty();
+    full.then(|| ((name != "HEAD").then(|| name.to_owned()), commit.to_owned()))
+}
+
+/// Whether `id` is a full commit id, whose meaning no ref can move.
+pub fn is_commit_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// [`current_branch`] and [`head`] in one process (ticket 0196). `None`
+/// when that process can't answer for both (a branch with no commit, no
+/// repository, a failing git): the two calls then say which it is.
+pub fn at(dir: &Path) -> Option<At> {
+    let out = run(dir, &["rev-parse", "HEAD", "--abbrev-ref=loose", "HEAD"]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    match lines[..] {
+        [commit, name] => read_at(commit, name),
+        _ => None,
+    }
+}
+
+/// The branch checked out in `dir`'s worktree ([`DETACHED`] is an error)
+/// and the commit `HEAD` is at, `None` on a branch with no commit yet:
+/// [`branch`] and [`head`], in one process where it can answer.
+pub fn branch_and_head(dir: &Path) -> Result<(String, Option<String>), String> {
+    match at(dir) {
+        Some((Some(branch), head)) => Ok((branch, Some(head))),
+        Some((None, _)) => Err(DETACHED.to_owned()),
+        None => Ok((branch(dir)?, head(dir)?)),
+    }
+}
+
+/// The worktree a folder is in, as one git process read it (ticket 0196).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// Its root, as [`toplevel`] gives it.
+    pub root: PathBuf,
+    /// Its clone's common directory, as [`common_dir`] gives it.
+    pub common: PathBuf,
+    /// Its branch and commit when it was read; `None` when that process
+    /// couldn't say both (a branch with no commit yet).
+    pub at: Option<At>,
+}
+
+/// The [`Place`] of `dir`; `None` when it is in no worktree, an error only
+/// when git doesn't run.
+pub fn place(dir: &Path) -> Result<Option<Place>, String> {
+    // `--path-format` rules what follows it: the root is printed as
+    // [`toplevel`]'s is.
+    let args = [
+        "rev-parse",
+        "--show-toplevel",
+        "--path-format=absolute",
+        "--git-common-dir",
+        "HEAD",
+        "--abbrev-ref=loose",
+        "HEAD",
+    ];
+    let out = run(dir, &args)?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let (root, common, at) = match lines[..] {
+        // It ended before the root: no worktree here.
+        [] => return Ok(None),
+        [root, common, commit, name] if out.status.success() => (
+            root.to_owned(),
+            PathBuf::from(common),
+            read_at(commit, name),
+        ),
+        // `HEAD` has no commit: git printed the folders, then failed.
+        [root, common] | [root, common, "HEAD"] if !out.status.success() => {
+            (root.to_owned(), PathBuf::from(common), None)
+        }
+        // A path with a newline in it: each asked on its own.
+        _ => (toplevel(dir)?, common_dir(dir)?, None),
+    };
+    if root.is_empty() {
+        return Ok(None);
+    }
+    let root = PathBuf::from(root);
+    remember_common_dir(dir, &common);
+    remember_common_dir(&root, &common);
+    Ok(Some(Place { root, common, at }))
 }
 
 /// Whether the branch `name` exists in this clone ([`has_ref`]).
@@ -345,6 +475,116 @@ mod tests {
         not_a_repo(head(&none).map(|h| format!("{h:?}")));
         let _ = std::fs::remove_dir_all(&repo);
         let _ = std::fs::remove_dir_all(&none);
+    }
+
+    /// Runs `git args` in `dir`, which must pass.
+    fn ok(dir: &Path, args: &[&str]) {
+        let out = run(dir, args).unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?}: {}", reason(&out));
+    }
+
+    // Ticket 0196: the one call for the branch and the commit says what the
+    // two calls say, or nothing, and then the two decide.
+    #[test]
+    fn one_call_says_what_the_two_say_of_the_branch_and_the_commit() {
+        let two = |dir: &Path| (current_branch(dir), head(dir));
+        let repo = repository("at");
+        let same = |what: &str| {
+            let (branch, head) = two(&repo);
+            let both = branch.and_then(|b| head.map(|h| (b, h)));
+            let one = at(&repo).map(|(b, h)| (b, Some(h)));
+            assert_eq!(one, both.ok(), "{what}");
+            let place = place(&repo).ok().flatten();
+            assert_eq!(place.as_ref().and_then(|p| p.at.clone()), at(&repo));
+            assert_eq!(
+                place.map(|p| p.root.to_string_lossy().into_owned()),
+                toplevel(&repo).ok(),
+                "{what}"
+            );
+        };
+        same("a branch");
+        assert!(matches!(at(&repo), Some((Some(b), _)) if b == "main"));
+        // A name a tag has too: both shorten it alike.
+        ok(&repo, &["tag", "main"]);
+        same("a branch with a tag's name");
+        ok(&repo, &["switch", "--quiet", "-c", "some/branch"]);
+        same("a branch in a folder");
+        assert!(matches!(branch_and_head(&repo), Ok((b, Some(_))) if b == "some/branch"));
+        ok(&repo, &["switch", "--quiet", "--detach"]);
+        same("a detached `HEAD`");
+        assert!(matches!(at(&repo), Some((None, _))));
+        assert_eq!(branch_and_head(&repo), Err(DETACHED.to_owned()));
+
+        // A branch with no commit: the one call can't say, the two do.
+        ok(&repo, &["switch", "--quiet", "--orphan", "fresh"]);
+        assert_eq!(at(&repo), None);
+        assert_eq!(two(&repo), (Ok(Some("fresh".to_owned())), Ok(None)));
+        assert_eq!(branch_and_head(&repo), Ok(("fresh".to_owned(), None)));
+        let fresh = place(&repo).ok().flatten();
+        assert!(
+            matches!(&fresh, Some(p) if p.at.is_none()
+                && Ok(p.root.to_string_lossy().into_owned()) == toplevel(&repo)),
+            "{fresh:?}"
+        );
+
+        let none = not_a_repository("at-none");
+        assert_eq!(at(&none), None);
+        assert_eq!(place(&none), Ok(None));
+        let failed = branch_and_head(&none);
+        assert!(
+            failed
+                .as_ref()
+                .is_err_and(|e| e.contains("not a git repository")),
+            "{failed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_dir_all(&none);
+    }
+
+    // Ticket 0196: the common directory is kept by the folder asked about,
+    // and only once git has named one that is there.
+    #[test]
+    fn the_common_dir_is_kept_by_folder_and_only_when_git_named_it() {
+        let dir = not_a_repository("common");
+        assert!(common_dir(&dir).is_err());
+        ok(&dir, &["init", "--quiet", "--initial-branch=main"]);
+        let first = common_dir(&dir).unwrap_or_else(|e| panic!("{e}"));
+        assert!(first.is_dir(), "{first:?}");
+        assert!(same_file(&first, &dir.join(".git")), "{first:?}");
+        assert_eq!(common_dir(&dir), Ok(first.clone()));
+
+        // Another clone gets its own.
+        let other = repository("common-other");
+        let second = common_dir(&other).unwrap_or_else(|e| panic!("{e}"));
+        assert!(same_file(&second, &other.join(".git")), "{second:?}");
+        assert_ne!(first, second);
+        assert_eq!(common_dir(&dir), Ok(first));
+
+        // One that is gone is asked for again, and is an error.
+        let _ = std::fs::remove_dir_all(dir.join(".git"));
+        assert!(common_dir(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    fn same_file(a: &Path, b: &Path) -> bool {
+        a.canonicalize().ok() == b.canonicalize().ok()
+    }
+
+    // Guard of ticket 0196: a branch or a commit kept for the process
+    // outlives a fetch, a commit or a switch. The common directories are
+    // the one `static` answer of git's; a new one that keeps any is added
+    // here only once nothing can change it.
+    #[test]
+    fn no_static_keeps_an_answer_of_gits_but_the_common_dirs() {
+        let text = include_str!("git.rs");
+        let statics: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("static ") || l.starts_with("pub static "))
+            .collect();
+        assert_eq!(statics.len(), 1, "{statics:?}");
+        assert!(statics[0].starts_with("static COMMON_DIRS:"), "{statics:?}");
     }
 
     // Ticket 0024: each call that reaches a remote runs under the network
