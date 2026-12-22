@@ -4,7 +4,7 @@ title: "The long-horizon eval runs real agents on a schedule, a plain harness ag
 type: infra
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["engine#3716", "3708", "3706", "engine#2525", "engine#3433", "engine#3758"]

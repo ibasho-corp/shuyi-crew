@@ -4,7 +4,7 @@ title: "A goal with no tickets becomes tickets: the course runs the question pas
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3732", "engine#3735", "engine#3758"]

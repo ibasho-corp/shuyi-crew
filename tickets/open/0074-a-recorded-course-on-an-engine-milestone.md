@@ -3,7 +3,7 @@ id: "0074"
 title: "A recorded course on one engine milestone, attended then hands-off, once the engine's commands answer `graph` v1"
 type: feature
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3732", "engine#4063"]

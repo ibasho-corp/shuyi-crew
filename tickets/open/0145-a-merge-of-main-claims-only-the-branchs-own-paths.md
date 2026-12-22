@@ -3,7 +3,7 @@ id: "0145"
 title: "A merge of main into a run's branch claims only the branch's own paths, never every path main changed"
 type: bug
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: []

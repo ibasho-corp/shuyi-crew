@@ -4,7 +4,7 @@ title: "A run that waits on another hears when it lands, however it lands: a wai
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3730", "engine#3758"]

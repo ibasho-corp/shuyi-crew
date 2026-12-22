@@ -3,7 +3,7 @@ id: "0053"
 title: "A run that builds on another's pull request pushes its own as a draft, land marks it ready only after the other lands and the checks pass on the merged main, and the landed line says so"
 type: feature
 milestone: "Engine: studio"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: ["0052", "3752", "0031"]

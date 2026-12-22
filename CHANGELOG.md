@@ -71,6 +71,9 @@ section (`docs/releasing.md`).
   pair, once. An agreement is ownership, never a planner edge, and
   moves to the first live agreer when its owner goes before its item
   is done. `agree` quotes a read id; the rest change no item.
+- The matrix knows `opus-5.6` and `sonnet-5.6` (0184), their Claude
+  Code arguments checked 2026-12-21; `opus-5.5`, `sonnet-5.5` and
+  `sonnet-5` stay, so a ticket that names one still starts on it.
 - The conductor's context stays small (0122). `step --prose`, `watch
   --until-event --prose` and `course --harness <h> --prose` print the
   conductor's few lines of prose in place of JSON, the step's whole

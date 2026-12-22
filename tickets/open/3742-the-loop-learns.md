@@ -4,7 +4,7 @@ title: "The loop learns in its idle time: a retro on a sample of finished runs p
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3708", "3732", "0003", "engine#3758"]

@@ -4,7 +4,7 @@ title: "An item whose blocker is doubted runs stacked on the blocker's branch, r
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["engine#3570", "3703", "3704", "engine#3758"]

@@ -1,7 +1,7 @@
 //! Which model and effort each role of a run takes.
 //!
 //! A work item names a model pair, one member from each family (a
-//! ticket's `model: opus-5.5 / gpt-6.1-sol`), and an effort. [`ROLES`]
+//! ticket's `model: opus-5.6 / gpt-6.1-sol`), and an effort. [`ROLES`]
 //! maps each role to a member of that pair and an effort; the validator
 //! takes the member the worker doesn't, so its judgement comes from the
 //! other family (Shuyi Engine's research report 2925, row 39). When only
@@ -56,7 +56,7 @@ pub enum Effort {
     Medium,
     /// `high`.
     High,
-    /// `xhigh`, between `high` and `max` (Opus 5.5 supports all five).
+    /// `xhigh`, between `high` and `max` (Opus 5.6 supports all five).
     Xhigh,
     /// `max`.
     Max,
@@ -129,7 +129,7 @@ pub struct RoleRow {
 /// The provenance of the validator's and the retro's fixed efforts: both
 /// are in 0012's effort sweep, and re-set only on its result.
 pub const FIXED_EFFORT_PROVENANCE: &str =
-    "set by ticket 0003; not measured on Opus 5.5 (0012's effort sweep measures it)";
+    "set by ticket 0003; not measured on Opus 5.6 (0012's effort sweep measures it)";
 
 /// The roles' table: the worker works at the item's effort on the pair's
 /// first member; the retro takes the same member; the validator takes the

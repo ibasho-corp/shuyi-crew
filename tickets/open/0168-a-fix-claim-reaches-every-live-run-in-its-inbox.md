@@ -3,7 +3,7 @@ id: "0168"
 title: "A fix claim reaches every live run in its inbox, and every run that starts while it is open"
 type: feature
 milestone: "0.4.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: ["3730"]
