@@ -52,6 +52,8 @@ runs. What it covers is local: reading and writing `journal.jsonl` and
 refs to `origin`, and a release deletes them, between two short holds of
 the lock, the claims pending in between ([below](#pending-claims)), so a
 slow or stalled `origin` holds no other writer or reader of the clone.
+Nor does a pass of `watch` hold it while it fetches, reads the worktrees
+or merges ([below](#when-a-pass-holds-the-lock), ticket 0127).
 (`land`'s network calls and its own lock are [`land.md`](land.md)'s; `id`'s
 reservations take no store lock.)
 
@@ -749,6 +751,34 @@ ends by writing its time to `watch.pass` in the store, and `status`'s
 clock shows how long ago that was ([`status.md`](status.md#the-clock-beside-the-body)),
 so a watcher that died is seen, never read as "no conflicts".
 
+### When a pass holds the lock
+
+A pass takes the store's lock for short reads and writes only (ticket
+0127), so `course`, `journal` and `step` never wait for its fetch or its
+merges, however many live branches there are:
+
+1. **Without it**, `--fetch` fetches. The sweep of gone runs then takes
+   it as [above](#a-run-that-is-gone) says.
+2. **Under it**, the pass reads the live runs and the journal's last
+   event number.
+3. **Without it**, it reads the runs' worktrees and merges every pair,
+   the `resources` command and the reads that mark a path mechanical
+   included.
+4. **Under it again**, it reads the runs and each pair's last state anew,
+   and writes its events: the `cleared` of the pairs with a gone side,
+   the conflicts, then the overlaps.
+
+What step 3 found may be stale by step 4, so there:
+
+- a run that ended meanwhile gets no `conflict` or `overlap`: its pairs
+  in conflict are cleared, as those of any run that is no longer live;
+- a run started meanwhile, on a new branch or on that of one that ended,
+  is left to the next pass;
+- a pair another writer journaled since step 2 is left as that writer
+  has it, whose reading may be the newer one, and the next pass merges
+  it again. So two passes at once journal each state of a pair once, and
+  never an older state over a newer.
+
 ### Overlaps before a commit
 
 A merge of the tips sees only what is committed; a session of
@@ -764,7 +794,8 @@ worktree isn't a folder here is left out; one that git can't read (its
 fork with the base included, but for git's documented "no common
 commit"), whose worktree is on another branch, or whose `resources`
 command fails, is a note, and its pairs keep their state: a run's files
-alone would read an overlap on a listed resource as gone. The worktrees are read before the store's lock is taken.
+alone would read an overlap on a listed resource as gone. The worktrees
+are read without the store's lock ([above](#when-a-pass-holds-the-lock)).
 The paths are mapped to resources by the project's `resources` command,
 as a claim's are: each path is its own `path:<path>`, and a listed
 resource counts for a run only when one of its `paths` is one of the
