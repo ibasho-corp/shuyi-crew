@@ -3,7 +3,7 @@ id: "0147"
 title: "The watcher takes a branch whose item is done on main for no live run, through a project command"
 type: feature
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: []

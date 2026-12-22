@@ -3,7 +3,7 @@ id: "0039"
 title: "`status` shows the open questions and the last playtest, once a store holds them"
 type: feature
 milestone: "Engine: studio"
-model: sonnet-5 / gpt-6.1-terra
+model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
 blocked_by: ["3710", "3714"]

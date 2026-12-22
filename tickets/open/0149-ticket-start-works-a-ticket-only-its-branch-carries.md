@@ -3,7 +3,7 @@ id: "0149"
 title: "cargo xtask ticket start and claim work a ticket that only its branch carries: a branch the course was given, whatever its name, with the ticket not on main yet"
 type: feature
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
 blocked_by: []

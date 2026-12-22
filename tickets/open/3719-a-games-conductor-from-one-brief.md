@@ -4,7 +4,7 @@ title: "A game's conductor: one brief becomes work items, waves run at the user'
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3708", "3710", "engine#3711", "3712", "engine#3713", "3714", "engine#3741", "engine#3758", "0044", "0046"]

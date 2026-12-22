@@ -3,7 +3,7 @@ id: "0150"
 title: "This repository's context pack holds the ticket: shuyi-crew.ron names a context.item command, so a worker's pack shows its ticket's text and acceptance instead of a line to read it yourself"
 type: feature
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo
 blocked_by: []

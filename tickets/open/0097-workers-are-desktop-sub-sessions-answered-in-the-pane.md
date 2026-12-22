@@ -3,7 +3,7 @@ id: "0097"
 title: "In the desktop app a worker is a sub-session of the conductor's, and the studio pane answers a needs-you worker in an answer box whose words reach that session as the user's own"
 type: feature
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["0096"]

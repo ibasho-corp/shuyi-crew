@@ -3,7 +3,7 @@ id: "0004"
 title: "Parked: Shuyi Studio moves from studio/ to its own repository, ibasho-corp/shuyi-studio"
 type: infra
 milestone: Later
-model: sonnet-5 / gpt-6.1-terra
+model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: blocked
 blocked_by: []

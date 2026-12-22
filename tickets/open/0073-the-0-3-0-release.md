@@ -3,7 +3,7 @@ id: "0073"
 title: "Release 0.3.0 of shuyi-crew and shuyi-crew-plan: one session conducts a course on the engine, with Shuyi Studio beside the chat"
 type: infra
 milestone: "0.3.0"
-model: sonnet-5 / gpt-6.1-terra
+model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
 blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117", "0142", "0143", "0180", "0181", "?land-takes-a-worktree-holding-the-workers-report", "0175", "0182", "0183"]

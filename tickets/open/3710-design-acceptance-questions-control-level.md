@@ -4,7 +4,7 @@ title: "A game has a design brief, a validation contract tied to engine checks, 
 type: feature
 milestone: "Engine: studio"
 tier: 2
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3709", "engine#3758"]

@@ -3,7 +3,7 @@ id: "0052"
 title: "Merge order is kept only where one item fixes another's failure: a wait says fixes or builds-on, only a fixes wait that names a recorded failure (beside blocked_by and a refused claim) holds a landing, and green features land in either order with no message between them"
 type: feature
 milestone: "Engine: studio"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: ["3752", "3730"]

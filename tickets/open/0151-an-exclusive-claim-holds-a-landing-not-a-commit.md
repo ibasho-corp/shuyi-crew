@@ -3,7 +3,7 @@ id: "0151"
 title: "An exclusive claim another run holds stops a landing, not a local commit: a run that needs the journal's schema can still commit its work, and two runs that agreed an additive edit can share the resource"
 type: feature
 milestone: "0.3.0"
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
 blocked_by: []

@@ -4,7 +4,7 @@ title: "Parked: Research: Shuyi Studio, an app of our own over shuyi work: one c
 type: research
 milestone: "Engine: studio"
 tier: 3
-model: opus-5.5 / gpt-6.1-sol
+model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: blocked
 blocked_by: ["3717", "engine#3526", "engine#3758"]
