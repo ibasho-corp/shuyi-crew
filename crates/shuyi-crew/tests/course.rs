@@ -1786,7 +1786,8 @@ fn a_filling_course_and_no_course_read_every_ready_item() {
     assert_eq!(none[5], all);
     acked(&dir, &["course", "0001", "--fill"]);
     calls(&dir);
-    assert_eq!(runs(&plan(&dir, "9")).len(), 5);
+    // Two slots, so a machine with few cores plans the same.
+    assert_eq!(runs(&plan(&dir, "2")), ["0001", "0002"]);
     assert_eq!(calls(&dir), none);
 }
 
