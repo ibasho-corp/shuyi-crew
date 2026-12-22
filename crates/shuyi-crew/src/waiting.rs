@@ -116,55 +116,79 @@ pub fn look(root: &Path, config: &Config, waiting: &mut [Waiting]) -> (Option<Lo
     (Some(look), notes)
 }
 
-/// The items of `waiting` whose turn at the lock it may be now, the first
-/// in the queue first: one is offered, the next only when the one before
-/// can't be. The queue is each run's place by its `land-queued`; past a
-/// run at work in it there is nobody, as that run lands first. An item of
-/// `held` (a blocking problem's, a refused claim's) is passed over, at
-/// work or not. While the lock is held, only the run it is held for, its
-/// own push there from before, can go on.
+/// A run whose turn at the lock it may be: that run, as its item may have
+/// another on another branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    /// Its item.
+    pub item: String,
+    /// Its `start` event.
+    pub start: String,
+    /// Its branch.
+    pub branch: String,
+}
+
+/// The runs whose turn at the lock it may be now, the first in the queue
+/// first: one is offered, the next only when the one before can't be. The
+/// queue is each run's place by its `land-queued`; past a run at work in it
+/// there is nobody, as that run lands first. An item of `held` (a blocking
+/// problem's, a refused claim's) is passed over, at work or not. While the
+/// lock is held, only the run it is held for can go on: one whose own push
+/// has it, and whose session ended with its merge no longer to come.
 pub fn turns(
     events: &[Event],
     waiting: &[Waiting],
     held: &BTreeSet<String>,
     look: &Look,
-) -> Vec<String> {
-    let of_start = |start: &str| {
+) -> Vec<Turn> {
+    let waits_for = |start: &str| {
         waiting
             .iter()
-            .find(|w| w.start == start && w.waits_for == Waits::Lock)
+            .find(|w| w.start == start)
+            .map(|w| w.waits_for)
     };
-    let mut queue: Vec<(usize, bool, &String)> = open_starts(events)
-        .into_iter()
-        .filter(|s| matches!(&s.kind, Kind::Start { parent: None, .. }))
-        .filter_map(|s| {
-            let item = start_item(s).filter(|i| !held.contains(*i))?;
+    let runs = open_starts(events).into_iter().filter_map(|s| {
+        let (Kind::Start { parent: None, .. }, Some(branch), Some(item)) =
+            (&s.kind, &s.branch, start_item(s))
+        else {
+            return None;
+        };
+        let turn = Turn {
+            item: item.clone(),
+            start: s.id.clone(),
+            branch: branch.clone(),
+        };
+        (!held.contains(item)).then_some((s, turn))
+    });
+    if look.holder().is_some() {
+        return runs
+            .filter(|(s, _)| idle(events, s) && waits_for(&s.id) != Some(Waits::Merge))
+            .map(|(_, turn)| turn)
+            .filter(|turn| look.lets(&turn.item, &turn.branch))
+            .collect();
+    }
+    let mut queue: Vec<(usize, bool, Turn)> = runs
+        .filter_map(|(s, turn)| {
             let queued = queued_at(events, s);
             if !idle(events, s) {
-                return queued.map(|at| (at, true, item));
+                return queued.map(|at| (at, true, turn));
             }
-            of_start(&s.id)?;
+            if waits_for(&s.id) != Some(Waits::Lock) {
+                return None;
+            }
             // One that says it waits and never queued stands where it said.
             let said = || {
                 events.iter().rposition(
                     |e| matches!(&e.kind, Kind::Finish { start: Some(f), .. } if *f == s.id),
                 )
             };
-            queued.or_else(said).map(|at| (at, false, item))
+            queued.or_else(said).map(|at| (at, false, turn))
         })
         .collect();
-    queue.sort_unstable();
-    if look.holder().is_some() {
-        return waiting
-            .iter()
-            .filter(|w| w.waits_for == Waits::Lock && !held.contains(&w.item))
-            .filter(|w| look.lets(&w.item, &w.branch))
-            .map(|w| w.item.clone())
-            .collect();
-    }
+    queue.sort_by_key(|(at, at_work, _)| (*at, *at_work));
     queue
         .into_iter()
         .take_while(|(_, at_work, _)| !at_work)
-        .map(|(_, _, item)| item.clone())
+        .map(|(_, _, turn)| turn)
         .collect()
 }

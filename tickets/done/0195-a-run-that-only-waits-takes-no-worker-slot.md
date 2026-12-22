@@ -161,8 +161,10 @@ What a reader wouldn't expect:
   on each other for good. What the planner holds an item for on its own
   (off the course, past its retry bound, the user, a refused claim)
   passes it over, as a blocking problem does.
-- A lock held by the push of a run that itself waits for the lock is that
-  run's turn, whoever is ahead: only its next `land` can go on.
+- A lock held by the push of a run whose session ended with no merge to
+  come (its pull request closed, its worker cut off, or it says it waits
+  for the lock) is that run's turn, whoever is ahead: only its next `land`
+  can go on.
 - A wait for a merge also ends when the pull request merged without the
   branch's tip: 0183 leaves that run open as work, and no merge is still
   to come. Where `gh` is read, an open pull request on the branch keeps
@@ -170,6 +172,8 @@ What a reader wouldn't expect:
 - The step's `waiting` rows have a `lock` word (`held`, `free`,
   `unread`) beside `held_by`, so a run waiting while the lock is free
   says so.
+- `land` on a local main tries its lock for a moment before it says it is
+  held, since a look has that lock for an instant.
 - The stop hook and `course --report` don't look at the lock or the pull
   requests: to them such a run waits on.
 - A pull request closed on purpose, its branch kept on `origin` and no

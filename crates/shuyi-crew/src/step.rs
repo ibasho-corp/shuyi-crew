@@ -709,7 +709,8 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
-        match starter.start(&item, speculative, scored) {
+        let turn = planned.turn.as_ref().filter(|t| t.item == item);
+        match starter.start(&item, turn.map(|t| t.start.as_str()), speculative, scored) {
             Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
                 answer.notes.extend(row.note.take());
@@ -1297,11 +1298,13 @@ struct Starter<'a> {
 }
 
 impl Starter<'_> {
-    /// Starts `item`: its idle run resumed, or its worktree and branch
+    /// Starts `item`: its idle run resumed (that of the start `turn`, when
+    /// it is that run's turn at the land lock), or its worktree and branch
     /// made and its start journaled.
     fn start(
         &self,
         item: &str,
+        turn: Option<&str>,
         speculative: bool,
         scored: &[ScoredAgainst],
     ) -> Result<Started, String> {
@@ -1309,7 +1312,8 @@ impl Starter<'_> {
         let open = open_starts(&events);
         if let Some(start) = open
             .iter()
-            .find(|s| start_item(s).map(String::as_str) == Some(item))
+            .filter(|s| start_item(s).map(String::as_str) == Some(item))
+            .find(|s| turn.is_none_or(|turn| s.id == turn))
         {
             let ended = last_end(&events, start);
             return self

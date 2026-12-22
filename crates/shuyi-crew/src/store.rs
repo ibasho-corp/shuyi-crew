@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -1266,6 +1266,9 @@ impl LandHolder {
     }
 }
 
+/// How many times [`Store::try_land`] tries a lock that a look may have.
+const LOOKED_AT: u32 = 10;
+
 /// What a look at the land lock of a local `main` saw
 /// ([`Store::land_held`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1476,22 +1479,30 @@ impl Store {
     /// Takes the land lock for `holder` (who lands what), or `Ok(None)`
     /// while another lander holds it. The system lets go of it when its
     /// process ends, a crash too.
+    ///
+    /// Tried a few times in a moment: a look at the lock
+    /// ([`Self::land_held`]) has it for an instant, and must not make a
+    /// landing queue (ticket 0195).
     pub fn try_land(&self, holder: &LandHolder) -> Result<Option<LandLock>, String> {
-        try_file_lock(
-            &self.dir.join(LAND_LOCK),
-            &self.dir.join(LAND_HOLDER),
-            holder,
-        )
+        for _ in 0..LOOKED_AT {
+            let taken = try_file_lock(
+                &self.dir.join(LAND_LOCK),
+                &self.dir.join(LAND_HOLDER),
+                holder,
+            )?;
+            if taken.is_some() {
+                return Ok(taken);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(None)
     }
 
-    /// Whether a lander holds the land lock now, and who. Nothing is written. The lock is
-    /// tried, and let go of at once, only where a record is left though no
-    /// lander may live (a crash's), so a look never makes a landing queue.
+    /// Whether a lander holds the land lock now, and who. The lock itself
+    /// says it, tried and let go of at once, never its record: a lander
+    /// that just took it has written none yet, and one that crashed left
+    /// its own. Nothing is written.
     pub fn land_held(&self) -> Result<LandHeld, String> {
-        let record = fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default();
-        if record.trim().is_empty() {
-            return Ok(LandHeld::Free);
-        }
         let path = self.dir.join(LAND_LOCK);
         let file = match OpenOptions::new().write(true).open(&path) {
             Ok(file) => file,
@@ -1500,7 +1511,10 @@ impl Store {
         };
         match file.try_lock() {
             Ok(()) => Ok(LandHeld::Free),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(LandHeld::By(LandHolder::read(&record))),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let record = fs::read_to_string(self.dir.join(LAND_HOLDER)).unwrap_or_default();
+                Ok(LandHeld::By(LandHolder::read(&record)))
+            }
             Err(std::fs::TryLockError::Error(e)) => {
                 Err(format!("{}: can't be looked at: {e}", path.display()))
             }
@@ -2610,14 +2624,18 @@ pub fn waits(events: &[Event], start: &Event) -> Option<Waits> {
 }
 
 /// Where `start`'s run stands in the queue for the land lock: the index
-/// in `events` of its item's first `land-queued` since its start with no
-/// `take` of the lock by that item after it. `None` when it isn't queued.
+/// in `events` of its first `land-queued` since its start with no `take` of
+/// the lock by it after it. `None` when it isn't queued. Its own are its
+/// item's from its branch, or from no branch (written while `HEAD` was
+/// detached): the item may have a run on another.
 pub fn queued_at(events: &[Event], start: &Event) -> Option<usize> {
     let item = start_item(start)?;
     let from = events.iter().position(|e| e.id == start.id)?;
     let mut queued = None;
+    let own = |e: &Event| e.branch.is_none() || e.branch == start.branch;
     for (at, e) in events.iter().enumerate().skip(from) {
         match &e.kind {
+            _ if !own(e) => {}
             Kind::LandQueued { item: i, .. } if i == item => queued = queued.or(Some(at)),
             Kind::LandLock {
                 item: i, action, ..
@@ -3234,6 +3252,10 @@ mod tests {
             let events = journal(kinds);
             assert_eq!(waits(&events, &events[0]), want, "{events:?}");
         }
+        // Another branch's run of the item has a place of its own.
+        let mut events = journal(vec![queued("1"), unfinished("x")]);
+        events[1].branch = Some("b".to_owned());
+        assert_eq!(waits(&events, &events[0]), None);
         // Its place is its first look since it last had the lock.
         let events = journal(vec![queued("1"), take(), queued("1"), queued("1")]);
         assert_eq!(queued_at(&events, &events[0]), Some(3));
@@ -3256,9 +3278,27 @@ mod tests {
         assert_eq!(held(), LandHeld::By(Some(holder.clone())));
         drop(taken);
         assert_eq!(held(), LandHeld::Free);
-        fs::write(store.dir().join(LAND_HOLDER), holder.text()).unwrap_or_else(|e| panic!("{e}"));
+        let record = |text: &str| {
+            let path = store.dir().join(LAND_HOLDER);
+            fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        record(&holder.text());
         assert_eq!(held(), LandHeld::Free);
+        // Taken, its record not written yet.
+        let taken = store.try_land(&holder);
+        record("");
+        assert_eq!(held(), LandHeld::By(None));
+        drop(taken);
+        // A look that has the lock for a moment makes no landing queue.
+        let path = store.dir().join(LAND_LOCK);
+        let look = File::open(&path).unwrap_or_else(|e| panic!("{e}"));
+        look.lock().unwrap_or_else(|e| panic!("{e}"));
+        let looks = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(look);
+        });
         assert!(store.try_land(&holder).is_ok_and(|taken| taken.is_some()));
+        assert!(looks.join().is_ok());
     }
 
     /// Ticket 0186: who is on a run. A start `step` made is live once a

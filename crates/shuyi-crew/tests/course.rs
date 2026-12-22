@@ -2303,6 +2303,54 @@ fn a_run_whose_pull_request_closed_unmerged_is_offered_again() {
     assert!(notes.contains("closed unmerged"), "{notes}");
 }
 
+/// The lock still held by the push of a run with no merge to come (its
+/// worker was cut off; a pull request closed with its branch kept is the
+/// same): that run is offered, though `conflicts` holds it apart from the
+/// one queued behind it, which waits on.
+#[test]
+fn the_locks_owner_is_offered_though_a_queued_run_is_apart_from_it() {
+    let dir = three_runs("waits-owner");
+    queue(&dir, "0002");
+    ends(&dir, "0002", "ended-unfinished", &["--waits", "lock"]);
+    ends(&dir, "0001", "capped:context", &[]);
+    let apart = json!({"pairs": [{"a": "0001", "b": "0002", "together": false, "trusted": true,
+                                  "score_permille": 900, "reasons": ["both"]}]});
+    write(&dir, "conflicts.json", &apart.to_string());
+    // `status` offers it too, and lists it as no running run.
+    let status = ok(&dir, &["status", "--json", "--agents", "2"]);
+    let status: Value = serde_json::from_str(&status).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(items_of(&status["next_wave"]["run"]), ["0001"], "{status}");
+    assert!(
+        !items_of(&status["running"]).contains(&"0001".to_owned()),
+        "{status}"
+    );
+    let answer = step(&dir, &["--agents", "2"]);
+    assert_eq!(items_of(&answer["resume"]), ["0001"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), ["0002"], "{answer}");
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(report.contains("1 are being worked on"), "{report}");
+    assert!(report.contains("1 are done and wait to land"), "{report}");
+}
+
+/// A run of 0003 in another clone, known by the claim it refused, is one
+/// with this clone's run of 0003: it gives no slot back, so with three at
+/// work under a cap of 3 nothing starts.
+#[test]
+fn a_branch_with_claims_alone_of_a_started_item_gives_no_slot_back() {
+    let dir = three_runs("waits-claims");
+    let commit = git(&dir, &["rev-parse", "HEAD"]);
+    let name = "refs/shuyi-crew/claims/res/r";
+    git(
+        &dir,
+        &["push", "--quiet", "origin", &format!("{commit}:{name}")],
+    );
+    let refused = json!({"kind": "refused", "resources": ["r"], "holder_branch": "elsewhere",
+                         "holder_item": "0003", "refs": [{"name": name, "commit": commit}]});
+    next_event(&dir, "0002", &refused);
+    let answer = step(&dir, &[]);
+    assert_eq!(items_of(&answer["launches"]), Vec::<String>::new());
+}
+
 /// A run with work left is offered as before: capped, errored, or handed
 /// back with neither wait, one that queued and then took the lock too.
 #[test]

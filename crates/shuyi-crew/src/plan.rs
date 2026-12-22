@@ -29,7 +29,7 @@ use crate::store::{
     start_item,
 };
 use crate::usage_cmd;
-use crate::waiting::{self, Waiting};
+use crate::waiting::{self, Turn, Waiting};
 use crate::{git, refs};
 
 /// `plan`'s arguments.
@@ -96,6 +96,9 @@ pub struct Planned {
     /// The runs that only wait (ticket 0195), less the one offered: in
     /// `live` with no slot.
     pub waiting: Vec<Waiting>,
+    /// The run whose turn at the land lock it is, first in the plan's
+    /// `run`: `step` resumes this start, whatever others its item has.
+    pub turn: Option<Turn>,
     /// What the look at the land lock had to say.
     pub notes: Vec<String>,
 }
@@ -216,6 +219,7 @@ pub fn wave(
             titles,
             scored: BTreeMap::new(),
             waiting,
+            turn: None,
             notes,
         });
     }
@@ -224,7 +228,7 @@ pub fn wave(
         items,
         no_footprint,
         conflicts,
-        seen: (live, events, refused),
+        seen: (mut live, events, refused),
     } = answered(
         root,
         config,
@@ -263,9 +267,12 @@ pub fn wave(
         eprintln!("shuyi-crew: {warning}");
     }
     let mut plan = made.plan;
-    if let Some(turn) = turn {
-        plan.run.insert(0, shuyi_crew_plan::ItemId::new(&*turn));
-        waiting.retain(|w| w.item != turn);
+    if let Some(turn) = &turn {
+        plan.run
+            .insert(0, shuyi_crew_plan::ItemId::new(turn.item.as_str()));
+        // Offered, it is no run in flight, as any idle run.
+        waiting.retain(|w| w.start != turn.start);
+        live.retain(|r| r.started || r.branch != turn.branch);
     }
     // An item a run works is never held: the planner leaves it out too.
     plan.held.extend(
@@ -283,6 +290,7 @@ pub fn wave(
         ready: ids,
         titles,
         waiting,
+        turn,
         notes,
     })
 }
@@ -303,17 +311,30 @@ fn looked(
     (waiting, look, notes)
 }
 
-/// `live` with the waiting run of `item` at work, as it is once offered;
-/// or, not `at_work`, left out, its item planned as any other.
-fn with_turn(live: &[LiveRun], item: &str, at_work: bool) -> Vec<LiveRun> {
-    live.iter()
-        .filter(|r| at_work || r.started || r.item != item)
+/// `live` with the run `turn` at work, as it is once offered (one that
+/// isn't among them, its pull request closed, joins them); or, not
+/// `at_work`, without any run of its item that waits, so the item is
+/// planned as any other.
+fn with_turn(live: &[LiveRun], turn: &Turn, at_work: bool) -> Vec<LiveRun> {
+    let own = |r: &LiveRun| r.branch == turn.branch;
+    let mut runs: Vec<LiveRun> = live
+        .iter()
+        .filter(|r| at_work || r.started || r.item != turn.item)
         .cloned()
         .map(|mut r| {
-            r.started |= r.item == item;
+            r.started |= own(&r);
             r
         })
-        .collect()
+        .collect();
+    if at_work && !runs.iter().any(own) {
+        runs.push(LiveRun {
+            item: turn.item.clone(),
+            branch: turn.branch.clone(),
+            claims: Vec::new(),
+            started: true,
+        });
+    }
+    runs
 }
 
 /// All a plan is made from but the live runs.
@@ -388,7 +409,7 @@ impl Sources<'_> {
     /// hold it (two runs of one queue would wait on each other for good);
     /// what the planner holds an item for on its own does (off the course,
     /// past its retry bound, the user), and it is passed over.
-    fn turn(&self, waiting: &[Waiting], live: &[LiveRun], look: &Look) -> Option<String> {
+    fn turn(&self, waiting: &[Waiting], live: &[LiveRun], look: &Look) -> Option<Turn> {
         if !wave::slot_free(self.cap, live, &self.running(live)) {
             return None;
         }
@@ -399,9 +420,9 @@ impl Sources<'_> {
             .collect();
         waiting::turns(self.events, waiting, &held, look)
             .into_iter()
-            .find(|item| {
-                let id = shuyi_crew_plan::ItemId::new(item.as_str());
-                self.plan(&with_turn(live, item, false)).is_ok_and(|made| {
+            .find(|turn| {
+                let id = shuyi_crew_plan::ItemId::new(turn.item.as_str());
+                self.plan(&with_turn(live, turn, false)).is_ok_and(|made| {
                     let plan = made.plan;
                     plan.run.contains(&id)
                         || plan.speculative.contains(&id)

@@ -19,7 +19,8 @@ section (`docs/releasing.md`).
   It is offered again when its pull request closed unmerged, or, one run
   at a time and before any new item, when its turn at the lock comes. The
   step's answer lists such runs under `waiting`, each with what it waits
-  for and who holds the lock. A branch that only holds claims no longer
+  for and, while the lock it waits for is held, who holds it; `course
+  --report` counts them apart from the items being worked on. A branch that only holds claims no longer
   raises the number of workers started when its item has a run too.
 - A course keeps the user's worker limit (0193). `--agents <n>` on
   `course`, `course --add`, `step` or `watch --until-event` is journaled
