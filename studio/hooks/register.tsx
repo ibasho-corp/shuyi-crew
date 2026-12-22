@@ -16,11 +16,12 @@
 //   controls change only what the person sees. A click on a worker on the
 //   desktop map, or on its dot on the terminal, opens that worker (0086):
 //   `$.ui.view`, else the app's split view, else a drafted line in the
-//   prompt box; it changes nothing in the store. A piece with no session
+//   prompt box; it changes nothing in the store. A piece with no worker
 //   at work is an empty desk (0089): a press on a snag's drafts `What
-//   went wrong with <title, else group>?`, and a needs-you desk takes no
-//   press. The pane draws no thread button (Nick, 2026-12-17). A
-//   session's id is never drawn or said.
+//   went wrong with <title, else group>?`. Every desk answers a press
+//   (0186): where nothing opens, a line under the map says why. The pane
+//   draws no thread button (Nick, 2026-12-17). A session's id is never
+//   drawn or said.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
 //   answers no tool call itself, and never allows one or sets a mode. The
 //   one exception is a press the person makes (0115): where shuyi-crew
@@ -31,13 +32,14 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, Install, Refusal, Run, Snapshot } from '../types'
+import type { Cli, Install, Refusal, Run, Snapshot, Unopened } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
   NEXT_GAP,
   CHIP_ROW_GAP,
   afterRefusal,
+  atDesk,
   cardSvg,
   chipSvg,
   chipWords,
@@ -67,7 +69,9 @@ import {
   crewVersion,
   groupCounts,
   groupName,
+  hasChanged,
   hasPieces,
+  hasSession,
   installArgv,
   isOlder,
   landedLine,
@@ -78,6 +82,7 @@ import {
   parseSnapshot,
   runName,
   snagDraft,
+  whyClosed,
 } from './model'
 import { COMPACT_INSTRUCTIONS, compactsNow, isConductSkill } from './compact'
 
@@ -109,6 +114,7 @@ const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null
 const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-1' })
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
 const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
+const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null, { shape: 'unopened-1' })
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
@@ -329,6 +335,9 @@ async function refresh($: any, root: string): Promise<void> {
     const answer = parseSnapshot(ran.stdout)
     if (answer === null || answer === 'unchanged') return
     await update($, snapshot, () => answer)
+    // A press's line goes once its run reads otherwise (0186).
+    const said: Unopened | null = await read($, unopened)
+    if (said !== null && hasChanged(said.item, before, answer)) await update($, unopened, () => null)
     // The next snapshot that changes ends a refused edit's amber (0080).
     const held: Refusal | null = await read($, refusal)
     if (held !== null && mine > held.since && answer.digest !== before?.digest) await update($, refusal, () => null)
@@ -383,7 +392,8 @@ async function refreshAgents($: any): Promise<void> {
  * (`$.ui.view`, which only a press may move); on a deny, the app's split
  * view where the tool is listed (a desktop session's id, which no agent
  * holds, is denied the view: Claude Code's `UiViewResult`, 0096); else, or when that fails, a draft in the
- * prompt box naming the worker by its title or group, never its id. On
+ * prompt box naming the worker by its title or group, never its id, and
+ * the line saying why nothing opened (0186). On
  * the terminal a toast says how to come back, as the viewed worker takes
  * the prompt's next Enter.
  */
@@ -417,18 +427,32 @@ async function open($: any, run: Run, surface: string): Promise<void> {
       // Refused or failed: the draft.
     }
   }
+  await sayWhy($, run)
   await $.prompt.fill({ text: `open the session of ${name}` })
 }
 
+/** Leaves the line under the map that says why the press on `run` opened nothing (0186). */
+async function sayWhy($: any, run: Run): Promise<void> {
+  await update($, unopened, () => ({ item: run.item, line: whyClosed(run) }))
+}
+
 /**
- * A press on a piece (0089): the worker of one that can be opened is
- * opened; a snag's empty desk, with no session at work to open, drafts the
- * question in the prompt box, naming it by its title or group, never its
- * id. Nothing else takes a press.
+ * A press on a piece at a desk, which always answers (0186): the worker
+ * of one that can be opened is opened; a snag's empty desk (0089), with no
+ * worker to open, drafts the question in the prompt box, naming it by its
+ * title or group, never its id; any other leaves the line saying why
+ * nothing opened. The last press's line goes first.
  */
 async function press($: any, run: Run, surface: string, canOpen: (run: Run) => boolean): Promise<void> {
+  await clearWhy($)
   if (canOpen(run)) return open($, run, surface)
   if (isSnagDesk(run)) await $.prompt.fill({ text: snagDraft(run) })
+  else await sayWhy($, run)
+}
+
+/** Takes the last press's line away (0186): a press of any kind in the pane does. */
+async function clearWhy($: any): Promise<void> {
+  if ((await read($, unopened)) !== null) await update($, unopened, () => null)
 }
 
 /** A snag with no session at work (0089): its empty desk drafts the question. */
@@ -455,6 +479,7 @@ let lastPress = 0
  * another stop still comes in.
  */
 async function say($: any, text: string, pressed: string): Promise<void> {
+  await clearWhy($)
   if (waitingWords?.text === text) return
   const seq = ++lastPress
   waitingWords = { seq, text }
@@ -810,17 +835,17 @@ export const register: Register = on => {
     // keys, never drawn.
     const openable = new Set<string>(await read($, agents))
     const isSplit: boolean = await read($, canSplit)
-    const canOpen = (run: Run) =>
-      typeof run.session === 'string' && run.session !== '' && (isSplit || openable.has(run.session))
-    // What takes a press: a worker to open, or a snag's empty desk.
-    const pressable = (run: Run) => canOpen(run) || isSnagDesk(run)
+    const canOpen = (run: Run) => hasSession(run) && (isSplit || openable.has(run.session!))
+    // Why the last press on a desk opened nothing (0186).
+    const why: Unopened | null = await read($, unopened)
+    const whyLine = why === null ? null : <Text color={COLOR.waiting} wrap="wrap">{why.line}</Text>
     if (e.surface === 'terminal') {
       return (
         <Box flexDirection="column">
           {head}
           <Box flexDirection="row">
             {now.runs.map((run: Run, i: number) =>
-              pressable(run) ? (
+              atDesk(run) ? (
                 <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => press($, run, 'terminal', canOpen)}>
                   <Text color={COLOR[run.state]}>●</Text>
                 </Button>
@@ -832,6 +857,7 @@ export const register: Register = on => {
             )}
             <Text dimColor> {landedLine(now)}</Text>
           </Box>
+          {whyLine}
           {now.groups.map((g, i) => (
             <Text key={`group-${i}`}>
               {groupName(g.name)} · {groupCounts(g)}
@@ -858,9 +884,9 @@ export const register: Register = on => {
     // pane's right edge (0119).
     const mapWidth = mapWidthFor(e.props.bodyColumns)
     const mapHeight = Math.round(mapWidth * mapAspect(now, mapWidth))
-    // On the desktop only, an invisible button over each worker that can
-    // be opened (0086): VS Code would draw a card as its label over the map.
-    const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight, pressable) : []
+    // On the desktop only, an invisible button over each desk (0086,
+    // 0186): VS Code would draw a card as its label over the map.
+    const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight) : []
     return (
       <Box flexDirection="column" gap={1}>
         {head}
@@ -903,6 +929,7 @@ export const register: Register = on => {
               </Box>
             ))}
           </Box>
+          {whyLine}
           {/* Only the states some piece is in; no row with nothing to draw (0156). */}
           {legendItems(now).length > 0 && (
           <Box key="legend" flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={CHIP_ROW_GAP}>

@@ -26,7 +26,7 @@ use crate::config::Config;
 use crate::plan;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, Store, asking, idle, landed_branches, open_item, open_refusals, open_starts,
+    Event, Kind, Store, asking, landed_branches, live, open_item, open_refusals, open_starts,
     session_of,
 };
 
@@ -1026,7 +1026,7 @@ struct Board<'a> {
     /// The items with a run open.
     open: BTreeSet<&'a str>,
     /// Each open run's session (ticket 0086): the journal's handle for its
-    /// start, and whether the run is idle.
+    /// start, and whether a worker is on it now (ticket 0186).
     sessions: BTreeMap<&'a str, (Option<String>, bool)>,
     /// The items whose open run's worker asks the user and waits (ticket
     /// 0089).
@@ -1083,7 +1083,7 @@ impl<'a> Board<'a> {
             .filter_map(|s| match &s.kind {
                 Kind::Start {
                     item, parent: None, ..
-                } => Some((item.as_str(), (session_of(events, s), idle(events, s)))),
+                } => Some((item.as_str(), (session_of(events, s), live(events, s)))),
                 _ => None,
             })
             .collect();
@@ -1139,7 +1139,7 @@ impl<'a> Board<'a> {
             .iter()
             .map(|id| {
                 let row = self.rows.get(id.as_str());
-                let (session, idle) = self.sessions.get(id.as_str()).cloned().unwrap_or_default();
+                let (session, live) = self.sessions.get(id.as_str()).cloned().unwrap_or_default();
                 PaneItem {
                     id: id.clone(),
                     title: row
@@ -1148,6 +1148,7 @@ impl<'a> Board<'a> {
                     signals: Signals {
                         row: row.and_then(|r| plan_row(r)),
                         open: self.open.contains(id.as_str()),
+                        live,
                         landed: self.landed.contains(id.as_str()),
                         failing_check: self.failing.contains(id),
                         blocking_problem: self.problems.contains(id),
@@ -1155,7 +1156,6 @@ impl<'a> Board<'a> {
                         question: self.asking.contains(id.as_str()),
                     },
                     session,
-                    idle,
                 }
             })
             .collect()

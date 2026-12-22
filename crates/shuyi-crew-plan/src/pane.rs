@@ -6,7 +6,8 @@
 //!
 //! - [`run_state`]: a run's state from what the store says of its item,
 //!   needs-you before snag before waiting before working before queued,
-//!   a landed item with no run open landed;
+//!   working only with a live worker, a landed item with no run open
+//!   landed;
 //! - [`merge`]: the conductor's groups and lines in force, from the
 //!   course's groups and each `groups` event after it;
 //! - [`counts`]: each group's ready, running, waiting and landed items;
@@ -69,6 +70,10 @@ pub struct Signals {
     pub row: Option<Row>,
     /// A run of it is open.
     pub open: bool,
+    /// A worker is on that open run now (ticket 0186): its session hasn't
+    /// ended, and it isn't a start `step` made that no worker's handle is
+    /// on. False with no run open.
+    pub live: bool,
     /// It landed in this stretch of work.
     pub landed: bool,
     /// Its last landing's checks failed, and its run hasn't ended since.
@@ -88,26 +93,30 @@ pub struct Signals {
 /// Landed when it landed in this stretch and no run of it is open; else
 /// the first of needs-you (a question, a hold for the user), snag (a
 /// failing check, a blocking problem, a `failed` or `problem` hold),
-/// waiting (a refused claim, any other hold), working (a run open) and
-/// queued (to run, or to run as speculative); with none of these, waiting.
+/// waiting (a refused claim, any other hold), working (a live worker on
+/// its open run) and queued (to run, or to run as speculative, with no run
+/// open); with none of these, waiting. So an open run with no live worker
+/// waits, and a run is working only with one (ticket 0186). A hold is the
+/// last plan's word: with a worker on the run since, it isn't read, and
+/// what holds that run comes from the journal's facts alone.
 pub fn run_state(s: &Signals) -> Option<RunState> {
     if s.landed && !s.open {
         return Some(RunState::Landed);
     }
     let held = match s.row {
-        Some(Row::Held(code)) => Some(code),
+        Some(Row::Held(code)) if !at_work(*s) => Some(code),
         _ => None,
     };
     let needs_you = s.question || matches!(held, Some(Code::Human | Code::Question));
     let snag =
         s.failing_check || s.blocking_problem || matches!(held, Some(Code::Failed | Code::Problem));
     let waiting = s.refused_claim || held.is_some();
-    let queued = matches!(s.row, Some(Row::Run | Row::Speculative));
+    let queued = !s.open && matches!(s.row, Some(Row::Run | Row::Speculative));
     [
         (needs_you, RunState::NeedsYou),
         (snag, RunState::Snag),
         (waiting, RunState::Waiting),
-        (s.open, RunState::Working),
+        (at_work(*s), RunState::Working),
         (queued, RunState::Queued),
         // An item of the course nothing else places (the last plan has no
         // row for it, from a checkout without its ticket) waits in its
@@ -123,22 +132,28 @@ pub fn run_state(s: &Signals) -> Option<RunState> {
 pub enum Tally {
     /// Queued in the last plan.
     Ready,
-    /// A run of it is open.
+    /// A live worker is on its open run.
     Running,
-    /// Held in the last plan.
+    /// Held in the last plan, or its open run has no live worker.
     Waiting,
     /// Landed in this stretch.
     Landed,
 }
 
-/// Where the item `s` says counts: landed with no run open, running,
-/// queued in the last plan, or held there; `None` when none.
+/// Where the item `s` says counts: landed with no run open, running with a
+/// live worker, waiting on a run with none (ticket 0186), queued in the
+/// last plan, or held there; `None` when none. So a group's items are its
+/// workers at desks, what comes next (ready and waiting) and its landed.
 pub fn tally(s: &Signals) -> Option<Tally> {
     if s.landed && !s.open {
         return Some(Tally::Landed);
     }
     if s.open {
-        return Some(Tally::Running);
+        return Some(if s.live {
+            Tally::Running
+        } else {
+            Tally::Waiting
+        });
     }
     match s.row {
         Some(Row::Run | Row::Speculative) => Some(Tally::Ready),
@@ -272,9 +287,10 @@ pub struct GroupCount {
     pub name: Option<String>,
     /// Its items queued in the last plan.
     pub ready: u32,
-    /// Its items with a run open.
+    /// Its items with a live worker.
     pub running: u32,
-    /// Its items held in the last plan.
+    /// Its items held in the last plan, or whose open run has no live
+    /// worker.
     pub waiting: u32,
     /// Its items landed in this stretch.
     pub landed: u32,
@@ -358,9 +374,6 @@ pub struct PaneItem {
     /// The handle the journal holds for its open start (ticket 0086): a
     /// successor's when one came, else the start's own; `None` without one.
     pub session: Option<String>,
-    /// Its open start is idle: a session of it ended and a successor is
-    /// due, so opening the recorded one could resume a cut-off turn.
-    pub idle: bool,
 }
 
 /// What the program read, for [`pane`].
@@ -403,12 +416,13 @@ pub struct PaneRun {
     pub review: Option<String>,
     /// The session working it (ticket 0086): the journal's handle for its
     /// open start, the id the harness opens it by. A key, never drawn;
-    /// `null` with no handle, when the run is idle, queued or landed.
+    /// `null` with no handle, and whenever `at_work` is false.
     pub session: Option<String>,
-    /// Whether a session is at work on it (ticket 0089): a run of it is
-    /// open and not idle. A run with none draws as an empty desk. Not
-    /// `session` alone: a run whose start recorded no handle (a session
-    /// the user started that passed no `--own`) is at work all the same.
+    /// Whether a worker is at work on it (tickets 0089, 0186): a run of it
+    /// is open, not idle, and not one `step` started whose worker's handle
+    /// was never recorded. A run with none draws as an empty desk, and is
+    /// never `working`. Not `session` alone: a session the user started
+    /// that passed no `--own` is at work with no handle.
     pub at_work: bool,
 }
 
@@ -457,17 +471,16 @@ pub struct Pane {
     pub me: Option<String>,
 }
 
-/// Whether a session is at work on `item` in `state` (ticket 0089): a run
-/// of it is open, not idle (its session ended and a successor is due),
-/// and neither queued nor landed.
-const fn at_work(item: &PaneItem, state: RunState) -> bool {
-    item.signals.open && !item.idle && !matches!(state, RunState::Queued | RunState::Landed)
+/// Whether a worker is at work on the item `s` says (tickets 0089, 0186):
+/// the one fact the state, the counts and the drawing all read.
+const fn at_work(s: Signals) -> bool {
+    s.open && s.live
 }
 
 /// The session a run's worker can be opened by (ticket 0086): its open
 /// start's handle, while a session is at work on it ([`at_work`]).
-fn session(item: &PaneItem, state: RunState) -> Option<String> {
-    item.session.clone().filter(|_| at_work(item, state))
+fn session(item: &PaneItem) -> Option<String> {
+    item.session.clone().filter(|_| at_work(item.signals))
 }
 
 /// The snapshot of `input`. Every user string (the goal, a title, a
@@ -496,8 +509,8 @@ pub fn pane(input: &PaneInput) -> Pane {
                 group: plain(grouping.group_of(&item.id).map(|g| g.name.as_str())),
                 reason: plain(grouping.line_of(&item.id)),
                 review: None,
-                session: session(item, state),
-                at_work: at_work(item, state),
+                session: session(item),
+                at_work: at_work(item.signals),
             })
         })
         .collect();
@@ -543,6 +556,7 @@ mod tests {
         Signals {
             row,
             open: false,
+            live: false,
             landed: false,
             failing_check: false,
             blocking_problem: false,
@@ -551,13 +565,15 @@ mod tests {
         }
     }
 
-    /// `row` and the facts `facts` names: `o` a run open, `l` landed, `c` a
+    /// `row` and the facts `facts` names: `o` a run open with a live
+    /// worker, `i` one open with none (idle, or never launched), `l` landed, `c` a
     /// failing check, `p` a blocking problem, `r` a refused claim, `q` a
     /// posted question.
     fn with(row: Option<Row>, facts: &str) -> Signals {
         Signals {
             row,
-            open: facts.contains('o'),
+            open: facts.contains(['o', 'i']),
+            live: facts.contains('o'),
             landed: facts.contains('l'),
             failing_check: facts.contains('c'),
             blocking_problem: facts.contains('p'),
@@ -613,10 +629,37 @@ mod tests {
             ),
             ("snag before waiting", with(None, "orc"), Some(Snag)),
             (
-                "waiting before working",
-                with(held(Code::Discovered), "o"),
+                "an older plan's hold on a live run isn't read",
+                with(held(Code::Score), "o"),
+                Some(Working),
+            ),
+            (
+                "nor its hold for the user",
+                with(held(Code::Human), "o"),
+                Some(Working),
+            ),
+            (
+                "a live run's own facts are",
+                with(held(Code::Score), "oq"),
+                Some(NeedsYou),
+            ),
+            (
+                "a hold on a run with no worker is read",
+                with(held(Code::Discovered), "i"),
                 Some(Waiting),
             ),
+            (
+                "and one for the user",
+                with(held(Code::Human), "i"),
+                Some(NeedsYou),
+            ),
+            ("open, no live worker", with(None, "i"), Some(Waiting)),
+            (
+                "the same, offered again",
+                with(Some(Row::Run), "i"),
+                Some(Waiting),
+            ),
+            ("the same, its checks failed", with(None, "ic"), Some(Snag)),
             (
                 "working before queued",
                 with(Some(Row::Run), "o"),
@@ -642,6 +685,47 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// Ticket 0186's guard, over every row and every set of facts: a run
+    /// is working only with a live worker, a group counts running exactly
+    /// the live ones, and no waiting or queued run without one is left out
+    /// of what comes next.
+    #[test]
+    fn the_state_and_the_counts_read_one_fact_on_every_set_of_signals() {
+        let rows = [
+            None,
+            Some(Row::Run),
+            Some(Row::Speculative),
+            Some(Row::Held(Code::Score)),
+            Some(Row::Held(Code::Human)),
+            Some(Row::Held(Code::Failed)),
+        ];
+        for row in rows {
+            for bits in 0..128_u32 {
+                let facts: String = "oilcprq"
+                    .chars()
+                    .enumerate()
+                    .filter_map(|(n, c)| (bits & (1 << n) != 0).then_some(c))
+                    .collect();
+                let s = with(row, &facts);
+                let (state, tally) = (run_state(&s), tally(&s));
+                let said = format!("{row:?} {facts}: {state:?}, {tally:?}");
+                assert!(state != Some(RunState::Working) || at_work(s), "{said}");
+                assert_eq!(tally == Some(Tally::Running), at_work(s), "{said}");
+                assert_eq!(
+                    tally == Some(Tally::Landed),
+                    state == Some(RunState::Landed),
+                    "{said}"
+                );
+                if matches!(state, Some(RunState::Waiting | RunState::Queued)) && !at_work(s) {
+                    assert!(
+                        matches!(tally, Some(Tally::Ready | Tally::Waiting)),
+                        "{said}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn each_item_counts_where_the_table_says() {
         let table: &[(Signals, Option<Tally>)] = &[
@@ -650,12 +734,12 @@ mod tests {
             (signals(Some(Row::Speculative)), Some(Tally::Ready)),
             (signals(Some(Row::Held(Code::Cap))), Some(Tally::Waiting)),
             (
-                Signals {
-                    open: true,
-                    ..signals(Some(Row::Held(Code::Human)))
-                },
+                with(Some(Row::Held(Code::Human)), "o"),
                 Some(Tally::Running),
             ),
+            // Open with no live worker: it waits, whatever the plan said.
+            (with(None, "i"), Some(Tally::Waiting)),
+            (with(Some(Row::Run), "i"), Some(Tally::Waiting)),
             (
                 Signals {
                     landed: true,
@@ -923,12 +1007,11 @@ mod tests {
     /// `null` with none, when the run is idle, queued or landed.
     #[test]
     fn session_is_the_open_starts_handle_unless_idle_queued_or_landed() {
-        let item = |facts: &str, row: Option<Row>, session: Option<&str>, idle: bool| PaneItem {
+        let item = |facts: &str, row: Option<Row>, session: Option<&str>| PaneItem {
             id: "0001".to_owned(),
             title: None,
             signals: with(row, facts),
             session: session.map(ToOwned::to_owned),
-            idle,
         };
         let session_of = |i: PaneItem| {
             pane(&PaneInput {
@@ -942,36 +1025,32 @@ mod tests {
         let s = Some("a1");
         let want = Some("a1".to_owned());
         // Open, in any state a worker is at: working, waiting, needs-you, snag.
-        assert_eq!(session_of(item("o", None, s, false)), want);
-        assert_eq!(session_of(item("or", None, s, false)), want);
-        assert_eq!(session_of(item("oq", None, s, false)), want);
-        assert_eq!(session_of(item("oc", None, s, false)), want);
+        assert_eq!(session_of(item("o", None, s)), want);
+        assert_eq!(session_of(item("or", None, s)), want);
+        assert_eq!(session_of(item("oq", None, s)), want);
+        assert_eq!(session_of(item("oc", None, s)), want);
         // No handle, idle, queued (no run open) or landed: none.
-        assert_eq!(session_of(item("o", None, None, false)), None);
-        assert_eq!(session_of(item("o", None, s, true)), None);
-        assert_eq!(session_of(item("", Some(Row::Run), s, false)), None);
-        assert_eq!(session_of(item("l", None, s, false)), None);
+        assert_eq!(session_of(item("o", None, None)), None);
+        assert_eq!(session_of(item("i", None, s)), None);
+        assert_eq!(session_of(item("", Some(Row::Run), s)), None);
+        assert_eq!(session_of(item("l", None, s)), None);
         // A hold with no run open: no session at work.
-        assert_eq!(
-            session_of(item("", Some(Row::Held(Code::Human)), s, false)),
-            None
-        );
+        assert_eq!(session_of(item("", Some(Row::Held(Code::Human)), s)), None);
     }
 
-    /// Ticket 0089: a run has a session at work when a run of it is open
-    /// and not idle, a handle recorded or not; a needs-you or a snag with
-    /// none draws as an empty desk.
+    /// Tickets 0089 and 0186: a run has a worker at work when a run of it
+    /// is open with a live one, a handle recorded or not; a needs-you or a
+    /// snag with none draws as an empty desk, as does a waiting one.
     #[test]
-    fn at_work_is_an_open_run_not_idle_a_handle_or_not() {
+    fn at_work_is_an_open_run_with_a_live_worker_a_handle_or_not() {
         use RunState::*;
-        let run = |facts: &str, row: Option<Row>, session: Option<&str>, idle: bool| {
+        let run = |facts: &str, row: Option<Row>, session: Option<&str>| {
             pane(&PaneInput {
                 items: vec![PaneItem {
                     id: "0001".to_owned(),
                     title: None,
                     signals: with(row, facts),
                     session: session.map(ToOwned::to_owned),
-                    idle,
                 }],
                 ..PaneInput::default()
             })
@@ -982,27 +1061,27 @@ mod tests {
         let s = Some("a1");
         // Its worker asks in its own session, or fixes its failed landing:
         // at work, and opened by its handle.
-        assert_eq!(run("oq", None, s, false), Some((NeedsYou, true, true)));
-        assert_eq!(run("oc", None, s, false), Some((Snag, true, true)));
+        assert_eq!(run("oq", None, s), Some((NeedsYou, true, true)));
+        assert_eq!(run("oc", None, s), Some((Snag, true, true)));
         // A run whose start recorded no handle (a session that passed no
         // `--own`, ticket 0087) is at work all the same.
-        assert_eq!(run("o", None, None, false), Some((Working, true, false)));
+        assert_eq!(run("o", None, None), Some((Working, true, false)));
         // Its session ended, a successor due: no session at work.
-        assert_eq!(run("oc", None, s, true), Some((Snag, false, false)));
+        assert_eq!(run("ic", None, s), Some((Snag, false, false)));
+        // The same with nothing stronger to say, and a start never
+        // launched: it waits at an empty desk.
+        assert_eq!(run("i", None, s), Some((Waiting, false, false)));
+        assert_eq!(run("i", None, None), Some((Waiting, false, false)));
         // A hold with no run open: none.
         let held = |c| Some(Row::Held(c));
+        // Resumed since the plan that held it: at work.
+        assert_eq!(run("o", held(Code::Score), s), Some((Working, true, true)));
         assert_eq!(
-            run("", held(Code::Question), s, false),
+            run("", held(Code::Question), s),
             Some((NeedsYou, false, false))
         );
-        assert_eq!(
-            run("", held(Code::Failed), s, false),
-            Some((Snag, false, false))
-        );
-        assert_eq!(
-            run("", Some(Row::Run), s, false),
-            Some((Queued, false, false))
-        );
-        assert_eq!(run("l", None, s, false), Some((Landed, false, false)));
+        assert_eq!(run("", held(Code::Failed), s), Some((Snag, false, false)));
+        assert_eq!(run("", Some(Row::Run), s), Some((Queued, false, false)));
+        assert_eq!(run("l", None, s), Some((Landed, false, false)));
     }
 }

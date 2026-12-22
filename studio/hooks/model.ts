@@ -93,6 +93,33 @@ export function snagDraft(run: Run): string {
 }
 
 /**
+ * Why a press on a desk opened nothing (0186), as the pane's line under
+ * the map: no worker is at work on it; one is, but its session was never
+ * recorded; or it was, and the app no longer lists it or refused to open
+ * it. Names the piece by its title, else its group, never an id.
+ */
+export function whyClosed(run: Run): string {
+  const name = runName(run)
+  if (!atWork(run)) return `${name}: no worker is at work on it right now, so nothing opens.`
+  if (!hasSession(run)) return `${name}: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here.`
+  return `${name}: its worker can't be opened, as the app no longer lists its session or refused to open it.`
+}
+
+/** Whether the snapshot names the session of `run`'s worker (0086). */
+export function hasSession(run: Run): boolean {
+  return typeof run.session === 'string' && run.session !== ''
+}
+
+/**
+ * Whether the piece `item` reads otherwise in `now` than in `before`
+ * (0186): the line a press on it left then says nothing true any more.
+ */
+export function hasChanged(item: string, before: Snapshot | null, now: Snapshot): boolean {
+  const of = (snapshot: Snapshot | null) => JSON.stringify(snapshot?.runs.find(run => run.item === item) ?? null)
+  return of(before) !== of(now)
+}
+
+/**
  * Whether the board holds a piece (0110): the studio is the conductor's
  * view, and the CLI answers an empty board while no course is in force.
  * The band, which only counts pieces, draws nothing until then.

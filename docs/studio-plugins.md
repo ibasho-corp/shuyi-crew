@@ -187,10 +187,10 @@ a hold code: a test checks every string the pane draws.
   conductor recorded for its worker (the Agent tool's `agentId`), a key
   never drawn. The map is an `Svg`, which takes no press, so on the
   desktop it sits in a Box its own size, and over it lies one
-  near-invisible card `Button` per worker whose `session` is among
-  `$.agent.list()`'s ids, or, where the app lists `open_session_in`,
-  per worker with any `session`, such as a session the user started
-  with `/work-ticket` (0096): a still `Svg` of one rect at 0.01 opacity, the
+  near-invisible card `Button` per desk (0186). It opens a worker whose
+  `session` is among `$.agent.list()`'s ids, or, where the app lists
+  `open_session_in`, one with any `session`, such as a session the user
+  started with `/work-ticket` (0096). The card is a still `Svg` of one rect at 0.01 opacity, the
   size of the worker's slot. Each hangs at the far corner of an absolute
   Box placed by percentages of the map, from `hitMap`, the same layout
   (`placeMap`) the map is drawn from; a test fails if the two ever
@@ -207,18 +207,27 @@ a hold code: a test checks every string the pane draws.
   come back, as the viewed worker takes the prompt's next Enter; VS
   Code draws the map as before, with no click. The landed crates and
   the queued pieces take no click.
+- **A click on a desk always answers** (Nick, 2026-12-21; built by
+  0186). A press that opens nothing leaves one line under the map (under
+  the dots on the terminal), naming the piece by its title, else its
+  group: no worker is at work on it right now; one is, but its session
+  wasn't recorded; or its session is recorded, but the app no longer
+  lists it or refused to open it, beside the draft where the pane tried.
+  A snag's empty desk drafts its question instead. The line goes at the
+  next press, or when that run's part of the snapshot changes.
 - **Every piece that needs attention is a live session** (Nick's
   choice, 2026-12-18; built by 0089). The conductor only starts tracks.
   A piece that needs the user runs like any other, and its worker asks
   in its own session (`journal ask`), so its needs-you worker opens onto
   the question, answered there; a worker lands its own item and fixes a
   failed landing in its session, so its snag worker opens onto that.
-  Between sessions (the snapshot's `at_work` false: a run idle, or a
-  hold with no run open) the piece is an empty desk (`chibi-desk`) in its
+  With no worker at work (the snapshot's `at_work` false: a run idle or
+  never launched, or a hold with no run open) the piece is an empty desk (`chibi-desk`) in its
   state's colour with its state's mark, never a person, placed by
   `placeMap` like a worker so 0086's guard holds it. A press on a snag's
   empty desk drafts `What went wrong with <its title, else its group>?`
-  in the prompt box; a needs-you desk takes no press. A CLI before 0089
+  in the prompt box; on any other, a needs-you one's too, it says why
+  nothing opens (0186). A CLI before 0089
   says nothing of `at_work`, and every piece is drawn a person. How each way fared on screen:
   [`research/0081-clickable-map.md`](research/0081-clickable-map.md).
 - **A refused edit's row.** The edit's hook denies with the CLI's agent

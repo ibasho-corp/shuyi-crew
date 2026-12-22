@@ -204,7 +204,7 @@ The answer, its schema
 | `threads` | each pair of runs that talk and its unread count (3730): `[]` until 3730 |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
-| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a run open, held in the last plan, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
+| `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |
 | `plan_age` | the journal events since the last plan was written; `null` when none was |
 | `me` | the `item` of the open run on the branch of the worktree the command runs in; `null` on `main`, on a detached `HEAD` or on a branch with no open run (ticket 0080). A key, never drawn |
 
@@ -239,14 +239,21 @@ checked by 0096). The map draws a worker as one to open when its handle
 is among `$.agent.list()`'s, or, where the app lists
 `open_session_in`, any handle at all, so a run the user's own session
 works opens in the desktop app's split view (0096). It is `null` with no
-handle, when the run is idle (a session of it ended and a successor is
-due: opening the old one could resume a cut-off turn), and for a queued
-or a landed run, none of which has a session at work. Like `item`, a key:
+handle and whenever `at_work` is false: an idle run's old session could
+resume a cut-off turn. Every desk takes a press all the same, and one
+that opens nothing says why (0186, [`studio-plugins.md`](studio-plugins.md)). Like `item`, a key:
 never drawn, never in a user string, and in the digest.
 
-**A run's `at_work`** (ticket 0089) says whether a session is at work on
-it: a run of it is open and not idle, and it is neither queued nor
-landed. The map draws a piece at a desk with none as an empty desk with
+**A run's `at_work`** (tickets 0089, 0186) says whether a worker is at
+work on it: a run of it is open, not idle, and not **never launched**,
+a start `step` made (it names a `harness`) that no worker's handle is on
+yet, which `step` lists as `unlaunched` or `ask`. A session a message
+resumed is at work again once its handle is recorded again
+([`live-state.md`](live-state.md)). It is the one fact the counts and
+the drawing read: `state` is `working` only where it is true (a worker
+that asks, waits or is in a snag sits at its desk in that state), and a
+group's `running` counts the runs where it is, so the number `working` is
+the number of people drawn at work. The map draws a piece at a desk with none as an empty desk with
 its state's mark, never a person. It isn't `session === null`: a run
 whose start recorded no handle (a session the user started that passed
 no `journal start --own`, ticket 0087) is at work all the same. `session` is `null` whenever `at_work` is false. In the
@@ -265,8 +272,12 @@ or `finish` of its start since, ticket 0089; a hold for the user,
 `question`, or `human` in a plan written before 0089; or a posted
 question), snag (a failing
 check, a blocking problem, a `failed` or `problem` hold), waiting (a
-refused claim still open, any other hold), working (a run open) and
-queued (to run, or speculative); an item landed since the course's event
+refused claim still open, any other hold), working (`at_work`) and
+queued (to run, or speculative, with no run open); an open run that is
+none of these waits. With a worker at work, a hold of the last plan
+isn't read, as the plan was written before the run was live again: that
+run's question, failed check, blocking problem and refused claim come
+from the journal (0186). An item landed since the course's event
 with no run open is landed. Its `reason` is the conductor's line for the item,
 else its group's, else `null`.
 

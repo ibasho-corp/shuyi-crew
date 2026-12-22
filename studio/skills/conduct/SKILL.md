@@ -275,7 +275,14 @@ degrades to the CLI's own check, never to no check.
      session `ended`: the journal-event table says whether to resume it
      (once; never one whose `ended` says it waits on its pull request's
      merge: its worker pushed and ended, ticket 0175), and its row is the
-     launch into its open start. A run you
+     launch into its open start. **Record the handle after a message as
+     after a launch** (ticket 0186): a message resumes the ended worker
+     under its own id, and nothing journals it, so give the same
+     `--handle <item>=<handle>` again in the handles' call; without it
+     the map shows no one at its desk and the step offers the item to a
+     second worker. A note asking whether you messaged an item's worker
+     is this call forgotten: if you did, run the call it names and
+     resume nothing. A run you
      paused and now resume (a launch, or a message to its handle) is
      resumed after one watcher pass (`shuyi-crew watch --once`): it is
      told of each overlap still open that names it, from the journal

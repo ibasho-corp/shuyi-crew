@@ -111,7 +111,7 @@
               "title": { "$ref": "#/$defs/words" },
               "group": { "$ref": "#/$defs/words" },
               "state": {
-                "description": "needs-you before snag before waiting before working before queued; landed when it landed since the course's event and no run of it is open. Needs-you while its worker waits on the user's answer in its own session (`journal ask`, ticket 0089), or a hold for the user; snag while its landing's checks fail, its worker fixing them in its session.",
+                "description": "needs-you before snag before waiting before working before queued; landed when it landed since the course's event and no run of it is open. Working only while `at_work` is true: an open run with no worker on it, and nothing stronger, is waiting; a hold of the last plan isn't read on a run with a worker at work (ticket 0186). Needs-you while its worker waits on the user's answer in its own session (`journal ask`, ticket 0089), or a hold for the user; snag while its landing's checks fail, its worker fixing them in its session.",
                 "enum": ["working", "needs-you", "waiting", "snag", "landed", "queued"]
               },
               "reason": {
@@ -123,11 +123,11 @@
                 "enum": ["sign-off", "batch", null]
               },
               "session": {
-                "description": "The session working it (ticket 0086): the journal's handle for the item's open start, a successor's when one came (`journal start --session`), which the conductor records as its sub-agent tool's own id. A key, never drawn and never in a user string; null with no handle, when the run is idle (its session ended and a successor is due), queued or landed.",
+                "description": "The session working it (ticket 0086): the journal's handle for the item's open start, a successor's when one came (`journal start --session`), which the conductor records as its sub-agent tool's own id. A key, never drawn and never in a user string; null with no handle, and whenever `at_work` is false.",
                 "type": ["string", "null"]
               },
               "at_work": {
-                "description": "Whether a session is at work on it (ticket 0089): a run of it is open and not idle, so it is neither queued nor landed. A run at a desk with none draws as an empty desk. Not `session` alone: a run whose start recorded no handle (a session the user started that passed no `journal start --own`, ticket 0087) is at work all the same. `session` is null whenever this is false.",
+                "description": "Whether a worker is at work on it (tickets 0089, 0186): a run of it is open, not idle (its session ended and a successor is due), and not one `step` started that no worker's handle is on, so it is neither queued nor landed. A run at a desk with none draws as an empty desk. Not `session` alone: a run whose start recorded no handle (a session the user started that passed no `journal start --own`, ticket 0087) is at work all the same. `session` is null whenever this is false.",
                 "type": "boolean"
               }
             }
@@ -162,7 +162,7 @@
           }
         },
         "groups": {
-          "description": "One per group the conductor named, in its order, then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a run open), waiting (held in the last plan) and landed (since the course's event). Empty with no course in force (ticket 0110).",
+          "description": "One per group the conductor named, in its order, then `name: null` for the items in no group (when one is): the course's items in it, ready (queued in the last plan), running (a worker at work on it), waiting (held in the last plan, or its open run has no worker at work) and landed (since the course's event). Empty with no course in force (ticket 0110).",
           "type": "array",
           "items": {
             "type": "object",

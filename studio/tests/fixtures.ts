@@ -167,10 +167,28 @@ export const BETWEEN: Snapshot = {
   ),
 }
 
-/** The crowded room (0086) with every other piece at its desk between sessions (0089): people and empty desks side by side. */
+/**
+ * Nick's screenshot of 2026-12-21 (0186), as the CLI answers it since: one
+ * room of six desks, two workers resumed by a message and recorded again,
+ * a start never launched, and three pieces held. Two at work, two people.
+ */
+export const RESUMED: Snapshot = {
+  ...SKETCH,
+  runs: [
+    { ...run('0143', 'waiting', 'Finish the release', 'The recorded run'), at_work: false },
+    { ...run('0175', 'working', 'Finish the release', 'Landing results'), session: sessionOf('0175'), at_work: true },
+    { ...run('0181', 'working', 'Finish the release', 'Safer pushes'), session: sessionOf('0181'), at_work: true },
+    ...['0151', '0152', '0153'].map((item, i) => ({ ...run(item, 'waiting', 'Finish the release', `Held piece ${i + 1}`), at_work: false })),
+  ],
+  threads: [],
+  questions: 0,
+  groups: [{ name: 'Finish the release', ready: 0, running: 2, waiting: 4, landed: 0, line: null }],
+}
+
+/** The crowded room (0086) with every other piece at its desk between sessions (0089), but none that is working (0186): people and empty desks side by side. */
 export const CROWDED_DESKS: Snapshot = {
   ...CROWDED,
-  runs: CROWDED.runs.map((r, i) => (r.state === 'landed' ? r : { ...r, at_work: i % 2 === 0 })),
+  runs: CROWDED.runs.map((r, i) => (r.state === 'landed' ? r : { ...r, at_work: r.state === 'working' || i % 2 === 0 })),
 }
 
 /**
@@ -197,12 +215,12 @@ export const LONG_NAMES: Snapshot = {
 /** The states a full room's desks take in turn (0153): every pose and every emote. */
 const DESK_STATES: RunState[] = ['working', 'needs-you', 'waiting', 'snag']
 
-/** `count` runs at desks in `group`, their items from `first`, every third one's session not at work (an empty desk). */
+/** `count` runs at desks in `group`, their items from `first`, every third one with no worker (an empty desk), but none that is working (0186). */
 function desks(group: string, count: number, first: number): Run[] {
-  return Array.from({ length: count }, (_, i) => ({
-    ...run(String(first + i).padStart(4, '0'), DESK_STATES[i % DESK_STATES.length]!, group, `${group} piece ${i + 1}`),
-    at_work: i % 3 !== 2,
-  }))
+  return Array.from({ length: count }, (_, i) => {
+    const state = DESK_STATES[i % DESK_STATES.length]!
+    return { ...run(String(first + i).padStart(4, '0'), state, group, `${group} piece ${i + 1}`), at_work: state === 'working' || i % 3 !== 2 }
+  })
 }
 
 /** A board of rooms holding so many desks each (0153), named in order, with `landed` more pieces landed in each. */

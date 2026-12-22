@@ -1688,7 +1688,8 @@ impl Locked<'_> {
     /// sub-agent's branch, its parent's branch: refused unless the parent
     /// has an open start of `item`, and the child's own start of it is
     /// the child's. A start again with a session handle new to the open
-    /// start journals a `session` event: a successor took the run over.
+    /// start journals a `session` event: a successor took the run over;
+    /// so does the handle the run has, while it is idle ([`takes`]).
     /// A session's own handle (`with.own`, ticket 0087) is journaled as an
     /// `own-session` event on a start it makes, and on an open start only
     /// when [`owns_its_handle`]; otherwise nothing.
@@ -1735,7 +1736,7 @@ impl Locked<'_> {
                 // is on (ticket 0087): a helper's, on its conductor's run,
                 // journals nothing, whichever of the two comes first.
                 if let Some(handle) = &with.own
-                    && session_of(&events, open).as_deref() != Some(handle.as_str())
+                    && takes(&events, open, handle)
                     && owns_its_handle(&events, open)
                 {
                     self.append_any(
@@ -1748,10 +1749,11 @@ impl Locked<'_> {
                     return Ok((open.clone(), false));
                 }
                 // A successor's session handle, new to the run, is
-                // journaled: the run is live again (ticket 3708). The same
-                // handle again journals nothing.
+                // journaled: the run is live again (ticket 3708), as it is
+                // when a message resumed the same session (0186). The same
+                // handle again on a run that isn't idle journals nothing.
                 if let Some(handle) = &with.session
-                    && session_of(&events, open).as_deref() != Some(handle.as_str())
+                    && takes(&events, open, handle)
                 {
                     let id = open.id.clone();
                     self.append_any(
@@ -2446,6 +2448,51 @@ pub fn idle(events: &[Event], start: &Event) -> bool {
     idle
 }
 
+/// Whether `handle`, given for `start`'s run, is news to journal: new to
+/// the run, or the one it has while the run is idle, as a message resumes
+/// an ended session under its own id (ticket 0186).
+pub fn takes(events: &[Event], start: &Event, handle: &str) -> bool {
+    session_of(events, start).as_deref() != Some(handle) || idle(events, start)
+}
+
+/// Whether `start` is one `step` made that no worker's handle is on yet
+/// (ticket 0142): its worker was never launched, as far as the journal
+/// says. A start naming no harness is a session's the user started, at
+/// work with no handle (ticket 0089).
+pub fn unlaunched(events: &[Event], start: &Event) -> bool {
+    matches!(
+        &start.kind,
+        Kind::Start {
+            harness: Some(_),
+            ..
+        }
+    ) && !idle(events, start)
+        && session_of(events, start).is_none()
+}
+
+/// Whether a worker is on `start`'s open run now (ticket 0186): the run
+/// isn't [`idle`], nor [`unlaunched`].
+pub fn live(events: &[Event], start: &Event) -> bool {
+    !idle(events, start) && !unlaunched(events, start)
+}
+
+/// Whether `start`'s run is idle and its branch has claimed since its last
+/// session ended (ticket 0186): a sign that a message resumed that session
+/// and nobody recorded it, never proof, as a landing's own process may
+/// write on that branch.
+pub fn claimed_while_idle(events: &[Event], start: &Event) -> bool {
+    let ended = events
+        .iter()
+        .rposition(|e| matches!(&e.kind, Kind::Finish { start: Some(s), .. } if *s == start.id));
+    idle(events, start)
+        && start.branch.is_some()
+        && ended.is_some_and(|at| {
+            events[at..]
+                .iter()
+                .any(|e| matches!(e.kind, Kind::Claim { .. }) && e.branch == start.branch)
+        })
+}
+
 /// The holder `branch` claims as: for a sub-agent's branch (an open start
 /// with a parent, ticket 3708), its parent's branch and the parent run's
 /// worktree, so parent and child are one holder and neither's commit is
@@ -2934,6 +2981,75 @@ mod tests {
             start: Some(s()),
             why: None,
         }));
+    }
+
+    /// Ticket 0186: who is on a run. A start `step` made is live once a
+    /// handle is on it; one a session made is live without; an idle one is
+    /// neither, takes its own handle again, and is live from there; and a
+    /// claim of its branch since it ended is the sign it was resumed.
+    #[test]
+    fn a_run_is_live_with_a_worker_on_it_and_takes_its_handle_again_when_idle() {
+        let event = |id: &str, branch: &str, kind: Kind| Event {
+            v: VERSION,
+            id: id.to_owned(),
+            at: 0,
+            branch: Some(branch.to_owned()),
+            head: None,
+            kind,
+        };
+        let session = |id: &str| {
+            event(
+                id,
+                "a",
+                Kind::Session {
+                    start: "E1".to_owned(),
+                    session: "a1".to_owned(),
+                },
+            )
+        };
+        let claim = |id: &str, on: &str| event(id, on, Kind::Claim { resources: vec![] });
+        let mut by_step = start("1");
+        if let Kind::Start { harness, .. } = &mut by_step {
+            *harness = Some("claude-code".to_owned());
+        }
+        // A session's own start: live with no handle.
+        let own = [event("E1", "a", start("1"))];
+        assert!(live(&own, &own[0]) && !unlaunched(&own, &own[0]));
+        // `step`'s: not until its handle is on it.
+        let mut events = vec![event("E1", "a", by_step)];
+        let says = |events: &[Event]| {
+            let s = &events[0];
+            (
+                live(events, s),
+                unlaunched(events, s),
+                takes(events, s, "a1"),
+                claimed_while_idle(events, s),
+            )
+        };
+        assert_eq!(says(&events), (false, true, true, false));
+        events.push(session("E2"));
+        events.push(claim("E3", "a"));
+        assert_eq!(says(&events), (true, false, false, false));
+        // Its session ended: idle, and its own handle is news again.
+        events.push(event(
+            "E4",
+            "a",
+            Kind::Finish {
+                item: "1".to_owned(),
+                outcome: "ended-unfinished".to_owned(),
+                start: Some("E1".to_owned()),
+                why: None,
+            },
+        ));
+        assert_eq!(says(&events), (false, false, true, false));
+        // Another branch's claim says nothing; its own does.
+        events.push(claim("E5", "b"));
+        assert_eq!(says(&events), (false, false, true, false));
+        events.push(claim("E6", "a"));
+        assert_eq!(says(&events), (false, false, true, true));
+        // Recorded again: live, and the handle is no news.
+        events.push(session("E7"));
+        assert_eq!(says(&events), (true, false, false, false));
     }
 
     #[test]
