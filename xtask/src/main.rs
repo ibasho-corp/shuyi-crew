@@ -106,6 +106,10 @@ usage:
       print its absolute path, one line; --run runs it with <args> instead
       and exits with its code. `shuyi-crew.ron`'s `crew` names this build,
       so the installed `shuyi-crew` hands each call to it (ticket 0115)
+  cargo xtask nextest-git-config
+      nextest's setup script (.config/nextest.toml), never run by hand:
+      gives every test a GIT_CONFIG_GLOBAL file of their own that turns
+      git's background maintenance off (ticket 0196)
 ";
 
 fn main() -> ExitCode {
@@ -135,6 +139,13 @@ fn main() -> ExitCode {
             None => usage(&args),
         },
         ["copies"] => copies(),
+        ["nextest-git-config"] => match nextest_git_config() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["answer-schema", dir, files @ ..] if !files.is_empty() => answer_schema(dir, files),
         [] | ["--help" | "-h" | "help"] => {
             print!("{HELP}");
@@ -142,6 +153,36 @@ fn main() -> ExitCode {
         }
         _ => usage(&args),
     }
+}
+
+/// The git configuration the tests run with, in place of the user's own.
+/// Each commit, fetch and push of a test repository would start a `git
+/// maintenance run` of its own (ticket 0196). A file, not
+/// `GIT_CONFIG_COUNT`: git clears that one for the other repository of a
+/// push, a bare `origin`.
+const NEXTEST_GIT_CONFIG: &str = "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n";
+
+/// `cargo xtask nextest-git-config`: writes [`NEXTEST_GIT_CONFIG`] beside
+/// this program, in the target folder, and names it to nextest's tests.
+fn nextest_git_config() -> Result<(), String> {
+    use std::io::Write as _;
+    let env = std::env::var_os("NEXTEST_ENV")
+        .ok_or("no NEXTEST_ENV: `cargo nextest run` runs this, as its setup script")?;
+    let at = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let file = std::env::current_exe()
+        .map_err(|e| format!("this program's path can't be read: {e}"))?
+        .with_file_name("nextest.gitconfig");
+    // Left as it is when it says so already: another run's tests read it.
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(NEXTEST_GIT_CONFIG) {
+        std::fs::write(&file, NEXTEST_GIT_CONFIG).map_err(|e| at(&file, e))?;
+    }
+    let env = PathBuf::from(env);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&env)
+        .and_then(|mut f| writeln!(f, "GIT_CONFIG_GLOBAL={}", file.display()))
+        .map_err(|e| at(&env, e))
 }
 
 /// `cargo xtask crew`: builds this checkout's `shuyi-crew`, then prints

@@ -429,3 +429,33 @@ fn harness_json_shows_codexs_cells_as_written() {
         assert!(text.contains("2026-12-"), "{row}: {c}");
     }
 }
+
+/// A path that becomes another clone's worktree, its first clone still
+/// there: the root is the same, the board isn't (ticket 0196, review of
+/// PR #148).
+#[test]
+fn a_path_reused_by_another_clone_draws_that_clones_board() {
+    let top = folder("reused");
+    let (one, two) = (top.join("one"), top.join("two"));
+    for (dir, items) in [(&one, &["0001"][..]), (&two, &["0001", "0002"])] {
+        fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        project(dir);
+        append(
+            dir,
+            "main",
+            &json!({"kind": "course", "goal": items.join(","), "items": items, "fill": false}),
+        );
+    }
+    let shared = top.join("shared");
+    let path = shared.to_string_lossy().into_owned();
+    git(&one, &["worktree", "add", "--quiet", "-b", "w", &path]);
+    let mut server = Server::start(&outside("reused"));
+    server.init();
+    let meta = json!({"com.openai/codex-statusline-state": {"cwd": path}});
+    let first = words(&server.line(&meta));
+    assert!(first.contains("of 1 landed"), "{first}");
+    fs::remove_dir_all(&shared).unwrap_or_else(|e| panic!("{e}"));
+    git(&two, &["worktree", "add", "--quiet", "-b", "w", &path]);
+    let second = words(&server.line(&meta));
+    assert!(second.contains("of 2 landed"), "{second}");
+}

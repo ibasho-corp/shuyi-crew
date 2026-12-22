@@ -27,6 +27,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+mod trace;
+use trace::Trace;
+
 const FIXTURE: &str = "SHUYI_CREW_FIXTURE";
 /// A file the fixture's checks wait for, when set: the test writes it once
 /// the other lander is seen waiting.
@@ -3256,4 +3259,137 @@ fn two_detached_landings_of_one_item_at_once_start_one_and_read_its_finish() {
         "{said}"
     );
     assert!(said.contains("landed 0001 on main"), "{said}");
+}
+
+// ---- How many git processes a landing starts (ticket 0196) ----------------
+
+/// A project landing on its local `main`, its one check `check`, and an
+/// item of it adding one file: the item's worktree.
+fn simple_item(name: &str, check: &str) -> PathBuf {
+    let main = folder(&format!("{name}/repo"));
+    git(&main, &["init", "--quiet", "--initial-branch=main"]);
+    identity(&main);
+    let ron = format!(
+        "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
+         footprint: \"x {{id}}\",\n        conflicts: \"x {{ids}}\",\n        \
+         checks: [{check:?}],\n    ),\n    land: (to: LocalMain),\n)\n"
+    );
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "--quiet", "-m", "start"]);
+    let a = worktree(&main, "a");
+    commit_file(&a, "a.txt", "a\n");
+    a
+}
+
+/// The most git processes of its own a simple landing starts: the number
+/// it reaches (48 before ticket 0196).
+const SIMPLE_LANDING: usize = 35;
+
+// Guard of ticket 0196: a landing that asks git again what it already
+// knows, or asks in two processes what one answers, goes past the limit.
+#[test]
+fn a_simple_landing_starts_no_more_git_processes_than_its_limit() {
+    let a = simple_item("count", "exit 0");
+    let trace = Trace::new(&a.with_file_name("trace"));
+    let out = trace
+        .on(&mut crew_command(&a, &["land", "0001"]))
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert!(out.status.success(), "{out:?}");
+    trace.assert_own("a simple landing", SIMPLE_LANDING);
+}
+
+// Ticket 0196: no commit read before a check is used after it. The check
+// commits, and what is journaled and published next is the new commit.
+#[test]
+fn a_check_that_commits_is_seen_by_the_next_event_and_by_the_merge() {
+    let a = simple_item(
+        "check-commits",
+        "git commit --quiet --allow-empty -m by-check",
+    );
+    let before = git(&a, &["rev-parse", "HEAD"]);
+    landed(&a, "0001");
+    let after = git(&a, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&a, &["log", "-1", "--format=%s"]), "by-check");
+    assert_eq!(git(&a, &["rev-parse", "HEAD~1"]), before);
+    let journal = events(&a);
+    let head_of = |step: &str| {
+        let at = find(&journal, |e| is(e, "land-step", "0001", "step", step));
+        journal[at]["head"].as_str().map(str::to_owned)
+    };
+    assert_eq!(head_of("rebase"), Some(before), "{journal:#?}");
+    assert_eq!(head_of("checks"), Some(after.clone()), "{journal:#?}");
+    assert_eq!(head_of("merge"), Some(after.clone()), "{journal:#?}");
+    assert_eq!(git(&a, &["rev-parse", "main"]), after);
+}
+
+// Ticket 0196: the branch is read again once the lock is held, never kept
+// from before the wait. (The commit made meanwhile:
+// `a_commit_made_while_waiting_stops_the_landing_and_is_kept`.)
+#[test]
+fn a_branch_switched_while_waiting_stops_the_landing_and_is_kept() {
+    let main = folder("switched/repo");
+    repo(&main, "LocalMain");
+    let note = |note| Change {
+        note: Some(note),
+        ..Change::default()
+    };
+    let a = item(&main, "a", &note("a"));
+    let b = item(&main, "b", &note("b"));
+    let go = main.with_file_name("switched-go");
+    let _ = fs::remove_file(&go);
+    let first = spawn(&a, &["land", "0001"], Some(&go));
+    wait_for(&main, |e| is(e, "land-lock", "0001", "action", "take"));
+    let second = spawn(&b, &["land", "0002", "--every", "1", "--wait", "120"], None);
+    wait_for(&main, |e| e["kind"] == "land-queued" && e["item"] == "0002");
+    // At the same commit: only the branch's name tells.
+    git(&b, &["switch", "--quiet", "-c", "other"]);
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let (first, second) = (finish(first), finish(second));
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(second.status.code(), Some(1), "{second:?}");
+    let e = stderr(&second);
+    assert!(
+        e.contains("the branch moved while the landing waited for the lock (now `other`"),
+        "{e}"
+    );
+    assert_eq!(git(&b, &["symbolic-ref", "--short", "HEAD"]), "other");
+    assert!(!main.join("notes/b").exists());
+}
+
+// Guard of ticket 0196: git's own `maintenance run`, started by each
+// commit, fetch and push of the fixtures, is off for every test nextest
+// runs (`.config/nextest.toml`), a bare `origin` included. Under a plain
+// `cargo test` no script has run, and there is nothing to check.
+#[test]
+fn under_nextest_a_landing_by_pull_request_starts_no_maintenance() {
+    if std::env::var_os("NEXTEST").is_none() {
+        return;
+    }
+    let (_origin, one, _two) = clones("maintenance");
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let trace = Trace::new(&one.with_file_name("trace"));
+    let out = trace
+        .on(&mut crew_command(&one, &["land", "0001"]))
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert!(out.status.success(), "{out:?}");
+    let all = trace.all();
+    assert!(
+        all.iter().any(|s| s.line.contains("receive-pack")),
+        "the trace holds origin's side: {all:#?}"
+    );
+    let ran: Vec<_> = all
+        .iter()
+        .filter(|s| s.line.starts_with("maintenance") || s.line.starts_with("gc"))
+        .collect();
+    assert!(ran.is_empty(), "{ran:#?}");
 }

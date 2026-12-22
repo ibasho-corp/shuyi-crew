@@ -17,6 +17,12 @@ section (`docs/releasing.md`).
   project of 500 ready tickets no longer reads all 500. A ready item off
   the course is still listed, held `off-course`, also when its
   `footprint` would fail.
+- A pass of `watch` holds the store's lock only to read the runs and to
+  write its events (0127), never while it merges, so `course`, `journal`
+  and `step` no longer time out behind it. Before it writes, it reads
+  the runs and each pair's last state again: a run that ended meanwhile
+  gets no `conflict` or `overlap`, and a pair another watcher journaled
+  meanwhile is left to the next pass.
 - At work means a live worker (0186). In `status --pane` a start `step`
   made that no worker's handle is on is `waiting`, `at_work` false; a
   run is `working` only while `at_work`, whatever an older plan held;
@@ -365,6 +371,13 @@ section (`docs/releasing.md`).
   its journal's open start. `announce --step` prints the step a
   project's `work-ticket` follows, so the prose is the pinned
   release's (0066).
+- Shuyi Crew starts fewer git processes (0196): a simple landing 35 in
+  place of 48, an edit's hook 2 in place of 5, a commit's 5 in place of
+  10, `status` 3 in place of 8 and `journal` 1 in place of 3. The branch
+  and the commit of an event are read in one process, each time anew, and
+  the clone's git folder is asked for once a call. `watch` reads its
+  worktree's commit at each pass: its events no longer carry the commit
+  it was at when the watcher started.
 
 ### `shuyi-crew-plan`
 

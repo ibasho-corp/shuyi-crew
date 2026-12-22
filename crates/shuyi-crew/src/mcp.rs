@@ -317,6 +317,9 @@ fn toplevel(dir: &Path) -> Option<PathBuf> {
 /// The snapshot, `None` when the store can't be read (said on stderr). A
 /// read never makes the store: where none is yet, the board is empty.
 fn snapshot(root: &Path) -> Option<Pane> {
+    // Asked once a read, never kept from an earlier one: the folder may be
+    // another clone's by now (ticket 0196).
+    git::forget_common_dirs();
     let stored = git::common_dir(root).map(|dir| dir.join(store::DIR).is_dir());
     match stored {
         Ok(false) => Ok(shuyi_crew_plan::pane(&PaneInput::default())),

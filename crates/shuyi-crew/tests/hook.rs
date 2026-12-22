@@ -9,6 +9,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 
+mod trace;
+use trace::Trace;
+
 /// The `resources` command's script, a git alias run by git's own `sh`
 /// on every platform: each held path (`rules.txt`, `new.rs`, `ignored.rs`)
 /// and `gen/held.rs`) is its own exclusive resource `own:<path>`; any other path needs none.
@@ -2355,4 +2358,128 @@ fn grok_builds_row_has_its_title_and_dated_cells() {
             "{name}: {c}"
         );
     }
+}
+
+// ---- How many git processes a hook starts (ticket 0196) -------------------
+
+/// Runs `harness`'s hook of `event` in `dir` with `input`, traced.
+fn traced(dir: &Path, name: &str, harness: &str, event: &str, input: &Value) -> Trace {
+    let trace = Trace::new(&dir.with_file_name(format!("trace-{name}")));
+    let mut child = trace
+        .on(&mut Command::new(env!("CARGO_BIN_EXE_shuyi-crew")))
+        .args(["hook", harness, event])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    stdin
+        .write_all(input.to_string().as_bytes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(stdin);
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(stdout(&out), "", "{out:?}");
+    trace
+}
+
+// Guard of ticket 0196: a user pays for these at every edit and commit.
+#[test]
+fn an_edits_and_a_commits_hook_start_no_more_git_processes_than_their_limits() {
+    let main = folder("count/repo");
+    project(&main);
+    // The fixture's `resources` command runs git itself.
+    without_resources(&main);
+    // No `origin`: with one, each check also fetches its claims.
+    git(&main, &["remote", "remove", "origin"]);
+    let a = worktree(&main, "a");
+
+    let (event, input) = edit_input("claude-code", &a, &a.join("free.txt").to_string_lossy());
+    traced(&a, "edit", "claude-code", event, &input).assert_own("an edit's hook", 2);
+
+    let command = |line: &str| {
+        json!({
+            "session_id": "s1",
+            "hook_event_name": "PreToolUse",
+            "cwd": a.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": line},
+        })
+    };
+    traced(&a, "shell", "claude-code", "PreToolUse", &command("ls"))
+        .assert_own("a shell call's hook", 1);
+
+    fs::write(a.join("free.txt"), "changed\n").unwrap_or_else(|e| panic!("{e}"));
+    let commit = command("git commit -am x");
+    traced(&a, "commit", "claude-code", "PreToolUse", &commit).assert_own("a commit's hook", 5);
+}
+
+/// `dir`'s `shuyi-crew.ron` without its `resources` command, committed.
+fn without_resources(dir: &Path) {
+    let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron.replace("resources: Some(\"git res\"),", "");
+    fs::write(dir.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(dir, &["commit", "--quiet", "--all", "-m", "no resources"]);
+}
+
+// Ticket 0196: `git status` runs the user's `core.fsmonitor` command, which
+// may switch branch, so the commit's hook claims for the branch after it
+// (CodeRabbit on PR #148).
+#[test]
+fn a_commits_claim_is_the_branchs_that_git_status_left_checked_out() {
+    let main = folder("status-moves/repo");
+    project(&main);
+    without_resources(&main);
+    let a = worktree(&main, "before");
+    git(&a, &["branch", "after"]);
+    fs::write(a.join("free.txt"), "changed\n").unwrap_or_else(|e| panic!("{e}"));
+    git(
+        &main,
+        &[
+            "config",
+            "core.fsmonitor",
+            "git symbolic-ref HEAD refs/heads/after; false",
+        ],
+    );
+    let bash = bash_in(&a, "git commit -am x");
+    assert_eq!(hook(&a, "claude-code", "PreToolUse", &bash), "");
+    git(&main, &["config", "--unset", "core.fsmonitor"]);
+    assert_eq!(git(&a, &["symbolic-ref", "--short", "HEAD"]), "after");
+    let claims = events_of(&main, "claim");
+    assert_ne!(claims, [] as [Value; 0]);
+    assert!(claims.iter().all(|e| e["branch"] == "after"), "{claims:#?}");
+}
+
+// Ticket 0196: one edit of two worktrees asks for the second's branch after
+// the first's `resources` command, which may have moved it (CodeRabbit on
+// PR #148).
+#[test]
+fn an_edit_of_two_worktrees_reads_the_seconds_branch_after_the_firsts_command() {
+    let main = folder("two-roots/repo");
+    project(&main);
+    let b = worktree(&main, "b");
+    without_resources(&b);
+    let patch = format!(
+        "*** Begin Patch\n*** Update File: free.txt\n@@\n-a\n+b\n*** Update File: {}\n@@\n-a\n+b\n*** End Patch\n",
+        b.join("free.txt").to_string_lossy()
+    );
+    let input = json!({
+        "session_id": "s",
+        "hook_event_name": "PreToolUse",
+        "cwd": main.to_string_lossy(),
+        "tool_name": "apply_patch",
+        "tool_input": {"command": ["apply_patch", patch]},
+    });
+    let own = traced(&main, "two-roots", "codex", "PreToolUse", &input).own();
+    let command = own
+        .iter()
+        .rposition(|l| l == "res")
+        .unwrap_or_else(|| panic!("the command didn't run: {own:#?}"));
+    let after = own[command..]
+        .iter()
+        .filter(|l| *l == "rev-parse HEAD --abbrev-ref=loose HEAD")
+        .count();
+    assert_eq!(after, 2, "each worktree's own: {own:#?}");
 }

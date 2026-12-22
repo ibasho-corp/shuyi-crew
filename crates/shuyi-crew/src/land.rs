@@ -14,6 +14,8 @@
 //! lands onto, never the item's own; and `push-main` holds until an
 //! answer it accepts exists, which none does yet.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write as _};
@@ -327,6 +329,7 @@ fn land(
         mark: std::cell::Cell::new(std::time::Instant::now()),
         guarded: None,
         at: None,
+        known: target.known,
     };
     let lander = lander.run(&steps, every, wait)?;
     let head = lander.at.clone().unwrap_or_default();
@@ -533,7 +536,9 @@ fn judged(
         Ok(Some(why)) => return Some(Err(refusal::text(&why))),
         Ok(None) => {}
     }
-    let changes = git::text(root, &["merge-base", before, &target.commit])
+    let changes = target
+        .known
+        .merge_base(root, before, &target.commit)
         .and_then(|fork| changes_config(root, &fork, before));
     let changes = match changes {
         Err(e) => return Some(Err(e)),
@@ -628,7 +633,7 @@ fn claims_clear(
     branch: &str,
     before: &str,
 ) -> Result<(), String> {
-    let fork = git::text(root, &["merge-base", before, &target.commit])?;
+    let fork = target.known.merge_base(root, before, &target.commit)?;
     let args = ["diff", "--name-only", "--no-renames", "-z", &fork, before];
     let out = git::run(root, &args)?;
     if !out.status.success() {
@@ -661,6 +666,53 @@ fn claims_clear(
     }
 }
 
+/// What git answered about full commit ids during one landing (ticket
+/// 0196): a commit's id names its content and its history, so nothing the
+/// landing or another writer does changes the answer. Only a success is
+/// kept, and nothing about a branch, `HEAD` or any other ref ever is: those
+/// are asked again each time.
+#[derive(Default)]
+struct Known {
+    /// The merge base of two commits.
+    merge_bases: RefCell<BTreeMap<(String, String), String>>,
+    /// The text of a commit's `shuyi-crew.ron`.
+    configs: RefCell<BTreeMap<String, String>>,
+}
+
+impl Known {
+    /// `git merge-base a b`.
+    fn merge_base(&self, root: &Path, a: &str, b: &str) -> Result<String, String> {
+        let key = (a.to_owned(), b.to_owned());
+        if let Some(base) = self.merge_bases.borrow().get(&key) {
+            return Ok(base.clone());
+        }
+        let base = git::text(root, &["merge-base", a, b])?;
+        if git::is_commit_id(a) && git::is_commit_id(b) {
+            self.merge_bases.borrow_mut().insert(key, base.clone());
+        }
+        Ok(base)
+    }
+
+    /// The `shuyi-crew.ron` of `commit` as it is written, `None` when it
+    /// has none.
+    fn config(&self, root: &Path, commit: &str) -> Result<Option<String>, String> {
+        if let Some(text) = self.configs.borrow().get(commit) {
+            return Ok(Some(text.clone()));
+        }
+        let spec = format!("{commit}:{}", config::FILE);
+        if !git::run(root, &["cat-file", "-e", &spec])?.status.success() {
+            return Ok(None);
+        }
+        let text = git::text(root, &["cat-file", "blob", &spec])?;
+        if git::is_commit_id(commit) {
+            self.configs
+                .borrow_mut()
+                .insert(commit.to_owned(), text.clone());
+        }
+        Ok(Some(text))
+    }
+}
+
 /// The commit an item lands onto, and its `shuyi-crew.ron`, which judges
 /// the item (ticket 0031).
 struct TargetMain {
@@ -670,6 +722,8 @@ struct TargetMain {
     commit: String,
     /// Its `shuyi-crew.ron`.
     config: Config,
+    /// What git said of full commit ids since it was read.
+    known: Known,
 }
 
 impl TargetMain {
@@ -695,11 +749,13 @@ impl TargetMain {
             root,
             &["rev-parse", "--verify", &format!("{name}^{{commit}}")],
         )?;
-        let config = config_at(root, &commit, &name, &worktree.land)?;
+        let known = Known::default();
+        let config = config_at(root, &known, &commit, &name, &worktree.land)?;
         Ok(Self {
             name,
             commit,
             config,
+            known,
         })
     }
 }
@@ -710,18 +766,17 @@ impl TargetMain {
 /// moves it is landed by hand.
 fn config_at(
     root: &Path,
+    known: &Known,
     commit: &str,
     name: &str,
     worktree: &config::Land,
 ) -> Result<Config, String> {
     let file = config::FILE;
-    let spec = format!("{commit}:{file}");
-    if !git::run(root, &["cat-file", "-e", &spec])?.status.success() {
+    let Some(text) = known.config(root, commit)? else {
         return Err(format!(
             "{name} has no `{file}`: land runs what the main it lands on names, so the item that adds it is landed by hand"
         ));
-    }
-    let text = git::text(root, &["cat-file", "blob", &spec])?;
+    };
     let target = config::parse(&text).map_err(|e| format!("{name}'s {e}"))?;
     if target.land.to != worktree.to || target.land.main != worktree.main {
         return Err(format!(
@@ -988,6 +1043,8 @@ struct Lander<'a> {
     guarded: Option<(String, crate::id::Guarded)>,
     /// The commit published, once pushed or merged.
     at: Option<String>,
+    /// What git said of full commit ids in this landing.
+    known: Known,
 }
 
 impl Lander<'_> {
@@ -1508,9 +1565,9 @@ impl Lander<'_> {
         }
     }
 
-    /// Rebases the branch on `onto`, a conflict the project calls
-    /// mechanical taken from `onto`.
-    fn rebase(&mut self, onto: &str, fetch: bool) -> Result<(), Failure> {
+    /// Aborts the rebase or merge an earlier landing left in progress here,
+    /// if it is still the one seen before the lock.
+    fn abort_left(&mut self) -> Result<(), Failure> {
         // A rebase an earlier landing of the item left in progress: that
         // landing is dead (no lander of the item runs in this clone but
         // this one, and this one holds the lock), so it is aborted, which
@@ -1538,6 +1595,13 @@ impl Lander<'_> {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Rebases the branch on `onto`, a conflict the project calls
+    /// mechanical taken from `onto`.
+    fn rebase(&mut self, onto: &str, fetch: bool) -> Result<(), Failure> {
+        self.abort_left()?;
         // Looked at again now the lock is held: a change made while it
         // waited is the user's, and a failure's cleanup would take it.
         let changes = changes(self.root)?;
@@ -1549,8 +1613,8 @@ impl Lander<'_> {
         }
         // A commit made while it waited would be lost by a failure's reset
         // to where the branch was before: the landing starts again instead.
-        let branch = git::branch(self.root)?;
-        let head = git::head(self.root)?.unwrap_or_default();
+        let (branch, head) = git::branch_and_head(self.root)?;
+        let head = head.unwrap_or_default();
         if branch != self.branch || head != self.before {
             return Err(Failure::new(format!(
                 "the branch moved while the landing waited for the lock (now `{branch}` at {head}): land again"
@@ -1577,7 +1641,13 @@ impl Lander<'_> {
         )?;
         // What runs is `onto`'s `shuyi-crew.ron`: the one read before the
         // lock, unless `main` moved since and changed it.
-        let at_onto = config_at(self.root, &self.onto, &self.target, &self.config.land)?;
+        let at_onto = config_at(
+            self.root,
+            &self.known,
+            &self.onto,
+            &self.target,
+            &self.config.land,
+        )?;
         if at_onto != self.config {
             return Err(Failure::new(format!(
                 "{}'s `{}` changed while this landing waited for the lock: land again, to run what it names now",
@@ -1585,7 +1655,7 @@ impl Lander<'_> {
                 config::FILE
             )));
         }
-        self.fork = git::text(self.root, &["merge-base", &self.before, &self.onto])?;
+        self.fork = self.known.merge_base(self.root, &self.before, &self.onto)?;
         let mut taken = if self.fork == self.onto {
             Vec::new()
         } else if let Some(tip) = self.pushed_tip(fetch) {
@@ -3373,7 +3443,6 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
     let config = &target.config;
     let main = &config.land.main;
     let name = format!("refs/heads/{main}");
-    let writer = Writer::here(root);
     let commit = {
         let lock = store.lock()?;
         let events = lock.events()?;
@@ -3414,7 +3483,7 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
                 state: "started".to_owned(),
                 why: None,
             },
-            &writer,
+            &Writer::here(root),
         )?;
         commit
     };
@@ -3434,7 +3503,7 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
                 state: if why.is_none() { "pushed" } else { "failed" }.to_owned(),
                 why: why.clone(),
             },
-            &writer,
+            &Writer::here(root),
         )
     });
     if let Err(e) = recorded {
