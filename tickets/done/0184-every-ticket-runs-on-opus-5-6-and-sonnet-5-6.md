@@ -82,12 +82,15 @@ None.
 
 `harnesses.ron` gains `opus-5.6` (`claude-opus-5-6`) and `sonnet-5.6`
 (`claude-sonnet-5-6`), checked 2026-12-21 against Anthropic's models
-overview; the three older words keep their rows. 45 open tickets, the
+overview; the three older words keep their rows. 44 open tickets, the
 template and `tickets/README.md` name the 5.6 words. In 0012, the effort
 sweep measures Opus 5.6, and its Context still cites the Opus 5.5 section
 of the migration guide, which is what was read then. `roles.rs`'s fixed
 efforts say they are not measured on Opus 5.6. Fixtures keep the older
 words, which also shows that they still work.
+
+0182 landed first too, so it keeps its 5.5 line with 0175, 0181 and
+0183, in `tickets/done/`.
 
 Outside this pull request: 15 tickets not yet on `main` (the
 conductor's checkout) still name 5.5; they move there.
