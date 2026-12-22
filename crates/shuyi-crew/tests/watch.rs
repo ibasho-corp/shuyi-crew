@@ -20,7 +20,8 @@
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use shuyi_crew::conduct::pauses;
@@ -1041,4 +1042,172 @@ fn a_new_start_on_a_branch_hears_the_pair_anew() {
     // And once only.
     watch(&main, &[]);
     assert_eq!(overlaps(&main).len(), 2);
+}
+
+// ---- The store's lock during a pass (ticket 0127) -------------------------
+
+/// Two runs, `a` and `b`, on a fresh fixture for `name`, each with a
+/// commit on `other.txt` and an uncommitted change of `log.txt`: a
+/// conflict and an overlap. A waiter for the store's lock gives up after
+/// 5 seconds, so a pass holding it through its merges fails the test.
+fn two_runs(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let main = folder(name).join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
+    repo(&main, "LocalMain", "main");
+    let ron = read(&main, "shuyi-crew.ron").replacen(
+        "version: 1,",
+        "version: 1,\n    deadlines: (lock_wait_secs: 5),",
+        1,
+    );
+    write(&main, "shuyi-crew.ron", &ron);
+    commit(&main, "a short wait for the lock");
+    let runs = [("a", "0001"), ("b", "0002")].map(|(branch, item)| {
+        let dir = run(&main, branch, item);
+        write(
+            &dir,
+            "other.txt",
+            &format!("one\ntwo, by {branch}\nthree\n"),
+        );
+        commit(&dir, branch);
+        write(&dir, "log.txt", &format!("start\nby {branch}\n"));
+        dir
+    });
+    let [a, b] = runs;
+    (main, a, b)
+}
+
+/// Makes each merge of `other.txt` in `main`'s repository wait: while the
+/// file `hold` is in the `.git` folder, git's merge driver for it leaves a
+/// file `merging.<pid>` there, then waits (three minutes at most) for `go`,
+/// and says the two sides conflict.
+fn slow_merges(main: &Path) {
+    let git_dir = main.join(".git").to_string_lossy().replace('\\', "/");
+    let driver = format!(
+        "cd '{git_dir}'; if [ -e hold ]; then : > merging.$$; i=0; \
+         while [ ! -e go ] && [ $i -lt 1800 ]; do sleep 0.1; i=$((i+1)); done; fi; exit 1"
+    );
+    git(main, &["config", "merge.slow.driver", &driver]);
+    write(main, ".git/info/attributes", "other.txt merge=slow\n");
+    write(main, ".git/hold", "");
+}
+
+/// A `watch --once` of `main`, running beside the test.
+fn watching(main: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["watch", "--once"])
+        .current_dir(main)
+        .env(FIXTURE, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+}
+
+/// Waits until `count` passes are in a merge that [`slow_merges`] holds.
+fn merging(main: &Path, count: usize) {
+    let end = Instant::now() + Duration::from_secs(150);
+    loop {
+        let held = fs::read_dir(main.join(".git"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("merging."))
+            .count();
+        if held >= count {
+            return;
+        }
+        assert!(Instant::now() < end, "{held} of {count} passes are merging");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Lets the held merges go, and waits for each of `passes` to end well.
+fn let_go(main: &Path, passes: Vec<Child>) {
+    write(main, ".git/go", "");
+    for pass in passes {
+        let out = pass.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "watch: {out:?}");
+    }
+}
+
+/// The journal's events of the pair `a`, `b`, their kinds.
+fn pair_kinds(dir: &Path) -> Vec<String> {
+    events(dir)
+        .into_iter()
+        .filter(|e| e["a"] == "a" && e["b"] == "b")
+        .filter_map(|e| e["kind"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn the_store_lock_is_free_while_a_pass_merges() {
+    let (main, a, _) = two_runs("lock-free");
+    slow_merges(&main);
+    let pass = watching(&main);
+    merging(&main, 1);
+    // A reader and a writer, neither waiting for the pass's end.
+    ok(&main, &["journal"]);
+    ok(&a, &["journal", "start", "0001"]);
+    assert!(!main.join(".git/go").exists() && pair_kinds(&main).is_empty());
+    let_go(&main, vec![pass]);
+    assert_eq!(pair_kinds(&main), ["conflict", "overlap"]);
+}
+
+#[test]
+fn two_passes_at_once_journal_each_pair_state_once() {
+    let (main, _, _) = two_runs("two-passes");
+    slow_merges(&main);
+    let passes = vec![watching(&main), watching(&main)];
+    // Both have read the journal, and neither has written.
+    merging(&main, 2);
+    let_go(&main, passes);
+    assert_eq!(pair_kinds(&main), ["conflict", "overlap"]);
+}
+
+#[test]
+fn a_pass_leaves_a_pair_journaled_since_it_read_to_the_newer_reading() {
+    let (main, a, b) = two_runs("newer-reading");
+    slow_merges(&main);
+    let old = watching(&main);
+    merging(&main, 1);
+    // Both commit their `log.txt` too, and a second pass sees both paths.
+    fs::remove_file(main.join(".git/hold")).unwrap_or_else(|e| panic!("{e}"));
+    commit(&a, "a's log");
+    commit(&b, "b's log");
+    watch(&main, &[]);
+    let newer = last_conflict(&main, "a", "b");
+    assert_eq!(newer["paths"], json!(["log.txt", "other.txt"]), "{newer}");
+    let count = events(&main).len();
+    let_go(&main, vec![old]);
+    assert_eq!(events(&main).len(), count, "{:#?}", events(&main));
+}
+
+#[test]
+fn a_run_that_ends_during_the_merges_gets_no_event_after_its_end() {
+    let (main, _, b) = two_runs("ended-meanwhile");
+    slow_merges(&main);
+    let pass = watching(&main);
+    merging(&main, 1);
+    ok(
+        &b,
+        &["journal", "finish", "0002", "abandoned", "--why", "test"],
+    );
+    let_go(&main, vec![pass]);
+    assert_eq!(pair_kinds(&main), Vec::<String>::new());
+}
+
+#[test]
+fn a_run_started_on_the_branch_during_the_merges_waits_for_the_next_pass() {
+    let (main, _, b) = two_runs("restarted-meanwhile");
+    slow_merges(&main);
+    let pass = watching(&main);
+    merging(&main, 1);
+    ok(
+        &b,
+        &["journal", "finish", "0002", "abandoned", "--why", "test"],
+    );
+    ok(&b, &["journal", "start", "0003"]);
+    let_go(&main, vec![pass]);
+    assert_eq!(pair_kinds(&main), Vec::<String>::new());
+    watch(&main, &[]);
+    assert_eq!(pair_kinds(&main), ["conflict", "overlap"]);
 }
