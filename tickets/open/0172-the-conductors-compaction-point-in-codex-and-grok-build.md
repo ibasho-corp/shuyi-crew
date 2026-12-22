@@ -18,7 +18,9 @@ completed:
 Ticket 0122 made the conductor's own chat compact at 400K tokens in
 Claude Code: Shuyi Studio's mod calls `$.session.compact()` at the end of
 the conductor's own turn (`studio/hooks/compact.ts`), because every
-window setting Claude Code offers reaches its sub-agents too.
+window setting Claude Code offers reaches its sub-agents too. (The
+Claude desktop app refuses that call today, so there Claude Code's own
+auto-compaction does it: 0143's run, 2026-12-22.)
 `harnesses.ron`'s `ConductorCompactPoint` row left Codex and Grok Build
 `ToVerify`: Codex has `model_auto_compact_token_limit` (its config
 reference, 2026-12-20), but whether a launch's `-c` sets it for one

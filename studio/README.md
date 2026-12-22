@@ -124,9 +124,11 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   question arrives, and a refused edit's row in the CLI's plain words. A
   press that would change the studio's state (the level) puts your words
   in the chat and does nothing else. In a session that ran the `conduct`
-  skill, it compacts the chat at 400K tokens at the end of the
-  conductor's own turn (`hooks/compact.ts`), never a worker's or a
-  sub-agent's (ticket 0122).
+  skill, it asks Claude Code to compact the chat at 400K tokens, at the
+  end of the conductor's own turn (`hooks/compact.ts`), never a worker's
+  or a sub-agent's (ticket 0122). The Claude desktop app refuses that
+  call today. Claude Code's own auto-compaction does the job at about
+  that size; if you set a larger window, type `/compact` yourself.
 - **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's
   manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
 - **`.cursor-plugin/plugin.json` and `hooks/grok-build.json`**, Grok
