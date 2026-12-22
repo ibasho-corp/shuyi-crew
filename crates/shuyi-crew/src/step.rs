@@ -48,7 +48,10 @@ pub const HELP: &str = "\
                                   Prints each launch ready to send, with the
                                   worker's prompt (shuyi-crew/step/v1 JSON,
                                   one line). --prose: the conductor's form, a
-                                  few lines naming the file the JSON is in
+                                  few lines naming the file the JSON is in.
+                                  --agents: changes the most workers the
+                                  course in force keeps to; left out, the
+                                  kept one holds (ticket 0193)
   shuyi-crew journal sessions [--handle <item>=<handle>]...
             [--usage <handle> [--tokens <n>] [--tool-calls <n>] [--wall-ms <n>]]...
             [--harness <h>]
@@ -121,7 +124,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Parsed, String>> {
 }
 
 /// `--agents <n>`'s count.
-fn count(n: &str) -> Result<u32, String> {
+pub fn count(n: &str) -> Result<u32, String> {
     n.parse()
         .ok()
         .filter(|&n| n > 0)
@@ -640,6 +643,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     // One step at a time in a clone: two at once would both admit an item
     // and both print its launch.
     let _held = StepLock::take(&store)?;
+    course::keep_limit(root, &store, args.agents)?;
     let mut answer = StepV1 {
         schema: SCHEMA,
         ..StepV1::default()

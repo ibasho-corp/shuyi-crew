@@ -10,6 +10,13 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A course keeps the user's worker limit (0193). `--agents <n>` on
+  `course`, `course --add`, `step` or `watch --until-event` is journaled
+  with the course, and every later plan uses it untold: a `step`, the
+  watcher's step, the stop hook, `plan`, `status`, the pane and `cap`.
+  `plan`, `status` and `cap` given a count use it for that call only.
+  `--agents` no longer needs `--harness` on `course`, and the pane says
+  "Up to 3 at once, as you asked".
 - A course's step reads only the course (0192). With a course in force
   and no `--fill`, `course`, `step`, the watcher's step, `status` and
   `plan` run the project's `footprint` only for the course's items and

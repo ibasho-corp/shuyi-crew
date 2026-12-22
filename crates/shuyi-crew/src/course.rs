@@ -42,7 +42,7 @@ use crate::store::{Event, GivenBranch, Group, Kind, Store, Writer, open_starts, 
 /// The help lines of these subcommands.
 pub const HELP: &str = "\
 \x20 shuyi-crew course <goal>... [--fill] [--title <words>]
-            [--group <name>=<id>,<id>...]... [--harness <h> [--agents <n>]] --ack R<n>
+            [--group <name>=<id>,<id>...]... [--harness <h>] [--agents <n>] --ack R<n>
                                   set the course: <goal> is a milestone, an
                                   id, ids `a,b`, or a range `a-b` of the
                                   project's `graph` command, unfolded with
@@ -54,10 +54,13 @@ pub const HELP: &str = "\
                                   course: each item's wave, or its hold;
                                   --harness: then runs `step` and prints its
                                   answer, the first launches, as the last
-                                  line (ticket 0102)
+                                  line (ticket 0102). --agents: the most
+                                  workers the user allows at once; the
+                                  course keeps it, and every later call
+                                  uses it untold (ticket 0193)
   shuyi-crew course --add <id>... [--group <name>=<id>,<id>...]...
             [--branch <item>=<branch>]... [--pr <item>=<n>]...
-            [--harness <h> [--agents <n>]] --ack R<n>
+            [--harness <h>] [--agents <n>] --ack R<n>
                                   add items to the course in force, each
                                   with every open item it waits on, keeping
                                   its goal, title, groups and lines; a
@@ -70,7 +73,9 @@ pub const HELP: &str = "\
                                   it there, never on a new branch; --pr:
                                   that branch's open pull request, which
                                   the worker's brief names (ticket 0120).
-                                  --branch and --pr go alone too
+                                  --branch and --pr go alone too.
+                                  --agents changes the limit the course
+                                  keeps
   shuyi-crew course --end --ack R<n>
                                   end the course: every ready item again
   shuyi-crew course --report      the end report, for the user: what landed,
@@ -107,9 +112,10 @@ pub enum Args {
         fill: bool,
         title: Option<String>,
         groups: Vec<Group>,
-        /// The harness `step` launches the first workers in, when given,
-        /// and the user's agent count.
-        harness: Option<(String, Option<u32>)>,
+        /// The harness `step` launches the first workers in, when given.
+        harness: Option<String>,
+        /// The user's agent count, which the course keeps (ticket 0193).
+        agents: Option<u32>,
         /// The conductor's prose in place of the step's JSON (ticket 0122).
         prose: bool,
     },
@@ -245,10 +251,7 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
                 rest
             }
             ["--agents", n, rest @ ..] if agents.is_none() => {
-                agents =
-                    Some(n.parse::<u32>().ok().filter(|&n| n > 0).ok_or_else(|| {
-                        format!("`--agents` takes a whole number from 1, not `{n}`")
-                    })?);
+                agents = Some(crate::step::count(n)?);
                 rest
             }
             ["--fill", rest @ ..] => {
@@ -277,8 +280,8 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
             }
         };
     }
-    if (agents.is_some() || prose) && harness.is_none() {
-        return Err("`--agents` and `--prose` go with `--harness <h>`".to_owned());
+    if prose && harness.is_none() {
+        return Err("`--prose` goes with `--harness <h>`".to_owned());
     }
     for (item, pr) in prs {
         let given = branches
@@ -301,7 +304,8 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
             ids: added_ids(&goal)?,
             groups,
             branches,
-            harness: harness.map(|h| (h, agents)),
+            harness,
+            agents,
             prose,
         }));
     }
@@ -316,7 +320,8 @@ fn course_flags(words: &[&str]) -> Result<Args, String> {
         fill,
         title,
         groups,
-        harness: harness.map(|h| (h, agents)),
+        harness,
+        agents,
         prose,
     })
 }
@@ -437,6 +442,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
             title,
             groups,
             harness,
+            agents,
             prose,
         } => {
             let listing = listing(root, config)?.ok_or_else(|| {
@@ -467,15 +473,16 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                     groups,
                     outside: unfolded.outside.iter().map(|i| i.0.clone()).collect(),
                     worktree,
+                    agents,
                 },
                 &writer,
             )?;
             // The start is one call and the launches (ticket 0102): the step
             // plans, and the course answers with its plan.
             let (step, planned) = match harness {
-                Some((harness, agents)) => {
+                Some(harness) => {
                     let (line, planned) =
-                        crate::step::after_with(root, config, &harness, agents, prose);
+                        crate::step::after_with(root, config, &harness, None, prose);
                     (Some(line), planned)
                 }
                 None => (None, None),
@@ -536,8 +543,10 @@ pub struct Added {
     pub groups: Vec<Group>,
     /// The branches given, each with its pull request, if one was named.
     pub branches: Vec<GivenBranch>,
-    /// The harness to run `step` for after it, and its agent count.
-    pub harness: Option<(String, Option<u32>)>,
+    /// The harness to run `step` for after it.
+    pub harness: Option<String>,
+    /// The user's agent count, which the course keeps (ticket 0193).
+    pub agents: Option<u32>,
     /// The conductor's prose in place of the step's JSON (ticket 0122).
     pub prose: bool,
 }
@@ -585,7 +594,8 @@ fn add(
             ));
         }
     }
-    if new.is_empty() && added.branches.is_empty() && added.groups.is_empty() {
+    let relimited = added.agents.is_some() && added.agents != course.agents;
+    if new.is_empty() && added.branches.is_empty() && added.groups.is_empty() && !relimited {
         return Err(format!(
             "{} {} on the course already: nothing is written",
             added.ids.join(", "),
@@ -602,14 +612,15 @@ fn add(
             groups,
             outside,
             branches: added.branches,
+            agents: added.agents,
         },
         writer,
     )?;
     drop(lock);
     let (step, planned) = match added.harness {
-        Some((harness, agents)) => {
+        Some(harness) => {
             let (line, planned) =
-                crate::step::after_with(root, config, &harness, agents, added.prose);
+                crate::step::after_with(root, config, &harness, None, added.prose);
             (Some(line), planned)
         }
         None => (None, None),
@@ -1062,6 +1073,9 @@ pub struct Now {
     /// The items given a branch of their own as they joined (ticket 0120),
     /// the last given for an item standing.
     pub branches: Vec<GivenBranch>,
+    /// The most workers the user allows at once: the last count given
+    /// since the course was set (ticket 0193).
+    pub agents: Option<u32>,
 }
 
 impl Now {
@@ -1073,7 +1087,7 @@ impl Now {
 
 /// The course in force: the last `course`, unless a `course-ended` came
 /// after it, with each `course-added` after it folded in (ticket 0120):
-/// its items, its `outside` and its branches. The groups in force are
+/// its items, its `outside`, its branches and the user's limit. The groups in force are
 /// `groups::in_force`'s, which reads the additions' groups too.
 pub fn now(events: &[Event]) -> Option<Now> {
     let at = events
@@ -1085,11 +1099,13 @@ pub fn now(events: &[Event]) -> Option<Now> {
             items,
             outside,
             branches,
+            agents,
             ..
         } = &e.kind
         else {
             continue;
         };
+        now.agents = agents.or(now.agents);
         for id in items {
             if !now.items.contains(id) {
                 now.items.push(id.clone());
@@ -1108,6 +1124,42 @@ pub fn now(events: &[Event]) -> Option<Now> {
     Some(now)
 }
 
+/// The user's limit a call plans under (ticket 0193): the count `given`
+/// to the call, else the one the course in force keeps.
+pub fn limit(events: &[Event], given: Option<u32>) -> Option<u32> {
+    given.or_else(|| now(events)?.agents)
+}
+
+/// Keeps `given`, the count of a call that starts work, as the limit of
+/// the course in force (ticket 0193): a `course-added` with only `agents`.
+/// Writes nothing with no count, no course, or the limit kept already.
+pub fn keep_limit(root: &Path, store: &Store, given: Option<u32>) -> Result<(), String> {
+    if given.is_none() {
+        return Ok(());
+    }
+    let lock = store.lock()?;
+    if now(&lock.events()?).is_none_or(|c| c.agents == given) {
+        return Ok(());
+    }
+    lock.append(
+        Kind::CourseAdded {
+            items: Vec::new(),
+            groups: Vec::new(),
+            outside: Vec::new(),
+            branches: Vec::new(),
+            agents: given,
+        },
+        &Writer::here(root),
+    )?;
+    Ok(())
+}
+
+/// The count a watcher's step is given of the one the watcher started
+/// with (ticket 0193): none with a course in force, whose limit holds.
+pub fn for_a_step(events: &[Event], given: Option<u32>) -> Option<u32> {
+    given.filter(|_| now(events).is_none())
+}
+
 /// The course `last` sets, if it is a `course`.
 fn set(last: &Event) -> Option<Now> {
     match &last.kind {
@@ -1119,6 +1171,7 @@ fn set(last: &Event) -> Option<Now> {
             groups,
             outside,
             worktree,
+            agents,
         } => Some(Now {
             id: last.id.clone(),
             goal: goal.clone(),
@@ -1129,6 +1182,7 @@ fn set(last: &Event) -> Option<Now> {
             outside: outside.clone(),
             worktree: worktree.clone(),
             branches: Vec::new(),
+            agents: *agents,
         }),
         _ => None,
     }
@@ -1738,6 +1792,7 @@ mod tests {
                     }],
                     outside: Vec::new(),
                     worktree: None,
+                    agents: None,
                 },
             )
         };
@@ -1761,6 +1816,7 @@ mod tests {
                     branch: "b".to_owned(),
                     pr: Some(7),
                 }],
+                agents: None,
             },
         );
         let grown = super::now(&[course(1), added.clone()]).unwrap_or_else(|| panic!("none"));
@@ -1802,6 +1858,37 @@ mod tests {
             attention(&[mode(1, "hands-off"), mode(2, "attended")]),
             Attention::Attended
         );
+    }
+
+    /// Ticket 0193: the last count given since the course was set; none in
+    /// a journal written before the field, and none on a new course.
+    #[test]
+    fn the_limit_in_force_is_the_last_given_since_the_course_was_set() {
+        let read = |n: u32, kind: &str| -> Event {
+            let text = format!(r#"{{"goal":"g","items":["1"],"fill":false,{kind}}}"#);
+            event(
+                n,
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}")),
+            )
+        };
+        let old = read(1, r#""kind":"course""#);
+        let old_added = read(2, r#""kind":"course-added""#);
+        let set = read(3, r#""kind":"course","agents":3"#);
+        let changed = read(4, r#""kind":"course-added","agents":2"#);
+        let kept = |events: &[&Event]| {
+            let events: Vec<Event> = events.iter().map(|&e| e.clone()).collect();
+            limit(&events, None)
+        };
+        assert_eq!(kept(&[]), None);
+        assert_eq!(kept(&[&old, &old_added]), None);
+        assert_eq!(kept(&[&set, &old_added]), Some(3));
+        assert_eq!(kept(&[&set, &changed, &old_added]), Some(2));
+        assert_eq!(kept(&[&old, &changed]), Some(2));
+        assert_eq!(kept(&[&set, &changed, &old]), None);
+        let ended = event(5, Kind::CourseEnded {});
+        assert_eq!(kept(&[&set, &ended]), None);
+        // A call's own count comes first.
+        assert_eq!(limit(&[set], Some(5)), Some(5));
     }
 
     #[test]
@@ -1863,6 +1950,7 @@ mod tests {
                     items: vec!["0040".to_owned(), "0041".to_owned()],
                 }],
                 harness: None,
+                agents: None,
                 prose: false,
             }))
         );
@@ -1897,6 +1985,7 @@ mod tests {
                     pr: Some(120),
                 }],
                 harness: None,
+                agents: None,
                 prose: false,
             })))
         );
@@ -1913,6 +2002,8 @@ mod tests {
             &["course", "--branch", "1=-b"],
             &["course", "--branch", "1=a b"],
             &["course", "--branch", "1=b", "--pr", "1=x"],
+            &["course", "3D", "--agents", "0"],
+            &["course", "3D", "--prose"],
         ] {
             assert!(matches!(parse(bad), Some(Err(_))), "{bad:?}");
         }

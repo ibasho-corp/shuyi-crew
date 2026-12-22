@@ -1960,3 +1960,39 @@ fn status_json_validates_with_every_hold_the_program_writes() {
         "0001 isn't held `hands-off`: {codes:?} in {answer}"
     );
 }
+
+/// Ticket 0193: both snapshots carry the limit the course keeps, untold,
+/// and a count given to `status` is for that call. A limit of 1 binds on
+/// any machine.
+#[test]
+fn both_snapshots_show_the_limit_the_course_keeps() {
+    let dir = folder("kept-limit");
+    project(&dir, 2);
+    course(&dir, &["0001", "0002"]);
+    let cap = |args: &[&str]| -> Value {
+        let out = ok(&dir, args);
+        let value: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        value["cap"].clone()
+    };
+    let both = [
+        &["status", "--json"][..],
+        &["status", "--pane", "--json"][..],
+    ];
+    // A course journaled with no limit, as an older version wrote it.
+    for args in both {
+        assert_eq!(cap(args)["agents"], Value::Null);
+        assert_eq!(cap(args)["bound"], "machine");
+    }
+    append(
+        &dir,
+        "main",
+        &json!({"kind": "course-added", "items": [], "agents": 1}),
+    );
+    for args in both {
+        let kept = cap(args);
+        assert_eq!((&kept["agents"], &kept["cap"]), (&json!(1), &json!(1)));
+        assert_eq!(kept["bound"], "agents", "{kept}");
+        assert_eq!(cap(&[args, &["--agents", "5"]].concat())["agents"], 5);
+        assert_eq!(cap(args), kept);
+    }
+}

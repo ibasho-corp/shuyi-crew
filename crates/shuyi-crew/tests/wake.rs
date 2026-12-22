@@ -587,3 +587,51 @@ fn a_large_failure_log_reaches_the_conductor_condensed() {
         assert!(brief.contains(want), "off-thread.md doesn't ask for {want}");
     }
 }
+
+/// Ticket 0193: a watcher's `--agents` is kept as it starts, and its step
+/// plans with the limit kept at its end, so one changed meanwhile stands.
+/// Lowered to 1, so the limit binds on any machine.
+#[test]
+fn an_old_watcher_never_puts_back_a_limit_changed_since() {
+    let dir = folder("limit");
+    project(&dir, 4);
+    acked_env(&dir, &["course", "0001-0004"], &[]);
+    let last = last_event(&dir);
+    let mut watcher = watch(&dir, &[&last, "--harness", "claude-code", "--agents", "3"]);
+    let limits = || -> Vec<Value> {
+        let events = events(&dir);
+        let added = events.iter().filter(|e| e["kind"] == "course-added");
+        added.map(|e| e["agents"].clone()).collect()
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    while limits().is_empty() {
+        assert!(std::time::Instant::now() < end, "the watcher kept no limit");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ok(
+        &dir,
+        &[
+            "step",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "1",
+            "--prose",
+        ],
+    );
+    ready_now(&dir, &["0002", "0003", "0004"]);
+    ok(
+        &dir,
+        &["journal", "finish", "0001", "landed", "--branch", "t0001-x"],
+    );
+    let out = watcher
+        .take()
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    let rows = rows_of(&String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"));
+    let launched = rows["launches"].as_array().map_or(0, Vec::len);
+    assert_eq!(launched, 1, "{rows}");
+    assert_eq!(rows["launches"][0]["item"], "0002", "{rows}");
+    assert_eq!(limits(), [json!(3), json!(1)]);
+}

@@ -833,6 +833,127 @@ fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
     assert_eq!(items_of(&still["launches"]), Vec::<String>::new());
 }
 
+/// The cap in `status --json`, given `args`.
+fn cap(dir: &Path, args: &[&str]) -> Value {
+    let mut all = vec!["status", "--json"];
+    all.extend(args);
+    let out = ok(dir, &all);
+    let status: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    status["cap"].clone()
+}
+
+/// How many events of `kind` the journal holds.
+fn count(dir: &Path, kind: &str) -> usize {
+    events(dir).iter().filter(|e| e["kind"] == kind).count()
+}
+
+/// Ticket 0193: a course set with `--agents 3` never has a fourth worker,
+/// whichever call plans next, none of them told the count again. A machine
+/// that fits fewer than three starts what it fits, never more.
+#[test]
+fn a_course_keeps_the_users_limit_for_every_later_call() {
+    let dir = folder("limit");
+    let items: Vec<Value> = (1..=6)
+        .map(|n| {
+            json!({"id": format!("000{n}"), "title": "x", "branch": format!("t000{n}-x"),
+                   "model": "opus-5.5 / gpt-6.1-sol", "effort": "high"})
+        })
+        .collect();
+    let ready = ["0001", "0002", "0003", "0004", "0005", "0006"];
+    project(&dir, &json!({ "items": items }), &ready);
+    let set = ["course", "0001-0005", "--harness", "claude-code"];
+    let said = acked(&dir, &[&set[..], &["--agents", "3"]].concat());
+    let first = step_answer(said.lines().last().unwrap_or_default());
+    let kept = cap(&dir, &[]);
+    let sessions = kept["sessions"].as_u64().unwrap_or_default();
+    let most = usize::try_from(sessions.min(3)).unwrap_or_default();
+    let started = items_of(&first["launches"]);
+    assert_eq!(started, ready[..most], "{first}");
+
+    let bound = if sessions >= 3 { "agents" } else { "machine" };
+    assert_eq!(kept["agents"], 3, "{kept}");
+    assert_eq!(kept["cap"], most, "{kept}");
+    assert_eq!(kept["bound"], bound, "{kept}");
+    assert!(ok(&dir, &["cap"]).contains("agents:   3 "));
+
+    let none = Vec::<String>::new();
+    assert_eq!(items_of(&step(&dir, &[])["launches"]), none);
+    let out = ok(&dir, &["plan", "--json"]);
+    let planned: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert_eq!(runs(&planned), none);
+    let said = acked(&dir, &["course", "--add", "0006"]);
+    assert!(!said.contains("runs now"), "{said}");
+    // Nothing to add but the call's step.
+    let add = ["course", "--add", "0006", "--group", "x=0006"];
+    let said = acked(&dir, &[&add[..], &["--harness", "claude-code"]].concat());
+    let added = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&added["launches"]), none, "{added}");
+    assert_eq!(count(&dir, "start"), most);
+
+    // The watcher's step: one worker ends, and one takes its slot.
+    let last = events(&dir).last().map_or(Value::Null, |e| e["id"].clone());
+    let worktree = dir.join(".worktrees/0001");
+    ok(&worktree, &["journal", "finish", "0001", "landed"]);
+    ready_now(&dir, &ready[1..]);
+    let watch = ["watch", "--until-event", "--every", "1", "--after"];
+    let after = [
+        last.as_str().unwrap_or_default(),
+        "--harness",
+        "claude-code",
+    ];
+    let said = ok(&dir, &[&watch[..], &after[..]].concat());
+    let woke = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&woke["launches"]), ready[most..=most], "{woke}");
+    assert_eq!(cap(&dir, &[])["agents"], 3);
+}
+
+/// Ticket 0193: a count on a call that starts work changes the kept
+/// limit, once; one on a call that only reads is for that call.
+#[test]
+fn a_count_on_a_starting_call_changes_the_limit_and_on_a_reading_one_does_not() {
+    let dir = folder("limit-changed");
+    let ready = ["0001", "0002", "0003", "0004"];
+    project(&dir, &launchable(), &ready);
+    // No `--harness` needed to keep one.
+    acked(&dir, &["course", "0001-0004", "--agents", "2"]);
+    assert_eq!(cap(&dir, &[])["agents"], 2);
+    let before = events(&dir).len();
+    ok(&dir, &["plan", "--agents", "5"]);
+    assert_eq!(cap(&dir, &["--agents", "5"])["agents"], 5);
+    assert!(ok(&dir, &["cap", "--agents", "5"]).contains("agents:   5 "));
+    assert_eq!(cap(&dir, &[])["agents"], 2);
+    assert_eq!(events(&dir).len(), before);
+
+    // Lowered to 1, for the next step too, and journaled once.
+    let lowered = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&lowered["launches"]), ["0001"], "{lowered}");
+    for args in [&[][..], &["--agents", "1"]] {
+        let next = step(&dir, args);
+        assert_eq!(items_of(&next["launches"]), Vec::<String>::new(), "{next}");
+    }
+    let kept = cap(&dir, &[]);
+    assert_eq!((&kept["agents"], &kept["cap"]), (&json!(1), &json!(1)));
+    assert_eq!(kept["bound"], "agents", "{kept}");
+    assert_eq!(count(&dir, "course-added"), 1);
+
+    // Above the machine's number: the machine's. The id is on the course
+    // already, and the changed limit is what the call writes.
+    acked(&dir, &["course", "--add", "0001", "--agents", "4000000"]);
+    let high = cap(&dir, &[]);
+    assert_eq!(high["agents"], 4_000_000, "{high}");
+    assert_eq!(high["cap"], high["sessions"], "{high}");
+    assert_eq!(high["bound"], "machine", "{high}");
+
+    // A new course keeps none; with none in force nothing is kept.
+    acked(&dir, &["course", "0001-0004"]);
+    assert_eq!(cap(&dir, &[])["agents"], Value::Null);
+    acked(&dir, &["course", "--end"]);
+    let n = count(&dir, "course-added");
+    step(&dir, &["--agents", "1"]);
+    assert_eq!(count(&dir, "course-added"), n);
+    assert_eq!(cap(&dir, &[])["agents"], Value::Null);
+}
+
 /// A session's usage, given after its `finish`, is keyed to its start by
 /// its handle, journaled once; a handle no start has is refused, and
 /// nothing of the call is journaled (ticket 0102).

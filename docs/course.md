@@ -66,6 +66,30 @@ A part of a goal no open ticket covers, as the conductor judges it, goes
 to 3737's plan step, which writes the tickets; `course` lists what it
 found and writes none.
 
+### The user's limit
+
+Ticket 0193. The user may say how many workers run at once. The course
+keeps that count, so no later call has to be told it again, a compacted
+conductor's included.
+
+- **A count on a call that starts work changes the kept limit:**
+  `--agents <n>` on `course`, `course --add`, `step` or `watch
+  --until-event`. The first two write it in their own event; the others
+  write a `course-added` with only `agents`, before they plan, and
+  nothing when it is the kept limit already. A watcher writes it as it
+  starts, and its step at the end reads the limit kept then, so an old
+  watcher never puts back a limit changed since.
+- **A count on a call that only reads is for that call:** `plan`,
+  `status` and `cap`.
+- **Every plan uses it:** those calls without `--agents`, the stop hook
+  and `course --report` too. `status` and the pane show it in their
+  `cap` (`agents`, and `bound` when it is what binds).
+- **The lower wins:** the machine's number and the usage window still
+  bound it. Lowering it ends no worker at work: none starts until enough
+  have ended.
+- **A new `course` keeps none** unless given one, as does a journal
+  written before this. With no course in force, a count is for its call.
+
 ### Adding to a course
 
 Ticket 0120. The user adds a ticket while the course runs ("add this
@@ -75,7 +99,7 @@ restate every id, the title and each group, and a slip drops one.
 ```text
 shuyi-crew course --add <id>... [--group <name>=<id>,<id>...]...
     [--branch <item>=<branch>]... [--pr <item>=<n>]...
-    [--harness <h> [--agents <n>]] --ack R<n>
+    [--harness <h>] [--agents <n>] --ack R<n>
 shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
 ```
 
@@ -92,7 +116,8 @@ shuyi-crew course --branch <item>=<branch> [--pr <item>=<n>] ... --ack R<n>
   course's.
 - **It refuses, writing nothing,** with no course in force, an id the
   listing doesn't hold, a cycle, a group or a branch naming an item off
-  the course, or nothing new to write.
+  the course, or nothing new to write (a changed `--agents` is
+  something to write).
 - **Its answer** names the event, what it added and how many items the
   course holds now, the groups, each added item's wave and what the
   plan does with it, and each branch given. With `--harness` it runs
@@ -493,7 +518,7 @@ Each in [`../crates/shuyi-crew/schemas/journal-event.v1.json`](../crates/shuyi-c
 | Kind | Written by | Says |
 |---|---|---|
 | `course` | `course` | the goal, its items, `fill`, the title, the groups, `outside`, the conductor's worktree |
-| `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, and each item's given branch with its pull request |
+| `course-added` | `course --add`, `course --branch` | the items added to the course in force, the groups it names, `outside`, each item's given branch with its pull request, and `agents`, the user's limit when given (alone, from `step` or `watch`: ticket 0193) |
 | `course-ended` | `course --end` | no course now |
 | `mode` | `mode` | `attended` or `hands-off` |
 | `sign-off` | `sign-off` | the item and its patch's identity, `sha256:<hex>` |

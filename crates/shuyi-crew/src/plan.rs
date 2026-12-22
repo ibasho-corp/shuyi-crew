@@ -118,7 +118,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
 }
 
 /// Plans what can run now in the project's root `root`, under the cap of
-/// `agents`, the machine and the usage window (`usage`'s file, or the one
+/// `agents` (else the limit the course keeps, [`course::limit`]), the machine and the usage window (`usage`'s file, or the one
 /// kept): the project's `items`, each one's `footprint`, `conflicts` once
 /// for all, and the live runs from the store, under its lock.
 ///
@@ -190,7 +190,7 @@ pub fn wave(
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
-    let cap = cap_of(root, config, agents, usage)?;
+    let cap = cap_of(root, config, course::limit(&events, agents), usage)?;
 
     // A sign-off item worked and waiting for the user frees its slot.
     let running: Vec<shuyi_crew_plan::Running> = wave::running(&live)
@@ -618,7 +618,7 @@ fn gone_runs(root: &Path) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-/// The run's cap in `root`: `agents`, the machine at the project's need,
+/// The run's cap in `root`: `agents` (as [`course::limit`] gives it), the machine at the project's need,
 /// and the usage window (`usage`'s file, or the one kept). It runs no
 /// project command: the pane reads it (ticket 0045).
 pub fn measure_cap(

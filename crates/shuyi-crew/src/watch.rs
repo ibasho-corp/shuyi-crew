@@ -1183,6 +1183,7 @@ mod tests {
                     groups: Vec::new(),
                     outside: Vec::new(),
                     worktree: None,
+                    agents: None,
                 },
             )
         };

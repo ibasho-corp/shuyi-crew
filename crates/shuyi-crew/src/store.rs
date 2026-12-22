@@ -519,15 +519,20 @@ pub enum Kind {
         /// the stop hook continues.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         worktree: Option<String>,
+        /// The most workers the user allows at once, when they gave a
+        /// count (ticket 0193); none in an older journal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents: Option<u32>,
     },
     /// Items the user added to the course in force (ticket 0120), each
     /// with every open item it waits on that the course didn't hold, and
     /// the branches given for items that already have one. The course
     /// keeps its goal, title, groups and lines; `groups` revise them as a
-    /// `groups` event does.
+    /// `groups` event does. One with only `agents` changes the user's
+    /// limit (ticket 0193).
     CourseAdded {
         /// The items it added, in wave order; none when it only gives
-        /// branches.
+        /// branches or a limit.
         items: Vec<String>,
         /// The groups it names, each whole: the items the group held and
         /// the ones the call put in it (a new name adds one).
@@ -541,6 +546,10 @@ pub enum Kind {
         /// request): `step` starts each there, never on a new branch.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         branches: Vec<GivenBranch>,
+        /// The most workers the user allows at once from here on, when the
+        /// call gave a count (ticket 0193).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents: Option<u32>,
     },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
@@ -3313,6 +3322,7 @@ mod tests {
                 groups: Vec::new(),
                 outside: Vec::new(),
                 worktree: None,
+                agents: None,
             },
             Kind::CourseEnded {},
             Kind::CourseAdded {
@@ -3320,6 +3330,7 @@ mod tests {
                 groups: Vec::new(),
                 outside: Vec::new(),
                 branches: Vec::new(),
+                agents: None,
             },
             Kind::Mode { mode: w() },
             Kind::SignOff {

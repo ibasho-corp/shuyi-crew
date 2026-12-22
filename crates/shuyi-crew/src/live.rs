@@ -126,7 +126,10 @@ pub const HELP: &str = "\
                                   E<n> is kept as the conductor's last
                                   handled event, which the stop hook reads;
                                   --harness: before it exits, it runs `step`
-                                  and prints its answer as the last line;
+                                  and prints its answer as the last line,
+                                  under the limit the course keeps then:
+                                  --agents changes that limit as the watcher
+                                  starts, never later (ticket 0193);
                                   --prose: the conductor's form, a line of
                                   prose an event and the step's prose,
                                   bounded (ticket 0122)
@@ -663,6 +666,18 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
 }
 
 impl Live {
+    /// Keeps a watcher's `--agents` as it starts, never at its end, where
+    /// it would put back a limit changed since (ticket 0193).
+    fn keep_limit(&self, root: &Path, store: &Store) -> Result<(), String> {
+        match self {
+            Live::Watch {
+                step: Some((_, agents)),
+                ..
+            } => crate::course::keep_limit(root, store, *agents),
+            _ => Ok(()),
+        }
+    }
+
     /// Refuses a credential in its text (ticket 0028), before anything
     /// is opened, so a refused call writes nothing.
     pub fn no_credential(&self) -> Result<(), String> {
@@ -720,6 +735,7 @@ fn start(
 pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String> {
     let commands = &config.commands;
     let store = Store::open(root)?;
+    live.keep_limit(root, &store)?;
     // The writer is read where an event needs it, never before what can
     // move `HEAD` (ticket 0196): `journal` alone writes none.
     match live {
@@ -803,8 +819,9 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                     // The bookkeeping the events call for, done before the
                     // session wakes, so it wakes with the launches ready
                     // (ticket 0102); its prose shares the bound (0122).
+                    let count = |given| crate::course::for_a_step(&events, given);
                     let stepped = step.as_ref().map(|(harness, agents)| {
-                        crate::step::after(root, config, harness, *agents, prose)
+                        crate::step::after(root, config, harness, count(*agents), prose)
                     });
                     let lines = if prose {
                         let left = crate::prose::limit()
