@@ -10,6 +10,17 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A detached landing's result belongs to its run (0175). `land
+  --detach` admits under the same store lock as the `detached-start` it
+  journals, so a second one at once starts nothing and names the first;
+  a detached step is `starting`, `running`, `gone` or `finished`, read
+  alike by admission, `step` and `status` (a start with no supervisor's
+  record is `starting` for the command deadline, then `gone`, the only
+  state replaced); `land --detached <item>` reads only the item's
+  current run's landing. On a project that lands by pull request the
+  worker's brief reads `land`'s exit 0 as a push: the worker ends once
+  its checks are green, `ended-unfinished` waiting on the merge, never
+  `finish landed`, and the conduct skill resumes no such run.
 - A run whose pull request merged holds no slot (0183): for a project
   that lands by pull request, `course`, `step`, `status` and `plan`
   read which of this clone's open starts has a pull request merged at
