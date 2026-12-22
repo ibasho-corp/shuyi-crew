@@ -245,7 +245,7 @@ fn land(
             refs::REMOTE
         ));
     }
-    let (branch, rebasing) = worktree_branch(root)?;
+    let (branch, left) = worktree_branch(root)?;
     let logs = LogFolder(attempt_folder(&store.dir().join("land").join(item))?);
     let attempt = format!("{}-{}", store.clone_id()?, folder_name(&logs));
     let me = LandHolder {
@@ -268,7 +268,7 @@ fn land(
     cut_off_bound(root, store, item, config.retry.bound)?;
     // A rebase an earlier landing left in progress (it was killed) is the
     // dead attempt's: it is aborted once the lock is held (`rebase`).
-    if !rebasing && !clean(root)? {
+    if left.is_none() && !clean(root)? {
         return Err(
             "the worktree has changes: commit them, or set them aside, before landing".to_owned(),
         );
@@ -284,7 +284,7 @@ fn land(
     .map_err(|_| "this branch has no commit yet".to_owned())?;
     let target = TargetMain::read(root, config)?;
     shuyi_crew::deadline::set(target.config.deadlines.get());
-    if let Some(done) = judged(root, store, item, &branch, rebasing, &before, &target) {
+    if let Some(done) = judged(root, store, item, &branch, left.is_some(), &before, &target) {
         return done;
     }
     claims_clear(root, store, &target, &branch, &before)?;
@@ -307,7 +307,7 @@ fn land(
         item,
         branch,
         attempt,
-        rebasing,
+        left,
         _item_lock: lander_lock,
         before,
         onto: String::new(),
@@ -746,34 +746,58 @@ fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
-/// The branch of the worktree `root`, and whether a landing's rebase or
-/// merge is left in progress there: a rebase detaches `HEAD`, and the
-/// branch it works on is in `rebase-merge/head-name` (or
-/// `rebase-apply`'s); a landing's merge of `main` (ticket 0181) keeps the
-/// branch, and its `MERGE_MSG` is the landing's own (a merge of the
-/// user's is not).
-fn worktree_branch(root: &Path) -> Result<(String, bool), String> {
+/// A rebase or a merge a landing left in progress, as it was seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Left {
+    /// Which of the two.
+    bring: Bring,
+    /// The file git writes once as it begins: what it says, and when it
+    /// was written, so another one begun since is never taken for it.
+    mark: (String, Option<std::time::SystemTime>),
+}
+
+impl Left {
+    /// The one `file` marks, if it is there.
+    fn at(bring: Bring, file: &Path) -> Option<Self> {
+        let says = fs::read_to_string(file).ok()?;
+        let written = fs::metadata(file).and_then(|m| m.modified()).ok();
+        Some(Self {
+            bring,
+            mark: (says, written),
+        })
+    }
+}
+
+/// The branch of the worktree `root`, and a landing's rebase or merge left
+/// in progress there: a rebase detaches `HEAD`, and the branch it works on
+/// is in `rebase-merge/head-name` (or `rebase-apply`'s); a landing's merge
+/// of `main` (ticket 0181) keeps the branch, and its `MERGE_MSG` is the
+/// landing's own (a merge of the user's is not).
+fn worktree_branch(root: &Path) -> Result<(String, Option<Left>), String> {
+    let path = |name: &str| {
+        git::text(
+            root,
+            &["rev-parse", "--path-format=absolute", "--git-path", name],
+        )
+        .map(PathBuf::from)
+    };
     if let Some(branch) = git::current_branch(root)? {
-        let path = |name: &str| {
-            git::text(
-                root,
-                &["rev-parse", "--path-format=absolute", "--git-path", name],
-            )
+        let own = fs::read_to_string(path("MERGE_MSG")?)
+            .is_ok_and(|m| m.starts_with("shuyi-crew land ") && m.contains(": merge "));
+        let left = if own {
+            Left::at(Bring::Merge, &path("MERGE_HEAD")?)
+        } else {
+            None
         };
-        let merging = Path::new(&path("MERGE_HEAD")?).exists()
-            && fs::read_to_string(path("MERGE_MSG")?)
-                .is_ok_and(|m| m.starts_with("shuyi-crew land ") && m.contains(": merge "));
-        return Ok((branch, merging));
+        return Ok((branch, left));
     }
     for dir in ["rebase-merge", "rebase-apply"] {
-        let path = git::text(
-            root,
-            &["rev-parse", "--path-format=absolute", "--git-path", dir],
-        )?;
-        if let Ok(name) = fs::read_to_string(Path::new(&path).join("head-name"))
+        let dir = path(dir)?;
+        if let Ok(name) = fs::read_to_string(dir.join("head-name"))
             && let Some(branch) = name.trim().strip_prefix("refs/heads/")
         {
-            return Ok((branch.to_owned(), true));
+            let left = Left::at(Bring::Rebase, &dir.join("onto"));
+            return Ok((branch.to_owned(), left));
         }
     }
     Err(git::DETACHED.to_owned())
@@ -923,9 +947,9 @@ struct Lander<'a> {
     /// This attempt, `<clone>-<folder>`: in the lock it takes and its
     /// events (ticket 0031).
     attempt: String,
-    /// Whether an earlier landing left a rebase in progress here: aborted
-    /// once the lock is held.
-    rebasing: bool,
+    /// The rebase or merge an earlier landing left in progress here, if
+    /// any: aborted once the lock is held, if it is still there.
+    left: Option<Left>,
     /// This item's lander lock in this clone, held for the landing's life.
     _item_lock: LandLock,
     /// The branch's commit before the landing.
@@ -1487,12 +1511,16 @@ impl Lander<'_> {
         // this one, and this one holds the lock), so it is aborted, which
         // puts the branch back where it was (ticket 0031).
         // Its merge of `main` into a pushed branch, the same (ticket 0181).
-        if self.rebasing {
-            let what = if git::current_branch(self.root)?.is_some() {
-                "merge"
-            } else {
-                "rebase"
-            };
+        // Looked at again now the lock is held: one ended, or begun, while
+        // it waited is the user's, and is never aborted.
+        if let Some(left) = self.left.take() {
+            let what = left.bring.command();
+            let now = worktree_branch(self.root).ok();
+            if now.as_ref() != Some(&(self.branch.clone(), Some(left))) {
+                return Err(Failure::new(format!(
+                    "the {what} an earlier landing left in progress here changed while this landing waited for the lock: it is left as it is; end or finish what is in progress, then land again"
+                )));
+            }
             eprintln!(
                 "shuyi-crew: an earlier landing of {} left a {what} in progress: aborting it",
                 self.item
@@ -1504,7 +1532,6 @@ impl Lander<'_> {
                     git::reason(&out)
                 )));
             }
-            self.rebasing = false;
         }
         // Looked at again now the lock is held: a change made while it
         // waited is the user's, and a failure's cleanup would take it.
@@ -1563,10 +1590,7 @@ impl Lander<'_> {
                 refs::REMOTE
             );
             let message = format!("shuyi-crew land {}: merge {onto}", self.item);
-            let out = rebase(
-                self.root,
-                &["merge", "--no-ff", "--no-edit", "-m", &message, &self.onto],
-            )?;
+            let out = merge_in(self.root, &self.branch, &message, &self.onto)?;
             if !out.status.success() {
                 crash_point("rebase");
             }
@@ -1581,7 +1605,20 @@ impl Lander<'_> {
         };
         taken.sort();
         taken.dedup();
+        // What is published has `onto` and the branch's pushed tip: read
+        // from the commit, never assumed from a git command's exit.
         let head = git::head(self.root)?;
+        let has = |commit: &str| {
+            head.as_deref()
+                .is_some_and(|head| is_ancestor(self.root, commit, head))
+        };
+        if !has(&self.onto) || !self.remote_branch.as_deref().is_none_or(has) {
+            return Err(Failure::new(format!(
+                "git said {} took {onto} in, but its commit ({}) lacks {onto} or the branch's pushed commit: nothing is published",
+                self.branch,
+                head.as_deref().unwrap_or("none")
+            )));
+        }
         self.step_event(Journaled::Rebase, true, None, None, head, taken)?;
         Ok(())
     }
@@ -2656,6 +2693,14 @@ impl Bring {
         }
     }
 
+    /// Its git command.
+    const fn command(self) -> &'static str {
+        match self {
+            Self::Rebase => "rebase",
+            Self::Merge => "merge",
+        }
+    }
+
     /// The side of a conflict that is `main`'s: a rebase replays the
     /// item's commits on `main` (ours), a merge takes `main` into the
     /// item (theirs).
@@ -2685,7 +2730,8 @@ impl Bring {
     }
 }
 
-/// Runs a git rebase or merge command, no editor opened.
+/// Runs a git rebase command, or the commit ending a merge, no editor
+/// opened.
 fn rebase(root: &Path, args: &[&str]) -> Result<Output, String> {
     // `rebase.updateRefs` would move other branches at the item's commits,
     // which a failure doesn't put back: off, whatever the user's config.
@@ -2695,6 +2741,36 @@ fn rebase(root: &Path, args: &[&str]) -> Result<Output, String> {
             .args(args)
             .env("GIT_EDITOR", "true"),
         args,
+    )
+}
+
+/// Merges `onto` into `branch`, checked out in `root`, as one commit of
+/// `message`, whatever the user's config says of a merge: options of the
+/// branch's own (`branch.<name>.mergeOptions`: `--no-commit`, `-Xours`)
+/// or another strategy (`pull.twohead`) would leave it uncommitted, or
+/// settle by themselves a conflict `land.mechanical` judges.
+fn merge_in(root: &Path, branch: &str, message: &str, onto: &str) -> Result<Output, String> {
+    // The last value wins. Through the environment: a branch's name may
+    // hold the `=` that `-c` ends a key at.
+    const OPTIONS: &str = "SHUYI_CREW_MERGE_OPTIONS";
+    let options = format!("--config-env=branch.{branch}.mergeOptions={OPTIONS}");
+    let args = [
+        "merge",
+        "--strategy=ort",
+        "--no-ff",
+        "--commit",
+        "--no-edit",
+        "-m",
+        message,
+        onto,
+    ];
+    git::finish(
+        git::command(root)
+            .arg(options)
+            .args(args)
+            .env(OPTIONS, "--no-ff")
+            .env("GIT_EDITOR", "true"),
+        &args,
     )
 }
 

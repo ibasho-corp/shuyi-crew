@@ -443,11 +443,15 @@ const REFUSE_PUSH: &str = "refuse-push";
 /// folder, nothing does. Every landing of these tests pushes through it,
 /// so a `land` that needs force fails them all: the guard.
 fn refuse_force(dir: &Path) {
-    let hooks = git(
+    // The repository's own folder, set as its hooks': the path git gives
+    // for `hooks` is the user's shared one when their config names one,
+    // and a test never writes there.
+    let own = git(
         dir,
-        &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
-    let hooks = PathBuf::from(hooks);
+    let hooks = PathBuf::from(own).join("hooks");
+    git(dir, &["config", "core.hooksPath", &hooks.to_string_lossy()]);
     fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
     let hook = hooks.join("pre-push");
     let script = format!(
@@ -2467,14 +2471,14 @@ fn a_conflicting_merge_into_a_pushed_branch_fails_and_pushes_nothing() {
     });
 }
 
-/// Ticket 0181: a lander killed in its merge of `main` into a pushed
-/// branch leaves the merge in progress; run again, it aborts it first.
-#[test]
-fn a_lander_killed_during_its_merge_runs_again_and_aborts_it_first() {
-    let main = folder("kill-merge-of-main/repo");
+/// A project landing on its local `main`, and 0002's worktree on `b`,
+/// pushed by its worker before 0001 (`a`) landed: `b` takes `main` by a
+/// merge (ticket 0181).
+fn pushed_behind_main(name: &str, a: &Change<'_>, b: &Change<'_>) -> (PathBuf, PathBuf) {
+    let main = folder(name).join("repo");
+    fs::create_dir_all(&main).unwrap_or_else(|e| panic!("{e}"));
     repo(&main, "LocalMain");
     let origin = main.with_file_name("origin.git");
-    let _ = fs::remove_dir_all(&origin);
     git(
         &main,
         &["init", "--quiet", "--bare", &origin.to_string_lossy()],
@@ -2483,24 +2487,74 @@ fn a_lander_killed_during_its_merge_runs_again_and_aborts_it_first() {
         &main,
         &["remote", "add", "origin", &origin.to_string_lossy()],
     );
-    let a = item(
-        &main,
-        "a",
-        &Change {
-            code: &[("a.txt", "a1, by a\na2\n")],
-            ..Change::default()
-        },
-    );
-    let b = item(
-        &main,
-        "b",
-        &Change {
-            code: &[("b.txt", "b1, by b\nb2\n")],
-            ..Change::default()
-        },
-    );
+    let a = item(&main, "a", a);
+    let b = item(&main, "b", b);
     git(&b, &["push", "--quiet", "--set-upstream", "origin", "b"]);
     landed(&a, "0001");
+    (main, b)
+}
+
+/// An item changing `code/<file>`'s first line.
+fn code_change<'a>(code: &'a [(&'a str, &'a str)]) -> Change<'a> {
+    Change {
+        code,
+        ..Change::default()
+    }
+}
+
+/// Ticket 0181: whatever the user's git config says of merges, `land`'s
+/// merge of `main` is committed, so nothing of `main`'s is ever lost, and
+/// a conflict is judged by `land.mechanical`, never settled by git.
+#[test]
+fn the_users_merge_options_never_change_lands_merge() {
+    let note = |note| Change {
+        note: Some(note),
+        ..Change::default()
+    };
+    let (main, b) = pushed_behind_main("merge-options", &note("a"), &note("b"));
+    let on_main = git(&main, &["rev-parse", "main"]);
+    git(&b, &["config", "branch.b.mergeOptions", "--no-commit"]);
+    landed(&b, "0002");
+    assert!(descends(&main, &on_main, "main"), "{on_main}");
+    assert_eq!(git(&main, &["show", "main:notes/a"]), "note");
+    assert_eq!(git(&main, &["show", "main:notes/b"]), "note");
+    assert_eq!(
+        subjects(&main, "main").first().map(String::as_str),
+        Some("shuyi-crew land 0002: merge main")
+    );
+
+    let (main, b) = pushed_behind_main(
+        "merge-options-conflict",
+        &code_change(&[("a.txt", "a1, by a\na2\n")]),
+        &code_change(&[("a.txt", "a1, by b\na2\n")]),
+    );
+    let on_main = git(&main, &["rev-parse", "main"]);
+    for (key, value) in [
+        ("branch.b.mergeOptions", "-Xours"),
+        ("branch.b.mergeOptions", "--strategy=ours"),
+        ("pull.twohead", "ours"),
+    ] {
+        git(&b, &["config", key, value]);
+        let out = crew(&b, &["land", "0002"]);
+        assert_eq!(out.status.code(), Some(1), "{key}={value}: {out:?}");
+        assert!(
+            stderr(&out).contains("the merge of main conflicts in code/a.txt"),
+            "{key}={value}: {out:?}"
+        );
+        git(&b, &["config", "--unset", key]);
+    }
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+}
+
+/// Ticket 0181: a lander killed in its merge of `main` into a pushed
+/// branch leaves the merge in progress; run again, it aborts it first.
+#[test]
+fn a_lander_killed_during_its_merge_runs_again_and_aborts_it_first() {
+    let (main, b) = pushed_behind_main(
+        "kill-merge-of-main",
+        &code_change(&[("a.txt", "a1, by a\na2\n")]),
+        &code_change(&[("b.txt", "b1, by b\nb2\n")]),
+    );
     let before = git(&b, &["rev-parse", "b"]);
     // The golden conflicts: the merge stops there, and the lander dies.
     let out = crew_env(&b, &["land", "0002"], &[(KILL, "rebase")]);
@@ -2515,6 +2569,50 @@ fn a_lander_killed_during_its_merge_runs_again_and_aborts_it_first() {
     );
     assert_eq!(read(&main, "golden.txt"), "a1, by a|a2|b1, by b|b2\n");
     assert!(descends(&b, &before, "main"), "{before}");
+}
+
+/// Ticket 0181: the merge a killed landing left is aborted only while it
+/// is still that one. The user ends it and begins their own while the next
+/// landing waits for the lock: theirs is kept, its edits too.
+#[test]
+fn a_merge_begun_while_waiting_is_never_aborted() {
+    let (main, b) = pushed_behind_main(
+        "merge-replaced",
+        &code_change(&[("a.txt", "a1, by a\na2\n")]),
+        &code_change(&[("b.txt", "b1, by b\nb2\n")]),
+    );
+    let c = item(
+        &main,
+        "c",
+        &Change {
+            note: Some("c"),
+            ..Change::default()
+        },
+    );
+    let out = crew_env(&b, &["land", "0002"], &[(KILL, "rebase")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    let go = main.with_file_name("go");
+    let first = spawn(&c, &["land", "0003"], Some(&go));
+    wait_for(&main, |e| is(e, "land-lock", "0003", "action", "take"));
+    let second = spawn(&b, &["land", "0002", "--every", "1", "--wait", "120"], None);
+    wait_for(&main, |e| e["kind"] == "land-queued" && e["item"] == "0002");
+    git(&b, &["merge", "--abort"]);
+    let merge = Command::new("git")
+        .args(["merge", "--quiet", "main"])
+        .current_dir(&b)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(!merge.status.success(), "the golden conflicts: {merge:?}");
+    fs::write(b.join("golden.txt"), "resolved by hand\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let (first, second) = (finish(first), finish(second));
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(second.status.code(), Some(1), "{second:?}");
+    let err = stderr(&second);
+    assert!(err.contains("it is left as it is"), "{err}");
+    assert!(err.contains("nothing was changed"), "{err}");
+    assert_eq!(read(&b, "golden.txt"), "resolved by hand\n");
+    git(&b, &["rev-parse", "--verify", "MERGE_HEAD"]);
 }
 
 #[test]

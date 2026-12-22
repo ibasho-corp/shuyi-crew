@@ -125,7 +125,13 @@ program runs them in order and journals each:
    failing the landing, which pushes nothing). By pull request, that is
    `origin`'s branch read at this step; on a local `main`, this clone's
    `origin/<branch>`, read without the network. A branch not on
-   `origin`, or one whose tip there `main` already has, rebases.
+   `origin`, or one whose tip there `main` already has, rebases. The
+   user's git options for merges (`branch.<name>.mergeOptions`,
+   `pull.twohead`) don't apply to this one, so git never leaves it
+   uncommitted nor settles a conflict by itself. A landing killed in it
+   leaves it in progress; the item's next landing aborts it, as it does
+   a rebase, but only while it is still the one that landing saw before
+   it waited for the lock.
    A project's `land.mechanical` prints the paths of its `regenerated`
    resources (its `resources` command's answer), so the watcher marks
    mechanical the conflicts this step resolves, and pauses no run on

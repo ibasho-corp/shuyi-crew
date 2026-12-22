@@ -139,6 +139,13 @@ the network, so a worker's own later push of it isn't refused either.
 Not asked for: a lander killed in that merge leaves it in progress, and
 the next landing of the item aborts it first, as it does a rebase
 (ticket 0031); it knows the merge as its own by its `MERGE_MSG`.
+From the pull request's review: the merge ignores the user's own merge
+options, which could leave it uncommitted (and `main`'s changes lost
+on a local `main`) or settle a conflict by themselves, and the step
+fails unless the branch's commit has `main` and the pushed tip; a
+rebase or merge left in progress is aborted only if it is still the
+one seen before the wait for the lock; and the test hook is set in the
+fixture's own `core.hooksPath`, never in a user's shared folder.
 `push-main` pushed without force already; its arguments and `land`'s
 are now functions a unit test reads. The LocalMain path pushes nothing,
 so "a rerun after a refused push" is tested by pull request only. The
@@ -158,4 +165,5 @@ merge rule switched off the new
 fail. `land.rs`'s `a_push_of_code_never_skips_the_hooks_nor_forces`
 fails on a `--no-verify` or a force in `land`'s or `push-main`'s push,
 and `the_land_refs_new_record_is_a_child_of_the_old_one` on a record
-with no parent.
+with no parent. `the_users_merge_options_never_change_lands_merge` and
+`a_merge_begun_while_waiting_is_never_aborted` hold the review's fixes.
