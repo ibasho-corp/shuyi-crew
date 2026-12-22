@@ -34,6 +34,9 @@ pub struct Place<'a> {
     pub worktree: &'a str,
     /// The branch.
     pub branch: &'a str,
+    /// The file its report goes in, a full path outside every worktree
+    /// (ticket 0137): `land` refuses a worktree with an untracked file.
+    pub report: &'a str,
     /// What it was scored against, when it was started as speculative
     /// (ticket 0125); empty for a clean item.
     pub scored_against: &'a [ScoredAgainst],
@@ -178,6 +181,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         start,
         worktree,
         branch,
+        report,
         scored_against,
         main,
         ended,
@@ -250,12 +254,12 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              failed or was skipped, what is unverified and what changed outside the Scope \
              first; then the resources changed, each acceptance line with its result and \
              evidence ref, new questions, items proposed, the sub-agents used (the total and \
-             the most at once) and the problems you wrote. Write it to \
-             `{worktree}/work-report.json`, uncommitted."
+             the most at once) and the problems you wrote. Write it to `{report}`, never in \
+             your worktree: `land` refuses one with a file you didn't commit."
         ),
         RESOLVE_FIRST.to_owned(),
         HAND_BACK.to_owned(),
-        land_line(item, worktree, branch, slots, pull_request),
+        land_line(item, report, branch, slots, pull_request),
     ]);
     lines.join("\n")
 }
@@ -273,9 +277,9 @@ pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 /// green, never until its merge, and ends without a `finish landed`: the
 /// course's next `step` or `status` after the merge writes it (0183), and
 /// the conductor sends the `[shuyi-landed]` lines.
-fn land_line(item: &str, worktree: &str, branch: &str, slots: u32, pull_request: bool) -> String {
+fn land_line(item: &str, file: &str, branch: &str, slots: u32, pull_request: bool) -> String {
     let report = format!(
-        "`shuyi-crew report {item} --file {worktree}/work-report.json --agents {slots} \
+        "`shuyi-crew report {item} --file {file} --agents {slots} \
          --branch {branch}`; for a sign-off item, ask for the sign-off as above, and on the \
          user's yes `shuyi-crew sign-off {item} --ack R<n>`; then `shuyi-crew land {item} \
          --ack R<n>`. Exit 3 is queued or held, never a failure: land again when its last \
@@ -451,6 +455,7 @@ mod prompt_tests {
             start: "E12",
             worktree: "D:/r/.worktrees/0007",
             branch: "t0007-x",
+            report: "D:/r/.git/shuyi-crew/reports/t0007-x.json",
             scored_against: &[],
             main: "main",
             ended: None,
@@ -556,6 +561,7 @@ mod prompt_tests {
             start: "E12",
             worktree: "w",
             branch: "t0007-x",
+            report: "r.json",
             scored_against: &scored,
             main: "origin/main",
             ended: None,

@@ -15,12 +15,9 @@ use std::path::Path;
 
 use crate::claim;
 use crate::git;
+use crate::report::WORK_REPORT;
 use crate::run::ProjectCommand;
 use crate::store::{Event, Kind, Locked, Writer, open_starts};
-
-/// The worker's report, which its brief has it write uncommitted at its
-/// worktree's root: every run writes one, so it is no overlap.
-pub const WORK_REPORT: &str = "work-report.json";
 
 /// One path a run changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

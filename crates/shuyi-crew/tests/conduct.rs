@@ -480,6 +480,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
                 start: "E12",
                 worktree: "D:/r/.worktrees/0007",
                 branch: "t0007-x",
+                report: "D:/r/.git/shuyi-crew/reports/t0007-x.json",
                 scored_against: &[],
                 main: if pull_request { "origin/main" } else { "main" },
                 ended: None,
@@ -523,6 +524,109 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     );
     assert!(local.contains("stay until it lands"), "{local}");
     assert!(!local.contains(WAITS_ON_MERGE), "{local}");
+}
+
+/// The sentences of `text` that tell a worker to write or leave a file
+/// uncommitted, or in its worktree (`worktree`, as `text` writes it).
+fn loose_files(text: &str, worktree: &str) -> Vec<String> {
+    const VERBS: [&str; 6] = ["write", "leave", "put", "save", "keep", "store"];
+    let inside = format!("{worktree}/");
+    flat(text)
+        .split_inclusive(". ")
+        .filter(|sentence| {
+            let lower = sentence.to_lowercase();
+            let told = lower
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| VERBS.contains(&w));
+            let loose = [
+                "uncommitted",
+                "untracked",
+                "without committing",
+                "don't commit",
+            ]
+            .iter()
+            .any(|w| lower.contains(w));
+            // A path under the worktree is a file asked for there, whatever
+            // the words around it.
+            sentence.contains(&inside) || (told && loose)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Ticket 0137: `land` refuses a worktree with a file its worker didn't
+/// commit, so nothing a worker reads tells it to leave or write one there:
+/// the rendered brief of either landing kind, taken over or not,
+/// `references/worker-brief.md` and `work-ticket`.
+#[test]
+fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
+    use shuyi_crew::conduct::{Place, worker_brief};
+    use shuyi_crew::harness;
+    use shuyi_crew::roles::Role;
+
+    // The words that stood in the brief and its page until this ticket.
+    for (old, worktree) in [
+        (
+            "Write it to `D:/r/w/work-report.json`, uncommitted.",
+            "D:/r/w",
+        ),
+        (
+            "Write it to `<path>/work-report.json`, uncommitted.",
+            "<path>",
+        ),
+        ("Leave your notes in `notes.md`, uncommitted.", "D:/r/w"),
+        (
+            "run `shuyi-crew report 0007 --file D:/r/w/x.json`",
+            "D:/r/w",
+        ),
+    ] {
+        assert_eq!(loose_files(old, worktree).len(), 1, "{old}");
+    }
+
+    let matrix = harness::load().unwrap_or_else(|e| panic!("{e}"));
+    let launch = harness::launch(
+        &matrix,
+        "claude-code",
+        "0007",
+        "opus-5.5 / gpt-6.1-sol",
+        "high",
+        Some(1),
+        Role::Worker,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let worktree = "D:/r/.worktrees/0007";
+    let report = "D:/r/.git/shuyi-crew/reports/t0007-x.json";
+    for pull_request in [true, false] {
+        for ended in [None, Some("E3 capped:context")] {
+            let brief = worker_brief(
+                Place {
+                    item: "0007",
+                    start: "E12",
+                    worktree,
+                    branch: "t0007-x",
+                    report,
+                    scored_against: &[],
+                    main: "main",
+                    ended,
+                    given: None,
+                    pull_request,
+                },
+                &launch,
+            );
+            assert_eq!(loose_files(&brief, worktree), Vec::<String>::new());
+            assert!(
+                brief.contains(&format!("Write it to `{report}`")),
+                "{brief}"
+            );
+            assert!(brief.contains(&format!("--file {report} ")), "{brief}");
+        }
+    }
+    let work_ticket =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/work-ticket/SKILL.md");
+    for path in [skill().join("references/worker-brief.md"), work_ticket] {
+        let told = loose_files(&read(&path), "<path>");
+        assert_eq!(told, Vec::<String>::new(), "{}", path.display());
+    }
 }
 
 /// Ticket 0175, the pages that read the brief: `references/worker-brief.md`

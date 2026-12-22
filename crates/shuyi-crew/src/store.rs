@@ -45,6 +45,8 @@ use crate::refusal::text as refused;
 
 /// The folder's name in the git common directory.
 pub const DIR: &str = "shuyi-crew";
+/// The folder of the workers' reports in the store ([`Store::report_file`]).
+const REPORTS: &str = "reports";
 /// The journal's schema version, each event's `v`.
 pub const VERSION: u32 = 1;
 /// The claims file's newest schema version: 2 adds a claim's `pending`
@@ -1412,6 +1414,12 @@ impl Store {
     /// The folder the store is in.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The file the worker on `branch` writes its report in (ticket 0137):
+    /// in the store, so its worktree stays as its commits have it.
+    pub fn report_file(&self, branch: &str) -> PathBuf {
+        self.dir.join(REPORTS).join(format!("{branch}.json"))
     }
 
     /// Takes the land lock for `holder` (who lands what), or `Ok(None)`

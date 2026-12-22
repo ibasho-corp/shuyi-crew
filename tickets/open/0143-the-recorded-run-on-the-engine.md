@@ -6,7 +6,7 @@ milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["0180", "0181", "?land-takes-a-worktree-holding-the-workers-report", "0175", "0182", "0183"]
+blocked_by: ["0180", "0181", "0137", "0175", "0182", "0183"]
 nick_input: none
 completed:
 ---
@@ -33,7 +33,7 @@ hand-written handover rather than Crew's own path, 4 not at all (no
 `land` completed, the done lines carry no duration), and 5 only for
 its figures, since Nick typed the forced `/compact` himself. It found
 six problem groups, and Nick decided on 2026-12-21: "All six block"
-(0180, 0181, ?land-takes-a-worktree-holding-the-workers-report, 0175, 0182, 0183). This ticket is run again once
+(0180, 0181, 0137, 0175, 0182, 0183). This ticket is run again once
 they land, with every landing through `shuyi-crew land`.
 
 ## Nick input

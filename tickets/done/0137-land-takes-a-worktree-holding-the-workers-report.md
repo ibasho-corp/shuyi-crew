@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-22
 ---
 
 # 0137 — Land takes a worktree whose worker wrote its report
@@ -108,23 +108,23 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] A test that follows the rendered brief to the letter (the
+- [x] A test that follows the rendered brief to the letter (the
       report written where it says, its `report` call, its `land`
       call) lands the item; on today's `main` the same test fails with
       "the worktree has changes".
-- [ ] `shuyi-crew report <item>` with no `--file` reads `<git common
+- [x] `shuyi-crew report <item>` with no `--file` reads `<git common
       dir>/shuyi-crew/reports/<branch>.json`, and says the path when
       the file isn't there (a test each).
-- [ ] `land` on a worktree with one untracked and one modified file
+- [x] `land` on a worktree with one untracked and one modified file
       refuses, naming both paths; with 15, it names 10 and the count
       of the rest (a test).
-- [ ] A test fails when the rendered brief,
+- [x] A test fails when the rendered brief,
       `references/worker-brief.md` or `work-ticket` tells a worker to
       leave or write an uncommitted file in its worktree.
-- [ ] `git status --porcelain --untracked-files=all` in the worker's
+- [x] `git status --porcelain --untracked-files=all` in the worker's
       worktree is empty after the brief's `report` step (asserted in
       the first test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -139,11 +139,30 @@ A suggested plan; say where order matters and why.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+The brief has the worker write its report to `<git common
+dir>/shuyi-crew/reports/<branch>.json` (`Store::report_file`), whose
+folder `step` makes; `report` reads that file when `--file` is left out,
+the one of `--branch` when it is given. `land`'s two refusals of a
+worktree with changes, before the lock and once it is held, name the
+paths.
+
+Choices a reader wouldn't expect:
+- The brief's `report` call still says `--file`, with the store's path: a
+  worktree on an older branch runs its own older build, whose `report`
+  needs it.
+- `work-ticket` never named the report's file, so it gained the words on
+  where it goes rather than losing the old ones.
+- The watcher still reads no overlap in a `work-report.json` at a
+  worktree's root: a run started with an older brief writes one. Its name
+  moved to `report.rs`, which `land`'s refusal reads too.
+- With the ids now known, 0073 and 0143 name 0137 for its placeholder and
+  0074 names `engine#4063` for its own.
+
+Coordinated: no peers
+
+Guard: `a_worker_that_follows_its_brief_to_the_letter_lands`
+(`tests/land.rs`, which failed with "the worktree has changes" before the
+fix) and `no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree`
+(`tests/conduct.rs`).
+
+Follow-ups: none

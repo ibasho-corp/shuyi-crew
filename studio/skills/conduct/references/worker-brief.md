@@ -104,7 +104,9 @@ turns long, and the worker reads it itself.
   result and evidence ref, new questions, items proposed, the paths you
   changed if you list them (the conductor computes them anyway), the
   sub-agents used (the total and the most at once) and the problems you
-  wrote. Write it to `<path>/work-report.json`, uncommitted.
+  wrote. Write it to the path the brief names, `<git common
+  dir>/shuyi-crew/reports/<branch>.json`, never in the worktree: `land`
+  refuses one with a file its worker didn't commit (ticket 0137).
 - **Resolve first** (ticket 0122): a failure is yours to resolve
   where it happens, in your session: a failing check or test, a failed
   landing step, your pull request's CI and its review comments. It
@@ -123,7 +125,7 @@ turns long, and the worker reads it itself.
   task, the exact error once, the action and whose it is, and the raw
   file's path.
 - **You land your own item** (ticket 0089): `shuyi-crew report <item>
-  --file <path>/work-report.json --agents <slots> --branch <branch>`;
+  --file <the report's path> --agents <slots> --branch <branch>`;
   for a sign-off item, ask for the sign-off as above, and on the user's
   yes in your session `shuyi-crew sign-off <item> --ack R<n>`; then
   `shuyi-crew land <item> --ack R<n>`. Exit 3 is queued or held, never

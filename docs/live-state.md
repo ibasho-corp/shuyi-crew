@@ -21,6 +21,7 @@ tracks and `cargo clean` doesn't touch:
 | `land.lock`, `land.holder` | the land lock of a project landing on its local `main`, and who holds it: its item, branch and attempt ([`land.md`](land.md)) |
 | `land/<item>/<attempt>/<step>.log` | each landing step's output, a folder an attempt |
 | `land/<item>/lander.lock`, `lander.holder` | held while a lander of the item runs in this clone, so a second `land` of it is queued before it touches the worktree (ticket 0031) |
+| `reports/<branch>.json` | the report the worker on `<branch>` wrote for `shuyi-crew report`, which reads it there without `--file`; its brief names the path (ticket 0137). Lost without harm once `report` has journaled it |
 | `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
 | `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
@@ -762,8 +763,9 @@ The paths are mapped to resources by the project's `resources` command,
 as a claim's are: each path is its own `path:<path>`, and a listed
 resource counts for a run only when one of its `paths` is one of the
 run's (a command that lists a resource whatever it is given names none
-of them). The worker's `work-report.json` at its worktree's root, which
-every run writes, and a nested repository are left out.
+of them). A `work-report.json` at a worktree's root, where a brief
+before ticket 0137 had each worker write its report, and a nested
+repository are left out.
 
 Two runs changing one resource is an `overlap` event naming both
 branches and the shared `resources`; of them, `uncommitted` lists those

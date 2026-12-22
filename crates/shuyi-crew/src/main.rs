@@ -816,7 +816,9 @@ mod tests {
         let writers: Vec<&String> = entries
             .iter()
             .filter(|e| {
-                e.contains("<text>") || e.contains("<reason>") || e.contains("report <item> --file")
+                e.contains("<text>")
+                    || e.contains("<reason>")
+                    || e.contains("report <item> [--file")
             })
             .collect();
         // problem, its resolve, journal finish, release --force, report,
