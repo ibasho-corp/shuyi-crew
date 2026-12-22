@@ -117,6 +117,21 @@ program runs them in order and journals each:
    changed, even one `land.mechanical` names: taking `main`'s side would
    bring it back on the item, and no later step need remove it (ticket
    0031). A path `main` deleted stays deleted.
+   A pushed branch is never rewritten (ticket 0181): when `origin`
+   already has the item's branch at a commit the rebase would leave out
+   (a worker's own push, or an earlier landing's, before `main` moved),
+   `main` is merged into the branch instead, by the same rules (a
+   conflict `land.mechanical` names taken from `main`, any other
+   failing the landing, which pushes nothing). By pull request, that is
+   `origin`'s branch read at this step; on a local `main`, this clone's
+   `origin/<branch>`, read without the network. A branch not on
+   `origin`, or one whose tip there `main` already has, rebases. The
+   user's git options for merges (`branch.<name>.mergeOptions`,
+   `pull.twohead`) don't apply to this one, so git never leaves it
+   uncommitted nor settles a conflict by itself. A landing killed in it
+   leaves it in progress; the item's next landing aborts it, as it does
+   a rebase, but only while it is still the one that landing saw before
+   it waited for the lock.
    A project's `land.mechanical` prints the paths of its `regenerated`
    resources (its `resources` command's answer), so the watcher marks
    mechanical the conflicts this step resolves, and pauses no run on
@@ -151,7 +166,15 @@ program runs them in order and journals each:
      push (`git push --atomic`), each leased on what the landing last
      saw, so no lander ever sees one without the other, and the landing
      ends there. The lock is held until the pull request merges or
-     closes, so the next item rebases on a `main` that has this one;
+     closes, so the next item rebases on a `main` that has this one.
+     The push is a fast-forward of each ref (ticket 0181): a project's
+     pre-push hook may refuse any update that isn't (Shuyi Engine's
+     does, "a push never needs force"), and the push carries code, so
+     it goes through the hooks, never with `--no-verify`. The branch
+     descends from its pushed tip (step 2 merges rather than rewrite
+     it), and the lock's pushed record is a child of the record it
+     replaces; the leases stay, a compare-and-swap over
+     fast-forwards;
    - on the local `main` (`land.to: LocalMain`, the default, a game):
      `main` is moved to the branch by compare-and-swap, so no other branch
      ever moves, and the lock is let go of. The worktree that has `main`
@@ -364,7 +387,13 @@ failure may have gone through all the same, so the lock is read again:
 The ref's commit is made for it: the empty tree, its message naming
 the item, the branch, the lander's machine, process and start time, and
 once pushed, the commit pushed, its tree and the `main` commit it was
-rebased on.
+rebased on. A free lock is taken with a commit of no parent (a new
+ref), and let go of by deleting the ref; every record written while it
+is held (a takeover, the push's record, `--break`'s) is a child of the
+one it replaces, so each move of the ref is a fast-forward (ticket
+0181). Only a failed takeover's putting back of the earlier record
+moves it back, by a push that carries no code and skips the hooks, as
+a claim's does.
 
 ### The stale-lock rule
 
