@@ -101,6 +101,16 @@ fn remember_common_dir(dir: &Path, common: &Path) {
     }
 }
 
+/// Forgets the common directories kept so far: for a process that serves
+/// for hours (the MCP server), before each answer, since a folder can come
+/// to lie in another clone meanwhile while the first one's is still there.
+pub fn forget_common_dirs() {
+    COMMON_DIRS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+}
+
 /// The clone's common directory, which every worktree of it shares. Git is
 /// asked once a process for a folder; a failure isn't kept, nor an answer
 /// whose directory is gone.

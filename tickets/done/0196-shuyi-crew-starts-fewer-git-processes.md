@@ -216,7 +216,7 @@ lines), one run each:
 |---|---|---|
 | A simple landing on a local `main` | 48 | 35 |
 | An edit's hook | 5 | 2 |
-| A commit's hook | 10 | 4 |
+| A commit's hook | 10 | 5 |
 | `status` | 8 | 3 |
 | `journal` | 3 | 1 |
 | The 44 `land` tests, the fixtures' own git included | 10,811 | 8,429 |
@@ -243,6 +243,11 @@ What a reader might not expect:
   command between its two locks: it reads its writer again under the
   second (`watch.rs`), or a commit made meanwhile would journal an old
   `head` (`a_commit_made_during_a_pass_is_the_head_of_the_events_it_writes`).
+- CodeRabbit found three reuses not shown safe, all fixed: the commit's
+  hook asks for its writer after `git status`, which runs a configured
+  `core.fsmonitor`; an edit of two worktrees asks for the second's after
+  the first's command; and the MCP server, which runs for hours, forgets
+  the common directories before each answer.
 - A kept common directory that is gone is asked for again.
 - `cargo xtask nextest-git-config` is nextest's setup script (a feature
   nextest calls experimental). The tests no longer read the user's own

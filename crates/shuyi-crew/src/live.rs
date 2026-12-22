@@ -949,20 +949,11 @@ pub fn claim_paths(
 ) -> Result<claim::Claimed, claim::ClaimError> {
     let root = &place.root;
     let wanted = wanted_for(root, commands, paths)?;
-    let writer = writer_after(place, commands);
+    // Asked again, never `place`'s: the hook has run `git status` since,
+    // which runs a configured `core.fsmonitor` command (ticket 0196).
+    let writer = Writer::here(root);
     let worktree = root.to_string_lossy();
     claim_wanted(root, commands, store, &writer, &worktree, &wanted)
-}
-
-/// The writer of `place` once [`wanted_for`] has run: as `place` read it
-/// when the project names no `resources` command, else asked again, since
-/// a project's command can move `HEAD` (ticket 0196).
-fn writer_after(place: &git::Place, commands: &Commands) -> Writer {
-    if commands.resources.is_some() {
-        Writer::here(&place.root)
-    } else {
-        Writer::of(place)
-    }
 }
 
 /// Claims `wanted` for the branch of `worktree`, its root as git gives it,
@@ -993,7 +984,8 @@ fn claim_wanted(
 
 /// Checks, claiming nothing, what `paths` write for this worktree's
 /// branch: `claim --check`'s work, which the edit hook runs in process
-/// (ticket 0044), `place` the worktree as the hook read it.
+/// (ticket 0044), `place` the worktree as the hook read it, with its `at`
+/// only when nothing since can have moved `HEAD`.
 pub fn check_paths(
     place: &git::Place,
     commands: &Commands,
@@ -1001,7 +993,12 @@ pub fn check_paths(
     paths: &[String],
 ) -> Result<claim::Checked, String> {
     let wanted = wanted_for(&place.root, commands, paths)?;
-    let writer = writer_after(place, commands);
+    // A project's command can move `HEAD` (ticket 0196).
+    let writer = if commands.resources.is_some() {
+        Writer::here(&place.root)
+    } else {
+        Writer::of(place)
+    };
     claim::check(store, &place.root, writer.read_branch()?, &wanted)
 }
 

@@ -684,8 +684,8 @@ fn said_before(root: &Path, session: &str) -> bool {
 
 /// One hook call in a Crew repository.
 struct Call<'a> {
-    /// The worktree, as the hook read it when it began: a hook runs no git
-    /// command that writes, so it holds until a project's command runs.
+    /// The worktree, as the hook read it when it began. Its `at` holds only
+    /// until a project's command or a `git status` runs.
     place: &'a git::Place,
     /// The worktree's root.
     root: &'a Path,
@@ -828,7 +828,12 @@ impl Call<'_> {
         // never hides another's refusal (CodeRabbit on PR #102).
         let mut answer = Answer::Nothing;
         let mut failed = None;
-        for (place, paths) in by_root {
+        for (i, (mut place, paths)) in by_root.into_iter().enumerate() {
+            // An earlier worktree's `resources` command may have moved this
+            // one's `HEAD`: its writer is asked for again (ticket 0196).
+            if i > 0 {
+                place.at = None;
+            }
             match self.check_in(&place, paths) {
                 Ok(Answer::Nothing) => {}
                 Ok(deny @ Answer::Deny { .. }) => return Ok(deny),
