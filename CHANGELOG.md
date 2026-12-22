@@ -10,6 +10,12 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A pass of `watch` holds the store's lock only to read the runs and to
+  write its events (0127), never while it merges, so `course`, `journal`
+  and `step` no longer time out behind it. Before it writes, it reads
+  the runs and each pair's last state again: a run that ended meanwhile
+  gets no `conflict` or `overlap`, and a pair another watcher journaled
+  meanwhile is left to the next pass.
 - At work means a live worker (0186). In `status --pane` a start `step`
   made that no worker's handle is on is `waiting`, `at_work` false; a
   run is `working` only while `at_work`, whatever an older plan held;

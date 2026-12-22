@@ -1373,3 +1373,41 @@ fn a_watchers_later_pass_journals_the_commit_its_worktree_is_at_then() {
     assert_eq!(first, old);
     assert_eq!(later, new, "the second pass's event has the new commit");
 }
+
+// Ticket 0196: a pass runs the project's `resources` command and merges
+// before it writes (0127), so its writer is read again under the lock. The
+// command commits here, and the event has the commit it made.
+#[test]
+fn a_commit_made_during_a_pass_is_the_head_of_the_events_it_writes() {
+    let (main, _dirs) = conflicting("watch-mid-pass", &["a", "b"]);
+    git(
+        &main,
+        &[
+            "config",
+            "alias.res",
+            "!git commit --quiet --allow-empty -m by-resources && echo '{\"resources\":[]}'",
+        ],
+    );
+    let ron = fs::read_to_string(main.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron: String = ron
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("resources:") {
+                "        resources: Some(\"git res\"),\n".to_owned()
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    let before = git(&main, &["rev-parse", "HEAD"]);
+    ok(&main, &["watch", "--once", "--base", "main"]);
+    let after = git(&main, &["rev-parse", "HEAD"]);
+    assert_ne!(before, after, "the command ran during the pass");
+    let journal = events(&main);
+    let conflicts = of_kind(&journal, "conflict");
+    assert!(!conflicts.is_empty(), "{journal:#?}");
+    for e in conflicts {
+        assert_eq!(e["head"], after.as_str(), "{e:#?}");
+    }
+}

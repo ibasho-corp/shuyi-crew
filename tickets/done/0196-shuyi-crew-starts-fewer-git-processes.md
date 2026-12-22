@@ -239,6 +239,10 @@ What a reader might not expect:
   `push-main` now read their writer once the lock is held, at no extra
   call. `claim` still passes its writer through its own wait for the
   lock, as before: the claims' calls are out of Scope.
+- After 0127, a watcher's pass merges and runs the project's `resources`
+  command between its two locks: it reads its writer again under the
+  second (`watch.rs`), or a commit made meanwhile would journal an old
+  `head` (`a_commit_made_during_a_pass_is_the_head_of_the_events_it_writes`).
 - A kept common directory that is gone is asked for again.
 - `cargo xtask nextest-git-config` is nextest's setup script (a feature
   nextest calls experimental). The tests no longer read the user's own
