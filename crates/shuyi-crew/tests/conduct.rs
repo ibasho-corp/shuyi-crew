@@ -775,4 +775,70 @@ mod a_step_starts_the_half_its_harness_runs {
         assert_eq!(notes.len(), 1, "{answer}");
         assert!(notes[0].contains("ticket 0001"), "{notes:?}");
     }
+    /// What `args` prints on stdout, and its note that `item` landed, said
+    /// once on stderr.
+    fn noted(dir: &Path, args: &[&str], item: &str, at: &str) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+        assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let note = format!("{item} landed at {at}; the items command still lists it");
+        assert_eq!(err.matches(&note).count(), 1, "{args:?}: {err}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// The regression test for the engine's 3612, offered again after it
+    /// landed (0143's record, ticket 0182): the project's commands read a
+    /// checkout behind its main, so they still list the landed item, and
+    /// none of `plan`, `step`, `status` and `course` offers it.
+    #[test]
+    fn a_landed_item_still_listed_is_offered_by_no_command() {
+        let pair = "opus-5.5 / gpt-6.1-sol";
+        let dir = project("landed-item", [pair, pair]);
+        acked(&dir, &["course", "0001-0002"]);
+        ok(&dir, &["journal", "start", "0001"]);
+        ok(&dir, &["journal", "finish", "0001", "landed"]);
+        let journal = ok(&dir, &["journal"]);
+        let last: Value = serde_json::from_str(journal.lines().last().unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}: {journal}"));
+        let at = last["id"].as_str().unwrap_or_default();
+        let json_of = |args: &[&str]| -> Value {
+            let said = noted(&dir, args, "0001", at);
+            serde_json::from_str(said.trim()).unwrap_or_else(|e| panic!("{e}: {said}"))
+        };
+
+        let plan = json_of(&["plan", "--json", "--agents", "2"]);
+        assert_eq!(plan["run"], json!(["0002"]), "{plan}");
+        assert_eq!(plan["held"], json!([]), "{plan}");
+
+        let status = json_of(&["status", "--json", "--agents", "2"]);
+        assert!(
+            !status["next_action"].to_string().contains("0001"),
+            "{status}"
+        );
+        assert!(
+            status["next_action"].to_string().contains("0002"),
+            "{status}"
+        );
+        assert!(
+            !status["next_wave"].to_string().contains("0001"),
+            "{status}"
+        );
+
+        let step = json_of(&["step", "--harness", "claude-code", "--agents", "2"]);
+        launch_of(&step, "0002");
+        assert_eq!(step["launches"].as_array().map(Vec::len), Some(1), "{step}");
+        assert_eq!(step["not_started"], json!([]), "{step}");
+
+        // A new course that names it says it landed, not that it runs.
+        let said = acked(&dir, &["course", "0001-0002"]);
+        let line = said.lines().find(|l| l.contains("  0001  "));
+        assert!(
+            line.is_some_and(|l| l.ends_with(&format!("landed at {at}"))),
+            "{said}"
+        );
+    }
 }

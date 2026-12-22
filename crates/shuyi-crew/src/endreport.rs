@@ -20,7 +20,7 @@ use crate::config::Config;
 use crate::course::{self, Now};
 use crate::plan;
 use crate::problem;
-use crate::store::{Event, Kind};
+use crate::store::{Event, Kind, open_starts, start_item};
 
 /// What the report is written from.
 pub struct Input<'a> {
@@ -100,6 +100,12 @@ fn title_of(input: &Input<'_>, id: &str) -> String {
         .map_or_else(|| id.to_owned(), |t| format!("{id} ({t})"))
 }
 
+/// Whether the report counts `id`: an item of the course, or any without
+/// one.
+fn counted(input: &Input<'_>, id: &str) -> bool {
+    input.course.is_none_or(|c| c.items.iter().any(|i| i == id))
+}
+
 /// The course's held items (every held item without a course), sorted.
 fn held(input: &Input<'_>) -> Held {
     let mut held = Held {
@@ -109,10 +115,7 @@ fn held(input: &Input<'_>) -> Held {
     };
     for h in &input.plan.held {
         let id = h.item.as_str();
-        if input
-            .course
-            .is_some_and(|c| !c.items.iter().any(|i| i == id))
-        {
+        if !counted(input, id) {
             continue;
         }
         let frees = frees(input.listing, id);
@@ -177,10 +180,38 @@ fn failed_text(input: &Input<'_>, id: &str, name: &str, freeing: &str) -> String
     )
 }
 
-/// The outcome sentence: landed N of M; what is open and why.
+/// The items a run works now: an open start the plan neither offers again
+/// nor holds, and not landed.
+fn at_work(input: &Input<'_>, landed: &BTreeSet<String>) -> usize {
+    let planned: BTreeSet<&str> = ready(input)
+        .chain(input.plan.held.iter().map(|h| h.item.as_str()))
+        .collect();
+    let working: BTreeSet<&str> = open_starts(input.events)
+        .into_iter()
+        .filter_map(start_item)
+        .map(String::as_str)
+        .filter(|id| counted(input, id) && !planned.contains(id) && !landed.contains(*id))
+        .collect();
+    working.len()
+}
+
+/// The items the plan would start now, of those the report counts.
+fn ready<'a>(input: &'a Input<'_>) -> impl Iterator<Item = &'a str> {
+    input
+        .plan
+        .run
+        .iter()
+        .chain(&input.plan.speculative)
+        .map(shuyi_crew_plan::ItemId::as_str)
+        .filter(|id| counted(input, id))
+}
+
+/// The outcome sentence: landed N of M; what is open and why. Each item is
+/// counted once (ticket 0182): the plan leaves a landed one out.
 fn outcome(input: &Input<'_>, held: &Held) -> String {
     let landed = landed(input);
-    let running = input.plan.run.len() + input.plan.speculative.len();
+    let at_work = at_work(input, &landed);
+    let ready = ready(input).count();
     let waiting_on_you = held.asks.len() - held.failed;
     let mut open: Vec<String> = Vec::new();
     if waiting_on_you > 0 {
@@ -195,8 +226,11 @@ fn outcome(input: &Input<'_>, held: &Held) -> String {
     if held.blocked > 0 {
         open.push(format!("{} wait on other work", held.blocked));
     }
-    if running > 0 {
-        open.push(format!("{running} are ready to run"));
+    if at_work > 0 {
+        open.push(format!("{at_work} are being worked on"));
+    }
+    if ready > 0 {
+        open.push(format!("{ready} are ready to run"));
     }
     let open = if open.is_empty() {
         "nothing is left open".to_owned()
@@ -205,11 +239,12 @@ fn outcome(input: &Input<'_>, held: &Held) -> String {
     };
     match input.course {
         Some(c) => format!(
-            "Landed {landed} of {} items for \"{}\"; {open}.\n",
+            "Landed {} of {} items for \"{}\"; {open}.\n",
+            landed.len(),
             c.items.len(),
             c.title.as_deref().unwrap_or(&c.goal)
         ),
-        None => format!("Landed {landed} items; {open}.\n"),
+        None => format!("Landed {} items; {open}.\n", landed.len()),
     }
 }
 
@@ -310,28 +345,24 @@ fn assumed(input: &Input<'_>) -> String {
     out
 }
 
-/// The course's items landed, or every landed item without a course.
-fn landed(input: &Input<'_>) -> usize {
-    let finished: BTreeSet<&str> = input
-        .events
-        .iter()
-        .filter_map(|e| match &e.kind {
-            Kind::Finish { item, outcome, .. } if outcome == "landed" => Some(item.as_str()),
-            _ => None,
-        })
-        .collect();
+/// The course's items landed, or every landed item without a course: one
+/// the journal says landed, or one the project no longer lists. A landed
+/// item started again, which the project lists, is open.
+fn landed(input: &Input<'_>) -> BTreeSet<String> {
+    let journaled = plan::landed_items(input.events);
+    let gone = |id: &str| {
+        input
+            .listing
+            .is_some_and(|l| !l.items.iter().any(|i| i.id == id))
+    };
     match input.course {
         Some(c) => c
             .items
             .iter()
-            .filter(|id| {
-                finished.contains(id.as_str())
-                    || input
-                        .listing
-                        .is_some_and(|l| !l.items.iter().any(|i| i.id == **id))
-            })
-            .count(),
-        None => finished.len(),
+            .filter(|id| journaled.contains_key(*id) || gone(id))
+            .cloned()
+            .collect(),
+        None => journaled.into_keys().collect(),
     }
 }
 

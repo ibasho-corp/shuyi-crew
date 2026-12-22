@@ -459,7 +459,8 @@ and wants no technical question (`AGENTS.md`). Its form:
 
 1. **One outcome sentence:** landed N of M; what is open and why (how
    many wait on the user, failed too often, wait on other work, are
-   ready to run).
+   being worked on, are ready to run). Each item is counted once: one
+   the journal says landed is landed, though the checkout still lists it.
 2. **What the user must do,** one plain sentence and one action each,
    the one that frees the most items first: a decision to answer, a
    setup checklist to follow, a result to look at and sign off, a parked

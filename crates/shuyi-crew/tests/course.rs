@@ -1602,3 +1602,61 @@ fn a_pull_request_read_that_fails_is_one_note_and_the_count_stands() {
     assert!(notes[0].contains("2 more"), "{answer}");
     assert_eq!(landed_finishes(&dir), Vec::<(String, String)>::new());
 }
+
+/// The end report's first line.
+fn outcome_line(dir: &Path) -> String {
+    let report = ok(dir, &["course", "--report"]);
+    report.lines().next().unwrap_or_default().to_owned()
+}
+
+/// A checkout behind the main its items landed on still lists them, and
+/// the report counts them landed, never ready to run (ticket 0182).
+#[test]
+fn the_end_report_counts_a_landed_item_still_listed_as_landed() {
+    let dir = folder("landed-report");
+    project(&dir, &launchable(), &["0001", "0002"]);
+    acked(&dir, &["course", "0001,0002"]);
+    for id in ["0001", "0002"] {
+        ok(&dir, &["journal", "start", id]);
+        ok(&dir, &["journal", "finish", id, "landed"]);
+    }
+    let first = outcome_line(&dir);
+    assert!(first.starts_with("Landed 2 of 2 items"), "{first}");
+    assert!(first.ends_with("nothing is left open."), "{first}");
+    let report = ok(&dir, &["course", "--report"]);
+    assert!(!report.contains("ready to run"), "{report}");
+}
+
+/// A landed item started again by hand is open: worked on, then planned as
+/// any started item once its session ended (ticket 0182). Another run's
+/// late end doesn't undo a landing.
+#[test]
+fn a_landed_item_started_again_by_hand_is_planned_again() {
+    let dir = folder("landed-again");
+    project(&dir, &launchable(), &["0001", "0002"]);
+    acked(&dir, &["course", "0001,0002"]);
+    ok(&dir, &["journal", "start", "0001"]);
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0002"]));
+    let first = outcome_line(&dir);
+    assert!(
+        first.starts_with("Landed 1 of 2") && first.ends_with("open: 1 are ready to run."),
+        "{first}"
+    );
+
+    ok(&dir, &["journal", "start", "0001"]);
+    let first = outcome_line(&dir);
+    assert!(
+        first.starts_with("Landed 0 of 2")
+            && first.ends_with("open: 1 are being worked on, 1 are ready to run."),
+        "{first}"
+    );
+    ok(&dir, &["journal", "finish", "0001", "ended-unfinished"]);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0001", "0002"]));
+
+    ok(&dir, &["journal", "finish", "0001", "landed"]);
+    let n = u32::try_from(events(&dir).len()).unwrap_or(0);
+    let stale = json!({"kind": "finish", "item": "0001", "outcome": "abandoned", "branch": "old"});
+    journal(&dir, n + 1, &stale);
+    assert_eq!(plan(&dir, "2")["run"], json!(["0002"]));
+}
