@@ -109,13 +109,21 @@ Choices a reader wouldn't expect:
 - The slow merge of the tests is a git merge driver that waits for a
   file, so they wait on states, not on times.
 
+CodeRabbit's review of the pull request found that a run that ended but
+kept a claim still counted as the one the pass had read, and that a
+local branch named `origin/…` was taken for another clone's: both fixed
+here.
+
 Coordinated: told 0143 (`local_a58cc640-0a6c-41c1-8a21-53b28cbcf34b`) and 0192 (`af7208e4a20b5a633`) before the first edit
 Coordinated: 0192 (`CHANGELOG.md` only, one bullet each: no shared piece, no order)
+Coordinated: 0196 (`CHANGELOG.md` only, one bullet each: no shared piece; 0196 merges `main` after this lands)
 
 Guard: `the_store_lock_is_free_while_a_pass_merges`,
 `two_passes_at_once_journal_each_pair_state_once`,
 `a_pass_leaves_a_pair_journaled_since_it_read_to_the_newer_reading`,
-`a_run_that_ends_during_the_merges_gets_no_event_after_its_end` and
+`a_run_that_ends_during_the_merges_gets_no_event_after_its_end`,
+`a_run_that_ends_during_the_merges_and_keeps_a_claim_gets_no_event_either`
+and
 `a_run_started_on_the_branch_during_the_merges_waits_for_the_next_pass`
 in `crates/shuyi-crew/tests/watch.rs`.
 

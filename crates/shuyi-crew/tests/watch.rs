@@ -1195,6 +1195,24 @@ fn a_run_that_ends_during_the_merges_gets_no_event_after_its_end() {
     assert_eq!(pair_kinds(&main), Vec::<String>::new());
 }
 
+/// A `finish` keeps the run's claims, so its branch still counts as live:
+/// its start's end is what says the run ended.
+#[test]
+fn a_run_that_ends_during_the_merges_and_keeps_a_claim_gets_no_event_either() {
+    let (main, _, b) = two_runs("ended-claiming");
+    git(&b, &["add", "log.txt"]);
+    ok(&b, &["claim", "--staged"]);
+    slow_merges(&main);
+    let pass = watching(&main);
+    merging(&main, 1);
+    ok(
+        &b,
+        &["journal", "finish", "0002", "abandoned", "--why", "test"],
+    );
+    let_go(&main, vec![pass]);
+    assert_eq!(pair_kinds(&main), Vec::<String>::new());
+}
+
 #[test]
 fn a_run_started_on_the_branch_during_the_merges_waits_for_the_next_pass() {
     let (main, _, b) = two_runs("restarted-meanwhile");

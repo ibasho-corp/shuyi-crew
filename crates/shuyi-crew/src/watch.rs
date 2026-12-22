@@ -360,9 +360,10 @@ pub fn pass(
     let stands = |side: &str| {
         side == base
             || still.contains(side)
-            || side
-                .strip_prefix(others::SIDE)
-                .is_some_and(|branch| !now.own(branch))
+            || (!then.live.contains_key(side)
+                && side
+                    .strip_prefix(others::SIDE)
+                    .is_some_and(|branch| !now.own(branch)))
     };
     let merges = merges
         .into_iter()
@@ -435,14 +436,15 @@ impl Runs {
         self.ran.contains(branch) || self.live.contains_key(branch)
     }
 
-    /// The live runs that are the ones `then` read: not one that ended
-    /// since, nor a new one started since on its branch, of which `then`'s
-    /// readings say nothing.
+    /// The live runs that are the ones `then` read, on the same open
+    /// start: not one that ended since (its branch is still live while it
+    /// keeps a claim), nor a new one started since on its branch, of which
+    /// `then`'s readings say nothing.
     fn still(&self, then: &Self) -> BTreeSet<String> {
         self.live
             .keys()
             .filter(|b| then.live.contains_key(*b))
-            .filter(|b| self.started.get(*b).is_none_or(|&n| n <= then.seen))
+            .filter(|b| self.started.get(*b) == then.started.get(*b))
             .cloned()
             .collect()
     }
