@@ -67,6 +67,12 @@ impl ProjectCommand {
 
     /// [`output`](Self::output), with `input` on its standard input.
     pub fn output_with(&self, root: &Path, input: Option<&str>) -> Result<String, String> {
+        self.output_in(root, input, self.deadline())
+    }
+
+    /// [`output_with`](Self::output_with), under a deadline of `secs`
+    /// seconds in place of its own.
+    pub fn output_in(&self, root: &Path, input: Option<&str>, secs: u64) -> Result<String, String> {
         let (err, call) = self.stderr_to(root);
         let started = |e| format!("{} didn't start: {e}", self.name());
         let spawned = shell(&self.line)
@@ -94,7 +100,7 @@ impl ProjectCommand {
                 let _ = stdin.write_all(input.as_bytes());
             })
         });
-        let out = deadline::collect(child, self.deadline(), &self.name());
+        let out = deadline::collect(child, secs, &self.name());
         let about = ended(call, out.as_ref().is_ok_and(|o| o.status.success()));
         let out = out.map_err(|e| format!("{e}{about}"))?;
         // A writer still blocked (the command never read it all) is let go

@@ -55,7 +55,9 @@ pub struct DetachedRow {
     pub since: String,
     /// The seconds since it.
     pub seconds: u64,
-    /// `running`, or `gone`: its process ended and journaled no finish.
+    /// `starting` (no process recorded yet, within its bound), `running`,
+    /// or `gone`: its process ended, or none came up within the bound, and
+    /// it journaled no finish (`crate::detach::State`, ticket 0175).
     pub state: &'static str,
     /// Where its output goes.
     pub log: String,
@@ -235,11 +237,7 @@ impl Extra {
         let detached = crate::detach::open(events)
             .into_iter()
             .map(|s| DetachedRow {
-                state: if s.alive() == Some(false) {
-                    "gone"
-                } else {
-                    "running"
-                },
+                state: s.state(now).word(),
                 since: format!("journal:{}", s.start),
                 seconds: now.saturating_sub(s.at),
                 item: s.item,

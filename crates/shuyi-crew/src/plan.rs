@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use shuyi_crew::answers::{self, Conflicts, Footprint};
+use shuyi_crew::answers::{self, Conflicts, Footprint, GraphV1};
 use shuyi_crew::cap::{Bound, Cap, SessionNeed, building_sessions, run_cap, with_usage};
 use shuyi_crew::machine::{Machine, ThisMachine};
 use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
@@ -21,7 +21,7 @@ use crate::course::{self, Planning};
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, RefAt, ScoredAgainst, Store, idle, open_item, open_refusals, open_starts,
+    Event, Kind, Outcome, RefAt, ScoredAgainst, Store, idle, open_item, open_refusals, open_starts,
     start_item,
 };
 use crate::usage_cmd;
@@ -92,6 +92,8 @@ pub struct Planned {
 
 /// Runs `plan` in the project's root `root`.
 pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
+    // A run whose pull request merged takes no slot (ticket 0183).
+    crate::merged::say(root, config);
     let planned = wave(root, config, args.agents, args.usage.as_deref())?;
     write_pane(root, &planned);
     if planned.cap.is_none() {
@@ -122,6 +124,10 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
 /// others planned; when none can be, it is an error. A pair `conflicts`
 /// gives no row, and a run whose branch or worktree is gone, are said on
 /// stderr (ticket 0018).
+///
+/// An item the journal says landed ([`landed_items`]) is dropped, whatever
+/// `items` and `graph` still list, and said on stderr: they read the
+/// checkout, which can be behind the main it landed on (ticket 0182).
 pub fn wave(
     root: &Path,
     config: &Config,
@@ -134,13 +140,14 @@ pub fn wave(
     let (mut ids, mut titles) = ready(root, &listing_of, none)?;
     // The course, the user and the retries (ticket 3732): a course's items
     // that aren't ready are planned too, held with why.
-    let (listing, elsewhere) = course::listing_elsewhere(root, config)?;
+    let (mut listing, elsewhere) = course::listing_elsewhere(root, config)?;
     ready_elsewhere(&listing_of, none, &elsewhere, &mut ids);
     for item in listing.iter().flat_map(|l| &l.items) {
         if let Some(title) = item.title.as_ref().filter(|t| !t.trim().is_empty()) {
             titles.insert(item.id.clone(), title.clone());
         }
     }
+    drop_landed(&Store::open(root)?.events()?, &mut ids, &mut listing);
     let on_course = |events: &[Event]| {
         course::now(events).is_some_and(|c| !c.items.is_empty())
             || !course::worked(events).is_empty()
@@ -160,7 +167,7 @@ pub fn wave(
         }
     }
 
-    let (items, no_footprint) = if ids.is_empty() {
+    let (mut items, mut no_footprint) = if ids.is_empty() {
         (Vec::new(), Vec::new())
     } else {
         footprints(root, &commands.footprint, &ids, &elsewhere)?
@@ -175,6 +182,11 @@ pub fn wave(
     let conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
     let (live, events, refused) = live_runs(root)?;
+    // One that landed while the project's commands ran is no longer live:
+    // the journal the plan is made from drops it too.
+    let landed = drop_landed(&events, &mut ids, &mut listing);
+    items.retain(|(id, _)| !landed.contains_key(id));
+    no_footprint.retain(|(id, _)| !landed.contains_key(id));
     let planning = Planning::read(root, config, listing, &events);
     for note in gone_runs(root)? {
         eprintln!("shuyi-crew: {note}");
@@ -228,6 +240,50 @@ pub fn wave(
         ready: ids,
         titles,
     })
+}
+
+/// The items whose work is in, each with its landing's event: a `finish
+/// landed` with no `start` of the item after it (a deliberate re-run opens
+/// it again). Another run's later end (a stale duplicate given up) doesn't
+/// undo a landing (ticket 0182).
+pub fn landed_items(events: &[Event]) -> BTreeMap<String, String> {
+    let mut landed = BTreeMap::new();
+    for e in events {
+        match &e.kind {
+            Kind::Start { item, .. } => {
+                landed.remove(item);
+            }
+            Kind::Finish { item, outcome, .. } if Outcome::read(outcome) == Outcome::Landed => {
+                landed.insert(item.clone(), e.id.clone());
+            }
+            _ => {}
+        }
+    }
+    landed
+}
+
+/// Drops the items `events` say landed from `ids`, the ready ones, each
+/// said on stderr, and from `listing`; returns [`landed_items`].
+fn drop_landed(
+    events: &[Event],
+    ids: &mut Vec<String>,
+    listing: &mut Option<GraphV1>,
+) -> BTreeMap<String, String> {
+    let landed = landed_items(events);
+    ids.retain(|id| {
+        let at = landed.get(id);
+        if let Some(at) = at {
+            eprintln!(
+                "shuyi-crew: note: {id} landed at {at}; the items command still lists it: \
+                 it isn't planned"
+            );
+        }
+        at.is_none()
+    });
+    if let Some(listing) = listing {
+        listing.items.retain(|i| !landed.contains_key(&i.id));
+    }
+    landed
 }
 
 /// What each speculative item of `plan` was scored against (ticket 0125):

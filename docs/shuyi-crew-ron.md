@@ -377,6 +377,12 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   footprint can be read, `plan` fails (exit 1) naming the command. A
   failing `items` command, and a `conflicts` answer that can't be read,
   fail `plan` as before.
+- An item whose `finish landed` in the journal has no `start` after it
+  is dropped, though `items` or `graph` still lists it (they read a
+  checkout that can be behind its main): `plan`, and all that plans
+  (`step`, `status`, `course`), says so on its standard error, `note:
+  <id> landed at E<n>`, once for each item `items` lists. A `journal
+  start` of it opens it again (ticket 0182).
 - The runs in flight are the journal's open `start`s
   ([`live-state.md`](live-state.md)), read through the store under its
   lock: each is its item, with every resource its branch claims, a claim

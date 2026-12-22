@@ -10,12 +10,44 @@ section (`docs/releasing.md`).
 
 ### `shuyi-crew`
 
+- A landed item is never offered again (0182): `plan`, `step`, `status`
+  and `course` drop an item the journal says landed, with no start
+  since, whatever the project's `items` and `graph` still list (a
+  checkout behind its main), and say so in one note each; `course
+  --report` counts it landed, never ready to run, and counts the items
+  being worked on. A new `journal start` opens it again.
+- A detached landing's result belongs to its run (0175). `land
+  --detach` admits under the same store lock as the `detached-start` it
+  journals, so a second one at once starts nothing and names the first;
+  a detached step is `starting`, `running`, `gone` or `finished`, read
+  alike by admission, `step` and `status` (a start with no supervisor's
+  record is `starting` for the command deadline, then `gone`, the only
+  state replaced); `land --detached <item>` reads only the item's
+  current run's landing. On a project that lands by pull request the
+  worker's brief reads `land`'s exit 0 as a push: the worker ends once
+  its checks are green, `ended-unfinished` waiting on the merge, never
+  `finish landed`, and the conduct skill resumes no such run.
+- A run whose pull request merged holds no slot (0183): for a project
+  that lands by pull request, `course`, `step`, `status` and `plan`
+  read which of this clone's open starts has a pull request merged at
+  its branch's local tip (`land.pr_state`, else `gh`) and journal a
+  `finish landed` for each, whoever started it, so a stale run of
+  another session no longer fills the cap. A branch past its merged tip,
+  pushed or not, stays a run; a read that fails is one note. A landed
+  run that kept its claims is no longer listed as running by `status`
+  nor paired by `watch`; its claims still hold their resources.
 - `step` starts a ticket on the half of its model pair its harness runs
   (0180): the matrix knows `sonnet-5.5`, `haiku-5.5`, `fable-5.2`
   (Claude Code arguments checked 2026-12-21) and `gpt-6.2-sol`, and a
   word it doesn't know is passed over like a word with no argument
   there, named once in the answer's `notes` (`harness launch`: its
   `note`); only a pair with no member mapped is refused.
+- `land` pushes only fast-forwards (0181), so a project whose pre-push
+  hook refuses a forced update lands through it: each record of the
+  land ref written while it is held is a child of the one it replaces,
+  and a branch `origin` already has at a commit a rebase would leave
+  out takes `main` by a merge instead. No push that carries code skips
+  the hooks.
 - Runs talk while they work (3730, `docs/messages.md`): `shuyi-crew
   say`, `reply` (overlap, tell-me, concern, ack), `choice`, `agree` and
   `post` journal `intent`, `reply`, `choice`, `agree` and `note` events

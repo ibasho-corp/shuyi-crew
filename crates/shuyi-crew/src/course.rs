@@ -425,6 +425,11 @@ fn group(text: &str) -> Result<Group, String> {
 pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String> {
     let store = Store::open(root)?;
     let writer = Writer::here(root);
+    // A run whose pull request merged takes no slot (ticket 0183): the
+    // step closes it where one runs, else it is closed here.
+    if let Args::Course { harness: None, .. } | Args::Add(Added { harness: None, .. }) = &args {
+        crate::merged::say(root, config);
+    }
     match args {
         Args::Course {
             goal,
@@ -479,7 +484,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                 Some(planned) => planned,
                 None => plan::wave(root, config, None, None)?,
             };
-            let said = answer(&event, &unfolded.waves, &planned.plan, &listing);
+            let said = answer(&event, &unfolded.waves, &planned, &listing);
             print!("{}", bounded(said, prose, step.as_deref()));
             if let Some(line) = step {
                 println!("{line}");
@@ -619,7 +624,7 @@ fn add(
     print!(
         "{}",
         bounded(
-            added_answer(&event, (&after, &groups), &waves, &planned.plan, &listing),
+            added_answer(&event, (&after, &groups), &waves, &planned, &listing),
             added.prose,
             step.as_deref()
         )
@@ -728,7 +733,7 @@ fn added_answer(
     event: &Event,
     (course, groups): (&Now, &shuyi_crew_plan::Grouping),
     waves: &[(ItemId, u32)],
-    plan: &shuyi_crew_plan::Plan,
+    planned: &plan::Planned,
     listing: &GraphV1,
 ) -> String {
     let mut out = String::new();
@@ -759,7 +764,7 @@ fn added_answer(
         .map(|g| (g.name.as_str(), g.items.len()))
         .collect();
     groups_line(&mut out, &counts);
-    item_lines(&mut out, waves, plan, listing);
+    item_lines(&mut out, waves, planned, listing);
     for b in branches {
         let pr =
             b.pr.map_or_else(String::new, |n| format!(" (pull request #{n})"));
@@ -792,13 +797,15 @@ fn groups_line(out: &mut String, groups: &[(&str, usize)]) {
 }
 
 /// A line per item of `waves`: its wave, title and what the plan does with
-/// it now (runs, or its hold and why).
+/// it now (runs, or its hold and why), or that it landed.
 fn item_lines(
     out: &mut String,
     waves: &[(ItemId, u32)],
-    plan: &shuyi_crew_plan::Plan,
+    planned: &plan::Planned,
     listing: &GraphV1,
 ) {
+    let plan = &planned.plan;
+    let landed = plan::landed_items(&planned.events);
     let title_of = |id: &str| {
         listing
             .items
@@ -808,7 +815,9 @@ fn item_lines(
             .unwrap_or_default()
     };
     for (id, wave) in waves {
-        let state = if plan.run.contains(id) {
+        let state = if let Some(at) = landed.get(&id.0) {
+            format!("landed at {at}")
+        } else if plan.run.contains(id) {
             "runs now".to_owned()
         } else if plan.speculative.contains(id) {
             "runs now, speculative".to_owned()
@@ -1400,7 +1409,7 @@ const fn human(word: HumanV1) -> Human {
 fn answer(
     event: &Event,
     waves: &[(ItemId, u32)],
-    plan: &shuyi_crew_plan::Plan,
+    planned: &plan::Planned,
     listing: &GraphV1,
 ) -> String {
     let mut out = String::new();
@@ -1432,7 +1441,7 @@ fn answer(
         .map(|g| (g.name.as_str(), g.items.len()))
         .collect();
     groups_line(&mut out, &counts);
-    item_lines(&mut out, waves, plan, listing);
+    item_lines(&mut out, waves, planned, listing);
     if !outside.is_empty() {
         let _ = writeln!(
             out,

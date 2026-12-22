@@ -705,7 +705,7 @@ fn now() -> u64 {
 /// Whether `branch` is a plain branch name a shell reads as one word: not
 /// empty, not starting with `-`, not all digits, and only letters, digits,
 /// `.`, `_`, `-` and `/`.
-fn plain_branch(branch: &str) -> bool {
+pub(crate) fn plain_branch(branch: &str) -> bool {
     !branch.is_empty()
         && !branch.starts_with('-')
         && !branch.chars().all(|c| c.is_ascii_digit())

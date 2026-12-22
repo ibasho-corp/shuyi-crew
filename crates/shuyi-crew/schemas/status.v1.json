@@ -124,7 +124,7 @@
               "call": { "enum": ["land"] },
               "since": { "type": "string", "pattern": "^journal:E[1-9][0-9]*$" },
               "seconds": { "type": "integer", "minimum": 0 },
-              "state": { "enum": ["running", "gone"], "description": "`gone`: its process ended and journaled no finish." },
+              "state": { "enum": ["starting", "running", "gone"], "description": "`starting`: no process of it recorded yet, within its bound (ticket 0175); `gone`: its process ended, or none came up within the bound, and it journaled no finish." },
               "log": { "type": "string" }
             }
           }

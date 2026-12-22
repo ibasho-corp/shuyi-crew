@@ -46,6 +46,10 @@ pub struct Place<'a> {
     /// The branch was given as the item joined the course (ticket 0120):
     /// it already carries the item.
     pub given: Option<Given>,
+    /// The project lands by pull request (`land.to: PullRequest`), where
+    /// `land`'s exit 0 is a push for the pull request, not a merge (ticket
+    /// 0175); `false` for one that lands on its local main.
+    pub pull_request: bool,
 }
 
 /// A branch given for an item as it joined the course (ticket 0120).
@@ -178,6 +182,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         main,
         ended,
         given,
+        pull_request,
     } = place;
     let slots = launch.slots;
     let given = given.map(|g| given_line(branch, g.pr));
@@ -250,20 +255,59 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         ),
         RESOLVE_FIRST.to_owned(),
         HAND_BACK.to_owned(),
-        format!(
-            "- **You land your own item**, and stay until it lands or you hand it back: \
-             `shuyi-crew report {item} --file {worktree}/work-report.json --agents {slots} \
-             --branch {branch}`; for a sign-off item, ask for the sign-off as above, and on \
-             the user's yes `shuyi-crew sign-off {item} --ack R<n>`; then `shuyi-crew land \
-             {item} --ack R<n>`. Exit 3 is queued or held, never a failure: land again when \
-             its last line says. A failed step is yours: fix it on your branch and land \
-             again. On exit 0, `shuyi-crew journal finish {item} landed --branch {branch}`, \
-             and send your `[shuyi-landed]` lines (the `work-ticket` skill, step 6). Hand it \
-             back only when you can't make it land: `shuyi-crew journal finish {item} \
-             ended-unfinished --branch {branch} --why <what is left>`, and end."
-        ),
+        land_line(item, worktree, branch, slots, pull_request),
     ]);
     lines.join("\n")
+}
+
+/// The words a brief closes a `land` with on a project that lands by pull
+/// request (ticket 0175): its exit 0 is a push, and the run waits on the
+/// merge. The conduct skill's `resume` row reads them in a session's
+/// `ended`, and resumes no such run.
+pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
+
+/// The brief's line on landing (tickets 0089 and 0175). On a project that
+/// lands on its local main, `land`'s exit 0 is the landing, and the worker
+/// journals it `landed`. On one that lands by pull request (`pull_request`)
+/// exit 0 is a push: the worker stays until the pull request's checks are
+/// green, never until its merge, and ends without a `finish landed`: the
+/// course's next `step` or `status` after the merge writes it (0183), and
+/// the conductor sends the `[shuyi-landed]` lines.
+fn land_line(item: &str, worktree: &str, branch: &str, slots: u32, pull_request: bool) -> String {
+    let report = format!(
+        "`shuyi-crew report {item} --file {worktree}/work-report.json --agents {slots} \
+         --branch {branch}`; for a sign-off item, ask for the sign-off as above, and on the \
+         user's yes `shuyi-crew sign-off {item} --ack R<n>`; then `shuyi-crew land {item} \
+         --ack R<n>`. Exit 3 is queued or held, never a failure: land again when its last \
+         line says. A failed step is yours: fix it on your branch and land again."
+    );
+    if pull_request {
+        format!(
+            "- **You land your own item as far as its pull request**, and stay until it is \
+             pushed and its checks are green, never until its merge, or until you hand it \
+             back: {report} Exit 0 here is a push, not a landing: its last line says it \
+             pushed for the pull request, and nothing is merged until the user merges it. \
+             `land` opens no pull request: if none is open from your branch, open it (the \
+             `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks \
+             <its number> --watch`); a failing one is yours to fix on your branch, then land again. Once they are \
+             green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} --why \
+             \"pushed for pull request #<its number>, checks green: {WAITS_ON_MERGE}\"`, and \
+             end. Never journal it `landed` and send no `[shuyi-landed]` line: the \
+             course's next `step` or `status` after the merge journals it, and your conductor \
+             sends those lines. Hand it back when you can't \
+             make it green: `shuyi-crew journal finish {item} ended-unfinished --branch \
+             {branch} --why <what is left>`, and end."
+        )
+    } else {
+        format!(
+            "- **You land your own item**, and stay until it lands or you hand it back: \
+             {report} On exit 0, its last line saying it landed on the local main, \
+             `shuyi-crew journal finish {item} landed --branch {branch}`, and send your \
+             `[shuyi-landed]` lines (the `work-ticket` skill, step 6). Hand it back only when \
+             you can't make it land: `shuyi-crew journal finish {item} ended-unfinished \
+             --branch {branch} --why <what is left>`, and end."
+        )
+    }
 }
 
 /// Whether the journal event `event` pauses a run: a `conflict` between
@@ -408,9 +452,10 @@ mod prompt_tests {
             worktree: "D:/r/.worktrees/0007",
             branch: "t0007-x",
             scored_against: &[],
-            main: "origin/main",
+            main: "main",
             ended: None,
             given: None,
+            pull_request: false,
         };
         let prompt = worker_brief(place, &launch);
         assert!(!prompt.contains("Your branch was given"), "{prompt}");
@@ -515,6 +560,7 @@ mod prompt_tests {
             main: "origin/main",
             ended: None,
             given: None,
+            pull_request: true,
         };
         let brief = worker_brief(place, &launch);
         let line = brief

@@ -347,7 +347,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    question to Nick doesn't end: it waits for his answer (step 3).
 
    **Under a conductor** (ticket 0089), the worker lands its own item
-   and stays until it lands or hands it back, as its brief says
+   and stays until its pull request's checks are green (never until the
+   merge, and never journaling it `landed`: this repository lands by
+   pull request, ticket 0175) or hands it back, as its brief says
    (`shuyi-crew report`, then `shuyi-crew land`): a landing whose checks
    fail is fixed in this session and landed again, the map drawing it
    snag and opening this session meanwhile. The conductor only starts

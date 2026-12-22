@@ -117,6 +117,21 @@ program runs them in order and journals each:
    changed, even one `land.mechanical` names: taking `main`'s side would
    bring it back on the item, and no later step need remove it (ticket
    0031). A path `main` deleted stays deleted.
+   A pushed branch is never rewritten (ticket 0181): when `origin`
+   already has the item's branch at a commit the rebase would leave out
+   (a worker's own push, or an earlier landing's, before `main` moved),
+   `main` is merged into the branch instead, by the same rules (a
+   conflict `land.mechanical` names taken from `main`, any other
+   failing the landing, which pushes nothing). By pull request, that is
+   `origin`'s branch read at this step; on a local `main`, this clone's
+   `origin/<branch>`, read without the network. A branch not on
+   `origin`, or one whose tip there `main` already has, rebases. The
+   user's git options for merges (`branch.<name>.mergeOptions`,
+   `pull.twohead`) don't apply to this one, so git never leaves it
+   uncommitted nor settles a conflict by itself. A landing killed in it
+   leaves it in progress; the item's next landing aborts it, as it does
+   a rebase, but only while it is still the one that landing saw before
+   it waited for the lock.
    A project's `land.mechanical` prints the paths of its `regenerated`
    resources (its `resources` command's answer), so the watcher marks
    mechanical the conflicts this step resolves, and pauses no run on
@@ -151,7 +166,15 @@ program runs them in order and journals each:
      push (`git push --atomic`), each leased on what the landing last
      saw, so no lander ever sees one without the other, and the landing
      ends there. The lock is held until the pull request merges or
-     closes, so the next item rebases on a `main` that has this one;
+     closes, so the next item rebases on a `main` that has this one.
+     The push is a fast-forward of each ref (ticket 0181): a project's
+     pre-push hook may refuse any update that isn't (Shuyi Engine's
+     does, "a push never needs force"), and the push carries code, so
+     it goes through the hooks, never with `--no-verify`. The branch
+     descends from its pushed tip (step 2 merges rather than rewrite
+     it), and the lock's pushed record is a child of the record it
+     replaces; the leases stay, a compare-and-swap over
+     fast-forwards;
    - on the local `main` (`land.to: LocalMain`, the default, a game):
      `main` is moved to the branch by compare-and-swap, so no other branch
      ever moves, and the lock is let go of. The worktree that has `main`
@@ -255,12 +278,28 @@ It journals a `detached-start` (the item, the call, its log) and
 returns at once, exit 0, having started the same `land` in a process of
 its own, outside the caller's: the harness ending the call doesn't end
 it. That process journals its own `detached-finish` with the landing's
-exit code. `shuyi-crew land --detached <item>` reads the last one: exit
-3 with `still runs` while it does, else the landing's own exit code and
-its output's last lines; it changes nothing and takes no `--ack`. A
-second `--detach` while one runs starts nothing. The next `step` names
-it under `detached`, `status` in its clock block, and a
+exit code. `shuyi-crew land --detached <item>` reads the last one of the
+item's current run (its open run's, never an earlier run's; with no run
+open, the last since its last run ended): exit 3 with `still runs` while
+it does, else the landing's own exit code and its output's last lines;
+it changes nothing and takes no `--ack`. Exit 0 is a landing on a
+project that lands on its local main, and a push (its last line says
+`pushed`) on one that lands by pull request: nothing is merged then, and
+the run waits on the pull request's merge (ticket 0175). The next `step`
+names it under `detached`, `status` in its clock block, and a
 `detached-finish` wakes a conductor's watcher.
+
+**Who owns it** (ticket 0175). A detached step is in one of four states,
+which admission, `step` and `status` read the same way: `starting` (its
+`detached-start` is journaled and its supervisor has written no holder
+yet, for at most the command deadline), `running` (the holder names a
+live process), `gone` (the holder names a process that ended, or none
+was written within that bound) and `finished` (its `detached-finish` is
+journaled). A second `--detach` of the item reads that state under the
+same store lock as the `detached-start` it would append: while the open
+step is `starting` or `running` it starts nothing and names the open
+step, so the first's finish stays the one read; only a `gone` step is
+replaced.
 
 A detached landing's return is never the harness cutting a call off, so
 `journal finish <item> capped:time` is refused while the item has a
@@ -348,7 +387,13 @@ failure may have gone through all the same, so the lock is read again:
 The ref's commit is made for it: the empty tree, its message naming
 the item, the branch, the lander's machine, process and start time, and
 once pushed, the commit pushed, its tree and the `main` commit it was
-rebased on.
+rebased on. A free lock is taken with a commit of no parent (a new
+ref), and let go of by deleting the ref; every record written while it
+is held (a takeover, the push's record, `--break`'s) is a child of the
+one it replaces, so each move of the ref is a fast-forward (ticket
+0181). Only a failed takeover's putting back of the earlier record
+moves it back, by a push that carries no code and skips the hooks, as
+a claim's does.
 
 ### The stale-lock rule
 

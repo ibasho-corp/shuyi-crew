@@ -449,6 +449,152 @@ fn the_example_workflow_script_reads_a_step_answer_and_launches_its_rows_as_they
     }
 }
 
+/// Ticket 0175: `land`'s exit 0 is a landing only on a project that lands
+/// on its local main. The brief `step` writes, rendered for each landing
+/// kind, and the skill's pages that read it: on a project that lands by
+/// pull request nothing pairs exit 0 with `finish … landed` or keeps the
+/// worker until the merge, and the words its `why` ends on are the ones
+/// the skill reads to resume no such run; on a local main, exit 0 is the
+/// landing.
+#[test]
+fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
+    use shuyi_crew::conduct::{Place, WAITS_ON_MERGE, worker_brief};
+    use shuyi_crew::harness;
+    use shuyi_crew::roles::Role;
+
+    let matrix = harness::load().unwrap_or_else(|e| panic!("{e}"));
+    let launch = harness::launch(
+        &matrix,
+        "claude-code",
+        "0007",
+        "opus-5.5 / gpt-6.1-sol",
+        "high",
+        Some(1),
+        Role::Worker,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let brief = |pull_request: bool| {
+        flat(&worker_brief(
+            Place {
+                item: "0007",
+                start: "E12",
+                worktree: "D:/r/.worktrees/0007",
+                branch: "t0007-x",
+                scored_against: &[],
+                main: if pull_request { "origin/main" } else { "main" },
+                ended: None,
+                given: None,
+                pull_request,
+            },
+            &launch,
+        ))
+    };
+
+    let by_pr = brief(true);
+    for never in [
+        "finish 0007 landed",
+        "On exit 0",
+        "stay until it lands",
+        "until it lands or",
+        "send your `[shuyi-landed]` lines",
+    ] {
+        assert!(!by_pr.contains(never), "`{never}` in:\n{by_pr}");
+    }
+    for want in [
+        "Exit 0 here is a push, not a landing",
+        "`land` opens no pull request: if none is open from your branch, open it",
+        "stay until it is pushed and its checks are green, never until its merge",
+        "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --why \
+         \"pushed for pull request #<its number>, checks green: waits on its pull request's \
+         merge\"`, and end",
+        "Never journal it `landed`",
+    ] {
+        assert!(by_pr.contains(want), "no `{want}` in:\n{by_pr}");
+    }
+    assert!(by_pr.contains(WAITS_ON_MERGE), "{by_pr}");
+
+    let local = brief(false);
+    assert!(
+        local.contains(
+            "On exit 0, its last line saying it landed on the local main, `shuyi-crew journal \
+             finish 0007 landed --branch t0007-x`, and send your `[shuyi-landed]` lines"
+        ),
+        "{local}"
+    );
+    assert!(local.contains("stay until it lands"), "{local}");
+    assert!(!local.contains(WAITS_ON_MERGE), "{local}");
+}
+
+/// Ticket 0175, the pages that read the brief: `references/worker-brief.md`
+/// says each landing kind's exit 0 under its kind, and the conduct skill
+/// reads exit 0 the same way and resumes no run whose session ended on
+/// the brief's words ([`WAITS_ON_MERGE`]).
+#[test]
+fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
+    use shuyi_crew::conduct::WAITS_ON_MERGE;
+
+    let page = flat(&read(&skill().join("references/worker-brief.md")));
+    let part = |from: &str, to: &str| -> String {
+        let at = page
+            .find(from)
+            .unwrap_or_else(|| panic!("no `{from}` in worker-brief.md"));
+        let rest = &page[at..];
+        rest[..rest.find(to).unwrap_or(rest.len())].to_owned()
+    };
+    let page_local = part(
+        "**On a project that lands on its local main**",
+        "**On a project that lands by pull request**",
+    );
+    assert!(
+        page_local.contains("exit 0 is the landing")
+            && page_local.contains("`shuyi-crew journal finish <item> landed --branch <branch>`"),
+        "{page_local}"
+    );
+    let page_pr = part("**On a project that lands by pull request**", "## ");
+    for never in ["finish <item> landed", "stays until it lands"] {
+        assert!(!page_pr.contains(never), "`{never}` in:\n{page_pr}");
+    }
+    for want in [
+        "exit 0 is a push, not a landing",
+        "never until its merge",
+        WAITS_ON_MERGE,
+        "never journals the run `landed`",
+    ] {
+        assert!(page_pr.contains(want), "no `{want}` in:\n{page_pr}");
+    }
+    // Before the split, no `On exit 0, … finish <item> landed` stands
+    // apart from a landing kind.
+    assert!(
+        !page.contains("On exit 0, `shuyi-crew journal finish <item> landed"),
+        "{page}"
+    );
+
+    // The skill reads exit 0 the same way, and resumes no run whose
+    // session ended on the brief's words.
+    let main = flat(&read(&skill().join("SKILL.md")));
+    assert!(!main.contains("0 landed, 3 queued or held"), "SKILL.md");
+    for want in [
+        "0 is a landing only on a project that lands on its local main: by pull request it \
+         is a push, and the run waits on the merge, never journaled `landed` before it",
+        "`land`'s exit 0 is a push, not a landing",
+        WAITS_ON_MERGE,
+    ] {
+        assert!(main.contains(want), "SKILL.md lacks `{want}`");
+    }
+    let table = flat(&read(&skill().join("references/journal-events.md")));
+    for want in [
+        WAITS_ON_MERGE,
+        "Launch nothing for it, and never journal it `landed` before the merge",
+        // The merge is seen at the next command, closed on the tip's proof,
+        // and its lines are the conductor's to send.
+        "The merge itself wakes nobody (0134)",
+        "never close it from the pull request's state alone",
+        "On one that lands by pull request nobody has, whoever wrote the `finish`",
+    ] {
+        assert!(table.contains(want), "journal-events.md lacks `{want}`");
+    }
+}
+
 /// `step` starts an engine ticket of 2026-12-21 on Claude Code (ticket
 /// 0180): its pair `sonnet-5.5 / gpt-6.2-sol` was refused, the words not
 /// in the matrix; a pair whose `OpenAI` word is unknown starts from its
@@ -628,5 +774,71 @@ mod a_step_starts_the_half_its_harness_runs {
             .collect();
         assert_eq!(notes.len(), 1, "{answer}");
         assert!(notes[0].contains("ticket 0001"), "{notes:?}");
+    }
+    /// What `args` prints on stdout, and its note that `item` landed, said
+    /// once on stderr.
+    fn noted(dir: &Path, args: &[&str], item: &str, at: &str) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+        assert!(out.status.success(), "shuyi-crew {args:?}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let note = format!("{item} landed at {at}; the items command still lists it");
+        assert_eq!(err.matches(&note).count(), 1, "{args:?}: {err}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// The regression test for the engine's 3612, offered again after it
+    /// landed (0143's record, ticket 0182): the project's commands read a
+    /// checkout behind its main, so they still list the landed item, and
+    /// none of `plan`, `step`, `status` and `course` offers it.
+    #[test]
+    fn a_landed_item_still_listed_is_offered_by_no_command() {
+        let pair = "opus-5.5 / gpt-6.1-sol";
+        let dir = project("landed-item", [pair, pair]);
+        acked(&dir, &["course", "0001-0002"]);
+        ok(&dir, &["journal", "start", "0001"]);
+        ok(&dir, &["journal", "finish", "0001", "landed"]);
+        let journal = ok(&dir, &["journal"]);
+        let last: Value = serde_json::from_str(journal.lines().last().unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}: {journal}"));
+        let at = last["id"].as_str().unwrap_or_default();
+        let json_of = |args: &[&str]| -> Value {
+            let said = noted(&dir, args, "0001", at);
+            serde_json::from_str(said.trim()).unwrap_or_else(|e| panic!("{e}: {said}"))
+        };
+
+        let plan = json_of(&["plan", "--json", "--agents", "2"]);
+        assert_eq!(plan["run"], json!(["0002"]), "{plan}");
+        assert_eq!(plan["held"], json!([]), "{plan}");
+
+        let status = json_of(&["status", "--json", "--agents", "2"]);
+        assert!(
+            !status["next_action"].to_string().contains("0001"),
+            "{status}"
+        );
+        assert!(
+            status["next_action"].to_string().contains("0002"),
+            "{status}"
+        );
+        assert!(
+            !status["next_wave"].to_string().contains("0001"),
+            "{status}"
+        );
+
+        let step = json_of(&["step", "--harness", "claude-code", "--agents", "2"]);
+        launch_of(&step, "0002");
+        assert_eq!(step["launches"].as_array().map(Vec::len), Some(1), "{step}");
+        assert_eq!(step["not_started"], json!([]), "{step}");
+
+        // A new course that names it says it landed, not that it runs.
+        let said = acked(&dir, &["course", "0001-0002"]);
+        let line = said.lines().find(|l| l.contains("  0001  "));
+        assert!(
+            line.is_some_and(|l| l.ends_with(&format!("landed at {at}"))),
+            "{said}"
+        );
     }
 }

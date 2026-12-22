@@ -122,20 +122,37 @@ turns long, and the worker reads it itself.
   [`off-thread.md`](off-thread.md)'s condensing brief says: the item and
   task, the exact error once, the action and whose it is, and the raw
   file's path.
-- **You land your own item** (ticket 0089), and stay until it lands or
-  you hand it back: `shuyi-crew report <item> --file
-  <path>/work-report.json --agents <slots> --branch <branch>`; for a
-  sign-off item, ask for the sign-off as above, and on the user's yes in
-  your session `shuyi-crew sign-off <item> --ack R<n>`; then
+- **You land your own item** (ticket 0089): `shuyi-crew report <item>
+  --file <path>/work-report.json --agents <slots> --branch <branch>`;
+  for a sign-off item, ask for the sign-off as above, and on the user's
+  yes in your session `shuyi-crew sign-off <item> --ack R<n>`; then
   `shuyi-crew land <item> --ack R<n>`. Exit 3 is queued or held, never
   a failure: land again when its last line says. A failed step is
   yours: fix it on your branch and land again, the map drawing you snag
-  meanwhile. On exit 0, `shuyi-crew journal finish <item> landed
-  --branch <branch>`, and send your `[shuyi-landed]` lines (the
-  `work-ticket` skill, step 6). Hand it back only when you can't make it
-  land (its checks keep failing past the retry bound, or a blocking
-  `problem`): `shuyi-crew journal finish <item> ended-unfinished
-  --branch <branch> --why <what is left>`, and end.
+  meanwhile. Hand it back only when you can't make it land (its checks
+  keep failing past the retry bound, or a blocking `problem`):
+  `shuyi-crew journal finish <item> ended-unfinished --branch <branch>
+  --why <what is left>`, and end. What `land`'s exit 0 is depends on how
+  the project lands (`land.to`, ticket 0175), and the brief `step`
+  writes says only the one that holds:
+  - **On a project that lands on its local main**, exit 0 is the
+    landing (its last line says it landed): the worker stays until it
+    lands, then `shuyi-crew journal finish <item> landed --branch
+    <branch>`, and sends its `[shuyi-landed]` lines (the `work-ticket`
+    skill, step 6).
+  - **On a project that lands by pull request**, exit 0 is a push, not
+    a landing (its last line says it pushed for the pull request), and
+    nothing is merged until the user merges it. `land` opens no pull
+    request: the worker opens it if none is open from its branch (the
+    `work-ticket` skill, step 6). The worker stays until
+    the pull request is pushed and its checks are green, never until
+    its merge: a failing check is its to fix and land again. Once green,
+    `shuyi-crew journal finish <item> ended-unfinished --branch
+    <branch> --why "pushed for pull request #<n>, checks green: waits on
+    its pull request's merge"`, and it ends. It never journals the run
+    `landed` and sends no `[shuyi-landed]` line: the course's next
+    `step` or `status` after the merge journals it, and the conductor
+    sends those lines (`journal-events.md`).
 
 ## A retry's brief (3732)
 

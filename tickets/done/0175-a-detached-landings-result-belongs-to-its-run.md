@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.0"
 model: opus-5.5 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-21
 ---
 
 # 0175 — A detached landing's result belongs to its run
@@ -104,25 +104,25 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Two `land --detach` calls for one item at once: one starts, the
+- [x] Two `land --detach` calls for one item at once: one starts, the
       other is refused naming it, and the first's finish is what
       `land --detached` prints.
-- [ ] A `detached-start` with no holder past the bound reads as gone in
+- [x] A `detached-start` with no holder past the bound reads as gone in
       `step`, `status` and admission alike, and may be replaced; before
       the bound it is starting, and may not.
-- [ ] A run started after an earlier run's detached landing reads no
+- [x] A run started after an earlier run's detached landing reads no
       detached result in `land --detached` until it starts one.
-- [ ] A landing that pushed for a pull request is never journaled
+- [x] A landing that pushed for a pull request is never journaled
       `landed` by a worker or the conductor following the brief or the
       skill.
-- [ ] A test renders `step`'s brief for a `PullRequest` project and for
+- [x] A test renders `step`'s brief for a `PullRequest` project and for
       a `LocalMain` one, and reads it with `references/worker-brief.md`
       and the conduct skill: on the first, nothing pairs `land`'s exit 0
       with `finish … landed` or tells the worker to stay until the
       merge; on the second, exit 0 is the landing. On today's `main` it
       fails. This is the regression test named on the completion
       notes' `Guard:` line.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -135,3 +135,57 @@ None.
 **Estimated size:** medium.
 
 ## Completion notes
+
+`land --detach` now reads the item's open step and appends its
+`detached-start` under one store lock: a second call at once is refused
+(exit 3) naming the first's start. `detach::State` is the one owner
+state: `starting` (no supervisor's holder yet, within the command
+deadline), `running`, `gone` (holder dead, or none past the deadline)
+and `finished`; admission, `step`'s `detached` rows and `status`'s clock
+rows all read `Step::state`, and only `gone` is replaced. `land
+--detached <item>` reads only the item's current run's landing: its open
+run's, else the last since its last run ended (a landing no run started
+is still read), and says which run has none.
+
+The brief `step` writes knows the landing kind (`Place::pull_request`).
+On `LocalMain` exit 0 is the landing, as before. On `PullRequest` exit 0
+is a push: the worker stays until the pull request's checks are green,
+then journals `ended-unfinished` with a `why` ending in
+`conduct::WAITS_ON_MERGE`, and never `finish landed`; the conduct
+skill's `resume` and journal-event rows read those words and resume no
+such run. The first `step` or `status` after the merge journals `landed`
+on proof of the tip (0183); nothing wakes on the merge itself (0134),
+and the conductor sends the `[shuyi-landed]` lines. `step`'s `detached` row
+for exit 0 says the same per kind.
+
+The supervisor takes its step before it runs anything: it writes its
+holder, then reads under the store lock that the step is still open. One
+that comes up after its step was replaced, or can't write its holder,
+runs nothing.
+
+Not expected: the `starting` state is new in `step.v1.json` and
+`status.v1.json` (an added enum value), and `kept.rs`, `allowlist.rs`
+(a test's `Place`), `tests/land.rs`, the schemas and this repository's
+`work-ticket` skill (its own "stays until it lands") changed outside the
+Touches line.
+
+Guard: `exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill`
+in `crates/shuyi-crew/tests/conduct.rs` (fails on main);
+`two_detached_landings_of_one_item_at_once_start_one_and_read_its_finish`
+in `tests/land.rs`; `an_orphaned_detached_start_is_starting_then_gone_alike_everywhere`
+`a_reopened_items_reader_reads_no_earlier_runs_detached_landing` and
+`a_late_supervisor_of_a_replaced_detached_start_runs_nothing` in
+`tests/unattended.rs`; `the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind`
+in `tests/conduct.rs`; `the_owner_state_reads_starting_running_gone_and_finished`
+and `a_step_stays_its_runs_past_a_childs_start_and_a_late_correction` in
+`detach.rs`.
+
+Coordinated: told 0180 (`a0d7d873752e2f76b`) and 0183 (`aeb82cd44e2c3e8b4`) before the first edit
+Coordinated: 0143 (its start in the journal has no session handle) unreachable
+Coordinated: 0180 (disjoint hunks in `step.rs`, `tests/conduct.rs`, `CHANGELOG.md`: no shared piece, no order; first finished lands first)
+Coordinated: 0183 (disjoint hunks in `step.rs`, `main.rs`, `CHANGELOG.md`: no shared piece, no order; first finished lands first)
+
+Coordinated: 0181 (`ac183544287310b92`; disjoint hunks in `tests/land.rs`, `docs/land.md`, `CHANGELOG.md`; 0175 lands first)
+Coordinated: 0184 (`a76d2414162bd5dea`; `CHANGELOG.md`; 0175 lands first)
+
+Follow-ups: none

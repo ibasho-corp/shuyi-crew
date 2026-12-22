@@ -125,7 +125,9 @@ Read a reference only for an event the step doesn't settle (step 5):
 a `finish landed` (unless an open speculative start names its item in
 `scored_against`: tell that worker, ticket 0125), a `report`, an `ask`
 or `answered`, a `land-queued`, or a failed `land-step` of a worker at
-work needs nothing of you. Never
+work needs nothing of you, but for one: on a project that lands by pull
+request, a run's `finish landed` has its `[shuyi-landed]` lines still to
+send, and you send them (step 6, ticket 0175). Never
 look up a command's help in a wake turn: the lines here are exact.
 
 **Rule 1 holds per worker.** Each worker works one item, on one branch
@@ -262,11 +264,18 @@ degrades to the CLI's own check, never to no check.
      a run still open: `running` is acted on at a later step, and if no
      other step is due, your turn ends naming it; `finished` is read
      with `shuyi-crew land --detached <item>` and acted on as a `land`
-     that returned (its `code`: 0 landed, 3 queued or held, else a
-     failed step). Never journal a detached call `capped`.
+     that returned (its `code`: 3 queued or held, else 0 or a failed
+     step; 0 is a landing only on a project that lands on its local
+     main: by pull request it is a push, and the run waits on the
+     merge, never journaled `landed` before it; ticket 0175).
+     `starting` (no process recorded yet, within its bound) is acted on
+     as `running`; `gone` is landed again, detached. Never journal a
+     detached call `capped`.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: the journal-event table says whether to resume it
-     (once), and its row is the launch into its open start. A run you
+     (once; never one whose `ended` says it waits on its pull request's
+     merge: its worker pushed and ended, ticket 0175), and its row is the
+     launch into its open start. A run you
      paused and now resume (a launch, or a message to its handle) is
      resumed after one watcher pass (`shuyi-crew watch --once`): it is
      told of each overlap still open that names it, from the journal
@@ -306,7 +315,8 @@ degrades to the CLI's own check, never to no check.
    --until-event --after E<n> --harness <h> --prose` in the background
    (`--agents <n>` with a count the user volunteered; `--fetch` too for
    a project landing by pull request, so a landing made elsewhere and
-   other clones' runs are seen; the base is the `main` `land` lands on),
+   other clones' runs are seen, on its next event: a merge on the host
+   wakes no watcher, 0134; the base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One
    watcher runs at a time: start it only when none of yours is running.
    Before it exits it runs `step`: it wakes you with the events, one
@@ -333,7 +343,17 @@ degrades to the CLI's own check, never to no check.
    it still holds then.
 6. **Its worker lands it** (ticket 0089): the worker runs `shuyi-crew
    report`, then `shuyi-crew land`, in its own session, and stays until
-   it lands or hands back (the worker's brief). A failed landing is its
+   it lands or hands back (the worker's brief). On a project that lands
+   by pull request, `land`'s exit 0 is a push, not a landing (ticket
+   0175): the worker stays until the pull request's checks are green,
+   then ends with `ended-unfinished`, its `why` saying it waits on its
+   pull request's merge, and never journals `landed`. **The merge wakes
+   nobody** (0134): the first `step`, `status`, `plan` or `course` after
+   it, the watcher's step on another event included, journals the
+   `finish landed`, on proof that the branch's tip is what merged
+   (0183). Told of a merge, run `shuyi-crew status`, and never write
+   that `finish` from the pull request's state alone
+   (`journal-events.md`). A failed landing is its
    worker's to fix there, `land`'s queue serializing the landings as
    before; you neither land nor retry an item whose session is at work.
    **A landing longer than a call** (ticket 0142): where the harness
@@ -347,7 +367,10 @@ degrades to the CLI's own check, never to no check.
    (`journal-events.md`).
    The worker sends `[shuyi-landed] <item> merged <sha>` to each session
    its PR body's `Waited on by:` line names (the `work-ticket` skill,
-   step 6, *Waited on*). A worker that handed back, its session ended,
+   step 6, *Waited on*). By pull request its session ended before the
+   merge, so you send them, once, on the run's `finish landed`, whoever
+   wrote it: to each session still at work that its `Waited on by:` and
+   `Coordinated: told` lines name. A worker that handed back, its session ended,
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never
