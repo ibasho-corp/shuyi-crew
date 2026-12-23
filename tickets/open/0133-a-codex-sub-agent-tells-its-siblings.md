@@ -2,7 +2,7 @@
 id: "0133"
 title: "A Codex sub-agent tells the other runs of its course what it starts on: by Codex's own messaging if a sibling can be reached by the journaled handle, through the journal if not, and harnesses.ron says which"
 type: feature
-milestone: "0.3.0"
+milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

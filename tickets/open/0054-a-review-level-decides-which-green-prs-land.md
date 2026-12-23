@@ -6,7 +6,7 @@ milestone: "Engine: studio"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
-blocked_by: ["3710", "3712", "3732"]
+blocked_by: ["3710", "3712", "0131"]
 nick_input: none
 completed:
 ---
@@ -23,6 +23,17 @@ conductor's flow a person is in the loop only to sign off, at the level
 they chose. Developer or engineer level reviews every pull request,
 designer level only those that change what the end user experiences,
 one-shot none.
+
+Nick, 2026-12-19 (amendment): "this shouldn't be necessary anymore, as
+long as follow ups are automatically added to the course I want this to
+change to the agent will merge (though this should be an opt-in setting
+on our distributable, default off)". 0131 now adds that opt-in,
+`land.merge`, with its events and its rule: the opt-in in the target's
+`shuyi-crew.ron` is the user's standing approval for the merge, and
+`land` never merges a draft, a sign-off item or a change to
+`shuyi-crew.ron`. 0132 turns it on here once 0055 lands. This ticket
+keeps only the review level: which green pull requests that opt-in
+still leaves to the user.
 
 What exists. 3710 adds `direction:` to `shuyi-crew.ron` with `control`
 (`engineer`, `designer`, `director`, `one-shot`; `director` when
@@ -60,22 +71,20 @@ Decisions this ticket makes:
   no class, a command that fails or prints anything else) is `unknown`,
   reviewed as player-facing: a missing command must not merge unseen
   work.
-- **Merging a pull request is the project's command**, `land.merge`
-  (for example `gh pr merge {branch} --squash --auto`), run by `land`
-  after its checks pass and its push succeeds. `--auto` leaves the host
-  to wait for its own required checks; the page says a project without
-  them merges on Shuyi Crew's checks alone.
-- **Merging into the host's `main` without the user is a floor
-  matter.** It publishes on the host, and an agent can run `level`. So
-  a review level below `engineer`, on a project that lands by pull
-  request and names `land.merge`, merges nothing until the journal
-  holds the user's standing yes for it: a floor question that `level`
-  posts, answered through a surface 3712 counts. It covers the level,
-  the `land.merge` text and `land.main`; a change to any of the three
-  makes it stale. Until Nick answers 3712's question, no surface counts
-  and every pull request waits for him, as today. Moving a local
-  `main` (`LocalMain`) sends nothing off the machine, so the level
-  applies there with no standing yes. Releases and publishing stay floor items
+- **Merging a pull request is 0131's `land.merge`**, the project's
+  command, run by `land` after its checks pass and its push succeeds.
+  This ticket only decides, per item, whether 0131's merge step runs.
+- **The standing yes is the opt-in** (Nick, 2026-12-19; replaces this
+  ticket's earlier `merge-green` floor question). Merging into the
+  host's `main` publishes there; the user's approval for it is
+  `land.merge` in the target's `shuyi-crew.ron`, which only a merge the
+  user makes can put there, since `land` never merges a change to
+  `shuyi-crew.ron` (0131). The same holds for `direction.review`: a
+  lower level reaches `main` only through a pull request the user
+  merges, so neither a branch nor `level` can lower its own review. A
+  project without `land.merge` merges nothing at any level. Moving a
+  local `main` (`LocalMain`) sends nothing off the machine, so the level
+  applies there as is. Releases and publishing stay floor items
   (3712's `floor` class), held at every level.
 - **The level adds holds and never lifts one.** An item that already
   needs the user (3732's `human`, 3737's batch sign-off, a `floor`
@@ -93,8 +102,8 @@ Decisions this ticket makes:
   pushes it and refuses only the merge step, for every source of
   `SignOff`. Under `LocalMain`, 3732's patch sign-off is the unlock.
 
-This repository has no `shuyi-crew.ron` yet (0022 plans one); until it
-has, `work-ticket` opens the pull request and Nick merges it. The
+This repository's `shuyi-crew.ron` (0022) opts in to 0131's merge with
+0132, once 0055 lands; until then Nick merges each pull request. The
 follow-up tickets 0055 brings into a course are items like any other:
 the level applies to their pull requests unchanged.
 
@@ -115,8 +124,8 @@ wait is open; if not, 0053 puts its ready step before `land.merge`.
 
 None. Nick chose the levels and the floor on 2026-11-28
 (`docs/decisions.md`, *the north star*) and what each level reviews on
-2026-12-15 (Context). Which surface may give the standing yes is his
-answer to 3712's question; this ticket asks nothing new.
+2026-12-15, and that the opt-in in the project file is the standing
+yes for a merge on 2026-12-19 (Context); this ticket asks nothing new.
 
 ## Scope
 
@@ -128,8 +137,6 @@ answer to 3712's question; this ticket asks nothing new.
   when left out. `shuyi-crew check` refuses another value, naming it.
 - **`commands.user_facing`** (optional): the changed paths on its
   standard input, one a line; prints `yes` or `no`, any case.
-- **`land.merge`** (optional, `PullRequest` only; `check` refuses it
-  under `LocalMain`): has `{branch}`, and `{item}` if it wants it.
 - **The review rule, pure, in `shuyi-crew-plan`:** `review(level,
   facing, human) -> Review`, `facing` one of `Yes`, `No`, `Unknown`,
   `Review` one of `SignOff`, `Batch`, `None`, with a golden table over
@@ -144,28 +151,21 @@ answer to 3712's question; this ticket asks nothing new.
   3732's patch identity. Then:
   - `SignOff` under `LocalMain`: 3732's refusal, unless the journal
     holds the user's sign-off for that patch;
-  - `SignOff` under `PullRequest`: the push as today, no `land.merge`;
+  - `SignOff` under `PullRequest`: the push as today; 0131's merge
+    step doesn't run, and its `merge-held` says the review level holds
+    it;
   - `None` or `Batch` under `LocalMain`: `main` moves as today;
-  - `None` or `Batch` under `PullRequest`, with `land.merge` named and
-    a current standing yes: after the push, `land.merge` runs. Exit 0
-    writes `merge-asked { item, branch, commit }`; anything else keeps
-    its output, writes `merge-refused { item, branch, why }` and exits
-    1, a failed `land` that 3732's bound counts. The lock stays pushed
-    either way until the pull request merges or closes (0011, 3752).
-    Without a current standing yes, the push as today and a line saying
-    the pull request waits for the user and why.
-- **The standing yes.** `shuyi-crew level --review <level> --ack R<n>`
-  (3712's `level`, extended) writes `direction.review` as `level`
-  writes `control`. Lowering it below `engineer` on a `PullRequest`
-  project with `land.merge` posts the floor question `merge-green`
-  ("May pull requests whose checks pass merge into `<main>` without
-  you, at `<level>`?") through 3712's `ask`; only a yes with a user
-  `via` counts. Raising it to `engineer` writes `merge-green-withdrawn`
-  and needs no answer.
+  - `None` or `Batch` under `PullRequest`: 0131's merge step runs as
+    0131 wrote it (and does nothing on a project without `land.merge`).
+    A `merge-refused` is a failed `land` that 3732's bound counts.
+- **`shuyi-crew level --review <level> --ack R<n>`** (3712's `level`,
+  extended) writes `direction.review` as `level` writes `control`; no
+  floor question, as the change reaches `main` only through a merge the
+  user makes (Context).
 - **Plan and status.** An item whose last `review` says `SignOff` for
   its current patch, with no sign-off and not landed, is held with
   3732's code `human` (or `hands-off`). `status` shows the review level
-  in force, whether a standing yes holds, and each item waiting for a
+  in force, whether the project opted in to `land.merge`, and each item waiting for a
   review with its pull request.
 - **The course's end review** (director): 3732's end report lists the
   `Batch` items landed in the course as one review, each with its pull
@@ -176,9 +176,9 @@ answer to 3712's question; this ticket asks nothing new.
 - **The `conduct` skill:** when a pull request waits for review, tell
   the user once, in plain words, which change and where to look; never
   merge one by hand; never run `level` except on the user's word.
-- **Docs:** `docs/shuyi-crew-ron.md` (the three fields),
-  `docs/land.md` (*The review level*: the rule, the standing yes, the
-  host's own checks), `docs/live-state.md` (the four events).
+- **Docs:** `docs/shuyi-crew-ron.md` (the two fields),
+  `docs/land.md` (*The review level*: the rule, how it holds 0131's merge, the
+  host's own checks), `docs/live-state.md` (the `review` event).
 
 **Out (do not do):**
 - Any host API call or `gh` in Shuyi Crew's code: merging is
@@ -188,17 +188,17 @@ answer to 3712's question; this ticket asks nothing new.
 - Which order items land in: 0052. Follow-ups joining a course: 0055.
 - A per-area review override: `direction.overrides` stays 3712's, for
   questions.
-- This repository's own `shuyi-crew.ron`: 0022.
+- `land.merge`, its events and what it never merges: 0131. This
+  repository's own opt-in: 0132.
 
 ## Implementation steps
 
 1. `shuyi-crew-plan`: `Facing`, `Review`, `review()` and its golden
    table.
-2. The three `shuyi-crew.ron` fields and their checks.
-3. `land`: the classification, the `review` event, the four outcomes,
-   `land.merge` and its two events.
-4. `level --review`, the `merge-green` floor question and the
-   withdrawal; the standing yes's staleness.
+2. The two `shuyi-crew.ron` fields and their checks.
+3. `land`: the classification, the `review` event, and the four outcomes,
+   holding 0131's merge step where the level says so.
+4. `level --review`.
 5. `plan`, `status` and the end report; the `conduct` skill; 0045's
    fields (either order).
 6. The docs, the fixtures and the tests below.
@@ -207,13 +207,11 @@ answer to 3712's question; this ticket asks nothing new.
 
 - [ ] The golden table covers every level, `facing` and `human`, and
       an item with `human` set is `SignOff` in every row.
-- [ ] On a `PullRequest` fixture whose `land.merge` writes a marker
-      file: at `engineer` the marker is never written; at `one-shot`
-      with a standing yes recorded through a user surface it is written
-      once per green item and `merge-asked` is journaled; at
-      `one-shot` with a yes from a surface 3712 doesn't count, or with
-      none, it isn't written and `land` says the pull request waits for
-      the user.
+- [ ] On a `PullRequest` fixture whose `land.merge` (0131) writes a
+      marker file: at `engineer` the marker is never written and
+      `merge-held` names the review level; at `one-shot` it is written
+      once per green item and `merge-done` is journaled; without
+      `land.merge`, nothing is merged at any level.
 - [ ] At `designer`, an item whose `user_facing` prints `yes`, one whose
       command fails and one with no command are each pushed without a
       merge and held `human`; one that prints `no` is merged.
@@ -221,13 +219,10 @@ answer to 3712's question; this ticket asks nothing new.
       course's end review; an internal one is merged and doesn't.
 - [ ] A branch that changes `shuyi-crew.ron` to `review: one-shot` is a
       sign-off and isn't merged, at every level.
-- [ ] Changing `land.merge` or `land.main` after the yes, or lowering
-      the level again, leaves no current standing yes; raising to
-      `engineer` writes `merge-green-withdrawn`.
-- [ ] A `land.merge` that exits 1 writes `merge-refused`, exits 1 and
-      leaves the lock pushed; 3732's bound counts it.
+- [ ] A `land.merge` that exits 1 (0131's `merge-refused`) is a failed
+      `land` that 3732's bound counts.
 - [ ] Under `LocalMain`, `SignOff` items are refused without the patch's
-      sign-off and the rest land with no standing yes asked.
+      sign-off and the rest land with no question asked.
 - [ ] Hands-off (3732): an item the review level holds is worked, then
       held with code `hands-off` (under `PullRequest`, pushed and not
       merged) and listed in the end report; an item it doesn't hold
@@ -239,8 +234,8 @@ answer to 3712's question; this ticket asks nothing new.
 
 - Unit (golden table, `shuyi-crew-plan`): `review()`; the planner
   still builds without `std` and its `no_floats` test passes.
-- Integration: the marker fixture at each level, with and without a
-  standing yes, and the staleness cases; the `user_facing` answers
+- Integration: the marker fixture at each level, with and without
+  `land.merge`; the `user_facing` answers
   (`yes`, `no`, failing, absent, garbage); the branch that lowers its
   own review; a refused merge; `check`'s refusals.
 
