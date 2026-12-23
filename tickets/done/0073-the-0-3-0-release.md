@@ -5,10 +5,10 @@ type: infra
 milestone: "0.3.0"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117", "0142", "0143", "0180", "0181", "0137", "0175", "0182", "0183", "0186", "0192", "0127", "0196", "0193", "0195"]
 nick_input: setup
-completed:
+completed: 2026-12-23
 ---
 
 # 0073 — Release 0.3.0
@@ -126,34 +126,53 @@ that ticket's, not this one's.
 
 ## Acceptance criteria
 
-- [ ] Both crates are on crates.io at `0.3.0`, and `cargo install
+- [x] Both crates are on crates.io at `0.3.0`, and `cargo install
       shuyi-crew --version 0.3.0 --locked` installs a `shuyi-crew` whose
       `--version` prints `0.3.0`.
 - [x] `CHANGELOG.md` has a `0.3.0` section naming its tickets.
-- [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
-- [ ] The tag `v0.3.0` and its GitHub release exist, and the release's
+- [x] `ci.yml` and `engine-profile.yml` passed on the released commit.
+- [x] The tag `v0.3.0` and its GitHub release exist, and the release's
       `notify-dependents.yml` run passed.
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace`, `cargo test --workspace --doc` and `cargo deny check` pass.
 
 ## Tests required
 
 - The dry runs, in the completion notes.
 
-## Progress
-
-- Step 1 is done: both crates, `shuyi-crew`'s requirement on the planner
-  and Studio's three manifests are at `0.3.0` (a test holds each
-  manifest to the crate's version), and `CHANGELOG.md` has its `0.3.0`
-  section.
-- Left: steps 2 to 4. The publish, the tag and the release are Nick's to
-  run or allow. Until the crates are published, Studio on `main` names a
-  version crates.io doesn't have, so its band's *Update* button fails.
-
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-deviations, notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done in two PRs, `[0073] Release 0.3.0 …` (#153) and the pointer's.
+
+- **#153** set both crates, `shuyi-crew`'s requirement on the planner and
+  Studio's three plugin manifests to `0.3.0`, and turned the changelog's
+  `Unreleased` into `0.3.0`, with a line for each ticket since 0.2.0 that
+  changes either crate or Studio, and what was tried for real and what
+  wasn't.
+- **Dry runs:** step 1's note.
+- **Green on the released commit, `393d626271`** (#153's merge):
+  `ci.yml` (run 51219354786) and `engine-profile.yml` run by hand (run
+  51219375853).
+- **Publish:** both crates from `393d626271` on 2026-12-23 UTC
+  (`shuyi-crew-plan` 02:13, `shuyi-crew` 02:14); both crates'
+  `.cargo_vcs_info.json` name that commit, and `cargo install shuyi-crew
+  --version 0.3.0 --locked` into a scratch root printed 0.3.0.
+- **Tag and release:** the annotated tag `v0.3.0` is on `393d626271`, and
+  the GitHub release *0.3.0: one chat conducts a course, with Shuyi
+  Studio beside it* carries the changelog's section. Its
+  `notify-dependents.yml` run (51228768683) passed and started
+  `crew-watch.yml` in `ibasho-corp/shuyi-engine` with that commit.
+- **The pointer's PR** names Studio at `v0.3.0` as a `git-subdir` source.
+  `docs/releasing.md` now lists Studio's manifests in step 1 and no
+  longer speaks of a time before the first release, and
+  `crates/shuyi-crew/tests/hook.rs` asks for a `git-subdir` source in
+  place of `./studio`. CI's `test` job now fetches the release tags:
+  without them `this_repository_s_marketplace_passes` asked for
+  `./studio` and failed on the pointer's first push.
+- **The new source, tried:** with a scratch `CLAUDE_CONFIG_DIR`, Claude
+  Code 2.1.353 added the marketplace from this branch and installed
+  `shuyi-studio` 0.3.0 from commit `393d626271`. Codex and Grok Build
+  read the same manifest and neither is installed here, so whether each
+  takes a `git-subdir` source is unseen (0140, 0162).
+
+Follow-ups: 0140, 0162 (each also installs Studio from the marketplace as
+it now is, in a real Codex and Grok Build).
