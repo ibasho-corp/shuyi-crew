@@ -381,15 +381,16 @@ pub enum Kind {
         worker: String,
     },
     /// The local `main`'s commit `commit` pushed to `origin`: `started`
-    /// (the floor answer used, before git runs), then `pushed` or `failed`.
+    /// (the floor answer used, before git runs), then `pushed`, `failed`, or
+    /// `unknown` when `origin` couldn't say whether it arrived.
     PushMain {
         /// The commit pushed.
         commit: String,
         /// The branch pushed: a push of it uses only the answers for it.
         target: String,
-        /// `started`, `pushed` or `failed`.
+        /// `started`, `pushed`, `failed` or `unknown`.
         state: String,
-        /// Why it failed, if it did.
+        /// Why it failed, or may have.
         why: Option<String>,
     },
     /// A successor session took over the open start `start`, with the

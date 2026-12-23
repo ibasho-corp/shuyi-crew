@@ -179,7 +179,13 @@ program runs them in order and journals each:
      descends from its pushed tip (step 2 merges rather than rewrite
      it), and the lock's pushed record is a child of the record it
      replaces; the leases stay, a compare-and-swap over
-     fast-forwards;
+     fast-forwards. Where the clone has a pre-push hook, the push has
+     `deadlines.push_secs` for it, 20 minutes by default, and says once
+     when it has waited longer than a network call may
+     ([`shuyi-crew-ron.md`](shuyi-crew-ron.md), *Deadlines*). A push that
+     fails or is stopped may have arrived: the lock and the branch on
+     `origin` say, and only when they don't is it one that "may or may
+     not have reached" `origin`;
    - on the local `main` (`land.to: LocalMain`, the default, a game):
      `main` is moved to the branch by compare-and-swap, so no other branch
      ever moves, and the lock is let go of. The worktree that has `main`
@@ -507,9 +513,14 @@ branch began. Under the
 journal's lock, `push-main` first reserves the yes, a `push-main` event
 `started` naming the commit; only then does git push that commit (not
 the branch, which a landing may move meanwhile), and a second event says
-`pushed` or `failed`. So one yes is one push, even for two at once, or
-for one whose outcome never reached the journal. A push that fails
-leaves the local `main` as it is: the queue goes on from it.
+`pushed`, `failed` or `unknown`. So one yes is one push, even for two at
+once, or for one whose outcome never reached the journal. The push runs
+the project's pre-push hook under `deadlines.push_secs`, as `land`'s does.
+When it reports a failure or is stopped, `origin`'s `main` is read: with
+the commit on it, the push is `pushed`; without, `failed`; and when it
+can't be read, `unknown`, the message saying the push may or may not have
+reached `origin` (ticket 0198). A push that fails leaves the local `main`
+as it is: the queue goes on from it.
 
 ## The journal
 
@@ -535,7 +546,8 @@ Every step is an event ([`live-state.md`](live-state.md)):
   each
   with `ok`, a command's exit `code`, its `log`, and the `commit` it
   made or moved to;
-- `floor`, and `push-main` (`started`, then `pushed` or `failed`);
+- `floor`, and `push-main` (`started`, then `pushed`, `failed` or
+  `unknown`);
 - `detached-start` and `detached-finish` (ticket 0142): a landing
   started with `--detach`, and its own end with its exit `code`.
 

@@ -8,6 +8,13 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+- A push that runs the project's pre-push hook (`land`'s, `push-main`'s)
+  has a deadline of its own, `deadlines.push_secs`, 1200 s by default, and
+  says when it waits longer than a network call may. One stopped at its
+  deadline names the field and the hook, leaves no process of the hook
+  behind, and `push-main` reads `origin` before it says whether the push
+  arrived (0198).
+
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
 One session sets a course and runs its tickets and their blockers in

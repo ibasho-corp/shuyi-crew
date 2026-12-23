@@ -8,6 +8,10 @@
 //! "absent" or "gone", never a release. [`is_timed_out`] tells it from any
 //! other error, wherever it was wrapped.
 //!
+//! A push that runs the project's pre-push hook has a deadline of its own
+//! ([`hooked_push`], ticket 0198): the hook may build and test, and what it
+//! started is stopped with it, even a process whose parent has ended.
+//!
 //! The deadlines are a project's (`shuyi-crew.ron`'s `deadlines`), set
 //! once for the process by [`set`]; until then, and without a file,
 //! [`Deadlines::DEFAULT`]'s. Each default is sized from measured durations
@@ -15,7 +19,7 @@
 
 use std::io::Read as _;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -24,6 +28,8 @@ use std::time::{Duration, Instant};
 pub struct Deadlines {
     /// A network git call: `push`, `fetch`, `ls-remote`.
     pub network_git: u64,
+    /// A push that runs the project's pre-push hook ([`hooked_push`]).
+    pub push: u64,
     /// A project command that answers a question (`items`, `footprint`,
     /// `conflicts`, `resources`, ...).
     pub command: u64,
@@ -39,6 +45,7 @@ impl Deadlines {
     /// provenance is `docs/shuyi-crew-ron.md`'s *Deadlines*.
     pub const DEFAULT: Self = Self {
         network_git: 60,
+        push: 1200,
         command: 600,
         checks: 3600,
         lock_wait: 120,
@@ -46,6 +53,7 @@ impl Deadlines {
 }
 
 static NETWORK_GIT: AtomicU64 = AtomicU64::new(Deadlines::DEFAULT.network_git);
+static PUSH: AtomicU64 = AtomicU64::new(Deadlines::DEFAULT.push);
 static COMMAND: AtomicU64 = AtomicU64::new(Deadlines::DEFAULT.command);
 static CHECKS: AtomicU64 = AtomicU64::new(Deadlines::DEFAULT.checks);
 static LOCK_WAIT: AtomicU64 = AtomicU64::new(Deadlines::DEFAULT.lock_wait);
@@ -53,6 +61,7 @@ static LOCK_WAIT: AtomicU64 = AtomicU64::new(Deadlines::DEFAULT.lock_wait);
 /// Sets this process's deadlines: the project's, once its file is read.
 pub fn set(deadlines: Deadlines) {
     NETWORK_GIT.store(deadlines.network_git, Ordering::SeqCst);
+    PUSH.store(deadlines.push, Ordering::SeqCst);
     COMMAND.store(deadlines.command, Ordering::SeqCst);
     CHECKS.store(deadlines.checks, Ordering::SeqCst);
     LOCK_WAIT.store(deadlines.lock_wait, Ordering::SeqCst);
@@ -62,6 +71,7 @@ pub fn set(deadlines: Deadlines) {
 pub fn get() -> Deadlines {
     Deadlines {
         network_git: NETWORK_GIT.load(Ordering::SeqCst),
+        push: PUSH.load(Ordering::SeqCst),
         command: COMMAND.load(Ordering::SeqCst),
         checks: CHECKS.load(Ordering::SeqCst),
         lock_wait: LOCK_WAIT.load(Ordering::SeqCst),
@@ -106,6 +116,39 @@ pub fn output(command: &mut Command, secs: u64, name: &str) -> Result<Output, St
 /// the answer may not be whole.
 pub fn collect(mut child: Child, secs: u64, name: &str) -> Result<Output, String> {
     let end = Instant::now() + Duration::from_secs(secs);
+    gather(&mut child, end, name, &mut || ()).map_err(|short| match short {
+        Short::Failed(why) => why,
+        Short::Late => {
+            // One that has ended is reaped, and its id may be another's.
+            if running(&mut child) {
+                stop(&mut child);
+            }
+            timed_out(secs, name)
+        }
+    })
+}
+
+/// Why a bounded call gave no output.
+enum Short {
+    /// Its deadline passed; nothing is stopped yet.
+    Late,
+    /// It can't be waited for: the reason.
+    Failed(String),
+}
+
+/// Whether `child` still runs.
+fn running(child: &mut Child) -> bool {
+    !matches!(child.try_wait(), Ok(Some(_)))
+}
+
+/// Waits for `child` and reads its pipes until `end`, calling `tick` all
+/// the while; it stops nothing.
+fn gather(
+    child: &mut Child,
+    end: Instant,
+    name: &str,
+    tick: &mut dyn FnMut(),
+) -> Result<Output, Short> {
     // Each pipe is read by its own thread, so a child that fills one never
     // waits on us; a reader left blocked past the deadline is let go of.
     let (sent, read) = mpsc::channel();
@@ -132,12 +175,20 @@ pub fn collect(mut child: Child, secs: u64, name: &str) -> Result<Output, String
         }
     }
     drop(sent);
-    let status = wait_until(&mut child, end, secs, name)?;
+    let status = ended(child, end, name, tick)?;
     let mut streams = [Vec::new(), Vec::new()];
     for _ in 0..readers {
-        match read.recv_timeout(end.saturating_duration_since(Instant::now())) {
-            Ok((i, bytes)) => streams[i] = bytes,
-            Err(_) => return Err(timed_out(secs, name)),
+        loop {
+            tick();
+            let left = end.saturating_duration_since(Instant::now());
+            match read.recv_timeout(left.min(Duration::from_millis(250))) {
+                Ok((i, bytes)) => {
+                    streams[i] = bytes;
+                    break;
+                }
+                Err(_) if Instant::now() < end => {}
+                Err(_) => return Err(Short::Late),
+            }
         }
     }
     let [stdout, stderr] = streams;
@@ -151,32 +202,36 @@ pub fn collect(mut child: Child, secs: u64, name: &str) -> Result<Output, String
 /// Waits for `child` for at most `secs` seconds; past them it is stopped
 /// ([`stop`]) and that is [`timed_out`]'s error.
 pub fn wait(child: &mut Child, secs: u64, name: &str) -> Result<ExitStatus, String> {
-    wait_until(
-        child,
-        Instant::now() + Duration::from_secs(secs),
-        secs,
-        name,
-    )
+    let end = Instant::now() + Duration::from_secs(secs);
+    ended(child, end, name, &mut || ()).map_err(|short| match short {
+        Short::Failed(why) => why,
+        Short::Late => {
+            stop(child);
+            timed_out(secs, name)
+        }
+    })
 }
 
-fn wait_until(
+/// Waits for `child` until `end`, calling `tick` all the while; it stops
+/// nothing.
+fn ended(
     child: &mut Child,
     end: Instant,
-    secs: u64,
     name: &str,
-) -> Result<ExitStatus, String> {
+    tick: &mut dyn FnMut(),
+) -> Result<ExitStatus, Short> {
     let mut pause = Duration::from_millis(1);
     loop {
         if let Some(status) = child
             .try_wait()
-            .map_err(|e| format!("{name} can't be waited for: {e}"))?
+            .map_err(|e| Short::Failed(format!("{name} can't be waited for: {e}")))?
         {
             return Ok(status);
         }
+        tick();
         let now = Instant::now();
         if now >= end {
-            stop(child);
-            return Err(timed_out(secs, name));
+            return Err(Short::Late);
         }
         std::thread::sleep(pause.min(end - now));
         pause = (pause * 2).min(Duration::from_millis(50));
@@ -210,6 +265,313 @@ pub fn stop(child: &mut Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Set on a push that runs the project's hook, so everything the hook
+/// starts inherits it: a mark that is still there once a process's parent
+/// has ended. It holds the marks of the pushes it runs inside, `:` between.
+const PUSH_MARK: &str = "SHUYI_CREW_PUSH";
+
+/// How long a stopped push's processes are stopped again and again before
+/// those still there are told as left.
+const STOPPING: Duration = Duration::from_secs(30);
+
+/// A Ctrl-C the push that runs hasn't been told of yet ([`interrupt`]).
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Passes a Ctrl-C on to the push that runs: for a program that handles
+/// Ctrl-C itself. It matters where the push has a process group of its own
+/// (macOS), which the terminal's Ctrl-C doesn't reach.
+pub fn interrupt() {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+/// Runs `push`, a git push that runs the project's pre-push hook, named
+/// `name`, for at most `deadlines.push_secs` (ticket 0198). Once it has run
+/// for `deadlines.network_git_secs` it says once, on standard error, what
+/// it may be waiting for and until when. Past its deadline git and every
+/// process the hook started are stopped, and the error is [`timed_out`]'s,
+/// naming the field and the hook, and each process it couldn't stop.
+pub fn hooked_push(push: &mut Command, name: &str) -> Result<Output, String> {
+    let limits = get();
+    let mark = format!("{:x}-{:016x}", std::process::id(), nonce());
+    let marks = match std::env::var(PUSH_MARK) {
+        Ok(outer) => format!("{outer}:{mark}"),
+        Err(_) => mark.clone(),
+    };
+    push.env(PUSH_MARK, marks)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    group::lead(push);
+    let start = Instant::now();
+    let end = start + Duration::from_secs(limits.push);
+    let mut child = push
+        .spawn()
+        .map_err(|e| format!("{name} didn't start: {e}"))?;
+    let pid = child.id();
+    let mut notice =
+        (limits.network_git < limits.push).then(|| start + Duration::from_secs(limits.network_git));
+    let mut tick = || {
+        if INTERRUPTED.swap(false, Ordering::SeqCst) {
+            group::interrupt(pid);
+        }
+        if notice.is_some_and(|at| Instant::now() >= at) {
+            notice = None;
+            eprintln!(
+                "shuyi-crew: the push has run for {}s: the project's pre-push hook may still be \
+                 running; waiting for it until {} (`deadlines.push_secs`, {}s in all)",
+                limits.network_git,
+                clock(end.saturating_duration_since(Instant::now())),
+                limits.push
+            );
+        }
+    };
+    gather(&mut child, end, name, &mut tick).map_err(|short| match short {
+        Short::Failed(why) => why,
+        Short::Late => format!(
+            "{} (its limit is `deadlines.push_secs`: the project's pre-push hook runs inside \
+             it){}",
+            timed_out(limits.push, name),
+            stop_marked(&mut child, &mark)
+        ),
+    })
+}
+
+/// The time of day `left` from now, in UTC.
+fn clock(left: Duration) -> String {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| (t + left).as_secs())
+        % 86_400;
+    format!("{:02}:{:02}:{:02} UTC", at / 3600, at / 60 % 60, at % 60)
+}
+
+/// A random number: `RandomState`'s keys come from the system's randomness.
+fn nonce() -> u64 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+}
+
+/// Whether the environment entry `entry` holds `mark` among its marks.
+fn marked(entry: &std::ffi::OsStr, mark: &str) -> bool {
+    entry
+        .to_str()
+        .and_then(|e| e.split_once('='))
+        .is_some_and(|(name, marks)| name == PUSH_MARK && marks.split(':').any(|m| m == mark))
+}
+
+/// The processes known to come of a push, each with its start: an ended
+/// one's id still names it as a parent on Windows.
+#[derive(Default)]
+struct Known(Vec<(u32, u64)>);
+
+impl Known {
+    fn has(&self, p: &Proc) -> bool {
+        self.0.contains(&(p.pid, p.started))
+    }
+
+    fn add(&mut self, p: &Proc) {
+        if !self.has(p) {
+            self.0.push((p.pid, p.started));
+        }
+    }
+
+    /// Adds what the known ones started, and what those did.
+    fn grow(&mut self, me: u32, procs: &[Proc]) {
+        let mut i = 0;
+        while i < self.0.len() {
+            let (pid, started) = self.0[i];
+            i += 1;
+            // An id another process has now says nothing of its children.
+            if procs.iter().any(|p| p.pid == pid && p.started != started) {
+                continue;
+            }
+            for p in procs {
+                if p.parent == Some(pid) && p.started >= started && p.pid != me {
+                    self.add(p);
+                }
+            }
+        }
+    }
+}
+
+/// Stops `child`, a push started with `mark`, and every process that came
+/// of it: those its parent chain leads to, those that carry the mark (one
+/// whose parent has ended has no chain left) and its process group where it
+/// leads one. It looks again until two looks find none, so one started
+/// meanwhile is stopped too. Git goes first: a hook whose command was
+/// stopped could go on and succeed, and git would push. What it couldn't
+/// stop, for the push's error; empty when nothing is left.
+fn stop_marked(child: &mut Child, mark: &str) -> String {
+    let (root, me) = (child.id(), std::process::id());
+    let end = Instant::now() + STOPPING;
+    let mut known = Known::default();
+    let mut root_runs = running(child);
+    let mut quiet = 0;
+    loop {
+        let table = marked_table(mark);
+        let procs: Vec<Proc> = table.iter().map(|(p, _)| *p).collect();
+        if root_runs {
+            root_runs = false;
+            if let Some(p) = procs.iter().find(|p| p.pid == root) {
+                known.add(p);
+            }
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        for (p, _) in table.iter().filter(|(_, has_mark)| *has_mark) {
+            known.add(p);
+        }
+        known.grow(me, &procs);
+        let left: Vec<u32> = procs
+            .iter()
+            .filter(|p| p.pid != root && known.has(p))
+            .map(|p| p.pid)
+            .collect();
+        if table.is_empty() {
+            group::kill(root);
+            return "; the processes it started couldn't be looked for, and may still run"
+                .to_owned();
+        }
+        if left.is_empty() && !group::alive(root) {
+            quiet += 1;
+            if quiet == 2 {
+                return String::new();
+            }
+        } else {
+            quiet = 0;
+            if Instant::now() >= end {
+                let ids: Vec<String> = left.iter().map(u32::to_string).collect();
+                return if ids.is_empty() {
+                    format!("; processes it started, of group {root}, couldn't be stopped")
+                } else {
+                    format!(
+                        "; processes it started couldn't be stopped: {}",
+                        ids.join(", ")
+                    )
+                };
+            }
+            group::kill(root);
+            kill_each(&left);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The processes that run now, each with whether it carries `mark`; none
+/// when the table can't be read. One that has ended and waits for its
+/// parent to read its status (a zombie) doesn't run.
+fn marked_table(mark: &str) -> Vec<(Proc, bool)> {
+    use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, UpdateKind};
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+    );
+    system
+        .processes()
+        .iter()
+        .filter(|(_, p)| !matches!(p.status(), ProcessStatus::Zombie | ProcessStatus::Dead))
+        .map(|(pid, p)| {
+            (
+                Proc {
+                    pid: pid.as_u32(),
+                    parent: p.parent().map(sysinfo::Pid::as_u32),
+                    started: p.start_time(),
+                },
+                p.environ().iter().any(|e| marked(e, mark)),
+            )
+        })
+        .collect()
+}
+
+/// Kills each process of `pids`. On Windows one `taskkill` takes them all:
+/// sysinfo starts one for each, slow on a loaded machine.
+#[cfg(windows)]
+fn kill_each(pids: &[u32]) {
+    for some in pids.chunks(100) {
+        let mut kill = Command::new("taskkill.exe");
+        kill.arg("/F").stdin(Stdio::null());
+        for pid in some {
+            kill.args(["/PID", &pid.to_string()]);
+        }
+        let _ = output(&mut kill, STOPPING.as_secs(), "`taskkill`");
+    }
+}
+
+/// Kills each process of `pids`.
+#[cfg(not(windows))]
+fn kill_each(pids: &[u32]) {
+    if let Ok(mut system) = sysinfo::System::new() {
+        let pids: Vec<sysinfo::Pid> = pids.iter().map(|p| sysinfo::Pid::from_u32(*p)).collect();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
+        for pid in &pids {
+            if let Some(p) = system.process(*pid) {
+                p.kill();
+            }
+        }
+    }
+}
+
+/// A push's own process group, where the mark alone doesn't find what it
+/// started: macOS hides the environment of its own programs (`/bin/sh`,
+/// `/bin/sleep`), and a process keeps its group when its parent ends.
+#[cfg(all(unix, not(target_os = "linux")))]
+mod group {
+    use std::process::{Command, Output, Stdio};
+
+    /// Makes `push` the leader of a new group once started.
+    pub fn lead(push: &mut Command) {
+        use std::os::unix::process::CommandExt as _;
+        push.process_group(0);
+    }
+
+    fn shell(line: &str) -> Option<Output> {
+        let mut sh = Command::new("sh");
+        sh.args(["-c", line]).stdin(Stdio::null());
+        super::output(&mut sh, 30, "`sh`").ok()
+    }
+
+    pub fn kill(leader: u32) {
+        shell(&format!("kill -KILL -- -{leader}"));
+    }
+
+    /// The Ctrl-C the terminal would have sent it.
+    pub fn interrupt(leader: u32) {
+        shell(&format!("kill -INT -- -{leader}"));
+    }
+
+    /// Whether a process of the group runs, a zombie not being one.
+    pub fn alive(leader: u32) -> bool {
+        match shell("ps -A -o pgid=,stat=") {
+            Some(out) if out.status.success() => {
+                let leader = leader.to_string();
+                String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+                    let mut words = l.split_whitespace();
+                    words.next() == Some(leader.as_str())
+                        && words.next().is_some_and(|s| !s.starts_with('Z'))
+                })
+            }
+            _ => shell(&format!("kill -0 -- -{leader}")).is_some_and(|o| o.status.success()),
+        }
+    }
+}
+
+/// Linux and Windows show a process's environment, so the mark finds what
+/// a push started, and the push stays in the terminal's group.
+#[cfg(not(all(unix, not(target_os = "linux"))))]
+mod group {
+    pub const fn lead(_push: &mut std::process::Command) {}
+    pub const fn kill(_leader: u32) {}
+    pub const fn interrupt(_leader: u32) {}
+    pub const fn alive(_leader: u32) -> bool {
+        false
+    }
 }
 
 /// A process of a snapshot of the process table.
@@ -275,10 +637,38 @@ mod tests {
     #[test]
     fn the_defaults_are_each_at_least_one_second() {
         let d = Deadlines::DEFAULT;
-        for secs in [d.network_git, d.command, d.checks, d.lock_wait] {
+        for secs in [d.network_git, d.push, d.command, d.checks, d.lock_wait] {
             assert!(secs >= 1);
         }
         assert!(d.command <= d.checks, "a question answers before a build");
+        assert!(d.network_git < d.push, "a push also runs the hook");
+    }
+
+    // Ticket 0198: a push run inside another push's hook (a hook that runs
+    // this crate's tests, say) carries both marks, and each finds it.
+    #[test]
+    fn a_mark_is_found_among_the_marks_of_the_pushes_around_it() {
+        let entry = std::ffi::OsString::from(format!("{PUSH_MARK}=1-aa:2-bb"));
+        assert!(marked(&entry, "1-aa") && marked(&entry, "2-bb"));
+        assert!(!marked(&entry, "2-b"));
+        assert!(!marked(std::ffi::OsStr::new("OTHER=1-aa"), "1-aa"));
+    }
+
+    // Ticket 0198: the walk from the processes known of a push goes on past
+    // an ended one, and never through an id another process has now.
+    #[test]
+    fn what_a_known_process_started_is_known_once_it_has_ended() {
+        let mut known = Known(vec![(10, 100), (20, 100)]);
+        // 10 has ended, leaving 11, which started 12; 20's id is reused by
+        // a later process, whose child 21 isn't the push's.
+        let table = [
+            proc(11, 10, 101),
+            proc(12, 11, 102),
+            proc(20, 1, 150),
+            proc(21, 20, 151),
+        ];
+        known.grow(1, &table);
+        assert_eq!(known.0, [(10, 100), (20, 100), (11, 101), (12, 102)]);
     }
 
     // Guard of ticket 0024: no process this crate starts is waited for

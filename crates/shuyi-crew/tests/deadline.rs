@@ -409,6 +409,15 @@ fn a_claim_whose_push_stalls_times_out_and_refuses_the_commit() {
         },
     );
     git(&main, &["remote", "add", "origin", &url]);
+    // A pre-push hook a claim's push skips, so it has no more time for it
+    // (ticket 0198).
+    let hooks = main.join(".git").join("own-hooks");
+    fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(hooks.join("pre-push"), "#!/bin/sh\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
+    git(
+        &main,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
+    );
     let a = worktree(&main, "a");
     stage_rules(&a, "two, by a");
 
@@ -416,6 +425,8 @@ fn a_claim_whose_push_stalls_times_out_and_refuses_the_commit() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = stderr(&out);
     assert!(err.contains("timed out after 2s: `git push"), "{err}");
+    assert!(err.contains("`deadlines.network_git_secs`"), "{err}");
+    assert!(!err.contains("push_secs"), "{err}");
     assert!(err.contains("the commit is refused"), "{err}");
     // Nothing is claimed: no claim event, and no claim held.
     assert_eq!(of_kind(&events(&main), "claim").len(), 0);

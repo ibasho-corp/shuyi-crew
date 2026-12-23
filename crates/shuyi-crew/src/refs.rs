@@ -121,6 +121,33 @@ pub fn listed(root: &Path, name: &str) -> Result<Option<String>, String> {
     Ok(exact(list(root, name)?, name))
 }
 
+/// Whether the ref `name` on [`REMOTE`] holds `commit`: at it, or at one
+/// that descends from it, fetched without writing a ref when this clone
+/// doesn't have it. An error when that can't be read.
+pub fn holds(root: &Path, name: &str, commit: &str) -> Result<bool, String> {
+    let Some(now) = listed(root, name)? else {
+        return Ok(false);
+    };
+    if now == commit {
+        return Ok(true);
+    }
+    let args = ["merge-base", "--is-ancestor", commit, &now];
+    let mut out = git::run(root, &args)?;
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        fetch_commits(root, &[name.to_owned()])?;
+        out = git::run(root, &args)?;
+    }
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "`git {}` failed: {}",
+            args.join(" "),
+            git::reason(&out)
+        )),
+    }
+}
+
 /// The commit of the ref named exactly `name` among `found`.
 fn exact(found: Vec<(String, String)>, name: &str) -> Option<String> {
     found
