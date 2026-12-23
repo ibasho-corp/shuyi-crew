@@ -1506,7 +1506,9 @@ fn ignored_matching(dir: &Path, specs: &[String]) -> Result<Vec<String>, String>
 
 /// Every path the worktree `root` would commit: staged, modified tracked,
 /// and untracked but not ignored, both sides of a rename (`git status
-/// --porcelain --untracked-files=all`).
+/// --porcelain --untracked-files=all`). During a merge, a path staged as
+/// the merged branch has it, and not changed since, is no work of this
+/// branch, and is left out (ticket 0145).
 pub fn worktree_paths(root: &Path) -> Result<Vec<String>, String> {
     let args = [
         "status",
@@ -1523,17 +1525,29 @@ pub fn worktree_paths(root: &Path) -> Result<Vec<String>, String> {
             git::reason(&out)
         ));
     }
-    Ok(porcelain_paths(&String::from_utf8_lossy(&out.stdout)))
+    let merging = git::Merging::of(root)?;
+    Ok(porcelain_paths(
+        &String::from_utf8_lossy(&out.stdout),
+        |xy, path| {
+            // Staged, with nothing in the worktree on top of it.
+            !xy.starts_with([' ', '?'])
+                && xy.ends_with(' ')
+                && merging.as_ref().is_some_and(|m| m.brings(path))
+        },
+    ))
 }
 
-/// The paths of `git status --porcelain=v1 -z`'s entries: `XY path`, a
-/// rename's or a copy's original path in the next field.
-fn porcelain_paths(text: &str) -> Vec<String> {
+/// The paths of `git status --porcelain=v1 -z`'s entries, `XY path`, a
+/// rename's or a copy's original path in the next field, but the entries
+/// `left_out` says to skip.
+fn porcelain_paths(text: &str, left_out: impl Fn(&str, &str) -> bool) -> Vec<String> {
     let mut paths = Vec::new();
     let mut fields = text.split('\0').filter(|f| !f.is_empty());
     while let Some(entry) = fields.next() {
         let (xy, path) = (entry.get(..2).unwrap_or_default(), entry.get(3..));
-        if let Some(path) = path {
+        if let Some(path) = path
+            && !left_out(xy, path)
+        {
             paths.push(path.to_owned());
         }
         if xy.contains(['R', 'C'])
@@ -1811,7 +1825,7 @@ mod tests {
     fn porcelain_entries_give_every_path_a_commit_would_take() {
         let text = "M  staged.rs\0 M modified.rs\0?? new/u.rs\0R  to.rs\0from.rs\0";
         assert_eq!(
-            porcelain_paths(text),
+            porcelain_paths(text, |_, _| false),
             ["staged.rs", "modified.rs", "new/u.rs", "to.rs", "from.rs"]
         );
     }

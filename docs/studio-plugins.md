@@ -29,10 +29,14 @@ Engine's ADR-0187 §6).
    - Where `shuyi-crew` isn't installed, the hook can't print that
      line. In Claude Code each hook starts through the plugin's
      `hooks/rail.sh`, which then exits 0 and prints nothing, so no hook
-     fails (0115); the mod's `session.start` runs `shuyi-crew --version`
-     through `$.process`, and where a `shuyi-crew.ron` exists and the
-     CLI can't start, the band says which checks are off and offers the
-     one press that installs it. In Codex and Grok Build the harness
+     fails (0115). Where a `shuyi-crew.ron` exists, the mod looks for
+     the CLI (`shuyi-crew --version` through `$.process`) at
+     `session.start`, and again every 30 s until it runs and isn't older
+     than the plugin (0191). Where the system finds no such program, the
+     band says which checks are off and offers the one press that
+     installs it. Where it didn't answer (a timeout, a nonzero exit, any
+     other error), the band says that and why, with a *Look again* press
+     and no install. In Codex and Grok Build the harness
      reports a hook that fails to start (Codex in its TUI, Grok Build in
      its Hooks output channel), and that is the warning there.
    - A hook only refuses (`deny`) or adds context. It never allows,
@@ -405,10 +409,17 @@ repository with a `shuyi-crew.ron`:
   offers *Install Shuyi Crew <version>*, and one press runs `cargo
   install shuyi-crew --version <version> --locked`, the plugin's own
   version, as `$.process` (up to ten minutes); where it is older than
-  the plugin, *Update Shuyi Crew to <version>* does the same. The band
+  the plugin, *Update Shuyi Crew to <version>* does the same. Each press
+  looks first, and runs no cargo where `shuyi-crew` by then runs and
+  isn't older, or doesn't answer (0191). The band
   says it runs, names rustup.rs where cargo is missing, and shows
   cargo's last line where the install fails, with the press again. Once
-  it runs, the studio starts. The plugin's version moves with the
+  it runs, however it got there, the studio starts with no restart.
+  `/studio crew` shows the session's first and last look that didn't
+  find it running, each with its time and the system's own words. They
+  are kept in the mod's session state (`failedLooks`) alone, also once
+  it was found, and the command's answer is for the person only: it goes
+  in no request to the model. The plugin's version moves with the
   crate's (a test holds them equal).
 - **The plugin**: Claude Code leaves a third-party marketplace's
   auto-update off until it is turned on, and neither manifest can ask
