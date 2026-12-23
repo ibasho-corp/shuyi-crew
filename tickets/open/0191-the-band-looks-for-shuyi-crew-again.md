@@ -55,6 +55,15 @@ app's own `PATH` lacking Cargo's folder is possible too, but nothing
 points to it. The fix covers the first two; the third is truly "can't
 start it", and `installCrew` has words for it after an install.
 
+**It happened again, and that gap doesn't explain it.** On 2026-12-23 at
+about 00:38 the conductor's chat showed "Shuyi Crew isn't installed
+here" with "Install Shuyi Crew 0.3.0". Crew 0.3.0 had been installed at
+22:03 the evening before and answered `--version` in 0.4 s. The dev
+mod's files were last copied at 00:01, and the chat had been compacted at
+00:33. Which failure the look met is unconfirmed here too, and so is
+whether the compaction made the mod load and look again. Two sightings
+with no cause found is why the look's reason must be kept (In).
+
 **The band is also wrong about the checks.** `studio/hooks/rail.sh`
 looks for `shuyi-crew` at every call, so the checks before an edit and a
 commit come back by themselves once Crew is there. What stays off all
@@ -67,7 +76,8 @@ Not a cause: this repository's hand-off to the checkout's own build
 
 Builds on 0115 (the band's press). **Overlaps in files, not in
 behaviour:** 0179 changes the band's row of dots and leaves its notes
-rows alone, which are what this ticket changes. 0138 and 0190 also touch
+rows alone, which are what this ticket changes. 0197 is the pane that
+stays on an old reading once Crew was found. 0138 and 0190 also touch
 `register.tsx`. None is a blocker, and neither order is wrong: whoever
 lands second merges `main`.
 
@@ -84,6 +94,13 @@ None.
   missing (the system found no such program), or it didn't answer (a
   timeout, a nonzero exit, any other error). Only "missing" is called
   not installed.
+- **The reason is kept.** Each look that doesn't find Crew running keeps
+  the time, which of the two other answers it was, and what the system
+  gave: the error's own text, the exit code, or the timeout and how long
+  it waited, with the first look's kept beside the last one's. The band's
+  message says the reason in plain words, and the whole of it can be read
+  afterwards from the session, also once Crew was found. Where it is kept
+  is the worker's choice, said in the docs; it is never sent anywhere.
 - **It looks again.** While Crew is missing, didn't answer, or is older
   than the plugin, the mod looks again about every 30 s, one look at a
   time, and none while an install runs. Once Crew runs and isn't older,
@@ -143,6 +160,10 @@ None.
       turns the studio on.
 - [ ] "Shuyi Crew X is older than Shuyi Studio" goes away by itself once
       Crew is updated outside the session.
+- [ ] After a look that found no program, one that timed out and one that
+      exited nonzero, the kept reason tells the three apart with the time
+      and the system's own words, and is still there once a later look
+      found Crew (a test each).
 - [ ] Looks never overlap, none runs during an install, they stop once
       Crew runs and isn't older, and the refresh timer starts only once.
 - [ ] In a repository without a `shuyi-crew.ron` nothing looks for Crew
