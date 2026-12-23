@@ -14,6 +14,12 @@ One session sets a course and runs its tickets and their blockers in
 waves until nothing is ready. The first release that holds Shuyi Studio,
 the plugin that draws the course beside the chat and holds its claims.
 
+Tried for real: a course of seven tickets on Shuyi Engine, conducted end
+to end from Claude Code in the Claude desktop app, before the last fixes
+that run led to (0143). The Codex and Grok Build parts follow those
+programs' docs and our tests, and have not yet been checked in a real
+one (0140 and 0162 are open).
+
 ### `shuyi-crew`
 
 - A course (3732, `docs/course.md`): `shuyi-crew course <goal>` unfolds
