@@ -8,6 +8,14 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+### `shuyi-crew`
+
+- A merge of `main` into a run's branch claims only the branch's own
+  paths (0145): the commit's claim (`claim --staged`, and Shuyi Studio's
+  hook on `git commit`) leaves out each path staged as the merged branch
+  has it, so it holds nobody off those files and isn't refused for a run
+  that holds one.
+
 ### Shuyi Studio
 
 - The band looks for `shuyi-crew` again every 30 s while it is missing,
