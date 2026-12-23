@@ -256,3 +256,20 @@ export const LANDED_ROOMS: Snapshot = deskBoard([4, 2], [1, 6])
 
 /** A room of landed pieces only, beside a room of one desk (0153). */
 export const LANDED_ONLY: Snapshot = deskBoard([0, 1], [3, 0])
+
+/** The states the first six pieces of `courseOf` take. */
+const FIRST_STATES: RunState[] = ['landed', 'needs-you', 'working', 'waiting', 'queued', 'snag']
+
+/** A course of `count` pieces (0179): one in each state first, then mostly waiting, one in ten landed. */
+export function courseOf(count: number): Snapshot {
+  return {
+    ...SKETCH,
+    goal: 'A long course',
+    runs: Array.from({ length: count }, (_, i) =>
+      run(String(2000 + i), FIRST_STATES[i] ?? (i % 10 === 0 ? 'landed' : 'waiting'), 'Lighting', `Course piece ${i + 1}`),
+    ),
+    threads: [],
+    questions: 1,
+    groups: [{ name: 'Lighting', ready: 1, running: 1, waiting: count, landed: 1, line: null }],
+  }
+}

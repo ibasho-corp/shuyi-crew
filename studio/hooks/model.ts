@@ -133,6 +133,75 @@ export function landedLine(snapshot: Snapshot): string {
   return `${countStates(snapshot.runs).landed} of ${snapshot.runs.length} landed`
 }
 
+/** One drawn piece of the band's row (0179), its spaces in its text. */
+export type BandSegment =
+  | { kind: 'dot'; run: Run; text: string }
+  | { kind: 'count'; state: RunState; text: string; words: string }
+  | { kind: 'landed'; text: string }
+  | { kind: 'pill'; text: string }
+
+/** The band's width in columns where the surface gives none: the narrowest it is drawn for, 240 px (0179). */
+export const BAND_MIN = 32
+
+/** The columns the engine keeps at the band's right end, which `bodyColumns` leaves out and the viewport's don't. */
+const BAND_MARK = 5
+
+/**
+ * The band's width in columns (0179): the `bodyColumns` it is laid out in,
+ * never more than the surface's own; BAND_MIN where neither is given.
+ */
+export function bandColumns(bodyColumns: number | undefined, viewportColumns: number | undefined): number {
+  const given: number[] = []
+  if (bodyColumns !== undefined && bodyColumns > 0) given.push(bodyColumns)
+  if (viewportColumns !== undefined && viewportColumns > BAND_MARK) given.push(viewportColumns - BAND_MARK)
+  return given.length === 0 ? BAND_MIN : Math.min(...given)
+}
+
+/** How many columns `text` takes: one a character, the pill's hand two. */
+export function textColumns(text: string): number {
+  return [...text].reduce((sum, char) => sum + (char === '✋' ? 2 : 1), 0)
+}
+
+/**
+ * The row of pieces above the prompt and on the terminal pane (0179), in
+ * at most `columns`: a dot per piece while they fit, else a dot and a
+ * count per state that has pieces, else neither; then "N of M landed" and,
+ * where `hasPill` and something needs the person, the pill, cut to its
+ * hand and number before anything else is dropped. The counts go all at
+ * once, as a part of them would read as the whole. Where not even
+ * "N of M landed" fits, the row is empty.
+ */
+export function bandRow(snapshot: Snapshot, columns: number, hasPill: boolean): BandSegment[] {
+  const counts = countStates(snapshot.runs)
+  const asks = hasPill ? needsYou(snapshot) : 0
+  const bodies: BandSegment[][] = [
+    snapshot.runs.map(run => ({ kind: 'dot', run, text: '●' })),
+    LEGEND.filter(([state]) => counts[state] > 0).map(([state, word], i) => ({
+      kind: 'count',
+      state,
+      text: i === 0 ? '●' : ' ●',
+      words: ` ${counts[state]} ${word}`,
+    })),
+    [],
+  ]
+  const pills = asks > 0 ? [`✋ ${asks} needs you`, `✋ ${asks}`] : [null]
+  const line = landedLine(snapshot)
+  const rows = bodies.flatMap(body =>
+    pills.map((pill): BandSegment[] => [
+      ...body,
+      { kind: 'landed', text: `${body.length > 0 ? ' ' : ''}${line}${pill === null ? '' : ' '}` },
+      ...(pill === null ? [] : [{ kind: 'pill' as const, text: pill }]),
+    ]),
+  )
+  rows.push([{ kind: 'landed', text: line }])
+  return rows.find(row => rowColumns(row) <= columns) ?? []
+}
+
+/** How many columns a row takes. */
+export function rowColumns(row: readonly BandSegment[]): number {
+  return row.reduce((sum, s) => sum + textColumns(s.text) + (s.kind === 'count' ? textColumns(s.words) : 0), 0)
+}
+
 /** The cap's words beside today's goal. */
 export function capLine(cap: Cap | null): string | null {
   if (cap === null) return null

@@ -66,6 +66,8 @@ import {
   REFUSED,
   asksAutoUpdate,
   atWork,
+  bandColumns,
+  bandRow,
   capLine,
   crewNeed,
   crewVersion,
@@ -77,7 +79,6 @@ import {
   hasSession,
   installArgv,
   isOlder,
-  landedLine,
   lastLine,
   levelInForce,
   levelLine,
@@ -89,6 +90,7 @@ import {
   snagDraft,
   whyClosed,
 } from './model'
+import type { BandSegment } from './model'
 import { COMPACT_INSTRUCTIONS, compactsNow, isConductSkill } from './compact'
 
 /** The pane's id, and the command that opens it. */
@@ -706,6 +708,18 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
 let isStarting = false
 let hasOpenedPane = false
 
+/** A part of the row of pieces that takes no press (0179): a dot, a state's count or "N of M landed". */
+function rowText(Text: any, part: BandSegment, i: number) {
+  if (part.kind === 'dot') return <Text key={`dot-${i}`} color={COLOR[part.run.state]}>{part.text}</Text>
+  if (part.kind !== 'count') return <Text key="landed" dimColor>{part.text}</Text>
+  return (
+    <Text key={`count-${part.state}`}>
+      <Text color={COLOR[part.state]}>{part.text}</Text>
+      {part.words}
+    </Text>
+  )
+}
+
 // Every hook is registered here, at the top of `register` (0108): a hook
 // registered in another's body declares `$`, `e` and `next` again, which
 // Claude Code's checker refuses. Each one but `session.start` hands its
@@ -883,18 +897,19 @@ export const register: Register = on => {
       return notes.length === 1 && only !== undefined ? only : <Box flexDirection="column">{notes}</Box>
     }
     const asks = needsYou(now)
+    // One row, never wider than the band (0179).
+    const row = bandRow(now, bandColumns(e.props.bodyColumns, e.viewport?.columns), true)
+    if (row.length === 0 && notes.length === 0) return next(e)
     const dots = (
       <Box key="dots" flexDirection="row">
-        {now.runs.map((run: Run, i: number) => (
-          <Text key={`dot-${i}`} color={COLOR[run.state]}>
-            ●
-          </Text>
-        ))}
-        <Text dimColor> {landedLine(now)} </Text>
-        {asks > 0 && (
-          <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
-            <Text color={COLOR['needs-you']}>✋ {asks} needs you</Text>
-          </Button>
+        {row.map((part, i) =>
+          part.kind === 'pill' ? (
+            <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
+              <Text color={COLOR['needs-you']}>{part.text}</Text>
+            </Button>
+          ) : (
+            rowText(Text, part, i)
+          ),
         )}
       </Box>
     )
@@ -965,18 +980,15 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {head}
           <Box flexDirection="row">
-            {now.runs.map((run: Run, i: number) =>
-              atDesk(run) ? (
-                <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => press($, run, 'terminal', canOpen)}>
-                  <Text color={COLOR[run.state]}>●</Text>
+            {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
+              part.kind === 'dot' && atDesk(part.run) ? (
+                <Button key={`open-${part.run.item}`} plain label={runName(part.run)} onPress={() => press($, part.run, 'terminal', canOpen)}>
+                  <Text color={COLOR[part.run.state]}>{part.text}</Text>
                 </Button>
               ) : (
-                <Text key={`dot-${i}`} color={COLOR[run.state]}>
-                  ●
-                </Text>
+                rowText(Text, part, i)
               ),
             )}
-            <Text dimColor> {landedLine(now)}</Text>
           </Box>
           {whyLine}
           {now.groups.map((g, i) => (

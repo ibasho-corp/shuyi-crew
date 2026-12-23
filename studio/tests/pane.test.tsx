@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { LEVELS } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { BAND_MIN, LEVELS, bandColumns, bandRow, rowColumns, textColumns } from '../hooks/model'
+import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -396,6 +396,118 @@ test('with no course in force the band draws nothing on any surface (0110)', asy
     expect(await ui.find({ type: 'Button' })).toBe(undefined)
     await ui.unmount()
   }
+})
+
+/** A band's width in columns at so many pixels (0179): the pane's ratio, less no margin. */
+const columnsAt = (px: number) => Math.floor(px / PX_PER_COLUMN)
+
+/** The drawn words of the row of pieces, and that it is one row: a row Box of texts with no line break. */
+function rowWords(tree: any): string {
+  const words = (node: any): string =>
+    typeof node === 'string' || typeof node === 'number'
+      ? String(node)
+      : Array.isArray(node)
+        ? node.map(words).join('')
+        : node === null || typeof node !== 'object'
+          ? ''
+          : words(node.children ?? node.props?.children)
+  const find = (node: any): any => {
+    if (Array.isArray(node)) return node.map(find).find(found => found !== undefined)
+    if (node === null || typeof node !== 'object') return undefined
+    const below = find(node.children ?? node.props?.children)
+    if (below !== undefined) return below
+    return node.type === 'Box' && / landed/.test(words(node)) ? node : undefined
+  }
+  const row = find(tree)
+  expect(row?.props?.flexDirection).toBe('row')
+  expect(row?.props?.flexWrap).toBe(undefined)
+  const text = words(row)
+  expect(text).not.toMatch(/\n/)
+  return text
+}
+
+const COUNTED = '● 1 at work ● 1 needs you ● 536 waiting ● 1 snag ● 60 landed ● 1 queued'
+
+for (const [count, px, row] of [
+  [5, 240, '●●●●● 1 of 5 landed ✋ 1'],
+  [5, 900, '●●●●● 1 of 5 landed ✋ 1 needs you'],
+  [60, 240, '6 of 60 landed ✋ 1 needs you'],
+  [60, 900, `${'●'.repeat(60)} 6 of 60 landed ✋ 1 needs you`],
+  [600, 240, '60 of 600 landed ✋ 1 needs you'],
+  [600, 900, `${COUNTED} 60 of 600 landed ✋ 1 needs you`],
+] as const) {
+  test(`the band of ${count} pieces fits its one row at ${px} px (0179)`, async ($, on) => {
+    machine(on, { board: courseOf(count), ran: [], said: [] })
+    await start($)
+    const columns = columnsAt(px)
+    for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columns } } as any)
+      const tree = await ui.drawn()
+      expect(rowWords(tree)).toBe(row)
+      expect(textColumns(rowWords(tree))).toBeLessThanOrEqual(columns)
+      expect(await ui.find({ type: 'Button', key: 'needs' })).not.toBe(undefined)
+      expect(leaks(strings(tree))).toEqual([])
+      await ui.unmount()
+    }
+  })
+}
+
+test('with no course in force the band draws nothing at 240 and 900 px, on every surface (0179)', async ($, on) => {
+  machine(on, { board: NO_COURSE, ran: [], said: [] })
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  for (const px of [240, 900]) {
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columnsAt(px) } } as any)
+      expect(await ui.find({ type: 'Text' })).toBe(undefined)
+      expect(await ui.find({ type: 'Button' })).toBe(undefined)
+      await ui.unmount()
+    }
+  }
+})
+
+for (const [columns, row] of [[40, '60 of 600 landed'], [120, `${COUNTED} 60 of 600 landed`]] as const) {
+  test(`the terminal pane's row of 600 pieces fits ${columns} columns (0179)`, async ($, on) => {
+    machine(on, { board: courseOf(600), ran: [], said: [] })
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const tree = await ui.drawn()
+    expect(rowWords(tree)).toBe(row)
+    expect(textColumns(row)).toBeLessThanOrEqual(columns)
+    expect(leaks(strings(tree))).toEqual([])
+    await ui.unmount()
+  })
+}
+
+test('the row of pieces at 0, 10, 32 and 120 columns, and never wider than any width (0179)', () => {
+  const words = (count: number, columns: number, hasPill = true) =>
+    bandRow(courseOf(count), columns, hasPill)
+      .map(s => s.text + (s.kind === 'count' ? s.words : ''))
+      .join('')
+  for (const count of [5, 60, 600]) for (const columns of [0, 10]) expect(words(count, columns)).toBe('')
+  expect(words(5, 32)).toBe('●●●●● 1 of 5 landed ✋ 1')
+  expect(words(600, 32)).toBe('60 of 600 landed ✋ 1 needs you')
+  expect(words(600, 120)).toBe(`${COUNTED} 60 of 600 landed ✋ 1 needs you`)
+  // The pill is cut, then dropped, before "N of M landed".
+  expect(words(600, 21)).toBe('60 of 600 landed ✋ 1')
+  expect(words(600, 20)).toBe('60 of 600 landed')
+  expect(words(600, 15)).toBe('')
+  for (const count of [5, 60, 600]) {
+    for (let columns = 0; columns <= 140; columns++) {
+      for (const hasPill of [true, false]) expect(rowColumns(bandRow(courseOf(count), columns, hasPill))).toBeLessThanOrEqual(columns)
+    }
+  }
+})
+
+test('the band\'s width is its body\'s, never past the surface\'s, and the narrowest where neither is given (0179)', () => {
+  expect(bandColumns(80, undefined)).toBe(80)
+  expect(bandColumns(80, 60)).toBe(55)
+  expect(bandColumns(undefined, 100)).toBe(95)
+  expect(bandColumns(0, 0)).toBe(BAND_MIN)
+  expect(bandColumns(undefined, undefined)).toBe(BAND_MIN)
 })
 
 test('a course\'s board with no goal and no group: the band counts its pieces (0110)', async ($, on) => {

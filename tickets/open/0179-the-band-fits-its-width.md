@@ -112,21 +112,21 @@ rather see something else in their place.
 
 ## Acceptance criteria
 
-- [ ] At 240 px (32 columns) and 900 px (120 columns), with courses of
+- [x] At 240 px (32 columns) and 900 px (120 columns), with courses of
       5, 60 and 600 pieces, the band's drawn row is no wider than the
       band: the sum of its texts' widths (a `●` one column) is at most
       the width, and it is one row.
-- [ ] 5 pieces at both widths, and 60 at 900 px: one `●` per piece,
+- [x] 5 pieces at both widths, and 60 at 900 px: one `●` per piece,
       "N of M landed", and the pill when a piece needs you.
-- [ ] 600 pieces at both widths, and 60 at 240 px: no dot per piece; a
+- [x] 600 pieces at both widths, and 60 at 240 px: no dot per piece; a
       `●` with a count per state that has pieces where they fit, and
       always "N of M landed" and the pill when a piece needs you, unless
       the width can't hold even those (then the pill first).
-- [ ] No course in force: the band draws nothing at both widths, on
+- [x] No course in force: the band draws nothing at both widths, on
       every surface.
-- [ ] The terminal pane's dot row follows the same rule at 40 and 120
+- [x] The terminal pane's dot row follows the same rule at 40 and 120
       `bodyColumns` with 600 pieces.
-- [ ] No drawn string leaks an id, a branch or a path (the existing
+- [x] No drawn string leaks an id, a branch or a path (the existing
       `leaks` check).
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
@@ -142,6 +142,40 @@ rather see something else in their place.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
+The band and the terminal pane's row of dots now draw what one pure
+function, `bandRow` in `model.ts`, gives for the snapshot and a width in
+columns: the first of these that fits: a dot per piece; a dot and a count
+per state that has pieces; "N of M landed" alone; each with the pill.
+
+Choices a reader wouldn't expect:
+
+- **The pill has a short form**, its hand and number ("✋ 1"). At 32
+  columns, 5 dots, "1 of 5 landed" and "✋ 1 needs you" take 34, so the
+  criterion for 5 pieces at 240 px can't be met with the long one. The
+  short form comes before dropping the counts, and the pill goes only
+  when even the short one doesn't fit beside "N of M landed". Its button
+  keeps the whole label.
+- **The counts go all at once**, not longest first: the longest is mostly
+  the biggest, and what would be left reads as the whole course.
+- **The width is `props.bodyColumns`**, not `viewport.columns`: Claude
+  Code's types say it is the columns the band is laid out in, on every
+  surface, less the five it keeps for its own mark, beside a docked pane
+  too. The viewport's, less those five, only caps it, and 32 columns
+  (240 px) stand in where neither is given.
+- **Below "N of M landed"** the row is empty: nothing is cut in half.
+
+For Nick: what the desktop app passes as the width was read from its
+types, not seen in a real window, so the sign-off's narrow and wide look
+is the check of it.
+
+Guard: `studio/tests/pane.test.tsx`, "the row of pieces at 0, 10, 32 and
+120 columns, and never wider than any width (0179)", which tries every
+width from 0 to 140 for the band and the pane, and the drawn rows at 240
+and 900 px on each surface.
+
+Coordinated: told 0135, 0139, 0150, 0176, 0190, 0198 and 0199 before the
+first edit; 0190 and 0199 also edit `register.tsx` and `CHANGELOG.md`,
+0199 `pane.test.tsx`, and 0139 `CHANGELOG.md`, each in other places, with
+no order agreed.
+
+Follow-ups: none

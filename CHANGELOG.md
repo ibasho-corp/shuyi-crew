@@ -24,6 +24,9 @@ section (`docs/releasing.md`).
   not installed; one that didn't answer gets *Look again*. Every press
   looks first, so none installs over a Crew that runs, and `/studio crew`
   says why a look failed (0191).
+- The band above the prompt and the terminal pane's row of dots stay on
+  one line within their width: a dot per piece while they fit, otherwise
+  a count per state, or "N of M landed" alone where it is narrow (0179).
 
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
