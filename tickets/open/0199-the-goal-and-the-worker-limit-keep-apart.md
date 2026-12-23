@@ -107,17 +107,17 @@ never touch. Comment if you'd rather have the limit somewhere else.
 
 ## Acceptance criteria
 
-- [ ] With a goal of 120 characters or more, at 30, 60 and 120
+- [x] With a goal of 120 characters or more, at 30, 60 and 120
       `bodyColumns`, on the terminal, the desktop and VS Code: the goal
       and the limit are never children of the same row, the goal's text
       is drawn whole and set to wrap.
-- [ ] The caption row has a column gap of at least 2 and wraps, on each
+- [x] The caption row has a column gap of at least 2 and wraps, on each
       of those surfaces and widths.
-- [ ] A limit whose text is the usage's own long reason wraps, and is
+- [x] A limit whose text is the usage's own long reason wraps, and is
       still apart from the goal.
-- [ ] No goal: the limit alone and no caption. No limit: the caption and
+- [x] No goal: the limit alone and no caption. No limit: the caption and
       the goal. Neither: nothing is drawn for the header.
-- [ ] Guard: the test fails if the goal and the limit go back into one
+- [x] Guard: the test fails if the goal and the limit go back into one
       row, or if the caption row loses its gap.
 - [ ] In the desktop app, at the pane's narrowest and widest, a long goal
       and the limit don't touch (looked at, and said in the completion
@@ -134,8 +134,30 @@ never touch. Comment if you'd rather have the limit somewhere else.
   no limit and neither.
 - The existing tests of the goal's and the limit's words pass unchanged.
 
+## Progress
+
+The header, its tests and the changelog line are committed. Left: Nick's
+look at it in the desktop app (the sign-off), then the last two boxes,
+the archive and the landing.
+
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
+The pane's header is a column: a caption row ("Today's goal" and the
+worker limit, at its two ends, 2 cells apart at least, wrapping when they
+don't fit side by side), then the goal on a line of its own, which wraps.
+With neither a goal nor a limit there is no header at all.
+
+A limit with no goal is drawn at the row's left end, not at its right as
+before: it is alone on its line.
+
+The guard is one test per surface and limit rather than one for all:
+eighteen drawings in one test ran past the test runner's 5 seconds.
+
+Guard: `studio/tests/pane.test.tsx`, "a long goal wraps on a line of its
+own, never beside the worker limit" (six tests, 0199); the header's test
+and this one's first form both failed on the old header.
+
+Coordinated: told 0135 (`af72c25f0a7de74e6`), 0150 (`a4662461c48d64d8e`), 0176 (`a95f4eb98874fa68e`), 0179 (`a1548f2d58de897f9`), 0190 (`acdd9de9f3d5c2a38`) and 0198 (`aacdfc7588af152bb`) before the first edit
+Coordinated: 0176, 0179, 0190, 0198 and 0139 (`a3c2765405329e634`) share a file with this one but no piece of it, so no order was agreed
+
+Follow-ups: none.
