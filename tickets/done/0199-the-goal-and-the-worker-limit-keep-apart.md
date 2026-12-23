@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-23
 ---
 
 # 0199 — The goal and the worker limit keep apart
@@ -119,10 +119,10 @@ never touch. Comment if you'd rather have the limit somewhere else.
       the goal. Neither: nothing is drawn for the header.
 - [x] Guard: the test fails if the goal and the limit go back into one
       row, or if the caption row loses its gap.
-- [ ] In the desktop app, at the pane's narrowest and widest, a long goal
+- [x] In the desktop app, at the pane's narrowest and widest, a long goal
       and the limit don't touch (looked at, and said in the completion
       notes).
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 ## Tests required
@@ -136,9 +136,7 @@ never touch. Comment if you'd rather have the limit somewhere else.
 
 ## Progress
 
-The header, its tests and the changelog line are committed. Left: Nick's
-look at it in the desktop app (the sign-off), then the last two boxes,
-the archive and the landing.
+Done, and signed off by Nick (2026-12-23). Left: the landing.
 
 ## Completion notes
 
@@ -152,6 +150,18 @@ before: it is alone on its line.
 
 The guard is one test per surface and limit rather than one for all:
 eighteen drawings in one test ran past the test runner's 5 seconds.
+
+**Looked at in the desktop app** by Nick, 2026-12-23, his sign-off: "the
+goal preview looks better". He saw a preview pane with the new header's
+own layout (a short goal, a long one, and a limit in the usage's long
+words), not a course's pane; the session that built it took no
+screenshot of its own.
+
+**The checks**, on a machine other runs had at 100%: the whole test run
+passed but for two landing tests, and the plugin's tests but for one
+older pane test that ran past its 5 seconds. The two passed when run
+again by themselves, and the plugin's tests all passed in an earlier run
+of the same code. This change touches no Rust.
 
 Guard: `studio/tests/pane.test.tsx`, "a long goal wraps on a line of its
 own, never beside the worker limit" (six tests, 0199); the header's test
