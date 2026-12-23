@@ -1523,7 +1523,13 @@ fn the_plugin_ships_the_conduct_skill_and_its_version_is_the_crates() {
     let market: Value = serde_json::from_str(&repo_file(".claude-plugin/marketplace.json"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(market["plugins"][0]["name"], "shuyi-studio");
-    assert_eq!(market["plugins"][0]["source"], "./studio");
+    // A released tag, never this checkout's folder (ticket 0117). Which
+    // tag is the ticket lint's to say: it lags the crate's version between
+    // a version's pull request and its tag.
+    let source = &market["plugins"][0]["source"];
+    assert_eq!(source["source"], "git-subdir");
+    assert_eq!(source["path"], "studio");
+    assert!(source["ref"].as_str().is_some_and(|r| r.starts_with('v')));
 }
 
 /// Shuyi Studio's mod registers every hook at the top of `register`

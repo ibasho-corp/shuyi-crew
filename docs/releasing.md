@@ -19,7 +19,10 @@ project to move its pin**, and a project moves its pin when it chooses.
 1. **The version and the changelog.** One PR sets the shared version in
    the workspace's `Cargo.toml`, the `shuyi-crew-plan` requirement in
    `crates/shuyi-crew/Cargo.toml` to the same version (it doesn't follow
-   the workspace's), and moves the lines of `CHANGELOG.md`'s
+   the workspace's), and the same version in Studio's three plugin
+   manifests (`studio/.claude-plugin/plugin.json`, `studio/plugin.json`
+   and `studio/.cursor-plugin/plugin.json`; tests hold each to the
+   crate's), and moves the lines of `CHANGELOG.md`'s
    `## Unreleased` into a new section `## <version>` under it, leaving
    `## Unreleased` empty at the top. Once tagged (step 4), that section
    reads as it did at its tag: the ticket lint fails any change to it,
@@ -44,10 +47,7 @@ project to move its pin**, and a project moves its pin when it chooses.
    sets that `ref` to it; until then the ticket lint fails on every
    branch, so the release isn't left half done. Never before the tag: a
    `ref` naming a tag that doesn't exist breaks every teammate's update.
-   Before the first release that holds `studio/` (0.3.0), the entry is
-   the marketplace's own `./studio`, as there is nothing released to
-   name; that release's pointer PR makes it the `git-subdir` source,
-   which `cargo xtask ticket-lint` prints in full.
+   `cargo xtask ticket-lint` prints the source it wants in full.
 6. **The watchers are woken.** Publishing the release runs
    `notify-dependents.yml`: it starts each `DEPENDENT_WORKFLOWS` line's
    watcher (today the engine's `crew-watch.yml`) with `crew_sha`, the
