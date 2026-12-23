@@ -165,7 +165,9 @@ Done in two PRs, `[0073] Release 0.3.0 …` (#153) and the pointer's.
   `docs/releasing.md` now lists Studio's manifests in step 1 and no
   longer speaks of a time before the first release, and
   `crates/shuyi-crew/tests/hook.rs` asks for a `git-subdir` source in
-  place of `./studio`.
+  place of `./studio`. CI's `test` job now fetches the release tags:
+  without them `this_repository_s_marketplace_passes` asked for
+  `./studio` and failed on the pointer's first push.
 - **The new source, tried:** with a scratch `CLAUDE_CONFIG_DIR`, Claude
   Code 2.1.353 added the marketplace from this branch and installed
   `shuyi-studio` 0.3.0 from commit `393d626271`. Codex and Grok Build
