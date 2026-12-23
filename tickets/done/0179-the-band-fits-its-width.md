@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-23
 ---
 
 # 0179 — The band fits its width
@@ -128,7 +128,7 @@ rather see something else in their place.
       `bodyColumns` with 600 pieces.
 - [x] No drawn string leaks an id, a branch or a path (the existing
       `leaks` check).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
