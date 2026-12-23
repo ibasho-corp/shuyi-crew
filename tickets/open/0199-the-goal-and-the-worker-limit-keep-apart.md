@@ -1,0 +1,141 @@
+---
+id: "0199"
+title: "The studio pane's goal and its worker limit keep apart: the goal has a line of its own and wraps, the limit sits on the caption's line above it"
+type: bug
+milestone: "0.3.1"
+model: opus-5.6 / gpt-6.1-sol
+effort: low
+status: todo
+blocked_by: []
+nick_input: sign-off
+completed:
+---
+
+# 0199 — The goal and the worker limit keep apart
+
+## Context
+
+Nick, 2026-12-23, on a screenshot of the Studio pane's header in a chat
+conducting a course on Shuyi Engine, just after Studio was updated to
+0.3.0:
+
+> looks unprofessional when I see the engine has the goal text so close
+> to the # agents text
+
+The screenshot: at the left a dim "Today's goal" over the bold goal "The
+first release, and a quick sound check"; right after the goal, almost
+touching it, a dim "Automatic, up to 8 at once", at a height between the
+two lines.
+
+**Read in `studio/hooks/register.tsx`** (the `Pane` render's `head`): the
+header is one row with `justifyContent="space-between"`, holding a column
+(the caption and the goal) and the limit's text. Three things are
+missing:
+
+- **No gap.** `space-between` only shares out room that is left over.
+  Once the goal and the limit fill the row there is none, and no
+  `columnGap` keeps them apart.
+- **No alignment.** The row sets no `alignItems`, so the limit, one line
+  beside two, lines up with neither.
+- **No rule for a long goal.** Neither text sets `wrap`, and nothing says
+  which gives way.
+
+The same `head` is drawn on the terminal, the desktop and VS Code.
+
+**Decided:** the two are no longer side by side. The dim caption "Today's
+goal" and the dim limit share the first line, the limit at its right
+end; the goal has the whole width of the line below and **wraps**, never
+shortened, since it is the user's own words and the pane's title. So no
+goal, however long, can meet the limit. In a pane too narrow for the
+caption and the limit with their gap, the limit goes to a line of its
+own under the caption. Only adding a gap to today's row was rejected: a
+long goal would be squeezed into a narrow column beside the limit.
+
+The limit's text can be long too: when the usage sets it, `capLine`
+(`model.ts`) gives the reason's own words. It wraps as well.
+
+**Overlaps, none a blocker** (whichever lands second merges `main`):
+
+- 0173 gives the header the map's width, so its right edge meets the
+  map's. This ticket sets what is inside the header, not its width.
+- 0197 adds a line under the goal when the reading is old. It goes under
+  the goal's last line.
+- 0179 (the band, and the terminal pane's row of dots) and 0191 (the
+  band's look for Crew) change other parts of the same files.
+
+Builds on 0046 (the pane) and 0119 (the pane fits its width).
+
+## Nick input
+
+**Sign-off:** open the Studio pane in the desktop app on a course with a
+goal of about eight words or more, and drag the pane from its widest to
+its narrowest. "Today's goal" and "Automatic, up to 8 at once" are on
+one line with a clear space between them, the goal is under them on its
+own, and when it is too long it continues on a second line. The two
+never touch. Comment if you'd rather have the limit somewhere else.
+
+## Scope
+
+**Touches:** `studio/hooks/register.tsx`, `studio/tests/pane.test.tsx`, `CHANGELOG.md`
+
+**In:**
+- The header is a column: a caption row, then the goal.
+- The caption row holds "Today's goal" and the limit, at its two ends,
+  with a column gap of at least 2 cells, and wraps when they don't fit
+  side by side.
+- The goal is a line of its own, a child of the column and not of the
+  row, and wraps in full.
+- With no goal, the limit is drawn alone; with no limit, the caption and
+  the goal; with neither, no empty line.
+- The same on the terminal, the desktop and VS Code.
+- A changelog line.
+
+**Out (do not do):**
+- The words of the caption, the goal or the limit, and their colours.
+- The header's width and right edge: 0173.
+- The line on an old reading: 0197.
+- The band above the prompt: 0179 and 0191.
+
+## Implementation steps
+
+1. The test below first; it fails on today's header.
+2. The new `head`, with keys on the header, the caption row and the goal
+   so that the test finds them.
+3. Look at it in the desktop app at a narrow and a wide pane, with a
+   short and a long goal. The test's drawn tree has no positions, so
+   only this shows the real spacing.
+
+## Acceptance criteria
+
+- [ ] With a goal of 120 characters or more, at 30, 60 and 120
+      `bodyColumns`, on the terminal, the desktop and VS Code: the goal
+      and the limit are never children of the same row, the goal's text
+      is drawn whole and set to wrap.
+- [ ] The caption row has a column gap of at least 2 and wraps, on each
+      of those surfaces and widths.
+- [ ] A limit whose text is the usage's own long reason wraps, and is
+      still apart from the goal.
+- [ ] No goal: the limit alone and no caption. No limit: the caption and
+      the goal. Neither: nothing is drawn for the header.
+- [ ] Guard: the test fails if the goal and the limit go back into one
+      row, or if the caption row loses its gap.
+- [ ] In the desktop app, at the pane's narrowest and widest, a long goal
+      and the limit don't touch (looked at, and said in the completion
+      notes).
+- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+      studio`.
+
+## Tests required
+
+- `studio/tests/pane.test.tsx`: a long goal in a narrow pane, with the
+  widths and surfaces above, read from the drawn tree as 0155's test of
+  the chips' gap does. It is the guard (`AGENTS.md` rule 14).
+- In the same file: the long usage reason, and the cases with no goal,
+  no limit and neither.
+- The existing tests of the goal's and the limit's words pass unchanged.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket: what was done,
+the choices a reader wouldn't expect, notes for Nick, and always a
+`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
