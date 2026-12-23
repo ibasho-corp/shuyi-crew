@@ -55,8 +55,8 @@ A suggested plan; say where order matters and why.
 *(Filled in by the session that completes the ticket: what was done,
 the choices a reader wouldn't expect (an interface or a format that
 differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
+tickets it leaves, each already written and each item starting with its
+id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
 line: what now fails if the problem comes back, or `Guard: none, <why>`.
 A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
 moved to NNNN)` or `(not done: dropped, <why>)`.)*
