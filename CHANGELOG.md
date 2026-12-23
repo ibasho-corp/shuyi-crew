@@ -15,6 +15,9 @@ section (`docs/releasing.md`).
   hook on `git commit`) leaves out each path staged as the merged branch
   has it, so it holds nobody off those files and isn't refused for a run
   that holds one.
+- A run stopped in a merge of `main` no longer overlaps another run on
+  the paths the merge brought in, so the watcher wakes nobody for them;
+  its own change on top of one still counts (0201).
 
 ### Shuyi Studio
 

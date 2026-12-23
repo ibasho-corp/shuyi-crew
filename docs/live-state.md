@@ -824,6 +824,14 @@ of them). A `work-report.json` at a worktree's root, where a brief
 before ticket 0137 had each worker write its report, and a nested
 repository are left out.
 
+While a merge is in progress (`MERGE_HEAD` exists), a path staged as the
+merged branch has it, its content and its file mode, and not changed
+since in the worktree, isn't one of the run's changes (ticket 0201), as
+it isn't one the commit claims: a run stopped on a conflict overlaps
+nobody on what the merge brought in. Its own change on top of the merge,
+staged or not, a path merged from both sides and one still in conflict
+count.
+
 Two runs changing one resource is an `overlap` event naming both
 branches and the shared `resources`; of them, `uncommitted` lists those
 one side changes only uncommitted (no commit of its range touches its
