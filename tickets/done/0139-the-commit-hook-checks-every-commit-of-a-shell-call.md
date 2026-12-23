@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0139 — The commit hook checks every commit of a shell call
@@ -67,15 +67,15 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A command with two commits in two Crew worktrees of one clone,
+- [x] A command with two commits in two Crew worktrees of one clone,
       the second on a path another run holds exclusively, is denied with
       the claim's words (a test, for Claude Code's and Codex's input).
-- [ ] The same command with both paths free passes, and each worktree's
+- [x] The same command with both paths free passes, and each worktree's
       claim is made.
-- [ ] A command whose first commit can't be followed and whose second
+- [x] A command whose first commit can't be followed and whose second
       is on a held path is denied.
-- [ ] A command with one commit answers as it does today.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A command with one commit answers as it does today.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -84,8 +84,24 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+Done: the hook goes through every `git commit` of a shell command and
+claims for the worktree each one runs in. The first refusal denies the
+command with that claim's words, and the claims made before it stand.
+
+- Two commits in one worktree make one claim: the first already takes
+  every path the whole command could commit there.
+- A commit whose check can't be made (a broken `shuyi-crew.ron`) doesn't
+  stop the others: a refusal further on still denies, as an edit over
+  several worktrees already did. With no refusal, the failure is said as
+  before.
+
+Coordinated: told 0135, 0150, 0176, 0179, 0190, 0198 and 0199 before the
+first edit; 0176, 0179, 0190, 0198 and 0199 share `CHANGELOG.md`, one
+entry each, so no landing order.
+
+Guard: `tests/hook.rs`,
+`every_commit_of_a_command_is_checked_in_its_own_worktree`, for each
+harness.
+
+Follow-ups: 0207 (an absolute `git -C` after a `cd` the reader can't
+follow is still passed over, as before this ticket).
