@@ -8,6 +8,10 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+- `land <item> --detach` charges its read id once: the landing it starts
+  runs on that acceptance, so a read id with one use left lands detached
+  instead of being refused after the call said it started (0176).
+
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
 One session sets a course and runs its tickets and their blockers in
