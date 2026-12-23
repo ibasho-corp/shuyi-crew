@@ -5,7 +5,7 @@ type: infra
 milestone: "0.3.0"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["3732", "0042", "0044", "0045", "0046", "0048", "0049", "0115", "0117", "0142", "0143", "0180", "0181", "0137", "0175", "0182", "0183", "0186", "0192", "0127", "0196", "0193", "0195"]
 nick_input: setup
 completed:
@@ -82,7 +82,7 @@ that ticket's, not this one's.
 
 ## Scope
 
-**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `.claude-plugin/marketplace.json`
+**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `.claude-plugin/marketplace.json`, `studio/plugin.json`, `studio/.claude-plugin/plugin.json`, `studio/.cursor-plugin/plugin.json`
 
 **In:**
 - The steps of `docs/releasing.md`, *The order of a release*, for
@@ -105,7 +105,16 @@ that ticket's, not this one's.
 ## Implementation steps
 
 1. When `blocked_by` is done, bump the versions, write the changelog
-   entry and dry-run both crates.
+   entry and dry-run both crates. *(Done 2026-12-22, in the PR
+   `[0073] Prepare …`: `cargo publish --dry-run -p shuyi-crew-plan -p
+   shuyi-crew`, in one command as 0060 found, packaged the planner in 26
+   files, 352.0 KiB (87.0 KiB compressed), and `shuyi-crew` in 119 files,
+   3.0 MiB (749.6 KiB compressed); both verified and stopped at
+   "aborting upload due to dry run". Each package holds its README and
+   both licenses, and `shuyi-crew`'s holds `harnesses.ron` and its six
+   schemas. `cargo install --path crates/shuyi-crew --locked --root
+   <scratch>` gave a program whose `--version` printed `shuyi-crew
+   0.3.0`.)*
 2. Once that PR merges, run `engine-profile.yml` on its merge commit
    (*Run workflow*) and wait for it and `ci.yml` to pass there.
 3. Hand Nick the publish commands. As for 0.2.0, the ticket stays open
@@ -120,7 +129,7 @@ that ticket's, not this one's.
 - [ ] Both crates are on crates.io at `0.3.0`, and `cargo install
       shuyi-crew --version 0.3.0 --locked` installs a `shuyi-crew` whose
       `--version` prints `0.3.0`.
-- [ ] `CHANGELOG.md` has a `0.3.0` section naming its tickets.
+- [x] `CHANGELOG.md` has a `0.3.0` section naming its tickets.
 - [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
 - [ ] The tag `v0.3.0` and its GitHub release exist, and the release's
       `notify-dependents.yml` run passed.
@@ -129,6 +138,16 @@ that ticket's, not this one's.
 ## Tests required
 
 - The dry runs, in the completion notes.
+
+## Progress
+
+- Step 1 is done: both crates, `shuyi-crew`'s requirement on the planner
+  and Studio's three manifests are at `0.3.0` (a test holds each
+  manifest to the crate's version), and `CHANGELOG.md` has its `0.3.0`
+  section.
+- Left: steps 2 to 4. The publish, the tag and the release are Nick's to
+  run or allow. Until the crates are published, Studio on `main` names a
+  version crates.io doesn't have, so its band's *Update* button fails.
 
 ## Completion notes
 

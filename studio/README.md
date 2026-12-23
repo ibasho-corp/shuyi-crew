@@ -82,6 +82,9 @@ failed to start, and the action goes on. Codex's public plugin directory
 refuses plugins with hooks, so Studio comes only from this repository's
 marketplace.
 
+These follow Codex's docs as read on 2026-12-19; no real Codex has run
+them yet, as installing it needs a sign-in (ticket 0140).
+
 ## In Grok Build
 
 Grok Build (Cursor until 2026-11-30) reads the same folder too: its own

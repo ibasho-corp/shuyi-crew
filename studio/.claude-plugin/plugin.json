@@ -1,6 +1,6 @@
 {
   "name": "shuyi-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shuyi Studio: Shuyi Crew's pane beside the chat, and the hooks that hold its claims before an edit or a commit.",
   "author": { "name": "ibasho-corp" },
   "homepage": "https://github.com/ibasho-corp/shuyi-crew/tree/main/studio",
