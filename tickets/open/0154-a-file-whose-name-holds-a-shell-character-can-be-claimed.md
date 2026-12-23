@@ -2,7 +2,7 @@
 id: "0154"
 title: "A real file whose name holds `$`, a backtick or `%…%` can be claimed and committed: only a word nobody expanded is refused"
 type: bug
-milestone: "0.3.0"
+milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
 status: todo

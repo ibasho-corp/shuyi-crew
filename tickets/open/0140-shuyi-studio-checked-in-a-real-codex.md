@@ -2,7 +2,7 @@
 id: "0140"
 title: "Shuyi Studio checked in a real Codex: its hooks refuse, its status line draws, and its desktop thread panel is tried"
 type: feature
-milestone: "0.3.0"
+milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

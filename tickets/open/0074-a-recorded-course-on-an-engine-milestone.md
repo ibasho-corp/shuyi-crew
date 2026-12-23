@@ -2,7 +2,7 @@
 id: "0074"
 title: "A recorded course on one engine milestone, attended then hands-off, once the engine's commands answer `graph` v1"
 type: feature
-milestone: "0.3.0"
+milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
