@@ -165,7 +165,8 @@ export function textColumns(text: string): number {
 /**
  * The row of pieces above the prompt and on the terminal pane (0179), in
  * at most `columns`: a dot per piece while they fit, else a dot and a
- * count per state that has pieces, else neither; then "N of M landed" and,
+ * count per state that has pieces but landed, which the next words count,
+ * else neither; then "N of M landed" and,
  * where `hasPill` and something needs the person, the pill, cut to its
  * hand and number before anything else is dropped. The counts go all at
  * once, as a part of them would read as the whole. Where not even
@@ -176,7 +177,7 @@ export function bandRow(snapshot: Snapshot, columns: number, hasPill: boolean): 
   const asks = hasPill ? needsYou(snapshot) : 0
   const bodies: BandSegment[][] = [
     snapshot.runs.map(run => ({ kind: 'dot', run, text: '●' })),
-    LEGEND.filter(([state]) => counts[state] > 0).map(([state, word], i) => ({
+    LEGEND.filter(([state]) => state !== 'landed' && counts[state] > 0).map(([state, word], i) => ({
       kind: 'count',
       state,
       text: i === 0 ? '●' : ' ●',

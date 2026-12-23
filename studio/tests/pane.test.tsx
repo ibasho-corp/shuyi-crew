@@ -426,7 +426,7 @@ function rowWords(tree: any): string {
   return text
 }
 
-const COUNTED = '● 1 at work ● 1 needs you ● 536 waiting ● 1 snag ● 60 landed ● 1 queued'
+const COUNTED = '● 1 at work ● 1 needs you ● 536 waiting ● 1 snag ● 1 queued'
 
 for (const [count, px, row] of [
   [5, 240, '●●●●● 1 of 5 landed ✋ 1'],
@@ -491,6 +491,11 @@ test('the row of pieces at 0, 10, 32 and 120 columns, and never wider than any w
   expect(words(5, 32)).toBe('●●●●● 1 of 5 landed ✋ 1')
   expect(words(600, 32)).toBe('60 of 600 landed ✋ 1 needs you')
   expect(words(600, 120)).toBe(`${COUNTED} 60 of 600 landed ✋ 1 needs you`)
+  // Landed pieces are counted once, by "N of M landed", even when all are.
+  expect(words(600, 120)).not.toMatch(/● \d+ landed/)
+  const done = courseOf(600)
+  const landed = { ...done, questions: 0, runs: done.runs.map(run => ({ ...run, state: 'landed' as const })) }
+  expect(bandRow(landed, 120, true).map(s => s.text)).toEqual(['600 of 600 landed'])
   // The pill is cut, then dropped, before "N of M landed".
   expect(words(600, 21)).toBe('60 of 600 landed ✋ 1')
   expect(words(600, 20)).toBe('60 of 600 landed')

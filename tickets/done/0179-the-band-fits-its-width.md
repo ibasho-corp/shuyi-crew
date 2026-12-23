@@ -145,7 +145,8 @@ rather see something else in their place.
 The band and the terminal pane's row of dots now draw what one pure
 function, `bandRow` in `model.ts`, gives for the snapshot and a width in
 columns: the first of these that fits: a dot per piece; a dot and a count
-per state that has pieces; "N of M landed" alone; each with the pill.
+per state that has pieces, landed left out; "N of M landed" alone; each
+with the pill.
 
 Choices a reader wouldn't expect:
 
@@ -157,6 +158,8 @@ Choices a reader wouldn't expect:
   keeps the whole label.
 - **The counts go all at once**, not longest first: the longest is mostly
   the biggest, and what would be left reads as the whole course.
+- **No count for landed**, though Scope's example has one: "N of M
+  landed", which every form keeps, already says it.
 - **The width is `props.bodyColumns`**, not `viewport.columns`: Claude
   Code's types say it is the columns the band is laid out in, on every
   surface, less the five it keeps for its own mark, beside a docked pane
