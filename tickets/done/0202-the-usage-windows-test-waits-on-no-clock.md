@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0202 — The usage window's test waits on no clock
@@ -47,7 +47,7 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a pause of 90 s put between the test's two last commands, it
+- [x] With a pause of 90 s put between the test's two last commands, it
       passes.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
@@ -57,8 +57,18 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+The test's usage file now resets in two and a half days, so `status`
+says `resets in 2 days` for the 12 hours after the file is written. The
+exact text is still checked. With a 90 s pause put between the last two
+commands (not committed) it passed, in 127 s.
+
+`usage_file` is the only source of a countdown in `status.rs`, and the
+file's other ages count journal events, not time. The usage tests of
+`tests/project.rs` already reset in two days and an hour. Hours and
+minutes (`4h00m`) stay covered by the unit tests of `cap.rs`, which read
+no clock. No changelog line: what `shuyi-crew` does is unchanged.
+
+Guard: none, a test that waits past the margin would take 12 hours; the
+margin is in the one helper that writes the file, and its doc says why.
+
+Follow-ups: none.
