@@ -197,8 +197,9 @@ unknown. A `git add` counts only for the worktree it runs in, as git
 resolves its folder (`rev-parse --show-toplevel --show-prefix`, a link
 included), and a path
 it names in another worktree (a nested `.worktrees/<id>`) is never this
-commit's. The claim is made, as the
-commit would make it. A refusal denies the call, and so does a claim
+commit's. During a merge, a path staged as the merged branch has it is
+left out ([`live-state.md`](live-state.md), ticket 0145). The claim is
+made, as the commit would make it. A refusal denies the call, and so does a claim
 that made nothing (a push that timed out, a pending claim that never
 finished): `claim --staged` refuses the commit then too.
 
