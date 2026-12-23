@@ -2489,3 +2489,154 @@ fn an_edit_of_two_worktrees_reads_the_seconds_branch_after_the_firsts_command() 
         .count();
     assert_eq!(after, 2, "each worktree's own: {own:#?}");
 }
+
+// ---- A merge claims only the branch's own paths (ticket 0145) -------------
+
+/// A merge of `main` stopped in the worktree of `b`, on a conflict in
+/// `free.txt`, the one path `b` changed. `main` also changed `rules.txt`,
+/// added `new.rs` and `plain.txt`, and deleted `sub/keep.txt`; the run `a`
+/// holds the first two. Returns the main checkout and `b`.
+fn stopped_merge(name: &str) -> (PathBuf, PathBuf) {
+    let main = folder(&format!("merge-{name}/repo"));
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    for (file, text) in [
+        ("rules.txt", "one, by main\n"),
+        ("new.rs", "// main\n"),
+        ("plain.txt", "main\n"),
+        ("free.txt", "free, by main\n"),
+    ] {
+        fs::write(main.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::remove_file(main.join("sub/keep.txt")).unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["add", "--all"]);
+    git(&main, &["commit", "--quiet", "-m", "main's own"]);
+    fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["commit", "--quiet", "-am", "b's own"]);
+    let out = Command::new("git")
+        .args(["merge", "--quiet", "main"])
+        .current_dir(&b)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert_eq!(out.status.code(), Some(1), "a conflict: {out:?}");
+    (main, b)
+}
+
+/// Resolves the conflict on `free.txt` in `b` to `text`, staged.
+fn resolve(b: &Path, text: &str) {
+    fs::write(b.join("free.txt"), text).unwrap_or_else(|e| panic!("{e}"));
+    git(b, &["add", "free.txt"]);
+}
+
+/// What the hook says to the Bash `command` in `dir`.
+fn said_to(dir: &Path, command: &str) -> String {
+    hook(dir, "claude-code", "PreToolUse", &bash_in(dir, command))
+}
+
+/// The journal's events of branch `b`.
+fn journaled_of_b(main: &Path) -> Vec<Value> {
+    fs::read_to_string(store(main).join("journal.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["branch"] == "b")
+        .collect()
+}
+
+#[test]
+fn a_merges_commit_claims_the_resolved_path_and_none_the_merge_brought() {
+    for (name, direct) in [("hook", false), ("staged", true)] {
+        let (main, b) = stopped_merge(name);
+        resolve(&b, "free, by both\n");
+        if direct {
+            let out = crew(&b, &["claim", "--staged"]);
+            assert!(out.status.success(), "{out:?}");
+        } else {
+            assert_eq!(said_to(&b, "git commit --no-edit"), "");
+        }
+        let own = journaled_of_b(&main);
+        assert_eq!(own.len(), 1, "{own:#?}");
+        assert_eq!(own[0]["kind"], "claim", "{own:#?}");
+        assert_eq!(own[0]["resources"], json!(["path:free.txt"]), "{own:#?}");
+        git(&b, &["commit", "--quiet", "--no-edit"]);
+    }
+}
+
+#[test]
+fn a_conflict_resolved_to_the_merged_branchs_version_claims_nothing() {
+    let (main, b) = stopped_merge("theirs");
+    // Unresolved, it is still the branch's.
+    let out = crew(&b, &["claim", "--check", "free.txt"]);
+    assert!(out.status.success(), "{out:?}");
+    resolve(&b, "free, by main\n");
+    assert_eq!(said_to(&b, "git commit --no-edit"), "");
+    let out = crew(&b, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout(&out).contains("nothing to claim"), "{out:?}");
+    let own = journaled_of_b(&main);
+    assert_eq!(own, [] as [Value; 0], "{own:#?}");
+}
+
+#[test]
+fn a_path_staged_with_the_merged_content_and_another_mode_is_claimed() {
+    for (name, direct) in [("mode-hook", false), ("mode-staged", true)] {
+        let (main, b) = stopped_merge(name);
+        resolve(&b, "free, by main\n");
+        // The index alone holds the mode, on every platform.
+        git(&b, &["config", "core.fileMode", "false"]);
+        git(&b, &["update-index", "--chmod=+x", "plain.txt"]);
+        if direct {
+            let out = crew(&b, &["claim", "--staged"]);
+            assert!(out.status.success(), "{out:?}");
+        } else {
+            assert_eq!(said_to(&b, "git commit --no-edit"), "");
+        }
+        let own = journaled_of_b(&main);
+        assert_eq!(own.len(), 1, "{own:#?}");
+        assert_eq!(own[0]["resources"], json!(["path:plain.txt"]), "{own:#?}");
+    }
+}
+
+#[test]
+fn a_merge_still_refuses_the_branchs_own_change_to_a_held_path() {
+    let (_, b) = stopped_merge("held");
+    resolve(&b, "free, by both\n");
+    // Changed on top of what the merge staged: `git commit -a` takes it.
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    let said = said_to(&b, "git commit -a --no-edit");
+    assert!(is_deny("claude-code", &said), "{said}");
+    // Staged.
+    git(&b, &["add", "rules.txt"]);
+    let said = said_to(&b, "git commit --no-edit");
+    assert!(is_deny("claude-code", &said), "{said}");
+    let out = crew(&b, &["claim", "--staged"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+}
+
+#[test]
+fn a_path_the_command_adds_during_a_merge_is_still_checked() {
+    let (_, b) = stopped_merge("added");
+    resolve(&b, "free, by both\n");
+    fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    let said = said_to(&b, "git add -f ignored.rs && git commit --no-edit");
+    assert!(is_deny("claude-code", &said), "{said}");
+    assert_eq!(said_to(&b, "git commit --no-edit"), "");
+}
+
+#[test]
+fn a_merge_that_commits_at_once_claims_nothing() {
+    let (main, b) = stopped_merge("at-once");
+    git(&b, &["merge", "--abort"]);
+    git(&b, &["reset", "--quiet", "--hard", "HEAD~1"]);
+    fs::write(b.join("mine.txt"), "b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "mine.txt"]);
+    git(&b, &["commit", "--quiet", "-m", "b's own"]);
+    assert_eq!(said_to(&b, "git merge --no-edit main"), "");
+    git(&b, &["merge", "--quiet", "--no-edit", "main"]);
+    // Nothing of it is left for the next commit's claim either.
+    assert_eq!(said_to(&b, "git commit --allow-empty -m x"), "");
+    let own = journaled_of_b(&main);
+    assert_eq!(own, [] as [Value; 0], "{own:#?}");
+}

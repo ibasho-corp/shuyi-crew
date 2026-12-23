@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0145 — A merge of main claims only the branch's own paths
@@ -78,23 +78,23 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A merge of a branch that changed `a` and `b` into a run that
+- [x] A merge of a branch that changed `a` and `b` into a run that
       changed only `c`, with a conflict on `c` resolved, claims `c` only.
-- [ ] A merge that commits at once claims none of the merged branch's
+- [x] A merge that commits at once claims none of the merged branch's
       paths.
-- [ ] A conflict on a path both changed, resolved to content or a mode
+- [x] A conflict on a path both changed, resolved to content or a mode
       that differs from the merged branch's, claims it; resolved to the
       merged branch's own version, it doesn't, as the run then changes
       nothing there.
-- [ ] A path staged with the merged branch's content and another file
+- [x] A path staged with the merged branch's content and another file
       mode is claimed.
-- [ ] `git add <a path the merge didn't bring> && git commit`, during a
+- [x] `git add <a path the merge didn't bring> && git commit`, during a
       merge, still checks that path.
-- [ ] Committing a merge of `main` that brings in a path another run
+- [x] Committing a merge of `main` that brings in a path another run
       holds is not refused and journals no edge.
-- [ ] A branch's own change to a held path, staged in the same merge, is
+- [x] A branch's own change to a held path, staged in the same merge, is
       still refused.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -104,8 +104,31 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+Done: during a merge, `claim --staged` and the hook's commit check leave
+out each path whose index entry is a merged commit's own, content and
+mode. The reading is one type, `git::Merging`, which both use; without a
+merge it starts no git process, so the commit hook's limit (0196) holds.
+
+- The change to `claim --staged`'s list is in `git.rs` (`staged`), where
+  the paths are read; `claim.rs` needed none.
+- A `git merge` that commits at once still claims nothing, not even the
+  paths it merges from both sides: the branch's own commits claimed
+  those.
+- The hook leaves a path out only when nothing in the worktree is on top
+  of what is staged, as `git commit -a` would take that change.
+- A path the command itself adds (`git add x && git commit`) is claimed
+  as before, even one the merge brought in.
+- With nothing left to claim, `claim --staged` says "nothing staged by
+  this branch: nothing to claim".
+
+Coordinated: told 0135, 0176, 0191 and 0198 before the first edit; 0176,
+0191 and 0198 share `CHANGELOG.md`, and 0198 `git.rs` and
+`docs/live-state.md`, in separate places, so no landing order.
+
+Guard: `tests/hook.rs`, `a_merges_commit_claims_the_resolved_path_and_none_the_merge_brought`
+and the tests after it: four of the six fail with the merge case taken out.
+
+Follow-ups: 0200 (`git merge --continue` isn't read as a commit), 0201
+(the watcher reads an unfinished merge's paths as overlaps), 0202 (a
+`status` test reads the real clock: it failed once in the local gates, on
+a loaded machine, and passes alone).

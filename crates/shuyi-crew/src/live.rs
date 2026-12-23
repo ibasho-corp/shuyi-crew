@@ -1052,10 +1052,10 @@ fn claim(
     };
     if paths.is_empty() {
         if json {
-            let said = "nothing staged: nothing to claim";
+            let said = "nothing staged by this branch: nothing to claim";
             println!("{}", claim::check_json(true, &[], false, None, said, ""));
         } else {
-            println!("nothing staged: nothing to claim");
+            println!("nothing staged by this branch: nothing to claim");
         }
         return Ok(ExitCode::SUCCESS);
     }

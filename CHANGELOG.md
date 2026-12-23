@@ -8,6 +8,14 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+### `shuyi-crew`
+
+- A merge of `main` into a run's branch claims only the branch's own
+  paths (0145): the commit's claim (`claim --staged`, and Shuyi Studio's
+  hook on `git commit`) leaves out each path staged as the merged branch
+  has it, so it holds nobody off those files and isn't refused for a run
+  that holds one.
+
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
 One session sets a course and runs its tickets and their blockers in
