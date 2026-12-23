@@ -15,7 +15,7 @@
 //!   keeps a `Waited on by:` line and tells each waiter when it lands,
 //!   the waiter watches GitHub itself only when no publisher acks, and a
 //!   false start announces again;
-//! - Nick's standing rules (ticket 0135): CodeRabbit's free plan and no
+//! - Nick's standing rules (ticket 0135): `CodeRabbit`'s free plan and no
 //!   usage-based pricing, the main chat, a ticket written off the
 //!   conductor's chat, a follow-up that is a written ticket, and a rule
 //!   given in chat that goes into the repository. `AGENTS.md` is read
