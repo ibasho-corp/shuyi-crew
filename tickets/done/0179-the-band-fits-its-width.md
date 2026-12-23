@@ -167,9 +167,10 @@ Choices a reader wouldn't expect:
   (240 px) stand in where neither is given.
 - **Below "N of M landed"** the row is empty: nothing is cut in half.
 
-For Nick: what the desktop app passes as the width was read from its
-types, not seen in a real window, so the sign-off's narrow and wide look
-is the check of it.
+Sign-off: Nick, 2026-12-23, "lgtm", on a preview pane that drew this
+row function before and after: 27 pieces, 109 pieces, and 109 at 32
+columns. He didn't see the band itself in a real window: what the desktop
+app passes as its width was read from Claude Code's types.
 
 Guard: `studio/tests/pane.test.tsx`, "the row of pieces at 0, 10, 32 and
 120 columns, and never wider than any width (0179)", which tries every
