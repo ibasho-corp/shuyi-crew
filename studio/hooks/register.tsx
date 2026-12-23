@@ -940,13 +940,15 @@ export const register: Register = on => {
       return <Text dimColor>{why}</Text>
     }
     const cap = capLine(now.cap)
-    const head = (
-      <Box flexDirection="row" justifyContent="space-between">
-        <Box flexDirection="column">
+    // The goal is never in the limit's row (0199): however long, it wraps
+    // on the pane's whole width, under the caption and the limit.
+    const head = now.goal === null && cap === null ? null : (
+      <Box key="header" flexDirection="column">
+        <Box key="caption" flexDirection="row" justifyContent="space-between" flexWrap="wrap" columnGap={2}>
           {now.goal !== null && <Text dimColor>Today's goal</Text>}
-          {now.goal !== null && <Text bold>{now.goal}</Text>}
+          {cap !== null && <Text dimColor wrap="wrap">{cap}</Text>}
         </Box>
-        {cap !== null && <Text dimColor>{cap}</Text>}
+        {now.goal !== null && <Text key="goal" bold wrap="wrap">{now.goal}</Text>}
       </Box>
     )
     const asks = needsYou(now)
