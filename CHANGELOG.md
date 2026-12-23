@@ -15,6 +15,9 @@ section (`docs/releasing.md`).
   hook on `git commit`) leaves out each path staged as the merged branch
   has it, so it holds nobody off those files and isn't refused for a run
   that holds one.
+- A real file whose name holds `$`, a backtick or `%NAME%`
+  (`posts.$slug.tsx`) can be claimed and committed: `claim` refuses such
+  a path only when git knows no file of the worktree by that name (0154).
 
 ### Shuyi Studio
 
