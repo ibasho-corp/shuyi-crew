@@ -84,8 +84,8 @@ names it as `context.item`. This ticket's own pack went from 8,025 to
   ticket has is an error.
 - **Prose outside the acceptance boxes** (3710, 0173) stays in the text,
   under its heading, so the pack loses none of it.
-- **The longest tickets are over the budget**: the packs of 3752, 0134
-  and 3768 are 30 to 35 KB, printed whole with `shuyi-crew context`'s own
+- **The longest tickets are over the budget**: the packs of 0134, 3751,
+  3752 and 3768 are 27 to 35 KB, printed whole with `shuyi-crew context`'s own
   warning, as it never cuts an item ([`docs/context.md`](../../docs/context.md)).
 
 Coordinated: told 0135, 0145, 0176, 0191 and 0198 before the first edit.

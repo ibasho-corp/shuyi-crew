@@ -428,8 +428,12 @@ fn item_answers_for_this_repositorys_own_open_tickets() {
     let tickets = repository().join("tickets");
     let open = std::fs::read_dir(tickets.join("open")).unwrap_or_else(|e| panic!("{e}"));
     for entry in open.filter_map(Result::ok) {
+        let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some((id, _)) = name.split_once('-').filter(|_| name.ends_with(".md")) else {
+        let Some((id, _)) = name
+            .split_once('-')
+            .filter(|_| path.extension().is_some_and(|ext| ext == "md"))
+        else {
             continue;
         };
         let answer = item(&tickets, id).unwrap_or_else(|e| panic!("{e}"));
