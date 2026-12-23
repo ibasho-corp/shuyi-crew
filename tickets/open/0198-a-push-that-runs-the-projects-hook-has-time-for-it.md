@@ -122,26 +122,26 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With `network_git_secs: 1` and a pre-push hook that takes longer, a
+- [x] With `network_git_secs: 1` and a pre-push hook that takes longer, a
       `land` to a pull request and a `push-main` go through (a test
       each).
-- [ ] With `push_secs` shorter than the hook, each stops, its message
+- [x] With `push_secs` shorter than the hook, each stops, its message
       names `deadlines.push_secs` and the pre-push hook, and nothing
       reached `origin`; `land`'s branch and lock are as after any failed
       push.
-- [ ] With no pre-push hook, a stalled push ends at `network_git_secs`
+- [x] With no pre-push hook, a stalled push ends at `network_git_secs`
       and names that field; so does a claim's push in a clone that has a
       hook.
-- [ ] A hook under `core.hooksPath` counts as one.
-- [ ] After a stopped push, no process the hook started is alive, also
+- [x] A hook under `core.hooksPath` counts as one.
+- [x] After a stopped push, no process the hook started is alive, also
       one whose parent had ended: on Windows, Linux and macOS in CI.
-- [ ] A `push-main` stopped after its push arrived says it is pushed; one
+- [x] A `push-main` stopped after its push arrived says it is pushed; one
       whose `origin` can't be read is not journaled `failed`.
-- [ ] A test fails when a push in `crates/shuyi-crew/src/` neither has
+- [x] A test fails when a push in `crates/shuyi-crew/src/` neither has
       `--no-verify` nor runs under `push_secs`.
-- [ ] `shuyi-crew check` refuses `push_secs: 0`, naming it, as the other
+- [x] `shuyi-crew check` refuses `push_secs: 0`, naming it, as the other
       deadlines.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -152,6 +152,49 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
+`git::finish` picks each git call's limit in one function, `limit`: a
+push without `--no-verify`, in a clone where git finds a pre-push hook,
+runs under the new `deadlines.push_secs` (1200) in
+`deadline::hooked_push`; every other call that reaches a remote keeps
+`network_git_secs`. Git is asked with `git hook list pre-push`, and an
+older git with `rev-parse --git-path`; when neither answers, the push
+gets the longer limit.
+
+What a reader wouldn't expect:
+
+- **How a process whose parent has ended is found.** The push carries an
+  environment variable, `SHUYI_CREW_PUSH`, that all it starts inherits,
+  and the stop looks for it. macOS hides its own programs' environment,
+  so there the push also has a process group of its own; `land` and
+  `push-main` pass a Ctrl-C on to it, which the terminal no longer does.
+  On macOS an `ssh` that asks for a passphrase at such a push can't read
+  the terminal, and waits until the deadline.
+- **Git is stopped first**, then the hook: a hook whose command is
+  stopped could go on and succeed, and git would push.
+- **`push-main`'s third outcome** is a new `state` in the journal,
+  `unknown`. `origin` is read after any failed push of it, not only one
+  that was stopped, as `land` does.
+- **`push-main` is tested from its push on** (`push_commit`, in
+  `land.rs`'s own tests): no answer unlocks the command yet (0031).
+- **`land`'s slow-hook test** uses 30 s for a network call, not 1: a
+  landing's own fetches take over 1 s on a busy machine. `push-main`'s
+  uses 1.
+- A push that arrived though it reported a failure is a success, and now
+  says on standard error what it ended with.
+
+Not measured: whether a hook's processes outlived a stopped push before
+this change.
+
+Coordinated: told 0135 (`af72c25f0a7de74e6`), 0145 (`aa16c22debc84c2ca`), 0176 (`a95f4eb98874fa68e`) and 0191 (`a5142c475dcbca22c`) before the first edit
+Coordinated: 0145 (`git.rs`, `CHANGELOG.md`), 0176 (`tests/land.rs`, `docs/land.md`, `CHANGELOG.md`) and 0191 (`CHANGELOG.md`): no shared piece, so no landing order
+
+Follow-ups: none
+
+Guard: `git.rs`'s `every_push_of_the_crate_skips_the_hooks_or_runs_under_push_secs`
+reads the crate's sources and fails on a push that `limit` doesn't know
+as one, or a git not run by `git::finish`. In `tests/land.rs`,
+`a_landing_waits_for_a_pre_push_hook_slower_than_a_network_call`,
+`a_landing_whose_hook_outlasts_push_secs_stops_all_of_it_and_pushes_nothing`
+and `a_process_the_hook_leaves_behind_is_stopped_and_the_push_that_arrived_counts`,
+and `land.rs`'s four `push_main_…` tests, hold the deadline, the stop and
+what is said of a push that may have arrived.
