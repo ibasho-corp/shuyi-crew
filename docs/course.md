@@ -486,12 +486,20 @@ compacts rarely.
   the main conversation alone, never on a worker, a sub-agent or
   another session. In the desktop app that call is refused today ("not
   available in a headless (-p / SDK) session yet": Claude Code 2.1.354,
-  2026-12-22, ticket 0143), and the mod shows no error, so don't count
-  on it there. Every window setting Claude Code offers is
+  2026-12-22, ticket 0143), so don't count on it there. The mark stays
+  with the chat: a resumed conductor's chat still has it, and `/clear`
+  drops it. Every window setting Claude Code offers is
   the session's, inherited by its sub-agents, so none is set
   (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
   and Grok Build's as to verify). 0042's hooks still write the handoff
   before it and re-inject the state after it.
+- **Where the mod can't compact, the band says so (0190).** Above the
+  prompt the user sees one line, "This chat is past 400K tokens. Type
+  /compact to shorten it.", with *Hide*. It comes at the end of the turn
+  where the call isn't available (the desktop app), or once the call
+  failed at two turns' ends in a row. It goes when the chat is compacted,
+  by the user or by Claude Code, or is under 400K again. Nothing is
+  written into the chat.
 
 ## The end report
 
