@@ -35,6 +35,14 @@ type Machine = {
   hasRon?: boolean
   /** Whether shuyi-crew starts. */
   canRun?: boolean
+  /** How a look at `shuyi-crew --version` fails instead (0191): it times out, or exits nonzero. */
+  silence?: 'timeout' | 'exit'
+  /** Where given, each look waits here until the test lets it answer (0191). */
+  held?: (() => void)[]
+  /** Where given, `cargo install` waits here until the test lets it end (0191). */
+  building?: (() => void)[]
+  /** The mod's 30 s timer, each period waiting for the test to end it with `tickLook` (0191). */
+  periods?: (() => void)[]
   /** The version `shuyi-crew --version` prints; 0.2.0, the plugin's, when left out. */
   crewVersion?: string
   /** What `cargo` does (0115): installs, isn't there, or fails with its last line. */
@@ -99,7 +107,11 @@ function machine(on: any, m: Machine) {
     m.filled?.push(e.text)
     return { isFilled: true }
   })
-  on('clock.every', () => ({ value: {} }))
+  on('clock.every', (_: unknown, e: { ms: number }) => {
+    if (e.ms !== LOOK_EVERY_MS) return { value: {} }
+    return new Promise(ended => (m.periods ??= []).push(() => ended({ value: {} })))
+  })
+  on('clock.now', () => ({ value: Date.UTC(2026, 11, 23) }))
   on('clock.sleep', () => ({ value: undefined }))
   on('session.usage', () => ({ value: {} }))
   on('fs.read', (_: unknown, e: { path?: string }) => {
@@ -126,7 +138,7 @@ function machine(on: any, m: Machine) {
     m.said.push({ text: e.text, asUser: e.origin?.asUser })
     return { text: e.text }
   })
-  on('process.run', (_: unknown, e: { argv: string[] }) => {
+  on('process.run', async (_: unknown, e: { argv: string[] }) => {
     m.ran.push([...e.argv])
     const [cmd, ...args] = e.argv
     if (cmd === 'git') return { value: { exitCode: 0, stdout: `${ROOT}\n`, stderr: '' } }
@@ -138,6 +150,8 @@ function machine(on: any, m: Machine) {
         if (m.cargo === 'fails') {
           return { value: { exitCode: 101, stdout: '', stderr: '   Compiling shuyi-crew v0.2.0\nerror: linker `cc` not found\n' } }
         }
+        const building = m.building
+        if (building !== undefined) await new Promise<void>(r => building.push(r))
         m.canRun = true
         const at = args.indexOf('--version')
         if (at >= 0) m.crewVersion = args[at + 1]
@@ -145,7 +159,12 @@ function machine(on: any, m: Machine) {
       }
       return { value: { exitCode: 0, stdout: 'cargo 1.92.0\n', stderr: '' } }
     }
-    if (m.canRun === false) throw new Error("failed to start: ENOENT: Command 'shuyi-crew' not found")
+    const held = m.held
+    if (args[0] === '--version' && held !== undefined) await new Promise<void>(r => held.push(r))
+    if (args[0] === '--version' && m.silence === 'timeout') return { deny: 'aborted: still running after 5000ms' }
+    if (args[0] === '--version' && m.silence === 'exit') return { value: { exitCode: 3, stdout: '', stderr: 'the store is locked\n' } }
+    // A stub that throws is skipped, its words with it: a deny rejects the call with them.
+    if (m.canRun === false) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? '0.2.0'}\n`, stderr: '' } }
     if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(m.board ?? SKETCH), stderr: '' } }
     if (args[0] === 'claim') {
@@ -155,6 +174,9 @@ function machine(on: any, m: Machine) {
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
 }
+
+/** The period of the mod's slow look for shuyi-crew (0191), as `register.tsx` has it. */
+const LOOK_EVERY_MS = 30000
 
 /** What `TURN` reads to wait for the turn under way to end (0103); it reads `answered-<key>` when a press's handler answered. */
 const TURN_PATH = 'turn-under-way'
@@ -485,6 +507,233 @@ test('a shuyi-crew older than the plugin gets one press that updates it; the sam
   const after = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
   expect(await after.find({ type: 'Button', key: 'install' })).toBe(undefined)
   await after.unmount()
+})
+
+/** How many times the mod looked for shuyi-crew, and ran cargo. */
+const looks = (m: Machine) => m.ran.filter(argv => argv[0] === 'shuyi-crew' && argv[1] === '--version').length
+const cargos = (m: Machine) => m.ran.filter(argv => argv[0] === 'cargo')
+const hasStarted = (m: Machine) => m.ran.some(argv => argv[0] === 'shuyi-crew' && argv[1] === 'status')
+
+/** Ends one 30 s period of the slow look's timer. */
+async function tickLook(m: Machine) {
+  await until(() => (m.periods ?? []).length > 0, 'the slow look waits for its period')
+  m.periods!.shift()!()
+}
+
+/** A moment of real time, for what must not happen. */
+async function moment() {
+  const after = (globalThis as any).setTimeout as (run: () => void, ms: number) => unknown
+  await new Promise<void>(r => after(r, 60))
+}
+
+/** The band's words and its buttons' labels, on the desktop. */
+async function bandOf($: any): Promise<{ text: string; labels: string[] }> {
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const text = ((await ui.findAll({ type: 'Text' })) as { text?: string }[]).map(t => t.text ?? '').join(' ')
+  const labels = ((await ui.findAll({ type: 'Button' })) as { props: { label?: string } }[]).map(b => String(b.props.label))
+  await ui.unmount()
+  return { text, labels }
+}
+
+/** Presses the band's button `key`. */
+async function pressBand($: any, key: string) {
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  await ui.press({ key })
+  await ui.unmount()
+}
+
+/** What `/studio crew` answers. */
+async function whyNot($: any): Promise<{ text?: string; isTextDisplayOnly?: boolean }> {
+  return (await $.command.run({ command: 'studio', args: 'crew' } as any)) as { text?: string; isTextDisplayOnly?: boolean }
+}
+
+test('shuyi-crew missing at the start and there later: the next look turns the studio on, hidden notice or not, and the looking stops (0191)', async ($, on) => {
+  const m: Machine = { canRun: false, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  expect((await bandOf($)).labels).toEqual(['Install Shuyi Crew 0.2.0', 'Hide'])
+  await pressBand($, 'hide')
+  await tickLook(m)
+  await until(() => looks(m) === 2, 'a second look')
+  expect(hasStarted(m)).toBe(false)
+  m.canRun = true
+  await tickLook(m)
+  await until(() => hasStarted(m), 'the studio reads its snapshot')
+  await until(() => looks(m) === 3, 'a third look')
+  expect((await bandOf($)).text).not.toMatch(/installed|didn't answer/)
+  expect(cargos(m)).toEqual([])
+  // Found: no period is asked for again, and one still pending starts no look.
+  for (const end of m.periods!.splice(0)) end()
+  await moment()
+  expect(m.periods).toEqual([])
+  expect(looks(m)).toBe(3)
+  // The reason is still there, for the person alone.
+  const why = await whyNot($)
+  expect(why.isTextDisplayOnly).toBe(true)
+  expect(why.text).toMatch(/First: 2026-12-23T00:00:00\.000Z, not found .*ENOENT: Command 'shuyi-crew' not found/)
+})
+
+test('a press on Install or Try again when shuyi-crew is there by then runs no cargo and turns the studio on (0191)', async ($, on) => {
+  const m: Machine = { canRun: false, cargo: 'missing', ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  await pressBand($, 'install')
+  await until(() => cargos(m).length === 1, 'cargo asked for')
+  await moment()
+  expect((await bandOf($)).labels).toEqual(['Try again'])
+  m.canRun = true
+  await pressBand($, 'install')
+  await until(() => (m.toasts ?? []).some(t => /Shuyi Crew 0\.2\.0 is already here/.test(t)), 'the toast')
+  await until(() => hasStarted(m), 'the studio reads its snapshot')
+  expect(cargos(m).length).toBe(1)
+  expect((await bandOf($)).text).not.toMatch(/rustup|installed/)
+})
+
+test('a press on Install when shuyi-crew is there by then runs no cargo (0191)', async ($, on) => {
+  const m: Machine = { canRun: false, cargo: 'installs', ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  m.canRun = true
+  await pressBand($, 'install')
+  await until(() => (m.toasts ?? []).some(t => /is already here/.test(t)), 'the toast')
+  await until(() => hasStarted(m), 'the studio reads its snapshot')
+  expect(cargos(m)).toEqual([])
+})
+
+for (const [silence, plain, system] of [
+  ['timeout', 'no answer after 5 seconds', 'aborted: still running after 5000ms'],
+  ['exit', 'it stopped with exit code 3', 'exit code 3: the store is locked'],
+] as const) {
+  test(`a look that gets no answer (${silence}) never says not installed; a later answer turns the studio on, the reason kept (0191)`, async ($, on) => {
+    const m: Machine = { silence, ran: [], said: [], toasts: [] }
+    machine(on, m)
+    await start($)
+    const band = await bandOf($)
+    expect(band.text).toContain(`Shuyi Crew didn't answer (${plain})`)
+    expect(band.text).toMatch(/studio is empty for now\. It is looking again/)
+    expect(band.text).not.toMatch(/installed|are off/)
+    expect(band.labels).toEqual(['Look again', 'Hide'])
+    // A press looks, and installs nothing.
+    await pressBand($, 'look')
+    await until(() => looks(m) === 2, 'the press looks')
+    await moment()
+    expect((await bandOf($)).labels).toEqual(['Look again', 'Hide'])
+    m.silence = undefined
+    await tickLook(m)
+    await until(() => hasStarted(m), 'the studio reads its snapshot')
+    await moment()
+    expect((await bandOf($)).text).not.toMatch(/didn't answer/)
+    expect(cargos(m)).toEqual([])
+    const why = (await whyNot($)).text ?? ''
+    expect(why).toContain(`2026-12-23T00:00:00.000Z, didn't answer (${plain})`)
+    expect(why).toContain(system)
+  })
+}
+
+test('"Look again" turns the studio on once shuyi-crew answers (0191)', async ($, on) => {
+  const m: Machine = { silence: 'timeout', ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  m.silence = undefined
+  await pressBand($, 'look')
+  await until(() => (m.toasts ?? []).some(t => /is already here/.test(t)), 'the toast')
+  await until(() => hasStarted(m), 'the studio reads its snapshot')
+  expect(cargos(m)).toEqual([])
+})
+
+test('a press on Install or Update whose look gets no answer installs nothing and says so (0191)', async ($, on) => {
+  const m: Machine = { crewVersion: '0.1.0', board: NO_COURSE, cargo: 'installs', ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  m.silence = 'timeout'
+  await pressBand($, 'install')
+  await until(() => looks(m) === 2, 'the press looks')
+  await moment()
+  const band = await bandOf($)
+  expect(band.text).toMatch(/didn't answer \(no answer after 5 seconds\)/)
+  // It ran before, so what the studio drew stands.
+  expect(band.text).not.toMatch(/empty|installed/)
+  expect(band.labels).toEqual(['Look again', 'Hide'])
+  expect(cargos(m)).toEqual([])
+  // It answers again, still older: the update is offered again.
+  m.silence = undefined
+  await tickLook(m)
+  await until(() => looks(m) === 3, 'the next look')
+  await moment()
+  expect((await bandOf($)).labels).toEqual(['Update Shuyi Crew to 0.2.0'])
+})
+
+test('a press on Install whose look gets no answer installs nothing (0191)', async ($, on) => {
+  const m: Machine = { canRun: false, cargo: 'installs', ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  m.silence = 'exit'
+  await pressBand($, 'install')
+  await until(() => looks(m) === 2, 'the press looks')
+  await moment()
+  expect((await bandOf($)).labels).toEqual(['Look again', 'Hide'])
+  expect(cargos(m)).toEqual([])
+  const why = (await whyNot($)).text ?? ''
+  expect(why).toMatch(/First: .*not found/)
+  expect(why).toMatch(/Last: .*exit code 3/)
+})
+
+test('an older shuyi-crew updated elsewhere: the message goes by itself (0191)', async ($, on) => {
+  const m: Machine = { crewVersion: '0.1.0', board: NO_COURSE, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  expect((await bandOf($)).text).toMatch(/0\.1\.0 is older than Shuyi Studio/)
+  m.crewVersion = '0.2.0'
+  await tickLook(m)
+  await until(() => looks(m) === 2, 'the next look')
+  await moment()
+  expect((await bandOf($)).text).not.toMatch(/older/)
+  expect(cargos(m)).toEqual([])
+  expect(m.periods).toEqual([])
+})
+
+test('a press on Update after shuyi-crew was updated elsewhere, to a newer one too, runs no cargo (0191)', async ($, on) => {
+  const m: Machine = { crewVersion: '0.1.0', board: NO_COURSE, cargo: 'installs', ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  m.crewVersion = '0.3.0'
+  await pressBand($, 'install')
+  await until(() => (m.toasts ?? []).some(t => /Shuyi Crew 0\.3\.0 is already here/.test(t)), 'the toast')
+  expect(cargos(m)).toEqual([])
+  expect((await bandOf($)).text).not.toMatch(/Shuyi Crew 0\.1\.0 is older/)
+})
+
+test('looks never overlap, and none runs during an install (0191)', async ($, on) => {
+  const m: Machine = { canRun: false, cargo: 'installs', ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  m.held = []
+  await tickLook(m)
+  await until(() => m.held!.length === 1, 'a slow look')
+  await tickLook(m)
+  await until(() => m.periods!.length === 1, 'the second tick has passed')
+  await moment()
+  expect(looks(m)).toBe(2)
+  m.held.shift()!()
+  m.held = undefined
+  await moment()
+  m.building = []
+  // The kit's press ends with the work it started, so it is awaited below.
+  const pressed = pressBand($, 'install')
+  await until(() => m.building!.length === 1, 'cargo builds')
+  const before = looks(m)
+  await tickLook(m)
+  await until(() => m.periods!.length === 1, 'a tick has passed')
+  await moment()
+  expect(looks(m)).toBe(before)
+  m.building.shift()!()
+  await pressed
+  await until(() => (m.toasts ?? []).some(t => /is installed/.test(t)), 'the install toast')
+  // The look after the install found it: the looking is over.
+  expect(looks(m)).toBe(before + 1)
+  for (const end of m.periods!.splice(0)) end()
+  await moment()
+  expect(looks(m)).toBe(before + 1)
 })
 
 test('with no level set, Director shows as the default; a press on a stop puts the person\'s words in the chat and runs nothing', async ($, on) => {

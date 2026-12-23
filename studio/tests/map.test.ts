@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
-import { LEVELS, asksAutoUpdate, capLine, countStates, crewNeed, crewVersion, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, parseSnapshot } from '../hooks/model'
+import { LEVELS, asksAutoUpdate, capLine, countStates, crewNeed, crewVersion, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, parseSnapshot } from '../hooks/model'
 import type { Snapshot } from '../types'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
 import * as fixtures from './fixtures'
@@ -397,12 +397,13 @@ test('the knob\'s region reads the stops the drawing draws, and the guard fails 
   expect(moved.stops.every((x, i) => Math.abs(x - rings[i]!) < 0.01)).toBe(false)
 })
 
-test('the band offers an install where shuyi-crew can\'t run, an update where it is older than the plugin, else nothing (0115)', async () => {
-  expect(crewNeed(false, null, '0.2.0')).toBe('install')
-  expect(crewNeed(true, '0.1.9', '0.2.0')).toBe('update')
-  expect(crewNeed(true, '0.2.0', '0.2.0')).toBe(null)
-  expect(crewNeed(true, '0.3.0', '0.2.0')).toBe(null)
-  expect(crewNeed(true, null, '0.2.0')).toBe(null)
+test('the band offers an install where shuyi-crew is missing, a look where it didn\'t answer, an update where it is older than the plugin, else nothing (0115, 0191)', async () => {
+  expect(crewNeed('missing', null, '0.2.0')).toBe('install')
+  expect(crewNeed('silent', null, '0.2.0')).toBe('look')
+  expect(crewNeed('runs', '0.1.9', '0.2.0')).toBe('update')
+  expect(crewNeed('runs', '0.2.0', '0.2.0')).toBe(null)
+  expect(crewNeed('runs', '0.3.0', '0.2.0')).toBe(null)
+  expect(crewNeed('runs', null, '0.2.0')).toBe(null)
   expect(installArgv('0.2.0')).toEqual(['cargo', 'install', 'shuyi-crew', '--version', '0.2.0', '--locked'])
   expect(installArgv(null)).toEqual(['cargo', 'install', 'shuyi-crew', '--locked'])
   expect(lastLine('   Compiling a\r\n  Compiling b  \n\n')).toBe('Compiling b')
@@ -790,4 +791,23 @@ test('a long room name beside a room of eight desks moves to a row with room, at
     const right = placed.badge[0]!.box.x - 3
     for (const line of placed.label.lines) expect(placed.box.x + 23 + nameTextWidth(line)).toBeLessThanOrEqual(right + 1e-9)
   }
+})
+
+test('a look that failed is missing only where the system found no such program (0191)', async () => {
+  // The words of Claude Code 2.1.353's `$.process.run`, and its stub's in the pane's tests.
+  const gone = "shuyi-studio: $.process.run(shuyi-crew) failed to start: ENOENT: Command 'shuyi-crew' not found or is in an unsafe location (current directory)"
+  expect(lookFailure(gone)).toEqual({ crew: 'missing', plain: 'this app finds no such program', system: gone })
+  expect(lookFailure("failed to start: ENOENT: Command 'shuyi-crew' not found").crew).toBe('missing')
+  const late = 'shuyi-studio: $.process.run(shuyi-crew) aborted: still running after 5000ms'
+  expect(lookFailure(late)).toEqual({ crew: 'silent', plain: 'no answer after 5 seconds', system: late })
+  // A missing working folder is ENOENT too, and no missing program.
+  const folder = "failed to start: ENOENT: no such file or directory, uv_spawn 'C:\\bin\\shuyi-crew.exe'"
+  expect(lookFailure(folder).crew).toBe('silent')
+  expect(lookFailure('failed to start: EACCES: permission denied').crew).toBe('silent')
+  expect(lookExit(3, 'a\nno store\n')).toEqual({ crew: 'silent', plain: 'it stopped with exit code 3', system: 'exit code 3: no store' })
+  expect(lookExit(1, '').system).toBe('exit code 1')
+  const text = failedLooksText({ first: { ...lookFailure(gone), at: 0 }, last: { ...lookFailure(late), at: 60000 } })
+  expect(text).toContain(`First: 1970-01-01T00:00:00.000Z, not found (this app finds no such program). The system said: ${gone}`)
+  expect(text).toContain(`Last: 1970-01-01T00:01:00.000Z, didn't answer (no answer after 5 seconds). The system said: ${late}`)
+  expect(failedLooksText(null)).toMatch(/found it running/)
 })
