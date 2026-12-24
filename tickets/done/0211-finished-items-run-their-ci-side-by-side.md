@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0211 — Finished items run their CI side by side
@@ -171,28 +171,28 @@ None. Nick decided it (Context).
 
 ## Acceptance criteria
 
-- [ ] **The 2026-12-23 case as one test:** with `host_checks`, three
+- [x] **The 2026-12-23 case as one test:** with `host_checks`, three
       finished items land one after the other with no pull request
       merged: all three branches are on `origin`, no `land` exits 3, and
       no `land-queued` is written.
-- [ ] Two `land`s of two items started together both push.
-- [ ] With `host_checks` and no `land.checks`, `commands.checks` aren't
+- [x] Two `land`s of two items started together both push.
+- [x] With `host_checks` and no `land.checks`, `commands.checks` aren't
       run; with `land.checks`, only that is, and its failure pushes
       nothing.
-- [ ] The report, sign-off, claims and reserved-ids holds refuse as
+- [x] The report, sign-off, claims and reserved-ids holds refuse as
       they do today, in this mode too (a test each).
-- [ ] An item pushed before `main` moved lands again by a merge, never a
+- [x] An item pushed before `main` moved lands again by a merge, never a
       rewritten branch.
-- [ ] Two runs that ended `--waits lock` are both offered by one `step`,
+- [x] Two runs that ended `--waits lock` are both offered by one `step`,
       and its prose has no "waiting" line for the lock.
-- [ ] Without the field, by pull request and on a local `main`, today's
+- [x] Without the field, by pull request and on a local `main`, today's
       `land` tests pass unchanged.
-- [ ] The brief of each mode is as in Scope.
-- [ ] `xtask/tests/skills.rs` fails, naming the file and 0211, when
+- [x] The brief of each mode is as in Scope.
+- [x] `xtask/tests/skills.rs` fails, naming the file and 0211, when
       either sentence of the rule is taken out.
-- [ ] This repository's `shuyi-crew.ron` and the engine's profile have
+- [x] This repository's `shuyi-crew.ron` and the engine's profile have
       `host_checks: true`, and a test fails when one loses it.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -204,8 +204,38 @@ None. Nick decided it (Context).
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+With `land.host_checks: true`, `land` takes no land lock: it keeps every
+hold, brings `origin/<main>` in, runs the project's steps, the guard of
+reserved ids and `land.checks` if named, then pushes the branch alone on
+its lease. Runs that ended `--waits lock` are all offered under `resume`,
+before new items. This repository and the engine's profile opt in, and the
+rule stands in `AGENTS.md` and the conduct skill.
+
+Choices a reader wouldn't expect:
+
+- A branch `origin` has as it is still goes through the holds, the steps
+  and the quick checks before `land` says there is nothing new to push: a
+  worker may have pushed it by hand, past the guards.
+- With no lock there is no `take` in the journal, so 0142's bound on
+  landings cut off counts one from its rebase, and a landing that failed
+  writes `land-released`, so it isn't counted as cut off.
+- Two landings of one clone fetch `origin/<main>` at once: a fetch git
+  refuses for the ref's lock is tried again.
+- The tests of the offers are in `tests/course.rs`, beside 0195's, and
+  that of the ids guard in `tests/ids_git.rs`, where their fixtures are.
+- Outside `Touches:`: `ready.rs` (a pull request's line no longer says its
+  worker is queued for the lock), `queued_at` in `store.rs`,
+  `allowlist.rs` (a test's new field), the journal schema's text and the
+  conduct skill's `journal-events.md`.
+- The whole test suite ran on CI, on its three systems; here, the tests of
+  what changed, clippy, the format check and the ticket lint.
+
+Guard: `finished_items_are_all_pushed_with_no_pull_request_merged`
+(`tests/land.rs`) lands three finished items with no pull request merged,
+`side_by_side_every_run_queued_for_the_lock_is_offered_at_once`
+(`tests/course.rs`) holds that nobody waits for the lock, and
+`xtask/tests/skills.rs` fails when either sentence of the rule or either
+`host_checks: true` is taken out.
+
+Follow-ups: 0212 (a merge sends a waiting item round again only where its
+checks depend on it; a limit on landings that run commands at once).
