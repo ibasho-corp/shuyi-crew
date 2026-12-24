@@ -28,7 +28,7 @@ usage:
       for the PR's head: with --base (CI) an error, else a warning. A
       ticket it adds that its finished tickets alone unblock needs a
       **Ready on landing:** line, and each finished ticket's Follow-ups
-      items start with an id or a placeholder (`?<slug>`). In the
+      items start with a written ticket's id, or say none. In the
       repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
       vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
       first while the newest section is tagged
