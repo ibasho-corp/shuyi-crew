@@ -6,10 +6,10 @@ change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0215 — A merge before the start closes no run
@@ -142,25 +142,25 @@ removed, and a mistake loses work or holds a slot for good.
 
 ## Acceptance criteria
 
-- [ ] The replay: a branch whose only pull request merged earlier, at its
+- [x] The replay: a branch whose only pull request merged earlier, at its
       tip; `step` starts the item on it; the next `step`, `course`,
       `status` and `plan` write no `finish landed`, the run still holds
       its slot, and its worktree is whole. It holds with a fake `gh` and
       with `land.pr_state`.
-- [ ] The same run, once it has committed and its new pull request has
+- [x] The same run, once it has committed and its new pull request has
       merged at its tip, is closed as landed, once. 0183's tests pass
       with their assertions unchanged.
-- [ ] A run whose worker merged a newer main into its already merged
+- [x] A run whose worker merged a newer main into its already merged
       branch, a fast-forward, isn't closed.
-- [ ] A clean worktree of a run Crew closed, its session's end not
+- [x] A clean worktree of a run Crew closed, its session's end not
       journaled, is in `kept` with why, and is removed by the step after
       the end is journaled. One with a process running in it is kept.
-- [ ] A removal that fails leaves the worktree's `.git` in place, and
+- [x] A removal that fails leaves the worktree's `.git` in place, and
       `git rev-parse --show-toplevel` there still names it.
-- [ ] `fix claim` works from a run on such a branch, and still refuses
+- [x] `fix claim` works from a run on such a branch, and still refuses
       one whose own pull request merged; `settle` answers `waiting` for a
       ticket whose merged pull request only added its file.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -174,5 +174,38 @@ removed, and a mistake loses work or holds a slot for good.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket, with its `Guard:`
-line.)*
+A run is closed as landed only by a merge made since its start: `gh`'s
+`mergedAt` against the start's time, and for `land.pr_state` the time of
+the merge commit that brought the tip into main. A tip on main's own line
+has no such time (a fast-forward), so the run stays one, with a note naming
+the `journal finish` that closes it. A project that lands by fast-forward
+and has no GitHub list therefore closes its runs by hand.
+
+`step` keeps a landed worktree until its session is known to have ended:
+the run's own `finish`, or, after one Crew wrote (told by its `why`, so the
+journal has no new field), an `ended-unfinished` or the worker's usage, with
+no new handle, question, answer or claim of the branch after it. After such
+a close the journal takes no `ended-unfinished` any more, so `kept` names
+`journal usage`. A process in the worktree keeps it too.
+
+The removal is in a file of its own, `removal.rs`: the folder is renamed
+aside (which Windows refuses while it is in use), emptied with its `.git`
+last, and moved back with its files when that fails.
+
+`fix who` and `fix wait` needed the rule beside `fix claim`: a claim made
+on such a branch read as landed at once.
+
+With this branch's tests on `main`'s sources, the six new tests that run the
+program fail. The whole suite ran on GitHub, not here: the machine is shared.
+
+Guard: `a_merge_from_before_the_start_closes_no_run_and_its_own_does` and
+`a_run_fast_forwarded_to_a_newer_main_is_not_closed` (`tests/course.rs`);
+`a_worktree_stays_until_its_workers_end_is_known`,
+`a_worktree_a_process_runs_in_stays` and
+`a_removal_that_fails_leaves_the_worktree_whole` (`tests/unattended.rs`);
+`a_run_on_a_branch_merged_before_it_started_claims_until_its_own_merge`
+(`tests/fix.rs`); `a_merge_that_left_the_ticket_open_has_not_landed_it`
+(`wait/tests.rs`).
+
+Follow-ups: 0216 (two more readers that take an older merge for the work:
+which sessions `announce` tells, and another clone's run).

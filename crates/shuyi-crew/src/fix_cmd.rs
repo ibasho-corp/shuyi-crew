@@ -808,7 +808,7 @@ fn gh_states(text: &str, since: Option<u64>) -> Result<PrState, String> {
         .iter()
         .filter(|pr| {
             let merged = pr.get("mergedAt").and_then(crate::merged::seconds);
-            !merged.zip(since).is_some_and(|(at, since)| at < since)
+            merged.zip(since).is_none_or(|(at, since)| at >= since)
         })
         .filter_map(|pr| pr.get("state").and_then(serde_json::Value::as_str))
         .map(str::to_ascii_uppercase)
