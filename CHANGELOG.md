@@ -9,6 +9,168 @@ an empty `## Unreleased` (`docs/releasing.md`).
 
 ## Unreleased
 
+## 0.3.1 — merges heard by themselves, and a studio that says when it is out of date
+
+A course now hears a merged pull request by itself, and a project can have
+its finished items pushed side by side, without waiting for one another.
+The "needs you" button opens the worker that needs you, and the studio says
+when what it shows is old. The rest fixes and polishes commit checks,
+landing, the worker limit and the map.
+
+### `shuyi-crew`
+
+- The course hears a merge by itself: `watch --until-event` reads the
+  state of every run's pull request at its start and at each pass, and
+  with the new `land.pr_wait` listens beside each open one, so a merge or
+  a close on the host is acted on at once, whoever made it and with no
+  worker's session alive. A merge is journaled as landed and its claims
+  and the land lock let go of; the step then removes the worktree and the
+  local branch, runs the project's new `land.landed` once, starts the next
+  item, and says it all in one line. A pull request closed unmerged is a
+  `pull-request-closed` event (0134).
+- A `finish landed` frees the run's claims at the next `step`, with no
+  `release --holder`, whoever wrote it (0134).
+- The course keeps its harness: `step` needs no `--harness` after the
+  first call, nor does `watch` where the project names `land.pr_state`
+  (0134).
+- `journal finish` takes `--branch` and `--start` together when they agree,
+  and a second `finish landed` writes nothing and exits 0 (0134).
+- In a project that names its own build, a Shuyi Studio hook runs the build
+  of the checkout its input names, not of the folder the session was opened
+  in, and no build that is stale, broken or too old to know the hook blocks
+  a tool call: the hook exits 0 and says which build failed and what
+  rebuilds it. Studio's `rail.sh` exits 0 on its own too (0138).
+- Shuyi Studio's hook checks every `git commit` of a shell command, each
+  in its own worktree, not only the first: a refusal for any one denies
+  the command (0139).
+- A merge of `main` into a run's branch claims only the branch's own
+  paths (0145): the commit's claim (`claim --staged`, and Shuyi Studio's
+  hook on `git commit`) leaves out each path staged as the merged branch
+  has it, so it holds nobody off those files and isn't refused for a run
+  that holds one.
+- A real file whose name holds `$`, a backtick or `%NAME%`
+  (`posts.$slug.tsx`) can be claimed and committed: `claim` refuses such
+  a path only when git knows no file of the worktree by that name (0154).
+- `land <item> --detach` charges its read id once: the landing it starts
+  runs on that acceptance, so a read id with one use left lands detached
+  instead of being refused after the call said it started (0176).
+- `shuyi-crew pr <item>` says in one line whether a run's pull request can
+  be merged: `ready`, what it waits for, or what fix it needs, by the new
+  `land.pr_ready` command and never while its worker is at work. When a
+  pull request merges or closes, `watch --until-event` ends with a line for
+  every other open one of the course, still ready or not, once the host
+  has worked it out; `step` and `status` say the lines again at each call
+  (0185).
+- The automatic worker limit no longer falls because work is going on: the
+  memory and disk the running workers already hold are added back, each up
+  to one session's need, before it is worked out. `shuyi-crew cap` prints
+  what they hold beside what is free (0188).
+- A push that runs the project's pre-push hook (`land`'s, `push-main`'s)
+  has a deadline of its own, `deadlines.push_secs`, 1200 s by default, and
+  says when it waits longer than a network call may. One stopped at its
+  deadline names the field and the hook, leaves no process of the hook
+  behind, and `push-main` reads `origin` before it says whether the push
+  arrived (0198).
+- A merge finished with `git merge --continue` is checked as one finished
+  with `git commit` is: a conflict resolved in a file another run holds is
+  refused, and one in a free file is claimed (0200).
+- A run stopped in a merge of `main` no longer overlaps another run on
+  the paths the merge brought in, so the watcher wakes nobody for them;
+  its own change on top of one still counts (0201).
+- `announce` no longer tells a run that only waits, for the land lock or
+  its pull request's merge, so no ended worker is woken to say nothing.
+  It lists the run under `left_out` as `waiting`, with its branch, what
+  it waits for and which announced files that branch changes, and the
+  `Coordinated:` lines name it (0205).
+- Shuyi Studio's hook checks a `git commit` whose `-C` names an absolute
+  folder in that folder, even after a `cd` it can't follow (`cd -`, a
+  variable), where it passed the commit over (0207).
+- On Windows, a landing no longer fails because its checks rebuild the
+  program it runs from: `land` keeps a second name for the build
+  `crew.path` names while it runs, and the next landing removes it (0209).
+- Finished items run their CI side by side: a project whose host runs its
+  checks says `land.host_checks: true`, and `land` then pushes each item
+  as soon as it is finished, with no land lock and whatever other pull
+  request is open. Only `land.checks` run on the machine, if named, and
+  no run waits for the lock: each one queued for it is offered again at
+  once. Without the field, items land one at a time as before (0211).
+- On Windows, Shuyi Studio's hook reads a Git Bash path (`/d/repo`) in a
+  `cd`, a `git -C` or a `git add` as the drive's (`D:/repo`), and checks
+  the commit there, where it passed it over (0213).
+- A pull request that merged before a run started no longer closes that run
+  as landed (0215), as when a ticket is worked on the branch that first
+  carried it: only a merge made since the start does. Where the time can't
+  be told, a note names the command that closes the run by hand. `fix claim`
+  works from such a run too.
+- `step` removes a landed run's worktree only once its worker's session is
+  known to have ended and no process runs in it, and says in `kept` why it
+  keeps one. A removal that fails never leaves a folder without its `.git`:
+  the tracked files are put back, though files git ignores, such as build
+  output, may be gone (0215).
+
+### Shuyi Studio
+
+- The `conduct` skill has the conductor run nothing for a merge: the watcher
+  does a landing's bookkeeping (0134).
+- The `conduct` skill has a standing rule you give in chat written into
+  the repository, by a ticket, never only into the agent's memory, and
+  knows that "main chat" means the conductor (0135).
+- The `conduct` skill keeps a course for a release to that release's kind
+  of change: a polish or fix found while it runs goes under the next
+  patch release, unless it blocks the release (0164).
+- The studio map draws a desk only for a worker at work or a piece that
+  needs you; a piece that only waits is counted, in the legend, in "Up
+  next" and in a room with no desk, not drawn as an empty desk. A press
+  on a desk that needs you, with no worker on it, drafts the question
+  (0173).
+- A room on the map is no wider or taller than its desks and name need,
+  a short row is centred, the space above the rooms is there only while
+  two workers talk, and the pane's header and "Up next" bar end where the
+  map does (0173).
+- The band above the prompt and the terminal pane's row of dots stay on
+  one line within their width: a dot per piece while they fit, otherwise
+  a count per state, or "N of M landed" alone where it is narrow (0179).
+- The `conduct` skill says a pull request is ready only on `shuyi-crew pr`,
+  and passes on the lines after a merge in the same turn, unasked (0185).
+- A conductor's chat past 400K tokens that the mod can't compact, as in
+  the Claude desktop app, says so in one line above the prompt: type
+  `/compact` to shorten it. The mod still knows the conductor's chat
+  after a resume (0190).
+- The band looks for `shuyi-crew` again every 30 s while it is missing,
+  didn't answer or is older than the plugin, and the studio turns on by
+  itself once it is found. Only a program the system can't find is called
+  not installed; one that didn't answer gets *Look again*. Every press
+  looks first, so none installs over a Crew that runs, and `/studio crew`
+  says why a look failed (0191).
+- The studio pane never stays on an old reading unsaid: it gives up a read
+  that hangs, finds the project again when its folder is gone, and reads at
+  once on `/studio`. After about 30 s without a good read it says from when
+  its reading is and why, and `/studio crew` shows the last failure. The
+  band also notices a Shuyi Crew that was replaced while the session runs
+  (0197).
+- The pane's goal has a line of its own and wraps, however long; the
+  worker limit sits above it, at the right of "Today's goal", so the two
+  never touch (0199).
+- The conductor doesn't message a run that only waits: on an overlap
+  only the run at work is told, and a waiting run is told of the
+  overlaps still open when it is resumed (0205).
+- The "needs you" button above the message box opens the worker that
+  needs you, as a click on its desk does, and the next one on each press.
+  Where it can't be opened, the pane opens with a ring round that desk,
+  and a toast says why (0208).
+- When something comes to need you, the toast names it and points at the
+  button, whose next press goes there (0208).
+- A press on a desk with no worker running says so under the map, beside
+  the question it drafts (0208).
+- A count of more than one reads "2 need you", in the pane, the band and
+  the Codex status line (0208).
+- The conductor never holds a finished item back for another's pull
+  request (0211).
+- The `conduct` skill keeps a conductor to its own runs: it messages,
+  holds, resumes and reports on only the runs and sessions it started or
+  its course holds, and leaves the user's other chats alone, telling the
+  user when something there matters (0214).
+
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
 One session sets a course and runs its tickets and their blockers in

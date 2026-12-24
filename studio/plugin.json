@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "shuyi-studio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Shuyi Studio for Codex: the hooks that hold Shuyi Crew's claims before an edit or a commit, and a status line in the terminal.",
   "author": { "name": "ibasho-corp", "url": "https://github.com/ibasho-corp" },
   "homepage": "https://github.com/ibasho-corp/shuyi-crew/tree/main/studio",
