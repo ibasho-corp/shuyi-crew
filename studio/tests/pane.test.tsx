@@ -274,11 +274,12 @@ test('in a repository without shuyi-crew.ron no hook does anything: no /studio, 
   await pane.unmount()
 })
 
-test('the pane draws the goal, the map, up next and the level on desktop and VS Code', async ($, on) => {
-  const m: Machine = { board: SKETCH, ran: [], said: [] }
-  machine(on, m)
-  await start($)
-  for (const surface of ['desktop', 'vscode'] as const) {
+// One test per surface: the two in one ran past the runner's 5 seconds on a busy CI machine (0199).
+for (const surface of ['desktop', 'vscode'] as const) {
+  test(`the pane draws the goal, the map, up next and the level on ${surface}`, async ($, on) => {
+    const m: Machine = { board: SKETCH, ran: [], said: [] }
+    machine(on, m)
+    await start($)
     const ui = await $.ui.mount({ ...PANE, surface } as any)
     expect((await ui.find({ type: 'Text', text: /^3D rendering$/ }))?.text).toBe('3D rendering')
     expect((await ui.find({ type: 'Text', text: /Automatic/ }))?.text).toBe('Automatic, up to 10 at once')
@@ -294,8 +295,8 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
     expect(await ui.find({ type: 'Button', key: 'thread-0' })).toBe(undefined)
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()
-  }
-})
+  })
+}
 
 test('a pane or band the app draws before the start has found shuyi-crew.ron is drawn again once it has, the knob with it (0109)', async ($, on) => {
   // The desktop restores an open pane with the window, and reopens it after
@@ -1585,6 +1586,66 @@ test('the rows of the Up next chips and of the legend have a gap when they wrap 
     await ui.unmount()
   }
 })
+
+/** A goal of more than 120 characters, and a limit in the usage's own words. */
+const LONG_GOAL = 'The first release, and a quick sound check of every room, with the doors, the rain and the old lift heard from each of the floors above and below'
+const LONG_WHY = 'Up to 2 at once: this week\'s usage is at 91 percent, and it starts again on Monday at nine in the morning'
+
+const LIMITS = [
+  { says: 'the machine\'s limit', cap: SKETCH.cap, limit: 'Automatic, up to 10 at once' },
+  { says: 'the usage\'s long reason', cap: { ...SKETCH.cap, bound: 'usage', why: LONG_WHY }, limit: LONG_WHY },
+]
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  for (const { says, cap, limit } of LIMITS) {
+    test(`a long goal wraps on a line of its own, never beside the worker limit: ${says}, on ${surface} (0199)`, async ($, on) => {
+      expect(LONG_GOAL.length).toBeGreaterThanOrEqual(120)
+      const m: Machine = { board: { ...SKETCH, goal: LONG_GOAL, cap }, ran: [], said: [] }
+      machine(on, m)
+      await start($)
+      for (const bodyColumns of [30, 60, 120]) {
+        const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns } } as any)
+        const tree = elements(await ui.drawn())
+        const text = (words: string) => tree.find(el => el.type === 'Text' && el.children.join('') === words)
+        const [goal, max, caption] = [text(LONG_GOAL), text(limit), text("Today's goal")]
+        expect(goal?.props.wrap).toBe('wrap')
+        expect(max?.props.wrap).toBe('wrap')
+        // The goal is the column's own child; the caption and the limit are the row's.
+        expect(goal?.path.at(-1)).toBe('header')
+        expect(max?.path.at(-1)).toBe('caption')
+        expect(caption?.path.at(-1)).toBe('caption')
+        expect(tree.find(el => el.key === 'header')?.props.flexDirection).toBe('column')
+        const row = tree.find(el => el.key === 'caption')
+        expect(row?.path.at(-1)).toBe('header')
+        expect(row?.props.flexDirection).toBe('row')
+        expect(row?.props.justifyContent).toBe('space-between')
+        expect(row?.props.flexWrap).toBe('wrap')
+        expect(row?.props.columnGap).toBeGreaterThanOrEqual(2)
+        await ui.unmount()
+      }
+    })
+  }
+}
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  test(`the pane's header without a goal, a limit or both draws only what there is, on ${surface} (0199)`, async ($, on) => {
+    const m: Machine = { ran: [], said: [] }
+    machine(on, m)
+    for (const [goal, cap, words] of [
+      [null, SKETCH.cap, ['Automatic, up to 10 at once']],
+      ['3D rendering', null, ["Today's goal", '3D rendering']],
+      [null, null, []],
+    ] as const) {
+      m.board = { ...SKETCH, goal, cap }
+      await start($)
+      const ui = await $.ui.mount({ ...PANE, surface } as any)
+      const tree = elements(await ui.drawn())
+      expect(tree.filter(el => el.type === 'Text' && el.path.includes('header')).map(el => el.children.join(''))).toEqual([...words])
+      expect(tree.some(el => el.key === 'header')).toBe(words.length > 0)
+      await ui.unmount()
+    }
+  })
+}
 
 test('the Up next bar and its chips have a gap between them (0119)', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
