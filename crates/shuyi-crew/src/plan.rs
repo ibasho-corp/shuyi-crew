@@ -867,6 +867,32 @@ fn run_of(start: &Event) -> Option<(&str, &str, &str)> {
     }
 }
 
+/// The worktrees of the clone of `root`, read from the files git keeps
+/// them in (`worktrees/<name>/gitdir`), as `status` starts no git process
+/// more for them (ticket 0196). What can't be read is left out.
+fn listed_worktrees(root: &Path) -> Vec<PathBuf> {
+    let Ok(common) = git::common_dir(root) else {
+        return Vec::new();
+    };
+    let main = common
+        .parent()
+        .filter(|_| common.file_name().is_some_and(|n| n == ".git"));
+    let mut trees: Vec<PathBuf> = main.into_iter().map(Path::to_path_buf).collect();
+    for admin in std::fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        // The path of the worktree's `.git` file, which may be relative.
+        if let Ok(file) = std::fs::read_to_string(admin.path().join("gitdir"))
+            && let Some(tree) = admin.path().join(file.trim()).parent()
+        {
+            trees.push(tree.to_path_buf());
+        }
+    }
+    trees
+}
+
 /// The runs that take a slot of the cap, by their worktrees, and what each
 /// holds on disk: what the cap adds back to the machine's free memory and
 /// disk, so a running worker counts once (ticket 0188).
@@ -909,11 +935,9 @@ impl AtWork {
                     add(worktree, &mut trees);
                 }
             }
-            // One no run was started in: git knows it. Unread, the journal's
-            // are enough.
-            let listed = git::text(root, &["worktree", "list", "--porcelain"]).unwrap_or_default();
-            for tree in shuyi_crew::announce::parse_worktrees(&listed).0 {
-                add(&tree, &mut trees);
+            // One no run was started in: git's own list knows it.
+            for tree in listed_worktrees(root) {
+                add(&tree.to_string_lossy(), &mut trees);
             }
         }
         Self {
@@ -1445,6 +1469,40 @@ mod tests {
         git::text(&dir, &["init", "--quiet"]).unwrap_or_else(|e| panic!("{e}"));
         let store = Store::open(&dir).unwrap_or_else(|e| panic!("{e}"));
         (dir, store)
+    }
+
+    /// A worktree no run was started in is known, or its processes would be
+    /// the main checkout's run's.
+    #[test]
+    fn a_worktree_of_no_run_is_listed_as_git_lists_it() {
+        let (dir, _) = repo("listed");
+        let tree = dir.join("inner");
+        let shown = tree.to_string_lossy().into_owned();
+        for args in [
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "start",
+            ][..],
+            &["worktree", "add", "--quiet", "--detach", &shown],
+        ] {
+            git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let whole = |p: &Path| {
+            let p = std::fs::canonicalize(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            key(&p)
+        };
+        let listed: Vec<String> = listed_worktrees(&dir).iter().map(|t| whole(t)).collect();
+        assert_eq!(listed, [whole(&dir), whole(&tree)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Ticket 0188's example: 4 workers hold 3 GiB each, 21 GiB is free and
