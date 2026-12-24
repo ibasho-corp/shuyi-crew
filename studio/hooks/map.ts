@@ -8,7 +8,7 @@
 // is counted, not drawn; a dashed thread joins two runs that talk. The legend of every emote is drawn
 // under it, as fixed-size items like the chips (`legendItems`).
 
-import { COLOR, LEGEND, LEVELS, TALK, atWork, countStates, groupName, runName } from './model'
+import { COLOR, LEGEND, LEVELS, TALK, atWork, countStates, countedWords, groupName, runName, stateCount } from './model'
 import type { Group, Run, RunState, Snapshot, Thread } from './model'
 import { SPRITE_CSS, SYMBOLS } from './sprites'
 
@@ -177,7 +177,7 @@ export function atDesk(run: Run): boolean {
 /** The counts of `runs` in the legend's words and order, zeros left out. */
 function countWords(runs: Run[]): string[] {
   const counts = countStates(runs)
-  return LEGEND.filter(([state]) => counts[state] > 0).map(([state, words]) => `${counts[state]} ${words}`)
+  return LEGEND.filter(([state]) => counts[state] > 0).map(([state]) => stateCount(state, counts[state]))
 }
 
 /**
@@ -272,16 +272,16 @@ export function pillText(count: number): string {
  */
 function badgePills(r: Room): Pill[] {
   const counts = countStates(r.runs)
-  const want: [number, string, string][] = [
-    [counts.working, COLOR.working, 'at work'],
-    [counts['needs-you'], COLOR['needs-you'], counts['needs-you'] === 1 ? 'needs you' : 'need you'],
+  const want: [number, RunState][] = [
+    [counts.working, 'working'],
+    [counts['needs-you'], 'needs-you'],
   ]
   const pills: Pill[] = []
   let right = 0
-  for (const [count, color, what] of want.filter(([c]) => c > 0).reverse()) {
+  for (const [count, state] of want.filter(([c]) => c > 0).reverse()) {
     const text = pillText(count)
     const w = 2 * PILL.pad + text.length * PILL.digit
-    pills.unshift({ count, text, color, words: `${count} ${what}`, box: { x: right - w, y: PILL.top, w, h: PILL.h } })
+    pills.unshift({ count, text, color: COLOR[state], words: stateCount(state, count), box: { x: right - w, y: PILL.top, w, h: PILL.h } })
     right -= w + PILL.gap
   }
   return pills
@@ -1083,8 +1083,23 @@ export function cardSvg(width: number, height: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="#FFFFFF" fill-opacity="0.01"/></svg>`
 }
 
-/** The studio map, as one SVG document, laid out for the width it is drawn at in CSS pixels. */
-export function mapSvg(snapshot: Snapshot, mapWidth: number): string {
+/**
+ * The ring round the desk of the piece `marked` (0208), whose press opened
+ * nothing: light over dark, so it shows on every room's colours and over
+ * whatever else is drawn there; '' where no desk is its.
+ */
+function ring(placed: PlacedRoom[], marked: string | null): string {
+  const hit = placed.flatMap(r => r.workers).find(w => w.item === marked)?.hit
+  if (hit === undefined) return ''
+  const at = `x="${n(hit.x + 2)}" y="${n(hit.y + 2)}" width="${n(Math.max(1, hit.w - 4))}" height="${n(Math.max(1, hit.h - 4))}" rx="6" fill="none"`
+  return `<g class="shuyi-marked"><rect ${at} stroke="#2C2C2A" stroke-width="5"/><rect ${at} stroke="#FFFFFF" stroke-width="2.5"/></g>`
+}
+
+/**
+ * The studio map, as one SVG document, laid out for the width it is drawn
+ * at in CSS pixels, with a ring round the desk of the piece `marked`.
+ */
+export function mapSvg(snapshot: Snapshot, mapWidth: number, marked: string | null = null): string {
   const place = placeMap(snapshot, mapWidth)
   const { height, hubY, rooms: placed } = place
   const cx = WIDTH / 2
@@ -1097,6 +1112,7 @@ export function mapSvg(snapshot: Snapshot, mapWidth: number): string {
     placed.map(room).join('') +
     snapshot.threads.map(t => thread(t, snapshot.runs, boxes)).join('') +
     hub(snapshot, cx, hubY) +
+    ring(placed, marked) +
     '</svg>'
   )
 }
@@ -1225,7 +1241,8 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
       : (SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? '')
   // Only the states some piece is in (0156), and "talking" only while
   // the map draws a thread: one whose two runs are both on it.
-  const items = LEGEND.filter(([state]) => counts[state] > 0).map(([state, words]) => {
+  const items = LEGEND.filter(([state]) => counts[state] > 0).map(([state]) => {
+    const words = countedWords(state, counts[state])
     const emote = EMOTES[state]
     const mark =
       emote === undefined

@@ -124,8 +124,18 @@ a hold code: a test checks every string the pane draws.
   band above the prompt, never wider than its room (0179): one dot per
   piece in its state's colour while they fit, otherwise a dot and a count
   per state ("● 3 at work ● 104 waiting"), then "3 of 13 landed" and a
-  "1 needs you" pill, cut to its hand and number where it is tight. The
-  terminal pane's dots do the same. A toast when a question arrives.
+  "1 needs you" pill ("2 need you"), cut to its hand and number where it
+  is tight. The terminal pane's dots do the same.
+- **The "needs you" pill is a button** (Nick, 2026-12-23; built by 0208).
+  A press does what a press on that piece's desk does, through the same
+  function: it opens the worker, and leaves the pane alone. With several,
+  each press goes to the next in the board's order, counted from the one
+  it last went to, and starts again after the last. Where the worker can't
+  be opened, the press also opens the pane and says the pane's line in a
+  toast; with a question that no piece holds, it opens the pane and a
+  toast says so. When a question arrives, a toast names the piece, or how
+  many came, and points at the button, as a toast takes no press; the
+  button's next press goes to the piece that came.
 - **Only the conductor's course** (Nick, 2026-12-19; ticket 0110). The
   studio is the conductor's view: its pieces are the course's items, and
   only them, whatever else the journal holds. With no course in force the
@@ -248,8 +258,11 @@ a hold code: a test checks every string the pane draws.
   the map (under the dots on the terminal), naming the piece by its title,
   else its group: its session wasn't recorded; or it is recorded, but the
   app no longer lists it or refused to open it, beside the draft where the
-  pane tried. An empty desk drafts its question instead. The line goes at
-  the next press, or when that run's part of the snapshot changes.
+  pane tried; or no worker is running on it (an empty desk), beside the
+  question the press drafts (0208). While the line is there, that desk and
+  no other has a ring on the map, and its dot is inverse on the terminal
+  (0208). The line goes at the next press, or when that run's part of the
+  snapshot changes, and the ring with it.
 - **Every piece that needs attention is a live session** (Nick's
   choice, 2026-12-18; built by 0089). The conductor only starts tracks.
   A piece that needs the user runs like any other, and its worker asks
@@ -322,7 +335,7 @@ other's:
   piece (working `info`, needs you `danger`, waiting `warning`, a snag a
   cross in `danger`, landed `success`, queued `secondary`: Codex offers
   five named colours, not the pane's six), then "3 of 13 landed", then a
-  `danger` badge "1 needs you". It reads the same store-only board as
+  `danger` badge "1 needs you" ("2 need you"). It reads the same store-only board as
   `status --pane --json` (ticket 0045) and runs none of the project's
   commands. The project is the one of the `cwd` in the thread's state
   Codex hands each read (`_meta["com.openai/codex-statusline-state"]`),

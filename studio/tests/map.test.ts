@@ -691,6 +691,32 @@ function badgeBoard(working: number, needs: number): Snapshot {
 
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
 
+test('the ring is round the marked desk and no other, and goes with the mark (0208)', () => {
+  for (const board of [LARGEST, BETWEEN]) {
+    expect(mapSvg(board, USUAL)).not.toContain('shuyi-marked')
+    // A piece with no desk, and one not on the board, have no ring.
+    const landed = board.runs.find(r => r.state === 'landed')!
+    for (const item of [landed.item, 'none']) expect(mapSvg(board, USUAL, item)).toBe(mapSvg(board, USUAL))
+    for (const { item, hit } of hitMap(board, USUAL)) {
+      const source = mapSvg(board, USUAL, item)
+      expect(source.match(/class="shuyi-marked"/g)).toHaveLength(1)
+      const [, x, y, w, h] = /class="shuyi-marked"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(source)!.map(Number)
+      expect(x! >= hit.x && y! >= hit.y && x! + w! <= hit.x + hit.w + 0.1 && y! + h! <= hit.y + hit.h + 0.1).toBe(true)
+    }
+  }
+})
+
+test('one needs you and two need you, in the legend and on every hover (0208)', () => {
+  const two = { ...SKETCH, runs: SKETCH.runs.map(r => (r.item === '0104' ? { ...r, state: 'needs-you' as const } : r)) }
+  for (const [board, words] of [[SKETCH, '1 needs you'], [two, '2 need you']] as const) {
+    expect(legendItems(board).map(i => i.alt)).toContain(words)
+    expect(mapAlt(board)).toContain(words)
+    const drawn = svgWords(mapSvg(board, USUAL))
+    expect(drawn).toContain(words)
+    expect([...drawn, mapAlt(board)].filter(text => /([02-9]|\d\d) needs you/.test(text))).toEqual([])
+  }
+})
+
 test('a room\'s title bar badges its workers at work and those that need you, beside its name, at 240 and 606 px (0161)', async () => {
   for (const width of [MAP_MIN, 606]) {
     for (const [working, needs] of [[7, 2], [7, 0], [0, 2], [0, 0]] as const) {

@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-24
 ---
 
 # 0208 — The "needs you" button opens what needs you
@@ -68,7 +68,7 @@ Comment on any press that seems to do nothing, and on the words.
 
 ## Scope
 
-**Touches:** `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/hooks/map.ts`, `studio/types/index.d.ts`, `studio/tests/pane.test.tsx`, `studio/tests/map.test.ts`, `crates/shuyi-crew/src/mcp.rs`, `docs/studio-plugins.md`, `CHANGELOG.md`
+**Touches:** `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/hooks/map.ts`, `studio/types/index.d.ts`, `studio/tests/pane.test.tsx`, `studio/tests/map.test.ts`, `crates/shuyi-crew/src/mcp.rs`, `docs/studio-plugins.md`, `changelog/0208.md`
 
 **In:**
 - **One item:** the button does what a press on that item's desk does,
@@ -126,24 +126,24 @@ Comment on any press that seems to do nothing, and on the words.
 
 ## Acceptance criteria
 
-- [ ] With one item that needs the user and a worker that opens, the
+- [x] With one item that needs the user and a worker that opens, the
       button makes the same calls as a press on its desk and leaves the
       pane alone, whether the pane is open or closed.
-- [ ] With three such items, four presses go to the first, second, third
+- [x] With three such items, four presses go to the first, second, third
       and first; when the last one gone to stops needing the user, the
       next press goes to the one after it.
-- [ ] Where the worker isn't listed, wasn't recorded, isn't at work, or
+- [x] Where the worker isn't listed, wasn't recorded, isn't at work, or
       the app refuses to open it, the press opens the pane, marks that
       item's desk and no other, shows the line, and toasts it.
-- [ ] No press of the button ends with nothing opened, nothing marked
+- [x] No press of the button ends with nothing opened, nothing marked
       and nothing said, the count with no item included.
-- [ ] The arrival toast names the item, and the button's next press goes
+- [x] The arrival toast names the item, and the button's next press goes
       to that item.
-- [ ] No count above one says "needs you" in the pane, the band or the
+- [x] No count above one says "needs you" in the pane, the band or the
       Codex status line.
-- [ ] No id, handle, branch or path is in any drawn or toasted string.
+- [x] No id, handle, branch or path is in any drawn or toasted string.
 - [ ] Nick signs off.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 ## Tests required
@@ -161,6 +161,35 @@ Comment on any press that seems to do nothing, and on the words.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, a `Guard:` line,
-and always a `Follow-ups:` line.)*
+Done as scoped, but for the sign-off, which is Nick's and still open: a
+preview mod (`/needs-preview`), outside the repository, shows the button
+on three sample boards, so he can try it with nothing waiting for him.
+
+Choices a reader wouldn't expect:
+
+- A press on an empty desk now leaves a line under the map too, beside
+  the question it drafts as before: its worker isn't running, so there is
+  nothing to open. 0173 left none; with the ring and the line one rule
+  for the button and the map, it needed one.
+- The arrival toast goes by the pieces that newly need the user, not by
+  the count alone: one that comes as another is answered is said too. A
+  question that no new piece shows says "A question needs you".
+- A piece gone from the board starts the button's round at the first.
+- The two toasts stay 8 seconds, as each is a full sentence.
+- The split view's consent line reads "Pressed <name> in Shuyi Studio",
+  as the press may be the button's.
+- Where the terminal's dots are folded into counts, no dot can be marked:
+  the line under them names the piece.
+
+The checks run here: the Studio tests, fmt, clippy on `shuyi-crew`, its
+status line's tests and the ticket lint; the full Rust suite and
+cargo-deny run in the pull request's CI.
+
+Coordinated: 0188 only waits, not told
+Coordinated: 0213 only waits, not told
+
+Guard: `studio/tests/pane.test.tsx`, "the button does what a press on the
+desk does": for each way a piece that needs the user can stand, on the
+desktop and the terminal, the button and the desk make the same calls.
+
+Follow-ups: none
