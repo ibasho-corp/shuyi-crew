@@ -289,7 +289,14 @@ degrades to the CLI's own check, never to no check.
    - **`waiting`**: a run that only waits, for its pull request's merge
      or for the land lock (ticket 0195). Do nothing for it: it takes no
      worker slot, its files are still held, and the step offers it under
-     `resume` when there is something for a worker to do.
+     `resume` when there is something for a worker to do. **A run that
+     only waits isn't messaged** (ticket 0205): a message wakes its ended
+     worker, whose whole context is read again to say nothing. The
+     exceptions are what only it can act on, and you resume it on
+     purpose: its turn at the land lock, its pull request closed or
+     failing, a conflict it must merge before it can land, a change
+     another run needs in its branch, or the user's word. This holds for
+     every row of the journal-event table that messages a run's worker.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: resume it once, as the journal-event table says,
      and its row is the launch into its open start. A finished run whose
@@ -303,7 +310,8 @@ degrades to the CLI's own check, never to no check.
      is this call forgotten: if you did, run the call it names and
      resume nothing. A run you
      paused and now resume (a launch, or a message to its handle) is
-     resumed after one watcher pass (`shuyi-crew watch --once`): it is
+     resumed after one watcher pass (`shuyi-crew watch --once`), and so
+     is a run that only waited (ticket 0205): it is
      told of each overlap still open that names it, from the journal
      (`shuyi-crew journal`: a pair's last `overlap` with no
      `overlap-cleared` after it, whether this pass wrote it or an

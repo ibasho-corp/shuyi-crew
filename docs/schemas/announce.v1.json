@@ -190,6 +190,17 @@
             "null"
           ]
         },
+        "waiting": {
+          "description": "For `waiting`: the run, what it waits for and what it shares.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Waiting"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "why": {
           "description": "Why it is told, left out or unknown.",
           "type": "string"
@@ -256,6 +267,11 @@
           "description": "Its project says its item is done, or its pull request merged or\nclosed.",
           "type": "string",
           "const": "done"
+        },
+        {
+          "description": "Its run only waits, for the land lock or its pull request's merge\n(ticket 0205): a message would wake its ended session.",
+          "type": "string",
+          "const": "waiting"
         },
         {
           "description": "The session `--me` names.",
@@ -329,6 +345,51 @@
         "name",
         "why",
         "message"
+      ]
+    },
+    "Wait": {
+      "description": "What a run that only waits is waiting for.",
+      "oneOf": [
+        {
+          "description": "Its pull request's merge.",
+          "type": "string",
+          "const": "merge"
+        },
+        {
+          "description": "The land lock, which another landing holds.",
+          "type": "string",
+          "const": "lock"
+        }
+      ]
+    },
+    "Waiting": {
+      "description": "A run that only waits (ticket 0205), for the session announcing to read\nby itself.",
+      "type": "object",
+      "properties": {
+        "branch": {
+          "description": "Its branch, to read for a shared file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shared": {
+          "description": "The announced files its branch changes; left out when git couldn't\nsay (a warning tells why) or it is another repository's.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "waits_for": {
+          "description": "What it waits for.",
+          "$ref": "#/$defs/Wait"
+        }
+      },
+      "required": [
+        "waits_for"
       ]
     }
   }

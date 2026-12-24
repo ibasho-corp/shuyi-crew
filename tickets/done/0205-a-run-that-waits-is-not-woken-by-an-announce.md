@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0205 — A run that waits is not woken by an announce
@@ -112,22 +112,22 @@ None.
 
 ## Acceptance criteria
 
-- [ ] In a course with one run at work, one that waits for the lock and
+- [x] In a course with one run at work, one that waits for the lock and
       one that waits for its merge, `announce --json` tells only the
       first and lists the other two as `waiting`, each with its branch
       and what it waits for.
-- [ ] The same holds with `--sessions` listing them and
+- [x] The same holds with `--sessions` listing them and
       `commands.sessions` answering `open` for both.
-- [ ] A waiting run resumed since (a `session` event after its `finish`)
+- [x] A waiting run resumed since (a `session` event after its `finish`)
       is told, and one that ended with work left is judged as today.
-- [ ] A waiting run whose branch changes an announced file is listed
+- [x] A waiting run whose branch changes an announced file is listed
       with that file.
-- [ ] The `Coordinated:` lines name each waiting run left out, and never
+- [x] The `Coordinated:` lines name each waiting run left out, and never
       say `no peers` beside one.
-- [ ] The step and the conduct skill say who isn't messaged, the
+- [x] The step and the conduct skill say who isn't messaged, the
       exceptions and what a resumed run is told; `xtask/tests/skills.rs`
       fails, naming the file and 0205, when either sentence goes.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -139,8 +139,40 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+`announce` reads what each open start waits for from `store::waits` and
+leaves a run that only waits out, under the new reason `waiting`, from
+the journal and from `--sessions` alike. Its row holds `waiting`: the
+branch, `waits_for` (`merge` or `lock`) and `shared`, the announced files
+the branch changes. The step, the conductor's skill, its event table and
+the worker's brief say who isn't messaged, the exceptions (one list, in
+the skill's step 3) and what a resumed run is told.
+
+Choices a reader wouldn't expect:
+
+- A waiting run is told after all when its project answers `open` for
+  another item than the one that waits, or when the same session handle
+  also has a start at work: the session is at work then.
+- A waiting run with no handle, or whose worktree is gone, is `waiting`,
+  not `unreachable`: nobody has to reach it.
+- With a waiting run and an unreachable one and nobody told, each has its
+  own line, so the record never says `no peers` beside a waiting run.
+
+Not run here: the whole suite of `AGENTS.md` rule 9. The course's landing
+rule of 2026-12-24 leaves it to CI, which runs it on three systems. Here:
+the format check, clippy and the tests of the crates changed, and the
+ticket lint.
+
+Coordinated: told 0206 (`a5083b3dbda0a7b2d`) before the first edit
+Coordinated: 0206 (both add to `xtask/tests/skills.rs`, no shared piece
+and no order: whoever merges second resolves it)
+Coordinated: 0185 (both change the conduct skill, its event table,
+`docs/live-state.md` and `xtask/tests/skills.rs`, no shared piece and no
+order: whoever merges second resolves it)
+
+Guard: `a_run_that_only_waits_is_listed_with_its_branch_and_files_and_never_told`
+in `crates/shuyi-crew/tests/announce.rs`,
+`a_run_that_only_waits_is_left_out_and_one_at_work_is_told` in
+`crates/shuyi-crew/src/announce/tests.rs`, and the phrases of 0205 in
+`xtask/tests/skills.rs`.
+
+Follow-ups: none

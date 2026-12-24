@@ -23,7 +23,10 @@
 //! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
 //!   feature in a minor, a breaking change in a major;
 //! - Nick's desktop-first rule (ticket 0164), in `AGENTS.md`: Codex and
-//!   Grok Build tickets wait for his word.
+//!   Grok Build tickets wait for his word;
+//! - a run that only waits isn't messaged (ticket 0205): the announce step
+//!   and the conductor name who, the exceptions, and what it is told when
+//!   it is resumed.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -35,6 +38,7 @@ use std::path::Path;
 const AGENTS: &str = "AGENTS.md";
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
 const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
+const JOURNAL_EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
 /// The step `shuyi-crew announce --step` prints.
 const ANNOUNCE_STEP: &str = "crates/shuyi-crew/src/announce_step.md";
@@ -66,9 +70,56 @@ const RELEASE_KINDS: &str = "Nick's versioning rule, ticket 0164,";
 /// Why the desktop-first rule is kept.
 const DESKTOP_FIRST: &str = "Nick's desktop-first rule, ticket 0164,";
 
+/// Why a phrase on the runs that only wait is kept.
+const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
+
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
+    (
+        ANNOUNCE_STEP,
+        "**A run that only waits is sent nothing** (`left_out` with the reason `waiting`)",
+        WAITING,
+    ),
+    (
+        ANNOUNCE_STEP,
+        "read that branch, write against it and land second",
+        WAITING,
+    ),
+    (
+        ANNOUNCE_STEP,
+        "before a follow-up or a `[shuyi-landed]`, a peer that only waits is sent nothing, \
+         except one that said it waits for your item to land",
+        WAITING,
+    ),
+    (
+        CONDUCT,
+        "**A run that only waits isn't messaged** (ticket 0205)",
+        WAITING,
+    ),
+    (
+        CONDUCT,
+        "The exceptions are what only it can act on, and you resume it on purpose: its turn at \
+         the land lock, its pull request closed or failing, a conflict it must merge before it \
+         can land, a change another run needs in its branch, or the user's word.",
+        WAITING,
+    ),
+    (
+        CONDUCT,
+        "and so is a run that only waited (ticket 0205): it is told of each overlap still open \
+         that names it",
+        WAITING,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "**isn't messaged by any row below**, unless the event is one only it can act on",
+        WAITING,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "Tell each of the two runs that is at work",
+        WAITING,
+    ),
     (AGENTS, VERSIONS, RELEASE_KINDS),
     (WRITE_TICKET, VERSIONS, RELEASE_KINDS),
     (CONDUCT, VERSIONS, RELEASE_KINDS),
@@ -317,7 +368,14 @@ fn of<'a>(list: &[(&str, &'a str, &'a str)], file: &str) -> Vec<(&'a str, &'a st
 fn the_skills_keep_the_rules_tickets_rest_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut failures = Vec::new();
-    for file in [AGENTS, WORK_TICKET, CONDUCT, WRITE_TICKET, ANNOUNCE_STEP] {
+    for file in [
+        AGENTS,
+        WORK_TICKET,
+        CONDUCT,
+        JOURNAL_EVENTS,
+        WRITE_TICKET,
+        ANNOUNCE_STEP,
+    ] {
         let text = fs::read_to_string(root.join(file))
             .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
         failures.extend(missing(file, &text, &of(PHRASES, file)));
@@ -385,6 +443,25 @@ fn a_rule_of_0164_removed_is_named_with_its_file_and_the_ticket() {
         let found = missing(file, &without, &[(phrase, why)]);
         assert_eq!(found.len(), 1, "{file}: {phrase}");
         for part in [*file, *phrase, "0164"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// Each of ticket 0205's phrases, taken out of its own file's text, is
+/// named with the file and the ticket.
+#[test]
+fn a_rule_of_0205_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES.iter().filter(|(_, _, w)| *w == WAITING).collect();
+    assert_eq!(kept.len(), 8);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0205"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
     }

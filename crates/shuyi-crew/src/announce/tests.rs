@@ -263,6 +263,7 @@ fn an_open_start_tells_a_session_its_project_cant_place_but_never_a_done_one() {
         branch: Some("t0009-run".to_owned()),
         session: None,
         worktree: None,
+        waits: None,
     });
     let repositories = [repository];
     let s = session("a", Some(OWN), "claude/x", "A worker");
@@ -294,6 +295,7 @@ fn an_open_start_tells_a_session_its_project_cant_place_but_never_a_done_one() {
         branch: None,
         session: Some("local_w".to_owned()),
         worktree: None,
+        waits: None,
     });
     let s = session("local_w", Some(HERE), "main", "Worker");
     assert_eq!(
@@ -583,24 +585,27 @@ fn told(address: &str, item: &str) -> Told {
 #[test]
 fn the_coordinated_lines_say_whom_it_told_and_each_refused_send() {
     assert_eq!(
-        coordinated(false, &[], &[], &[]),
+        coordinated(false, &[], &[], &[], &[]),
         ["Coordinated: no peers reachable"]
     );
-    assert_eq!(coordinated(true, &[], &[], &[]), ["Coordinated: no peers"]);
+    assert_eq!(
+        coordinated(true, &[], &[], &[], &[]),
+        ["Coordinated: no peers"]
+    );
     let a = told("local_a", "0064");
     let b = told("local_b", "3732");
     let c = told("local_c", "0071");
     assert_eq!(
-        coordinated(true, std::slice::from_ref(&a), &[], &[]),
+        coordinated(true, std::slice::from_ref(&a), &[], &[], &[]),
         ["Coordinated: told 0064 (`local_a`) before the first edit"]
     );
     assert_eq!(
-        coordinated(true, &[a.clone(), b.clone()], &[], &[]),
+        coordinated(true, &[a.clone(), b.clone()], &[], &[], &[]),
         ["Coordinated: told 0064 (`local_a`) and 3732 (`local_b`) before the first edit"]
     );
     let failed = [Failed::parse("local_b:session not found").must()];
     assert_eq!(
-        coordinated(true, &[a, b.clone(), c], &failed, &[]),
+        coordinated(true, &[a, b.clone(), c], &failed, &[], &[]),
         [
             "Coordinated: told 0064 (`local_a`) and 0071 (`local_c`) before the first edit",
             "Coordinated: `local_b` unreachable (`session not found`)",
@@ -608,7 +613,7 @@ fn the_coordinated_lines_say_whom_it_told_and_each_refused_send() {
     );
     // Every send refused: no `told` line.
     assert_eq!(
-        coordinated(true, &[b], &failed, &[]),
+        coordinated(true, &[b], &failed, &[], &[]),
         ["Coordinated: `local_b` unreachable (`session not found`)"]
     );
 }
@@ -904,6 +909,7 @@ fn run(item: &str, handle: Option<&str>) -> Started {
         branch: Some(format!("t{item}-x")),
         session: handle.map(str::to_owned),
         worktree: Some(format!("{CONDUCTOR}/.worktrees/{item}")),
+        waits: None,
     }
 }
 
@@ -948,7 +954,7 @@ fn a_course_runs_peers_are_the_other_open_starts_of_its_course_at_their_handles(
     .must();
     assert_eq!(own.item, "0124");
     let course = ["0124", "0125", "0126", "0127"].map(str::to_owned);
-    let (sessions, unreachable) = journal_peers(&repository.started, own, Some(&course));
+    let (sessions, unreachable, _) = journal_peers(&repository.started, own, Some(&course));
     let ids: Vec<String> = sessions.iter().filter_map(|s| s.id.clone()).collect();
     assert_eq!(ids, ["a_125", "a_126"]);
     assert_eq!(unreachable.len(), 1);
@@ -969,10 +975,10 @@ fn a_course_runs_peers_are_the_other_open_starts_of_its_course_at_their_handles(
     assert_eq!(under(&v, None), ["a_125"]);
     assert_eq!(under(&v, Some(Reason::Done)), ["a_126"]);
     // No course, or one without its item: every other open start.
-    let (all, _) = journal_peers(&repository.started, own, None);
+    let (all, ..) = journal_peers(&repository.started, own, None);
     assert_eq!(all.len(), 3);
     let other = ["0999".to_owned()];
-    let (all, _) = journal_peers(&repository.started, own, Some(&other));
+    let (all, ..) = journal_peers(&repository.started, own, Some(&other));
     assert_eq!(all.len(), 3);
     // Its own start found by its branch when its worktree isn't named.
     let by_branch = own_start(&repository.started, "Z:/x", "t0125-x").must();
@@ -1019,7 +1025,7 @@ fn the_conductor_is_neither_me_nor_told() {
         pick_me(Some("local_x"), None, &conductor).0.as_deref(),
         Some("local_x")
     );
-    let (peers, _) = journal_peers(&repository.started, own, None);
+    let (peers, ..) = journal_peers(&repository.started, own, None);
     let (sessions, left) = merge(peers, listed, &conductor);
     let repositories = [repository.clone()];
     let mut v = eligible(&sessions, &repositories, me.as_deref(), &[answered(&[])]);
@@ -1029,7 +1035,7 @@ fn the_conductor_is_neither_me_nor_told() {
     assert_eq!(under(&v, Some(Reason::Conductor)), ["local_conductor"]);
     assert_eq!(under(&v, Some(Reason::Itself)), Vec::<String>::new());
     // A listed session at a run's handle is that run, once.
-    let (peers, _) = journal_peers(&repository.started, own, None);
+    let (peers, ..) = journal_peers(&repository.started, own, None);
     let dup = vec![Session {
         pr: Some(7),
         ..session("a_125", Some(HERE), "main", "Dup")
@@ -1055,11 +1061,11 @@ fn a_run_with_peers_it_cant_reach_never_records_no_peers() {
         why: "its start in the journal has no session handle".to_owned(),
     }];
     assert_eq!(
-        coordinated(true, &[], &[], &unreachable),
+        coordinated(true, &[], &[], &unreachable, &[]),
         ["Coordinated: no peers reachable: 0127 (its start in the journal has no session handle)"]
     );
     assert_eq!(
-        coordinated(true, &[told("a_125", "0125")], &[], &unreachable),
+        coordinated(true, &[told("a_125", "0125")], &[], &unreachable, &[]),
         [
             "Coordinated: told 0125 (`a_125`) before the first edit",
             "Coordinated: 0127 (its start in the journal has no session handle) unreachable",
@@ -1105,5 +1111,122 @@ fn the_step_lists_no_sessions_for_a_course_run() {
     assert!(
         flat.contains("replace it"),
         "the step lacks the correction of `no peers`"
+    );
+}
+
+// -- Ticket 0205: a run that only waits isn't told --
+
+fn waiting(item: &str, handle: Option<&str>, waits: Wait) -> Started {
+    Started {
+        waits: Some(waits),
+        ..run(item, handle)
+    }
+}
+
+/// The guard for "an announce wakes no run that only waits": each `waits`
+/// is left out, whatever its project answers but `done`, or another item
+/// at work; a run at work (its `waits` over once it is resumed) is told.
+#[test]
+fn a_run_that_only_waits_is_left_out_and_one_at_work_is_told() {
+    let open = |item: &str| answered(&[row("a_1", Some(item), ItemState::Open, "open")]);
+    for (waits, why) in [
+        (Wait::Merge, "its pull request's merge"),
+        (Wait::Lock, "the land lock"),
+    ] {
+        let start = waiting("0135", Some("a_1"), waits);
+        let repository = [course_repository(std::slice::from_ref(&start))];
+        let s = session("a_1", start.worktree.as_deref(), "t0135-x", "Worker");
+        let left = format!(
+            "waiting: 0135 on t0135-x only waits for {why}: a message would wake its ended session"
+        );
+        for answer in [
+            Err("no command".to_owned()),
+            answered(&[]),
+            answered(&[row("a_1", None, ItemState::None, "no ticket")]),
+            answered(&[row("a_1", None, ItemState::Unknown, "unread")]),
+            open("0135"),
+        ] {
+            assert_eq!(verdict(&s, &repository, &[answer]), left);
+        }
+        // `done` stands, and so does another item it works now.
+        let done = answered(&[row("a_1", Some("0135"), ItemState::Done, "merged")]);
+        assert_eq!(verdict(&s, &repository, &[done]), "done: merged");
+        assert_eq!(verdict(&s, &repository, &[open("0136")]), "tell: open");
+        // Its worktree gone, its handle still names it.
+        let s = session("a_1", Some("Z:/gone"), "t0135-x", "Worker");
+        assert_eq!(verdict(&s, &repository, &[answered(&[])]), left);
+        let v = eligible(&[s], &repository, None, &[answered(&[])]);
+        let run = v.left_out[0].waiting.clone().must();
+        assert_eq!(run.branch.as_deref(), Some("t0135-x"));
+        assert_eq!((run.waits_for, run.shared), (waits, None));
+    }
+    // Resumed, or ended with work left: nothing it waits for.
+    let start = run("0135", Some("a_1"));
+    let repository = [course_repository(std::slice::from_ref(&start))];
+    let s = session("a_1", start.worktree.as_deref(), "t0135-x", "Worker");
+    assert_eq!(verdict(&s, &repository, &[open("0135")]), "tell: open");
+    // One handle with a run that waits and one at work is at work.
+    let both = [
+        waiting("0135", Some("a_1"), Wait::Merge),
+        run("0136", Some("a_1")),
+    ];
+    let s = session("a_1", both[1].worktree.as_deref(), "t0136-x", "Worker");
+    let v = eligible(&[s], &[course_repository(&both)], None, &[answered(&[])]);
+    assert_eq!(v.tell[0].item.as_deref(), Some("0136"));
+}
+
+/// A waiting run without a handle isn't `unreachable`, which would be asked
+/// again; the record names each waiting run and never says `no peers`
+/// beside one.
+#[test]
+fn the_record_names_each_run_that_waits_and_never_no_peers_beside_one() {
+    let started = [
+        run("0205", Some("a_own")),
+        waiting("0135", Some("a_135"), Wait::Lock),
+        waiting("0150", None, Wait::Merge),
+    ];
+    let repository = course_repository(&started);
+    let (sessions, unreachable, left) = journal_peers(&started, &started[0], None);
+    assert_eq!((sessions.len(), unreachable.len(), left.len()), (1, 0, 1));
+    let mut v = eligible(&sessions, &[repository], Some("a_own"), &[answered(&[])]);
+    v.left_out.extend(left);
+    settle(&mut v, &["a_135".to_owned()].into());
+    v.left_out[0].share(vec!["docs/a.md".to_owned()]);
+    v.left_out[1].share(Vec::new());
+    let intent = Intent::new("0205", "t0205-x", &footprint(&[]), &[], &[]).must();
+    let r = report(&intent, (false, true), &[crew()], v, &[]).must();
+    assert_eq!(
+        r.coordinated,
+        [
+            "Coordinated: 0135 only waits, not told",
+            "Coordinated: 0150 only waits, not told",
+        ]
+    );
+    let text = render(&r);
+    assert!(text.contains("only waits, not told (2):"), "{text}");
+    assert!(
+        text.contains("it changes docs/a.md: read its branch, write against it and land second"),
+        "{text}"
+    );
+    assert!(text.contains("it changes no file announced"), "{text}");
+    // Beside one it told and one it couldn't reach.
+    let gone = Line {
+        why: "no handle".to_owned(),
+        ..told("", "0127").line
+    };
+    let wait = told("a_135", "0135").line;
+    assert_eq!(
+        coordinated(true, &[told("a_1", "0001")], &[], &[], &[&wait]),
+        [
+            "Coordinated: told 0001 (`a_1`) before the first edit",
+            "Coordinated: 0135 only waits, not told",
+        ]
+    );
+    assert_eq!(
+        coordinated(true, &[], &[], &[gone], &[&wait]),
+        [
+            "Coordinated: 0127 (no handle) unreachable",
+            "Coordinated: 0135 only waits, not told",
+        ]
     );
 }
