@@ -203,7 +203,9 @@ resolves its folder (`rev-parse --show-toplevel --show-prefix`, a link
 included), and a path
 it names in another worktree (a nested `.worktrees/<id>`) is never this
 commit's. During a merge, a path staged as the merged branch has it is
-left out ([`live-state.md`](live-state.md), ticket 0145). The claim is
+left out ([`live-state.md`](live-state.md), ticket 0145). A `git merge
+--continue` commits that same index, so it is checked as a `git commit`
+is (ticket 0200); any other `git merge` claims nothing. The claim is
 made, as the commit would make it. A refusal denies the call, and so does a claim
 that made nothing (a push that timed out, a pending claim that never
 finished): `claim --staged` refuses the commit then too.

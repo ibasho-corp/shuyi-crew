@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["0145"]
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0200 — A merge finished with `--continue` is claimed
@@ -48,9 +48,9 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `git merge --continue` with a conflict resolved in a held path is
+- [x] `git merge --continue` with a conflict resolved in a held path is
       denied; in a free path it claims that path only.
-- [ ] `git merge --abort` and `git merge <branch>` still claim nothing.
+- [x] `git merge --abort` and `git merge <branch>` still claim nothing.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
@@ -59,8 +59,20 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+The hook now asks each git call whether it commits the index
+(`GitCall::commits`): a `git commit`, or a `git merge` with `--continue`
+or an abbreviation of it that git takes. Both go through the same claim,
+so 0145's narrowing to the branch's own paths holds for both.
+
+Before the push: fmt, clippy on `shuyi-crew`, the merge tests of
+`tests/hook.rs`, the hook's unit tests and the ticket lint. The other checks of rule 9 are left to the pull
+request's CI, as this course lands now (0211).
+
+Guard: `a_merge_continued_over_a_held_path_is_denied_and_an_abort_claims_nothing`
+and the `continue` case of
+`a_merges_commit_claims_the_resolved_path_and_none_the_merge_brought`
+(`tests/hook.rs`) fail when a continued merge isn't claimed.
+
+Notes for Nick: none.
+
+Follow-ups: none
