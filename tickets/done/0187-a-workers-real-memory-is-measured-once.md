@@ -6,10 +6,10 @@ change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0187 — A worker's real memory is measured once
@@ -98,16 +98,16 @@ and hands back when it isn't (below).
 
 ## Acceptance criteria
 
-- [ ] The record has a peak for each phase alone and for 2 worktrees at
+- [x] The record has a peak for each phase alone and for 2 worktrees at
       once, and for 4 or the reason it was skipped.
-- [ ] It says how each figure was read, well enough to repeat it, and
+- [x] It says how each figure was read, well enough to repeat it, and
       shows the need's sum from the table.
-- [ ] A trial with the floor set above the memory available stops the
+- [x] A trial with the floor set above the memory available stops the
       script, leaves none of its processes and none of its worktrees,
       and touches no other process; the record says it was tried.
-- [ ] `shuyi-crew cap` here prints the measured need as
+- [x] `shuyi-crew cap` here prints the measured need as
       `shuyi-crew.ron`'s.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -116,4 +116,32 @@ and hands back when it isn't (below).
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Measured on 2026-12-24 on Nick's machine: the record is
+[`docs/research/0187-worker-memory.md`](../../docs/research/0187-worker-memory.md).
+`shuyi-crew.ron` sets `session.memory_mib: 6144`: a cold build's resident
+peak (4307 MiB) and the harness's share (325), plus a quarter, is 5888, and
+6144 is the next step, at which the cap's workers also fit under the commit
+limit.
+
+What a reader wouldn't expect:
+
+- **The Scope's rule for the need was changed**, by the course's conductor.
+  The rule took private bytes (9344 MiB) and gave 12288, but `cap` divides
+  free physical memory by the need, a different limit from the one committed
+  memory meets: it would have allowed 2 workers where 4 builds at once ran in
+  12.3 GiB of 36. The need now comes from the resident peak, raised to the
+  smallest step at which the cap's highest count, at 9344 MiB each, stays
+  inside the free commit in every reading. 0220 has the cap read the commit
+  limit itself.
+- **nextest in 4 worktrees has no figure.** The script failed in it once
+  (its own bug, fixed), then dropped it twice because Nick's game was
+  building. The need is a build's, so it doesn't hang on it.
+- **What counts as another build:** any of this clone, or more than 4
+  compilers of another project at once. The ticket named only builds in this
+  clone's worktrees; Nick's game compiled almost without a break, so a
+  stricter rule would have measured nothing.
+- The script uses Windows job objects to know its processes and to end only
+  them, and stops on the room under the commit limit too, at the same floor.
+
+Follow-ups: 0219 (a test that failed with 4 worktrees at once), 0220 (the
+cap weighs committed memory against the commit limit).

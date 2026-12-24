@@ -578,6 +578,11 @@ why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).
 
+This repository's own `session.memory_mib` was measured once, phase by
+phase, alone and beside other workers:
+[`research/0187-worker-memory.md`](research/0187-worker-memory.md)
+(ticket 0187).
+
 A running worker counts once (ticket 0188). It takes a slot, and the
 memory and disk it holds are no longer free, so they are added back
 before the division, each up to one session's need:
