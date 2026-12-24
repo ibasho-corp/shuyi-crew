@@ -1202,10 +1202,11 @@ impl GitCall {
 /// `Set-Location`...) moves the calls after it that run only where it ran
 /// ([`cd_sure`]); one they may run without leaves them `lost` (ticket
 /// 0101), unless their own `-C` is absolute (ticket 0207). Read as a POSIX
-/// shell reads it; [`git_calls_in`] names the shell.
+/// shell reads it, not on Windows; [`git_calls_on`] names the shell and
+/// the system.
 #[cfg(test)]
 fn git_calls(command: &str) -> Vec<GitCall> {
-    git_calls_in(command, Shell::Posix)
+    git_calls_on(command, Shell::Posix, false)
 }
 
 /// The shell a command is read as: its quotes and escapes.
@@ -1222,8 +1223,27 @@ pub enum Shell {
     PowerShell,
 }
 
-/// [`git_calls`] of a command read as `shell` reads it.
+/// [`git_calls`] of a command read as `shell` reads it on this system.
 pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
+    git_calls_on(command, shell, cfg!(windows))
+}
+
+/// `word` with Git Bash's form of a Windows drive, `/d` or `/d/...`, written
+/// as Windows does, `D:/...` (ticket 0213); any other word as it is.
+fn drive_path(word: &str) -> String {
+    let mut chars = word.chars();
+    if let (Some('/'), Some(letter), None | Some('/')) = (chars.next(), chars.next(), chars.next())
+        && letter.is_ascii_alphabetic()
+    {
+        return format!("{}:/{}", letter.to_ascii_uppercase(), chars.as_str());
+    }
+    word.to_owned()
+}
+
+/// [`git_calls`] of a command read as `shell` reads it, on Windows or not:
+/// a POSIX shell there is Git Bash, whose folders and `git add` paths are
+/// read with [`drive_path`].
+fn git_calls_on(command: &str, shell: Shell, windows: bool) -> Vec<GitCall> {
     let segments = segments(command, shell);
     let mut calls = Vec::new();
     for (j, (words, _)) in segments.iter().enumerate() {
@@ -1250,6 +1270,12 @@ pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
         }
         call.lost = lost && !placed(&call.dirs);
         call.dirs.splice(0..0, cds);
+        if windows && shell == Shell::Posix {
+            let args = (call.sub == "add").then_some(&mut call.args);
+            for word in call.dirs.iter_mut().chain(args.into_iter().flatten()) {
+                *word = drive_path(word);
+            }
+        }
         calls.push(call);
     }
     calls
@@ -1841,7 +1867,7 @@ mod tests {
                 ("cd -; git -C /w/$W commit", &["/w/$W"], true),
                 ("cd -; git -C /w -C $W commit", &["/w", "$W"], true),
             ] {
-                let call = &git_calls_in(command, shell)[0];
+                let call = &git_calls_on(command, shell, false)[0];
                 assert_eq!(call.dirs, dirs, "{shell:?} {command}");
                 assert_eq!(call.lost, lost, "{shell:?} {command}");
             }
@@ -1849,6 +1875,39 @@ mod tests {
             let calls = git_calls_in("cd -; git -C /w add x; git commit", shell);
             assert!(!calls[0].lost && calls[1].lost, "{shell:?}: {calls:?}");
         }
+    }
+
+    // Guard of ticket 0213: Git Bash's `/d/repo` was read as `D:/d/repo`.
+    #[test]
+    fn a_git_bash_drive_is_read_as_windows_writes_it_in_a_posix_shell_there_only() {
+        let command = "cd /d/w && git -C /e -C sub add -f /d/w/a.rs /tmp/b -- /D/c 'd/e'";
+        let read = |shell, windows| {
+            let call = git_calls_on(command, shell, windows).remove(0);
+            assert!(!call.lost);
+            (call.dirs, call.args)
+        };
+        let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            read(Shell::Posix, true),
+            (
+                words(&["D:/w", "E:/", "sub"]),
+                words(&["-f", "D:/w/a.rs", "/tmp/b", "--", "D:/c", "d/e"])
+            )
+        );
+        let written = (
+            words(&["/d/w", "/e", "sub"]),
+            words(&["-f", "/d/w/a.rs", "/tmp/b", "--", "/D/c", "d/e"]),
+        );
+        assert_eq!(read(Shell::Posix, false), written);
+        assert_eq!(read(Shell::PowerShell, true), written);
+        assert_eq!(read(Shell::PowerShell, false), written);
+        // Only a folder and an added path: a message is no path.
+        let call = &git_calls_on("git commit -m /d/w", Shell::Posix, true)[0];
+        assert_eq!(call.args, ["-m", "/d/w"]);
+        for word in ["/", "//d/w", "/dev/null", "/1/x", "d/w", "D:/w", ""] {
+            assert_eq!(drive_path(word), word);
+        }
+        assert_eq!(drive_path("/d/"), "D:/");
     }
 
     #[test]

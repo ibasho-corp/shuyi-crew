@@ -72,6 +72,10 @@ name stays an alias.
   runs unknown; so does one the reader can't follow (`cd` alone, `cd -`,
   `popd`, `~`, a variable), until an absolute `cd`. A call whose own
   `-C` is absolute runs there, whatever the `cd`s before it (ticket 0207).
+  On Windows, where the `Bash` tool is Git Bash, a `cd` target, a `-C`
+  folder or a `git add` path written `/d` or `/d/...` is the drive's,
+  `D:/...` (ticket 0213). Git Bash's other mounts (`/tmp`, `/usr`) aren't
+  followed, and a `PowerShell` command's `/d/...` stays as written.
 - **PowerShell's quoting** (ticket 0105), for Claude Code's `PowerShell`
   tool, whose hooks file entry is the `Bash` one's twin (`matcher:
   "PowerShell"`, `if: "PowerShell(git *)"`, a 30 s timeout: an `if`

@@ -990,6 +990,39 @@ fn an_absolute_c_after_an_unread_cd_is_checked_in_its_worktree() {
     assert!(said.contains("own:ignored.rs"), "{said}");
 }
 
+// Guard of ticket 0213: Git Bash's `/d/repo` was read as `D:/d/repo`, no
+// folder, and the commit passed over.
+#[cfg(windows)]
+#[test]
+fn a_commit_in_a_folder_written_as_git_bash_does_is_checked_there() {
+    let main = folder("git-bash/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let c = worktree(&main, "c");
+    hold_all(&a);
+    fs::write(c.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    let abs = c.to_string_lossy().replace('\\', "/");
+    let (drive, rest) = abs
+        .split_once(":/")
+        .unwrap_or_else(|| panic!("no drive: {abs}"));
+    let bash = format!("/{}/{rest}", drive.to_ascii_lowercase());
+    let denied = |command: &str, held: &str| {
+        let said = hook(&main, "claude-code", "PreToolUse", &bash_in(&main, command));
+        assert!(is_deny("claude-code", &said), "{command}: {said}");
+        assert!(said.contains(held), "{command}: {said}");
+    };
+    denied(&format!("git -C {bash} commit -am x"), "own:rules.txt");
+    denied(&format!("cd {bash} && git commit -am x"), "own:rules.txt");
+
+    // An ignored file `a` holds, which only the `git add` names.
+    git(&c, &["checkout", "--quiet", "--", "rules.txt"]);
+    fs::write(c.join("ignored.rs"), "// c\n").unwrap_or_else(|e| panic!("{e}"));
+    denied(
+        &format!("cd {bash} && git add -f {bash}/ignored.rs && git commit -m x"),
+        "own:ignored.rs",
+    );
+}
+
 /// A checkout of another clone is never checked from this one: its
 /// `shuyi-crew.ron`'s commands don't run for an edit or a commit there
 /// (the review of PR #102).
