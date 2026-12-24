@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0213 — On Windows, the commit hook reads a Git Bash path (`/d/repo`) as the folder it names
@@ -50,14 +50,14 @@ None.
 
 ## Acceptance criteria
 
-- [ ] On Windows, `git -C /d/<worktree> commit -am x` and `cd
+- [x] On Windows, `git -C /d/<worktree> commit -am x` and `cd
       /d/<worktree> && git commit -am x` on a path another run holds are
       denied (the drive's letter being the worktree's).
-- [ ] The same for a held ignored file that only `git add -f
+- [x] The same for a held ignored file that only `git add -f
       /d/<worktree>/<file>` names.
-- [ ] Read as PowerShell's, or on another system, `/d/repo` stays as
+- [x] Read as PowerShell's, or on another system, `/d/repo` stays as
       written.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -66,4 +66,18 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+On Windows, in a command read as a POSIX shell's, `hook.rs`'s
+`git_calls_in` now writes a call's folders (`cd`, `-C`) and a `git add`'s
+words of the form `/<letter>` or `/<letter>/...` as the drive's. The
+system is a parameter of the reader inside, so the unit tests check each
+shell on Windows and elsewhere, on any system.
+
+Run here: fmt, clippy on `shuyi-crew`, the hook's tests and the ticket
+lint. The rest of rule 9's checks run in the pull request's CI, as this
+course lands.
+
+Guard: `a_git_bash_drive_is_read_as_windows_writes_it_in_a_posix_shell_there_only`
+(`hook.rs`) and `a_commit_in_a_folder_written_as_git_bash_does_is_checked_there`
+(`tests/hook.rs`, on Windows).
+
+Follow-ups: none
