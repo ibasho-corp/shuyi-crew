@@ -2,6 +2,7 @@
 id: "0162"
 title: "Shuyi Studio checked in a real Grok Build: its hooks refuse in the Agents Window, the editor and grok, and grok answers each call once"
 type: feature
+change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium

@@ -19,7 +19,9 @@
 //!   usage-based pricing, the main chat, a ticket written off the
 //!   conductor's chat, a follow-up that is a written ticket, and a rule
 //!   given in chat that goes into the repository. `AGENTS.md` is read
-//!   for these too.
+//!   for these too;
+//! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
+//!   feature in a minor, a breaking change in a major.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -54,9 +56,18 @@ const OWN_MERGE: &str = "the watch on its own merge of ticket 0113";
 /// Why a phrase of one of Nick's standing rules is kept.
 const STANDING: &str = "Nick's standing rules, ticket 0135,";
 
+/// Nick's versioning rule, word for word in the three texts.
+const VERSIONS: &str = "polish and fixes ship in a patch release, features in a minor, breaking \
+                        changes in a major";
+/// Why the versioning rule is kept.
+const RELEASE_KINDS: &str = "Nick's versioning rule, ticket 0164,";
+
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
+    (AGENTS, VERSIONS, RELEASE_KINDS),
+    (WRITE_TICKET, VERSIONS, RELEASE_KINDS),
+    (CONDUCT, VERSIONS, RELEASE_KINDS),
     (WORK_TICKET, RULE, MERGE_ORDER),
     (WORK_TICKET, AGREED_DRAFT, AGREED_ORDER),
     (CONDUCT, AGREED_DRAFT, AGREED_ORDER),
@@ -344,6 +355,25 @@ fn a_standing_rule_removed_is_named_with_its_file_and_0135() {
         for part in [*file, *phrase, "0135"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
+    }
+}
+
+/// The versioning rule, taken out of each text that says it, is named
+/// with the file and ticket 0164.
+#[test]
+fn the_versioning_rule_removed_is_named_with_its_file_and_0164() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in [AGENTS, WRITE_TICKET, CONDUCT] {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(VERSIONS, "");
+        assert_eq!(
+            missing(file, &without, &of(PHRASES, file)),
+            vec![format!(
+                "{file} no longer says \"{VERSIONS}\": Nick's versioning rule, ticket 0164, keeps \
+                 it there (xtask/tests/skills.rs)"
+            )]
+        );
     }
 }
 

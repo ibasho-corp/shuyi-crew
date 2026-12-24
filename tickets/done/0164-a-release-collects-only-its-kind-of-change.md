@@ -2,13 +2,14 @@
 id: "0164"
 title: "Nick's versioning rule is enforced: a ticket names its kind of change (fix, feature or breaking), a release ticket waits only on tickets of its kind, and 0.3.1, the first patch, gets its release ticket"
 type: infra
+change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0164 — A release collects only its kind of change
@@ -133,27 +134,27 @@ docs and skills 60), plus the `change:` lines and the 0.3.1 ticket.
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask ticket-lint` fails, naming the ticket(s) and the
+- [x] `cargo xtask ticket-lint` fails, naming the ticket(s) and the
       expected release, for: a `fix` with a minor milestone, a `feature`
       with a patch milestone, a `breaking` ticket with a version
       milestone, a release ticket for a major, a minor release ticket
       that waits on a `fix`, and a patch release ticket that waits on a
       `feature` (a test with a fixture each), and passes each corrected
       twin.
-- [ ] While `ONE_POINT_ZERO_DECLARED` is `false` a test shows a `1.0.0`
+- [x] While `ONE_POINT_ZERO_DECLARED` is `false` a test shows a `1.0.0`
       release ticket is refused; a test pins the constant's comment to
       `docs/decisions.md`.
-- [ ] `change` absent derives from `type` (a `bug` is `fix`, others
+- [x] `change` absent derives from `type` (a `bug` is `fix`, others
       `feature`), and the README says so.
-- [ ] Every open ticket passes the new checks, none names a released
+- [x] Every open ticket passes the new checks, none names a released
       version, and the 0.3.1 release ticket exists with a real id and
       waits on fixes only.
-- [ ] `AGENTS.md`, `tickets/README.md`, `tickets/TEMPLATE.md`,
+- [x] `AGENTS.md`, `tickets/README.md`, `tickets/TEMPLATE.md`,
       `docs/releasing.md`, `write-ticket` and `conduct` say the rule;
       `xtask/tests/skills.rs` fails, naming the file, the phrase and
       0164, when the sentence is removed from `AGENTS.md`, `write-ticket`
       or `conduct`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -164,7 +165,37 @@ docs and skills 60), plus the `change:` lines and the 0.3.1 ticket.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket. Name the
-tickets given `change:` or moved, and the 0.3.1 ticket's id on the
-`Follow-ups:` line. Note for 0135: this is a rule Nick gave in chat, guarded by
-the lint and the phrase tests.)*
+The lint has the two fields and the three checks
+(`check_release_kinds` in `xtask/src/ticket_lint.rs`), a fixture per
+failure and one folder, `release-kinds`, with the corrected twins. The
+rule is in the six files the Scope names. `xtask/src/main.rs` needed no
+change.
+
+- **Given `change: fix`** (each in 0.3.1, its type not `bug`): 0140 and
+  0162 (checks of what 0.3.0 shipped), 0149, 0150 and 0187 (how this
+  repository works), 0172 (0122's compaction point, finished for the
+  other two harnesses), and this ticket.
+- **Moved to 0.4.0**: 0147. It adds a new optional command to
+  `shuyi-crew.ron`, a new option, so it is a feature.
+- **The template's milestone is `Later`**, with a comment saying which
+  version to choose: a version there goes stale at each release, as
+  `"0.3.0"` did.
+- **A fix a minor can't ship without** says `change: feature`
+  (`tickets/README.md`, *Releases*): the lint refuses a `fix` in a
+  minor's `blocked_by`, and Scope has the conductor keep one that blocks
+  the release.
+- **0.3.1's release ticket is 0210.** It waits on 0140 and 0162 too, as
+  both name Studio's files; each needs Nick's own setup, and its Context
+  says they may move to the next patch.
+- **For 0135**, done since and so not edited: this is a rule Nick gave in
+  chat, guarded by the lint and the phrase tests.
+
+Guard: the lint's fixtures in `xtask/tests/ticket_lint.rs` and
+`the_versioning_rule_removed_is_named_with_its_file_and_0164`.
+
+Coordinated: told 0149 and 0198 before the first edit; 0150, 0154, 0172,
+0179, 0199, 0201 and 0202 waiting, not messaged (0205).
+Coordinated: 0149 (`xtask/src/main.rs`, its usage text only; not edited
+here, no order).
+
+Follow-ups: 0210 (the 0.3.1 release).

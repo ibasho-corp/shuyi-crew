@@ -16,6 +16,10 @@
 //! or `?<slug>` (ticket 0079, [`placeholder`]): accepted by its form,
 //! and never done.
 //!
+//! A ticket ships in a release of its kind of change (ticket 0164,
+//! `check_release_kinds`): a fix in a patch, a feature in a minor, and
+//! nothing breaking before 1.0 ([`ONE_POINT_ZERO_DECLARED`]).
+//!
 //! [`reservations`] is the guard of ticket 0032: a PR that adds a ticket
 //! whose id is new needs that id reserved for it by `cargo xtask next-id`.
 //! [`landing`] is ticket 0079's: a ticket the PR adds that is ready only
@@ -44,13 +48,20 @@ pub const FIELDS: [&str; 10] = [
     "completed",
 ];
 
-/// The fields whose value is one of a list, and that list.
-const LISTS: [(&str, &[&str]); 4] = [
+/// Whether Nick has declared 1.0. While it is `false`, no ticket names a
+/// major release. It becomes `true` only in a pull request that cites
+/// Nick's decision of 1.0 in `docs/decisions.md`.
+pub const ONE_POINT_ZERO_DECLARED: bool = false;
+
+/// The fields whose value is one of a list, and that list. `change` is
+/// optional ([`Change::of`]).
+const LISTS: [(&str, &[&str]); 5] = [
     ("type", &["feature", "infra", "decision", "bug", "research"]),
     // `shuyi-crew`'s own list, so every effort the lint accepts parses.
     ("effort", &shuyi_crew::roles::EFFORTS),
     ("status", &["todo", "in-progress", "blocked", "done"]),
     ("nick_input", &["none", "decision", "setup", "sign-off"]),
+    ("change", &["fix", "feature", "breaking"]),
 ];
 
 /// The ticket folders the lint reads, under the tickets directory.
@@ -226,6 +237,182 @@ fn lint_read(read: &[Ticket], engine: &dyn EngineTickets, report: &mut Report) {
     }
     check_engine_ids(&engine_ids, engine, report);
     check_either_order(read, &mut report.errors);
+    check_release_kinds(read, &mut report.errors);
+}
+
+/// The kind of change a ticket makes, which names the kind of release it
+/// ships in (ticket 0164).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    /// A bug, a polish, a doc or a process fix: a patch.
+    Fix,
+    /// New behaviour, a new command, a new option: a minor.
+    Feature,
+    /// An interface a user relies on, removed or changed: a major.
+    Breaking,
+}
+
+impl Change {
+    /// A ticket's `change`, or without one what its `type` says: a `bug`
+    /// is a fix, everything else a feature. `None` for a value outside
+    /// the list, which [`check_ticket`] names.
+    fn of(ticket: &Ticket) -> Option<Self> {
+        match ticket.fields.get("change").map(String::as_str) {
+            Some("fix") => Some(Self::Fix),
+            Some("feature") => Some(Self::Feature),
+            Some("breaking") => Some(Self::Breaking),
+            Some(_) => None,
+            None if ticket.fields.get("type").is_some_and(|t| t == "bug") => Some(Self::Fix),
+            None => Some(Self::Feature),
+        }
+    }
+
+    /// Its value in the frontmatter.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Fix => "fix",
+            Self::Feature => "feature",
+            Self::Breaking => "breaking",
+        }
+    }
+
+    /// Whether it ships in the release `version`. A major takes any kind,
+    /// once there is one.
+    fn fits(self, version: Version) -> bool {
+        match version {
+            (_, _, 1..) => self == Self::Fix,
+            (0, 0, 0) => false,
+            (1.., 0, 0) => self != Self::Breaking || ONE_POINT_ZERO_DECLARED,
+            (_, _, 0) => self == Self::Feature,
+        }
+    }
+
+    /// The release it belongs in, seen from `version`, which it doesn't fit.
+    fn belongs(self, (major, minor, _): Version) -> String {
+        match self {
+            Self::Fix => format!(
+                "a patch release (X.Y.Z with Z above 0, such as {major}.{minor}.1), the next one \
+                 not yet out"
+            ),
+            Self::Feature => format!("a minor release, such as {major}.{}.0", minor + 1),
+            Self::Breaking if ONE_POINT_ZERO_DECLARED => {
+                format!("a major release, such as {}.0.0", major + 1)
+            }
+            Self::Breaking => {
+                "a major release, and there is none until Nick declares 1.0: give it \
+                               the milestone `Later`"
+                    .to_owned()
+            }
+        }
+    }
+}
+
+/// A release's version, `X.Y.Z`.
+type Version = (u64, u64, u64);
+
+/// `X.Y.Z`, three numbers and nothing else.
+fn version(text: &str) -> Option<Version> {
+    let numbers: Vec<u64> = text
+        .split('.')
+        .map(|part| {
+            part.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| part.parse().ok())?
+        })
+        .collect::<Option<_>>()?;
+    match numbers[..] {
+        [major, minor, patch] => Some((major, minor, patch)),
+        _ => None,
+    }
+}
+
+/// Ticket 0164: Nick's versioning rule (polish and fixes in a patch,
+/// features in a minor, breaking changes in a major, no major before he
+/// declares 1.0), over each open ticket:
+///
+/// 1. a `milestone` that is a version fits the ticket's [`Change`]; any
+///    other milestone (`Later`, `Engine: studio`) isn't read;
+/// 2. a breaking ticket has no version milestone and no `release` is a
+///    major until [`ONE_POINT_ZERO_DECLARED`];
+/// 3. each of this repository's tickets a release ticket waits on, open
+///    or done, has the release as its milestone and a change that fits
+///    it. A blocker of another repository, or not yet written, isn't read.
+fn check_release_kinds(read: &[Ticket], errors: &mut Vec<String>) {
+    let by_id: BTreeMap<&str, &Ticket> = read
+        .iter()
+        .filter_map(|ticket| Some((ticket.fields.get("id")?.as_str(), ticket)))
+        .collect();
+    for ticket in read.iter().filter(|ticket| !ticket.done) {
+        let milestone = ticket.fields.get("milestone").map_or("", String::as_str);
+        if let Some(change) = Change::of(ticket)
+            && let Some(at) = version(milestone)
+            && !change.fits(at)
+        {
+            let derived = if ticket.fields.contains_key("change") {
+                ""
+            } else {
+                " (from its `type`, as it has no `change:`)"
+            };
+            errors.push(format!(
+                "{}: its change is `{}`{derived}, and its milestone is {milestone}: it belongs \
+                 in {}",
+                ticket.name,
+                change.word(),
+                change.belongs(at)
+            ));
+        }
+        if let Some(release) = ticket.fields.get("release") {
+            check_release(ticket, release, &by_id, errors);
+        }
+    }
+}
+
+/// [`check_release_kinds`] of the ticket that publishes `release`.
+fn check_release(
+    ticket: &Ticket,
+    release: &str,
+    by_id: &BTreeMap<&str, &Ticket>,
+    errors: &mut Vec<String>,
+) {
+    let name = &ticket.name;
+    let Some(at) = version(release) else {
+        errors.push(format!(
+            "{name}: `release: {release}` isn't a version, X.Y.Z"
+        ));
+        return;
+    };
+    if at.0 > 0 && !ONE_POINT_ZERO_DECLARED {
+        errors.push(format!(
+            "{name}: it releases {release}, a major, and there is none until Nick declares 1.0 \
+             (`ONE_POINT_ZERO_DECLARED`, xtask/src/ticket_lint.rs)"
+        ));
+        return;
+    }
+    let blocked_by = ticket.fields.get("blocked_by").map_or("", String::as_str);
+    for blocker in list_items(blocked_by).unwrap_or_default() {
+        let Some(waited) = by_id.get(blocker) else {
+            continue;
+        };
+        let Some(change) = Change::of(waited) else {
+            continue;
+        };
+        let theirs = waited.fields.get("milestone").map_or("", String::as_str);
+        if !change.fits(at) {
+            errors.push(format!(
+                "{name}: the release {release} waits on {}, whose change is `{}`: that belongs in \
+                 {}",
+                waited.name,
+                change.word(),
+                change.belongs(at)
+            ));
+        } else if theirs != release {
+            errors.push(format!(
+                "{name}: the release {release} waits on {}, whose milestone is {theirs}: that \
+                 belongs in the release of its milestone",
+                waited.name
+            ));
+        }
+    }
 }
 
 /// The words that open a hand-off between two tickets, lower-cased.

@@ -2,6 +2,7 @@
 id: "0172"
 title: The conductor's chat compacts at 400K tokens in Codex and Grok Build too, never a worker's
 type: feature
+change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
