@@ -115,7 +115,7 @@ None.
 - [x] With no run, every command prints the cap it printed before.
 - [x] The pane's refresh runs no walk of a worktree, and lists the
       processes at most once.
-- [ ] The checks in `AGENTS.md` rule 9 pass, on the three systems in CI.
+- [x] The checks in `AGENTS.md` rule 9 pass, on the three systems in CI.
 
 ## Tests required
 
@@ -141,7 +141,9 @@ Choices a reader wouldn't expect:
 
 - The disk walk leaves out the worktrees inside the one it measures,
   stops at one session's need, and counts nothing for a worktree on
-  another volume than the one whose free disk is read. It moved from
+  another volume than the one whose free disk is read. On Windows a file
+  counts its length, links and sparse files included, as the standard
+  library tells no more; the need bounds it. The walk moved from
   `kept.rs` to `machine.rs`, behind the `Machine` trait.
 - `cap` walks the worktrees too, so its answer needs no earlier plan. The
   reads that write no plan (the stop hook, the end report) use the kept
@@ -155,8 +157,8 @@ Choices a reader wouldn't expect:
 Before the push: fmt, clippy on `shuyi-crew`, its `plan`, `project`,
 `status` and `held` tests and the unit tests of what changed, and the
 ticket lint. The other checks of rule 9 are left to the pull request's
-CI, as this course lands now (0211): the last box stands open until it is
-green.
+CI, as this course lands now (0211): it was green on the three systems
+before the review's fixes, and runs again on them.
 
 Guard: `a_worker_taking_up_to_its_need_never_moves_the_cap` (`cap.rs`)
 fails when a running worker's memory or disk counts twice, and

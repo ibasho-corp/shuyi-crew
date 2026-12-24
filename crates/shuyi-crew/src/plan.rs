@@ -901,10 +901,13 @@ pub struct AtWork {
     /// Their worktrees, each once, then every other one of the clone: a
     /// process or a folder is the deepest one's.
     trees: Vec<PathBuf>,
-    /// How many of `trees` are the runs'.
-    runs: usize,
-    /// The MiB each run's worktree takes, by its path as journaled.
+    /// The `start` of each run, as `trees` begins with their worktrees: the
+    /// first one's, where two share a worktree.
+    runs: Vec<String>,
+    /// The MiB each run's worktree takes, by its `start`.
     disk: BTreeMap<String, u64>,
+    /// The volume `disk` was read for, whose free disk it lowers.
+    volume: Option<String>,
 }
 
 impl AtWork {
@@ -916,20 +919,23 @@ impl AtWork {
         let mut seen = BTreeSet::new();
         let mut trees: Vec<PathBuf> = Vec::new();
         let mut add = |tree: &str, trees: &mut Vec<PathBuf>| {
-            if seen.insert(key(Path::new(tree))) {
+            let new = seen.insert(key(Path::new(tree)));
+            if new {
                 trees.push(PathBuf::from(tree));
             }
+            new
         };
+        let mut runs = Vec::new();
         for start in open_starts(events) {
             if let Some((item, _, worktree)) = run_of(start)
                 && !idle(events, start)
                 && !awaiting.iter().any(|a| a == item)
+                && add(worktree, &mut trees)
             {
-                add(worktree, &mut trees);
+                runs.push(start.id.clone());
             }
         }
-        let runs = trees.len();
-        if runs > 0 {
+        if !runs.is_empty() {
             for e in events {
                 if let Kind::Start { worktree, .. } = &e.kind {
                     add(worktree, &mut trees);
@@ -943,47 +949,58 @@ impl AtWork {
         Self {
             trees,
             runs,
-            disk: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
     /// With each run's disk read by a walk of its worktree, up to `need`'s.
     pub fn walked(mut self, machine: &impl Machine, root: &Path, need: SessionNeed) -> Self {
-        self.disk = self.trees[..self.runs]
+        if self.runs.is_empty() {
+            return self;
+        }
+        self.volume = machine.volume(root);
+        self.disk = self
+            .runs
             .iter()
-            .map(|tree| {
+            .zip(&self.trees)
+            .map(|(start, tree)| {
                 let mib = machine.disk_held(root, tree, &self.trees, need.disk_mib);
-                (tree.to_string_lossy().into_owned(), mib)
+                (start.clone(), mib)
             })
             .collect();
         self
     }
 
     /// With each run's disk as the last plan written in `store` read it:
-    /// nothing for a run that started since.
-    pub fn kept(mut self, store: &Store) -> Self {
-        self.disk = last_plan(store).map_or_default(|p| p.disk);
+    /// nothing for a run that started since, nor when `root` lies on
+    /// another volume than that plan's.
+    pub fn kept(mut self, machine: &impl Machine, root: &Path, store: &Store) -> Self {
+        if !self.runs.is_empty()
+            && let Some(plan) = last_plan(store)
+            && !plan.disk.is_empty()
+            && plan.volume.is_some()
+            && plan.volume == machine.volume(root)
+        {
+            self.disk = plan.disk;
+            self.volume = plan.volume;
+        }
         self
     }
 
     /// What each run holds; nothing when no process can be listed.
     fn held(&self, machine: &impl Machine) -> Vec<Held> {
-        if self.runs == 0 {
+        if self.runs.is_empty() {
             return Vec::new();
         }
         let Some(memory) = machine.memory_held(&self.trees) else {
             return Vec::new();
         };
-        self.trees[..self.runs]
+        self.runs
             .iter()
             .zip(memory)
-            .map(|(tree, memory_mib)| Held {
+            .map(|(start, memory_mib)| Held {
                 memory_mib,
-                disk_mib: self
-                    .disk
-                    .get(tree.to_string_lossy().as_ref())
-                    .copied()
-                    .unwrap_or(0),
+                disk_mib: self.disk.get(start).copied().unwrap_or(0),
             })
             .collect()
     }
@@ -1005,21 +1022,37 @@ fn at_work(
             config.session_need().unwrap_or_default(),
         )
     } else {
-        runs.kept(&Store::open(root)?)
+        runs.kept(&ThisMachine, root, &Store::open(root)?)
     })
 }
 
 /// The items that wait for the user's sign-off with their slot freed, as
-/// the last plan written in `store` read them, those `events` still allow:
+/// the last plan written in `store` read them, less those reported on no
+/// more or signed off since, as `events` say:
 /// for a reader that runs no project command, which alone says an item is a
 /// sign-off one.
 pub fn kept_awaiting(store: &Store, events: &[Event]) -> Vec<String> {
     if course::attention(events) != shuyi_crew_plan::Attention::HandsOff {
         return Vec::new();
     }
+    let Some(plan) = last_plan(store) else {
+        return Vec::new();
+    };
+    let since = |e: &&Event| {
+        let n: Option<u64> = e.id.trim_start_matches('E').parse().ok();
+        n.is_some_and(|n| n > plan.events)
+    };
+    let signed: BTreeSet<&str> = events
+        .iter()
+        .filter(since)
+        .filter_map(|e| match &e.kind {
+            Kind::SignOff { item, .. } => Some(item.as_str()),
+            _ => None,
+        })
+        .collect();
     let worked = course::worked(events);
-    let mut kept = last_plan(store).map_or_default(|p| p.awaiting);
-    kept.retain(|i| worked.contains(i));
+    let mut kept = plan.awaiting;
+    kept.retain(|i| worked.contains(i) && !signed.contains(i.as_str()));
     kept
 }
 
@@ -1061,7 +1094,8 @@ pub fn pane_cap(
     usage: Option<&Path>,
     (store, events): (&Store, &[Event]),
 ) -> Result<Cap, String> {
-    let at_work = AtWork::of(root, events, &kept_awaiting(store, events)).kept(store);
+    let at_work =
+        AtWork::of(root, events, &kept_awaiting(store, events)).kept(machine, root, store);
     measure_cap(machine, root, need, agents, usage, &at_work)
 }
 
@@ -1108,10 +1142,13 @@ pub struct PanePlan {
     /// run by it.
     #[serde(default)]
     pub titles: BTreeMap<String, String>,
-    /// The MiB each running worker's worktree takes, by its path (ticket
-    /// 0188): the walk is too slow for the pane.
+    /// The MiB each running worker's worktree takes, by its `start`'s
+    /// event (ticket 0188): the walk is too slow for the pane.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub disk: BTreeMap<String, u64>,
+    /// The volume `disk` was read for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
     /// The items that wait for the user's sign-off, their slot freed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub awaiting: Vec<String>,
@@ -1200,6 +1237,7 @@ fn try_write_pane(root: &Path, planned: &Planned) -> Result<(), String> {
         items,
         titles: planned.titles.clone(),
         disk: planned.at_work.disk.clone(),
+        volume: planned.at_work.volume.clone(),
         awaiting: planned.awaiting.clone(),
     };
     pane.window = shuyi_crew_plan::window(last, open, pane.queued(), events);
@@ -1401,6 +1439,10 @@ mod tests {
             (!self.blind).then(|| vec![3 * 1024; trees.len()])
         }
 
+        fn volume(&self, _: &Path) -> Option<String> {
+            Some("/w".to_owned())
+        }
+
         fn disk_held(&self, _: &Path, _: &Path, _: &[PathBuf], most: u64) -> u64 {
             self.walked.set(self.walked.get() + 1);
             most.min(5 * 1024)
@@ -1515,7 +1557,7 @@ mod tests {
         let events = four_at_work();
         let machine = Fixed::default();
         let at_work = AtWork::of(&dir, &events, &["7".to_owned()]).walked(&machine, &dir, need);
-        assert_eq!(at_work.runs, 4, "{at_work:?}");
+        assert_eq!(at_work.runs, ["E1", "E2", "E3", "E4"], "{at_work:?}");
         assert_eq!(machine.walked.get(), 4);
         let cap = measure_cap(&machine, &dir, need, None, None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1585,25 +1627,40 @@ mod tests {
             e.id = format!("E{}", 100 + n);
             e
         }));
+        let disk = [("E1", 5 * 1024), ("E5", 5 * 1024)];
         let machine = Fixed::default();
-        let pane = |awaiting: &[&str], disk: &[(&str, u64)]| {
+        let pane = |events: &[Event], volume: &str, awaiting: &[&str], disk: &[(&str, u64)]| {
             let plan = json!({
-                "v": 1, "events": 1, "window": 0, "items": [], "awaiting": awaiting,
+                "v": 1, "events": 101, "volume": volume, "window": 0, "items": [], "awaiting": awaiting,
                 "disk": disk.iter().copied().collect::<BTreeMap<_, _>>(),
             });
             store
                 .set_pane_plan(&plan.to_string())
                 .unwrap_or_else(|e| panic!("{e}"));
-            pane_cap(&machine, &dir, need, None, None, (&store, &events))
+            pane_cap(&machine, &dir, need, None, None, (&store, events))
                 .unwrap_or_else(|e| panic!("{e}"))
                 .fit
         };
-        let fit = pane(&["7"], &[("/w/1", 5 * 1024), ("/w/5", 5 * 1024)]);
+        let fit = pane(&events, "/w", &["7"], &disk);
         assert_eq!((machine.listed.get(), machine.walked.get()), (1, 0));
         assert_eq!(fit.shares[1].held, 12 * 1024);
         assert_eq!(fit.shares[2].held, 5 * 1024, "the idle run's adds nothing");
+        // What was read for another volume says nothing of this one's.
+        let fit = pane(&events, "/other", &["7"], &disk);
+        assert_eq!(fit.shares[2].held, 0);
         // An older plan's file says neither.
-        assert_eq!(pane(&[], &[]).shares[1].held, 15 * 1024);
+        let fit = pane(&events, "/w", &[], &[]);
+        assert_eq!(fit.shares[1].held, 15 * 1024);
+        // Signed off since the plan, its run takes its slot again.
+        let mut signed = events.clone();
+        let mut sign_off = journal(&[(
+            json!({"kind": "sign-off", "item": "7", "patch": "p"}),
+            "main",
+        )]);
+        sign_off[0].id = "E102".to_owned();
+        signed.extend(sign_off);
+        let fit = pane(&signed, "/w", &["7"], &disk);
+        assert_eq!(fit.shares[1].held, 15 * 1024);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

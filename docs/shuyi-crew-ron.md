@@ -559,7 +559,10 @@ more adds only its need. What a run holds is:
 - **disk:** its worktree's size, without the worktrees inside it, when it
   lies on the volume whose free disk is read. `plan`, `status`, `step`
   and `cap` walk it, up to the need; the pane, which walks nothing, reads
-  what the last plan kept.
+  what the last plan kept for the same volume. On Unix a sparse file
+  counts what is allocated to it and a file with several links counts
+  once; on Windows a file counts its length, so linked build output may
+  count twice, never past the need.
 
 A run that takes no slot adds nothing: an idle one, one that only waits
 for its merge or the land lock, one that waits for the user's sign-off

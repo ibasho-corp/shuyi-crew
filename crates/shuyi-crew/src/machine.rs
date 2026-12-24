@@ -34,6 +34,9 @@ pub trait Machine {
     /// when no process can be listed.
     fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<u64>>;
 
+    /// The volume that holds `path`, by its mount point.
+    fn volume(&self, path: &Path) -> Option<String>;
+
     /// The size, in MiB, of the worktree `tree` less those of `trees`
     /// inside it, counted up to `most`: 0 when it lies on another volume
     /// than `root`, whose free disk it doesn't lower. It walks the folder,
@@ -49,12 +52,45 @@ const ENTRIES: usize = 200_000;
 /// [`ENTRIES`]. A link is counted as itself, never followed; what can't
 /// be read counts nothing.
 pub fn disk_use(dir: &Path) -> (u64, bool) {
-    disk_use_to(dir, &HashSet::new(), u64::MAX)
+    walk(dir, &HashSet::new(), u64::MAX, |meta| Some(meta.len()))
 }
 
-/// [`disk_use`] without the folders of `skip` (as [`key`] gives them),
-/// which stops too once it has counted `most` bytes.
-fn disk_use_to(dir: &Path, skip: &HashSet<String>, most: u64) -> (u64, bool) {
+/// What the files under `dir` take of its volume, in bytes, without the
+/// folders of `skip` (as [`key`] gives them), counted up to `most`. On Unix
+/// a file counts what is allocated to it, once however many links it has,
+/// and another volume mounted inside counts nothing. On Windows the
+/// standard library tells neither a file's allocation nor its links, so its
+/// length counts; a volume mounted inside is a link there, never followed.
+fn disk_taken(dir: &Path, skip: &HashSet<String>, most: u64) -> u64 {
+    #[cfg(unix)]
+    let taken = {
+        use std::os::unix::fs::MetadataExt as _;
+        let volume = fs::symlink_metadata(dir).map(|m| m.dev()).ok();
+        let mut linked = HashSet::new();
+        move |meta: &fs::Metadata| {
+            if Some(meta.dev()) != volume {
+                return None;
+            }
+            if !meta.is_dir() && meta.nlink() > 1 && !linked.insert(meta.ino()) {
+                return Some(0);
+            }
+            Some(meta.len().min(meta.blocks().saturating_mul(512)))
+        }
+    };
+    #[cfg(not(unix))]
+    let taken = |meta: &fs::Metadata| Some(meta.len());
+    walk(dir, skip, most, taken).0.min(most)
+}
+
+/// The sum of `taken` over the files under `dir`, without the folders of
+/// `skip` and those `taken` gives nothing for, and whether it stopped early:
+/// at [`ENTRIES`], or at `most` bytes.
+fn walk(
+    dir: &Path,
+    skip: &HashSet<String>,
+    most: u64,
+    mut taken: impl FnMut(&fs::Metadata) -> Option<u64>,
+) -> (u64, bool) {
     let (mut bytes, mut seen) = (0u64, 0usize);
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -69,8 +105,11 @@ fn disk_use_to(dir: &Path, skip: &HashSet<String>, most: u64) -> (u64, bool) {
             let Ok(meta) = entry.path().symlink_metadata() else {
                 continue;
             };
+            let Some(size) = taken(&meta) else {
+                continue;
+            };
             if !meta.is_dir() {
-                bytes = bytes.saturating_add(meta.len());
+                bytes = bytes.saturating_add(size);
             } else if skip.is_empty() || !skip.contains(&key(&entry.path())) {
                 folders.push(entry.path());
             }
@@ -111,7 +150,15 @@ impl Machine for ThisMachine {
             .iter()
             .map(|t| key(&fs::canonicalize(t).unwrap_or_else(|_| t.clone())))
             .collect();
-        Some(held_now(&keys)?.into_iter().map(|b| b / MIB).collect())
+        // Up, as the free memory is rounded down: a worker that takes a part
+        // of a MiB never lowers the sum.
+        let held = held_now(&keys)?;
+        Some(held.into_iter().map(|b| b.div_ceil(MIB)).collect())
+    }
+
+    fn volume(&self, path: &Path) -> Option<String> {
+        let disks = sysinfo::Disks::new_with_refreshed_list().ok()?;
+        Some(key(disk_of(&disks, path).ok()?.mount_point()))
     }
 
     fn disk_held(&self, root: &Path, tree: &Path, trees: &[PathBuf], most: u64) -> u64 {
@@ -131,7 +178,7 @@ impl Machine for ThisMachine {
             .filter_map(|t| fs::canonicalize(t).ok())
             .map(|t| key(&t))
             .collect();
-        (disk_use_to(&whole, &skip, most.saturating_mul(MIB)).0 / MIB).min(most)
+        disk_taken(&whole, &skip, most.saturating_mul(MIB)).div_ceil(MIB)
     }
 }
 
@@ -180,6 +227,24 @@ mod tests {
         assert_eq!(held(&dir, 1), 1);
         assert_eq!(held(&inner, 100), 1);
         assert_eq!(held(&dir.join("none"), 100), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A sparse file takes nothing it wasn't given, and a second link to a
+    /// file takes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_sparse_file_and_a_second_link_take_no_disk() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-sparse-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(dir.join("a"), vec![1u8; 1024 * 1024]).unwrap_or_else(|e| panic!("{e}"));
+        fs::hard_link(dir.join("a"), dir.join("b")).unwrap_or_else(|e| panic!("{e}"));
+        fs::File::create(dir.join("sparse"))
+            .and_then(|f| f.set_len(64 * 1024 * 1024))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let taken = disk_taken(&dir, &HashSet::new(), u64::MAX);
+        assert!(taken <= 1024 * 1024, "{taken}");
         let _ = fs::remove_dir_all(&dir);
     }
 

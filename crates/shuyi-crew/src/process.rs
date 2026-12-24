@@ -33,7 +33,14 @@ pub fn alive(pid: u32, at: u64) -> bool {
 /// separator, and on Windows in one case with one separator.
 pub fn key(path: &Path) -> String {
     let text = path.to_string_lossy();
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    // A share's verbatim form is `\\?\UNC\server\share`.
+    let share = text
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"));
+    let text = match &share {
+        Some(share) => share,
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text),
+    };
     if cfg!(windows) {
         let text = text.replace('/', "\\").to_lowercase();
         text.trim_end_matches('\\').to_owned()
@@ -165,6 +172,16 @@ mod tests {
         assert_eq!(held(&table, &trees), [3, 1_110, 1_110_000]);
         assert_eq!(held(&[], &trees), [0, 0, 0]);
         assert_eq!(held(&table, &[]), [0u64; 0]);
+    }
+
+    #[test]
+    fn a_verbatim_path_has_the_key_of_its_plain_one() {
+        for (verbatim, plain) in [
+            (r"\\?\D:\crew", r"D:\crew"),
+            (r"\\?\UNC\server\share\crew", r"\\server\share\crew"),
+        ] {
+            assert_eq!(key(Path::new(verbatim)), key(Path::new(plain)));
+        }
     }
 
     #[test]
