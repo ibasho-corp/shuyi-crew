@@ -53,6 +53,10 @@ pub struct Place<'a> {
     /// `land`'s exit 0 is a push for the pull request, not a merge (ticket
     /// 0175); `false` for one that lands on its local main.
     pub pull_request: bool,
+    /// Its host runs the checks (`land.host_checks`), so items land side by
+    /// side and no worker waits for the land lock (ticket 0211). Only with
+    /// `pull_request`.
+    pub side_by_side: bool,
 }
 
 /// A branch given for an item as it joined the course (ticket 0120).
@@ -187,6 +191,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         ended,
         given,
         pull_request,
+        side_by_side,
     } = place;
     let slots = launch.slots;
     let given = given.map(|g| given_line(branch, g.pr));
@@ -261,7 +266,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         ),
         RESOLVE_FIRST.to_owned(),
         HAND_BACK.to_owned(),
-        land_line(item, report, branch, slots, pull_request),
+        land_line(item, report, branch, slots, (pull_request, side_by_side)),
     ]);
     lines.join("\n")
 }
@@ -278,25 +283,47 @@ pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 /// exit 0 is a push: the worker stays until the pull request's checks are
 /// green, never until its merge, and ends without a `finish landed`: the
 /// course's next `step` or `status` after the merge writes it (0183), and
-/// the conductor sends the `[shuyi-landed]` lines.
-fn land_line(item: &str, file: &str, branch: &str, slots: u32, pull_request: bool) -> String {
+/// the conductor sends the `[shuyi-landed]` lines. Where its host runs the
+/// checks (`side_by_side`, ticket 0211), it lands as soon as it reported,
+/// and nothing tells it to wait for another item.
+fn land_line(
+    item: &str,
+    file: &str,
+    branch: &str,
+    slots: u32,
+    (pull_request, side_by_side): (bool, bool),
+) -> String {
+    let exits = if side_by_side {
+        " as soon as it is reported: finished items run their CI side by side, so never wait \
+         for another item or its pull request. Exit 3 is held, never a failure: do what its \
+         last line says, then land again."
+            .to_owned()
+    } else {
+        format!(
+            ". Exit 3 is queued or held, never a failure: land again when its last \
+             line says. If your session ends while it is queued, its last call is `shuyi-crew \
+             journal finish {item} ended-unfinished --branch {branch} --waits lock --why \"queued \
+             for the land lock\"`: a step offers the run again at its turn."
+        )
+    };
     let report = format!(
         "`shuyi-crew report {item} --file {file} --agents {slots} \
          --branch {branch}`; for a sign-off item, ask for the sign-off as above, and on the \
          user's yes `shuyi-crew sign-off {item} --ack R<n>`; then `shuyi-crew land {item} \
-         --ack R<n>`. Exit 3 is queued or held, never a failure: land again when its last \
-         line says. If your session ends while it is queued, its last call is `shuyi-crew \
-         journal finish {item} ended-unfinished --branch {branch} --waits lock --why \"queued \
-         for the land lock\"`: a step offers the run again at its turn. A failed step is \
-         yours: fix it on your branch and land again."
+         --ack R<n>`{exits} A failed step is yours: fix it on your branch and land again."
     );
+    let open = if side_by_side {
+        "open it at once"
+    } else {
+        "open it"
+    };
     if pull_request {
         format!(
             "- **You land your own item as far as its pull request**, and stay until it is \
              pushed and its checks are green, never until its merge, or until you hand it \
              back: {report} Exit 0 here is a push, not a landing: its last line says it \
              pushed for the pull request, and nothing is merged until the user merges it. \
-             `land` opens no pull request: if none is open from your branch, open it (the \
+             `land` opens no pull request: if none is open from your branch, {open} (the \
              `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks \
              <its number> --watch`); a failing one is yours to fix on your branch, then land again. Once they are \
              green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} \
@@ -466,6 +493,7 @@ mod prompt_tests {
             ended: None,
             given: None,
             pull_request: false,
+            side_by_side: false,
         };
         let prompt = worker_brief(place, &launch);
         assert!(!prompt.contains("Your branch was given"), "{prompt}");
@@ -572,6 +600,7 @@ mod prompt_tests {
             ended: None,
             given: None,
             pull_request: true,
+            side_by_side: false,
         };
         let brief = worker_brief(place, &launch);
         let line = brief

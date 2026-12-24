@@ -103,9 +103,11 @@ pub struct Planned {
     pub at_work: AtWork,
     /// The items waiting for the user's sign-off, their slot freed.
     pub awaiting: Vec<String>,
-    /// The run whose turn at the land lock it is, first in the plan's
-    /// `run`: `step` resumes this start, whatever others its item has.
-    pub turn: Option<Turn>,
+    /// The runs whose turn to land it is, first in the plan's `run`: the
+    /// one whose turn at the land lock it is, or, where items land side by
+    /// side (ticket 0211), each with its `land` left to run. `step` resumes
+    /// this start, whatever others its item has.
+    pub turns: Vec<Turn>,
     /// What the look at the land lock had to say.
     pub notes: Vec<String>,
 }
@@ -190,6 +192,11 @@ fn waiting_lines(waiting: &[Waiting]) -> String {
 /// too when a run waits for it, and the run whose turn it is takes a free
 /// slot before any item. `None` looks at neither: every such run waits, and
 /// the disk the runs hold is the last plan's, not walked again.
+///
+/// Where items land side by side (`land.host_checks`, ticket 0211), no run
+/// waits for the lock and none is looked at: each run that says it does is
+/// offered, as many as there are free slots, before any item. One past them
+/// is planned as any item of an idle run.
 pub fn wave(
     root: &Path,
     config: &Config,
@@ -212,7 +219,7 @@ pub fn wave(
             titles.insert(item.id.clone(), title.clone());
         }
     }
-    let (live, events, refused) = live_runs(root, ended)?;
+    let (live, events, refused) = live_runs(root, config, ended)?;
     drop_landed(&events, &mut ids, &mut listing);
     let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
         || !course::worked(&events).is_empty();
@@ -256,16 +263,27 @@ pub fn wave(
         planning: &planning,
         cap: cap.cap,
     };
-    let turn = look.and_then(|look| sources.turn(&waiting, &live, &look));
-    let made = match &turn {
-        Some(turn) => sources.plan(&with_turn(&live, turn, true))?,
-        None => sources.plan(&live)?,
+    let held = sources.held();
+    let (turns, beside) = if config.land.side_by_side() {
+        let queue = waiting::left_to_land(&events, &held);
+        let mut runs = live.clone();
+        runs.extend(left_runs(root, &queue)?);
+        let (turns, mut runs) = sources.turns(queue.clone(), runs, usize::MAX);
+        // One not offered is no run in flight, as any idle run.
+        runs.retain(|r| r.started || !queue.iter().any(|t| t.branch == r.branch));
+        (turns, runs)
+    } else {
+        let queue = look.map_or_else(Vec::new, |look| {
+            waiting::turns(&events, &waiting, &held, &look)
+        });
+        sources.turns(queue, live.clone(), 1)
     };
+    let made = sources.plan(&beside)?;
     for warning in &made.warnings {
         eprintln!("shuyi-crew: {warning}");
     }
     let mut plan = made.plan;
-    if let Some(turn) = &turn {
+    for turn in turns.iter().rev() {
         plan.run
             .insert(0, shuyi_crew_plan::ItemId::new(turn.item.as_str()));
         // Offered, it is no run in flight, as any idle run.
@@ -290,7 +308,7 @@ pub fn wave(
         waiting,
         at_work,
         awaiting: planning.awaiting,
-        turn,
+        turns,
         notes,
     })
 }
@@ -319,7 +337,7 @@ fn nothing_ready(
         waiting,
         at_work,
         awaiting,
-        turn: None,
+        turns: Vec::new(),
         notes,
     })
 }
@@ -332,12 +350,35 @@ fn looked(
     events: &[Event],
     over: Option<&BTreeSet<String>>,
 ) -> (Vec<Waiting>, Option<Look>, Vec<String>) {
+    let side_by_side = config.land.side_by_side();
     let Some(over) = over else {
-        return (waiting::of(events, &BTreeSet::new()), None, Vec::new());
+        let waiting = waiting::of(events, &BTreeSet::new(), side_by_side);
+        return (waiting, None, Vec::new());
     };
-    let mut waiting = waiting::of(events, over);
+    let mut waiting = waiting::of(events, over, side_by_side);
     let (look, notes) = waiting::look(root, config, &mut waiting);
     (waiting, look, notes)
+}
+
+/// The runs of `queue`, not at work, each with what its branch claims.
+fn left_runs(root: &Path, queue: &[Turn]) -> Result<Vec<LiveRun>, String> {
+    if queue.is_empty() {
+        return Ok(Vec::new());
+    }
+    let claims = Store::open(root)?.lock()?.claims()?.claims;
+    Ok(queue
+        .iter()
+        .map(|turn| LiveRun {
+            item: turn.item.clone(),
+            branch: turn.branch.clone(),
+            claims: claims
+                .iter()
+                .filter(|c| c.branch == turn.branch)
+                .map(|c| (c.resource.clone(), c.exclusive))
+                .collect(),
+            started: false,
+        })
+        .collect())
 }
 
 /// `live` with the run `turn` at work, as it is once offered (one that
@@ -432,26 +473,38 @@ impl Sources<'_> {
         })
     }
 
-    /// The item of `waiting` offered now, if one is: the first in the land
-    /// lock's queue that nothing holds, while a slot is free (ticket 0195).
+    /// The items whose run is never offered now: a blocking problem's, a
+    /// refused claim's.
+    fn held(&self) -> BTreeSet<String> {
+        problem::holds(self.events)
+            .into_iter()
+            .map(|(_, item)| item)
+            .chain(self.refused.iter().map(|r| r.item.clone()))
+            .collect()
+    }
+
+    /// The runs of `queue` offered now, `most` at most, and `live` with
+    /// them at work: in its order those that nothing holds, while a slot is
+    /// free (tickets 0195 and 0211).
     /// Its work is done, so another item's files or the pair's score never
     /// hold it (two runs of one queue would wait on each other for good);
     /// what the planner holds an item for on its own does (off the course,
     /// past its retry bound, the user), and it is passed over.
-    fn turn(&self, waiting: &[Waiting], live: &[LiveRun], look: &Look) -> Option<Turn> {
-        if !wave::slot_free(self.cap, live, &self.running(live)) {
-            return None;
-        }
-        let held: BTreeSet<String> = problem::holds(self.events)
-            .into_iter()
-            .map(|(_, item)| item)
-            .chain(self.refused.iter().map(|r| r.item.clone()))
-            .collect();
-        waiting::turns(self.events, waiting, &held, look)
-            .into_iter()
-            .find(|turn| {
-                let id = shuyi_crew_plan::ItemId::new(turn.item.as_str());
-                self.plan(&with_turn(live, turn, false)).is_ok_and(|made| {
+    fn turns(
+        &self,
+        queue: Vec<Turn>,
+        mut live: Vec<LiveRun>,
+        most: usize,
+    ) -> (Vec<Turn>, Vec<LiveRun>) {
+        let mut offered = Vec::new();
+        for turn in queue {
+            if offered.len() == most || !wave::slot_free(self.cap, &live, &self.running(&live)) {
+                break;
+            }
+            let id = shuyi_crew_plan::ItemId::new(turn.item.as_str());
+            let goes = self
+                .plan(&with_turn(&live, &turn, false))
+                .is_ok_and(|made| {
                     let plan = made.plan;
                     plan.run.contains(&id)
                         || plan.speculative.contains(&id)
@@ -459,8 +512,13 @@ impl Sources<'_> {
                             .held
                             .iter()
                             .any(|h| h.item == id && beside_others(h.why.code))
-                })
-            })
+                });
+            if goes {
+                live = with_turn(&live, &turn, true);
+                offered.push(turn);
+            }
+        }
+        (offered, live)
     }
 }
 
@@ -532,7 +590,7 @@ fn answered(
             .collect();
         conflicts = conflicts_of(root, &commands.conflicts, &given)?;
 
-        (live, events, refused) = live_runs(root, over)?;
+        (live, events, refused) = live_runs(root, config, over)?;
         // One that landed while the project's commands ran is no longer
         // live: the journal the plan is made from drops it too.
         let landed = drop_landed(&events, ids, listing);
@@ -1265,11 +1323,11 @@ pub type Seen = (Vec<LiveRun>, Vec<Event>, Vec<Refused>);
 /// under the same lock, and the open refused claims ([`refused`]). A run
 /// that only waits is one with `started` false, under its own item (ticket
 /// 0195), unless its start is in `over` ([`waiting::of`]).
-pub fn live_runs(root: &Path, over: &BTreeSet<String>) -> Result<Seen, String> {
+pub fn live_runs(root: &Path, config: &Config, over: &BTreeSet<String>) -> Result<Seen, String> {
     let store = Store::open(root)?;
     let lock = store.lock()?;
     let events = lock.events()?;
-    let waiting = waiting::of(&events, over);
+    let waiting = waiting::of(&events, over, config.land.side_by_side());
     let claims = lock.claims()?.claims;
     let (refused, elsewhere) = refused(root, &events);
     let held_by = |branch: &str| -> Vec<(String, bool)> {

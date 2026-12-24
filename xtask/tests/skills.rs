@@ -31,7 +31,10 @@
 //!   Grok Build tickets wait for his word;
 //! - a run that only waits isn't messaged (ticket 0205): the announce step
 //!   and the conductor name who, the exceptions, and what it is told when
-//!   it is resumed.
+//!   it is resumed;
+//! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
+//!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
+//!   engine's profile say their host runs the checks.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -81,9 +84,22 @@ const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
 /// Why the place of a changelog entry is kept.
 const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
 
+/// Why finished items never wait for another's pull request.
+const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
+
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
+    (
+        AGENTS,
+        "Finished tickets run their CI side by side: each is pushed and gets its pull request as          soon as it is done, and only the merge keeps an order",
+        SIDE_BY_SIDE,
+    ),
+    (
+        CONDUCT,
+        "Finished items run their CI side by side: never hold a finished item back for another's          pull request",
+        SIDE_BY_SIDE,
+    ),
     (
         ANNOUNCE_STEP,
         "**A run that only waits is sent nothing** (`left_out` with the reason `waiting`)",
@@ -478,6 +494,42 @@ fn a_rule_of_0205_removed_is_named_with_its_file_and_the_ticket() {
         for part in [*file, *phrase, "0205"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
+    }
+}
+
+/// Either sentence of ticket 0211's rule, taken out of its own file's text,
+/// is named with the file and the ticket.
+#[test]
+fn a_rule_of_0211_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, w)| *w == SIDE_BY_SIDE)
+        .collect();
+    assert_eq!(kept.len(), 2);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0211"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// The two projects that land side by side still say so (ticket 0211):
+/// without the field their finished items queue one behind another again.
+#[test]
+fn this_repository_and_the_engines_profile_say_their_host_runs_the_checks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in ["shuyi-crew.ron", "docs/profiles/shuyi-engine.ron"] {
+        let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(
+            text.lines().any(|l| l.trim() == "host_checks: true,"),
+            "{file} no longer has `host_checks: true`: {SIDE_BY_SIDE} keeps it there"
+        );
     }
 }
 

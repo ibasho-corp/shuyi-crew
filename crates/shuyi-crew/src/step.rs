@@ -33,7 +33,7 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, GivenBranch, Kind, Locked, Reported, ScoredAgainst, StartWith, Store, Writer,
+    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Writer,
     claimed_while_idle, open_starts, session_of, start_item, takes, unlaunched,
 };
 use crate::waiting::Waiting;
@@ -736,7 +736,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
-        let turn = planned.turn.as_ref().filter(|t| t.item == item);
+        let turn = planned.turns.iter().find(|t| t.item == item);
         match starter.start(&item, turn.map(|t| t.start.as_str()), speculative, scored) {
             Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
@@ -1240,9 +1240,10 @@ fn fetch(root: &Path, config: &Config) -> Option<String> {
     }
 }
 
-/// Removes the worktree of each start `step` made whose item landed: with
-/// `git worktree remove`, never forced, so one with uncommitted changes,
-/// or in use, is kept with git's reason (and tried again next step).
+/// Removes the worktree of each start `step` made whose item landed, whole
+/// or not at all ([`crate::removal`]): one with uncommitted changes, one in
+/// use, and one whose worker may still be at work ([`at_work`], ticket 0215)
+/// is kept with why, and looked at again next step.
 fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), String> {
     let events = store.events()?;
     let open = open_starts(&events);
@@ -1266,21 +1267,19 @@ fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), 
         };
         if in_use.contains(worktree.as_str())
             || !landed(&events, start)
-            || !Path::new(worktree).is_dir()
+            || !(Path::new(worktree).is_dir() || crate::removal::begun(Path::new(worktree)))
             || !seen.insert(worktree.clone())
         {
             continue;
         }
-        let out = git::run(root, &["worktree", "remove", worktree]);
-        match out {
-            Ok(out) if out.status.success() => answer.removed.push(Removed {
+        let removed = match at_work(&events, worktree) {
+            Some(why) => Err(why),
+            None => crate::removal::remove(root, Path::new(worktree)),
+        };
+        match removed {
+            Ok(()) => answer.removed.push(Removed {
                 item: item.clone(),
                 worktree: worktree.clone(),
-            }),
-            Ok(out) => answer.kept.push(Kept {
-                item: item.clone(),
-                worktree: worktree.clone(),
-                why: git::reason(&out),
             }),
             Err(why) => answer.kept.push(Kept {
                 item: item.clone(),
@@ -1294,19 +1293,108 @@ fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), 
 
 /// Whether a `finish landed` closed `start`.
 fn landed(events: &[Event], start: &Event) -> bool {
+    landings(events, start).next().is_some()
+}
+
+/// The why of each `finish landed` that closed `start`.
+fn landings<'e>(events: &'e [Event], start: &'e Event) -> impl Iterator<Item = Option<&'e str>> {
     let item = start_item(start);
-    events.iter().any(|e| match &e.kind {
+    events.iter().filter_map(move |e| match &e.kind {
         Kind::Finish {
             item: i,
             outcome,
             start: s,
+            why,
             ..
         } if outcome == "landed" && Some(i) == item => match s {
             Some(s) => *s == start.id,
             None => e.branch == start.branch,
-        },
-        _ => false,
+        }
+        .then_some(why.as_deref()),
+        _ => None,
     })
+}
+
+/// Why a worker may still be at work in the landed `worktree` (ticket 0215),
+/// `None` when each run there is known to have ended and no process runs in
+/// it. A run's worker or conductor that wrote its `finish` said so. Shuyi
+/// Crew itself closes a run at its merge without asking its worker, so then
+/// the session's own end must be journaled. A worker between two commands
+/// has no process, so that look alone proves nothing.
+fn at_work(events: &[Event], worktree: &str) -> Option<String> {
+    let unended = events.iter().find(|s| {
+        matches!(&s.kind, Kind::Start { worktree: w, .. } if w == worktree)
+            && landed(events, s)
+            && landings(events, s).all(crate::merged::closed_here)
+            && !session_ended(events, s)
+    });
+    if let Some(start) = unended {
+        let item = start_item(start).map_or("", String::as_str);
+        return Some(format!(
+            "its run {id} was closed at its merge and no end of its worker's session is \
+             journaled, so it may still be at work; once it has ended, journal its usage \
+             (`shuyi-crew journal usage {item} --start {id} ...`)",
+            id = start.id
+        ));
+    }
+    // Where a removal cut off left it, too: that is what would be emptied.
+    let worktree = Path::new(worktree);
+    [worktree, &crate::removal::aside_of(worktree)]
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+        .find_map(|dir| match shuyi_crew::process::running_in(dir) {
+            Ok(None) => None,
+            Ok(Some(pid)) => Some(format!("the process {pid} runs in it")),
+            Err(e) => Some(format!("{e}, so whether one runs in it isn't known")),
+        })
+}
+
+/// Whether the journal says the last session of `start`'s run ended: a
+/// `finish` that ends a session, or that session's usage, with no sign of a
+/// session after it (a new handle, a question or its answer, a claim of its
+/// branch).
+fn session_ended(events: &[Event], start: &Event) -> bool {
+    let Some(from) = events.iter().position(|e| e.id == start.id) else {
+        return false;
+    };
+    let mut handle = match &start.kind {
+        Kind::Start { session, .. } => session.as_deref(),
+        _ => None,
+    };
+    let mut ended = false;
+    for e in &events[from + 1..] {
+        match &e.kind {
+            // Another run took the branch: what follows is its.
+            Kind::Start { .. } if e.branch == start.branch => break,
+            Kind::Session { start: s, session } | Kind::OwnSession { start: s, session }
+                if *s == start.id =>
+            {
+                handle = Some(session);
+                ended = false;
+            }
+            Kind::Ask { start: s, .. } | Kind::Answered { start: s, .. } if *s == start.id => {
+                ended = false;
+            }
+            Kind::Claim { .. } if start.branch.is_some() && e.branch == start.branch => {
+                ended = false;
+            }
+            Kind::Finish {
+                start: Some(s),
+                outcome,
+                ..
+            } if *s == start.id && !Outcome::read(outcome).closes() => ended = true,
+            Kind::Usage {
+                start: s,
+                role,
+                session,
+                ..
+            } if *s == start.id && matches!(role.as_str(), "worker" | "successor") => {
+                ended |= session.is_none() || handle.is_none() || session.as_deref() == handle;
+            }
+            _ => {}
+        }
+    }
+    ended
 }
 
 /// What starting an item gave.
@@ -1329,7 +1417,7 @@ struct Starter<'a> {
 
 impl Starter<'_> {
     /// Starts `item`: its idle run resumed (that of the start `turn`, when
-    /// it is that run's turn at the land lock), or its worktree and branch
+    /// it is that run's turn to land), or its worktree and branch
     /// made and its start journaled.
     fn start(
         &self,
@@ -1575,6 +1663,7 @@ fn row(
             ended: ended.as_deref(),
             given,
             pull_request: starter.config.land.to == Target::PullRequest,
+            side_by_side: starter.config.land.side_by_side(),
         },
         launch,
     );

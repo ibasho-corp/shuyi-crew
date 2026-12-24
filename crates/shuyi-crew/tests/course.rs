@@ -22,7 +22,13 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn crew(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"));
+    // A project's stand-in `gh` ([`stand_in_gh`]).
+    let gh = dir.join(GH);
+    if gh.is_file() {
+        command.env("SHUYI_CREW_GH", gh);
+    }
+    command
         .args(args)
         .current_dir(dir)
         .output()
@@ -1724,6 +1730,193 @@ fn a_pull_request_read_that_fails_is_one_note_and_the_count_stands() {
     assert_eq!(landed_finishes(&dir), Vec::<(String, String)>::new());
 }
 
+// ---- A merge before the start closes no run (0215) ------------------------
+
+/// The stand-in `gh` of a project, at its root.
+const GH: &str = if cfg!(windows) { "gh.cmd" } else { "gh.sh" };
+
+/// Gives `dir` a `gh` that lists `ended.json` as the ended pull requests,
+/// and none open.
+fn stand_in_gh(dir: &Path) {
+    let text = if cfg!(windows) {
+        "@echo off\r\nif \"%~4\"==\"closed\" (type ended.json) else (echo [])\r\n"
+    } else {
+        "#!/bin/sh\nif [ \"$4\" = closed ]; then cat ended.json; else echo '[]'; fi\n"
+    };
+    write(dir, GH, text);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let all = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(dir.join(GH), all).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// Merges `t0001-x` into `main` with a merge commit made at `at` (git's
+/// date), and pushes both.
+fn merge_at(dir: &Path, at: &str) {
+    let out = Command::new("git")
+        .args(["merge", "--quiet", "--no-ff", "-m", "merge", "t0001-x"])
+        .current_dir(dir)
+        .env("GIT_COMMITTER_DATE", at)
+        .env("GIT_AUTHOR_DATE", at)
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    git(dir, &["push", "--quiet", "origin", "main", "t0001-x"]);
+}
+
+/// When the ticket's own pull request merged: long before any start.
+const EARLIER: &str = "2026-01-02T03:04:05Z";
+
+/// `gh`'s list, when the project has one: `#1` merged [`EARLIER`] at
+/// `first`, and `#2` merged at `second`, its commit and time.
+fn gh_lists(dir: &Path, first: &str, second: Option<(&str, &str)>) {
+    let owner = format!(
+        "{}-github.com",
+        dir.file_name().map_or_default(|n| n.to_string_lossy())
+    );
+    let pr = |n: u32, oid: &str, at: &str| {
+        json!({"number": n, "url": format!("https://github.com/o/r/pull/{n}"), "state": "MERGED",
+               "mergedAt": at, "headRefName": "t0001-x", "headRefOid": oid,
+               "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": owner}})
+    };
+    let mut list = vec![pr(1, first, EARLIER)];
+    list.extend(second.map(|(oid, at)| pr(2, oid, at)));
+    write(dir, "ended.json", &json!(list).to_string());
+}
+
+/// A project landing by pull request, by `gh` or by `land.pr_state`, whose
+/// branch `t0001-x` first carried the ticket 0001 alone: its only pull
+/// request merged [`EARLIER`], at its tip. A course has just started 0001
+/// there: the project, and the run's worktree.
+fn on_a_merged_branch(name: &str, gh: bool) -> (PathBuf, PathBuf) {
+    let dir = folder(name);
+    project(&dir, &launchable(), &["0001"]);
+    let land = if gh {
+        "land: (to: PullRequest)".to_owned()
+    } else {
+        format!(
+            "land: (to: PullRequest, pr_state: Some({:?}))",
+            ignoring("echo merged", "{branch}")
+        )
+    };
+    let ron = ron(1).replace("    session:", &format!("    {land},\n    session:"));
+    write(&dir, "shuyi-crew.ron", &ron);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "by pull request"]);
+    // Only where `gh` is the read is `origin` on GitHub, by its path.
+    let host = if gh { "github.com" } else { "host" };
+    let host = dir.with_file_name(format!("{name}-{host}"));
+    let _ = fs::remove_dir_all(&host);
+    let origin = host.join("r.git").to_string_lossy().replace('\\', "/");
+    git(&dir, &["init", "--quiet", "--bare", &origin]);
+    git(&dir, &["remote", "add", "origin", &origin]);
+    git(&dir, &["switch", "--quiet", "-c", "t0001-x"]);
+    write(&dir, "ticket.md", "the ticket\n");
+    git(&dir, &["add", "ticket.md"]);
+    git(&dir, &["commit", "--quiet", "-m", "Ticket 0001"]);
+    git(&dir, &["switch", "--quiet", "main"]);
+    merge_at(&dir, EARLIER);
+    if gh {
+        stand_in_gh(&dir);
+        gh_lists(&dir, &git(&dir, &["rev-parse", "t0001-x"]), None);
+    }
+    let course = [
+        "course",
+        "0001",
+        "--harness",
+        "claude-code",
+        "--agents",
+        "2",
+    ];
+    let said = acked(&dir, &course);
+    let first = step_answer(said.lines().last().unwrap_or_default());
+    assert_eq!(items_of(&first["launches"]), ["0001"], "{first}");
+    assert_eq!(first["launches"][0]["branch"], "t0001-x", "{first}");
+    sessions(&dir, &["--handle", "0001=a1"]);
+    let worktree = worktree_of(&dir, "0001");
+    (dir, worktree)
+}
+
+/// Every call that counts the runs leaves 0001's open, its slot held and
+/// its worktree whole. Returns the last step's notes.
+fn stays_a_run(dir: &Path, worktree: &Path) -> String {
+    step(dir, &["--agents", "2"]);
+    ok(dir, &["course", "--report"]);
+    plan(dir, "2");
+    assert_eq!(running_in_status(dir), ["0001"]);
+    let again = step(dir, &["--agents", "2"]);
+    assert_eq!(items_of(&again["removed"]), Vec::<String>::new(), "{again}");
+    assert_eq!(items_of(&again["kept"]), Vec::<String>::new(), "{again}");
+    assert_eq!(landed_finishes(dir), Vec::<(String, String)>::new());
+    assert!(worktree.join(".git").is_file());
+    let top = git(worktree, &["rev-parse", "--show-toplevel"]);
+    assert!(top.ends_with(".worktrees/0001"), "{top}");
+    again["notes"].to_string()
+}
+
+/// The incident of 2026-12-24, by both reads: the branch's only pull request
+/// merged before the run started, at the tip it started at. On a `main`
+/// without ticket 0215 the first step after the start closes the run and
+/// removes its worktree. Once the run's own work merged, it is closed, once.
+#[test]
+fn a_merge_from_before_the_start_closes_no_run_and_its_own_does() {
+    for (name, gh) in [("earlier-gh", true), ("earlier-state", false)] {
+        let (dir, worktree) = on_a_merged_branch(name, gh);
+        let first = git(&worktree, &["rev-parse", "HEAD"]);
+        let notes = stays_a_run(&dir, &worktree);
+        assert!(!notes.contains("can't be told"), "{notes}");
+
+        // Its work, not merged yet; handed back, it waits for the merge.
+        work(&worktree, "0001");
+        stays_a_run(&dir, &worktree);
+        ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+        let waits = step(&dir, &["--agents", "2"]);
+        assert_eq!(items_of(&waits["waiting"]), ["0001"], "{name}: {waits}");
+        assert_eq!(items_of(&waits["resume"]), Vec::<String>::new(), "{waits}");
+
+        // Its own pull request merges.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        merge_at(&dir, &format!("{now} +0000"));
+        let tip = git(&worktree, &["rev-parse", "HEAD"]);
+        if gh {
+            gh_lists(&dir, &first, Some((&tip, "2099-01-01T00:00:00Z")));
+        }
+        let landed = step(&dir, &["--agents", "2"]);
+        step(&dir, &["--agents", "2"]);
+        let finished = landed_finishes(&dir);
+        assert_eq!(finished.len(), 1, "{name}: {finished:?}");
+        assert_eq!(finished[0].0, "0001");
+        // Its session had ended, so its worktree goes with it.
+        assert_eq!(items_of(&landed["removed"]), ["0001"], "{name}: {landed}");
+    }
+}
+
+/// A worker that fast-forwards its merged branch to a newer `main` has done
+/// nothing yet, though its tip is on `main`: git keeps no time for it, so
+/// the run stays one, with a note that names the call to close it by hand.
+#[test]
+fn a_run_fast_forwarded_to_a_newer_main_is_not_closed() {
+    for (name, gh) in [("forward-gh", true), ("forward-state", false)] {
+        let (dir, worktree) = on_a_merged_branch(name, gh);
+        write(&dir, "newer.txt", "another's work\n");
+        git(&dir, &["add", "newer.txt"]);
+        git(&dir, &["commit", "--quiet", "-m", "newer"]);
+        git(&dir, &["push", "--quiet", "origin", "main"]);
+        git(&worktree, &["merge", "--quiet", "--ff-only", "main"]);
+        let notes = stays_a_run(&dir, &worktree);
+        assert_eq!(notes.contains("can't be told"), !gh, "{name}: {notes}");
+        assert_eq!(
+            notes.contains("journal finish 0001 landed --start E"),
+            !gh,
+            "{notes}"
+        );
+    }
+}
+
 /// The end report's first line.
 fn outcome_line(dir: &Path) -> String {
     let report = ok(dir, &["course", "--report"]);
@@ -2330,6 +2523,58 @@ fn the_locks_owner_is_offered_though_a_queued_run_is_apart_from_it() {
     let report = ok(&dir, &["course", "--report"]);
     assert!(report.contains("1 are being worked on"), "{report}");
     assert!(report.contains("1 are done and wait to land"), "{report}");
+}
+
+/// Where the host runs the checks nobody waits for the land lock (ticket
+/// 0211): each run that ended queued for it is to resume, all of them, the
+/// first queued first and before any new item, whoever holds the lock and
+/// though `conflicts` holds two apart; one past the slots is held by the
+/// cap as any item, and no answer says a run waits for the lock.
+#[test]
+fn side_by_side_every_run_queued_for_the_lock_is_offered_at_once() {
+    let dir = three_runs("side-by-side");
+    let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron.replacen("to: PullRequest", "to: PullRequest, host_checks: true", 1);
+    write(&dir, "shuyi-crew.ron", &ron);
+    ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+    for item in ["0003", "0002"] {
+        queue(&dir, item);
+        ends(&dir, item, "ended-unfinished", &["--waits", "lock"]);
+    }
+    let apart = json!({"pairs": [{"a": "0002", "b": "0003", "together": false, "trusted": true,
+                                  "score_permille": 900, "reasons": ["both"]}]});
+    write(&dir, "conflicts.json", &apart.to_string());
+
+    let one = plan(&dir, "1");
+    assert_eq!(one["run"], json!(["0003"]), "{one}");
+    assert_eq!(code(&one, "0002"), "cap", "{one}");
+
+    for said in [
+        ok(&dir, &["plan", "--agents", "1"]),
+        ok(&dir, &["status", "--agents", "1"]),
+        ok(&dir, &["course", "--report"]),
+        ok(
+            &dir,
+            &[
+                "step",
+                "--harness",
+                "claude-code",
+                "--prose",
+                "--agents",
+                "1",
+            ],
+        ),
+    ] {
+        assert!(!said.contains("land lock"), "{said}");
+    }
+
+    let answer = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&answer["resume"]), ["0003", "0002"], "{answer}");
+    assert_eq!(items_of(&answer["launches"]), ["0005"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), ["0001"], "{answer}");
+    let brief = answer["resume"][0]["brief"].as_str().unwrap_or_default();
+    let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{e}"));
+    assert!(brief.contains("side by side"), "{brief}");
 }
 
 /// A run of 0003 in another clone, known by the claim it refused, is one

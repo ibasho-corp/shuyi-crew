@@ -34,7 +34,10 @@ the_plugin_ships_the_conduct_skill_as_it_is_and_its_version_is_the_crates`.
   - Exit 3 (`taken`) when another session's claim is open, naming its
     branch, pull request, item and age, with the next step: wait for it.
   - Exit 3 when this branch's pull request has merged: a landed branch
-    takes no new work, so the fix needs a new branch.
+    takes no new work, so the fix needs a new branch. One that merged
+    before the branch's open start is an earlier one's, as when a ticket is
+    worked on the branch that first carried it, and doesn't count (ticket
+    0215); nor does one from before the claim make the claim landed.
   - Run again from the owner's branch, it **renews** the claim (its time,
     `--seen`, `--why`, `--pr`).
   - A **stale** or **landed** claim (below) is **taken over**.

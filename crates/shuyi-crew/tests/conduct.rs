@@ -481,7 +481,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
         Role::Worker,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let brief = |pull_request: bool| {
+    let brief_of = |pull_request: bool, side_by_side: bool| {
         flat(&worker_brief(
             Place {
                 item: "0007",
@@ -494,10 +494,12 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
                 ended: None,
                 given: None,
                 pull_request,
+                side_by_side,
             },
             &launch,
         ))
     };
+    let brief = |pull_request: bool| brief_of(pull_request, false);
 
     let by_pr = brief(true);
     for never in [
@@ -524,6 +526,23 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     // A worker that ends while its landing is queued says so (0195).
     let queued = "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits lock";
     assert!(by_pr.contains(queued), "{by_pr}");
+    assert!(!by_pr.contains("side by side"), "{by_pr}");
+
+    // Where the host runs the checks nobody waits for the lock (0211).
+    let side = brief_of(true, true);
+    for want in [
+        "then `shuyi-crew land 0007 --ack R<n>` as soon as it is reported",
+        "never wait for another item or its pull request",
+        "if none is open from your branch, open it at once",
+        "Wait for that pull request's checks",
+        "Exit 0 here is a push, not a landing",
+        "--waits merge --why",
+    ] {
+        assert!(side.contains(want), "no `{want}` in:\n{side}");
+    }
+    for never in ["land lock", "--waits lock", "queued"] {
+        assert!(!side.contains(never), "`{never}` in:\n{side}");
+    }
 
     let local = brief(false);
     assert!(
@@ -623,6 +642,7 @@ fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
                     ended,
                     given: None,
                     pull_request,
+                    side_by_side: false,
                 },
                 &launch,
             );

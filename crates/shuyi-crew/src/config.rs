@@ -302,6 +302,12 @@ pub struct Land {
     /// answer for the course's open pull requests.
     #[serde(default)]
     pub pr_ready: Option<String>,
+    /// The project's host runs its checks on each pull request (ticket
+    /// 0211): items land side by side, each pushed as soon as it is
+    /// finished with no land lock, and `land` runs `checks` alone, never
+    /// `commands.checks`. Only by pull request.
+    #[serde(default)]
+    pub host_checks: bool,
 }
 
 impl Default for Land {
@@ -316,11 +322,18 @@ impl Default for Land {
             mechanical: None,
             pr_state: None,
             pr_ready: None,
+            host_checks: false,
         }
     }
 }
 
 impl Land {
+    /// Whether items land side by side, no landing waiting for another's
+    /// pull request (ticket 0211).
+    pub fn side_by_side(&self) -> bool {
+        self.host_checks && self.to == Target::PullRequest
+    }
+
     /// What the planner's [`land_steps`](shuyi_crew_plan::land_steps)
     /// needs: where to, and which commands are named.
     pub fn plan(&self) -> shuyi_crew_plan::Land {
@@ -335,6 +348,7 @@ impl Land {
         .collect();
         shuyi_crew_plan::Land {
             target: self.to,
+            host_checks: self.host_checks,
             named,
         }
     }
@@ -572,6 +586,32 @@ fn check_amounts(config: &Config) -> Result<(), (String, String)> {
     Ok(())
 }
 
+/// `land`'s `main` is a branch name, and `host_checks` goes with a pull
+/// request alone.
+fn check_land(land: &Land) -> Result<(), (String, String)> {
+    let branch_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
+    if land.main.is_empty()
+        || !land.main.chars().all(branch_char)
+        || land.main.starts_with(['-', '/'])
+    {
+        return Err((
+            "land.main".to_owned(),
+            format!(
+                "`{}` isn't a branch name: letters, digits, `.`, `_`, `-` and `/`",
+                land.main
+            ),
+        ));
+    }
+    if land.host_checks && land.to != Target::PullRequest {
+        return Err((
+            "land.host_checks".to_owned(),
+            "needs `to: PullRequest`: a landing on the local main has no host to run its checks"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// What serde can't say: the version, empty commands, the placeholders
 /// each command needs, a blank `items_none` and a 0 in `session` or
 /// `deadlines`.
@@ -588,19 +628,7 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     check_amounts(config)?;
     check_crew(config)?;
     let land = &config.land;
-    let branch_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
-    if land.main.is_empty()
-        || !land.main.chars().all(branch_char)
-        || land.main.starts_with(['-', '/'])
-    {
-        return Err((
-            "land.main".to_owned(),
-            format!(
-                "`{}` isn't a branch name: letters, digits, `.`, `_`, `-` and `/`",
-                land.main
-            ),
-        ));
-    }
+    check_land(land)?;
     let c = &config.commands;
     if let Some(none) = &c.items_none
         && none.trim().is_empty()
@@ -954,6 +982,12 @@ mod tests {
         assert_eq!(config.land.to, Target::LocalMain);
         assert_eq!(config.land.main, "main");
         assert_eq!(config.land.plan().named, Vec::<Command>::new());
+        assert!(!config.land.host_checks);
+
+        let config = parse(&with_land("(to: PullRequest, host_checks: true)"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(config.land.side_by_side());
+        assert!(config.land.plan().host_checks);
     }
 
     #[test]
@@ -1052,6 +1086,11 @@ mod tests {
         assert_names(&with_land("(main: \"\")"), "land.main");
         assert_names(&with_land("(main: \"-x\")"), "land.main");
         assert_names(&with_land("(to: Somewhere)"), "land.to");
+        assert_names(&with_land("(host_checks: true)"), "land.host_checks");
+        assert_names(
+            &with_land("(to: LocalMain, host_checks: true)"),
+            "land.host_checks",
+        );
         let e = error(&with_land("(bles: None)"));
         assert!(e.starts_with(&format!("{FILE}: land")), "{e}");
     }

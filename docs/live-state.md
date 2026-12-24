@@ -165,15 +165,36 @@ Each line is a JSON object, its schema
   merged: `gh`'s merged head is that commit, or `land.pr_state` answers
   `merged` and the tip is on the main it lands on (a squash is proven by
   `gh`'s list; without GitHub it stays a run). A branch with commits past
-  its merged tip, pushed or not, is still work, and stays a run. Each
+  its merged tip, pushed or not, is still work, and stays a run.
+  And only by a merge made since the run started (ticket 0215): a ticket
+  worked on the branch that first carried it starts at a tip that merged
+  already. `gh`'s list gives the merge's time (`mergedAt`); for
+  `land.pr_state` it is that of the merge commit that brought the tip into
+  main, and one in the start's own second is after it. Where the time can't
+  be told (`gh` gives none, or the tip is on main's own line, as after a
+  fast-forward), the run stays a run, with a note that names the `journal
+  finish … landed --start E<n>` to close it by hand. Each
   proven start gets `finish <item> landed --start E<n>`, its `why` naming
   the pull request and the tip, under the lock held only to write, where
   the start is still open and its branch still at that tip: a second
   caller writes nothing, and a run that commits during the read stays a
   run. A read or a `finish` that fails is a note (in `step`'s `notes`,
   else on stderr), and that run still counts. The run's claims are kept
-  and still hold their resources (0134), its branch too; the next `step`
-  removes a clean worktree a step made, as after any `finish landed`.
+  and still hold their resources (0134), its branch too.
+- **When a landed run's worktree goes** (ticket 0215). `step` removes one
+  that a step made once its item landed, its worker's session is known to
+  have ended and no process runs in it. A `finish landed` by the run's
+  worker or conductor says the session ended; after one Shuyi Crew wrote
+  itself, the journal must have the session's end: an outcome that ends a
+  session (`ended-unfinished`) or the worker's `usage`, with no new handle,
+  question, answer or claim of its branch since. Else it is in `step`'s
+  `kept` with why, and the next step looks again. A worktree with changes, a
+  locked one and one in use are kept too. The removal is whole or not at
+  all: the folder is renamed to `<worktree>.removing` first, which Windows
+  refuses while it is in use, then emptied, its `.git` last; elsewhere a
+  read-only folder in it is refused before anything is deleted. One that
+  fails all the same is moved back with its tracked files, and one cut off
+  is ended by the next step.
 - **A landed run's kept claims are no run at work** (ticket 0183): a
   branch whose last run landed, with no start and no claim since, isn't
   among `status`'s running runs and pairs with no run for `conflict` or

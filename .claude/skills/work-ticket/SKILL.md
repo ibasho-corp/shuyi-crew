@@ -352,7 +352,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    criteria, the `Follow-ups:` line, the files you announced, and the
    `Coordinated:` lines (step 2's `announce` prints them, and step 3
    adds one per agreement). No bare `@word` anywhere on
-   GitHub. If CI fails, fix the branch; never weaken a gate. Where
+   GitHub. Open it as soon as the ticket is done, whatever other PR is
+   open: finished tickets run their CI side by side, and only the merge
+   keeps an order (`AGENTS.md` rule 1, ticket 0211). If CI fails, fix the branch; never weaken a gate. Where
    there is a journal, a session that ends (the PR open, or stopped on
    a failure) writes `shuyi-crew journal finish <NNNN>
    ended-unfinished --branch <branch> --why "head <sha>: <why>"`, with

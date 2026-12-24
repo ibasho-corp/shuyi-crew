@@ -25,6 +25,45 @@ dir>/shuyi-crew/reports/<branch>.json`, ticket 0137). It knows
 none of the project's files (`AGENTS.md`, rule 4): every fix is a command the project's `shuyi-crew.ron` names
 ([`shuyi-crew-ron.md`](shuyi-crew-ron.md), `land`).
 
+## Side by side
+
+Finished tickets run their CI side by side (Nick's standing rule, ticket
+0211): each is pushed and gets its pull request as soon as it is done,
+and only the merge keeps an order. A project lands so by saying that its
+host runs its checks on each pull request:
+
+```ron
+land: (to: PullRequest, host_checks: true),
+```
+
+There, `land` waits for no other item, whatever other pull request is
+open:
+
+- it takes **no land lock**: a push changes only the item's own branch,
+  which its lease and `lander.lock` protect. Whoever merges on the host
+  keeps the merges in order, one at a time;
+- the holds (the report, the sign-off), the claim check, the rebase or
+  the merge of `origin/<main>`, the project's steps and the guard of
+  reserved ids are as below;
+- of the checks, only **`land.checks`** run here, when the project names
+  it: the quick ones. `commands.checks` never do: the host runs those;
+- the branch alone is pushed, as a fast-forward leased on its tip there.
+  A branch `origin` has as it is, `<main>`'s tip in it, isn't pushed
+  again: exit 0 too, and its last line says so;
+- it never reads `refs/shuyi-crew/land` but to let go of a record its
+  own item left there, from before the project landed so
+  (`land-released`, `side by side`).
+
+Nobody is queued: a run that ended `--waits lock` (an older session's) is
+offered by `step`, `plan`, `status` and `course` as one to resume, all of
+them at once, first queued first, within the worker limit and before any
+new item.
+
+Shuyi Crew can't see a host's CI, so the field is off by default: without
+it, or on a local `main` (where `shuyi-crew check` refuses it), items land
+one at a time, as the rest of this page says, and that queue is what
+makes each item green on the `main` it lands on.
+
 ## The target's `shuyi-crew.ron` judges the item
 
 The worktree's `shuyi-crew.ron` is the item's own, on its branch, so
@@ -106,7 +145,7 @@ sub-agents' branches, never refuse it.
 The planner's `land_steps` (`shuyi-crew-plan`, pure) lists them; the
 program runs them in order and journals each:
 
-1. **Take the land lock.** While another landing holds it, `land`
+1. **Take the land lock** (never [side by side](#side-by-side)). While another landing holds it, `land`
    returns at once, exit 3, queued ([*Queued*](#queued), ticket 0031):
    a lock is held through a pull request's CI and review, hours, longer
    than any harness lets a call run, and a call that blocked on it would
@@ -157,7 +196,7 @@ program runs them in order and journals each:
    id the branch adds over `{onto}` must be reserved for it (its ref
    names this branch), or the landing fails, naming `shuyi-crew id
    reserve`. Then `land.checks`, or each of `commands.checks` when it
-   isn't named. The guard's commit, and the reservations it passed on,
+   isn't named (side by side, `land.checks` alone, if named). The guard's commit, and the reservations it passed on,
    are kept for step 5.
 5. **Push or merge**. First, for a project with `ids`, right before
    either: `HEAD` must still be the commit the guard checked, and each
@@ -165,6 +204,7 @@ program runs them in order and journals each:
    0036, [`ids.md`](ids.md)). Either refusal fails this step before
    anything is published, and what is published is that checked commit,
    never `HEAD` read again. Then:
+   - side by side, the branch alone, as above;
    - by pull request (`land.to: PullRequest`, Shuyi Engine, whose
      profile counts a pull request's push as approved, ADR-0187 §6): the
      branch and the lock's pushed record go to `origin` in one atomic
@@ -415,7 +455,8 @@ failure may have gone through all the same, so the lock is read again:
 
 | Project | Lock | Held |
 |---|---|---|
-| by pull request | the ref `refs/shuyi-crew/land` on `origin`, taken by compare-and-swap like a claim's ref ([`live-state.md`](live-state.md)), so landers in two clones exclude each other | from the rebase until its pull request merges or closes |
+| by pull request, its host running the checks (`land.host_checks`) | none: a push touches the item's branch alone, and what needs an order, the merge, is made on the host | never |
+| by pull request, without it | the ref `refs/shuyi-crew/land` on `origin`, taken by compare-and-swap like a claim's ref ([`live-state.md`](live-state.md)), so landers in two clones exclude each other | from the rebase until its pull request merges or closes |
 | on its local `main` | `land.lock` in `<git common dir>/shuyi-crew/`, locked by the system, which every worktree of the clone shares | from the rebase until the item is merged into `main` |
 
 The ref's commit is made for it: the empty tree, its message naming
@@ -549,7 +590,9 @@ Every step is an event ([`live-state.md`](live-state.md)):
 - `land-released`: a lock let go of with its item not on `main`
   (`failed at <step>`, `stopped at <step>`, `closed`, `holder-gone`,
   `broken`): the item, its branch (`item_branch`) and attempt. A run
-  queued behind it runs `land` again;
+  queued behind it runs `land` again. Side by side, where there is no
+  lock, a landing that failed or was stopped writes it too, so its end is
+  in the journal;
 - `land-step`: `rebase` (`paths`, the conflicts taken from `main`),
   `renumber`, `regenerate`, `bless`, `ids` (the guard, and again its
   re-check right before the push or merge), `checks`, `push`, `merge`,

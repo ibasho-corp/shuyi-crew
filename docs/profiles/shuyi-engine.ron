@@ -12,6 +12,7 @@
     ),
     land: (
         to: PullRequest,
+        host_checks: true,
     ),
     context: Some((
         item: Some("cargo xtask tickets show {id} --json"),
