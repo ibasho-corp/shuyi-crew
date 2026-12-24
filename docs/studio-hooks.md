@@ -51,6 +51,12 @@ name stays an alias.
   or the process's folder when the input names none. A hook run from a
   subfolder, or whose `cwd` names another worktree, finds that
   worktree's root.
+- **Which build answers** (0138), in a project whose `shuyi-crew.ron`
+  names `crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md), *Its own
+  build*): the build of the checkout that same folder is in, not of the
+  one the session was opened in, handed the input unchanged. A build that
+  is missing or older than its sources isn't run for a hook: the
+  installed `shuyi-crew` answers, and says so on standard error.
 - **The shell command** (`tool_input.command`; Grok Build's `command`):
   each segment split on `&&`, `||`, `;`, `|` and newlines outside quotes,
   past env assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c
@@ -261,6 +267,13 @@ mode stays the user's. It exits 0 always.
   and lets the call go. The session is the input's `session_id`,
   recorded under `<git common dir>/shuyi-crew/hooks/`; with git missing,
   or a record that can't be written, the line comes each time.
+- **A checkout's own build fails** (0138): it exits non-zero, doesn't
+  start, or prints no whole JSON object. The installed `shuyi-crew`
+  exits 0, prints only an answer that is whole, and names on standard
+  error the build, how it failed and the command that rebuilds it. In
+  Claude Code `hooks/rail.sh` also exits 0 whatever `shuyi-crew`'s own
+  exit code. So no exit code of a build blocks a call: a refusal is
+  always JSON.
 - **The CLI isn't installed**: no line can be printed. In Claude Code each
   hook starts through the plugin's `hooks/rail.sh`, which exits 0 and
   prints nothing while there is no `shuyi-crew` (0115), and the mod's

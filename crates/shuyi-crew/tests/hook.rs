@@ -1549,6 +1549,54 @@ fn with_no_shuyi_crew_installed_every_plugin_hook_exits_0_and_says_nothing() {
     }
 }
 
+/// The rail's `PreToolUse` with a `shuyi-crew` that is the script `body`.
+fn rail_with(name: &str, body: &str) -> String {
+    let dir = folder(name);
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
+    let program = bin.join("shuyi-crew");
+    fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    // `rail` checks the exit code: 0.
+    rail(
+        &dir,
+        &["PreToolUse".to_owned()],
+        &json!({}),
+        &path_with(&bin),
+    )
+}
+
+#[test]
+fn a_shuyi_crew_that_exits_2_fails_no_hook_of_the_plugin() {
+    let ran = std::env::temp_dir().join(format!("shuyi-crew-rail-{}", std::process::id()));
+    let at = ran.to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        rail_with("plugin/exits-2", &format!(": > '{at}'; exit 2")),
+        ""
+    );
+    assert!(ran.is_file(), "the fake shuyi-crew didn't run");
+    let _ = fs::remove_file(&ran);
+}
+
+#[test]
+fn a_refusals_json_passes_the_rail_as_it_is() {
+    let refusal = r#"{"hookSpecificOutput":{"permissionDecision":"deny"}}"#;
+    assert_eq!(
+        rail_with("plugin/refuses", &format!("echo '{refusal}'")),
+        refusal
+    );
+}
+
+#[test]
+fn the_rail_never_hands_its_exit_code_to_shuyi_crew() {
+    assert!(!repo_file("studio/hooks/rail.sh").contains("exec shuyi-crew"));
+}
+
 #[test]
 fn the_plugins_hooks_file_calls_one_command_with_short_timeouts_and_never_loosens() {
     let text = repo_file("studio/hooks/claude-code.json");

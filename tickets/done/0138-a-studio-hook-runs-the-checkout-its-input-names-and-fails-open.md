@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0138 — A Studio hook runs the checkout its input names, and fails open
@@ -130,35 +130,35 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] Two checkouts of one project, each naming its own fake build
+- [x] Two checkouts of one project, each naming its own fake build
       that prints its own name: `shuyi-crew hook claude-code
       PreToolUse`, started in the first with an input whose `cwd` is
       in the second, runs the second's build, and that build receives
       the input unchanged (a test in `tests/handoff.rs`; on today's
       `main` it runs the first's).
-- [ ] The same call with empty input, with input that isn't JSON, and
+- [x] The same call with empty input, with input that isn't JSON, and
       with JSON that has no folder goes by the process's folder and
       exits 0 (a test each).
-- [ ] A handed-off `hook` whose build exits 2, exits 101, can't be
+- [x] A handed-off `hook` whose build exits 2, exits 101, can't be
       started, or prints half a JSON object and dies: the installed
       program exits 0, prints no partial answer, and its standard
       error names the build and `crew.build` (a test each).
-- [ ] A handed-off `status` whose build exits 2 still exits 2 (a
+- [x] A handed-off `status` whose build exits 2 still exits 2 (a
       test: only hooks fail open).
-- [ ] With a source newer than the build, a `hook` is answered by the
+- [x] With a source newer than the build, a `hook` is answered by the
       installed program and the stale build isn't started (the fake
       build leaves a file when run; the test finds none); a `status`
       still runs the stale build with its note.
-- [ ] `rail.sh` with a fake `shuyi-crew` on `PATH` that exits 2 exits
+- [x] `rail.sh` with a fake `shuyi-crew` on `PATH` that exits 2 exits
       0; with one that prints a refusal's JSON and exits 0, the JSON
       is its output; with none on `PATH`, it exits 0 and prints
       nothing (tests that run the script with `sh`, on Windows through
       git's shell as the hook does).
-- [ ] A test reads `studio/hooks/rail.sh` and fails if it contains
+- [x] A test reads `studio/hooks/rail.sh` and fails if it contains
       `exec shuyi-crew`.
-- [ ] Each call of `shuyi-crew` in `studio/hooks/register.tsx` names
+- [x] Each call of `shuyi-crew` in `studio/hooks/register.tsx` names
       the session's folder, and the completion notes list them.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -174,11 +174,39 @@ A suggested plan; say where order matters and why.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A hook call reads its input once (`hook::input`), and the hand-off and
+`hook.rs` find its folder by the same function (`input_cwd`), so they
+can't disagree. A handed-off hook's answer is captured and passed on
+only when it is a whole JSON object; the program then exits 0 whatever
+the build did. `rail.sh` exits 0 on its own as well.
+
+- **`stop-hook`**, `hook claude-code Stop`'s old name, is a hook here
+  too: same folder rule, same exit 0.
+- **A whole JSON answer from a build that then exits non-zero** is
+  passed on, as Scope words it, with the failure on standard error.
+- **Input past the 8 MiB cap** can't be handed on whole, so the
+  installed program answers it, with `hook.rs`'s own words.
+- **The mod's calls needed no change**: each runs its process in the
+  project's folder (`cwd`), which is what the hand-off goes by for a
+  call that is no hook. In `studio/hooks/register.tsx`: `shuyi-crew
+  --version` (`askCrew`, `active.root`, else the start's root),
+  `usage record` (`handUsage`, the root), `status --pane --json --whole`
+  (`readStudio`, the root, found again when it is gone) and `claim
+  --check` (`userText`, the root). The root comes from the session's own
+  folder (`crewRoot`). A test now fails on a call without a `cwd`.
+- **The rail's tests** are in `crates/shuyi-crew/tests/hook.rs`, beside
+  the ones that already run the rail through git, not in a new
+  `studio/tests/rail.test.ts`.
+- `docs/shuyi-crew-ron.md`, outside `Touches:`, described the hand-off
+  for every call, so it says how a hook differs.
+- **The checks**: run here, the tests of the hand-off, the hooks, the
+  rail and the deadlines, `fmt`, clippy on `shuyi-crew` and
+  `ticket-lint`; the whole suite runs on the pull request's CI.
+
+Guard: `crates/shuyi-crew/tests/handoff.rs` (the input's folder picks the
+build; four ways a build fails, a stale one; each call of the mod names
+its folder) and `crates/shuyi-crew/tests/hook.rs` (a `shuyi-crew` that
+exits 2, a rail that calls it with `exec`). On the old code 8 of them
+fail.
+
+Follow-ups: none
