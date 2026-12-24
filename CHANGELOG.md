@@ -18,6 +18,9 @@ section (`docs/releasing.md`).
 - `land <item> --detach` charges its read id once: the landing it starts
   runs on that acceptance, so a read id with one use left lands detached
   instead of being refused after the call said it started (0176).
+- Shuyi Studio's hook checks every `git commit` of a shell command, each
+  in its own worktree, not only the first: a refusal for any one denies
+  the command (0139).
 
 ### Shuyi Studio
 
