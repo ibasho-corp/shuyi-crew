@@ -5,7 +5,7 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: in-progress
 blocked_by: ["0145"]
 nick_input: none
 completed:
