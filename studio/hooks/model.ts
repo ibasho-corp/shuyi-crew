@@ -4,7 +4,7 @@
 // or a fixed label of the pane's own: the mod counts and lays out, and
 // holds no rule (ADR-0187 §6). It never draws a run's `item`, a key.
 
-import type { Cap, CrewState, FailedLook, Group, Reason, Run, RunState, Snapshot, Thread } from '../types'
+import type { Cap, CrewState, FailedLook, Failure, FailureKind, Group, OldReading, Reason, Run, RunState, Snapshot, Thread } from '../types'
 
 export type { Cap, Group, Run, RunState, Snapshot, Thread }
 
@@ -339,6 +339,60 @@ export function failedLooksText(looks: { first: FailedLook; last: FailedLook } |
     line('First', looks.first),
     line('Last', looks.last),
   ].join('\n')
+}
+
+/** Each reason a refresh failed for, in the pane's words (0197). */
+export const FAILURE_WORDS: Record<FailureKind, string> = {
+  gone: "The project's folder is gone.",
+  'not-started': "Shuyi Crew couldn't be started.",
+  slow: "Shuyi Crew didn't answer in time.",
+  error: 'Shuyi Crew answered with an error.',
+  unreadable: "Shuyi Crew's answer couldn't be read.",
+}
+
+/** Why `$.process.run` rejected a refresh's read, from its error's text (0197): a timeout, or it never started. */
+export function runFailure(system: string): Failure {
+  return { kind: /still running after \d+\s*ms/.test(system) ? 'slow' : 'not-started', system }
+}
+
+/** When a reading was, as the person's clock says it (0197): "21:10", with the day before it on another day than `now`. */
+export function readingTime(at: number, now: number): string {
+  const then = new Date(at)
+  const two = (n: number) => String(n).padStart(2, '0')
+  const time = `${two(then.getHours())}:${two(then.getMinutes())}`
+  if (then.toDateString() === new Date(now).toDateString()) return time
+  // "Tue Dec 22 2026": the month and the day.
+  const [, month, day] = then.toDateString().split(' ')
+  return `${month} ${Number(day)}, ${time}`
+}
+
+/** The pane's line on an old reading (0197): how old what it draws is, where it draws something, and why. */
+export function oldLine(old: OldReading, isDrawn: boolean): string {
+  const why = FAILURE_WORDS[old.kind]
+  return isDrawn ? `This is from ${old.from ?? 'earlier'}. ${why}` : why
+}
+
+/** The last failed refresh in full, as `/studio crew` shows it (0197). */
+export function readFailureText(failure: (Failure & { at: number }) | null): string {
+  if (failure === null) return 'Every read of the studio in this session went well.'
+  return `The last read of the studio that failed: ${new Date(failure.at).toISOString()}. ${FAILURE_WORDS[failure.kind]} The system said: ${failure.system}`
+}
+
+/**
+ * The clone's git folder in `git rev-parse --git-common-dir`'s answer, so
+ * that two compare equal (0197); null for anything but one absolute path,
+ * as a git too old for `--path-format` answers.
+ */
+export function cloneDir(stdout: string): string | null {
+  const dir = stdout.trim().replace(/\\/g, '/').replace(/\/$/, '')
+  if (dir.includes('\n') || !/^([A-Za-z]:)?\//.test(dir)) return null
+  // Windows names a folder in any case.
+  return /^[A-Za-z]:/.test(dir) ? dir.toLowerCase() : dir
+}
+
+/** The main checkout of the clone whose git folder is `dir`, or null where it has none beside it (a bare one). */
+export function mainCheckout(dir: string): string | null {
+  return dir.endsWith('/.git') ? dir.slice(0, -'/.git'.length) : null
 }
 
 /** The one command the band's press runs (0115): `shuyi-crew` at this plugin's version, as its lockfile pins it. */

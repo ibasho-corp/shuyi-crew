@@ -165,7 +165,21 @@ a hold code: a test checks every string the pane draws.
   as on the terminal.
 - **How it refreshes.** A `$.clock` timer and `turn.complete`, each
   calling one store-only `shuyi-crew` command, never the project's
-  commands.
+  commands. `/studio` reads again at once, in place of a read under way.
+- **A reading never gets old unsaid** (0197). A refresh that hasn't ended
+  after 25 s (five ticks, longer than its reads' timeouts together) is
+  given up, and the next tick reads again; what the old one still gets is
+  never drawn. When the project's folder is gone (a removed worktree), the
+  mod looks from the session's folder of now, then in the clone's main
+  checkout, and takes only a checkout of the same clone. Once reads have
+  failed for about 30 s, a line under the goal says "This is from 21:10."
+  and why: the folder is gone, Shuyi Crew couldn't be started, didn't
+  answer in time, answered with an error, or its answer couldn't be read.
+  The next good read takes the line away. The last failure stays in the
+  mod's session state (`readFailure`), and `/studio crew` shows it.
+- **Crew's version is read again** about every 10 minutes and on
+  `/studio` (0197), so the band's lines on an older Crew or an older
+  Studio hold when Crew is replaced while the session runs.
 - **Why buttons write into the chat.** The CLI can't tell a call the mod
   made from one the agent made: both run as the same user. A state
   change therefore goes through the chat, which holds the read id
@@ -418,7 +432,7 @@ repository with a `shuyi-crew.ron`:
   cargo's last line where the install fails, with the press again. Once
   it runs, however it got there, the studio starts with no restart.
   `/studio crew` shows the session's first and last look that didn't
-  find it running, each with its time and the system's own words. They
+  find it running, and the pane's last failed read (0197), each with its time and the system's own words. They
   are kept in the mod's session state (`failedLooks`) alone, also once
   it was found, and the command's answer is for the person only: it goes
   in no request to the model. The plugin's version moves with the
