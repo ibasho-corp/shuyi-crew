@@ -1330,6 +1330,11 @@ enum Pick {
     All,
     /// Each pending one whose process is gone.
     DeadPending,
+    /// Every one, only while the holder is [`landed`], read again under the
+    /// lock that marks them: a run started on the branch since keeps its
+    /// own (ticket 0134). A ref `origin` still has keeps its claim, so the
+    /// next call tries it again.
+    Landed,
 }
 
 /// Lets go of every claim of `holder`, deleting its refs on `origin`, and
@@ -1390,6 +1395,9 @@ fn release_where(
     let mut doomed: Vec<SharedRef> = Vec::new();
     {
         let lock = store.lock()?;
+        if pick == Pick::Landed && !landed(&lock.events()?).contains(holder) {
+            return Ok(freed);
+        }
         let mut claims = lock.claims()?;
         for c in claims.claims.iter_mut().filter(|c| c.branch == holder) {
             let take = match c.pending {
@@ -1397,7 +1405,7 @@ fn release_where(
                     freed.kept += 1;
                     false
                 }
-                p => pick == Pick::All || p.is_some(),
+                p => pick != Pick::DeadPending || p.is_some(),
             };
             if take {
                 was.push((c.resource.clone(), c.pending));
@@ -1418,7 +1426,11 @@ fn release_where(
         return Ok(freed);
     }
 
-    let deleted = delete_refs(root, &doomed, on_origin, holder, &mut freed.notes);
+    let deleted = if pick == Pick::Landed {
+        delete_landed(root, &doomed, on_origin, holder, &mut freed.notes)
+    } else {
+        delete_refs(root, &doomed, on_origin, holder, &mut freed.notes)
+    };
 
     let lock = store.lock()?;
     let mut claims = lock.claims()?;
@@ -1469,6 +1481,38 @@ fn release_where(
     }
     lock.write_claims(&claims)?;
     Ok(freed)
+}
+
+/// [`delete_refs`] for a landed run: an error too when a pushed ref is still
+/// on `origin` at our commit, or can't be read there. Its claim is kept
+/// then, as nothing else would ever delete the ref; one gone, or another's
+/// by now, is done with.
+fn delete_landed(
+    root: &Path,
+    doomed: &[SharedRef],
+    on_origin: &[OriginRef],
+    holder: &str,
+    notes: &mut Vec<String>,
+) -> Result<(usize, Vec<String>), String> {
+    let (mine, rest): (Vec<SharedRef>, Vec<SharedRef>) =
+        doomed.iter().cloned().partition(|r| r.pushed);
+    let mut deleted = 0;
+    for r in &mine {
+        match refs::delete(root, &r.name, &r.commit) {
+            Ok(()) => deleted += 1,
+            Err(e) => match refs::listed(root, &r.name) {
+                Ok(at) if at.as_deref() != Some(r.commit.as_str()) => {}
+                _ => return Err(e),
+            },
+        }
+    }
+    let others: Vec<OriginRef> = on_origin
+        .iter()
+        .filter(|r| !mine.iter().any(|m| m.name == r.name))
+        .cloned()
+        .collect();
+    let (more, theirs) = delete_refs(root, &rest, &others, holder, notes)?;
+    Ok((deleted + more, theirs))
 }
 
 /// Deletes `doomed`, a released claim's refs, on `origin`, then each of
@@ -1584,10 +1628,15 @@ pub fn release_holder(
     let own = writer.branch.as_deref() == Some(holder);
     // Nor of a landed one: its work is in, its worktree there or not.
     let landed = landed(&store.events()?).contains(holder);
-    if force.is_none() && !own && !landed {
+    let mut pick = Pick::All;
+    if force.is_none() && !own && !(landed && here.is_empty()) {
         let unreadable = if let Some(c) = here.first() {
             match gone(root, holder, &c.worktree) {
                 Ok(Some(_)) => None,
+                Ok(None) if landed => {
+                    pick = Pick::Landed;
+                    None
+                }
                 Ok(None) => Some(format!(
                     "`{holder}` is {LIVE} ({}), and a run at work looks the same \
                      as one whose chat crashed. Its claims are kept.",
@@ -1623,13 +1672,15 @@ pub fn release_holder(
         || "released".to_owned(),
         |why| format!("forced by the user: {why}"),
     );
-    let freed = release(
+    let freed = release_where(
         store,
         root,
         writer,
         holder,
         &why,
         on_origin.as_deref().unwrap_or_default(),
+        pick,
+        false,
     )?;
     notes.extend(freed.notes.iter().cloned());
     if freed.kept > 0 {
@@ -1727,7 +1778,8 @@ pub fn release_landed(store: &Store, root: &Path, writer: &Writer) -> Result<Vec
         return Ok(notes);
     }
     for branch in landed(&store.events()?).intersection(&held) {
-        match release(store, root, writer, branch, "its item landed", &[]) {
+        let why = "its item landed";
+        match release_where(store, root, writer, branch, why, &[], Pick::Landed, false) {
             Ok(freed) => {
                 notes.extend(freed.notes);
                 if freed.kept > 0 {

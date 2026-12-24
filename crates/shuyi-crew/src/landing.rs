@@ -6,7 +6,8 @@
 //!
 //! What was done is kept in the store ([`DONE`]), one finish id a line. A
 //! landing counts from the course in force on; with no course, from the
-//! events the call was given.
+//! first step that kept the file. One done with is still looked at for a
+//! worktree or a branch that couldn't go then.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -30,7 +31,11 @@ const DONE: &str = "landings";
 /// The most bytes of a landing's line.
 const LINE_BYTES: usize = 300;
 
-/// An item's landing whose bookkeeping is still to do.
+/// What a line of [`DONE`] starts with that says from which event on
+/// landings count with no course.
+const FROM: &str = "from ";
+
+/// An item's landing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Landing {
     /// Its `finish`.
@@ -39,6 +44,8 @@ pub struct Landing {
     pub branch: String,
     /// The worktree its run had.
     pub worktree: String,
+    /// Its `land.landed` was run, where one is named.
+    pub done: bool,
     why: Option<String>,
 }
 
@@ -68,19 +75,36 @@ fn start_of<'e>(events: &'e [Event], finish: &Event) -> Option<&'e Event> {
     })
 }
 
-/// The landings not done with yet: those of the course in force since it
-/// was set, or, with none, those after `E<since>`.
-pub fn fresh(store: &Store, events: &[Event], since: u64) -> Vec<Landing> {
-    let done = fs::read_to_string(store.dir().join(DONE)).unwrap_or_default();
-    let done: BTreeSet<&str> = done.lines().collect();
+/// Adds `line` to the store's [`DONE`].
+fn keep(store: &Store, line: &str) -> Result<(), String> {
+    let path = store.dir().join(DONE);
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The landings of the course in force since it was set, or, with none, of
+/// every item since the first call here, made at `E<since>`.
+pub fn all(store: &Store, events: &[Event], since: u64) -> Result<Vec<Landing>, String> {
+    let kept = fs::read_to_string(store.dir().join(DONE)).unwrap_or_default();
+    let first = kept
+        .lines()
+        .find_map(|l| l.strip_prefix(FROM)?.parse().ok());
+    if first.is_none() {
+        keep(store, &format!("{FROM}{since}"))?;
+    }
+    let done: BTreeSet<&str> = kept.lines().collect();
     let course = course::now(events);
     let from = match &course {
         Some(course) => course.id.trim_start_matches('E').parse().unwrap_or(0),
-        None => since,
+        None => first.unwrap_or(since),
     };
-    events
+    let landings = events
         .iter()
-        .filter(|e| number(e) > from && is_landing(e) && !done.contains(e.id.as_str()))
+        .filter(|e| number(e) > from && is_landing(e))
         .filter_map(|e| {
             let start = start_of(events, e)?;
             let Kind::Start {
@@ -103,26 +127,21 @@ pub fn fresh(store: &Store, events: &[Event], since: u64) -> Vec<Landing> {
                 item: item.clone(),
                 branch: start.branch.clone()?,
                 worktree: worktree.clone(),
+                done: done.contains(e.id.as_str()),
                 why: why.clone(),
             })
-        })
-        .collect()
+        });
+    Ok(landings.collect())
 }
 
-/// Runs the project's `land.landed` for each item of `landings` in `root`,
-/// and keeps them as done with. The notes on those that failed.
+/// Runs the project's `land.landed` for each item of `landings` not done
+/// with, in `root`, and keeps them as done with. The notes on those that failed.
 pub fn done(root: &Path, config: &Config, store: &Store, landings: &[Landing]) -> Vec<String> {
     let mut notes = Vec::new();
-    for landing in landings {
+    for landing in landings.iter().filter(|l| !l.done) {
         // Kept first: run once, even when it fails or is cut off.
-        let path = store.dir().join(DONE);
-        let kept = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .and_then(|mut file| writeln!(file, "{}", landing.finish));
-        if let Err(e) = kept {
-            notes.push(format!("{}: {e}", path.display()));
+        if let Err(e) = keep(store, &landing.finish) {
+            notes.push(e);
             continue;
         }
         let Some(line) = &config.land.landed else {
@@ -260,6 +279,7 @@ mod tests {
             item: long(100),
             branch: long(250),
             worktree: long(250),
+            done: false,
             why,
         };
         let heard = Some(format!("{}; closed by `shuyi-crew`", long(900)));
@@ -284,6 +304,7 @@ mod tests {
             item: "0134".to_owned(),
             branch: "t0134-x".to_owned(),
             worktree: String::new(),
+            done: false,
             why: Some(
                 "pull request #7 merged as abc, seen at the branch's tip d; closed by \
                  `shuyi-crew`"

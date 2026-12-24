@@ -163,7 +163,8 @@ turns long, and the worker reads it itself.
     <branch> --waits merge --why "pushed for pull request #<n>, checks
     green: waits on its pull request's merge"`, and it ends. It never journals the run
     `landed`, sends no `[shuyi-landed]` line and watches nothing: the
-    course's watcher hears the merge and journals it (0134), and the conductor
+    course's watcher hears the merge and journals it (0134; the next `step`
+    or `status` does where the project names no `land.pr_state`), and the conductor
     sends those lines (`journal-events.md`).
 
 ## A retry's brief (3732)

@@ -2157,7 +2157,17 @@ impl Locked<'_> {
                 .find(|e| e.id == id && start_item(e).map(String::as_str) == Some(item))
                 .map(|e| e.id.as_str()),
         };
+        // An old journal's finish may have given a run its outcome with a
+        // start of it still open, which this one is to close.
+        let is_open = |id: &str| {
+            let of = replay.run_of.get(id);
+            replay
+                .open
+                .iter()
+                .any(|s| replay.run_of.get(s.id.as_str()) == of)
+        };
         Ok(run
+            .filter(|id| !is_open(id))
             .and_then(|id| replay.outcome_of(id))
             .and_then(|(_, by)| events.iter().find(|e| e.id == by))
             .filter(|e| is_landing(e))

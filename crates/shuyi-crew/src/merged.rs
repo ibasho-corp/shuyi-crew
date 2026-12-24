@@ -190,10 +190,28 @@ pub fn close(root: &Path, config: &Config) -> Read {
     close_with(root, config, &[])
 }
 
+/// A closed start whose pull request was seen merged, and its branch's tip
+/// then: a tip moved since, or a later run on the branch, is another's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Late {
+    pub start: String,
+    pub tip: String,
+}
+
+/// Whether a run started on `start`'s branch after it.
+fn replaced(events: &[crate::store::Event], start: &str) -> bool {
+    let Some(at) = events.iter().position(|e| e.id == start) else {
+        return true;
+    };
+    events[at + 1..]
+        .iter()
+        .any(|e| matches!(e.kind, Kind::Start { .. }) && e.branch == events[at].branch)
+}
+
 /// [`close`], and the same for the runs of the starts `late`, closed before
 /// with another outcome (ticket 0134): the watcher saw their pull request
 /// merge.
-pub fn close_with(root: &Path, config: &Config, late: &[String]) -> Read {
+pub fn close_with(root: &Path, config: &Config, late: &[Late]) -> Read {
     let failed = |e: &str| Read {
         notes: vec![unread(e)],
         ..Read::default()
@@ -267,15 +285,16 @@ fn unread(e: &str) -> String {
 /// This clone's open starts that are runs of their own (a sub-agent's is
 /// its parent's), and the starts `late` that are closed, each with its
 /// branch's local tip; one whose branch is gone here is the sweep's.
-fn runs(root: &Path, events: &[crate::store::Event], late: &[String]) -> Vec<Run> {
+fn runs(root: &Path, events: &[crate::store::Event], late: &[Late]) -> Vec<Run> {
     let open = open_starts(events);
     let is_open = |id: &str| open.iter().any(|s| s.id == id);
-    let late = events
+    let tip_then = |id: &str| late.iter().find(|l| l.start == id).map(|l| &l.tip);
+    let closed = events
         .iter()
-        .filter(|e| late.contains(&e.id) && !is_open(&e.id));
+        .filter(|e| tip_then(&e.id).is_some() && !is_open(&e.id) && !replaced(events, &e.id));
     open.iter()
         .copied()
-        .chain(late)
+        .chain(closed)
         .filter_map(|s| {
             let (Kind::Start { parent: None, .. }, Some(branch), Some(item)) =
                 (&s.kind, &s.branch, start_item(s))
@@ -283,6 +302,9 @@ fn runs(root: &Path, events: &[crate::store::Event], late: &[String]) -> Vec<Run
                 return None;
             };
             let tip = commit(root, &format!("refs/heads/{branch}"))?;
+            if !is_open(&s.id) && tip_then(&s.id) != Some(&tip) {
+                return None;
+            }
             let first = open
                 .iter()
                 .copied()
@@ -587,7 +609,8 @@ fn finish(root: &Path, store: &Store, found: &[(Run, String)]) -> Vec<String> {
         };
         let open = open_starts(&events).iter().any(|s| s.id == run.start);
         let tip = commit(root, &format!("refs/heads/{}", run.branch));
-        if (!open && !run.late) || tip.as_deref() != Some(run.tip.as_str()) {
+        let late = run.late && !replaced(&events, &run.start);
+        if (!open && !late) || tip.as_deref() != Some(run.tip.as_str()) {
             continue;
         }
         let writer = Writer {
@@ -744,6 +767,23 @@ mod tests {
         unproved(Path::new("."), "main", runs, &prs, &mut found);
         assert_eq!((found.untold.len(), found.over.len()), (1, 0));
         assert_eq!(found.merged.len(), 0);
+    }
+
+    // A late landing is its own run's: never one a later run on its branch
+    // replaced (ticket 0134).
+    #[test]
+    fn a_closed_run_is_replaced_by_a_later_start_on_its_branch() {
+        let line = |id: &str, branch: &str| -> crate::store::Event {
+            serde_json::from_str(&format!(
+                "{{\"v\":1,\"id\":\"{id}\",\"at\":1,\"branch\":\"{branch}\",\"head\":\"h\",\
+                 \"kind\":\"start\",\"item\":\"i\",\"worktree\":\"w\"}}"
+            ))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let events = [line("E1", "a"), line("E2", "b"), line("E3", "a")];
+        assert!(replaced(&events, "E1"));
+        assert!(!replaced(&events, "E2") && !replaced(&events, "E3"));
+        assert!(replaced(&events, "E9"), "a start not there is no run");
     }
 
     #[test]

@@ -65,6 +65,8 @@ struct Heard {
     branch: String,
     /// Its branch's tip here.
     tip: String,
+    /// The commit it started at, when its start says.
+    from: Option<String>,
     /// Whether that start is open.
     open: bool,
     /// Whether it only waits for its pull request's merge.
@@ -110,6 +112,7 @@ fn runs(root: &Path, events: &[Event]) -> Vec<Heard> {
             start: start.id.clone(),
             branch: branch.clone(),
             tip,
+            from: start.head.clone(),
             open: is_open,
             waits: waits(events, start) == Some(Waits::Merge),
         });
@@ -205,6 +208,9 @@ pub struct Hosted {
     last: BTreeMap<String, PrState>,
     /// The journal's last event when each branch was last read open.
     open_at: BTreeMap<String, u64>,
+    /// The branches, each at a tip, whose closed pull request isn't their
+    /// run's.
+    older: BTreeSet<(String, String)>,
     /// The branches whose state is read again: when next, and until when.
     fresh: BTreeMap<String, (Instant, Instant)>,
     /// What was said on standard error, each once.
@@ -265,9 +271,8 @@ impl Hosted {
                 PrState::Closed => {
                     self.fresh.remove(&run.branch);
                     // One closed before the run opened its own isn't its.
-                    let open_at = self.open_at.get(&run.branch).copied();
-                    if run.open && (run.waits || open_at.is_some()) {
-                        closed(root, store, run, open_at.unwrap_or(0))?;
+                    if run.open {
+                        self.closed(root, store, run)?;
                     }
                 }
                 PrState::Open => {
@@ -285,6 +290,26 @@ impl Hosted {
         Ok(())
     }
 
+    /// Journals that `run`'s pull request closed, where it is its own: the
+    /// run waits for its merge, it was seen open here, or it closed at a tip
+    /// the run made, as when no watcher ran meanwhile.
+    fn closed(&mut self, root: &Path, store: &Store, run: &Heard) -> Result<(), String> {
+        let open_at = self.open_at.get(&run.branch).copied();
+        let here = (run.branch.clone(), run.tip.clone());
+        if known(&store.events()?, run, open_at.unwrap_or(0))
+            || (open_at.is_none() && self.older.contains(&here))
+        {
+            return Ok(());
+        }
+        let pr = merged::ended_at(root, &run.branch, &run.tip);
+        let made = pr.is_some() && run.from.as_ref().is_some_and(|from| *from != run.tip);
+        if run.waits || open_at.is_some() || made {
+            return closed(store, run, open_at.unwrap_or(0), pr);
+        }
+        self.older.insert(here);
+        Ok(())
+    }
+
     /// Journals the landing of each of `merges` proven to be its run's own,
     /// and lets go of what it held.
     fn landed(
@@ -297,10 +322,13 @@ impl Hosted {
         if let Err(e) = git::fetch_main(root, refs::REMOTE, &config.land.main) {
             self.say(format!("{e}: a merge is looked for as last fetched"));
         }
-        let late: Vec<String> = merges
+        let late: Vec<merged::Late> = merges
             .iter()
             .filter(|run| !run.open)
-            .map(|run| run.start.clone())
+            .map(|run| merged::Late {
+                start: run.start.clone(),
+                tip: run.tip.clone(),
+            })
             .collect();
         for note in merged::close_with(root, config, &late).notes {
             self.say(note);
@@ -436,23 +464,22 @@ fn read(root: &Path, template: &str, runs: &[Heard]) -> Vec<PrState> {
     })
 }
 
-/// Journals that the host closed `run`'s pull request unmerged, once for
-/// its tip since it was last read open, at `E<open_at>`.
-fn closed(root: &Path, store: &Store, run: &Heard, open_at: u64) -> Result<(), String> {
-    let known = |events: &[Event]| {
-        events.iter().filter(|e| number(e) > open_at).any(|e| {
-            matches!(&e.kind, Kind::PullRequestClosed { start, tip, .. }
-                if *start == run.start && *tip == run.tip)
-        })
-    };
-    if known(&store.events()?) {
-        return Ok(());
-    }
-    let pr = merged::ended_at(root, &run.branch, &run.tip);
+/// Whether the journal has the close of `run`'s pull request at its tip,
+/// after `E<open_at>`.
+fn known(events: &[Event], run: &Heard, open_at: u64) -> bool {
+    events.iter().filter(|e| number(e) > open_at).any(|e| {
+        matches!(&e.kind, Kind::PullRequestClosed { start, tip, .. }
+            if *start == run.start && *tip == run.tip)
+    })
+}
+
+/// Journals that the host closed `run`'s pull request `pr` unmerged, once
+/// for its tip since it was last read open, at `E<open_at>`.
+fn closed(store: &Store, run: &Heard, open_at: u64, pr: Option<String>) -> Result<(), String> {
     let lock = store.lock()?;
     let events = lock.events()?;
     // Another watcher wrote it, or the run ended, while this one looked.
-    if known(&events) || !open_starts(&events).iter().any(|s| s.id == run.start) {
+    if known(&events, run, open_at) || !open_starts(&events).iter().any(|s| s.id == run.start) {
         return Ok(());
     }
     lock.append(

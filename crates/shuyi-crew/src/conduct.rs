@@ -329,7 +329,7 @@ fn land_line(
              green, `shuyi-crew journal finish {item} ended-unfinished --branch {branch} \
              --waits merge --why \"pushed for pull request #<its number>, checks green: {WAITS_ON_MERGE}\"`, and \
              end. Never journal it `landed` and send no `[shuyi-landed]` line: the \
-             course's watcher hears the merge and journals it, and your conductor \
+             course's watcher, or its next `step` or `status`, journals the merge, and your conductor \
              sends those lines. Hand it back when you can't \
              make it green: `shuyi-crew journal finish {item} ended-unfinished --branch \
              {branch} --why <what is left>`, and end."

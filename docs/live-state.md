@@ -991,9 +991,10 @@ listeners are stopped as the watcher ends. A project by pull request that
 names no `land.pr_state` is told once on standard error that nothing
 listens, and is watched as before.
 
-The watcher and `step` need no `--harness` once the course keeps one: a
-`course --harness` or the first `step --harness` of a course journals it,
-and one given later replaces it.
+`step` needs no `--harness` once the course keeps one, nor does the watcher
+where the project names `land.pr_state`: a `course --harness` or the first
+`step --harness` of a course journals it, and one given later replaces it.
+Without `land.pr_state`, a watcher given none runs no step, as before.
 
 ## Exit codes
 

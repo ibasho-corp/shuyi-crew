@@ -69,14 +69,26 @@ fn branch(item: &str) -> String {
     format!("t{item}-x")
 }
 
+#[cfg(unix)]
+fn executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[cfg(not(unix))]
+fn executable(_: &Path) {}
+
+/// How long what a test waits for may take on a loaded machine.
+const HANG: Duration = Duration::from_secs(300);
+
 /// A watcher at work, stopped when the test ends.
 struct Watcher(Option<Child>);
 
 impl Watcher {
-    /// What it printed, once it ended by itself, within a minute.
+    /// What it printed, once it ended by itself.
     fn ended(mut self) -> (String, String) {
         let mut child = self.0.take().unwrap_or_else(|| panic!("no watcher"));
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + HANG;
         while child.try_wait().unwrap_or_else(|e| panic!("{e}")).is_none() {
             if Instant::now() > end {
                 let _ = child.kill();
@@ -107,9 +119,9 @@ impl Drop for Watcher {
     }
 }
 
-/// Waits until `done`, a minute at most.
+/// Waits until `done`.
 fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + HANG;
     while !done() {
         assert!(Instant::now() < end, "never: {what}");
         std::thread::sleep(Duration::from_millis(50));
@@ -193,12 +205,7 @@ impl Course {
              then cat ended.json; else echo '[]'; fi\n"
         };
         write(&dir, GH, gh);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let all = fs::Permissions::from_mode(0o755);
-            fs::set_permissions(dir.join(GH), all).unwrap_or_else(|e| panic!("{e}"));
-        }
+        executable(&dir.join(GH));
         git(&dir, &["init", "--quiet", "--initial-branch=main"]);
         for (key, value) in [
             ("user.name", "test"),
@@ -965,4 +972,139 @@ fn a_step_runs_in_the_courses_harness_until_another_is_given() {
     c.step(&["--harness", "codex"]);
     c.step(&[]);
     assert_eq!(c.events().len(), count, "{:#?}", c.events());
+}
+
+// ---- The review of the first version ---------------------------------------
+
+/// Closed while no watcher ran, its worker never handed it back: the pull
+/// request that closed at a tip the run made is its own.
+#[test]
+fn a_close_between_two_watchers_is_heard_by_the_next() {
+    let c = Course::new("closed-between", 1, "1", &hears());
+    c.work("0001");
+    let tip = git(&c.dir, &["rev-parse", "t0001-x"]);
+    let pr = json!([{"number": 7, "url": "https://github.com/o/r/pull/7", "state": "CLOSED",
+        "headRefName": "t0001-x", "headRefOid": tip,
+        "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "github.com"}}]);
+    write(&c.dir, "ended.json", &pr.to_string());
+    c.pr("0001", "closed");
+    let (out, _) = c.watch_with("600", &c.last(), &["--prose"]).ended();
+    assert!(
+        out.contains("0001's pull request https://github.com/o/r/pull/7 was closed unmerged"),
+        "{out}"
+    );
+}
+
+/// A claim whose ref `origin` won't delete is kept, and let go of by the
+/// first step after it can.
+#[test]
+fn a_ref_origin_refuses_to_delete_is_tried_again() {
+    let c = Course::new("refused-delete", 1, "1", &hears());
+    c.work("0001");
+    let origin = git(&c.dir, &["remote", "get-url", "origin"]);
+    // Its hook refuses every deletion.
+    let hooks = Path::new(&origin).join("hooks");
+    fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
+    write(
+        &hooks,
+        "update",
+        "#!/bin/sh\ncase \"$3\" in 0000000000*) exit 1;; esac\n",
+    );
+    executable(&hooks.join("update"));
+    c.ok(&["journal", "finish", "0001", "landed", "--branch", "t0001-x"]);
+    let step = c.step(&[]);
+    assert!(step["notes"].to_string().contains("are kept"), "{step}");
+    assert!(c.held("0001") >= 2 && !c.claim_refs().is_empty());
+    fs::remove_file(hooks.join("update")).unwrap_or_else(|e| panic!("{e}"));
+    c.step(&[]);
+    c.let_go("0001");
+}
+
+/// With no course, a landing journaled between two steps is still done with.
+#[test]
+fn a_landing_between_two_steps_with_no_course_runs_the_projects_command() {
+    let land = format!("{}, landed: Some({LANDED:?})", hears());
+    let c = Course::project("no-course", 1, &land);
+    c.step(&["--harness", "claude-code"]);
+    c.handles();
+    c.ok(&["journal", "finish", "0001", "landed", "--branch", "t0001-x"]);
+    for _ in 0..2 {
+        c.step(&["--harness", "claude-code"]);
+    }
+    assert_eq!(c.told(), ["0001"]);
+}
+
+/// A worktree no step made, closed at its merge: told of while its session
+/// may be in it or it has changes, and removed by a later step.
+#[test]
+fn a_sessions_own_worktree_goes_once_it_can() {
+    let c = Course::new("own", 2, "1", &hears());
+    let at = c.worktree("0002");
+    let path = at.to_string_lossy().into_owned();
+    git(
+        &c.dir,
+        &["worktree", "add", "--quiet", "-b", "t0002-x", &path],
+    );
+    c.ok_in(&at, &["journal", "start", "0002", "--own", "session-2"]);
+    c.work("0002");
+    c.squash("0002");
+    c.pr("0002", "merged");
+    let step = c.step(&[]);
+    assert_eq!(items(&step["kept"]), ["0002"], "{step}");
+    assert_eq!(c.landings("0002").len(), 1);
+    // Told of once.
+    assert_eq!(items(&c.step(&[])["kept"]), Vec::<&str>::new());
+    write(&at, "left.txt", "not committed");
+    let usage = [
+        "journal",
+        "sessions",
+        "--harness",
+        "claude-code",
+        "--handle",
+        "0001=worker-0001",
+    ];
+    c.ok(&usage);
+    let ended = json!({"v": 1, "id": next_id(&c), "at": 4_000_000_000_u64, "branch": "main",
+        "head": "h", "kind": "usage", "item": "0002", "start": start_of(&c, "0002"),
+        "role": "worker", "harness": "claude-code", "effort": "high", "session": "session-2",
+        "crew": "0", "config": "c", "harnesses": "h", "reported": {}});
+    append(&c, &ended);
+    let step = c.step(&[]);
+    assert_eq!(items(&step["kept"]), ["0002"], "changes in it: {step}");
+    fs::remove_file(at.join("left.txt")).unwrap_or_else(|e| panic!("{e}"));
+    let step = c.step(&[]);
+    assert_eq!(items(&step["removed"]), ["0002"], "{step}");
+    assert!(!at.exists() && !c.has_branch("0002"), "{step}");
+}
+
+/// An old journal's `finish landed` that names no start, written on another
+/// branch, leaves the start open: the finish that names it still closes it.
+#[test]
+fn a_landing_an_old_journal_left_open_is_closed_by_its_finish() {
+    let c = Course::new("old-finish", 1, "1", &hears());
+    let old = json!({"v": 1, "id": next_id(&c), "at": 1, "branch": "main", "head": "h",
+        "kind": "finish", "item": "0001", "outcome": "landed"});
+    append(&c, &old);
+    c.ok(&["journal", "finish", "0001", "landed", "--branch", "t0001-x"]);
+    let landings = c.landings("0001");
+    assert_eq!(landings.len(), 2, "{landings:#?}");
+    assert_eq!(landings[1]["start"], start_of(&c, "0001").as_str());
+}
+
+fn next_id(c: &Course) -> String {
+    let last: u32 = c.last().trim_start_matches('E').parse().unwrap_or(0);
+    format!("E{}", last + 1)
+}
+
+fn start_of(c: &Course, item: &str) -> String {
+    let starts = c.of_kind("start");
+    let start = starts.iter().find(|e| e["item"] == item);
+    start.map_or_default(|e| e["id"].as_str().unwrap_or_default().to_owned())
+}
+
+/// Appends `event` to the journal as it is.
+fn append(c: &Course, event: &Value) {
+    let path = c.dir.join(".git/shuyi-crew/journal.jsonl");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&path, format!("{text}{event}\n")).unwrap_or_else(|e| panic!("{e}"));
 }

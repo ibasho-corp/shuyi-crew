@@ -696,7 +696,15 @@ pub fn said(root: &Path, answer: &StepV1, prose: bool) -> String {
         let rows = Store::open(root).and_then(|store| rows_file(&store, answer));
         return match rows {
             Ok(rows) => self::prose(answer, &rows),
-            Err(e) => format!("The step's answer couldn't be kept in a file: {e}"),
+            // Its lines all the same: nothing else says them.
+            Err(e) => {
+                let all = self::prose(answer, "no file");
+                let lines = all.strip_prefix("The step's whole answer is in `no file`.\n");
+                format!(
+                    "The step's answer couldn't be kept in a file: {e}\n{}",
+                    lines.unwrap_or(&all)
+                )
+            }
         };
     }
     line(answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"))
@@ -837,8 +845,9 @@ fn finish_landings(
     answer.notes.extend(merges.notes);
     // Whoever wrote the `finish landed`, the plan below sees nothing of the
     // run hold anything (ticket 0134).
-    let landings = landing::fresh(store, &store.events()?, since);
-    let branches = landings.iter().map(|l| l.branch.clone()).collect();
+    let landings = landing::all(store, &store.events()?, since)?;
+    let new = landings.iter().filter(|l| !l.done);
+    let branches = new.map(|l| l.branch.clone()).collect();
     answer
         .notes
         .extend(crate::hosted::settle(root, config, store, &branches)?);
@@ -1318,14 +1327,14 @@ fn remove_landed(
         else {
             continue;
         };
-        // One no `step` made is a session's own: never the main checkout,
-        // nor one its session may still be in.
-        let own = harness.is_none();
-        if own
-            && (!landings.iter().any(|l| l.worktree == *worktree)
+        // One no `step` made is a session's own, never the main checkout.
+        // While its session may be in it, it is told of once, then waited
+        // for.
+        let landing = landings.iter().rev().find(|l| l.worktree == *worktree);
+        if harness.is_none()
+            && (!landing.is_some_and(|l| !l.done || at_work(&events, worktree).is_none())
                 || !Path::new(worktree).join(".git").is_file()
-                || !landings_here(&events, start)
-                || at_work(&events, worktree).is_some())
+                || !landings_here(&events, start))
         {
             continue;
         }
@@ -1358,16 +1367,16 @@ fn remove_landed(
             }),
         }
     }
-    // Those whose worktree somebody else removed.
+    // Those whose worktree somebody else removed, or whose branch couldn't
+    // go with it: a branch kept is said once.
     for l in landings {
         if !Path::new(&l.worktree).exists() && !seen.contains(&l.worktree) {
-            drop_branch(
-                root,
-                config,
-                &events,
-                (&l.item, &l.worktree, &l.branch),
-                answer,
-            );
+            let said = answer.kept.len();
+            let of = (l.item.as_str(), l.worktree.as_str(), l.branch.as_str());
+            drop_branch(root, config, &events, of, answer);
+            if l.done {
+                answer.kept.truncate(said);
+            }
         }
     }
     Ok(())
