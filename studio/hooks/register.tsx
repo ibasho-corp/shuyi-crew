@@ -20,10 +20,12 @@
 //   controls change only what the person sees. A click on a worker on the
 //   desktop map, or on its dot on the terminal, opens that worker (0086):
 //   `$.ui.view`, else the app's split view, else a drafted line in the
-//   prompt box; it changes nothing in the store. A piece with no worker
-//   at work is an empty desk (0089): a press on a snag's drafts `What
-//   went wrong with <title, else group>?`. Every desk answers a press
-//   (0186): where nothing opens, a line under the map says why. The pane
+//   prompt box; it changes nothing in the store. A piece that needs the
+//   person with no worker at work is an empty desk (0089): a press on it
+//   drafts `What went wrong with <title, else group>?` for a snag, `What
+//   do you need from me on <title, else group>?` for a question (0173). One
+//   that only waits has no desk. A worker that can't be opened says why in
+//   a line under the map (0186). The pane
 //   draws no thread button (Nick, 2026-12-17). A session's id is never
 //   drawn or said.
 // - It sends nothing anywhere: no `$.http`, `$.telemetry` or `$.model`; it
@@ -48,6 +50,7 @@ import {
   chipSvg,
   chipWords,
   chips,
+  columnsFor,
   hitButtons,
   legendItems,
   mapAlt,
@@ -75,6 +78,7 @@ import {
   cloneDir,
   crewNeed,
   crewVersion,
+  emptyDeskDraft,
   failedLooksText,
   groupCounts,
   groupName,
@@ -96,7 +100,6 @@ import {
   readingTime,
   runFailure,
   runName,
-  snagDraft,
   whyClosed,
 } from './model'
 import type { BandSegment } from './model'
@@ -736,26 +739,21 @@ async function sayWhy($: any, run: Run): Promise<void> {
 
 /**
  * A press on a piece at a desk, which always answers (0186): the worker
- * of one that can be opened is opened; a snag's empty desk (0089), with no
- * worker to open, drafts the question in the prompt box, naming it by its
- * title or group, never its id; any other leaves the line saying why
- * nothing opened. The last press's line goes first.
+ * of one that can be opened is opened; an empty desk (0089), with no
+ * worker to open, drafts its question in the prompt box (0173), naming it
+ * by its title or group, never its id; a worker that can't be opened
+ * leaves the line saying why. The last press's line goes first.
  */
 async function press($: any, run: Run, surface: string, canOpen: (run: Run) => boolean): Promise<void> {
   await clearWhy($)
   if (canOpen(run)) return open($, run, surface)
-  if (isSnagDesk(run)) await $.prompt.fill({ text: snagDraft(run) })
-  else await sayWhy($, run)
+  if (atWork(run)) await sayWhy($, run)
+  else await $.prompt.fill({ text: emptyDeskDraft(run) })
 }
 
 /** Takes the last press's line away (0186): a press of any kind in the pane does. */
 async function clearWhy($: any): Promise<void> {
   if ((await read($, unopened)) !== null) await update($, unopened, () => null)
-}
-
-/** A snag with no session at work (0089): its empty desk drafts the question. */
-function isSnagDesk(run: Run): boolean {
-  return run.state === 'snag' && !atWork(run)
 }
 
 /**
@@ -1198,10 +1196,15 @@ export const register: Register = on => {
       return <Text dimColor>{why}</Text>
     }
     const cap = capLine(now.cap)
+    // The map leaves the pane's scrollbar its room, so no room runs past the
+    // pane's right edge (0119). The header and the "Up next" bar end where
+    // it does (0173); the terminal has no map, so its header takes it all.
+    const mapWidth = mapWidthFor(e.props.bodyColumns)
+    const edge = e.surface === 'terminal' ? {} : { width: columnsFor(mapWidth) }
     // The goal is never in the limit's row (0199): however long, it wraps
-    // on the pane's whole width, under the caption and the limit.
+    // on the header's whole width, under the caption and the limit.
     const head = now.goal === null && cap === null && old === null ? null : (
-      <Box key="header" flexDirection="column">
+      <Box key="header" flexDirection="column" {...edge}>
         <Box key="caption" flexDirection="row" justifyContent="space-between" flexWrap="wrap" columnGap={2}>
           {now.goal !== null && <Text dimColor>Today's goal</Text>}
           {cap !== null && <Text dimColor wrap="wrap">{cap}</Text>}
@@ -1258,10 +1261,7 @@ export const register: Register = on => {
     // An interactive Svg's frame is as tall as its `height`, else a
     // default the drawing shrinks into, so each is given one: the map
     // the pane's width and its own proportion, the bar and the slider
-    // their fixed thickness (the size probes and Nick's review). The map
-    // leaves the pane's scrollbar its room, so no room runs past the
-    // pane's right edge (0119).
-    const mapWidth = mapWidthFor(e.props.bodyColumns)
+    // their fixed thickness (the size probes and Nick's review).
     const mapHeight = Math.round(mapWidth * mapAspect(now, mapWidth))
     // On the desktop only, an invisible button over each desk (0086,
     // 0186): VS Code would draw a card as its label over the map.
@@ -1324,11 +1324,11 @@ export const register: Register = on => {
               review saw them touch, whatever the bar's frame does with the
               room under the bar in its drawing). */}
           <Box key="next" flexDirection="column" rowGap={NEXT_GAP}>
-            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive height={BAR_HEIGHT} />
-            <Box key="chips" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={CHIP_ROW_GAP}>
+            <Svg source={nextBarSvg(now)} alt={upNextAlt(now)} isInteractive width={mapWidth} height={BAR_HEIGHT} />
+            <Box key="chips" flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={CHIP_ROW_GAP} {...edge}>
               {chips(now).map(({ group, index }) => {
                 // A still Svg keeps the width it is given: each chip stays
-                // its own small size, and the row wraps by the pane's width.
+                // its own small size, and the row wraps at the map's right edge.
                 const chip = chipSvg(group, index)
                 return <Svg key={`chip-${index}`} source={chip.source} alt={chipWords(group)} width={chip.width} height={CHIP_HEIGHT} />
               })}

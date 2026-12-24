@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
 import { BAND_MIN, LEVELS, bandColumns, bandRow, rowColumns, textColumns } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
+import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -1315,7 +1315,7 @@ function whyLines(tree: unknown): string[] {
   return elements(tree)
     .filter(el => el.type === 'Text')
     .map(el => el.children.filter(c => typeof c === 'string').join(''))
-    .filter(text => /(so nothing opens|opened from here|refused to open it)\.$/.test(text))
+    .filter(text => /(opened from here|refused to open it)\.$/.test(text))
 }
 
 /** A machine with the sketch's workers and the stubs 0086 reads. */
@@ -1487,7 +1487,7 @@ test('on the terminal a press on a run\'s dot opens its worker, and a toast says
   await ui.press({ key: 'open-0103' })
   expect(m.views).toEqual([sessionOf('0103')])
   expect(m.toasts?.some(t => /main conversation/.test(t))).toBe(true)
-  // Every desk's dot takes a press (0186); a queued or a landed one's none.
+  // Every desk's dot takes a press (0186); a queued or a landed one's none, nor one that only waits (0173).
   expect(await ui.find({ type: 'Button', key: 'open-0109' })).not.toBe(undefined)
   for (const item of ['0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
   await ui.unmount()
@@ -1582,7 +1582,7 @@ test('a press on a run the user\'s own session works opens it with the split vie
   for (const text of m.toasts!) expect(text.includes(OWN)).toBe(false)
 })
 
-test('a press on a snag\'s empty desk drafts the question; a needs-you desk says why nothing opens; no id in a draft (0089, 0186)', async ($, on) => {
+test('a press on a snag\'s empty desk drafts the question; a needs-you\'s drafts its own; no id in a draft (0089, 0173)', async ($, on) => {
   const listed = BETWEEN.runs.filter(r => r.session != null).map(r => r.session as string)
   const m = clicks({ board: BETWEEN, agents: listed })
   machine(on, m)
@@ -1591,14 +1591,12 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk says
   for (const surface of ['desktop', 'terminal'] as const) {
     m.filled = []
     const ui = await $.ui.mount({ ...PANE, surface } as any)
-    // The needs-you desk says why nothing opens; the snag's drafts the
-    // question by its title, opens nothing, and takes that line away.
+    // Each drafts its question by its title, and opens nothing.
     await ui.press({ key: 'open-0105' })
-    expect(whyLines(await ui.drawn())).toEqual(['Jump shadow: no worker is at work on it right now, so nothing opens.'])
-    expect(m.filled).toEqual([])
+    expect(m.filled).toEqual(['What do you need from me on Jump shadow?'])
     await ui.press({ key: 'open-0109' })
+    expect(m.filled).toEqual(['What do you need from me on Jump shadow?', 'What went wrong with Lighting tests?'])
     expect(whyLines(await ui.drawn())).toEqual([])
-    expect(m.filled).toEqual(['What went wrong with Lighting tests?'])
     expect(m.views).toEqual([])
     // A worker at work opens as before.
     expect(await ui.find({ type: 'Button', key: 'open-0103' })).not.toBe(undefined)
@@ -1606,13 +1604,14 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk says
   }
   // With no title, by its group.
   m.filled = []
-  m.board = { ...BETWEEN, digest: `sha256:${'3'.repeat(64)}`, runs: BETWEEN.runs.map(r => (r.item === '0109' ? { ...r, title: null } : r)) }
+  m.board = { ...BETWEEN, digest: `sha256:${'3'.repeat(64)}`, runs: BETWEEN.runs.map(r => (r.item === '0109' || r.item === '0105' ? { ...r, title: null } : r)) }
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   await ui.press({ key: 'open-0109' })
+  await ui.press({ key: 'open-0105' })
   await ui.unmount()
-  expect(m.filled).toEqual(['What went wrong with Tests?'])
-  for (const text of [...m.filled!, 'What went wrong with Lighting tests?']) {
+  expect(m.filled).toEqual(['What went wrong with Tests?', 'What do you need from me on Shadows?'])
+  for (const text of [...m.filled!, 'What went wrong with Lighting tests?', 'What do you need from me on Jump shadow?']) {
     for (const r of BETWEEN.runs) {
       expect(text.includes(r.item)).toBe(false)
       if (r.session != null) expect(text.includes(r.session)).toBe(false)
@@ -1620,7 +1619,7 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk says
   }
 })
 
-test('on the board of a course with two resumed workers and a start never launched, the two at work open and every other desk says why (0186)', async ($, on) => {
+test('on the board of a course with two resumed workers and a start never launched, the two at work open and nothing else has a desk (0186, 0173)', async ($, on) => {
   const m = clicks({ board: RESUMED, agents: [sessionOf('0175'), sessionOf('0181')] })
   machine(on, m)
   await start($)
@@ -1632,14 +1631,11 @@ test('on the board of a course with two resumed workers and a start never launch
       expect(m.views).toEqual([sessionOf(item)])
       expect(whyLines(await ui.drawn())).toEqual([])
     }
-    m.views = []
     for (const r of RESUMED.runs.filter(r => r.at_work === false)) {
-      await ui.press({ key: `open-${r.item}` })
-      const lines = whyLines(await ui.drawn())
-      expect(lines).toEqual([`${r.title}: no worker is at work on it right now, so nothing opens.`])
-      expect(leaks(lines)).toEqual([])
+      expect(await ui.find({ type: 'Button', key: `open-${r.item}` })).toBe(undefined)
     }
-    expect(m.views).toEqual([])
+    // The terminal still counts every piece with a dot.
+    if (surface === 'terminal') expect((await ui.findAll({ type: 'Text', text: /^●$/ })).length).toBe(RESUMED.runs.length)
     await ui.unmount()
   }
   expect(m.filled).toEqual([])
@@ -1788,6 +1784,61 @@ test('the Up next bar and its chips have a gap between them (0119)', async ($, o
     expect(String(bar?.props.source)).toContain('height="8"')
     await ui.unmount()
   }
+})
+
+test('a piece that only waits has no button on the desktop or the terminal, and every press on a desk does something (0173)', async ($, on) => {
+  const board = { ...HELD, runs: HELD.runs.map(r => (r.item === '1100' ? { ...r, session: sessionOf('1100') } : r)) }
+  const m = clicks({ board, agents: [sessionOf('1100')] })
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    m.views = []
+    m.filled = []
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key ?? b.props.key)).filter(key => key.startsWith('open-'))
+    expect(keys.sort()).toEqual(['open-1100', 'open-1300', 'open-1301'])
+    if (surface === 'terminal') expect((await ui.findAll({ type: 'Text', text: /^●$/ })).length).toBe(board.runs.length)
+    for (const key of keys) await ui.press({ key })
+    expect(m.views).toEqual([sessionOf('1100')])
+    expect(m.filled).toEqual(['What do you need from me on Release name?', 'What went wrong with Release check?'])
+    expect(whyLines(await ui.drawn())).toEqual([])
+    expect(strings(await ui.drawn()).filter(text => /no worker is at work/.test(text))).toEqual([])
+    await ui.unmount()
+  }
+})
+
+test('this session\'s worker, waiting after a refused edit, still opens on a press (0173)', async ($, on) => {
+  const m = clicks({ board: { ...CLICKS, me: '0103' } })
+  machine(on, m)
+  on('tool.call', () => ({ deny: 'refused: this write needs what another run holds:\n  own:rules.txt is held exclusively' }))
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: 'rules.txt', old_string: 'a', new_string: 'b' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(String((await ui.findAll({ type: 'Svg' }))[0]?.props.source)).toContain('style="color:#EF9F27;--chibi-screen:#854F0B"><title>Shared shader</title>')
+  await ui.press({ key: 'open-0103' })
+  expect(m.views).toEqual([sessionOf('0103')])
+  await ui.unmount()
+})
+
+test('the header, the map, the Up next bar and the slider end at one right edge (0173)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode'] as const) {
+    for (const columns of [35, 60, 83, 120]) {
+      const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: columns } } as any)
+      const tree = elements(await ui.drawn())
+      const mapWidth = mapWidthFor(columns)
+      const width = (alt: RegExp) => tree.find(el => el.type === 'Svg' && alt.test(String(el.props.alt)))?.props.width
+      expect([width(/^Studio map/), width(/^Up next/), width(/^How much I ask you/)]).toEqual([mapWidth, mapWidth, mapWidth])
+      for (const key of ['header', 'chips']) expect(tree.find(el => el.key === key)?.props.width).toBe(columnsFor(mapWidth))
+      await ui.unmount()
+    }
+  }
+  // The terminal has no map: its header takes the pane.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(elements(await ui.drawn()).find(el => el.key === 'header')?.props.width).toBe(undefined)
+  await ui.unmount()
 })
 
 test('the pane\'s buttons over a room of eleven desks are each at least the minimum, at the usual and the narrow width (0153)', async ($, on) => {
