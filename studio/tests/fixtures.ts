@@ -215,11 +215,11 @@ export const LONG_NAMES: Snapshot = {
 /** The states a full room's desks take in turn (0153): every pose and every emote. */
 const DESK_STATES: RunState[] = ['working', 'needs-you', 'waiting', 'snag']
 
-/** `count` runs at desks in `group`, their items from `first`, every third one with no worker (an empty desk), but none that is working (0186). */
+/** `count` runs at desks in `group`, their items from `first`, every third one with no worker (an empty desk), but none that is working (0186) or only waits, which has no desk (0173). */
 function desks(group: string, count: number, first: number): Run[] {
   return Array.from({ length: count }, (_, i) => {
     const state = DESK_STATES[i % DESK_STATES.length]!
-    return { ...run(String(first + i).padStart(4, '0'), state, group, `${group} piece ${i + 1}`), at_work: state === 'working' || i % 3 !== 2 }
+    return { ...run(String(first + i).padStart(4, '0'), state, group, `${group} piece ${i + 1}`), at_work: state === 'working' || state === 'waiting' || i % 3 !== 2 }
   })
 }
 
@@ -256,6 +256,78 @@ export const LANDED_ROOMS: Snapshot = deskBoard([4, 2], [1, 6])
 
 /** A room of landed pieces only, beside a room of one desk (0153). */
 export const LANDED_ONLY: Snapshot = deskBoard([0, 1], [3, 0])
+
+/** `count` live workers of `group`, their items from `first`. */
+function live(group: string, count: number, first: number): Run[] {
+  return Array.from({ length: count }, (_, i) => ({ ...run(String(first + i), 'working', group, `${group} piece ${i + 1}`), at_work: true }))
+}
+
+/** `runs` as a board of the groups `names`, with no thread; a piece waiting is work to come. */
+function boardOf(names: string[], runs: Run[]): Snapshot {
+  const count = (name: string, is: (r: Run) => boolean) => runs.filter(r => r.group === name && is(r)).length
+  return {
+    ...SKETCH,
+    runs,
+    threads: [],
+    questions: runs.filter(r => r.state === 'needs-you').length,
+    groups: names.map(name => ({
+      name,
+      ready: 0,
+      running: count(name, r => r.at_work === true),
+      waiting: count(name, r => r.state === 'waiting' && r.at_work !== true),
+      landed: count(name, r => r.state === 'landed'),
+      line: null,
+    })),
+  }
+}
+
+/** Nick's screenshot of 2026-12-20 (0173's board A): three groups of 1, 2 and 1 live workers. */
+export const LONE_ROOM: Snapshot = boardOf(
+  ['Studio everywhere', 'The conductor', 'Release'],
+  [...live('Studio everywhere', 1, 1100), ...live('The conductor', 2, 1200), ...live('Release', 1, 1300)],
+)
+
+/** Nick's screenshot of 2026-12-21 (0173's board B): 3 live workers, 1 with 2 landed crates, and 2. */
+export const LONE_WIDE_ROOM: Snapshot = boardOf(
+  ['Landing', 'Starting work', 'Release'],
+  [
+    ...live('Landing', 3, 1100),
+    ...live('Starting work', 1, 1200),
+    run('1250', 'landed', 'Starting work', 'Quick start'),
+    run('1251', 'landed', 'Starting work', 'Clean start'),
+    ...live('Release', 2, 1300),
+  ],
+)
+
+/** A piece held with no worker (0173). */
+const held = (item: string, group: string, title: string): Run => ({ ...run(item, 'waiting', group, title, 'after the release'), at_work: false })
+
+/**
+ * 0173's board C: a group of 1 live worker and 2 pieces held, one of 3
+ * held, and one of a question and a failed check with no worker on
+ * either, and 1 held. Six wait, and none of them has a desk.
+ */
+export const HELD: Snapshot = boardOf(
+  ['Landing', 'Reports', 'Release'],
+  [
+    ...live('Landing', 1, 1100),
+    held('1110', 'Landing', 'Quiet landing'),
+    held('1111', 'Landing', 'Landing notes'),
+    held('1200', 'Reports', 'Short reports'),
+    held('1201', 'Reports', 'Report totals'),
+    held('1202', 'Reports', 'Report colours'),
+    { ...run('1300', 'needs-you', 'Release', 'Release name', 'what to call the release'), at_work: false },
+    { ...run('1301', 'snag', 'Release', 'Release check', 'a test fails on the release'), at_work: false },
+    held('1302', 'Release', 'Release notes'),
+  ],
+)
+
+/** Board C once the first piece of its second group has a live worker (0173). */
+export const HELD_STARTED: Snapshot = {
+  ...HELD,
+  runs: HELD.runs.map(r => (r.item === '1200' ? { ...r, state: 'working', reason: null, at_work: true } : r)),
+  groups: HELD.groups.map(g => (g.name === 'Reports' ? { ...g, running: 1, waiting: 2 } : g)),
+}
 
 /** The states the first six pieces of `courseOf` take. */
 const FIRST_STATES: RunState[] = ['landed', 'needs-you', 'working', 'waiting', 'queued', 'snag']

@@ -255,8 +255,9 @@ resumed is at work again once its handle is recorded again
 the drawing read: `state` is `working` only where it is true (a worker
 that asks, waits or is in a snag sits at its desk in that state), and a
 group's `running` counts the runs where it is, so the number `working` is
-the number of people drawn at work. The map draws a piece at a desk with none as an empty desk with
-its state's mark, never a person. It isn't `session === null`: a run
+the number of people drawn at work. The map draws a piece with none as an empty desk with
+its state's mark, never a person, where it needs the user, and at no
+desk where it only waits (0173). It isn't `session === null`: a run
 whose start recorded no handle (a session the user started that passed
 no `journal start --own`, ticket 0087) is at work all the same. `session` is `null` whenever `at_work` is false. In the
 digest.

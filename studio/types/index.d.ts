@@ -23,9 +23,9 @@ export type Run = {
   /**
    * Whether a worker is at work on it (0089, 0186): a run of it is open,
    * not idle, and not one `step` started that no worker's handle is on.
-   * `state` is `working` only where it is true. A piece at a desk with
-   * none draws as an empty desk. Absent from a CLI before it, read as at
-   * work.
+   * `state` is `working` only where it is true. With none, a piece that
+   * needs the user draws as an empty desk, and one that waits has no desk
+   * (0173). Absent from a CLI before it, read as at work.
    */
   at_work?: boolean
 }
