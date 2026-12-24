@@ -1724,22 +1724,57 @@ fn hooked_clone(name: &str, deadlines: &str, hook: &str) -> (PathBuf, PathBuf) {
     (origin, one)
 }
 
-/// Asserts that the hook's processes that wrote `files` ran, and run no
-/// more: none of the files grows.
-fn beats_no_more(one: &Path, files: &[&str]) {
-    let sizes = || -> Vec<u64> {
+/// Asserts that no process of the hook that writes one of `files` still
+/// runs: none of the files grows, or appears. Whether all of them are
+/// there: one that isn't names a process the push's limit stopped before it
+/// wrote anything.
+fn beats_no_more(one: &Path, files: &[&str]) -> bool {
+    let sizes = || -> Vec<Option<u64>> {
         files
             .iter()
-            .map(|f| {
-                fs::metadata(one.with_file_name("their-hooks").join(f))
-                    .unwrap_or_else(|e| panic!("{f}: {e}"))
-                    .len()
-            })
+            .map(
+                |f| match fs::metadata(one.with_file_name("their-hooks").join(f)) {
+                    Ok(file) => Some(file.len()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => panic!("{f}: {e}"),
+                },
+            )
             .collect()
     };
     let before = sizes();
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(before, sizes(), "a process of the hook still runs");
+    before.iter().all(Option::is_some)
+}
+
+/// Runs `landing` on a fresh [`hooked_clone`], given its `origin`, its
+/// clone and its `push_secs`, until it says the hook got as far as the test
+/// needs: first with `secs`, then with twice the last, five runs at most.
+/// `push_secs` counts from the push's start, and a loaded machine can take
+/// all of a short one to start the hook (ticket 0219). The `push_secs` that
+/// was enough.
+fn until_the_hook_ran(
+    name: &str,
+    secs: u64,
+    hook: &str,
+    landing: impl Fn(&Path, &Path, u64) -> bool,
+) -> u64 {
+    let mut limit = secs;
+    for _ in 0..5 {
+        let (origin, one) = hooked_clone(
+            &format!("{name}-{limit}"),
+            &format!("(push_secs: {limit})"),
+            hook,
+        );
+        if landing(&origin, &one, limit) {
+            return limit;
+        }
+        limit *= 2;
+    }
+    panic!(
+        "in five runs, the last with a push_secs of {}s, the hook never got far enough",
+        limit / 2
+    );
 }
 
 // Ticket 0198: the hook takes longer than a network call may, and the
@@ -1764,46 +1799,74 @@ fn a_landing_waits_for_a_pre_push_hook_slower_than_a_network_call() {
     assert_eq!(git(&origin, &["rev-parse", "refs/heads/a"]), head);
 }
 
-// Ticket 0198: nothing the hook started outlives the push, not even a
-// process whose parent has ended, and the landing is undone.
-#[test]
-fn a_landing_whose_hook_outlasts_push_secs_stops_all_of_it_and_pushes_nothing() {
-    let (origin, one) = hooked_clone(
-        "stopped-hook",
-        "(push_secs: 10)",
-        "(beat orphan >/dev/null 2>&1 &)\nbeat hook",
-    );
-    let before = git(&one, &["rev-parse", "HEAD"]);
-    let out = crew(&one, &["land", "0001"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    let err = stderr(&out);
-    for said in [
-        "the push of a failed: timed out after 10s: `git push",
-        "`deadlines.push_secs`",
-        "pre-push hook",
-    ] {
-        assert!(err.contains(said), "no {said} in {err}");
-    }
-    assert!(!err.contains("couldn't be"), "{err}");
-    beats_no_more(&one, &["orphan", "hook"]);
-    assert_eq!(git(&origin, &["branch", "--list", "a"]), "");
-    // As after any failed push: the branch back, the lock let go of.
-    assert_eq!(git(&one, &["rev-parse", "HEAD"]), before);
-    assert_eq!(land_commit(&one), None);
+/// A landing whose hook, after `first`, never ends by itself: the push is
+/// stopped at its limit, `secs` or the wider one the hook needed to start,
+/// which is returned. Nothing the hook started outlives the push, not even a
+/// process whose parent has ended, and the landing is undone (ticket 0198).
+fn stopped_with_its_hook(name: &str, secs: u64, first: &str) -> u64 {
+    let hook = format!("{first}(beat orphan >/dev/null 2>&1 &)\nbeat hook");
+    until_the_hook_ran(name, secs, &hook, |origin, one, limit| {
+        let before = git(one, &["rev-parse", "HEAD"]);
+        let out = crew(one, &["land", "0001"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = stderr(&out);
+        for said in [
+            &*format!("the push of a failed: timed out after {limit}s: `git push"),
+            "`deadlines.push_secs`",
+            "pre-push hook",
+        ] {
+            assert!(err.contains(said), "no {said} in {err}");
+        }
+        assert!(!err.contains("couldn't be"), "{err}");
+        let ran = beats_no_more(one, &["orphan", "hook"]);
+        assert_eq!(git(origin, &["branch", "--list", "a"]), "");
+        // As after any failed push: the branch back, the lock let go of.
+        assert_eq!(git(one, &["rev-parse", "HEAD"]), before);
+        assert_eq!(land_commit(one), None);
+        ran
+    })
 }
 
-// Ticket 0198: git has ended, its push done, and a process the hook left
-// behind still holds its output: it is stopped, and the push counts.
+#[test]
+fn a_landing_whose_hook_outlasts_push_secs_stops_all_of_it_and_pushes_nothing() {
+    stopped_with_its_hook("stopped-hook", 10, "");
+}
+
+/// A landing whose hook, after `first`, leaves a process behind that holds
+/// the push's output: git has ended, its push done, so the process is
+/// stopped at the limit, and the push counts (ticket 0198). The limit is
+/// `secs`, or the wider one the push needed to arrive, which is returned.
+fn arrived_despite_its_hook(name: &str, secs: u64, first: &str) -> u64 {
+    let hook = format!("{first}beat left &");
+    until_the_hook_ran(name, secs, &hook, |origin, one, limit| {
+        let out = crew(one, &["land", "0001"]);
+        let err = stderr(&out);
+        let ran = beats_no_more(one, &["left"]);
+        let late = format!("the push of a failed: timed out after {limit}s: `git push");
+        if err.contains(&late) {
+            return false;
+        }
+        assert!(out.status.success(), "{out:?}");
+        assert!(err.contains("the push of a reached origin"), "{err}");
+        let head = git(one, &["rev-parse", "HEAD"]);
+        assert_eq!(git(origin, &["rev-parse", "refs/heads/a"]), head);
+        ran
+    })
+}
+
 #[test]
 fn a_process_the_hook_leaves_behind_is_stopped_and_the_push_that_arrived_counts() {
-    let (origin, one) = hooked_clone("left-behind", "(push_secs: 15)", "beat left &");
-    let out = crew(&one, &["land", "0001"]);
-    assert!(out.status.success(), "{out:?}");
-    let err = stderr(&out);
-    assert!(err.contains("the push of a reached origin"), "{err}");
-    beats_no_more(&one, &["left"]);
-    let head = git(&one, &["rev-parse", "HEAD"]);
-    assert_eq!(git(&origin, &["rev-parse", "refs/heads/a"]), head);
+    arrived_despite_its_hook("left-behind", 15, "");
+}
+
+// Ticket 0219: a hook that gets going only after the first limit, as on a
+// loaded machine, fails neither test.
+#[test]
+fn a_hook_slower_to_start_than_push_secs_is_given_a_wider_one() {
+    let limit = stopped_with_its_hook("stopped-late-hook", 3, "sleep 5\n");
+    assert!(limit > 3, "{limit}");
+    let limit = arrived_despite_its_hook("left-behind-late", 3, "sleep 5\n");
+    assert!(limit > 3, "{limit}");
 }
 
 /// The answers of the fixture's `land.pr_state` (ticket 0011): a git
