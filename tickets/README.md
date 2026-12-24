@@ -79,6 +79,15 @@ The ticket lint holds each open ticket to it:
   a minor on no fix. Another repository's ticket, or one not yet written,
   isn't read.
 
+A ticket's changelog entry waits for its release in a file of its own,
+`changelog/<NNNN>.md`, so two tickets' entries never conflict (0206):
+the heading of the part it changes, a blank line, then a `- ` item that
+names the ticket. A ticket whose change no user of the program sees has
+none. `cargo xtask changelog collect <version>` moves them all into
+`CHANGELOG.md` at the release (`docs/releasing.md`), so only a release's
+`**Touches:**` names `CHANGELOG.md`, with `changelog/`; the ticket lint
+checks both.
+
 What a minor can't ship without is part of its feature, whatever it
 repairs: it says `change: feature`.
 

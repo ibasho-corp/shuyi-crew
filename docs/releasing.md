@@ -32,11 +32,14 @@ on the tickets that change a published crate or the Studio it ships.
    the workspace's), and the same version in Studio's three plugin
    manifests (`studio/.claude-plugin/plugin.json`, `studio/plugin.json`
    and `studio/.cursor-plugin/plugin.json`; tests hold each to the
-   crate's), and moves the lines of `CHANGELOG.md`'s
-   `## Unreleased` into a new section `## <version>` under it, leaving
-   `## Unreleased` empty at the top. Once tagged (step 4), that section
-   reads as it did at its tag: the ticket lint fails any change to it,
-   and asks for `## Unreleased` first (ticket 0071).
+   crate's), and collects the changelog: `cargo xtask changelog collect
+   <version>` turns every ticket's entry, `changelog/<NNNN>.md`, into a
+   new section `## <version>` of `CHANGELOG.md` under an empty
+   `## Unreleased`, and removes those files (ticket 0206). The PR's
+   author then writes the section's title and opening words. Once tagged
+   (step 4), that section reads as it did at its tag: the ticket lint
+   fails any change to it, and asks for `## Unreleased` first (ticket
+   0071).
 2. **That merged commit is green.** This repository's CI (`ci.yml`)
    passes on the version PR's merge commit on `main`, and so does the run
    of Shuyi Engine's commands at the engine's `main`

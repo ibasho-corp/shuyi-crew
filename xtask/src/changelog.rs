@@ -5,23 +5,38 @@
 //! it read at that tag: the working copy's section must read the same,
 //! line for line (line endings aside). A line added under a released
 //! version would claim that the published crates hold a change they
-//! don't; it goes under `## Unreleased`, which must be the first section
-//! while the newest version section is tagged.
+//! don't. `## Unreleased` must be the first section while the newest
+//! version section is tagged.
 //!
 //! The newest version section may have no tag yet: that is a release
 //! being prepared (`docs/releasing.md`, step 1). An older one with no tag
 //! means the tags can't be read here (a shallow clone without tags), and
 //! fails, as the ticket lint's other git reads do.
+//!
+//! A ticket's entry is a file of its own, `changelog/<NNNN>.md`, so two
+//! tickets' entries never conflict (ticket 0206): `## Unreleased` stays
+//! empty, and `cargo xtask changelog collect <version>` ([`collect`])
+//! turns the files into the version's section at its release.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use shuyi_crew::git;
 
+use crate::ticket_lint::{file_number, names};
+
 /// The changelog's file, at the repository's root.
 pub const FILE: &str = "CHANGELOG.md";
-/// The heading of the section new lines go under.
+/// The heading of the section a release's is written under, itself empty.
 pub const UNRELEASED: &str = "## Unreleased";
+/// The folder of the entries no release has collected, one file a ticket.
+pub const DIR: &str = "changelog";
+/// The headings an entry goes under, in the order a section has them.
+pub const HEADINGS: [&str; 3] = [
+    "### `shuyi-crew`",
+    "### `shuyi-crew-plan`",
+    "### Shuyi Studio",
+];
 
 /// Where the release tags and the changelog at each are read.
 pub trait Tags {
@@ -67,13 +82,266 @@ impl Tags for GitTags {
     }
 }
 
-/// Reads `CHANGELOG.md` at `root` and checks it against the tags there.
+/// Reads `CHANGELOG.md` at `root` and checks it against the tags there,
+/// and the entries of `changelog/`.
 pub fn check_repository(root: &Path) -> Vec<String> {
-    let path = root.join(FILE);
-    match std::fs::read_to_string(&path) {
+    let mut errors = match std::fs::read_to_string(root.join(FILE)) {
         Ok(text) => check(&text, &GitTags::new(root)),
         Err(e) => vec![format!("{FILE} can't be read: {e}")],
+    };
+    if let Err(found) = entries(root) {
+        errors.extend(found);
     }
+    errors
+}
+
+/// One ticket's file in `changelog/`.
+#[derive(Debug)]
+struct Entry {
+    /// The file.
+    path: PathBuf,
+    /// Its parts: a heading of [`HEADINGS`], and the lines under it.
+    parts: Vec<(&'static str, Vec<String>)>,
+}
+
+/// The entries of `changelog/` at `root`, by id; else every error found.
+/// No such folder is no entry: git keeps no empty one.
+fn entries(root: &Path) -> Result<Vec<Entry>, Vec<String>> {
+    let dir = root.join(DIR);
+    let unreadable = |e: std::io::Error| vec![format!("{DIR}/ can't be read: {e}")];
+    let listing = match std::fs::read_dir(&dir) {
+        Ok(listing) => listing,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(unreadable(e)),
+    };
+    let mut paths = Vec::new();
+    for entry in listing {
+        paths.push(entry.map_err(unreadable)?.path());
+    }
+    paths.sort();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tickets = ticket_ids(root).map_err(|e| vec![e])?;
+
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    for path in paths {
+        let file = path
+            .file_name()
+            .map_or_default(|f| f.to_string_lossy().into_owned());
+        let Some(id) = file.strip_suffix(".md").filter(|id| tickets.contains(*id)) else {
+            errors.push(format!(
+                "{DIR}/{file}: its name isn't a ticket's id; name it `<NNNN>.md`, the id of the \
+                 ticket whose entry it holds"
+            ));
+            continue;
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match parts(id, &text) {
+                Ok(parts) => entries.push(Entry { path, parts }),
+                Err(found) => {
+                    errors.extend(found.into_iter().map(|e| format!("{DIR}/{file}: {e}")));
+                }
+            },
+            Err(e) => errors.push(format!("{DIR}/{file} can't be read: {e}")),
+        }
+    }
+    if errors.is_empty() {
+        Ok(entries)
+    } else {
+        Err(errors)
+    }
+}
+
+/// The ids of the tickets at `root`, open and done.
+fn ticket_ids(root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut ids = BTreeSet::new();
+    for folder in ["open", "done"] {
+        let unreadable = |e: std::io::Error| format!("tickets/{folder}/ can't be read: {e}");
+        let listing = match std::fs::read_dir(root.join("tickets").join(folder)) {
+            Ok(listing) => listing,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(unreadable(e)),
+        };
+        for entry in listing {
+            let name = entry.map_err(unreadable)?.file_name();
+            ids.extend(file_number(&name.to_string_lossy()).map(str::to_owned));
+        }
+    }
+    Ok(ids)
+}
+
+/// The parts of ticket `id`'s file, `text`; else what is wrong with it.
+fn parts(id: &str, text: &str) -> Result<Vec<(&'static str, Vec<String>)>, Vec<String>> {
+    let known = HEADINGS.map(|h| format!("`{h}`")).join(", ");
+    if text.trim().is_empty() {
+        return Err(vec![format!(
+            "it is empty; write the ticket's entry, under one of {known}, or delete the file"
+        )]);
+    }
+    let mut parts: Vec<(&'static str, Vec<String>)> = Vec::new();
+    let mut errors = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let line = line.trim_end();
+        let number = at + 1;
+        if line.starts_with('#') {
+            let Some(heading) = HEADINGS.into_iter().find(|h| *h == line) else {
+                // What follows it has no part to go to.
+                errors.push(format!("its line {number}, `{line}`, is none of {known}"));
+                return Err(errors);
+            };
+            if parts.iter().any(|(h, _)| *h == heading) {
+                errors.push(format!(
+                    "its line {number} repeats `{heading}`; put its entries under one"
+                ));
+            }
+            parts.push((heading, Vec::new()));
+            continue;
+        }
+        let Some((_, lines)) = parts.last_mut() else {
+            if line.is_empty() {
+                continue;
+            }
+            errors.push(format!(
+                "its line {number}, `{line}`, comes before a heading; start with one of {known}"
+            ));
+            return Err(errors);
+        };
+        // An entry is a `- ` item and the indented lines that go on with it.
+        let goes_on = !lines.is_empty() && (line.is_empty() || line.starts_with("  "));
+        if line.starts_with("- ") || goes_on {
+            lines.push(line.to_owned());
+        } else if !line.is_empty() {
+            errors.push(format!(
+                "its line {number}, `{line}`, is in no entry; start an entry with `- ` and \
+                 indent the lines that go on with it by two spaces"
+            ));
+        }
+    }
+    for (heading, lines) in &mut parts {
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        if lines.is_empty() {
+            errors.push(format!(
+                "`{heading}` has no entry; write one, a `- ` item, or delete the heading"
+            ));
+        }
+        let mut items: Vec<String> = Vec::new();
+        for line in lines.iter() {
+            match items.last_mut() {
+                Some(item) if !line.starts_with("- ") => {
+                    item.push('\n');
+                    item.push_str(line);
+                }
+                _ => items.push(line.clone()),
+            }
+        }
+        for item in items.iter().filter(|item| !names(item, id)) {
+            errors.push(format!(
+                "the entry `{}` doesn't name its ticket; end it with `({id})`",
+                item.lines().next().unwrap_or_default()
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(parts)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Writes the section `## <version>` of `CHANGELOG.md` at `root`, under an
+/// empty `## Unreleased`, from every file of `changelog/`: the entries
+/// grouped by heading, by id under each. Removes the files, and returns
+/// how many. An error it finds before it writes changes nothing.
+pub fn collect(root: &Path, version: &str) -> Result<usize, Vec<String>> {
+    if !is_version(version) {
+        return Err(vec![format!("`{version}` isn't a version, X.Y.Z")]);
+    }
+    let path = root.join(FILE);
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| vec![format!("{FILE} can't be read: {e}")])?;
+    let sections = sections(&text);
+    let mut errors = Vec::new();
+    if sections
+        .iter()
+        .any(|s| s.version.as_deref() == Some(version))
+    {
+        errors.push(format!("{FILE} already has a section `## {version}`"));
+    }
+    match sections.first() {
+        Some(first) if first.heading == UNRELEASED => errors.extend(unreleased_entry(first)),
+        _ => errors.push(format!("{FILE}: its first section isn't `{UNRELEASED}`")),
+    }
+    let entries = match entries(root) {
+        Ok(entries) => {
+            if entries.is_empty() {
+                errors.push(format!("{DIR}/ holds no entry to collect"));
+            }
+            entries
+        }
+        Err(found) => {
+            errors.extend(found);
+            Vec::new()
+        }
+    };
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let mut section = vec![String::new(), format!("## {version}")];
+    for heading in HEADINGS {
+        let mut under = entries
+            .iter()
+            .flat_map(|entry| &entry.parts)
+            .filter(|(h, _)| *h == heading)
+            .flat_map(|(_, lines)| lines.iter().cloned())
+            .peekable();
+        if under.peek().is_some() {
+            section.extend([String::new(), heading.to_owned(), String::new()]);
+            section.extend(under);
+        }
+    }
+    let mut written = Vec::new();
+    let mut placed = false;
+    for line in text.lines() {
+        written.push(line.to_owned());
+        if !placed && line.trim_end() == UNRELEASED {
+            written.append(&mut section);
+            placed = true;
+        }
+    }
+    let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let written = written.join(ending) + ending;
+    std::fs::write(&path, written).map_err(|e| vec![format!("{FILE} can't be written: {e}")])?;
+
+    let left: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| {
+            let e = std::fs::remove_file(&entry.path).err()?;
+            Some(format!(
+                "{} is in {FILE} now but can't be removed, so delete it: {e}",
+                entry.path.display()
+            ))
+        })
+        .collect();
+    if left.is_empty() {
+        Ok(entries.len())
+    } else {
+        Err(left)
+    }
+}
+
+/// The error of an `## Unreleased` section that isn't empty.
+fn unreleased_entry(section: &Section) -> Option<String> {
+    let line = section.lines[1..].iter().find(|l| !l.trim().is_empty())?;
+    Some(format!(
+        "{FILE}: `{UNRELEASED}` holds `{}`; move each entry there, under its `### ` heading, to \
+         its ticket's own file, `{DIR}/<NNNN>.md` (ticket 0206)",
+        line.trim()
+    ))
 }
 
 /// The errors of the changelog `text` against `tags`; none when it
@@ -114,8 +382,8 @@ pub fn check(text: &str, tags: &impl Tags) -> Vec<String> {
             )),
             Some(now) if now.lines != was.lines => errors.push(format!(
                 "{FILE}: the section `## {version}` differs from tag `{tag}`'s ({}); a \
-                 released section stays as it was released, and new lines go under \
-                 `{UNRELEASED}`",
+                 released section stays as it was released, and a new entry goes in its \
+                 ticket's own file, `{DIR}/<NNNN>.md`",
                 first_difference(&was.lines, &now.lines)
             )),
             Some(_) => {}
@@ -139,9 +407,17 @@ pub fn check(text: &str, tags: &impl Tags) -> Vec<String> {
     {
         errors.push(format!(
             "{FILE}: the newest section, `## {newest}`, is released as tag `v{newest}`, so \
-             the first section must be `{UNRELEASED}`, where new lines go"
+             the first section must be `{UNRELEASED}`, where the next release's goes"
         ));
     }
+
+    // Two entries written there conflict; each has a file of its own.
+    errors.extend(
+        current
+            .iter()
+            .filter(|s| s.heading == UNRELEASED)
+            .find_map(unreleased_entry),
+    );
     errors
 }
 

@@ -94,7 +94,7 @@ None. (His rule, quoted above, is the input.)
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/check.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/work.rs`, `CHANGELOG.md`, `docs/live-state.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `crates/shuyi-crew/tests/land.rs`
+**Touches:** `crates/shuyi-crew-plan/src/model.rs`, `docs/schemas/plan.v1.json`, `crates/shuyi-crew-plan/src/plan.rs`, `crates/shuyi-crew-plan/src/check.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/wave.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/work.rs`, `changelog/0052.md`, `docs/live-state.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `crates/shuyi-crew/tests/land.rs`
 
 **In:**
 - **A failure is a journal fact.** `shuyi-crew checks`, run in a run's
@@ -151,7 +151,7 @@ None. (His rule, quoted above, is the input.)
   Two `fixes` waits on each other are a cycle, reported as one.
   `Discovered::new` takes the cause: a breaking change of
   `shuyi-crew-plan`'s API, so its next release is 0.2.0, named in
-  `CHANGELOG.md`.
+  `changelog/0052.md`.
 - **`land` holds an item with an open `fixes` wait**, before the lock:
   it names the item waited on and the failure, and says the item lands
   once that one is on `main` and its own checks pass after merging it.
@@ -201,7 +201,7 @@ skills 120).
 A suggested plan.
 
 1. `Cause` and `Discovered::cause` in `shuyi-crew-plan`, `Code::Fixes`,
-   the why line, the cycle; unit tests; `CHANGELOG.md`.
+   the why line, the cycle; unit tests; `changelog/0052.md`.
 2. The `checks` event from `shuyi-crew checks`, closed by the next pass.
 3. `failure` on a `fixes` wait, through `wait-for`, `reply --kind
    waits` and `agree --fixes`, with the refusals; the implied waits'
