@@ -443,6 +443,15 @@ fn watch_own_is_unknown_for_a_merge_that_left_its_ticket_open() {
 }
 
 #[test]
+fn watch_own_is_unknown_for_a_merge_with_no_commit() {
+    let merged = r#"{"state":"MERGED","mergeCommit":null}"#;
+    let gh = script(&[OWN_OPEN], vec![ok(""), ok(""), ok("")], &[merged]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(out.line().contains("no merge commit"), "{out:?}");
+}
+
+#[test]
 fn watch_own_prints_dropped_for_a_pr_closed_unmerged() {
     let gh = script(&[OWN_OPEN], vec![ok("")], &[VIEW_CLOSED]);
     let (out, _) = watch(&gh, &FakeClock::default());

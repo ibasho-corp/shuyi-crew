@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::git;
+use crate::{git, process};
 
 /// What the folder's name ends in while it is being removed.
 const ASIDE: &str = ".removing";
@@ -59,8 +59,19 @@ fn finish(root: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
         // Cut off in git's own last step: nothing else is left in it.
         return fs::remove_dir(aside).map_err(|e| format!("{}: {e}", aside.display()));
     }
-    // A move cut off between the rename and git's own record of it.
-    let _ = run(root, &["worktree", "repair", &aside.to_string_lossy()]);
+    // A move cut off between the rename and git's own record of it: until
+    // git knows the folder there, nothing in it is deleted.
+    if !recorded(root, aside) {
+        let repaired = run(root, &["worktree", "repair", &aside.to_string_lossy()]);
+        if !recorded(root, aside) {
+            // Git has it where it was.
+            if !worktree.exists() {
+                let _ = fs::rename(aside, worktree);
+            }
+            let why = repaired.err().unwrap_or_default();
+            return Err(format!("git doesn't know it as moved aside: {why}"));
+        }
+    }
     // Looked at again now that nobody works at its path: a file written
     // before the move is seen here.
     let removed = clean(aside, true)
@@ -74,6 +85,21 @@ fn finish(root: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
         Ok(()) => why,
         Err(e) if aside.exists() => format!("{why}; what is left is in {} ({e})", aside.display()),
         Err(e) => format!("{why}; {e}"),
+    })
+}
+
+/// Whether git lists `dir` as one of `root`'s worktrees.
+fn recorded(root: &Path, dir: &Path) -> bool {
+    let key = |path: &Path| {
+        let real = fs::canonicalize(path);
+        process::key(real.as_deref().unwrap_or(path))
+    };
+    let dir = key(dir);
+    git::text(root, &["worktree", "list", "--porcelain"]).is_ok_and(|listed| {
+        listed
+            .lines()
+            .filter_map(|l| l.strip_prefix("worktree "))
+            .any(|path| key(Path::new(path)) == dir)
     })
 }
 
@@ -272,6 +298,24 @@ mod tests {
         assert_eq!(remove(&root, &worktree), Ok(()));
         assert!(!worktree.exists() && !begun(&worktree));
         assert_eq!(registered(&root), 1);
+        done(&root);
+    }
+
+    // Git can't record the move: nothing is deleted, and the folder is back.
+    #[test]
+    fn a_folder_git_cant_record_is_not_emptied() {
+        let (root, worktree) = repository("unrepaired");
+        fs::rename(&worktree, aside_of(&worktree)).unwrap_or_else(|e| panic!("{e}"));
+        let record = root.join(".git/worktrees/wt/gitdir");
+        let text = fs::read_to_string(&record).unwrap_or_else(|e| panic!("{e}"));
+        fs::remove_file(&record).unwrap_or_else(|e| panic!("{e}"));
+        fs::create_dir_all(record.join("in-the-way")).unwrap_or_else(|e| panic!("{e}"));
+        let why = remove(&root, &worktree).err().unwrap_or_default();
+        assert!(why.contains("git doesn't know it"), "{why}");
+        fs::remove_dir_all(&record).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&record, text).unwrap_or_else(|e| panic!("{e}"));
+        whole(&worktree);
+        assert_eq!(remove(&root, &worktree), Ok(()));
         done(&root);
     }
 

@@ -359,7 +359,11 @@ fn poll(
             .iter()
             .filter(|id| !on_main.done.contains(*id) && pr.works(id))
             .collect();
-        let Some(sha) = pr.merge_commit.as_deref().filter(|_| !theirs.is_empty()) else {
+        if theirs.is_empty() || pr.state != PrState::Merged {
+            continue;
+        }
+        let Some(sha) = pr.merge_commit.as_deref() else {
+            pr.unread = true;
             continue;
         };
         // It may have merged since the fetch. One that can't be read stops
@@ -766,6 +770,11 @@ pub fn watch_own(
         };
         let state = heard.and_then(|()| {
             let state = read_state(runner, root, &slug, number)?;
+            if state == Watched::Landed(None) {
+                return Err(format!(
+                    "PR #{number} merged, and GitHub gives no merge commit"
+                ));
+            }
             // As [`settle`] has it: a merge that left the ticket open isn't
             // its landing.
             let left_open = match &state {
