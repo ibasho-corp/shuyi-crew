@@ -1,18 +1,24 @@
 ---
 id: "0162"
-title: "Shuyi Studio checked in a real Grok Build: its hooks refuse in the Agents Window, the editor and grok, and grok answers each call once"
+title: "Parked: Shuyi Studio checked in a real Grok Build: its hooks refuse in the Agents Window, the editor and grok, and grok answers each call once"
 type: feature
 change: fix
-milestone: "0.3.1"
+milestone: Later
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: blocked
 blocked_by: ["0049"]
 nick_input: setup
 completed:
 ---
 
 # 0162 — Shuyi Studio checked in a real Grok Build
+
+> **Parked** (Nick, 2026-12-23, 0164): the Claude desktop app comes first,
+> and it checks Studio in a real Grok Build.
+> What 0049 built stays as it is, unchecked there. Nobody starts it until Nick
+> unparks it, which sets `status: todo` and a release's milestone and drops
+> `Parked:` from the title.
 
 ## Context
 

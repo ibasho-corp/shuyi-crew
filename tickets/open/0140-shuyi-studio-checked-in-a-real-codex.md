@@ -1,18 +1,24 @@
 ---
 id: "0140"
-title: "Shuyi Studio checked in a real Codex: its hooks refuse, its status line draws, and its desktop thread panel is tried"
+title: "Parked: Shuyi Studio checked in a real Codex: its hooks refuse, its status line draws, and its desktop thread panel is tried"
 type: feature
 change: fix
-milestone: "0.3.1"
+milestone: Later
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: blocked
 blocked_by: ["0048"]
 nick_input: setup
 completed:
 ---
 
 # 0140 — Shuyi Studio checked in a real Codex
+
+> **Parked** (Nick, 2026-12-23, 0164): the Claude desktop app comes first,
+> and it checks Studio in a real Codex. What
+> 0048 built stays as it is, unchecked there. Nobody starts it until Nick
+> unparks it, which sets `status: todo` and a release's milestone and drops
+> `Parked:` from the title.
 
 ## Context
 

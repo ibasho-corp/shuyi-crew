@@ -1,18 +1,26 @@
 ---
 id: "0172"
-title: The conductor's chat compacts at 400K tokens in Codex and Grok Build too, never a worker's
+title: "Parked: The conductor's chat compacts at 400K tokens in Codex and Grok Build too, never a worker's"
 type: feature
 change: fix
-milestone: "0.3.1"
+milestone: Later
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: blocked
 blocked_by: []
 nick_input: none
 completed:
 ---
 
 # 0172 — The conductor's compaction point in Codex and Grok Build
+
+> **Parked** (Nick, 2026-12-23, 0164): the Claude desktop app comes first,
+> and it is Codex and Grok Build work only. It is
+> finished and not landed, on the branch
+> `t0172-the-conductors-compaction-point-in-codex-and-grok-build`: whoever
+> unparks it lands that branch. Nobody starts it until Nick
+> unparks it, which sets `status: todo` and a release's milestone and drops
+> `Parked:` from the title.
 
 ## Context
 

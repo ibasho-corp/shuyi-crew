@@ -36,6 +36,10 @@ course with the `conduct` skill.
    holds its milestone and each release ticket to it.
 3. **Parked stays parked.** A ticket whose title starts with `Parked:`
    is not started until Nick unparks it.
+   **The Claude desktop app comes first** (Nick, 2026-12-23; ticket
+   0164): no Codex or Grok Build ticket is started or holds a release
+   until Nick says so. What already works there stays, and removing it is
+   his call.
 4. **It knows no game and no engine.** No dependency on any crate of
    Shuyi Engine (`deny.toml` bans each by name), no parsing of
    `shuyi.ron`, of Rust or of asset files. A project is reached only

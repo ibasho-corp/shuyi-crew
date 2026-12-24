@@ -8,7 +8,7 @@ release: "0.3.1"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0134", "0138", "0140", "0154", "0162", "0172", "0173", "0179", "0185", "0188", "0197", "0198", "0200", "0201", "0207"]
+blocked_by: ["0134", "0138", "0154", "0173", "0179", "0185", "0188", "0197", "0198", "0200", "0201", "0207"]
 nick_input: setup
 completed:
 ---
@@ -29,9 +29,9 @@ or the Studio the release ships. Already landed for it: 0139, 0145,
 joins `blocked_by` with the milestone `"0.3.1"`; any other takes the
 patch after it.
 
-0140 and 0162, the checks in a real Codex and Grok Build, each wait on
-Nick's own setup. If he would rather not wait for them, they move to the
-next patch.
+No Codex or Grok Build work holds this release (Nick, 2026-12-23;
+`AGENTS.md` rule 3): 0140, 0162 and 0172 are parked. The changelog
+doesn't say that either program was checked for real.
 
 The repository-process tickets of this milestone (0149, 0150, 0164,
 0187, 0202) change neither a published crate nor Studio, so they land

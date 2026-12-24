@@ -172,7 +172,7 @@ rule is in the six files the Scope names. `xtask/src/main.rs` needed no
 change.
 
 - **Given `change: fix`** (each in 0.3.1, its type not `bug`): 0140 and
-  0162 (checks of what 0.3.0 shipped), 0149, 0150 and 0187 (how this
+  0162 (checks of what 0.3.0 shipped; parked below), 0149, 0150 and 0187 (how this
   repository works), 0172 (0122's compaction point, finished for the
   other two harnesses), and this ticket.
 - **Moved to 0.4.0**: 0147. It adds a new optional command to
@@ -184,14 +184,24 @@ change.
   (`tickets/README.md`, *Releases*): the lint refuses a `fix` in a
   minor's `blocked_by`, and Scope has the conductor keep one that blocks
   the release.
-- **0.3.1's release ticket is 0210.** It waits on 0140 and 0162 too, as
-  both name Studio's files; each needs Nick's own setup, and its Context
-  says they may move to the next patch.
+- **0.3.1's release ticket is 0210.**
+- **Added scope: the Claude desktop app comes first.** Asked on
+  2026-12-23 whether 0140 and 0162, which each need Nick's own setup,
+  should move to the next patch, he answered: "ya prolly we can just
+  focus hella on claude desktop for rn and drop support for these for the
+  most part ok". So 0133, 0140, 0162 and 0172 are parked, with the
+  milestone `Later`, and 0210 waits on none of them. 0172 is finished and
+  not landed, on its branch, which its ticket names. `AGENTS.md` rule 3
+  says the rule, with a phrase guard. No Codex or Grok Build code is
+  removed.
+- **What asked for either program:** the template and `write-ticket`
+  don't. Of the 0.3.1 tickets, only 0134 names them, in a step that lets
+  their row stay `ToVerify`, so nothing there was relaxed.
 - **For 0135**, done since and so not edited: this is a rule Nick gave in
   chat, guarded by the lint and the phrase tests.
 
 Guard: the lint's fixtures in `xtask/tests/ticket_lint.rs` and
-`the_versioning_rule_removed_is_named_with_its_file_and_0164`.
+`a_rule_of_0164_removed_is_named_with_its_file_and_the_ticket`.
 
 Coordinated: told 0149 and 0198 before the first edit; 0150, 0154, 0172,
 0179, 0199, 0201 and 0202 waiting, not messaged (0205).
