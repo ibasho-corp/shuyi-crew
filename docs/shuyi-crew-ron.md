@@ -131,6 +131,7 @@ on standard error and exits 0, doing nothing, but those that need none:
     // its default.
     deadlines: (
         network_git_secs: u64,  // a `push`, `fetch` or `ls-remote`, default 60
+        push_secs: u64,         // a push that runs your pre-push hook, default 1200
         command_secs: u64,      // a command that answers a question, default 600
         checks_secs: u64,       // a command that builds, default 3600
         lock_wait_secs: u64,    // the wait for the store's lock, default 120
@@ -561,13 +562,22 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 
 | What | Deadline |
 |---|---|
-| A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s push and fetches, `id`'s reservations) | `network_git_secs` |
+| A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s fetches, `id`'s reservations), but the next row's | `network_git_secs` |
+| A push that runs the project's pre-push hook: `land`'s and `push-main`'s, in a clone where git finds one (`core.hooksPath` counts). With no such hook they are the row above's, as is every push with `--no-verify` (ticket 0198) | `push_secs` |
 | A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical` | `command_secs` |
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
 `land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md)).
 A git call that doesn't reach a remote has no deadline.
+
+A push under `push_secs` that has run for `network_git_secs` says once,
+on standard error, that the pre-push hook may still be running, and until
+when it is waited for. The error of a push that timed out ends with the
+field that set its limit. When it ran the hook, every process the hook
+started is stopped too, also one whose parent had ended; one that can't
+be stopped is named in the error, and so, on Linux and macOS in a terminal,
+is one that may be the hook's. A Ctrl-C stops such a push the same way.
 
 **What the error means.** A call that timed out didn't answer: what it
 would have said is unknown. It is in ticket 0013's "git can't answer"
@@ -581,8 +591,10 @@ anything:
 - A `release`, or the sweep's release of a run that is gone, a delete of
   which timed out releases nothing; the sweep keeps that run whole, its
   claims and its open starts, with a warning.
-- `land`'s push that timed out is one that may or may not have reached
-  `origin` ([`land.md`](land.md)).
+- `land`'s push and `push-main`'s that timed out may have reached
+  `origin` all the same, so `origin` is read once they are stopped: there,
+  the push is a success; not there, a failure; and when that can't be
+  read, it "may or may not have reached" `origin` ([`land.md`](land.md)).
 - In `plan`, an `items` or `conflicts` command that times out fails the
   plan. So does a `footprint` command until ticket 0018 holds such an
   item; then it is a footprint command that failed, which holds only its
@@ -601,6 +613,7 @@ project sets its own when its calls are slower.
 | Field | Default | Measured | Who, on what, when |
 |---|---|---|---|
 | `network_git_secs` | 60 | `ls-remote` 0.20–0.27 s, `fetch` of `main` 0.29–0.53 s, `push --dry-run` 0.90–1.47 s, a whole clone (the largest fetch, an `--unshallow`'s worst) 1.1 s (this repository) and 1.9 s (Shuyi Engine, 28 MiB); about 30 times the slowest | ticket 0024's agent, Nick's machine (Windows 11) to GitHub, this repository at 77aaaa0 and Shuyi Engine at 54df538, 2026-12-15 |
+| `push_secs` | 1200 | Shuyi Engine's pre-push hook (`gates --fast`): about 20 s on an idle machine, 60 to 90 s with six workers building; `land`'s five push steps stopped at 60 s took 67 to 120 s whole; ten times the slowest | Shuyi Engine's journal and its conductor's report, Nick's machine, 2026-12-23 |
 | `command_secs` | 600 | Shuyi Engine's `tickets ready` 2.7 s warm, 15.8 s with xtask's build; `tickets footprint` 0.7–0.9 s; `tickets conflicts` of two 0.7–1.0 s; `tickets doubt` 15.4–18.4 s; about 30 times the slowest | ticket 0024's agent, Nick's machine, Shuyi Engine at 54df538, 2026-12-15 |
 | `checks_secs` | 3600 | Shuyi Engine's `gates --fast` 9 s on a clean `main` (it runs what a diff needs); its CI's slowest test job 20 min 32 s (macOS) and its Windows test shards 10.5 min each; about 3 times the slowest | ticket 0024's agent: the gates on Nick's machine, the CI times from Shuyi Engine's run 49693236741 on `main`, 2026-12-15 |
 | `lock_wait_secs` | 120 | the lock's longest holder is a `claim`: 0.38–0.54 s whole with a local `origin`, plus a push to GitHub (0.90–1.47 s, above) for each exclusive resource; 120 s is two network deadlines, about what a claim whose push stalls held it for (the push, then the leased take-back of its ref). Since ticket 0059 no network call runs under the lock, so its holders are local and short; the bound is unchanged, and also bounds a claim's wait for a resource pending for its own holder in another process ([`live-state.md`](live-state.md#pending-claims)) | ticket 0024's agent, Nick's machine, this repository's release build on a scratch clone, 2026-12-15 |
