@@ -19,5 +19,5 @@ A fixture ticket of the ticket lint's tests.
 
 ## Completion notes
 
-Follow-ups: 0074 (a, b) and engine#3758, `?a-later-one` (later),
-`game#?the-game-side`. A sentence after the list, with commas, isn't read.
+Follow-ups: 0074 (a, b) and engine#3758, `0075` (later),
+`game#0012`. A sentence after the list, with commas, isn't read.

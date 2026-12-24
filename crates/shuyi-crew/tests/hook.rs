@@ -573,13 +573,12 @@ fn claim_refuses_a_path_with_a_shell_expansion_and_lets_go_of_a_stored_one() {
         crew(dir, &["claim", "--staged"])
     };
     for path in ["a/$x.md", "a/`x`.md", "a/%x%.md"] {
-        let out = staged(&a, path);
+        // No file is named so (one that is: the next test).
+        let out = crew(&a, &["claim", path, "--ack", &read_id(&a)]);
         assert_eq!(out.status.code(), Some(3), "{path}: {out:?}");
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(said.contains(&format!("the path `{path}` holds")), "{said}");
         assert!(!store(&a).join("claims.ron").exists(), "{path}");
-        git(&a, &["rm", "--quiet", "--cached", path]);
-        fs::remove_file(a.join(path)).unwrap_or_else(|e| panic!("{e}"));
     }
     // A `%` alone is a name's own character.
     let out = staged(&a, "a/100%.md");
@@ -608,6 +607,106 @@ fn claim_refuses_a_path_with_a_shell_expansion_and_lets_go_of_a_stored_one() {
             .iter()
             .any(|e| e.to_string().contains("path:t/$t.md")),
         "{released:?}"
+    );
+}
+
+/// A fresh read id for the run of the worktree `dir`.
+fn read_id(dir: &Path) -> String {
+    let out = crew(dir, &["charter"]);
+    let charter = stdout(&out);
+    charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {out:?}"))
+        .to_owned()
+}
+
+/// A file really named with a shell's character is claimed under its name
+/// and its commit passes (ticket 0154): staged, not staged yet, ignored,
+/// and with its deletion staged. Its claim is kept by the run's later
+/// claims, its own commit of the deletion included.
+#[test]
+fn a_real_file_named_with_a_shell_character_is_claimed_and_kept() {
+    let main = folder("expansion-real/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let commit = |command: &str| {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "cwd": a.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    let write = |path: &str| {
+        let file = a.join(path);
+        fs::create_dir_all(file.parent().unwrap_or(&a)).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(file, "x\n").unwrap_or_else(|e| panic!("{e}"));
+    };
+    let claims = || fs::read_to_string(store(&a).join("claims.ron")).unwrap_or_default();
+    let route = "routes/posts.$slug.tsx";
+    // Staged, then not staged yet, each through the hook.
+    write(route);
+    git(&a, &["add", route]);
+    let said = hook(&a, "claude-code", "PreToolUse", &commit("git commit -m x"));
+    assert_eq!(said, "");
+    assert!(
+        claims().contains(&format!("\"path:{route}\"")),
+        "{}",
+        claims()
+    );
+    for path in ["50%off%.md", "a/`x`.md"] {
+        write(path);
+        let said = hook(
+            &a,
+            "claude-code",
+            "PreToolUse",
+            &commit("git add . && git commit -m x"),
+        );
+        assert_eq!(said, "", "{path}");
+        assert!(
+            claims().contains(&format!("\"path:{path}\"")),
+            "{}",
+            claims()
+        );
+    }
+    // An ignored one, by its path.
+    write("gen/A$B.class");
+    let out = crew(&a, &["claim", "gen/A$B.class", "--ack", &read_id(&a)]);
+    assert!(out.status.success(), "{out:?}");
+    // A folder so named is no file, nor is a name beside a real one.
+    write("$d/a.md");
+    for path in ["$d", "routes/posts.$id.tsx"] {
+        let out = crew(&a, &["claim", path, "--ack", &read_id(&a)]);
+        assert_eq!(out.status.code(), Some(3), "{path}: {out:?}");
+    }
+
+    // Its deletion is claimed too, by a run that holds nothing of it.
+    git(&a, &["add", "."]);
+    git(&a, &["commit", "--quiet", "-m", "add"]);
+    let out = crew(&a, &["release"]);
+    assert!(out.status.success(), "{out:?}");
+    git(&a, &["rm", "--quiet", route]);
+    let said = hook(&a, "claude-code", "PreToolUse", &commit("git commit -m x"));
+    assert_eq!(said, "");
+    assert!(
+        claims().contains(&format!("\"path:{route}\"")),
+        "{}",
+        claims()
+    );
+    // Committed, the file is in no tree: the run's next claim keeps it.
+    git(&a, &["commit", "--quiet", "-m", "delete"]);
+    write("next.md");
+    git(&a, &["add", "next.md"]);
+    let out = crew(&a, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(claims().contains("path:next.md"), "{}", claims());
+    assert!(
+        claims().contains(&format!("\"path:{route}\"")),
+        "{}",
+        claims()
     );
 }
 
@@ -777,6 +876,84 @@ fn an_unsure_cd_claims_nothing_and_a_failed_check_hides_no_refusal() {
     let said = hook(&main, "codex", "PreToolUse", &patch);
     assert!(is_deny("codex", &said), "{said}");
     assert!(said.contains("own:rules.txt"), "{said}");
+}
+
+// Guard of ticket 0139: only a command's first commit was checked.
+#[test]
+fn every_commit_of_a_command_is_checked_in_its_own_worktree() {
+    let main = folder("two-commits/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    let c = worktree(&main, "c");
+    hold_all(&a);
+    let claimed = |branch: &str, path: &str| {
+        events_of(&main, "claim").iter().any(|e| {
+            e["branch"] == branch
+                && e["resources"].as_array().is_some_and(|r| {
+                    r.iter()
+                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&format!(":{path}"))))
+                })
+        })
+    };
+    // Each harness's hook, fed `command` from the main checkout.
+    let said = |harness: &str, command: &str| match harness {
+        "claude-code" => hook(&main, harness, "PreToolUse", &bash_in(&main, command)),
+        "codex" => {
+            let input = codex_input(&main, "Bash", command);
+            hook(&main, harness, "PreToolUse", &input)
+        }
+        _ => {
+            let input = json!({
+                "conversation_id": "s",
+                "cwd": main.to_string_lossy(),
+                "command": command,
+            });
+            hook(&main, harness, "beforeShellExecution", &input)
+        }
+    };
+    let two = "git -C ../repo-b commit -am x && git -C ../repo-c commit -am y";
+
+    // Both free: it passes, and each worktree's claim is made.
+    fs::write(b.join("free.txt"), "by b\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(c.join("sub/keep.txt"), "by c\n").unwrap_or_else(|e| panic!("{e}"));
+    for harness in HARNESSES {
+        assert_eq!(said(harness, two), "", "{harness}");
+    }
+    assert!(claimed("b", "free.txt"));
+    assert!(claimed("c", "sub/keep.txt"));
+
+    // The second on a path `a` holds: denied, the first's claim standing.
+    fs::write(b.join("first.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(c.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    // The first in the main checkout, or passed over: its folder unknown,
+    // missing, or its check impossible.
+    let broken = worktree(&main, "broken");
+    fs::write(broken.join("shuyi-crew.ron"), "(not ron").unwrap_or_else(|e| panic!("{e}"));
+    for command in [
+        two,
+        "git commit -am x; cd ../repo-c && git commit -am y",
+        "cd - && git commit -am x; cd ABS && git commit -am y",
+        "git -C ../nowhere commit -am x; git -C ../repo-c commit -am y",
+        "git -C ../repo-broken commit -am x; git -C ../repo-c commit -am y",
+    ] {
+        let command = command.replace("ABS", &c.to_string_lossy().replace('\\', "/"));
+        // The harnesses share the reader: each is fed the first command.
+        let harnesses = if command == two {
+            &HARNESSES[..]
+        } else {
+            &HARNESSES[..1]
+        };
+        for harness in harnesses {
+            let said = said(harness, &command);
+            assert!(is_deny(harness, &said), "{harness} {command}: {said}");
+            assert!(
+                said.contains("own:rules.txt"),
+                "{harness} {command}: {said}"
+            );
+        }
+    }
+    assert!(claimed("b", "first.rs"));
 }
 
 /// A checkout of another clone is never checked from this one: its

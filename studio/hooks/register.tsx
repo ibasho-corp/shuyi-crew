@@ -34,7 +34,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, FailedLook, Install, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
+import type { Cli, FailedLook, Install, LongChat, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -66,6 +66,8 @@ import {
   REFUSED,
   asksAutoUpdate,
   atWork,
+  bandColumns,
+  bandRow,
   capLine,
   crewNeed,
   crewVersion,
@@ -77,7 +79,6 @@ import {
   hasSession,
   installArgv,
   isOlder,
-  landedLine,
   lastLine,
   levelInForce,
   levelLine,
@@ -89,7 +90,8 @@ import {
   snagDraft,
   whyClosed,
 } from './model'
-import { COMPACT_INSTRUCTIONS, compactsNow, isConductSkill } from './compact'
+import type { BandSegment } from './model'
+import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, asksForCompact, compactsNow, isConductSkill } from './compact'
 
 /** The pane's id, and the command that opens it. */
 const PANE = 'studio'
@@ -132,6 +134,7 @@ const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, fals
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
 const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
+const longChat = atom({ plugin: 'shuyi-studio', key: 'longChat' } as const, null, { shape: 'longChat-1' })
 const install = atom({ plugin: 'shuyi-studio', key: 'install' } as const, null, { shape: 'install-1' })
 const asksUpdates = atom({ plugin: 'shuyi-studio', key: 'asksAutoUpdate' } as const, false)
 
@@ -680,23 +683,48 @@ const PRESS_WAIT_MS = DROP_WAIT_MS
 let active: Cli | null = null
 /** Whether a conductor's compaction is under way, so a second turn's end asks for none. */
 let isCompacting = false
+/** How many turns' ends in a row the call failed at (0190). */
+let failures = 0
+/** Whether the chat was compacted since its last turn's end: its size reads stale until the next answer (0190). */
+let isJustCompacted = false
+
+/** The chat is under its point again, or was just compacted: the band's line goes (0190). */
+async function clearLongChat($: any): Promise<void> {
+  failures = 0
+  if ((await read($, longChat)) !== null) await update($, longChat, () => null)
+}
 
 /**
  * Compacts the conductor's chat (0122) at the end of a turn of its main
  * loop (`agentId` absent) once its context holds CONDUCTOR_COMPACT_TOKENS:
  * `/compact`'s call, on the main conversation alone. One that fails (a
- * turn already under way) is asked again at the next turn's end.
+ * turn already under way) is asked again at the next turn's end, and the
+ * band says so once it can't be counted on (0190, `asksForCompact`).
  */
 async function compactConductor($: any, agentId: string | undefined): Promise<void> {
   if (isCompacting || agentId !== undefined) return
   try {
-    if (!(await read($, isConductor))) return
+    // `/clear` drops the mark: a line left from before goes with it.
+    if (!(await read($, isConductor))) return await clearLongChat($)
     const usage = await $.session.usage()
-    if (!compactsNow(true, agentId, usage?.context?.tokens)) return
+    const wasJustCompacted = isJustCompacted
+    isJustCompacted = false
+    if (wasJustCompacted) return
+    if (!compactsNow(true, agentId, usage?.context?.tokens)) return await clearLongChat($)
     isCompacting = true
-    await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+    let error: string | null = null
+    try {
+      const done = await $.session.compact({ instructions: COMPACT_INSTRUCTIONS })
+      // A hook's veto leaves the chat as long as it was.
+      if (done?.skip !== undefined) error = String(done.skip)
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    }
+    if (error === null) return await clearLongChat($)
+    failures += 1
+    if (asksForCompact(error, failures)) await update($, longChat, (now: LongChat | null) => now ?? 'said')
   } catch {
-    // A turn under way: the next turn's end asks again.
+    // The size or the mark didn't read: the next turn's end asks again.
   } finally {
     isCompacting = false
   }
@@ -705,6 +733,18 @@ async function compactConductor($: any, agentId: string | undefined): Promise<vo
 /** Set as `session.start` finds the root, before its awaits, so a second start opens nothing twice. */
 let isStarting = false
 let hasOpenedPane = false
+
+/** A part of the row of pieces that takes no press (0179): a dot, a state's count or "N of M landed". */
+function rowText(Text: any, part: BandSegment, i: number) {
+  if (part.kind === 'dot') return <Text key={`dot-${i}`} color={COLOR[part.run.state]}>{part.text}</Text>
+  if (part.kind !== 'count') return <Text key="landed" dimColor>{part.text}</Text>
+  return (
+    <Text key={`count-${part.state}`}>
+      <Text color={COLOR[part.state]}>{part.text}</Text>
+      {part.words}
+    </Text>
+  )
+}
 
 // Every hook is registered here, at the top of `register` (0108): a hook
 // registered in another's body declares `$`, `e` and `next` again, which
@@ -746,11 +786,23 @@ export const register: Register = on => {
     return done
   })
 
+  // The chat was compacted, by Claude Code, the person or the mod (0190):
+  // the band's line goes, and the next turn's end asks for no second one.
+  // A `precompute` changes nothing yet, and a sub-agent's is its own.
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    if (active === null || e.agentId !== undefined || e.trigger === 'precompute' || done.skip !== undefined) return done
+    isJustCompacted = true
+    await clearLongChat($)
+    return done
+  }).catch(($, e, next) => next(e))
+
   // A session that ran the conduct skill is the conductor (0122): typed
   // `/conduct`, the Skill tool's, or the plugin's `shuyi-studio:conduct`.
+  // The mark stays with the chat, so a resume brings it back (0190).
   on('skill.prompt', async ($, e, next) => {
     const prompted = await next(e)
-    if (active !== null && isConductSkill(e.skill)) await update($, isConductor, () => true)
+    if (active !== null && isConductSkill(e.skill)) await update($, isConductor, () => true, { lasts: 'transcript' })
     return prompted
   })
 
@@ -849,9 +901,18 @@ export const register: Register = on => {
           <Button key="install" plain label={`Update Shuyi Crew to ${target}`} onPress={onInstall} />
         </Box>
       ) : null
+    // The conductor's chat is past its point and the mod can't compact it (0190).
+    const longRow =
+      (await read($, longChat)) === 'said' && (await read($, isConductor)) ? (
+        <Box key="long-chat" flexDirection="row">
+          <Text color={COLOR.waiting}>{LONG_CHAT_LINE} </Text>
+          <Button key="hide-long-chat" plain label="Hide" onPress={() => update($, longChat, () => 'hidden' as const)} />
+        </Box>
+      ) : null
     if (state.crew !== 'runs') {
-      if (installing === null && isHidden) return next(e)
-      return crewRow ?? next(e)
+      const shown = installing === null && isHidden ? null : crewRow
+      if (longRow === null) return shown ?? next(e)
+      return shown === null ? longRow : <Box flexDirection="column">{[longRow, shown]}</Box>
     }
     const askRow = (await read($, asksUpdates)) ? (
       <Box key="updates" flexDirection="row">
@@ -874,7 +935,7 @@ export const register: Register = on => {
         </Text>
       </Box>
     ) : null
-    const notes = [crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
+    const notes = [longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
     // No course, no piece (0110): the band counts nothing, so draws only
     // its notes.
     if (now === null || !hasPieces(now)) {
@@ -883,18 +944,19 @@ export const register: Register = on => {
       return notes.length === 1 && only !== undefined ? only : <Box flexDirection="column">{notes}</Box>
     }
     const asks = needsYou(now)
+    // One row, never wider than the band (0179).
+    const row = bandRow(now, bandColumns(e.props.bodyColumns, e.viewport?.columns), true)
+    if (row.length === 0 && notes.length === 0) return next(e)
     const dots = (
       <Box key="dots" flexDirection="row">
-        {now.runs.map((run: Run, i: number) => (
-          <Text key={`dot-${i}`} color={COLOR[run.state]}>
-            ●
-          </Text>
-        ))}
-        <Text dimColor> {landedLine(now)} </Text>
-        {asks > 0 && (
-          <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
-            <Text color={COLOR['needs-you']}>✋ {asks} needs you</Text>
-          </Button>
+        {row.map((part, i) =>
+          part.kind === 'pill' ? (
+            <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
+              <Text color={COLOR['needs-you']}>{part.text}</Text>
+            </Button>
+          ) : (
+            rowText(Text, part, i)
+          ),
         )}
       </Box>
     )
@@ -940,13 +1002,15 @@ export const register: Register = on => {
       return <Text dimColor>{why}</Text>
     }
     const cap = capLine(now.cap)
-    const head = (
-      <Box flexDirection="row" justifyContent="space-between">
-        <Box flexDirection="column">
+    // The goal is never in the limit's row (0199): however long, it wraps
+    // on the pane's whole width, under the caption and the limit.
+    const head = now.goal === null && cap === null ? null : (
+      <Box key="header" flexDirection="column">
+        <Box key="caption" flexDirection="row" justifyContent="space-between" flexWrap="wrap" columnGap={2}>
           {now.goal !== null && <Text dimColor>Today's goal</Text>}
-          {now.goal !== null && <Text bold>{now.goal}</Text>}
+          {cap !== null && <Text dimColor wrap="wrap">{cap}</Text>}
         </Box>
-        {cap !== null && <Text dimColor>{cap}</Text>}
+        {now.goal !== null && <Text key="goal" bold wrap="wrap">{now.goal}</Text>}
       </Box>
     )
     const asks = needsYou(now)
@@ -965,18 +1029,15 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {head}
           <Box flexDirection="row">
-            {now.runs.map((run: Run, i: number) =>
-              atDesk(run) ? (
-                <Button key={`open-${run.item}`} plain label={runName(run)} onPress={() => press($, run, 'terminal', canOpen)}>
-                  <Text color={COLOR[run.state]}>●</Text>
+            {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
+              part.kind === 'dot' && atDesk(part.run) ? (
+                <Button key={`open-${part.run.item}`} plain label={runName(part.run)} onPress={() => press($, part.run, 'terminal', canOpen)}>
+                  <Text color={COLOR[part.run.state]}>{part.text}</Text>
                 </Button>
               ) : (
-                <Text key={`dot-${i}`} color={COLOR[run.state]}>
-                  ●
-                </Text>
+                rowText(Text, part, i)
               ),
             )}
-            <Text dimColor> {landedLine(now)}</Text>
           </Box>
           {whyLine}
           {now.groups.map((g, i) => (

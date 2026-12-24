@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0154 — A file whose name holds a shell character can be claimed
@@ -59,13 +59,13 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A commit of a staged file `routes/posts.$slug.tsx` through the
+- [x] A commit of a staged file `routes/posts.$slug.tsx` through the
       hook is claimed under its real path and passes (a test).
-- [ ] `git add "tickets/open/$t.md" && git commit`, no file so named,
+- [x] `git add "tickets/open/$t.md" && git commit`, no file so named,
       still claims no `$t` path, and `claim` of such a path alone is
       still refused (0128's tests pass unchanged in what they assert of
       it).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -73,11 +73,34 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`claim` asks git, with literal pathspecs, whether a path holding `$`, a
+backtick or `%…%` is a file of the worktree: in its index, on its disk
+(ignored or not), or in `HEAD`, so that a staged deletion is one. It
+refuses only a path that is none of those, for every writer, and its text
+now says what to do for a new file of that name: create it first.
+
+- **A file not yet written.** The edit hook only checks (`claim::check`),
+  which never refused such a name, so writing a new `posts.$slug.tsx`
+  passes. By the commit the file exists and is claimed. Only `claim
+  <path>` of a file that isn't there is refused.
+- **A stored claim** is let go of only when no worktree of the clone has
+  the file and neither `HEAD`'s nor the branch's history names it. This is
+  wider than `claim`'s own check: a sub-agent's claim is its parent's
+  while its file is in the sub-agent's worktree, and a deletion the run
+  committed leaves the file in no tree. Where git can't say, the claim
+  stays.
+- `live.rs` needed no change. `docs/live-state.md` says the rule.
+- The changelog's line is in `changelog/0154.md`, not `CHANGELOG.md`, so
+  open pull requests don't clash on it; 0206 collects these files at the
+  release.
+- 0128's test of the refusal claimed real, staged files of such names,
+  which this ticket allows: it now claims the same names with no file
+  there, and asserts the same.
+
+Guard: `a_real_file_named_with_a_shell_character_is_claimed_and_kept` in
+`crates/shuyi-crew/tests/hook.rs`, and 0128's two tests beside it.
+
+Coordinated: told 0135, 0139, 0150, 0176, 0179, 0190, 0198, 0199, 0201 and 0202 before the first edit
+Coordinated: 0139 (each adds its own test to `tests/hook.rs`; no shared piece, so no order)
+
+Follow-ups: none

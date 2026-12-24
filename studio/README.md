@@ -131,7 +131,8 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   end of the conductor's own turn (`hooks/compact.ts`), never a worker's
   or a sub-agent's (ticket 0122). The Claude desktop app refuses that
   call today. Claude Code's own auto-compaction does the job at about
-  that size; if you set a larger window, type `/compact` yourself.
+  that size; with a larger window, the band says once the chat is past
+  400K, and you type `/compact` yourself.
 - **`plugin.json`, `mcp.json` and `hooks/codex.json`**, Codex's
   manifest, its MCP server and its hooks ([*In Codex*](#in-codex)).
 - **`.cursor-plugin/plugin.json` and `hooks/grok-build.json`**, Grok

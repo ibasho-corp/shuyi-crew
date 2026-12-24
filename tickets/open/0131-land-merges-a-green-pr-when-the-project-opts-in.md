@@ -80,6 +80,14 @@ until the pull request merges or closes, so the next item rebases on a
 line (ticket 0114), and a draft is never merged by `land`, so the draft
 stays the enforcement.
 
+**Either order with 0211:** 0211 lets finished items run their CI side by
+side on a project with `land.host_checks`, where a push takes no land
+lock. There the merge step takes the lock right before `land.pr_ready`
+and lets go of it once the merge is settled, held or refused, so where
+this ticket says the lock stays pushed, it is let go of instead. If 0211
+is done, this ticket builds that; if not, 0211 moves it. Without the
+field, the lock is as this ticket says.
+
 **0185 shares `land.pr_ready`** (2026-12-21): its `shuyi-crew pr
 <item>` gives the one-line verdict on a run's pull request, from this
 command and the run's worker. This ticket doesn't wait for it.
