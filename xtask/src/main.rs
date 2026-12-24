@@ -47,6 +47,9 @@ usage:
   cargo xtask tickets footprint <NNNN> [--dir <tickets dir>]
       the ticket's `**Touches:**` paths and the exclusive resources they
       write, as footprint v1 JSON: this repository's `footprint`
+  cargo xtask tickets item <NNNN> [--dir <tickets dir>]
+      the ticket's text and acceptance boxes, as item v1 JSON: this
+      repository's `context.item`
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
@@ -468,6 +471,9 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
+        ["item", id] if is_id(id) => {
+            tickets::item(&dir, id).map(|a| (vec![a.value.to_string()], a.warnings, true))
+        }
         ["resources"] => {
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)
