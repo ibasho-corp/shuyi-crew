@@ -44,8 +44,12 @@ on the tickets that change a published crate or the Studio it ships.
    passes on the version PR's merge commit on `main`, and so does the run
    of Shuyi Engine's commands at the engine's `main`
    (`engine-profile.yml`, ticket 0002), run by hand (*Run workflow*) on
-   that commit, as the nightly run is older than it. These two are what
-   gate a release; nothing a pinning project does is.
+   that commit, as the nightly run is older than it. No entry is left
+   out of it: `git ls-tree -r --name-only <commit> changelog/` prints
+   nothing. A file it names landed after the collection, so its code
+   ships in this release: another PR moves the entry into the section,
+   not tagged yet, and that PR's merge commit is the one released. These
+   checks are what gate a release; nothing a pinning project does is.
 3. **Publish** both crates from `main`, the planner first, as ticket
    0005 did (`cargo publish -p shuyi-crew-plan`, then
    `cargo publish -p shuyi-crew`). This is Nick's, with his own

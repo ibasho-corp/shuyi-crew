@@ -182,8 +182,8 @@ fn parts(id: &str, text: &str) -> Result<Vec<(&'static str, Vec<String>)>, Vec<S
     }
     let mut parts: Vec<(&'static str, Vec<String>)> = Vec::new();
     let mut errors = Vec::new();
-    for (at, line) in text.lines().enumerate() {
-        let line = line.trim_end();
+    for (at, whole) in text.lines().enumerate() {
+        let line = whole.trim_end();
         let number = at + 1;
         if line.starts_with('#') {
             let Some(heading) = HEADINGS.into_iter().find(|h| *h == line) else {
@@ -211,7 +211,8 @@ fn parts(id: &str, text: &str) -> Result<Vec<(&'static str, Vec<String>)>, Vec<S
         // An entry is a `- ` item and the indented lines that go on with it.
         let goes_on = !lines.is_empty() && (line.is_empty() || line.starts_with("  "));
         if line.starts_with("- ") || goes_on {
-            lines.push(line.to_owned());
+            // Word for word: two spaces at a line's end are a line break.
+            lines.push(if line.is_empty() { line } else { whole }.to_owned());
         } else if !line.is_empty() {
             errors.push(format!(
                 "its line {number}, `{line}`, is in no entry; start an entry with `- ` and \
@@ -315,7 +316,13 @@ pub fn collect(root: &Path, version: &str) -> Result<usize, Vec<String>> {
     }
     let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let written = written.join(ending) + ending;
-    std::fs::write(&path, written).map_err(|e| vec![format!("{FILE} can't be written: {e}")])?;
+    // Whole or not at all: a write that fails midway leaves the changelog.
+    let new = root.join(format!("{FILE}.new"));
+    if let Err(e) = std::fs::write(&new, written).and_then(|()| std::fs::rename(&new, &path)) {
+        // The error to report is the write's.
+        let _ = std::fs::remove_file(&new);
+        return Err(vec![format!("{FILE} can't be written: {e}")]);
+    }
 
     let left: Vec<String> = entries
         .iter()

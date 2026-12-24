@@ -244,7 +244,7 @@ fn collect_writes_the_section_by_heading_and_id_and_removes_the_files() {
     entry(
         &dir,
         "0006.md",
-        "### Shuyi Studio\n\n- Draws\n  it (0006).\n\n### `shuyi-crew`\n\n- Says it (0006).\n",
+        "### Shuyi Studio\n\n- Draws  \n  it (0006).\n\n### `shuyi-crew`\n\n- Says it (0006).\n",
     );
     entry(&dir, "0005.md", "### Shuyi Studio\n\n- Fits (0005).\n");
     entry(
@@ -265,7 +265,7 @@ fn collect_writes_the_section_by_heading_and_id_and_removes_the_files() {
 ### Shuyi Studio
 
 - Fits (0005).
-- Draws
+- Draws  
   it (0006).
 
 ";
