@@ -129,24 +129,24 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With each awaited call of `refresh` in turn never settling, a later
+- [x] With each awaited call of `refresh` in turn never settling, a later
       tick reads and draws a new course's goal (a test each).
-- [ ] A late answer of a refresh that was given up changes nothing (a
+- [x] A late answer of a refresh that was given up changes nothing (a
       test).
-- [ ] With `root` removed during the session, the pane shows the clone's
+- [x] With `root` removed during the session, the pane shows the clone's
       course again with no press; with no checkout of that clone left, it
       says that the folder is gone and shows no other project's (a test
       each).
-- [ ] `/studio` starts a read, also while another hangs (a test).
-- [ ] Each of the five reasons gives its own line with the reading's age;
+- [x] `/studio` starts a read, also while another hangs (a test).
+- [x] Each of the five reasons gives its own line with the reading's age;
       one failed read alone gives none; "unchanged" answers never do; the
       line goes with the next good read (a test each).
-- [ ] No line shows a path, an id or a branch.
-- [ ] Crew replaced by a newer version during the session: the band says
+- [x] No line shows a path, an id or a branch.
+- [x] Crew replaced by a newer version during the session: the band says
       that Studio is older, and no longer once they match (a test).
-- [ ] In a repository without a `shuyi-crew.ron` nothing runs
+- [x] In a repository without a `shuyi-crew.ron` nothing runs
       (`AGENTS.md` rule 6).
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 ## Tests required
@@ -158,6 +158,37 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
+Done as scoped. The bounds are counted in the timer's ticks, so no awaited
+call can hold them: a refresh is given up after 25 s, and the line comes
+after 30 s without a good read.
+
+Choices a reader wouldn't expect:
+
+- A folder counts as gone when it holds neither `shuyi-crew.ron` nor
+  `.git`, so an emptied folder that a removed worktree left behind is gone
+  too. The same clone is told by git's common folder, noted at the start.
+- A usage window whose hand-off hangs is waited for by one refresh only;
+  the later ones read without it, so the pane goes on.
+- On another day than today the line gives the day too: "Dec 22, 21:10".
+  After a reload of the plugin the time isn't known, and it says "earlier".
+- The last failure is shown by `/studio crew`, beside 0191's looks.
+- `docs/studio-hooks.md` needed no change.
+- The tests' 5 s timer now waits for the test; it rang without end before.
+
+The removed worktree, tried in a real Claude Code 2.1.353 session with a
+small probe plugin: once the worktree is removed, every run started in it
+is rejected with `ENOENT: ... uv_spawn '...shuyi-crew.exe'`. So the old
+refresh, which kept its folder, would have failed at each tick, silently.
+That fits the engine chat, but what its folder was is still not known. The
+pane itself was tested with the plugin test kit, not watched in the app.
+
+The checks run here: the Studio tests, fmt and the ticket lint; the full
+Rust suite, with clippy and cargo-deny, runs in the pull request's CI, as
+no Rust changed.
+
+Guard: 23 tests of `studio/tests/pane.test.tsx` marked (0197), each failing
+on the `register.tsx` before this change: every awaited call of a refresh
+left open in turn, the late answer, the folder gone, the five reasons and
+the replaced Crew.
+
+Follow-ups: none
