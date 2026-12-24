@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0206 — Two changelog entries never conflict
@@ -128,24 +128,25 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A test merges two branches, each with its own ticket's entry, with
+- [x] A test merges two branches, each with its own ticket's entry, with
       no conflict, and `git diff --name-only` of the two shares no path.
-- [ ] `collect` turns three entries under two headings into one section
+- [x] `collect` turns three entries under two headings into one section
       in the order above, leaves `## Unreleased` empty and first, removes
       the three files, and the result passes 0071's lint.
-- [ ] `collect` changes nothing when it refuses.
-- [ ] The files that were on `main` before this ticket pass the lint
+- [x] `collect` changes nothing when it refuses.
+- [x] The files that were on `main` before this ticket pass the lint
       unchanged, and `collect`, run on a copy of this branch, puts each
       of their entries in the section and leaves no file behind.
-- [ ] `docs/releasing.md` names `collect` as a step, and an open release
+- [x] `docs/releasing.md` names `collect` as a step, and an open release
       ticket names it too.
-- [ ] The lint fails on each case above and passes each corrected twin.
-- [ ] Nothing is left under `## Unreleased` on this branch, and each
+- [x] The lint fails on each case above and passes each corrected twin.
+- [x] Nothing is left under `## Unreleased` on this branch, and each
       entry that was there is in its ticket's file, unchanged.
-- [ ] No open ticket's `Touches:` names `CHANGELOG.md` but a release's.
-- [ ] `xtask/tests/skills.rs` fails, naming the file and 0206, when
+- [x] No open ticket's `Touches:` names `CHANGELOG.md` but a release's.
+- [x] `xtask/tests/skills.rs` fails, naming the file and 0206, when
       `work-ticket` no longer says where the entry goes.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass (the whole suite on the pull
+      request's CI; here fmt, clippy, xtask's tests and the ticket lint).
 
 ## Tests required
 
@@ -156,8 +157,31 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
-back, or `Guard: none, <why>`.)*
+A ticket's changelog entry is `changelog/<NNNN>.md`. `cargo xtask
+changelog collect <version>` makes the release's section of them, and the
+ticket lint checks the files, an empty `## Unreleased` and the open
+tickets' `Touches:` lines. The five entries under `## Unreleased` (0139,
+0145, 0176, 0190, 0191) moved to their files unchanged. The six files
+already on `main` pass as they were, and a trial `collect 0.3.1` on this
+branch put all eleven entries in the section and left no file.
+
+Choices a reader wouldn't expect:
+
+- The headings a file may use are a fixed list, `shuyi-crew`,
+  `shuyi-crew-plan`, then Shuyi Studio, which is also their order in a
+  section. A new part is added to `HEADINGS` in `xtask/src/changelog.rs`.
+- The lint also refuses a file named for an id no ticket has, and each
+  `- ` item, not only the file, names its ticket.
+- `collect` also refuses when `changelog/` is empty or an entry is still
+  under `## Unreleased`, so a release can't leave one out unseen.
+- 0210 waits on 0206 and on 0211, as the course's conductor asked.
+
+A branch in flight with its entry still in `CHANGELOG.md` conflicts there
+once more, or the lint names it: the entry moves to its file then.
+
+Guard: `cargo xtask ticket-lint` fails an entry under `## Unreleased` and
+an open ticket whose `Touches:` names `CHANGELOG.md`; the test
+`two_branches_entries_merge_without_a_conflict` merges two entries; and
+`xtask/tests/skills.rs` fails when `work-ticket` loses the entry's place.
+
+Follow-ups: none
