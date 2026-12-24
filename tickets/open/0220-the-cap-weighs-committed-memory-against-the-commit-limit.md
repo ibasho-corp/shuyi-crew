@@ -1,0 +1,80 @@
+---
+id: "0220"
+title: "On Windows the cap weighs a worker's committed memory against the room under the commit limit, and its resident memory against free memory, so a need measured in one is no longer divided into the other"
+type: feature
+milestone: "0.4.0"
+model: opus-5.6 / gpt-6.1-sol
+effort: medium
+status: todo
+blocked_by: []
+nick_input: none
+completed:
+---
+
+# 0220 — The cap weighs committed memory against the commit limit
+
+## Context
+
+0187 measured a worker of this repository
+([`docs/research/0187-worker-memory.md`](../../docs/research/0187-worker-memory.md)):
+at its peak a cold build has 4307 MiB resident and 9344 MiB committed. Its
+rule takes the committed figure when it is much the higher, since Windows
+refuses memory at the commit limit whatever is still free, so
+`shuyi-crew.ron` sets `memory_mib: 12288`.
+
+`cap` divides the machine's free physical memory by that number. With
+32 GiB free it now fits 2 workers here, though 4 at once ran their builds
+in 12.3 GiB of free memory and left 21 GiB under the commit limit. Each
+figure should be weighed against its own limit.
+
+0189 learns the need from resident samples, so with one number it and
+0187's can't agree; whichever of the two tickets lands second fits the
+other's fields.
+
+## Nick input
+
+None.
+
+## Scope
+
+**Touches:** `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/tests/cap.rs`, `shuyi-crew.ron`, `docs/shuyi-crew-ron.md`, `changelog/0220.md`
+
+**In:**
+- An optional `session.commit_mib` in `shuyi-crew.ron`. Where it is set,
+  on Windows, the cap has a fourth quotient: the room under the commit
+  limit, with what the running workers have committed added back as 0188
+  does for memory, divided by it. The lowest quotient still wins, and
+  `shuyi-crew cap` prints the line and says when it binds.
+- Without the field, or where the system has no commit limit to read, the
+  cap is as today.
+- This repository sets `memory_mib: 5888` and `commit_mib: 12288`, both
+  0187's.
+
+**Out (do not do):**
+- Learning either number (0189), or measuring again.
+- Changing `SessionNeed::DEFAULT`.
+- Linux's and macOS's own limits.
+
+## Implementation steps
+
+1. The reading: the commit total and limit from `GetPerformanceInfo`, as
+   0187's script reads them.
+2. The quotient, its line in `cap`, and the field.
+3. This repository's two numbers, and the docs.
+
+## Acceptance criteria
+
+- [ ] With 0187's figures (37098 MiB free, 56885 MiB under the commit
+      limit, no worker running) the cap's memory quotient is 6 and its
+      commit quotient 4.
+- [ ] A `shuyi-crew.ron` without `commit_mib` gives the same cap and the
+      same output as before.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- The two criteria above, on given figures and not the machine's.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket.)*
