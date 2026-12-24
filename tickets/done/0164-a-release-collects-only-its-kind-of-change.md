@@ -197,6 +197,8 @@ change.
 - **What asked for either program:** the template and `write-ticket`
   don't. Of the 0.3.1 tickets, only 0134 names them, in a step that lets
   their row stay `ToVerify`, so nothing there was relaxed.
+- **Its changelog entry is `changelog/0164.md`**, which 0206 collects at
+  the release.
 - **For 0135**, done since and so not edited: this is a rule Nick gave in
   chat, guarded by the lint and the phrase tests.
 

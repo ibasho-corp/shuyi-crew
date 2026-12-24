@@ -34,9 +34,6 @@ section (`docs/releasing.md`).
   the Claude desktop app, says so in one line above the prompt: type
   `/compact` to shorten it. The mod still knows the conductor's chat
   after a resume (0190).
-- The `conduct` skill keeps a course for a release to that release's kind
-  of change: a polish or fix found while it runs goes under the next
-  patch release, unless it blocks the release (0164).
 
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
