@@ -9,17 +9,29 @@
 //! Where the build is missing it says so on standard error and runs itself;
 //! where a file under `crew.sources` is newer than the build it says so and
 //! runs the build anyway. Each line names `crew.build`, the command that
-//! builds it. `--version`, the help and `studio` are never handed off: they
+//! builds it.
+//!
+//! A hook (`hook <harness> <event>`) differs twice (ticket 0138). It goes
+//! by the folder its input names, not the process's: a harness starts it
+//! where the session was opened. And no build can block a tool call: a
+//! stale one isn't run (this program answers), and one that fails in any
+//! way ends in exit 0 with a line on standard error, since a harness reads
+//! a hook's exit 2 as a refusal. Every other call goes by the process's
+//! folder, so a caller names a folder by starting it there.
+//!
+//! `--version`, the help and `studio` are never handed off: they
 //! answer for the `shuyi-crew` that was installed.
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::SystemTime;
 
 use serde::Deserialize;
 
 use crate::config::FILE;
+use crate::hook;
 
 /// Set on the build a hand-off starts, so it never hands off again.
 pub const GUARD: &str = "SHUYI_CREW_HANDED_OFF";
@@ -56,6 +68,13 @@ pub fn is_own(words: &[&str]) -> bool {
         words.first(),
         None | Some(&("--version" | "-V" | "--help" | "-h" | "help" | "studio"))
     )
+}
+
+/// Whether `words` are a hook's call, which must never fail (ticket 0138):
+/// `hook ...`, or `stop-hook`, `hook claude-code Stop`'s old name.
+fn is_hook(words: &[&str]) -> bool {
+    let words = words.strip_prefix(&["--verbose"]).unwrap_or(words);
+    matches!(words.first(), Some(&("hook" | "stop-hook")))
 }
 
 /// The nearest folder at or above `start` holding a `shuyi-crew.ron`.
@@ -146,7 +165,20 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
     if is_own(&words) {
         return None;
     }
-    let root = project_root(&std::env::current_dir().ok()?)?;
+    let input = if is_hook(&words) {
+        // Not a hook's words: this program says so, and exits 0.
+        if words.first() == Some(&"hook") && words.len() != 3 {
+            return None;
+        }
+        // Too long or unreadable, it can't be handed on: this program says so.
+        Some(hook::input().as_ref().ok()?)
+    } else {
+        None
+    };
+    let folder = input
+        .and_then(|bytes| hook::folder_named(bytes))
+        .or_else(|| std::env::current_dir().ok())?;
+    let root = project_root(&folder)?;
     let crew = crew_at(&root)?;
     let me = std::env::current_exe().ok()?;
     match plan(&root, &crew) {
@@ -161,7 +193,21 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
             None
         }
         Plan::Run { build, .. } if same_file(&build, &me) => None,
+        Plan::Run { stale: true, .. } if input.is_some() => {
+            eprintln!(
+                "shuyi-crew: this checkout's own build ({}) is older than its sources: \
+                 `{}` rebuilds it; the installed shuyi-crew {} answers this hook",
+                crew.path,
+                crew.build,
+                env!("CARGO_PKG_VERSION")
+            );
+            None
+        }
         Plan::Run { build, stale } => {
+            if let Some(input) = input {
+                run_hook(&build, &crew, args, input);
+                return Some(ExitCode::SUCCESS);
+            }
             if stale {
                 eprintln!(
                     "shuyi-crew: this checkout's own build is older than its sources: \
@@ -187,6 +233,60 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
     }
 }
 
+/// Runs the hook `args` in `build` on `input`: prints its answer when that
+/// is a whole JSON object, and says on standard error how the build failed
+/// when it did. It returns whatever the build's end, so the caller exits 0.
+fn run_hook(build: &Path, crew: &Crew, args: &[String], input: &[u8]) {
+    let (answer, failed) = match hook_output(build, args, input) {
+        Err(e) => (Vec::new(), Some(format!("didn't run: {e}"))),
+        Ok(out) => {
+            let is_empty = out.stdout.iter().all(u8::is_ascii_whitespace);
+            let is_whole = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                .is_ok_and(|v| v.is_object());
+            let failed = if !out.status.success() {
+                Some(format!("failed ({})", out.status))
+            } else if !is_empty && !is_whole {
+                Some("printed an answer that is no whole JSON object".to_owned())
+            } else {
+                None
+            };
+            (if is_whole { out.stdout } else { Vec::new() }, failed)
+        }
+    };
+    if let Some(how) = failed {
+        eprintln!(
+            "shuyi-crew: this checkout's own build {} {how}: that blocks nothing; `{}` rebuilds it",
+            build.display(),
+            crew.build
+        );
+    }
+    // A harness that stopped listening is no failure of the hook's.
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(&answer).and_then(|()| stdout.flush());
+}
+
+/// What `build` prints and how it ends, given `args` and `input` on its
+/// standard input. Its standard error is this process's.
+fn hook_output(
+    build: &Path,
+    args: &[String],
+    input: &[u8],
+) -> std::io::Result<std::process::Output> {
+    let mut child = Command::new(build)
+        .args(args)
+        .env(GUARD, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    std::thread::scope(|scope| {
+        // Written beside the read, so neither pipe fills; a build that
+        // ends without reading its input breaks this one, which is fine.
+        scope.spawn(move || stdin.map(|mut pipe| pipe.write_all(input)));
+        child.wait_with_output()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +306,20 @@ mod tests {
         }
         for words in [&["status", "--pane"][..], &["hook", "claude-code", "Stop"]] {
             assert!(!is_own(words), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn a_hook_is_known_by_both_its_names() {
+        for words in [
+            &["hook", "claude-code", "Stop"][..],
+            &["stop-hook"],
+            &["--verbose", "hook", "codex", "PreToolUse"],
+        ] {
+            assert!(is_hook(words), "{words:?}");
+        }
+        for words in [&["status", "--pane"][..], &["journal", "--handoff"], &[]] {
+            assert!(!is_hook(words), "{words:?}");
         }
     }
 

@@ -6,12 +6,16 @@
 //!   0075): what it waits for, what it needs of Nick, whether it is parked.
 //! - [`footprint`]: a ticket's `**Touches:**` paths, each mapped through
 //!   [`RESOURCES`].
+//! - [`item`]: a ticket's text and its acceptance boxes, as `item` v1
+//!   (ticket 0150), for `shuyi-crew context`.
 //! - [`resources`]: which of [`RESOURCES`] some paths write.
 //! - [`sessions`]: which ticket each of the harness's sessions works, and
 //!   whether it is done, for `shuyi-crew announce` (ticket 0066).
 //! - [`wait`]: `wait-landed`, which returns when named tickets land or
 //!   are dropped, for a session that waits on an overlap (ticket 0076),
 //!   and `watch-own`, a session's watch on its own pull request (0113).
+//! - [`mod@ready`]: `pr-ready`, whether a branch's pull request can be
+//!   merged now, for `shuyi-crew pr` (ticket 0185).
 //!
 //! A ticket's footprint is its writer's estimate, read from the
 //! `**Touches:**` line of its Scope: the files, folders or globs it
@@ -26,6 +30,7 @@ use serde_json::{Value, json};
 use crate::ticket::Hold;
 use crate::ticket_lint::{self, Ticket};
 
+pub mod ready;
 pub mod sessions;
 pub mod wait;
 
@@ -446,6 +451,115 @@ pub fn footprint(tickets: &Path, root: &Path, id: &str) -> Result<Answer<Value>,
         }),
         warnings,
     })
+}
+
+/// The sections of a ticket's body that [`item`] gives as its text.
+const ITEM_SECTIONS: &[&str] = &["Context", "Scope", "Implementation steps", "Tests required"];
+
+/// The section whose boxes are a ticket's acceptance.
+const ACCEPTANCE: &str = "Acceptance criteria";
+
+/// Ticket `id` under `tickets` as `shuyi-crew/item/v1`
+/// (`docs/schemas/item.v1.json`), this repository's `context.item`: its
+/// title, its [`ITEM_SECTIONS`] as the text, and each box of its
+/// acceptance criteria as one line, its mark left out. What that section
+/// says outside its boxes stays in the text. A ticket its branch has
+/// already moved to `done/` answers too: a run resumed to land it still
+/// asks for its pack.
+pub fn item(tickets: &Path, id: &str) -> Result<Answer<Value>, String> {
+    let all = read_all(tickets)?;
+    let ticket = all
+        .get(id)
+        .ok_or_else(|| format!("no ticket {id} in {}", tickets.display()))?;
+    let mut text = Vec::new();
+    let mut acceptance = Vec::new();
+    for (heading, lines) in sections(&ticket.body) {
+        let kept = if heading == ACCEPTANCE {
+            let (boxes, rest) = boxes(&lines);
+            acceptance.extend(boxes);
+            if rest.iter().all(|l| l.trim().is_empty()) {
+                continue;
+            }
+            rest
+        } else if ITEM_SECTIONS.contains(&heading) {
+            lines
+        } else {
+            continue;
+        };
+        text.push(format!("## {heading}\n\n{}", kept.join("\n").trim()));
+    }
+    let mut warnings = Vec::new();
+    if acceptance.is_empty() {
+        warnings.push(format!(
+            "{} has no box under `## {ACCEPTANCE}`: its acceptance is empty",
+            ticket.name
+        ));
+    }
+    Ok(Answer {
+        value: json!({
+            "title": title_of(ticket),
+            "text": text.join("\n\n"),
+            "acceptance": acceptance,
+        }),
+        warnings,
+    })
+}
+
+/// The `## ` sections of a ticket's body, in order, each its heading and
+/// its lines. A `## ` line inside a fenced code block is no heading.
+fn sections(body: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut found: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut fence: Option<&str> = None;
+    for line in body.lines() {
+        let start = line.trim_start();
+        if let Some(open) = fence {
+            if start.starts_with(open) {
+                fence = None;
+            }
+        } else if let Some(heading) = line.strip_prefix("## ") {
+            found.push((heading.trim(), Vec::new()));
+            continue;
+        } else {
+            fence = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+        }
+        if let Some((_, lines)) = found.last_mut() {
+            lines.push(line);
+        }
+    }
+    found
+}
+
+/// The boxes (`- [ ]`, `- [x]`) at the left margin of `lines`, each
+/// joined into one line with the indented lines that continue it, and the
+/// lines that are part of none.
+fn boxes<'a>(lines: &[&'a str]) -> (Vec<String>, Vec<&'a str>) {
+    let mut boxes: Vec<String> = Vec::new();
+    let mut rest = Vec::new();
+    let mut in_box = false;
+    for &line in lines {
+        let opened = ["- [ ] ", "- [x] ", "- [X] "]
+            .iter()
+            .find_map(|mark| line.strip_prefix(mark));
+        if let Some(first) = opened {
+            boxes.push(first.trim().to_owned());
+            in_box = true;
+        } else if line.trim().is_empty() {
+            // A blank line ends no box: an indented one may continue it.
+            if !in_box {
+                rest.push(line);
+            }
+        } else if let Some(last) = boxes
+            .last_mut()
+            .filter(|_| in_box && line.starts_with([' ', '\t']))
+        {
+            last.push(' ');
+            last.push_str(line.trim());
+        } else {
+            in_box = false;
+            rest.push(line);
+        }
+    }
+    (boxes, rest)
 }
 
 /// The resources `paths` write, as `commands.resources` answers

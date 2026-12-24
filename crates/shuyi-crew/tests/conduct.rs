@@ -176,14 +176,16 @@ fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
 }
 
 /// An `overlap` (ticket 0126) wakes the conductor (`tests/watch.rs`,
-/// `an_overlap_ends_watch_until_event`), and the table says what it does: tell both runs, pause nothing; the resume line runs a pass
-/// first, and the brief says what a worker told of one does.
+/// `an_overlap_ends_watch_until_event`), and the table says what it
+/// does: tell the runs at work, never one that only waits (ticket 0205),
+/// pause nothing; the resume line runs a pass first, and the brief says what a worker told of one does.
 #[test]
-fn the_table_tells_both_runs_of_an_overlap_and_resumed_runs_hear_of_theirs() {
+fn the_table_tells_the_runs_at_work_of_an_overlap_and_resumed_runs_hear_of_theirs() {
     let table = flat(&read(&skill().join("references/journal-events.md")));
     assert!(
         table.contains("| `overlap` between two runs of your course")
-            && table.contains("Nothing is paused. Tell both runs"),
+            && table.contains("Nothing is paused. Tell each of the two runs that is at work")
+            && table.contains("One that only waits is never told (ticket 0205)"),
         "no row for `overlap`"
     );
     let steps = flat(&read(&skill().join("SKILL.md")));
@@ -479,7 +481,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
         Role::Worker,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let brief = |pull_request: bool| {
+    let brief_of = |pull_request: bool, side_by_side: bool| {
         flat(&worker_brief(
             Place {
                 item: "0007",
@@ -492,10 +494,12 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
                 ended: None,
                 given: None,
                 pull_request,
+                side_by_side,
             },
             &launch,
         ))
     };
+    let brief = |pull_request: bool| brief_of(pull_request, false);
 
     let by_pr = brief(true);
     for never in [
@@ -522,6 +526,23 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     // A worker that ends while its landing is queued says so (0195).
     let queued = "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits lock";
     assert!(by_pr.contains(queued), "{by_pr}");
+    assert!(!by_pr.contains("side by side"), "{by_pr}");
+
+    // Where the host runs the checks nobody waits for the lock (0211).
+    let side = brief_of(true, true);
+    for want in [
+        "then `shuyi-crew land 0007 --ack R<n>` as soon as it is reported",
+        "never wait for another item or its pull request",
+        "if none is open from your branch, open it at once",
+        "Wait for that pull request's checks",
+        "Exit 0 here is a push, not a landing",
+        "--waits merge --why",
+    ] {
+        assert!(side.contains(want), "no `{want}` in:\n{side}");
+    }
+    for never in ["land lock", "--waits lock", "queued"] {
+        assert!(!side.contains(never), "`{never}` in:\n{side}");
+    }
 
     let local = brief(false);
     assert!(
@@ -621,6 +642,7 @@ fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
                     ended,
                     given: None,
                     pull_request,
+                    side_by_side: false,
                 },
                 &launch,
             );
@@ -712,7 +734,7 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
         "Launch nothing for it, and never journal it `landed` before the merge",
         // The merge is seen at the next command, closed on the tip's proof,
         // and its lines are the conductor's to send.
-        "The merge itself wakes nobody (0134)",
+        "The merge itself journals nothing of the item (0134)",
         "never close it from the pull request's state alone",
         "On one that lands by pull request nobody has, whoever wrote the `finish`",
     ] {

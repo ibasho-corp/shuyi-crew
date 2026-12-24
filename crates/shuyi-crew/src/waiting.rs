@@ -3,7 +3,9 @@
 //! merges, or until the land lock is its to take. Such a run takes no
 //! worker slot and isn't offered again; its claims are held as before.
 //! Whose turn at the lock it is comes from the queue the journal holds and
-//! a look at the lock ([`crate::land::look`]) that changes nothing.
+//! a look at the lock ([`crate::land::look`]) that changes nothing. Where
+//! items land side by side (ticket 0211) nobody waits for it: each such run
+//! has work again, its `land` ([`left_to_land`]).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -63,8 +65,10 @@ impl Waiting {
 
 /// The open runs of `events` that only wait, in the order they started,
 /// the lock not looked at yet. Those whose start is in `over` have waited
-/// for a pull request that ended unmerged: they have work again.
-pub fn of(events: &[Event], over: &BTreeSet<String>) -> Vec<Waiting> {
+/// for a pull request that ended unmerged: they have work again. So have
+/// those that say they wait for the lock where items land `side_by_side`
+/// ([`left_to_land`]).
+pub fn of(events: &[Event], over: &BTreeSet<String>, side_by_side: bool) -> Vec<Waiting> {
     open_starts(events)
         .into_iter()
         .filter(|s| !over.contains(&s.id))
@@ -75,6 +79,9 @@ pub fn of(events: &[Event], over: &BTreeSet<String>) -> Vec<Waiting> {
                 return None;
             };
             let waits_for = waits(events, s)?;
+            if side_by_side && waits_for == Waits::Lock {
+                return None;
+            }
             Some(Waiting {
                 item: item.clone(),
                 start: s.id.clone(),
@@ -135,6 +142,8 @@ pub struct Turn {
 /// problem's, a refused claim's) is passed over, at work or not. While the
 /// lock is held, only the run it is held for can go on: one whose own push
 /// has it, and whose session ended with its merge no longer to come.
+///
+/// [`left_to_land`] is the queue where items land side by side.
 pub fn turns(
     events: &[Event],
     waiting: &[Waiting],
@@ -176,13 +185,9 @@ pub fn turns(
             if waits_for(&s.id) != Some(Waits::Lock) {
                 return None;
             }
-            // One that says it waits and never queued stands where it said.
-            let said = || {
-                events.iter().rposition(
-                    |e| matches!(&e.kind, Kind::Finish { start: Some(f), .. } if *f == s.id),
-                )
-            };
-            queued.or_else(said).map(|at| (at, false, turn))
+            queued
+                .or_else(|| finished_at(events, s))
+                .map(|at| (at, false, turn))
         })
         .collect();
     queue.sort_by_key(|(at, at_work, _)| (*at, *at_work));
@@ -191,4 +196,38 @@ pub fn turns(
         .take_while(|(_, at_work, _)| !at_work)
         .map(|(_, _, turn)| turn)
         .collect()
+}
+
+/// Where in `events` `start`'s run last ended: one that says it waits for
+/// the lock and never queued stands there in the queue.
+fn finished_at(events: &[Event], start: &Event) -> Option<usize> {
+    events
+        .iter()
+        .rposition(|e| matches!(&e.kind, Kind::Finish { start: Some(f), .. } if *f == start.id))
+}
+
+/// The runs that ended waiting for the lock, on a project whose items land
+/// side by side (ticket 0211), where nobody waits for it: each is offered
+/// again, all at once, the first queued first, less an item of `held`.
+pub fn left_to_land(events: &[Event], held: &BTreeSet<String>) -> Vec<Turn> {
+    let mut queue: Vec<(usize, Turn)> = open_starts(events)
+        .into_iter()
+        .filter(|s| waits(events, s) == Some(Waits::Lock))
+        .filter_map(|s| {
+            let (Kind::Start { parent: None, .. }, Some(branch), Some(item)) =
+                (&s.kind, &s.branch, start_item(s))
+            else {
+                return None;
+            };
+            let at = queued_at(events, s).or_else(|| finished_at(events, s))?;
+            let turn = Turn {
+                item: item.clone(),
+                start: s.id.clone(),
+                branch: branch.clone(),
+            };
+            (!held.contains(item)).then_some((at, turn))
+        })
+        .collect();
+    queue.sort_by_key(|(at, _)| *at);
+    queue.into_iter().map(|(_, turn)| turn).collect()
 }

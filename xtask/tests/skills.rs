@@ -15,11 +15,26 @@
 //!   keeps a `Waited on by:` line and tells each waiter when it lands,
 //!   the waiter watches GitHub itself only when no publisher acks, and a
 //!   false start announces again;
+//! - the merge verdict (ticket 0185): the conductor says a pull request is
+//!   ready only on `shuyi-crew pr`, and relays the watcher's lines after a
+//!   merge in the same turn;
 //! - Nick's standing rules (ticket 0135): `CodeRabbit`'s free plan and no
 //!   usage-based pricing, the main chat, a ticket written off the
 //!   conductor's chat, a follow-up that is a written ticket, and a rule
 //!   given in chat that goes into the repository. `AGENTS.md` is read
-//!   for these too.
+//!   for these too;
+//! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
+//!   feature in a minor, a breaking change in a major;
+//! - the changelog entry (ticket 0206): `work-ticket` sends it to the
+//!   ticket's own `changelog/<NNNN>.md`, so two never conflict;
+//! - Nick's desktop-first rule (ticket 0164), in `AGENTS.md`: Codex and
+//!   Grok Build tickets wait for his word;
+//! - a run that only waits isn't messaged (ticket 0205): the announce step
+//!   and the conductor name who, the exceptions, and what it is told when
+//!   it is resumed;
+//! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
+//!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
+//!   engine's profile say their host runs the checks.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -31,6 +46,7 @@ use std::path::Path;
 const AGENTS: &str = "AGENTS.md";
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
 const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
+const JOURNAL_EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
 /// The step `shuyi-crew announce --step` prints.
 const ANNOUNCE_STEP: &str = "crates/shuyi-crew/src/announce_step.md";
@@ -54,9 +70,95 @@ const OWN_MERGE: &str = "the watch on its own merge of ticket 0113";
 /// Why a phrase of one of Nick's standing rules is kept.
 const STANDING: &str = "Nick's standing rules, ticket 0135,";
 
+/// Nick's versioning rule, word for word in the three texts.
+const VERSIONS: &str = "polish and fixes ship in a patch release, features in a minor, breaking \
+                        changes in a major";
+/// Why the versioning rule is kept.
+const RELEASE_KINDS: &str = "Nick's versioning rule, ticket 0164,";
+/// Why the desktop-first rule is kept.
+const DESKTOP_FIRST: &str = "Nick's desktop-first rule, ticket 0164,";
+
+/// Why a phrase on the runs that only wait is kept.
+const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
+
+/// Why the place of a changelog entry is kept.
+const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
+
+/// Why finished items never wait for another's pull request.
+const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
+
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
+    (
+        AGENTS,
+        "Finished tickets run their CI side by side: each is pushed and gets its pull request as          soon as it is done, and only the merge keeps an order",
+        SIDE_BY_SIDE,
+    ),
+    (
+        CONDUCT,
+        "Finished items run their CI side by side: never hold a finished item back for another's          pull request",
+        SIDE_BY_SIDE,
+    ),
+    (
+        ANNOUNCE_STEP,
+        "**A run that only waits is sent nothing** (`left_out` with the reason `waiting`)",
+        WAITING,
+    ),
+    (
+        ANNOUNCE_STEP,
+        "read that branch, write against it and land second",
+        WAITING,
+    ),
+    (
+        ANNOUNCE_STEP,
+        "before a follow-up or a `[shuyi-landed]`, a peer that only waits is sent nothing, \
+         except one that said it waits for your item to land",
+        WAITING,
+    ),
+    (
+        CONDUCT,
+        "**A run that only waits isn't messaged** (ticket 0205)",
+        WAITING,
+    ),
+    (
+        CONDUCT,
+        "The exceptions are what only it can act on, and you resume it on purpose: its turn at \
+         the land lock, its pull request closed or failing, a conflict it must merge before it \
+         can land, a change another run needs in its branch, or the user's word.",
+        WAITING,
+    ),
+    (
+        CONDUCT,
+        "and so is a run that only waited (ticket 0205): it is told of each overlap still open \
+         that names it",
+        WAITING,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "**isn't messaged by any row below**, unless the event is one only it can act on",
+        WAITING,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "Tell each of the two runs that is at work",
+        WAITING,
+    ),
+    (AGENTS, VERSIONS, RELEASE_KINDS),
+    (WRITE_TICKET, VERSIONS, RELEASE_KINDS),
+    (CONDUCT, VERSIONS, RELEASE_KINDS),
+    (
+        AGENTS,
+        "no Codex or Grok Build ticket is started or holds a release until Nick says so. What \
+         already works there stays, and removing it is his call.",
+        DESKTOP_FIRST,
+    ),
+    (
+        WORK_TICKET,
+        "writes its changelog entry in a file of its own, `changelog/<NNNN>.md`, never in \
+         `CHANGELOG.md`",
+        CHANGELOG_ENTRY,
+    ),
     (WORK_TICKET, RULE, MERGE_ORDER),
     (WORK_TICKET, AGREED_DRAFT, AGREED_ORDER),
     (CONDUCT, AGREED_DRAFT, AGREED_ORDER),
@@ -296,7 +398,14 @@ fn of<'a>(list: &[(&str, &'a str, &'a str)], file: &str) -> Vec<(&'a str, &'a st
 fn the_skills_keep_the_rules_tickets_rest_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut failures = Vec::new();
-    for file in [AGENTS, WORK_TICKET, CONDUCT, WRITE_TICKET, ANNOUNCE_STEP] {
+    for file in [
+        AGENTS,
+        WORK_TICKET,
+        CONDUCT,
+        JOURNAL_EVENTS,
+        WRITE_TICKET,
+        ANNOUNCE_STEP,
+    ] {
         let text = fs::read_to_string(root.join(file))
             .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
         failures.extend(missing(file, &text, &of(PHRASES, file)));
@@ -347,6 +456,102 @@ fn a_standing_rule_removed_is_named_with_its_file_and_0135() {
     }
 }
 
+/// Each of ticket 0164's phrases, taken out of its own file's text, is
+/// named with the file and the ticket.
+#[test]
+fn a_rule_of_0164_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, why)| [RELEASE_KINDS, DESKTOP_FIRST].contains(why))
+        .collect();
+    assert_eq!(kept.len(), 4);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0164"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// Each of ticket 0205's phrases, taken out of its own file's text, is
+/// named with the file and the ticket.
+#[test]
+fn a_rule_of_0205_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES.iter().filter(|(_, _, w)| *w == WAITING).collect();
+    assert_eq!(kept.len(), 8);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0205"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// Either sentence of ticket 0211's rule, taken out of its own file's text,
+/// is named with the file and the ticket.
+#[test]
+fn a_rule_of_0211_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, w)| *w == SIDE_BY_SIDE)
+        .collect();
+    assert_eq!(kept.len(), 2);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0211"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// The two projects that land side by side still say so (ticket 0211):
+/// without the field their finished items queue one behind another again.
+#[test]
+fn this_repository_and_the_engines_profile_say_their_host_runs_the_checks() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in ["shuyi-crew.ron", "docs/profiles/shuyi-engine.ron"] {
+        let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(
+            text.lines().any(|l| l.trim() == "host_checks: true,"),
+            "{file} no longer has `host_checks: true`: {SIDE_BY_SIDE} keeps it there"
+        );
+    }
+}
+
+/// `work-ticket` without the place of the entry is named, with 0206.
+#[test]
+fn the_changelog_entrys_place_removed_is_named_with_its_file_and_0206() {
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, why)| *why == CHANGELOG_ENTRY)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let (file, phrase, why) = kept[0];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let without = squash(&text).replace(&squash(phrase), "");
+    let found = missing(file, &without, &[(phrase, why)]);
+    assert_eq!(found.len(), 1);
+    for part in [WORK_TICKET, "0206"] {
+        assert!(found[0].contains(part), "{part} not in {}", found[0]);
+    }
+}
+
 #[test]
 fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
     let text = "On a me too, the second is a draft.\n   An agreement that leaves neither \
@@ -367,4 +572,48 @@ fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
                 .to_owned()
         ]
     );
+}
+
+/// The rules of ticket 0185, each on a page of the conduct skill.
+const VERDICT: [(&str, &str); 9] = [
+    (
+        CONDUCT,
+        "run `shuyi-crew pr <item>` in the same turn, right before the message, and say it only on `ready`",
+    ),
+    (
+        CONDUCT,
+        "Never judge it from checks, comments or reviews you read yourself, nor from an earlier answer",
+    ),
+    (CONDUCT, "withdraw the ask in one line"),
+    (
+        CONDUCT,
+        "Tell the user each of them **in the same turn**, unasked, \"still ready\" too",
+    ),
+    (
+        CONDUCT,
+        "those lines are a fresh verdict, so run no `pr` for them",
+    ),
+    (
+        CONDUCT,
+        "the lines of your first `status` or `step` after a compaction or a restart",
+    ),
+    (CONDUCT, "Its checks ran before #161 and did not run again."),
+    (
+        EVENTS,
+        "| `pull-requests` (the watcher answered for the course's open pull requests; ticket 0185) |",
+    ),
+    (EVENTS, "Tell the user each line in the same turn"),
+];
+
+/// The conduct skill's page on each event.
+const EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
+
+#[test]
+fn the_conductor_says_ready_only_on_crews_verdict_and_relays_a_merges_lines() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (file, phrase) in VERDICT {
+        let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let lost = missing(file, &text, &[(phrase, "ticket 0185")]);
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
+    }
 }

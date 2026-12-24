@@ -24,13 +24,25 @@ course with the `conduct` skill.
 1. **One ticket = one branch = one PR**, worked from `tickets/open/`
    with the `work-ticket` skill. The PR moves the ticket to
    `tickets/done/`.
+   **Finished tickets run their CI side by side: each is pushed and gets
+   its pull request as soon as it is done, and only the merge keeps an
+   order** (Nick, 2026-12-23; ticket 0211, `land.host_checks`).
 2. **No unticketed work.** Found something else to do? Write a ticket
    (`write-ticket` skill). A standing rule Nick gives in chat is work
    too: it goes into the repository by a ticket, to a check, a hook, a
    mod or guarded text, in that order, and never only into an agent's
    memory (ticket 0135).
+   **A release collects only its kind of change** (Nick, 2026-12-20;
+   ticket 0164): polish and fixes ship in a patch release, features in a
+   minor, breaking changes in a major, and there is no major until Nick
+   declares 1.0. A ticket's `change` says its kind, and the ticket lint
+   holds its milestone and each release ticket to it.
 3. **Parked stays parked.** A ticket whose title starts with `Parked:`
    is not started until Nick unparks it.
+   **The Claude desktop app comes first** (Nick, 2026-12-23; ticket
+   0164): no Codex or Grok Build ticket is started or holds a release
+   until Nick says so. What already works there stays, and removing it is
+   his call.
 4. **It knows no game and no engine.** No dependency on any crate of
    Shuyi Engine (`deny.toml` bans each by name), no parsing of
    `shuyi.ron`, of Rust or of asset files. A project is reached only

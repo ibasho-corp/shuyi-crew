@@ -70,6 +70,8 @@ struct Pr {
     oid: Option<String>,
     /// Whether it merged (`state` `MERGED`), not only closed.
     merged: bool,
+    /// When it merged, in seconds since the Unix epoch, when `gh` gave it.
+    merged_at: Option<u64>,
 }
 
 /// Finds the runs of other clones on `origin` and fetches their branches
@@ -230,6 +232,11 @@ fn read_listing(listed: &str) -> (BTreeMap<String, String>, Vec<(String, String)
 /// `upstream`), so a pull request counts only when its head's repository
 /// is `origin`'s: a fork's branch isn't on `origin`.
 fn prs(root: &Path, state: &str) -> Result<(Vec<Pr>, bool), String> {
+    prs_within(root, state, deadline::get().network_git)
+}
+
+/// [`prs`], read within `secs`.
+fn prs_within(root: &Path, state: &str, secs: u64) -> Result<(Vec<Pr>, bool), String> {
     let url = git::text(root, &["remote", "get-url", REMOTE])?;
     let repo = repo_of(&url);
     let limit = PR_LIMIT.to_string();
@@ -241,32 +248,17 @@ fn prs(root: &Path, state: &str) -> Result<(Vec<Pr>, bool), String> {
         "--limit",
         &limit,
         "--json",
-        "number,url,state,headRefName,headRefOid,headRepository,headRepositoryOwner",
+        "number,url,state,mergedAt,headRefName,headRefOid,headRepository,headRepositoryOwner",
     ];
     let name = format!("`gh pr list --state {state}`");
     let name = name.as_str();
-    let mut command = Command::new("gh");
-    command
-        .args(args)
-        .current_dir(root)
-        .env("GH_PROMPT_DISABLED", "1")
-        .stdin(Stdio::null());
-    let out = deadline::output(&mut command, deadline::get().network_git, name)?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let line = err.lines().map(str::trim).find(|l| !l.is_empty());
-        return Err(format!(
-            "{name} failed: {}",
-            line.unwrap_or("no reason given")
-        ));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = gh(root, &args, secs, name)?;
     let (prs, count) = parse_prs(&text, &repo).map_err(|e| format!("{name} {e}"))?;
     Ok((prs, count < PR_LIMIT))
 }
 
 /// The merged and closed pull requests whose head is a branch on `origin`,
-/// each with its head's commit, by the one `gh pr list --state closed` read
+/// each with its head's commit and its merge's time, by the one `gh pr list --state closed` read
 /// (ticket 0183: this clone's runs whose pull request merged at their tip;
 /// ticket 0195: those whose pull request closed unmerged).
 pub fn ended_prs(root: &Path) -> Result<Vec<crate::merged::EndedPr>, String> {
@@ -279,6 +271,7 @@ pub fn ended_prs(root: &Path) -> Result<Vec<crate::merged::EndedPr>, String> {
                 branch: pr.branch,
                 url: pr.url,
                 merged: pr.merged,
+                merged_at: pr.merged_at,
             })
         })
         .collect())
@@ -296,7 +289,142 @@ pub fn open_branches(root: &Path) -> Result<BTreeSet<String>, String> {
     Ok(open.into_iter().map(|pr| pr.branch).collect())
 }
 
-/// `gh pr list --json number,url,state,headRefName,headRefOid,
+/// What `origin`'s host says of the base and its pull requests (ticket
+/// 0185); each `None` when it couldn't be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Host {
+    /// The base's tip.
+    pub base: Option<String>,
+    /// Each branch of `origin` with an open pull request, and its `#<n>`.
+    pub open: Option<BTreeMap<String, String>>,
+    /// The pull requests into the base last seen merged or closed.
+    pub ended: Option<Vec<Ended>>,
+}
+
+/// A pull request into the base, whoever's, that merged or closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// Its number.
+    pub number: u64,
+    /// Whether it merged.
+    pub merged: bool,
+    /// When it ended, as the host writes it (UTC, so its order is time's).
+    pub at: String,
+}
+
+impl Ended {
+    /// `#161 merged`, or `#161 closed`.
+    pub fn text(&self) -> String {
+        let how = if self.merged { "merged" } else { "closed" };
+        format!("#{} {how}", self.number)
+    }
+}
+
+impl Host {
+    /// This look, with `before`'s answer where it has none.
+    pub fn or(self, before: &Self) -> Self {
+        Self {
+            base: self.base.or_else(|| before.base.clone()),
+            open: self.open.or_else(|| before.open.clone()),
+            ended: self.ended.or_else(|| before.ended.clone()),
+        }
+    }
+}
+
+/// Looks at the host of `origin` for `main`. The tip is read last, so it is
+/// never older than a merge the lists have.
+pub fn host(root: &Path, main: &str) -> Host {
+    if !git::has_remote(root, REMOTE).unwrap_or(false) {
+        return Host::default();
+    }
+    let secs = deadline::get().network_git;
+    let ended = ended_into(root, main, secs).ok();
+    let open = open_prs(root, secs).ok();
+    let name = format!("refs/heads/{main}");
+    let base = git::text(root, &["ls-remote", REMOTE, &name])
+        .ok()
+        .and_then(|listed| read_listing(&listed).0.remove(main));
+    Host { base, open, ended }
+}
+
+/// Each branch of `origin` with an open pull request and its `#<n>`, read
+/// within `secs`: an error when the list may be cut.
+pub fn open_prs(root: &Path, secs: u64) -> Result<BTreeMap<String, String>, String> {
+    let (open, complete) = prs_within(root, "open", secs)?;
+    if !complete {
+        return Err(format!("`gh pr list` gave {PR_LIMIT} open pull requests"));
+    }
+    Ok(open
+        .into_iter()
+        .map(|pr| {
+            let number = pr.url.rsplit(['/', '#']).next().unwrap_or_default();
+            (pr.branch, format!("#{number}"))
+        })
+        .collect())
+}
+
+/// The pull requests into `main` that ended, the last updated first, from
+/// any branch or fork.
+fn ended_into(root: &Path, main: &str, secs: u64) -> Result<Vec<Ended>, String> {
+    let repo = repo_of(&git::text(root, &["remote", "get-url", REMOTE])?);
+    let endpoint = format!(
+        "repos/{repo}/pulls?state=closed&base={main}&sort=updated&direction=desc&per_page=50"
+    );
+    let jq = "[.[] | {number, merged_at, closed_at}]";
+    let out = gh(
+        root,
+        &["api", &endpoint, "--jq", jq],
+        secs,
+        "`gh api pulls`",
+    )?;
+    parse_ended(&out)
+}
+
+/// [`ended_into`]'s answer read.
+fn parse_ended(text: &str) -> Result<Vec<Ended>, String> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        number: u64,
+        merged_at: Option<String>,
+        closed_at: Option<String>,
+    }
+    let rows: Vec<Row> = serde_json::from_str(text.trim())
+        .map_err(|e| format!("`gh api pulls` answered no list: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(Ended {
+                number: r.number,
+                merged: r.merged_at.is_some(),
+                at: r.closed_at.or(r.merged_at)?,
+            })
+        })
+        .collect())
+}
+
+/// What `gh args` prints in `root` within `secs`; `name` is how an error
+/// names it. The tests put their own `gh` in `SHUYI_CREW_GH`.
+fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, String> {
+    let program = std::env::var_os("SHUYI_CREW_GH").unwrap_or_else(|| "gh".into());
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(root)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(Stdio::null());
+    let out = deadline::output(&mut command, secs, name)?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let line = err.lines().map(str::trim).find(|l| !l.is_empty());
+        return Err(format!(
+            "{name} failed: {}",
+            line.unwrap_or("no reason given")
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `gh pr list --json number,url,state,mergedAt,headRefName,headRefOid,
 /// headRepository,headRepositoryOwner`'s answer read: the pull requests whose head's
 /// repository is `repo` (`<owner>/<repo>`, any case), and how many it
 /// listed in all.
@@ -334,6 +462,7 @@ fn parse_prs(text: &str, repo: &str) -> Result<(Vec<Pr>, usize), String> {
             url,
             oid: field(&["headRefOid"]).map(str::to_owned),
             merged: field(&["state"]).is_some_and(|s| s.eq_ignore_ascii_case("merged")),
+            merged_at: pr.get("mergedAt").and_then(crate::merged::seconds),
         });
     }
     Ok((prs, list.len()))
@@ -367,11 +496,12 @@ mod tests {
     #[test]
     fn only_a_pull_request_whose_head_is_on_origin_counts() {
         let text = r#"[
-            {"number": 7, "url": "https://github.com/o/r/pull/7", "state": "MERGED", "headRefName": "t1",
+            {"number": 7, "url": "https://github.com/o/r/pull/7", "state": "MERGED",
+             "mergedAt": "2026-12-24T03:50:12Z", "headRefName": "t1",
              "headRefOid": "c7", "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "O"}},
             {"number": 8, "url": "https://github.com/o/r/pull/8", "headRefName": "t2",
              "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "fork"}},
-            {"number": 9, "state": "CLOSED", "headRefName": "t3",
+            {"number": 9, "state": "CLOSED", "mergedAt": null, "headRefName": "t3",
              "headRepository": {"name": "r"}, "headRepositoryOwner": {"login": "o"}},
             {"number": 10, "headRefName": "t4", "headRepository": null}
         ]"#;
@@ -385,12 +515,14 @@ mod tests {
                     url: "https://github.com/o/r/pull/7".to_owned(),
                     oid: Some("c7".to_owned()),
                     merged: true,
+                    merged_at: Some(1_798_084_212),
                 },
                 Pr {
                     branch: "t3".to_owned(),
                     url: "#9".to_owned(),
                     oid: None,
                     merged: false,
+                    merged_at: None,
                 },
             ]
         );
@@ -407,6 +539,7 @@ mod tests {
             url: format!("#{branch}"),
             oid: oid.map(str::to_owned),
             merged: true,
+            merged_at: None,
         };
         let tips: BTreeMap<String, String> = [
             ("merged", "m1"),

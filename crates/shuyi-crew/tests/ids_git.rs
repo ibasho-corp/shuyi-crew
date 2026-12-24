@@ -735,6 +735,27 @@ fn ok(dir: &Path, args: &[&str]) -> String {
     stdout(&out)
 }
 
+/// Ticket 0211: where the host runs the checks and `land` names none of its
+/// own, the guard of reserved ids still runs, and refuses before the push.
+#[test]
+fn an_item_landing_side_by_side_with_an_unreserved_id_isnt_pushed() {
+    let root = folder("side-by-side");
+    let to = "PullRequest, host_checks: true";
+    let (_seed, one) = with_origin(&root, Some(&ron(to, None, true, None)));
+    ticket(&one, "tickets/open/0007-y.md");
+    commit(&one, "a ticket");
+    let out = crew(&one, &["land", "t-x"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("landing t-x failed at ids"), "{err}");
+    assert!(err.contains("ticket 0007"), "{err}");
+    let branch = ["ls-remote", "origin", "refs/heads/t-x"];
+    assert_eq!(git(&one, &branch), "");
+    ok(&one, &["id", "reserve", "ticket", "0007"]);
+    assert!(ok(&one, &["land", "t-x"]).starts_with("pushed t-x"));
+    assert_ne!(git(&one, &branch), "");
+}
+
 #[test]
 fn id_new_reserve_check_and_land_by_pull_request_against_a_bare_origin() {
     let root = folder("cli-origin");

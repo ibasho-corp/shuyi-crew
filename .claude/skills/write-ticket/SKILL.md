@@ -51,7 +51,9 @@ sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
      `work-ticket` skips a ticket whose line overlaps one in flight.
      Without it, an overlap can only be a `blocked_by`, which serializes
      the tickets, or nothing, which leaves the collision for the PR. Name
-     specific files: a broad glob collides with everything. It is an
+     specific files: a broad glob collides with everything. A changelog
+     entry is the ticket's own `changelog/<NNNN>.md`, never
+     `CHANGELOG.md`, which only a release names (0206). It is an
      estimate; the worker's report (3708) compares the actual footprint
      with it;
    - **Implementation steps**: a suggested plan, not a contract. The
@@ -67,6 +69,14 @@ sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
      write a split rule into the ticket: `tickets/README.md`'s
      *Splitting* holds for every ticket, and the implementer chooses the
      cut;
+   - `change` and `milestone` (`tickets/README.md`, *Releases*): Nick's
+     rule is that polish and fixes ship in a patch release, features in a
+     minor, breaking changes in a major. Choose the kind by what the
+     ticket changes, and write `change:` when its `type` doesn't already
+     say it (a `bug` is a `fix`, every other type a `feature`). A fix or
+     polish found during a course takes the next patch's milestone, never
+     the running minor's; a breaking change takes `Later`, as there is no
+     major until Nick declares 1.0;
    - `model` and `effort`: the template's pair and effort are the
      default for a worker. A cheaper pair or a higher effort is set per
      ticket only with its reason in Context (a prose-only change, a

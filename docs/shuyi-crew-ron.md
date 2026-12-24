@@ -94,6 +94,17 @@ on standard error and exits 0, doing nothing, but those that need none:
         // a pushed land lock runs it; without it, only origin is read
         // (docs/land.md, *The stale-lock rule*). Only by pull request.
         pr_state: Option<String>,
+        // Whether the pull request of the branch `{branch}` can be merged
+        // now (*The verdict of a pull request*, below; ticket 0185). Named,
+        // the watcher, `step` and `status` answer for the course's open
+        // pull requests; left out, `shuyi-crew pr` never says `ready`.
+        pr_ready: Option<String>,
+        // The project's host runs its checks on each pull request (ticket
+        // 0211): finished items land side by side, each pushed at once
+        // with no land lock, and `land` runs `checks` alone, if named,
+        // never `commands.checks` (docs/land.md, *Side by side*). Default
+        // false; refused with `LocalMain`.
+        host_checks: bool,
     ),
     // The ids the project numbers, each reserved before it is used
     // (docs/ids.md): `shuyi-crew id`, and `land`'s guard. Left out, the
@@ -131,6 +142,7 @@ on standard error and exits 0, doing nothing, but those that need none:
     // its default.
     deadlines: (
         network_git_secs: u64,  // a `push`, `fetch` or `ls-remote`, default 60
+        push_secs: u64,         // a push that runs your pre-push hook, default 1200
         command_secs: u64,      // a command that answers a question, default 600
         checks_secs: u64,       // a command that builds, default 3600
         lock_wait_secs: u64,    // the wait for the store's lock, default 120
@@ -155,7 +167,8 @@ What the program checks when it reads the file:
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
-  given, has `{block}`, `land.pr_state`, when given, `{branch}`, and
+  given, has `{block}`, `land.pr_state` and `land.pr_ready`, when given,
+  `{branch}`, and
   `context.item`, when given, `{id}`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
@@ -210,7 +223,7 @@ line (ticket 0018).
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
 | `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two); on a course without `--fill`, for the course's items and the running ones only | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
-| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock, exit 3, queued, and what frees it; [`land.md`](land.md) |
+| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks` (with `land.host_checks`, `land.checks` alone), each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock (never with `land.host_checks`), exit 3, queued, and what frees it; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
 | `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
@@ -225,6 +238,7 @@ line (ticket 0018).
 | `shuyi-crew claim --check <path>...` | `resources` | as `claim` | whether a claim would be granted, claiming nothing ([`live-state.md`](live-state.md)) |
 | `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
+| `shuyi-crew pr <item>` | `land.pr_ready`, `{branch}` the run's branch; nothing while its worker is at work | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>` or `needs a fix: <what>` |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 | `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
 
@@ -240,6 +254,39 @@ command, each path is its own resource and none is exclusive, so a claim
 is never refused, but while another branch holds a `path:` resource
 exclusively, which only an older version could claim
 ([`live-state.md`](live-state.md)).
+
+### The verdict of a pull request
+
+`land.pr_ready` (ticket 0185) prints, on its first line, one word and a
+reason:
+
+| Word | Means | The reason |
+|---|---|---|
+| `ready` | it can be merged now | a note to pass on, or nothing |
+| `pending` | it waits, and nobody has to do anything | on what |
+| `not-ready` | it needs a fix | which |
+
+A `pending` that waits on nothing but the host working out whether the
+branch merges has the word `settling` alone on the second line: after a
+merge, the watcher reads such a one again every few seconds, for 90 s at
+most. Shuyi Crew adds what only its journal knows (a run whose worker
+is at work, or ended without handing it back, is `waiting`), and never
+says `ready` for a command that failed, ran past `command_secs` or
+printed another word. Several may run at once, one per pull request, so
+the command changes nothing they share. Its standard error isn't kept: a
+failure's line has its last one.
+
+This repository's (`cargo xtask tickets pr-ready <branch>`) answers
+`ready` only with the pull request open and no draft, every check run and
+commit status passed or skipped and one of the code's own passed, the last
+`CodeRabbit` review asked for delivered or refused at its limit, no review
+thread unresolved, and no conflict **with the base as it is now**. GitHub
+works a merge out in the background, so its answer counts only when the
+pull request's test merge commit has the base's tip on `origin` as its
+first parent; for any other answer, `CONFLICTING` too, git merges the two
+in memory, and a conflict there is a fix while a clean merge is
+`settling`. Checks from before the base last moved count, with a note that
+says so.
 
 ### Standard error
 
@@ -404,7 +451,8 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   claimed before it started, or kept its claims after it finished) is a
   run too, `branch:<branch>`, taking no slot, so nothing a claim would
   refuse beside it is planned. So is a run that only waits, for its pull
-  request's merge or the land lock, under its own item (ticket 0195): it
+  request's merge or the land lock, under its own item (ticket 0195; with
+  `land.host_checks` nobody waits for the lock, ticket 0211): it
   isn't offered, and `plan` prints a `waiting` line for it on its text
   form. A `path:` resource held exclusively, which
   only an older version could claim, stops `plan` (exit 1) until its
@@ -498,6 +546,36 @@ why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).
 
+A running worker counts once (ticket 0188). It takes a slot, and the
+memory and disk it holds are no longer free, so they are added back
+before the division, each up to one session's need:
+
+```text
+21504 MiB free + 12288 MiB the running workers hold / 4096 MiB a session = 8
+```
+
+Here 4 workers hold 3 GiB each: 8 fit in all, so 4 more may start. One
+that holds less than its need keeps the rest set aside; one that holds
+more adds only its need. What a run holds is:
+
+- **memory:** the resident memory of the processes whose working folder
+  or program is in its worktree, and of what they started. A process is
+  the deepest worktree's, so one in a worktree inside the main checkout
+  is that worktree's alone, and its own folder wins over its parent's.
+  One that can't be read counts nothing.
+- **disk:** its worktree's size, without the worktrees inside it, when it
+  lies on the volume whose free disk is read. `plan`, `status`, `step`
+  and `cap` walk it, up to the need; the pane, which walks nothing, reads
+  what the last plan kept for the same volume. On Unix a sparse file
+  counts what is allocated to it and a file with several links counts
+  once; on Windows a file counts its length, so linked build output may
+  count twice, never past the need.
+
+A run that takes no slot adds nothing: an idle one, one that only waits
+for its merge or the land lock, one that waits for the user's sign-off
+with its slot freed. With no run, or when no process can be listed, the
+cap is what is free alone.
+
 ### The usage window
 
 Where the harness reports its subscription's usage window, the cap
@@ -561,13 +639,22 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 
 | What | Deadline |
 |---|---|
-| A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s push and fetches, `id`'s reservations) | `network_git_secs` |
-| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical` | `command_secs` |
+| A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s fetches, `id`'s reservations), but the next row's | `network_git_secs` |
+| A push that runs the project's pre-push hook: `land`'s and `push-main`'s, in a clone where git finds one (`core.hooksPath` counts). With no such hook they are the row above's, as is every push with `--no-verify` (ticket 0198) | `push_secs` |
+| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
 `land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md)).
 A git call that doesn't reach a remote has no deadline.
+
+A push under `push_secs` that has run for `network_git_secs` says once,
+on standard error, that the pre-push hook may still be running, and until
+when it is waited for. The error of a push that timed out ends with the
+field that set its limit. When it ran the hook, every process the hook
+started is stopped too, also one whose parent had ended; one that can't
+be stopped is named in the error, and so, on Linux and macOS in a terminal,
+is one that may be the hook's. A Ctrl-C stops such a push the same way.
 
 **What the error means.** A call that timed out didn't answer: what it
 would have said is unknown. It is in ticket 0013's "git can't answer"
@@ -581,8 +668,10 @@ anything:
 - A `release`, or the sweep's release of a run that is gone, a delete of
   which timed out releases nothing; the sweep keeps that run whole, its
   claims and its open starts, with a warning.
-- `land`'s push that timed out is one that may or may not have reached
-  `origin` ([`land.md`](land.md)).
+- `land`'s push and `push-main`'s that timed out may have reached
+  `origin` all the same, so `origin` is read once they are stopped: there,
+  the push is a success; not there, a failure; and when that can't be
+  read, it "may or may not have reached" `origin` ([`land.md`](land.md)).
 - In `plan`, an `items` or `conflicts` command that times out fails the
   plan. So does a `footprint` command until ticket 0018 holds such an
   item; then it is a footprint command that failed, which holds only its
@@ -601,6 +690,7 @@ project sets its own when its calls are slower.
 | Field | Default | Measured | Who, on what, when |
 |---|---|---|---|
 | `network_git_secs` | 60 | `ls-remote` 0.20–0.27 s, `fetch` of `main` 0.29–0.53 s, `push --dry-run` 0.90–1.47 s, a whole clone (the largest fetch, an `--unshallow`'s worst) 1.1 s (this repository) and 1.9 s (Shuyi Engine, 28 MiB); about 30 times the slowest | ticket 0024's agent, Nick's machine (Windows 11) to GitHub, this repository at 77aaaa0 and Shuyi Engine at 54df538, 2026-12-15 |
+| `push_secs` | 1200 | Shuyi Engine's pre-push hook (`gates --fast`): about 20 s on an idle machine, 60 to 90 s with six workers building; `land`'s five push steps stopped at 60 s took 67 to 120 s whole; ten times the slowest | Shuyi Engine's journal and its conductor's report, Nick's machine, 2026-12-23 |
 | `command_secs` | 600 | Shuyi Engine's `tickets ready` 2.7 s warm, 15.8 s with xtask's build; `tickets footprint` 0.7–0.9 s; `tickets conflicts` of two 0.7–1.0 s; `tickets doubt` 15.4–18.4 s; about 30 times the slowest | ticket 0024's agent, Nick's machine, Shuyi Engine at 54df538, 2026-12-15 |
 | `checks_secs` | 3600 | Shuyi Engine's `gates --fast` 9 s on a clean `main` (it runs what a diff needs); its CI's slowest test job 20 min 32 s (macOS) and its Windows test shards 10.5 min each; about 3 times the slowest | ticket 0024's agent: the gates on Nick's machine, the CI times from Shuyi Engine's run 49693236741 on `main`, 2026-12-15 |
 | `lock_wait_secs` | 120 | the lock's longest holder is a `claim`: 0.38–0.54 s whole with a local `origin`, plus a push to GitHub (0.90–1.47 s, above) for each exclusive resource; 120 s is two network deadlines, about what a claim whose push stalls held it for (the push, then the leased take-back of its ref). Since ticket 0059 no network call runs under the lock, so its holders are local and short; the bound is unchanged, and also bounds a claim's wait for a resource pending for its own holder in another process ([`live-state.md`](live-state.md#pending-claims)) | ticket 0024's agent, Nick's machine, this repository's release build on a scratch clone, 2026-12-15 |
@@ -623,7 +713,10 @@ commands shows here first, red in Shuyi Crew's CI only. A test keeps
 that it parses and reads as said below. The page links the file and
 copies none of it, so there is one profile to change (ticket 0085).
 
-It lands by pull request, with its checks alone: its `renumber`,
+It lands by pull request, side by side (`host_checks`, ticket 0211),
+with no check of `land`'s own, as its pre-push hook runs its quick gates;
+the engine's own file sets the field once it runs a release that has it.
+Its `renumber`,
 `regenerate` and `bless` are the engine's to write
 ([`land.md`](land.md), *Shuyi Engine's half*). Its context packs and
 `charter` take every section from the engine's own commands
@@ -642,7 +735,9 @@ nightly job says so in a notice and runs neither `footprint` nor
 
 Shuyi Crew plans its own tickets (ticket 0022): its root's
 [`shuyi-crew.ron`](../shuyi-crew.ron) names `cargo xtask tickets`
-commands and `AGENTS.md` rule 9's checks, and lands by pull request.
+commands and `AGENTS.md` rule 9's checks, and lands by pull request, side
+by side (`host_checks`, ticket 0211): `land` runs the format check and the
+ticket lint, and CI the rest.
 
 - `tickets ready` lists the ready tickets by `tickets/README.md`'s
   *Blockers*, or `No ticket is ready.`, leaving out a ticket another
@@ -658,6 +753,13 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   top of its Scope: the files, folders and globs it expects to change),
   each path mapped through the resources below. A ticket without the
   line has an empty footprint, with a warning, and `plan`'s note.
+- `tickets item <id>` is `context.item` (ticket 0150): the ticket in the
+  worktree it runs in as item v1
+  ([`schemas/item.v1.json`](schemas/item.v1.json)), its Context, Scope,
+  steps and tests as the text and each acceptance box as one line. A
+  ticket its branch has already moved to `tickets/done/` answers too, for
+  a run resumed to land it. The profile names no other `context` command,
+  so a pack's decisions, outlines and docs are the paths only.
 - `tickets resources` has two exclusive resources, each a closed enum
   and the schema generated from it, which two tickets adding a variant
   each both rewrite: `journal-schema` (`crates/shuyi-crew/src/store.rs`
@@ -700,7 +802,10 @@ few. Where the build isn't there, it says so on standard error, names
 `crew.build` (`cargo xtask crew`), and the installed one answers; where a
 file under `crew.sources` is newer than the build, it says the build is
 older than its sources, names the same command, and runs the older build.
-Run that command when it says so. The `cargo nextest` gate builds it too.
+Run that command when it says so. A hook differs (ticket 0138): it goes
+by the folder its input names, the installed one answers it where the
+build is stale, and it exits 0 however the build ends
+([`studio-hooks.md`](studio-hooks.md)). The `cargo nextest` gate builds it too.
 
 `cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
 `work-ticket` skill runs it to skip a ticket whose `**Touches:**`

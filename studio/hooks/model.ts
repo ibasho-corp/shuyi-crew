@@ -4,7 +4,7 @@
 // or a fixed label of the pane's own: the mod counts and lays out, and
 // holds no rule (ADR-0187 §6). It never draws a run's `item`, a key.
 
-import type { Cap, CrewState, FailedLook, Group, Reason, Run, RunState, Snapshot, Thread } from '../types'
+import type { Cap, CrewState, FailedLook, Failure, FailureKind, Group, OldReading, Reason, Run, RunState, Snapshot, Thread } from '../types'
 
 export type { Cap, Group, Run, RunState, Snapshot, Thread }
 
@@ -75,6 +75,60 @@ export function needsYou(snapshot: Snapshot): number {
   return Math.max(countStates(snapshot.runs)['needs-you'], snapshot.questions)
 }
 
+/** How a count of things that wait for the person is said, everywhere (0208): "1 needs you", "2 need you". */
+export function asksWords(count: number): string {
+  return stateCount('needs-you', count)
+}
+
+/** The legend's words after a state's count (0208): "at work", and "need you" but for one. */
+export function countedWords(state: RunState, count: number): string {
+  if (state === 'needs-you' && count !== 1) return 'need you'
+  return LEGEND.find(([s]) => s === state)?.[1] ?? state
+}
+
+/** A state's count in the legend's words: "3 at work", "2 need you". */
+export function stateCount(state: RunState, count: number): string {
+  return `${count} ${countedWords(state, count)}`
+}
+
+/** The pieces that need the person, in the board's order. */
+function asking(runs: readonly Run[]): Run[] {
+  return runs.filter(run => run.state === 'needs-you')
+}
+
+/**
+ * The piece the "needs you" button goes to next (0208): the first that
+ * needs the person after `last`, the one it last went to, in the board's
+ * order, starting again after the end. `last` counts from its place even
+ * once it needs nobody; one no longer on the board starts at the first.
+ * `arrived`, the one the last toast named, goes first while it still needs
+ * the person. Null where no piece does.
+ */
+export function nextAsking(runs: readonly Run[], last: string | null, arrived: string | null): Run | null {
+  const named = asking(runs).find(run => run.item === arrived)
+  if (named !== undefined) return named
+  const at = runs.findIndex(run => run.item === last)
+  return asking(runs.slice(at + 1))[0] ?? asking(runs)[0] ?? null
+}
+
+/**
+ * What the snapshot `now` newly asks of the person since `before` (0208):
+ * the toast's words, which point at the button as a toast takes no press,
+ * and the first piece that came, for the button's next press. Null where
+ * nothing new came. A question no new piece shows is said without a name.
+ */
+export function arrival(before: Snapshot, now: Snapshot): { item: string | null; text: string } | null {
+  const had = new Set(asking(before.runs).map(run => run.item))
+  const came = asking(now.runs).filter(run => !had.has(run.item))
+  const [first] = came
+  if (first === undefined && needsYou(now) <= needsYou(before)) return null
+  const who = first === undefined ? 'A question needs you' : came.length === 1 ? `${runName(first)} needs you` : `${came.length} pieces need you`
+  return { item: first?.item ?? null, text: `${who}: press "${asksWords(needsYou(now))}" above the message box.` }
+}
+
+/** What the "needs you" button says where a question waits and no piece on the board needs the person (0208). */
+export const NO_PIECE_ASKS = 'A question waits for you, but no piece on the map holds it.'
+
 /**
  * Whether a session is at work on `run` (0089): the snapshot's `at_work`,
  * read as yes from a CLI before it, which drew every piece as a person.
@@ -84,23 +138,25 @@ export function atWork(run: Run): boolean {
 }
 
 /**
- * The words a press on a snag's empty desk drafts in the prompt box
- * (0089): no session is at work on it to open. Named by its title, else
+ * The words a press on an empty desk drafts in the prompt box, as no
+ * session is at work on it to open: what went wrong with a snag (0089),
+ * else what the piece needs from the user (0173). Named by its title, else
  * its group, never its id.
  */
-export function snagDraft(run: Run): string {
-  return `What went wrong with ${runName(run)}?`
+export function emptyDeskDraft(run: Run): string {
+  return run.state === 'snag' ? `What went wrong with ${runName(run)}?` : `What do you need from me on ${runName(run)}?`
 }
 
 /**
  * Why a press on a desk opened nothing (0186), as the pane's line under
- * the map: no worker is at work on it; one is, but its session was never
- * recorded; or it was, and the app no longer lists it or refused to open
- * it. Names the piece by its title, else its group, never an id.
+ * the map: no worker runs on it, so the press drafted a question (0208);
+ * its session was never recorded; or it was, and the app no longer lists
+ * it or refused to open it. Names the piece by its title, else its group,
+ * never an id.
  */
 export function whyClosed(run: Run): string {
   const name = runName(run)
-  if (!atWork(run)) return `${name}: no worker is at work on it right now, so nothing opens.`
+  if (!atWork(run)) return `${name}: its worker isn't running, so there is nothing to open. A question about it is in the message box.`
   if (!hasSession(run)) return `${name}: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here.`
   return `${name}: its worker can't be opened, as the app no longer lists its session or refused to open it.`
 }
@@ -131,6 +187,76 @@ export function hasPieces(snapshot: Snapshot): boolean {
 /** The band's words: "3 of 13 landed". */
 export function landedLine(snapshot: Snapshot): string {
   return `${countStates(snapshot.runs).landed} of ${snapshot.runs.length} landed`
+}
+
+/** One drawn piece of the band's row (0179), its spaces in its text. */
+export type BandSegment =
+  | { kind: 'dot'; run: Run; text: string }
+  | { kind: 'count'; state: RunState; text: string; words: string }
+  | { kind: 'landed'; text: string }
+  | { kind: 'pill'; text: string }
+
+/** The band's width in columns where the surface gives none: the narrowest it is drawn for, 240 px (0179). */
+export const BAND_MIN = 32
+
+/** The columns the engine keeps at the band's right end, which `bodyColumns` leaves out and the viewport's don't. */
+const BAND_MARK = 5
+
+/**
+ * The band's width in columns (0179): the `bodyColumns` it is laid out in,
+ * never more than the surface's own; BAND_MIN where neither is given.
+ */
+export function bandColumns(bodyColumns: number | undefined, viewportColumns: number | undefined): number {
+  const given: number[] = []
+  if (bodyColumns !== undefined && bodyColumns > 0) given.push(bodyColumns)
+  if (viewportColumns !== undefined && viewportColumns > BAND_MARK) given.push(viewportColumns - BAND_MARK)
+  return given.length === 0 ? BAND_MIN : Math.min(...given)
+}
+
+/** How many columns `text` takes: one a character, the pill's hand two. */
+export function textColumns(text: string): number {
+  return [...text].reduce((sum, char) => sum + (char === '✋' ? 2 : 1), 0)
+}
+
+/**
+ * The row of pieces above the prompt and on the terminal pane (0179), in
+ * at most `columns`: a dot per piece while they fit, else a dot and a
+ * count per state that has pieces but landed, which the next words count,
+ * else neither; then "N of M landed" and,
+ * where `hasPill` and something needs the person, the pill, cut to its
+ * hand and number before anything else is dropped. The counts go all at
+ * once, as a part of them would read as the whole. Where not even
+ * "N of M landed" fits, the row is empty.
+ */
+export function bandRow(snapshot: Snapshot, columns: number, hasPill: boolean): BandSegment[] {
+  const counts = countStates(snapshot.runs)
+  const asks = hasPill ? needsYou(snapshot) : 0
+  const bodies: BandSegment[][] = [
+    snapshot.runs.map(run => ({ kind: 'dot', run, text: '●' })),
+    LEGEND.filter(([state]) => state !== 'landed' && counts[state] > 0).map(([state], i) => ({
+      kind: 'count',
+      state,
+      text: i === 0 ? '●' : ' ●',
+      words: ` ${stateCount(state, counts[state])}`,
+    })),
+    [],
+  ]
+  const pills = asks > 0 ? [`✋ ${asksWords(asks)}`, `✋ ${asks}`] : [null]
+  const line = landedLine(snapshot)
+  const rows = bodies.flatMap(body =>
+    pills.map((pill): BandSegment[] => [
+      ...body,
+      { kind: 'landed', text: `${body.length > 0 ? ' ' : ''}${line}${pill === null ? '' : ' '}` },
+      ...(pill === null ? [] : [{ kind: 'pill' as const, text: pill }]),
+    ]),
+  )
+  rows.push([{ kind: 'landed', text: line }])
+  return rows.find(row => rowColumns(row) <= columns) ?? []
+}
+
+/** How many columns a row takes. */
+export function rowColumns(row: readonly BandSegment[]): number {
+  return row.reduce((sum, s) => sum + textColumns(s.text) + (s.kind === 'count' ? textColumns(s.words) : 0), 0)
 }
 
 /** The cap's words beside today's goal. */
@@ -269,6 +395,60 @@ export function failedLooksText(looks: { first: FailedLook; last: FailedLook } |
     line('First', looks.first),
     line('Last', looks.last),
   ].join('\n')
+}
+
+/** Each reason a refresh failed for, in the pane's words (0197). */
+export const FAILURE_WORDS: Record<FailureKind, string> = {
+  gone: "The project's folder is gone.",
+  'not-started': "Shuyi Crew couldn't be started.",
+  slow: "Shuyi Crew didn't answer in time.",
+  error: 'Shuyi Crew answered with an error.',
+  unreadable: "Shuyi Crew's answer couldn't be read.",
+}
+
+/** Why `$.process.run` rejected a refresh's read, from its error's text (0197): a timeout, or it never started. */
+export function runFailure(system: string): Failure {
+  return { kind: /still running after \d+\s*ms/.test(system) ? 'slow' : 'not-started', system }
+}
+
+/** When a reading was, as the person's clock says it (0197): "21:10", with the day before it on another day than `now`. */
+export function readingTime(at: number, now: number): string {
+  const then = new Date(at)
+  const two = (n: number) => String(n).padStart(2, '0')
+  const time = `${two(then.getHours())}:${two(then.getMinutes())}`
+  if (then.toDateString() === new Date(now).toDateString()) return time
+  // "Tue Dec 22 2026": the month and the day.
+  const [, month, day] = then.toDateString().split(' ')
+  return `${month} ${Number(day)}, ${time}`
+}
+
+/** The pane's line on an old reading (0197): how old what it draws is, where it draws something, and why. */
+export function oldLine(old: OldReading, isDrawn: boolean): string {
+  const why = FAILURE_WORDS[old.kind]
+  return isDrawn ? `This is from ${old.from ?? 'earlier'}. ${why}` : why
+}
+
+/** The last failed refresh in full, as `/studio crew` shows it (0197). */
+export function readFailureText(failure: (Failure & { at: number }) | null): string {
+  if (failure === null) return 'Every read of the studio in this session went well.'
+  return `The last read of the studio that failed: ${new Date(failure.at).toISOString()}. ${FAILURE_WORDS[failure.kind]} The system said: ${failure.system}`
+}
+
+/**
+ * The clone's git folder in `git rev-parse --git-common-dir`'s answer, so
+ * that two compare equal (0197); null for anything but one absolute path,
+ * as a git too old for `--path-format` answers.
+ */
+export function cloneDir(stdout: string): string | null {
+  const dir = stdout.trim().replace(/\\/g, '/').replace(/\/$/, '')
+  if (dir.includes('\n') || !/^([A-Za-z]:)?\//.test(dir)) return null
+  // Windows names a folder in any case.
+  return /^[A-Za-z]:/.test(dir) ? dir.toLowerCase() : dir
+}
+
+/** The main checkout of the clone whose git folder is `dir`, or null where it has none beside it (a bare one). */
+export function mainCheckout(dir: string): string | null {
+  return dir.endsWith('/.git') ? dir.slice(0, -'/.git'.length) : null
 }
 
 /** The one command the band's press runs (0115): `shuyi-crew` at this plugin's version, as its lockfile pins it. */

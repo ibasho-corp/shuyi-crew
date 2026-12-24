@@ -303,7 +303,10 @@ fn land(
     );
     // A Ctrl-C reaches the step's command too, which ends, failing the
     // step: the landing then lets go of the lock as for any failure.
-    let _ = ctrlc::set_handler(|| STOPPED.store(true, Ordering::SeqCst));
+    let _ = ctrlc::set_handler(|| {
+        STOPPED.store(true, Ordering::SeqCst);
+        shuyi_crew::deadline::interrupt();
+    });
 
     let steps = land_steps(item, &land.main, &target.config.land.plan());
     let lander = Lander {
@@ -326,20 +329,14 @@ fn land(
         mutated: false,
         published: false,
         said: Vec::new(),
+        already: false,
         mark: std::cell::Cell::new(std::time::Instant::now()),
         guarded: None,
         at: None,
         known: target.known,
     };
     let lander = lander.run(&steps, every, wait)?;
-    let head = lander.at.clone().unwrap_or_default();
-    match land.to {
-        Target::LocalMain => println!("landed {item} on {} at {head}", land.main),
-        Target::PullRequest => println!(
-            "pushed {item} ({}) at {head} for its pull request; the land lock is held until it merges or closes",
-            lander.branch
-        ),
-    }
+    println!("{}", lander.done());
     Ok(ExitCode::SUCCESS)
 }
 
@@ -365,7 +362,8 @@ struct Attempt {
 
 /// The landings of `item` cut off in a row, the one whose `take` is the
 /// journal's last word on it included: the caller holds the item's lander
-/// lock, so no landing of it runs. A landing that ended (it landed, a step
+/// lock, so no landing of it runs. A landing side by side (ticket 0211)
+/// takes no lock: it is counted from its rebase. A landing that ended (it landed, a step
 /// failed, its lock was let go of for another reason than its lander
 /// being gone, or kept after a failure) starts the count again, as does a
 /// `resolved` of the item. One stopped from outside (a Ctrl-C) is cut off.
@@ -426,7 +424,18 @@ fn cut_off(events: &[crate::store::Event], item: &str) -> CutOff {
                 if !ok || step == "push" || step == "merge" {
                     open = None;
                     out = CutOff::default();
-                } else if let Some(attempt) = &mut open {
+                } else {
+                    // Each landing rebases once, right after its `take` if
+                    // it takes the lock: any other rebase begins one that
+                    // takes none.
+                    if step == "rebase" && open.as_ref().is_none_or(|a| !a.steps.is_empty()) {
+                        cut(open.take(), &mut out);
+                        open = Some(Attempt {
+                            detached: std::mem::take(&mut detaching),
+                            steps: Vec::new(),
+                        });
+                    }
+                    let Some(attempt) = &mut open else { continue };
                     attempt.steps.push(match ms {
                         Some(ms) => format!("{step} {ms} ms"),
                         None => step.clone(),
@@ -1035,6 +1044,8 @@ struct Lander<'a> {
     published: bool,
     /// What it said already while it waited for the lock, each said once.
     said: Vec<String>,
+    /// Whether `origin` had the branch as it is, so nothing was pushed.
+    already: bool,
     /// When the step now running began: the last step's event, or the
     /// lock's take (ticket 3708 journals each step's duration).
     mark: std::cell::Cell<std::time::Instant>,
@@ -1157,7 +1168,9 @@ impl Lander<'_> {
             Step::Take { .. } => Err(Failure::new("the lock is taken apart from the steps")),
             Step::Rebase { onto, fetch } => self.rebase(onto, *fetch),
             Step::Run(command) => self.command(*command),
+            Step::Ids => self.ids_guard(),
             Step::Push => self.push(),
+            Step::PushBranch => self.push_branch(),
             Step::Merge { into } => self.merge(into),
             Step::Release(_) => {
                 self.held = None;
@@ -1374,9 +1387,7 @@ impl Lander<'_> {
         // Its own item, on its own branch, landing on the same main: a
         // profile naming another main can't take over a push made for this
         // one.
-        let mine = record.item == self.item
-            && record.branch == self.branch
-            && record.main == self.config.land.main;
+        let mine = self.owns(&record);
         let busy = |note: Option<String>| Ok(Tried::Busy(Holding::of(&record, note)));
         match verdict(self.see(&record, &me, deadline), mine) {
             LockVerdict::Wait | LockVerdict::Queued => busy(None),
@@ -1446,6 +1457,47 @@ impl Lander<'_> {
         }
     }
 
+    /// The last line of a landing that ended well: where the item is.
+    fn done(&self) -> String {
+        let (item, branch) = (self.item, &self.branch);
+        let head = self.at.as_deref().unwrap_or_default();
+        let land = &self.config.land;
+        if land.side_by_side() {
+            let already = if self.already {
+                ", as it is already: nothing new to push"
+            } else {
+                ""
+            };
+            return format!(
+                "pushed {item} ({branch}) at {head} for its pull request{already}; its checks run on the host, beside the other items'"
+            );
+        }
+        match land.to {
+            Target::LocalMain => format!("landed {item} on {} at {head}", land.main),
+            Target::PullRequest => format!(
+                "pushed {item} ({branch}) at {head} for its pull request; the land lock is held until it merges or closes"
+            ),
+        }
+    }
+
+    /// Whether the land ref's `record` is of this item, on this branch,
+    /// landing on the same `main`.
+    fn owns(&self, record: &Record) -> bool {
+        record.item == self.item
+            && record.branch == self.branch
+            && record.main == self.config.land.main
+    }
+
+    /// When this landing looks again at what it saw as it began: the end
+    /// of a sentence.
+    fn since(&self) -> &'static str {
+        if self.config.land.side_by_side() {
+            "since the landing began"
+        } else {
+            "while the landing waited for the lock"
+        }
+    }
+
     /// What this lander sees of the land ref `record` ([`see`]), what the
     /// look has to say said once.
     fn see(&mut self, record: &Record, me: &Me, deadline: Option<Instant>) -> LockHeld {
@@ -1470,7 +1522,8 @@ impl Lander<'_> {
             let now = worktree_branch(self.root).ok();
             if now.as_ref() != Some(&(self.branch.clone(), Some(left))) {
                 return Err(Failure::new(format!(
-                    "the {what} an earlier landing left in progress here changed while this landing waited for the lock: it is left as it is; end or finish what is in progress, then land again"
+                    "the {what} an earlier landing left in progress here changed {}: it is left as it is; end or finish what is in progress, then land again",
+                    self.since()
                 )));
             }
             eprintln!(
@@ -1497,7 +1550,8 @@ impl Lander<'_> {
         let changes = changes(self.root)?;
         if !changes.is_empty() {
             return Err(Failure::new(format!(
-                "the worktree changed while the landing waited for the lock: commit the change, or set it aside, then land again: {}",
+                "the worktree changed {}: commit the change, or set it aside, then land again: {}",
+                self.since(),
                 named(&changes, &self.store.report_file(&self.branch))
             )));
         }
@@ -1507,7 +1561,8 @@ impl Lander<'_> {
         let head = head.unwrap_or_default();
         if branch != self.branch || head != self.before {
             return Err(Failure::new(format!(
-                "the branch moved while the landing waited for the lock (now `{branch}` at {head}): land again"
+                "the branch moved {} (now `{branch}` at {head}): land again",
+                self.since()
             )));
         }
         self.mutated = true;
@@ -1540,9 +1595,10 @@ impl Lander<'_> {
         )?;
         if at_onto != self.config {
             return Err(Failure::new(format!(
-                "{}'s `{}` changed while this landing waited for the lock: land again, to run what it names now",
+                "{}'s `{}` changed {}: land again, to run what it names now",
                 self.target,
-                config::FILE
+                config::FILE,
+                self.since()
             )));
         }
         self.fork = self.known.merge_base(self.root, &self.before, &self.onto)?;
@@ -1927,14 +1983,7 @@ impl Lander<'_> {
         let branch = format!("refs/heads/{}", self.branch);
         let args = push_args(&old, &new, &branch, self.remote_branch.as_deref(), &head);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let pushed = git::run(self.root, &args);
-        // A push that timed out is one that reports a failure: it may have
-        // reached `origin` (ticket 0024).
-        let (success, code, reason) = match &pushed {
-            Ok(out) => (out.status.success(), out.status.code(), git::reason(out)),
-            Err(e) if shuyi_crew::deadline::is_timed_out(e) => (false, None, e.clone()),
-            Err(e) => return Err(e.clone().into()),
-        };
+        let (success, code, reason) = self.pushes(&args)?;
         // A push that reports a failure may have reached `origin` all the
         // same. Only the land ref still at `old` proves it didn't: at `new`,
         // it did; gone or another's (freed after a merge, say), the branch on
@@ -1942,9 +1991,6 @@ impl Lander<'_> {
         // branch kept as pushed. The release leases on `old`, so it never
         // deletes a lock the push did write.
         if !success {
-            let failed = |this: &Self| {
-                let _ = this.step_event(Journaled::Push, false, code, None, None, Vec::new());
-            };
             let reached = match refs::listed(self.root, LAND_REF) {
                 Ok(Some(now)) if now == new => Some(true),
                 Ok(Some(now)) if now == old => Some(false),
@@ -1956,31 +2002,8 @@ impl Lander<'_> {
                     _ => None,
                 },
             };
-            match reached {
-                Some(true) => {}
-                Some(false) => {
-                    failed(self);
-                    return Err(Failure::new(format!(
-                        "the push of {} failed: {reason}",
-                        self.branch
-                    )));
-                }
-                None => {
-                    failed(self);
-                    return Err(Failure {
-                        why: format!(
-                            "the push of {} may or may not have reached {}: {reason}. \
-                             Compare {}'s `{}` and {LAND_REF} with {head} before landing again",
-                            self.branch,
-                            refs::REMOTE,
-                            refs::REMOTE,
-                            self.branch
-                        ),
-                        output: None,
-                        uncertain: true,
-                    });
-                }
-            }
+            let compare = format!("`{}` and {LAND_REF}", self.branch);
+            self.push_ended(reached, code, &reason, &compare, &head)?;
         }
         crash_point("push");
         self.published = true;
@@ -1989,6 +2012,132 @@ impl Lander<'_> {
         self.adopted = None;
         self.recorded(self.step_event(Journaled::Push, true, None, None, Some(head), Vec::new()));
         Ok(())
+    }
+
+    /// Runs `git args`, a push: whether it succeeded, its exit code, and
+    /// git's reason. One that was stopped reports a failure: it may have
+    /// reached `origin` (ticket 0024).
+    fn pushes(&self, args: &[&str]) -> Result<(bool, Option<i32>, String), Failure> {
+        match git::run(self.root, args) {
+            Ok(out) => Ok((out.status.success(), out.status.code(), git::reason(&out))),
+            Err(e) if shuyi_crew::deadline::is_stopped(&e) => Ok((false, None, e)),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// What a push of `head` that reported a failure (`code`, `reason`)
+    /// comes to, `reached` what `origin` says of it: said when it arrived
+    /// all the same, else journaled and failed. `compare` names what on
+    /// `origin` to look at when it can't say.
+    fn push_ended(
+        &self,
+        reached: Option<bool>,
+        code: Option<i32>,
+        reason: &str,
+        compare: &str,
+        head: &str,
+    ) -> Result<(), Failure> {
+        if reached == Some(true) {
+            eprintln!(
+                "shuyi-crew: the push of {} reached {}, though it ended with: {reason}",
+                self.branch,
+                refs::REMOTE
+            );
+            return Ok(());
+        }
+        let _ = self.step_event(Journaled::Push, false, code, None, None, Vec::new());
+        if reached == Some(false) {
+            return Err(Failure::new(format!(
+                "the push of {} failed: {reason}",
+                self.branch
+            )));
+        }
+        Err(Failure {
+            why: format!(
+                "the push of {} may or may not have reached {}: {reason}. \
+                 Compare {}'s {compare} with {head} before landing again",
+                self.branch,
+                refs::REMOTE,
+                refs::REMOTE,
+            ),
+            output: None,
+            uncertain: true,
+        })
+    }
+
+    /// Pushes the branch alone for its pull request, leased on what this
+    /// landing last saw of it, with no lock held (ticket 0211): it changes
+    /// nothing another landing reads. A branch `origin` has as it is isn't
+    /// pushed; its `push` is journaled all the same, since the landing that
+    /// pushed it may have been killed before it could.
+    fn push_branch(&mut self) -> Result<(), Failure> {
+        let head = self.ids_publish()?;
+        self.already = self.remote_branch.as_deref() == Some(head.as_str());
+        if !self.already {
+            eprintln!("shuyi-crew: pushing {}", self.branch);
+            let branch = format!("refs/heads/{}", self.branch);
+            let old = self.remote_branch.as_deref();
+            // The branch is a descendant of its own pushed tip (`rebase`):
+            // the push fast-forwards it, through the project's hooks.
+            let lease = format!("--force-with-lease={branch}:{}", old.unwrap_or(""));
+            let refspec = format!("{head}:{branch}");
+            let args = ["push", "--quiet", &lease, refs::REMOTE, &refspec];
+            let (success, code, reason) = self.pushes(&args)?;
+            if !success {
+                let reached = match refs::listed(self.root, &branch) {
+                    Ok(Some(now)) if now == head => Some(true),
+                    Ok(now) if now.as_deref() == old => Some(false),
+                    _ => None,
+                };
+                let compare = format!("`{}`", self.branch);
+                self.push_ended(reached, code, &reason, &compare, &head)?;
+            }
+        }
+        crash_point("push");
+        self.published = true;
+        self.at = Some(head.clone());
+        self.recorded(self.step_event(Journaled::Push, true, None, None, Some(head), Vec::new()));
+        self.drop_own_record();
+        Ok(())
+    }
+
+    /// Lets go of a land ref this item left on `origin` before its project
+    /// landed side by side: a landing that holds it no more. One that still
+    /// may (another machine's, or alive here) keeps it. A failure is said
+    /// and changes nothing: no landing here reads that lock.
+    fn drop_own_record(&self) {
+        let dropped = || -> Result<(), String> {
+            let Some(commit) = refs::listed(self.root, LAND_REF)? else {
+                return Ok(());
+            };
+            let Some(record) = refs::message(self.root, LAND_REF, &commit)
+                .as_deref()
+                .and_then(Record::parse)
+                .filter(|record| self.owns(record))
+            else {
+                return Ok(());
+            };
+            let here = me().host;
+            let runs = |host: &str, pid, started| host != here || process::alive(pid, started);
+            let held = match (&record.pushed, &record.adopter) {
+                (None, _) => runs(&record.host, record.pid, record.started),
+                (Some(_), adopter) => adopter
+                    .as_ref()
+                    .is_some_and(|a| runs(&a.host, a.pid, a.started)),
+            };
+            if held {
+                return Ok(());
+            }
+            refs::delete(self.root, LAND_REF, &commit)?;
+            let attempt = record.attempt.as_deref();
+            self.released(self.item, &self.branch, attempt, "side by side")
+        };
+        if let Err(why) = dropped() {
+            eprintln!(
+                "shuyi-crew: warning: a land lock {} may have left wasn't let go of: {why}",
+                self.item
+            );
+        }
     }
 
     /// Fast-forwards the local `into` to the branch, in the worktree that
@@ -2065,7 +2214,8 @@ impl Lander<'_> {
             Step::Take { .. } => "take the land lock",
             Step::Rebase { .. } => "rebase",
             Step::Run(command) => command.name(),
-            Step::Push => "push",
+            Step::Ids => Journaled::Ids.name(),
+            Step::Push | Step::PushBranch => "push",
             Step::Merge { .. } => "merge",
             Step::Release(_) => "release",
         };
@@ -2143,6 +2293,12 @@ impl Lander<'_> {
             self.item
         );
         match self.held.take() {
+            // No lock to let go of, but the journal says the landing ended,
+            // so a later one never reads it as cut off (ticket 0142).
+            None if self.config.land.side_by_side() => {
+                let _ = self.released(self.item, &self.branch, Some(&self.attempt), why);
+                out.push_str(&again);
+            }
             None => {}
             Some(Held::File(lock)) => {
                 drop(lock);
@@ -3028,8 +3184,22 @@ fn is_ancestor(root: &Path, a: &str, b: &str) -> bool {
 }
 
 /// Fetches `origin`'s `main` into `origin/<main>` ([`git::fetch_main`]).
+///
+/// Landings side by side fetch it at once, and git fails the one that finds
+/// the ref moved, or locked, by the other: fetched again then.
 fn fetch_main(root: &Path, main: &str) -> Result<(), String> {
-    git::fetch_main(root, refs::REMOTE, main)
+    let fetch = || git::fetch_main(root, refs::REMOTE, main);
+    let mut done = fetch();
+    for _ in 0..4 {
+        match &done {
+            Err(why) if why.contains("cannot lock ref") => {
+                std::thread::sleep(Duration::from_millis(200));
+                done = fetch();
+            }
+            _ => break,
+        }
+    }
+    done
 }
 
 /// Whether `main` has what `pushed` pushed: its commit, or a commit with
@@ -3597,21 +3767,61 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
         )?;
         commit
     };
+    // The target's deadlines, not those of the worktree it runs in.
+    shuyi_crew::deadline::set(config.deadlines.get());
+    let _ = ctrlc::set_handler(shuyi_crew::deadline::interrupt);
+    push_commit(root, store, main, &commit)
+}
+
+/// How [`push_commit`]'s push ended.
+enum Sent {
+    Arrived,
+    Failed(String),
+    /// It reported a failure, and `origin` couldn't be read: why.
+    Unknown(String),
+}
+
+/// Pushes `commit` as `main` and journals how it ended. A push that
+/// reports a failure, or was stopped at its deadline, may have reached
+/// `origin` all the same: `origin`, read after it, says (ticket 0198).
+fn push_commit(root: &Path, store: &Store, main: &str, commit: &str) -> Result<ExitCode, String> {
     // The commit itself, not the branch, which a landing may move meanwhile.
     // A git that doesn't start is a failed push too, journaled as one.
-    let args = push_main_args(&name, &commit);
+    let name = format!("refs/heads/{main}");
+    let args = push_main_args(&name, commit);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let why = match git::run(root, &args) {
         Ok(out) => (!out.status.success()).then(|| git::reason(&out)),
         Err(e) => Some(e),
     };
+    let sent = match why {
+        None => Sent::Arrived,
+        Some(why) => match refs::holds(root, &name, commit) {
+            Ok(true) => {
+                eprintln!(
+                    "shuyi-crew: the push of {main} reached {}, though it ended with: {why}",
+                    refs::REMOTE
+                );
+                Sent::Arrived
+            }
+            Ok(false) => Sent::Failed(why),
+            Err(unread) => {
+                Sent::Unknown(format!("{why}; {} can't be read: {unread}", refs::REMOTE))
+            }
+        },
+    };
+    let (state, why) = match &sent {
+        Sent::Arrived => ("pushed", None),
+        Sent::Failed(why) => ("failed", Some(why.clone())),
+        Sent::Unknown(why) => ("unknown", Some(why.clone())),
+    };
     let recorded = store.lock().and_then(|lock| {
         lock.append(
             Kind::PushMain {
-                commit: commit.clone(),
-                target: main.clone(),
-                state: if why.is_none() { "pushed" } else { "failed" }.to_owned(),
-                why: why.clone(),
+                commit: commit.to_owned(),
+                target: main.to_owned(),
+                state: state.to_owned(),
+                why,
             },
             &Writer::here(root),
         )
@@ -3619,13 +3829,17 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
     if let Err(e) = recorded {
         eprintln!("shuyi-crew: warning: the journal didn't record how the push ended: {e}");
     }
-    match why {
-        None => {
+    match sent {
+        Sent::Arrived => {
             println!("pushed {main} at {commit} to {}", refs::REMOTE);
             Ok(ExitCode::SUCCESS)
         }
-        Some(why) => Err(format!(
+        Sent::Failed(why) => Err(format!(
             "the push of {main} failed: {why}; the local {main} is as it was, and landings go on from it"
+        )),
+        Sent::Unknown(why) => Err(format!(
+            "the push of {main} may or may not have reached {}: {why}. Compare its `{main}` with {commit} before pushing again; the local {main} is as it was, and landings go on from it",
+            refs::REMOTE
         )),
     }
 }
@@ -3749,6 +3963,144 @@ mod tests {
         ] {
             assert_eq!(Journaled::from(command).name(), command.name());
         }
+    }
+
+    /// The deadlines are the process's: one test sets them at a time.
+    static LIMITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// `push-main`'s push once the user's answer counts, which none does
+    /// yet: of a new repository's `main` to `url`, or to a new bare `origin`
+    /// beside it whose post-receive hook is `after`, through the pre-push
+    /// hook `hook`, under `network_git` and `push` seconds (ticket 0198).
+    /// The folder, what it answered, and how the journal says it ended.
+    fn pushed_main(
+        name: &str,
+        (hook, after): (Option<&str>, Option<&str>),
+        url: Option<&str>,
+        (network_git, push): (u64, u64),
+    ) -> (PathBuf, Result<ExitCode, String>, String) {
+        let root =
+            std::env::temp_dir().join(format!("shuyi-crew-push-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (repo, origin, hooks) = (root.join("repo"), root.join("origin"), root.join("hooks"));
+        for dir in [&repo, &origin, &hooks] {
+            fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let run = |dir: &Path, args: &[&str]| {
+            git::text(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        };
+        let script = |file: &Path, body: &str| {
+            fs::write(file, format!("#!/bin/sh\n{body}\n")).unwrap_or_else(|e| panic!("{e}"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(file, fs::Permissions::from_mode(0o755))
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        };
+        run(&origin, &["init", "--quiet", "--bare"]);
+        let theirs = origin.join("hooks");
+        fs::create_dir_all(&theirs).unwrap_or_else(|e| panic!("{e}"));
+        run(
+            &origin,
+            &["config", "core.hooksPath", &theirs.to_string_lossy()],
+        );
+        if let Some(after) = after {
+            script(&theirs.join("post-receive"), after);
+        }
+        run(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        run(
+            &repo,
+            &["config", "core.hooksPath", &hooks.to_string_lossy()],
+        );
+        if let Some(hook) = hook {
+            script(&hooks.join("pre-push"), hook);
+        }
+        let origin = origin.to_string_lossy();
+        run(&repo, &["remote", "add", "origin", url.unwrap_or(&origin)]);
+        let commit = refs::commit_with(&repo, "start").unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::at(root.join("store")).unwrap_or_else(|e| panic!("{e}"));
+
+        let _one = LIMITS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = shuyi_crew::deadline::get();
+        shuyi_crew::deadline::set(shuyi_crew::deadline::Deadlines {
+            network_git,
+            push,
+            ..before
+        });
+        let answer = push_commit(&repo, &store, "main", &commit);
+        shuyi_crew::deadline::set(before);
+
+        let events = store
+            .lock()
+            .and_then(|l| l.events())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let state = events.iter().rev().find_map(|e| match &e.kind {
+            Kind::PushMain { state, .. } => Some(state.clone()),
+            _ => None,
+        });
+        (root, answer, state.unwrap_or_default())
+    }
+
+    /// Whether `main` is on the `origin` of [`pushed_main`]'s folder.
+    fn on_origin(root: &Path) -> bool {
+        git::has_branch(&root.join("origin"), "main").unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn push_main_waits_for_a_hook_slower_than_a_network_call() {
+        let (root, answer, state) = pushed_main("slow", (Some("sleep 3"), None), None, (1, 600));
+        assert!(answer.is_ok(), "{answer:?}");
+        assert_eq!(state, "pushed");
+        assert!(on_origin(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn push_main_stopped_in_the_hook_failed_and_names_its_deadline() {
+        let (root, answer, state) =
+            pushed_main("stopped", (Some("sleep 120"), None), None, (60, 5));
+        let why = answer.err().unwrap_or_default();
+        assert!(
+            why.contains("the push of main failed: timed out after 5s"),
+            "{why}"
+        );
+        assert!(why.contains("`deadlines.push_secs`"), "{why}");
+        assert!(why.contains("pre-push hook"), "{why}");
+        assert_eq!(state, "failed");
+        assert!(!on_origin(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // `origin` has the push, and its own post-receive hook keeps git
+    // waiting past the deadline.
+    #[test]
+    fn push_main_stopped_after_its_push_arrived_is_pushed() {
+        let (root, answer, state) =
+            pushed_main("arrived", (None, Some("sleep 120")), None, (15, 1200));
+        assert!(answer.is_ok(), "{answer:?}");
+        assert_eq!(state, "pushed");
+        assert!(on_origin(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // An `origin` that never answers: neither the push, which has no hook
+    // and so the network's deadline, nor the read after it.
+    #[test]
+    fn push_main_whose_origin_cant_be_read_is_unknown_never_failed() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+        let port = silent.local_addr().unwrap_or_else(|e| panic!("{e}")).port();
+        let url = format!("git://127.0.0.1:{port}/silent.git");
+        let (root, answer, state) = pushed_main("unread", (None, None), Some(&url), (2, 1200));
+        let why = answer.err().unwrap_or_default();
+        assert!(why.contains("may or may not have reached origin"), "{why}");
+        assert!(why.contains("timed out after 2s: `git push"), "{why}");
+        assert!(why.contains("`deadlines.network_git_secs`"), "{why}");
+        assert!(!why.contains("pre-push hook"), "{why}");
+        assert_eq!(state, "unknown");
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn parsed(words: &[&str]) -> Result<Args, String> {
@@ -4099,6 +4451,21 @@ mod tests {
             let stopped = cut_off_in(vec![take(), stop.clone()]);
             assert_eq!(stopped.count, 1, "{stop:?}");
         }
+    }
+
+    /// Ticket 0211: with no `take`, a landing is counted from its rebase.
+    #[test]
+    fn a_landing_with_no_lock_is_cut_off_too() {
+        let rebase = || step_event("rebase", true);
+        assert_eq!(cut_off_in(vec![take(), rebase()]).count, 1);
+        let cut = cut_off_in(vec![rebase(), step_event("checks", true), rebase()]);
+        assert_eq!(cut.count, 2);
+        assert_eq!(
+            cut_off_in(vec![rebase(), step_event("push", true)]).count,
+            0
+        );
+        let failed = vec![rebase(), released_event("failed at checks")];
+        assert_eq!(cut_off_in(failed).count, 0);
     }
 
     /// Ticket 0142: a landing that ended, in any way the journal says,

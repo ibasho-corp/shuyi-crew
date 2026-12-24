@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,6 +13,8 @@ fn pr(number: u32, branch: &str, state: PrState, title: &str) -> LandPr {
         state,
         merge_commit: (state == PrState::Merged).then(|| format!("sha{number}")),
         title: title.to_owned(),
+        left_open: BTreeSet::new(),
+        unread: false,
     }
 }
 
@@ -98,6 +101,35 @@ fn the_pr_that_wrote_the_ticket_is_not_its_work() {
     )];
     let s = settle("0076", false, &prs);
     assert_eq!((s.state, s.pr), (State::Waiting, None));
+}
+
+// Ticket 0215: the pull request that only added the ticket's file, from the
+// branch it is then worked on.
+#[test]
+fn a_merge_that_left_the_ticket_open_has_not_landed_it() {
+    let added = LandPr {
+        left_open: ["0211".to_owned()].into(),
+        ..pr(171, "t0211-side", PrState::Merged, "[0211] Side by side")
+    };
+    let s = settle("0211", false, std::slice::from_ref(&added));
+    assert_eq!((s.state, s.pr), (State::Waiting, None));
+    assert!(s.why.contains("PR #171 merged with the ticket still open"));
+
+    let unread = LandPr {
+        unread: true,
+        ..pr(172, "t0211-side", PrState::Merged, "[0211] Side by side")
+    };
+    let s = settle("0211", false, &[unread]);
+    assert_eq!((s.state, s.pr), (State::Waiting, None));
+    assert!(s.why.contains("isn't on the fetched main"), "{s:?}");
+
+    let work = |state| pr(180, "t0211-side", state, "[0211] Side by side");
+    let s = settle("0211", false, &[added.clone(), work(PrState::Open)]);
+    assert_eq!((s.state, s.pr), (State::Waiting, Some(180)));
+    let s = settle("0211", false, &[added.clone(), work(PrState::Merged)]);
+    assert_eq!((s.state, s.pr), (State::Landed, Some(180)));
+    let s = settle("0211", false, &[added, work(PrState::Closed)]);
+    assert_eq!((s.state, s.pr), (State::Dropped, Some(180)));
 }
 
 #[test]
@@ -223,6 +255,19 @@ fn the_timeout_exits_4_on_the_fake_clock_and_never_overshoots() {
     assert_eq!(out.render(false), "0071 waiting: PR #81 open\n");
 }
 
+// `git` has 0071 in `tickets/open/` at every commit, the merge's too.
+#[test]
+fn the_poll_reads_whether_a_merge_left_the_ticket_open() {
+    let merged = r#"{"number":81,"branch":"t0071-changelog","repo":"o/r","state":"closed","merged":true,"merge_commit":"abc","title":"[0071] Changelog"}"#;
+    let options = Options::parse(&["0071", "--timeout", "30"]).unwrap_or_else(|e| panic!("{e}"));
+    let gh = Fixed { prs: Some(merged) };
+    let out = wait_landed(&root(), &options, &gh, &FakeClock::default(), &mut |w| {
+        panic!("{w}");
+    });
+    assert_eq!(out.code, EXIT_TIMEOUT);
+    assert_eq!(out.tickets[0].state, State::Waiting);
+}
+
 #[test]
 fn three_failed_polls_in_a_row_are_unknown_exit_3() {
     let clock = FakeClock::default();
@@ -299,6 +344,10 @@ impl Runner for Script {
             .push(format!("{program} {}", args.join(" ")));
         Ok(match (program, args.first().copied()) {
             ("git", Some("remote")) => ok("https://github.com/o/r.git\n"),
+            // The merge moved the ticket out of `tickets/open/`.
+            ("git", Some("ls-tree")) if args.iter().any(|a| ["def456", "abc123"].contains(a)) => {
+                ok("")
+            }
             ("git", _) => ok("tickets/open/0113-quiet.md\n"),
             ("gh", Some("api")) => {
                 let prs = next(&self.prs, "PR list");
@@ -381,6 +430,25 @@ fn watch_own_reads_the_state_again_when_a_listen_times_out() {
     let (out, warnings) = watch(&gh, &FakeClock::default());
     assert_eq!(out.line(), "landed abc123");
     assert!(warnings.is_empty(), "a timeout is no failure: {warnings:?}");
+}
+
+// Ticket 0215: the event path asks what `settle` does.
+#[test]
+fn watch_own_is_unknown_for_a_merge_that_left_its_ticket_open() {
+    let merged = r#"{"state":"MERGED","mergeCommit":{"oid":"left"}}"#;
+    let gh = script(&[OWN_OPEN], vec![ok("")], &[merged]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(out.line().contains("ticket 0113 still open"), "{out:?}");
+}
+
+#[test]
+fn watch_own_is_unknown_for_a_merge_with_no_commit() {
+    let merged = r#"{"state":"MERGED","mergeCommit":null}"#;
+    let gh = script(&[OWN_OPEN], vec![ok(""), ok(""), ok("")], &[merged]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(out.line().contains("no merge commit"), "{out:?}");
 }
 
 #[test]

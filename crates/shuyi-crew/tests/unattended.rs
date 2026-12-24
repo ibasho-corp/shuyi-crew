@@ -893,6 +893,161 @@ fn status_lists_the_kept_worktrees_and_a_landed_one_with_changes_is_not_removed(
     no_settings_written(&dir);
 }
 
+/// The two items of a course of `dir` started, and the runs of both closed
+/// at their merge by Shuyi Crew itself (ticket 0183): the two worktrees.
+/// 0001's worker said nothing of its end; 0002's session had ended.
+fn closed_at_their_merge(dir: &Path) -> (PathBuf, PathBuf) {
+    project(dir, &["0001", "0002"]);
+    let first = course(dir, "0001-0002", "2");
+    assert_eq!(items_of(&first["launches"]), ["0001", "0002"], "{first}");
+    handles(dir, &["0001=a1", "0002=a2"]);
+    let (one, two) = (dir.join(".worktrees/0001"), dir.join(".worktrees/0002"));
+    let ended = [
+        "journal",
+        "finish",
+        "0002",
+        "ended-unfinished",
+        "--waits",
+        "merge",
+    ];
+    ok(&two, &ended);
+    for (n, item) in ["0001", "0002"].iter().enumerate() {
+        let why = "pull request #7 merged, seen at the branch's tip a1; closed by `shuyi-crew`";
+        let id = format!("E{}", events(dir).len() + 1);
+        journaled(
+            dir,
+            &json!({
+                "v": 1, "id": id, "at": now(), "branch": format!("t{item}-x"), "head": "h",
+                "kind": "finish", "item": item, "outcome": "landed",
+                "start": first["launches"][n]["start"], "why": why,
+            }),
+        );
+    }
+    ready_now(dir, &[]);
+    (one, two)
+}
+
+/// The worktree at `dir` is whole: git still answers for it there.
+fn is_whole(dir: &Path) {
+    assert!(dir.join(".git").is_file(), "{}", dir.display());
+    let top = git(dir, &["rev-parse", "--show-toplevel"]);
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    assert!(top.ends_with(&*name), "{top}");
+    assert_eq!(git(dir, &["status", "--porcelain"]), "");
+}
+
+/// A run Shuyi Crew closed at its merge keeps its clean worktree while its
+/// worker's end isn't journaled (ticket 0215): on a `main` without it, the
+/// step removes the folder under the worker. Its usage says it ended.
+#[test]
+fn a_worktree_stays_until_its_workers_end_is_known() {
+    let dir = folder("end-unknown");
+    let (one, two) = closed_at_their_merge(&dir);
+    let next = step(&dir, "2");
+    assert_eq!(items_of(&next["removed"]), ["0002"], "{next}");
+    assert!(!two.exists());
+    assert_eq!(items_of(&next["kept"]), ["0001"], "{next}");
+    let why = next["kept"][0]["why"].as_str().unwrap_or_default();
+    assert!(why.contains("may still be at work"), "{why}");
+    let start = why
+        .split_once("journal usage 0001 --start ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("{why}"));
+    is_whole(&one);
+
+    // A sub-agent's usage says nothing of the worker's end.
+    let usage = |role: &str| {
+        write(&dir, "usage.json", "{}");
+        let args = [
+            "journal",
+            "usage",
+            "0001",
+            "--start",
+            start,
+            "--harness",
+            "claude-code",
+            "--role",
+            role,
+            "--effort",
+            "high",
+            "--file",
+            "usage.json",
+        ];
+        ok(&dir, &args);
+    };
+    usage("sub-agent");
+    assert_eq!(items_of(&step(&dir, "2")["kept"]), ["0001"]);
+    usage("worker");
+    let last = step(&dir, "2");
+    assert_eq!(items_of(&last["removed"]), ["0001"], "{last}");
+    assert!(!one.exists());
+}
+
+/// A process in the worktree keeps it, its session's end journaled or not.
+#[test]
+fn a_worktree_a_process_runs_in_stays() {
+    let dir = folder("process");
+    let (_, two) = closed_at_their_merge(&dir);
+    let (program, args) = if cfg!(windows) {
+        ("ping", ["-n", "120", "127.0.0.1"].as_slice())
+    } else {
+        ("sleep", ["120"].as_slice())
+    };
+    let mut child = Command::new(program)
+        .args(args)
+        .current_dir(&two)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let next = step(&dir, "2");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(items_of(&next["removed"]), none(), "{next}");
+    let why = row(&next["kept"], "0002")["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.contains(&format!("process {}", child.id())), "{why}");
+    is_whole(&two);
+    assert_eq!(items_of(&step(&dir, "2")["removed"]), ["0002"]);
+}
+
+/// A removal that can't be ended leaves the worktree whole (ticket 0215): a
+/// file held open on Windows, a folder that can't be emptied elsewhere.
+/// `git worktree remove` alone leaves a folder without its `.git`.
+#[test]
+fn a_removal_that_fails_leaves_the_worktree_whole() {
+    let dir = folder("whole");
+    let (_, two) = closed_at_their_merge(&dir);
+    let held = two.join("fp");
+    // A file git ignores, which it couldn't write again.
+    write(&dir, ".git/info/exclude", "cache\n");
+    write(&two, "cache", "kept\n");
+    #[cfg(windows)]
+    let open = fs::File::open(held.join("0001.json")).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    let mode = |mode: u32| {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&held, fs::Permissions::from_mode(mode))
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    #[cfg(unix)]
+    mode(0o555);
+    let next = step(&dir, "2");
+    #[cfg(windows)]
+    drop(open);
+    #[cfg(unix)]
+    mode(0o755);
+    assert_eq!(items_of(&next["removed"]), none(), "{next}");
+    assert!(held.join("0001.json").is_file() && two.join("cache").is_file());
+    is_whole(&two);
+    let why = row(&next["kept"], "0002")["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(!why.is_empty(), "{next}");
+    assert_eq!(items_of(&step(&dir, "2")["removed"]), ["0002"]);
+    assert!(!two.exists());
+}
+
 /// A run with a detached step open can't be finished `capped:time`: a
 /// detached call's return is never a call the harness cut off. `step`
 /// names the step, running or finished.

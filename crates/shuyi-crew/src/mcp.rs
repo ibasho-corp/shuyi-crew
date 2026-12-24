@@ -353,6 +353,12 @@ fn needs_you(pane: &Pane) -> usize {
     count(pane, RunState::NeedsYou).max(usize::try_from(pane.questions).unwrap_or(usize::MAX))
 }
 
+/// "1 needs you", "3 need you" (the mod's `asksWords`, ticket 0208).
+fn needs_words(count: usize) -> String {
+    let verb = if count == 1 { "needs" } else { "need" };
+    format!("{count} {verb} you")
+}
+
 /// "3 of 13 landed".
 fn landed_line(pane: &Pane) -> String {
     format!(
@@ -383,7 +389,7 @@ pub fn tree(pane: &Pane) -> Value {
         children.push(json!({
             "type": "badge",
             "props": {"color": "danger"},
-            "children": [format!("{needs} needs you")],
+            "children": [needs_words(needs)],
         }));
     }
     json!({"type": "row", "props": {"gap": 1}, "children": children})
@@ -400,7 +406,7 @@ pub fn plain_line(pane: &Pane) -> Option<String> {
         .collect();
     let needs = match needs_you(pane) {
         0 => String::new(),
-        n => format!(" · {n} needs you"),
+        n => format!(" · {}", needs_words(n)),
     };
     Some(format!("{dots} {}{needs}", landed_line(pane)))
 }
@@ -537,7 +543,7 @@ mod tests {
         // More questions than needs-you runs: the questions count.
         assert!(
             plain_line(&pane(vec![run("0001", RunState::Working)], 3))
-                .is_some_and(|l| l.ends_with("3 needs you"))
+                .is_some_and(|l| l.ends_with("3 need you"))
         );
     }
 

@@ -239,6 +239,132 @@ fn a_branch_made_for_a_todo_ticket_gets_its_start_commit() {
     }
 }
 
+const GIVEN: &str = "tickets/open/0002-second-ticket.md";
+
+/// A worktree of `one` on the pushed branch `review-7`, which carries
+/// ticket 0002; `main` has no such ticket.
+fn given(root: &Path, one: &Path) -> PathBuf {
+    let made = root.join("given");
+    let path = made.to_string_lossy();
+    git(
+        one,
+        &["worktree", "add", "--quiet", "-b", "review-7", &path],
+    );
+    let ticket = TICKET
+        .replace("0001", "0002")
+        .replace("First ticket", "Second ticket");
+    fs::write(made.join(GIVEN), ticket).unwrap_or_else(|e| panic!("{e}"));
+    git(&made, &["add", "."]);
+    git(&made, &["commit", "--quiet", "-m", "[0002] Write it"]);
+    git(&made, &["push", "--quiet", "origin", "review-7"]);
+    made
+}
+
+/// Ticket 0149: a course is given the branch that carries the ticket. It
+/// is started and claimed there, and every other worktree and clone reads
+/// it as taken.
+#[test]
+fn a_ticket_only_a_given_branch_carries_is_worked_there() {
+    let (root, one, two) = setup("given");
+    let made = given(&root, &one);
+    let pushed = git(&made, &["rev-parse", "HEAD"]);
+
+    // Before its start there is nothing to claim.
+    let out = xtask(&made, &["ticket", "claim", "0002"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+
+    let out = xtask(&made, &["ticket", "start", "0002", "--named"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "started review-7");
+    assert_eq!(git(&made, &["rev-parse", "HEAD^"]), pushed);
+    let message = git(&made, &["log", "-1", "--format=%s"]);
+    assert!(message.starts_with("[0002] Start (claim "), "{message}");
+    let ticket = git(&made, &["show", &format!("HEAD:{GIVEN}")]);
+    assert!(ticket.contains("\nstatus: in-progress\n"), "{ticket}");
+    let head = git(&made, &["rev-parse", "HEAD"]);
+    for args in [
+        &["ticket", "start", "0002"][..],
+        &["ticket", "start", "0002", "--named"][..],
+    ] {
+        assert_eq!(stdout(&xtask(&made, args)), "resumed review-7");
+        assert_eq!(git(&made, &["rev-parse", "HEAD"]), head);
+        // The clone's other worktree, before the claim is pushed.
+        let out = xtask(&one, args);
+        assert_eq!(out.status.code(), Some(TAKEN), "{out:?}");
+        let line = stdout(&out);
+        assert!(line.starts_with("taken by the worktree "), "{line}");
+        assert!(line.ends_with("given (branch review-7)"), "{line}");
+    }
+
+    let out = xtask(&made, &["ticket", "claim", "0002"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(stdout(&out), "claimed review-7");
+    assert_eq!(
+        git(&one, &["ls-remote", "origin", "refs/heads/review-7"])
+            .split_whitespace()
+            .next(),
+        Some(head.as_str())
+    );
+
+    for args in [
+        &["ticket", "start", "0002"][..],
+        &["ticket", "start", "0002", "--named"][..],
+    ] {
+        let out = xtask(&two, args);
+        assert_eq!(out.status.code(), Some(TAKEN), "{out:?}");
+        assert_eq!(stdout(&out), "taken by origin/review-7");
+    }
+    let out = xtask(&two, &["ticket", "taken", "0002"]);
+    assert_eq!(stdout(&out), "taken: origin/review-7", "{out:?}");
+}
+
+/// `claim` never forces: a given branch origin moved on is left as it is.
+#[test]
+fn a_given_branch_that_moved_on_origin_is_not_overwritten() {
+    let (root, one, two) = setup("given-moved");
+    let made = given(&root, &one);
+    let out = xtask(&made, &["ticket", "start", "0002", "--named"]);
+    assert_eq!(stdout(&out), "started review-7", "{out:?}");
+    git(&two, &["fetch", "--quiet", "origin"]);
+    git(&two, &["switch", "--quiet", "review-7"]);
+    git(
+        &two,
+        &["commit", "--quiet", "--allow-empty", "-m", "another's"],
+    );
+    git(&two, &["push", "--quiet", "origin", "review-7"]);
+    let theirs = git(&two, &["rev-parse", "HEAD"]);
+
+    let out = xtask(&made, &["ticket", "claim", "0002"]);
+    assert_eq!(out.status.code(), Some(TAKEN), "{out:?}");
+    assert!(
+        stdout(&out).starts_with("taken by origin/review-7 at "),
+        "{out:?}"
+    );
+    let listed = git(&two, &["ls-remote", "origin", "refs/heads/review-7"]);
+    assert!(listed.starts_with(&theirs), "{listed}");
+}
+
+/// Where `main` has the ticket too: a given branch with commits of its own
+/// is started on; a new session's branch at `main`'s commit, or another
+/// ticket's branch, gets the ticket's own branch.
+#[test]
+fn a_ticket_main_has_is_started_on_a_branch_with_its_own_commits() {
+    for (name, branch, own_commit, started) in [
+        ("given-main", "review-7", true, "review-7"),
+        ("new-session", "claude/new", false, BRANCH),
+        ("anothers", "t0002-second-ticket", true, BRANCH),
+    ] {
+        let (_root, one, _two) = setup(name);
+        git(&one, &["switch", "--quiet", "-c", branch]);
+        if own_commit {
+            git(&one, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+        }
+        let out = xtask(&one, &["ticket", "start", "0001", "--named"]);
+        assert_eq!(stdout(&out), format!("started {started}"), "{out:?}");
+        assert_eq!(git(&one, &["branch", "--show-current"]), started);
+    }
+}
+
 /// The start commit never carries an edit of the ticket nobody committed.
 #[test]
 fn a_todo_ticket_with_uncommitted_changes_is_not_started() {

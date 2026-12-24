@@ -200,7 +200,7 @@ conductor.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/watch.rs`, `crates/shuyi-crew/tests/conduct.rs`, `crates/shuyi-crew/tests/live.rs`, `crates/shuyi-crew/tests/mcp.rs`, `studio/hooks/register.tsx`, `studio/tests/usage.test.tsx`, `xtask/src/tickets.rs`, `xtask/src/tickets/wait.rs`, `xtask/src/tickets/wait/tests.rs`, `xtask/tests/skills.rs`, `shuyi-crew.ron`, `docs/live-state.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/announce.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `studio/skills/conduct/references/worker-brief.md`, `.claude/skills/work-ticket/SKILL.md`, `CHANGELOG.md`
+**Touches:** `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/hosted.rs`, `crates/shuyi-crew/src/merged.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/course.rs`, `crates/shuyi-crew/src/claim.rs`, `crates/shuyi-crew/src/live.rs`, `crates/shuyi-crew/harnesses.ron`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/schemas/step.v1.json`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/watch.rs`, `crates/shuyi-crew/tests/conduct.rs`, `crates/shuyi-crew/tests/live.rs`, `crates/shuyi-crew/tests/mcp.rs`, `studio/hooks/register.tsx`, `studio/tests/usage.test.tsx`, `xtask/src/tickets.rs`, `xtask/src/tickets/wait.rs`, `xtask/src/tickets/wait/tests.rs`, `xtask/tests/skills.rs`, `shuyi-crew.ron`, `docs/live-state.md`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/announce.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `studio/skills/conduct/references/worker-brief.md`, `.claude/skills/work-ticket/SKILL.md`, `changelog/0134.md`
 
 **In:**
 - **`land.pr_wait: Option<String>`** in `shuyi-crew.ron`, with
@@ -467,6 +467,13 @@ A suggested plan; say where order matters and why.
       on one whose cell isn't `Known`, a step after a session ended
       without usage says "usage missing: 1", and no longer once it is
       journaled (a test).
+- [ ] Moved here from 0185: where `land.pr_wait` is named, each exit of
+      it also makes the watcher read the pull requests' verdicts at once
+      (`Watching::pass` in `crates/shuyi-crew/src/ready.rs`), before the
+      next `--every`, with one listener per pull request; a change the
+      listener never reports (a commit status) is still heard at the next
+      timed read (a test each). This repository's `land.pr_wait` listens
+      for the six event types 0185's Context lists.
 - [ ] The conduct skill, its `journal-events.md`, the worker's brief
       and `work-ticket` step 6 say the course's watcher hears a merge
       and the conductor runs nothing for one; `xtask/tests/skills.rs`

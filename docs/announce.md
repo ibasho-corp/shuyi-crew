@@ -94,7 +94,8 @@ shuyi-crew announce <item> [--me <session>] [--sessions <file>|-] [--json]
   its conductor journaled on it or in a later `session` event, in the
   start's worktree, on its branch, and judged like any session (a done
   item or a merged pull request leaves it out). A peer with no handle
-  is `unreachable`, and so is one it can't place. `--me` defaults to
+  is `unreachable`, and so is one it can't place, unless it only waits.
+  `--me` defaults to
   the run's own handle, and the run's handle wins over a `--me` that
   differs (a sub-agent's harness answers with its conductor's session):
   a warning says so. A listed session whose `cwd` is the course
@@ -154,6 +155,18 @@ The rule is Shuyi Engine's (its tickets 3729, 3754 and 3767), split at
 `AGENTS.md` rule 4: what any project shares is Shuyi Crew's, which item
 a session works is the project's.
 
+- **waiting** (ticket 0205): its run only waits, for the land lock or
+  its pull request's merge (its last `finish` says so, and no session
+  has resumed it since). Its worker has ended, and a message would wake
+  it, its whole context read again, to say nothing. It is left out
+  whatever source named it, and when its project answers `open` for that
+  item too; a `done` still wins. Its row's `waiting` holds its `branch`,
+  what it `waits_for` (`merge` or `lock`) and `shared`, the announced
+  files that branch changes since it left `main` (no `shared` when git
+  can't say, with a warning, or for another repository's run). The
+  session announcing reads that branch for a shared file, writes against
+  it and lands second. The record says `Coordinated: 0135 only waits, not
+  told`, and never `no peers` beside one.
 - **itself**: the session `--me` names.
 - **conductor**: the course's conductor (a listed session in its
   worktree), when the asking session is a run of the course.

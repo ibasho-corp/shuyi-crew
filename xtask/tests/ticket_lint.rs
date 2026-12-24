@@ -5,7 +5,10 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use xtask::ticket_lint::{EngineTickets, GhEngineTickets, READY_ON_LANDING, Report, landing, lint};
+use xtask::ticket_lint::{
+    EngineTickets, GhEngineTickets, ONE_POINT_ZERO_DECLARED, READY_ON_LANDING, Report, landing,
+    lint,
+};
 
 /// Shuyi Engine with these ticket numbers.
 struct Engine(&'static [&'static str]);
@@ -202,6 +205,116 @@ fn a_blocked_by_entry_is_no_other_half() {
     fails_with_only(
         "either-order-frontmatter",
         &[&no_other_half("0001", "0002")],
+    );
+}
+
+/// Ticket 0206: only a release, which empties `changelog/`, names
+/// `CHANGELOG.md`; any other ticket names its own file there.
+#[test]
+fn a_ticket_that_touches_the_shared_changelog_fails_naming_its_own_file() {
+    fails_with_only(
+        "changelog-touched",
+        &[
+            "open/0001-t.md: its `**Touches:**` names `CHANGELOG.md`, which only a release \
+           writes: name `changelog/0001.md`, the ticket's own entry, or, for a release, \
+           `changelog/` too",
+        ],
+    );
+    for name in ["changelog-own-file", "changelog-release"] {
+        let report = lint(&fixture(name), &ENGINE);
+        assert!(report.passes(), "{name}: {report:?}");
+    }
+}
+
+/// Ticket 0164: one fixture per way a change is in the wrong release,
+/// each named with the release it belongs in.
+#[test]
+fn a_change_in_the_wrong_release_fails_naming_the_right_one() {
+    fails_with_only(
+        "release-fix-in-minor",
+        &[
+            "open/0001-t.md: its change is `fix` (from its `type`, as it has no `change:`), and \
+           its milestone is 0.4.0: it belongs in a patch release (X.Y.Z with Z above 0, such as \
+           0.4.1), the next one not yet out",
+        ],
+    );
+    fails_with_only(
+        "release-feature-in-patch",
+        &[
+            "open/0001-t.md: its change is `feature` (from its `type`, as it has no `change:`), \
+           and its milestone is 0.3.1: it belongs in a minor release, such as 0.4.0",
+        ],
+    );
+    fails_with_only(
+        "release-breaking-with-version",
+        &[
+            "open/0001-t.md: its change is `breaking`, and its milestone is 1.0.0: it belongs in \
+           a major release, and there is none until Nick declares 1.0: give it the milestone \
+           `Later`",
+        ],
+    );
+}
+
+#[test]
+fn a_release_that_waits_on_another_kind_fails_naming_both() {
+    fails_with_only(
+        "release-minor-waits-on-fix",
+        &[
+            "open/0001-t.md: the release 0.4.0 waits on open/0002-t.md, whose change is `fix`: \
+           that belongs in a patch release (X.Y.Z with Z above 0, such as 0.4.1), the next one \
+           not yet out",
+        ],
+    );
+    fails_with_only(
+        "release-patch-waits-on-feature",
+        &[
+            "open/0001-t.md: the release 0.3.1 waits on open/0002-t.md, whose change is \
+           `feature`: that belongs in a minor release, such as 0.4.0",
+        ],
+    );
+    fails_with_only(
+        "release-other-milestone",
+        &[
+            "open/0001-t.md: the release 0.3.1 waits on open/0002-t.md, whose milestone is 0.3.2: \
+           that belongs in the release of its milestone",
+        ],
+    );
+}
+
+/// The corrected twin of each fixture above, a `change` derived from the
+/// type, and the milestones and blockers the check doesn't read.
+#[test]
+fn each_change_in_its_own_release_passes() {
+    let report = lint(&fixture("release-kinds"), &ENGINE);
+    assert!(report.passes(), "{report:?}");
+}
+
+#[test]
+fn no_major_is_released_until_nick_declares_1_0() {
+    const { assert!(!ONE_POINT_ZERO_DECLARED) };
+    fails_with_only(
+        "release-major",
+        &[
+            "open/0001-t.md: it releases 1.0.0, a major, and there is none until Nick declares \
+           1.0 (`ONE_POINT_ZERO_DECLARED`, xtask/src/ticket_lint.rs)",
+        ],
+    );
+}
+
+/// The constant's own comment says what it takes to change it.
+#[test]
+fn the_1_0_constant_names_the_decisions_file() {
+    let source = include_str!("../src/ticket_lint.rs");
+    let Some((before, _)) = source.split_once("pub const ONE_POINT_ZERO_DECLARED") else {
+        panic!("no `ONE_POINT_ZERO_DECLARED` in xtask/src/ticket_lint.rs");
+    };
+    assert!(
+        before
+            .lines()
+            .rev()
+            .take_while(|line| line.starts_with("///"))
+            .any(|line| line.contains("`docs/decisions.md`")),
+        "its comment no longer names `docs/decisions.md`"
     );
 }
 

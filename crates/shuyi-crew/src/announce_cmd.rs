@@ -15,13 +15,14 @@ use std::process::ExitCode;
 
 use shuyi_crew::announce::{
     self, Answers, CONFIG_KEY, Failed, Intent, Named, Repository, SESSIONS_SCHEMA, Session,
-    SessionQuery, SessionsV1, Started,
+    SessionQuery, SessionsV1, Started, Verdicts, Wait,
 };
 use shuyi_crew::{git, secret};
 
 use crate::config::{self, Config};
+use crate::report;
 use crate::run::{ProjectCommand, check_id};
-use crate::store::{self, Kind, Store, open_starts, session_of};
+use crate::store::{self, Kind, Store, Waits, open_starts, session_of};
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
@@ -38,7 +39,9 @@ pub const HELP: &str = "\
                                   with its `[shuyi-intent]` message (the files
                                   of <item>'s footprint, --file and --new),
                                   and why each other one is left out (another
-                                  repository, no item, done, itself); the
+                                  repository, no item, done, itself, or a run
+                                  that only waits: its branch and the announced
+                                  files it changes, to read, not to message); the
                                   `Coordinated:` lines for the pull request,
                                   and each claimed fix of a check failing on
                                   main (`fix who`), to wait for and never fix;
@@ -175,13 +178,13 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         &listed_sessions,
         course.as_ref().and_then(|c| c.worktree.as_deref()),
     );
-    let (journal_sessions, unreachable) = match &own {
+    let (journal_sessions, unreachable, waiting) = match &own {
         Some(own) => announce::journal_peers(
             &here.started,
             own,
             course.as_ref().map(|c| c.items.as_slice()),
         ),
-        None => (Vec::new(), Vec::new()),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
     let peers: std::collections::BTreeSet<String> = journal_sessions
         .iter()
@@ -205,8 +208,17 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         .collect();
     let mut verdicts = announce::eligible(&sessions, &repositories, me, &answers);
     verdicts.left_out.extend(conductor_left);
+    verdicts.left_out.extend(waiting);
     verdicts.unreachable.extend(unreachable);
     announce::settle(&mut verdicts, &peers);
+    shared_files(
+        root,
+        config,
+        &intent,
+        &here.name,
+        &mut verdicts,
+        &mut warnings,
+    );
     if !verdicts.unknown.is_empty() {
         warnings.push(format!(
             "{} session(s) could not be placed: listed under `unknown`, not told",
@@ -246,6 +258,46 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         eprintln!("shuyi-crew: warning: {warning}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Says on each run left out because it only waits (ticket 0205) which of
+/// `intent`'s files its branch changes since it left `main`, so the session
+/// announcing reads that branch instead of waking its worker. A read that
+/// fails is a warning; another repository's paths (not `here`'s) are not
+/// compared.
+fn shared_files(
+    root: &Path,
+    config: &Config,
+    intent: &Intent,
+    here: &str,
+    verdicts: &mut Verdicts,
+    warnings: &mut Vec<String>,
+) {
+    let target = report::target(config);
+    for left in &mut verdicts.left_out {
+        let Some(branch) = left.waiting.as_ref().and_then(|w| w.branch.clone()) else {
+            continue;
+        };
+        if left.line.repository.as_deref().is_some_and(|r| r != here) {
+            continue;
+        }
+        match report::changed(root, &target, &format!("refs/heads/{branch}")) {
+            Ok(mut paths) => {
+                paths.retain(|path| {
+                    intent
+                        .starting
+                        .iter()
+                        .chain(&intent.adding)
+                        .any(|named| report::covers(&named.path, path))
+                });
+                left.share(paths);
+            }
+            Err(e) => warnings.push(format!(
+                "the files `{branch}` changes can't be read ({e}): its run only waits and isn't \
+                 told, so read that branch yourself for a file you share"
+            )),
+        }
+    }
 }
 
 /// Checks what the announce tells from (ticket 0124): `--sessions` needs a
@@ -406,6 +458,10 @@ fn started(root: &Path) -> Result<Vec<Started>, String> {
                 // a `session` event after the start (ticket 0124).
                 session: session_of(&events, start),
                 worktree: Some(worktree.clone()).filter(|w| !w.is_empty()),
+                waits: store::waits(&events, start).map(|w| match w {
+                    Waits::Merge => Wait::Merge,
+                    Waits::Lock => Wait::Lock,
+                }),
             })
         })
         .collect())

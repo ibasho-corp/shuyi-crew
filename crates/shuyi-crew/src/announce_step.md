@@ -29,7 +29,8 @@ Shuyi Crew the project pins; it holds through the item.
    the open runs of the journal (of the course, when one runs) and
    leaves out, each with why, a session of another repository, one on
    no item, one whose item is done or whose pull request merged or
-   closed, the course's conductor, and this one; one it can't place is
+   closed, a run that only waits (below), the course's conductor, and
+   this one; one it can't place is
    `unknown`, never told, and a run of the journal it can't reach is
    `unreachable`.
    The files are the item's footprint: add `--file <path>:<what
@@ -37,6 +38,13 @@ Shuyi Crew the project pins; it holds through the item.
    name (a skill, `AGENTS.md`, `Cargo.lock`, a schema) or to say what
    changes in one it names, and `--new <path>:<what>` for a file you
    will add. A footprint that names nothing is said in the message.
+   **A run that only waits is sent nothing** (`left_out` with the reason
+   `waiting`): its work is done, its session ended, and it waits for the
+   land lock or its pull request's merge; a message would wake it to say
+   nothing. Its row names its branch, what it waits for and which of
+   your files that branch changes (`shared`). For a shared file, read
+   that branch, write against it and land second. A change you need in
+   that branch is asked of the conductor, never of the run.
 3. **Send** each `tell` entry's `message` to its `address` with the
    harness's messaging (`SendMessage` in Claude Code, its `to` the
    address as it is: a sub-agent of your course is reached by the handle
@@ -48,7 +56,7 @@ Shuyi Crew the project pins; it holds through the item.
    command again with `--failed <address>:<the harness's words>`.
 5. **Record** each line of `coordinated` in the pull request's body and
    the completion notes: whom you told, each send refused, each open
-   run it couldn't reach, or `no peers` (neither the journal nor the
+   run it couldn't reach, each run that only waits, or `no peers` (neither the journal nor the
    list has one to tell) or `no peers reachable` (no source to tell
    from, or only runs it couldn't reach, each named). A `Coordinated:
    no peers` written before your course's runs were found from the
@@ -70,7 +78,11 @@ repository's `shuyi-crew.ron` names its own `commands.sessions`.
 - **Before each follow-up**, check that each peer's item is still open
   (`announce`'s row for it, or `gh pr view` of its pull request) and
   send nothing to one whose pull request merged or closed, or that sent
-  you `[shuyi-landed]`: take it off the list you keep telling.
+  you `[shuyi-landed]`: take it off the list you keep telling. A peer
+  that was at work when you told it may only wait now (`announce` lists
+  it under `waiting`): before a follow-up or a `[shuyi-landed]`, a peer
+  that only waits is sent nothing, except one that said it waits for
+  your item to land (`waits for yours to land`).
 - **Answering.** At your next step after an incoming `[shuyi-intent]`,
   compare its files with yours, and answer only on an overlap, in one
   line: `[shuyi-reply] <your item> → <its item>: me too: <files,
@@ -155,7 +167,8 @@ own name, as CI or the test runner prints it.
 - **On the merge**, send `[shuyi-landed] <item> merged <sha>` (or
   `[shuyi-landed] <item> dropped`) to every session you told: the
   `tell` list of your `announce` and every peer you agreed with, not
-  only those that wait on you. Then stay done (below).
+  only those that wait on you, but for one that only waits now (*Before
+  each follow-up*, above). Then stay done (below).
 - **On a peer's `[shuyi-landed]`**, take that peer off the list you
   keep telling: its session is done, and is told nothing more.
 

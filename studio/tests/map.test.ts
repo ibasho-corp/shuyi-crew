@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
-import { LEVELS, asksAutoUpdate, capLine, countStates, crewNeed, crewVersion, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, parseSnapshot } from '../hooks/model'
+import { FAILURE_WORDS, LEVELS, asksAutoUpdate, capLine, cloneDir, countStates, crewNeed, crewVersion, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
-import { BETWEEN, CROWDED, CROWDED_DESKS, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
+import { BETWEEN, CROWDED, CROWDED_DESKS, HELD, HELD_STARTED, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONE_ROOM, LONE_WIDE_ROOM, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
 import * as fixtures from './fixtures'
 import { leak, leaks, svgWords } from './plain'
 
@@ -192,7 +192,7 @@ test('one layout draws the workers and places their hit areas (0086\'s guard)', 
     const source = mapSvg(board, USUAL)
     const workers = place.rooms.flatMap(r => r.workers)
     // Every worker the map draws is one `placeMap` placed, where it placed it.
-    expect(workers.length).toBe(board.runs.filter(r => r.state !== 'queued' && r.state !== 'landed').length)
+    expect(workers.length).toBe(board.runs.filter(atDesk).length)
     expect(bodiesIn(source)).toEqual(workers.map(w => drawn(w.body)))
     expect(emotesIn(source)).toEqual(workers.flatMap(w => (w.emote === null ? [] : [drawn(w.emote)])))
     // `hitMap` is the same workers' hit areas.
@@ -269,7 +269,7 @@ test('the count at work is the people drawn at work, on every fixture board, and
   expect(atWorkSaid(fixtures.RESUMED).people).toBe(2)
   // The board as the CLI answered it before: a working run with no worker.
   const before = { ...fixtures.RESUMED, runs: fixtures.RESUMED.runs.map(r => (r.item === '0175' ? { ...r, session: null, at_work: false } : r)) }
-  expect(atWorkSaid(before)).toMatchObject({ counted: 2, people: 1, emptyDesks: 1 })
+  expect(atWorkSaid(before)).toMatchObject({ counted: 2, people: 1, emptyDesks: 0 })
 })
 
 test('the guard fails a worker moved without its hit area', async () => {
@@ -456,8 +456,8 @@ test('a room\'s long name wraps inside its room and is drawn whole, its room gro
       expect(source).toContain(`y="${Math.round((box.y + 16 + 13 * i) * 100) / 100}" font-size="11" font-weight="500"`)
       expect(svgWords(source)).toContain(line)
     })
-    // The lines above the room's desks, and the room as tall as its row's longest name needs.
-    expect(label.bottom).toBeLessThanOrEqual(box.y + box.h - 34)
+    // The lines above the room's desks, or its line of counts (0173), and the room as tall as its row's longest name needs.
+    expect(label.bottom).toBeLessThanOrEqual(box.y + box.h - (workers.length > 0 ? 34 : 18))
     for (const w of workers) expect(w.hit.y).toBeGreaterThanOrEqual(label.bottom)
   }
   expect(long!.label.lines.length).toBeGreaterThan(1)
@@ -691,6 +691,32 @@ function badgeBoard(working: number, needs: number): Snapshot {
 
 const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
 
+test('the ring is round the marked desk and no other, and goes with the mark (0208)', () => {
+  for (const board of [LARGEST, BETWEEN]) {
+    expect(mapSvg(board, USUAL)).not.toContain('shuyi-marked')
+    // A piece with no desk, and one not on the board, have no ring.
+    const landed = board.runs.find(r => r.state === 'landed')!
+    for (const item of [landed.item, 'none']) expect(mapSvg(board, USUAL, item)).toBe(mapSvg(board, USUAL))
+    for (const { item, hit } of hitMap(board, USUAL)) {
+      const source = mapSvg(board, USUAL, item)
+      expect(source.match(/class="shuyi-marked"/g)).toHaveLength(1)
+      const [, x, y, w, h] = /class="shuyi-marked"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(source)!.map(Number)
+      expect(x! >= hit.x && y! >= hit.y && x! + w! <= hit.x + hit.w + 0.1 && y! + h! <= hit.y + hit.h + 0.1).toBe(true)
+    }
+  }
+})
+
+test('one needs you and two need you, in the legend and on every hover (0208)', () => {
+  const two = { ...SKETCH, runs: SKETCH.runs.map(r => (r.item === '0104' ? { ...r, state: 'needs-you' as const } : r)) }
+  for (const [board, words] of [[SKETCH, '1 needs you'], [two, '2 need you']] as const) {
+    expect(legendItems(board).map(i => i.alt)).toContain(words)
+    expect(mapAlt(board)).toContain(words)
+    const drawn = svgWords(mapSvg(board, USUAL))
+    expect(drawn).toContain(words)
+    expect([...drawn, mapAlt(board)].filter(text => /([02-9]|\d\d) needs you/.test(text))).toEqual([])
+  }
+})
+
 test('a room\'s title bar badges its workers at work and those that need you, beside its name, at 240 and 606 px (0161)', async () => {
   for (const width of [MAP_MIN, 606]) {
     for (const [working, needs] of [[7, 2], [7, 0], [0, 2], [0, 0]] as const) {
@@ -810,4 +836,237 @@ test('a look that failed is missing only where the system found no such program 
   expect(text).toContain(`First: 1970-01-01T00:00:00.000Z, not found (this app finds no such program). The system said: ${gone}`)
   expect(text).toContain(`Last: 1970-01-01T00:01:00.000Z, didn't answer (no answer after 5 seconds). The system said: ${late}`)
   expect(failedLooksText(null)).toMatch(/found it running/)
+})
+
+test('an old reading\'s line: its age, and each reason in plain words (0197)', () => {
+  const kinds = Object.keys(FAILURE_WORDS) as (keyof typeof FAILURE_WORDS)[]
+  expect(kinds.length).toBe(5)
+  const lines = kinds.flatMap(kind => [oldLine({ kind, from: '21:10' }, true), oldLine({ kind, from: null }, true), oldLine({ kind, from: null }, false)])
+  expect(new Set(lines).size).toBe(15)
+  expect(leaks(lines)).toEqual([])
+  expect(lines).toContain("This is from 21:10. Shuyi Crew didn't answer in time.")
+  expect(lines).toContain("This is from earlier. The project's folder is gone.")
+  expect(lines).toContain("Shuyi Crew couldn't be started.")
+})
+
+test('a reading\'s time is the person\'s clock, with the day once it is another (0197)', () => {
+  const at = new Date(2026, 11, 2, 21, 5).getTime()
+  expect(readingTime(at, new Date(2026, 11, 2, 23, 59).getTime())).toBe('21:05')
+  expect(readingTime(at, new Date(2026, 11, 3, 0, 1).getTime())).toBe('Dec 2, 21:05')
+})
+
+test('a rejected read timed out or never started; its words are kept in full (0197)', () => {
+  expect(runFailure('aborted: still running after 10000ms').kind).toBe('slow')
+  expect(runFailure('failed to start: ENOENT: no such folder').kind).toBe('not-started')
+  expect(readFailureText(null)).toMatch(/went well/)
+  expect(readFailureText({ kind: 'error', system: 'exit code 3: locked', at: 0 })).toBe(
+    'The last read of the studio that failed: 1970-01-01T00:00:00.000Z. Shuyi Crew answered with an error. The system said: exit code 3: locked',
+  )
+})
+
+test('a clone\'s git folder compares equal however Windows spells it, and an old git\'s echo is none (0197)', () => {
+  expect(cloneDir('D:\\Game\\.git\n')).toBe('d:/game/.git')
+  expect(cloneDir('/home/Me/game/.git\n')).toBe('/home/Me/game/.git')
+  expect(cloneDir('--path-format=absolute\n.git\n')).toBe(null)
+  expect(cloneDir('.git\n')).toBe(null)
+  expect(mainCheckout('d:/game/.git')).toBe('d:/game')
+  expect(mainCheckout('/srv/game.git')).toBe(null)
+})
+
+// 0173: a desk only for a live worker or a piece that needs the user, and rooms no bigger than they need.
+
+/** The widths 0173 holds its boards at, in CSS pixels. */
+const HELD_AT = [240, 576, 606]
+
+/** 0173's boards: A, B, and C with and without its second group's worker. */
+const NEEDED = [LONE_ROOM, LONE_WIDE_ROOM, HELD, HELD_STARTED]
+
+/** The rooms of a placed map in rows, top first. */
+function rowsOfRooms(place: MapPlace): MapPlace['rooms'][] {
+  const rows = new Map<number, MapPlace['rooms']>()
+  for (const r of place.rooms) rows.set(r.box.y, [...(rows.get(r.box.y) ?? []), r])
+  return [...rows.entries()].sort(([a], [b]) => a - b).map(([, row]) => row)
+}
+
+// One test a width: the three in one ran near the kit's 5 s.
+for (const width of HELD_AT) {
+  test(`a piece has a desk exactly when a live worker is on it or it needs the user, on every fixture board at ${width} px (0173's guard)`, () => {
+    for (const [name, board] of EVERY_BOARD) {
+      const seated = placeMap(board, width).rooms.flatMap(r => r.workers)
+      const want = board.runs
+        .filter(r => r.state !== 'landed' && r.state !== 'queued')
+        .filter(r => r.at_work !== false || r.state === 'needs-you' || r.state === 'snag')
+      expect([name, seated.map(w => w.item).sort()]).toEqual([name, want.map(r => r.item).sort()])
+      expect(seated.filter(w => w.desk && w.run.state === 'waiting')).toEqual([])
+    }
+  })
+}
+
+test('a worker that waits keeps its desk, a person at it (0173)', () => {
+  // A worker that waits keeps its desk: a refused claim's, and this session's after a refused edit.
+  const refused = { ...HELD_STARTED, runs: HELD_STARTED.runs.map(r => (r.item === '1200' ? { ...r, state: 'waiting' as const } : r)) }
+  for (const board of [refused, afterRefusal({ ...HELD_STARTED, me: '1200' })]) {
+    const at = placeMap(board, USUAL).rooms.flatMap(r => r.workers).find(w => w.item === '1200')
+    expect(at).toMatchObject({ desk: false, run: { state: 'waiting' } })
+  }
+})
+
+test('a room with no desk is its name and its counts, small, and what waits is counted under the map and in Up next (0173)', () => {
+  expect(legendItems(HELD).map(i => i.alt)).toContain('6 waiting')
+  expect(chips(HELD).map(({ group }) => chipWords(group))).toEqual(['Landing · 2 next', 'Reports · 3 next', 'Release · 1 next'])
+  for (const width of HELD_AT) {
+    const reports = placeMap(HELD, width).rooms[1]!
+    expect(reports.label.lines).toEqual(['Reports'])
+    expect(reports.counts).toEqual(['3 waiting'])
+    expect(reports.workers).toEqual([])
+    expect(reports.need).toBeLessThan(48)
+    expect(svgWords(mapSvg(HELD, width))).toContain('3 waiting')
+    // A room with a desk says nothing of what waits.
+    for (const i of [0, 2]) expect(placeMap(HELD, width).rooms[i]!.counts).toEqual([])
+    // A row of only such rooms, one of them with a queued piece too.
+    const idle = {
+      ...HELD,
+      runs: HELD.runs.filter(r => r.state === 'waiting').map(r => (r.item === '1202' ? { ...r, state: 'queued' as const } : r)),
+    }
+    const place = placeMap(idle, width)
+    expect(place.rooms.map(r => r.counts)).toEqual([['2 waiting'], ['2 waiting, 1 queued'], ['1 waiting']])
+    for (const room of place.rooms) expect(room.box.h).toBeLessThan(48)
+    // Landed pieces: their crates say them, whole or counted, and no line does.
+    for (const count of [1, 3, 9]) {
+      const landed = Array.from({ length: count }, (_, i) => ({ ...HELD.runs[0]!, item: `19${i}`, state: 'landed' as const, group: 'Reports' }))
+      const beside = placeMap({ ...idle, runs: [...idle.runs, ...landed] }, width).rooms[1]!
+      expect(beside.counts).toEqual(['2 waiting, 1 queued'])
+      expect(beside.crates.length + beside.more).toBe(count)
+      const words = beside.box.x + 8 + (nameTextWidth(beside.counts[0]!) * 10) / 11
+      for (const c of beside.crates) {
+        expect(within(c.box, beside.box)).toBe(true)
+        expect(c.box.x).toBeGreaterThanOrEqual(words)
+      }
+      const only = placeMap({ ...idle, runs: [...idle.runs.filter(r => r.group !== 'Reports'), ...landed] }, width).rooms.find(r => r.room.name === 'Reports')!
+      expect(only.counts).toEqual([])
+      expect(only.crates.length).toBeGreaterThan(0)
+    }
+  }
+  expect(placeMap(NO_COURSE, USUAL).rooms[0]!.counts).toEqual([])
+})
+
+test('counts too long for a crowded row wrap inside their room, and are never clipped (0173)', () => {
+  const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel']
+  const held = HELD.runs.find(r => r.item === '1200')!
+  const runs = names.flatMap((group, g) => [
+    ...Array.from({ length: 12 }, (_, i) => ({ ...held, item: `${g}-${i}`, group, state: i < 11 ? ('waiting' as const) : ('queued' as const) })),
+    { ...held, item: `${g}-landed`, group, state: 'landed' as const },
+  ])
+  const board: Snapshot = { ...HELD, runs, groups: names.map(name => ({ ...HELD.groups[0]!, name })) }
+  for (const width of HELD_AT) {
+    const place = placeMap(board, width)
+    expect(place.rooms.some(r => r.counts.length > 1)).toBe(true)
+    for (const r of place.rooms) {
+      expect(r.counts.join(' ')).toBe('11 waiting, 1 queued')
+      for (const line of r.counts) expect(8 + (nameTextWidth(line) * 10) / 11).toBeLessThanOrEqual(r.box.w)
+      expect(r.label.bottom + 13 * r.counts.length).toBeLessThanOrEqual(r.box.y + r.box.h)
+      expect(r.crates.length + r.more).toBe(1)
+      if (r.more > 0) expect(r.moreAt.y).toBeGreaterThan(r.label.bottom + 13 * r.counts.length)
+      expect(r.moreAt.y).toBeLessThanOrEqual(r.box.y + r.box.h)
+    }
+  }
+})
+
+test('a worker starting or ending moves no room to another place or row (0173)', () => {
+  for (const width of HELD_AT) {
+    const names = (board: Snapshot) => rowsOfRooms(placeMap(board, width)).map(row => row.map(r => r.room.name))
+    expect(names(HELD)).toEqual([['Landing', 'Reports'], ['Release']])
+    expect(names(HELD_STARTED)).toEqual(names(HELD))
+  }
+})
+
+test('a room is no wider and no taller than it needs, its row centred on the hub, its desks no smaller than before (0173)', () => {
+  // Each desk's width before 0173, room by room, at each of the three widths.
+  const before = new Map([[LONE_ROOM, [68, 68, 68]], [LONE_WIDE_ROOM, [63.7, 68, 68]], [HELD, [51.6, 0, 68]], [HELD_STARTED, [51.6, 51.6, 68]]])
+  for (const width of HELD_AT) {
+    for (const board of NEEDED) {
+      const place = placeMap(board, width)
+      const rows = rowsOfRooms(place)
+      expect(rows.map(row => row.length)).toEqual([2, 1])
+      expect(rows[0]![0]!.box.y).toBeLessThan(place.hubY)
+      expect(rows[1]![0]!.box.y).toBeGreaterThan(place.hubY)
+      place.rooms.forEach((r, i) => {
+        for (const w of r.workers) expect(w.hit.w).toBeGreaterThanOrEqual(before.get(board)![i]!)
+        // A room with one row of full-size desks under a one-line name.
+        if (r.workers.some(w => w.hit.w === 68)) expect(r.box.h).toBeLessThan(114)
+      })
+    }
+    for (const [name, board] of EVERY_BOARD) {
+      const place = placeMap(board, width)
+      const crate = (MIN_DESK * WIDTH) / width
+      for (const r of place.rooms) {
+        const landed = r.crates.length + r.more
+        const desks = r.workers.length === 0 ? 0 : 8 + 68 * r.workers.length + 21 * Math.min(4, landed)
+        const badge = r.badge.length === 0 ? 0 : r.box.x + r.box.w - 6 - r.badge[0]!.box.x + 3
+        const title = 23 + 6 + badge + nameTextWidth(r.room.name)
+        const said = r.counts.join(' ')
+        const beside = Math.max(Math.min(4, landed) * (Math.min(20, crate) + 1), landed > 4 ? 60 : 0)
+        const counts = r.workers.length > 0 ? 0 : 8 + (nameTextWidth(said) * 10) / 11 + 6 + beside + 4
+        expect([name, r.box.w <= Math.max(64, desks, title, counts) + 1.1]).toEqual([name, true])
+      }
+      for (const row of rowsOfRooms(place)) {
+        // As tall as its tallest room needs, and in the middle of the map.
+        const tallest = Math.max(...row.map(r => r.need))
+        for (const r of row) expect(Math.abs(r.box.h - tallest)).toBeLessThan(1e-9)
+        const [left, right] = [row[0]!.box.x, row.at(-1)!.box.x + row.at(-1)!.box.w]
+        expect(Math.abs((left + right) / 2 - WIDTH / 2)).toBeLessThan(1e-6)
+      }
+      for (const w of place.rooms.flatMap(r => r.workers)) expect((w.hit.w * width) / WIDTH).toBeGreaterThanOrEqual(MIN_DESK)
+    }
+    // A room of many desks still takes the whole row.
+    expect(Math.abs(placeMap(ROOM_ALONE[3]!, width).rooms[0]!.box.w - 334)).toBeLessThan(1e-6)
+  }
+})
+
+test('the count of landed pieces with no crate never runs into an emote (0173)', () => {
+  const mk = (group: string, state: 'needs-you' | 'landed', count: number) =>
+    Array.from({ length: count }, (_, i) => ({ ...HELD.runs[0]!, item: `${group}-${state}-${i}`, group, state }))
+  for (const desks of [1, 2, 3, 4, 7]) {
+    const runs = [...mk('Landing', 'needs-you', desks), ...mk('Landing', 'landed', 12), ...mk('Reports', 'needs-you', desks), ...mk('Reports', 'landed', 12), ...mk('Release', 'landed', 1)]
+    for (const width of HELD_AT) {
+      for (const r of placeMap({ ...HELD, runs }, width).rooms.filter(r => r.workers.length > 0)) {
+        expect(r.more).toBeGreaterThan(0)
+        const left = r.moreAt.x - (nameTextWidth(`+${r.more} landed`) * 9) / 11
+        for (const w of r.workers) {
+          if (w.emote!.x + w.emote!.w > left) expect(w.emote!.y).toBeGreaterThanOrEqual(r.moreAt.y - 1e-9)
+        }
+      }
+    }
+  }
+})
+
+test('the room over the top rooms is there only while a thread from one of them is drawn, and holds it whole (0173)', () => {
+  const joined = (...items: [string, string]): Snapshot => ({ ...LONE_ROOM, threads: [{ runs: items, unread: 0 }] })
+  for (const width of HELD_AT) {
+    const top = (board: Snapshot) => Math.min(...placeMap(board, width).rooms.map(r => r.box.y))
+    for (const board of [...NEEDED, joined('1300', '1300'), joined('1100', '9999')]) expect(top(board)).toBe(1)
+    // Two top rooms, a top and a lower one, and one room with itself.
+    for (const board of [joined('1100', '1200'), joined('1100', '1300'), joined('1300', '1200'), joined('1200', '1201'), SKETCH]) {
+      expect(top(board)).toBeGreaterThan(1)
+      const source = mapSvg(board, width)
+      const [x1, y1, , c1, x2, c2, , y2] = /class="th" d="M([\d.-]+) ([\d.-]+) C([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+)"/.exec(source)!.slice(1).map(Number) as number[]
+      const { height } = placeMap(board, width)
+      const arc = Array.from({ length: 21 }, (_, i) => i / 20).map(t => (1 - t) ** 3 * y1! + 3 * (1 - t) ** 2 * t * c1! + 3 * (1 - t) * t ** 2 * c2! + t ** 3 * y2!)
+      expect(Math.min(...arc)).toBeGreaterThanOrEqual(1)
+      expect(Math.max(...arc)).toBeLessThanOrEqual(height)
+      for (const x of [x1!, x2!]) expect(x > 0 && x < WIDTH).toBe(true)
+      const [bx, by] = /href="#chibi-em-talk" x="([\d.-]+)" y="([\d.-]+)"/.exec(source)!.slice(1).map(Number) as number[]
+      expect(within({ x: bx!, y: by!, w: 18, h: 16 }, { x: 0, y: 0, w: WIDTH, h: height })).toBe(true)
+    }
+  }
+})
+
+test('the header\'s columns end where the map does, within a column, clear of the scrollbar (0173)', () => {
+  for (const columns of [30, 35, 60, 79, 83, 120]) {
+    const mapWidth = mapWidthFor(columns)
+    const px = columnsFor(mapWidth) * PX_PER_COLUMN
+    expect(px).toBeLessThanOrEqual(mapWidth)
+    expect(px).toBeGreaterThan(mapWidth - PX_PER_COLUMN)
+    expect(px).toBeLessThanOrEqual(columns * PX_PER_COLUMN - RIGHT_MARGIN)
+  }
 })

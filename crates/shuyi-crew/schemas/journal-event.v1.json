@@ -41,6 +41,7 @@
     { "$ref": "#/$defs/denied" },
     { "$ref": "#/$defs/detached-start" },
     { "$ref": "#/$defs/detached-finish" },
+    { "$ref": "#/$defs/pull-requests" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
@@ -288,7 +289,7 @@
       }
     },
     "land-released": {
-      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
+      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). Where items land side by side (ticket 0211), which takes no lock, a landing that failed or was stopped writes it too (it ended), and `side by side` is a lock the item left before. The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
       "required": ["kind", "item", "item_branch", "attempt", "why"],
       "properties": {
         "kind": { "const": "land-released" },
@@ -324,13 +325,13 @@
       }
     },
     "push-main": {
-      "description": "The local main's commit `commit` pushed to origin: `started` before git runs (the floor answer used, under the journal's lock), then `pushed`, or `failed` and `why`.",
+      "description": "The local main's commit `commit` pushed to origin: `started` before git runs (the floor answer used, under the journal's lock), then `pushed`, `failed` and `why`, or `unknown` and `why`: the push reported a failure and origin couldn't be read, so it may have arrived (ticket 0198).",
       "required": ["kind", "commit", "target", "state", "why"],
       "properties": {
         "kind": { "const": "push-main" },
         "commit": { "type": "string" },
         "target": { "type": "string", "description": "The branch pushed: a push of it uses only the floor answers for it." },
-        "state": { "enum": ["started", "pushed", "failed"] },
+        "state": { "enum": ["started", "pushed", "failed", "unknown"] },
         "why": { "type": ["string", "null"] }
       }
     },
@@ -445,6 +446,32 @@
         "call": { "enum": ["land"] },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "code": { "type": ["integer", "null"] }
+      }
+    },
+    "pull-requests": {
+      "description": "The watcher answered for the course's open pull requests (ticket 0185): one into the base merged or closed, the base moved, or a verdict went from ready to not ready or back. Written before it is printed. With `prs` empty it wakes nobody, and keeps `base` and `seen` for the next look.",
+      "required": ["kind", "prs"],
+      "properties": {
+        "kind": { "const": "pull-requests" },
+        "base": { "type": "string", "description": "The base's tip on `origin` as last read." },
+        "seen": { "type": "string", "description": "When the last ended pull request the host listed ended; empty when it listed none, absent while its list was never read." },
+        "ended": { "type": "array", "items": { "type": "string" }, "description": "What ended since the event before: `#161 merged` or `#161 closed`." },
+        "moved": { "type": "boolean", "description": "Whether the base's tip moved since the event before; left out when it didn't." },
+        "prs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "branch", "verdict", "line"],
+            "properties": {
+              "item": { "type": "string" },
+              "branch": { "type": "string" },
+              "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
+              "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
+              "line": { "type": "string", "maxLength": 300, "description": "As `shuyi-crew pr` prints it." },
+              "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." }
+            }
+          }
+        }
       }
     },
     "problem": {

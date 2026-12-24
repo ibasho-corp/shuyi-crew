@@ -8,20 +8,16 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::fs;
 use std::path::Path;
 
 use serde::Serialize;
 use shuyi_crew::harness::Harnesses;
+use shuyi_crew::machine::disk_use;
 
 use crate::store::{Event, Kind, Outcome, idle, open_starts, start_item};
 
 /// The most kept worktrees listed: the rest are counted.
 const MOST: usize = 6;
-
-/// The most entries a folder's size is summed over: past it, the size is
-/// a lower bound, and says so. A status never walks a disk for minutes.
-const ENTRIES: usize = 200_000;
 
 /// A worktree `step` made that no session works now: a failed, capped,
 /// held or problem-holding item's, kept until the user asks, or a landed
@@ -140,34 +136,6 @@ fn why_kept(events: &[Event], start: &Event, open: &[&Event]) -> Option<String> 
         });
     }
     None
-}
-
-/// The bytes of the files under `dir`, and whether the count stopped at
-/// [`ENTRIES`]. A link is counted as itself, never followed; what can't
-/// be read counts nothing.
-pub fn disk_use(dir: &Path) -> (u64, bool) {
-    let (mut bytes, mut seen) = (0u64, 0usize);
-    let mut folders = vec![dir.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = fs::read_dir(&folder) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            seen += 1;
-            if seen > ENTRIES {
-                return (bytes, true);
-            }
-            let Ok(meta) = entry.path().symlink_metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                folders.push(entry.path());
-            } else {
-                bytes = bytes.saturating_add(meta.len());
-            }
-        }
-    }
-    (bytes, false)
 }
 
 /// `bytes` for a reader, in whole units, rounded up: `0 B`, `12 KiB`,
@@ -364,6 +332,7 @@ impl Extra {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn a_size_reads_in_whole_units_rounded_up() {

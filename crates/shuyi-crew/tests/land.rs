@@ -1270,6 +1270,11 @@ fn clones(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 
 /// [`clones`], their `land.pr_state` `pr_state` when given.
 fn clones_with(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, PathBuf) {
+    clones_to(name, "PullRequest", pr_state)
+}
+
+/// [`clones_with`], their `land.to` `to`, and what follows it there.
+fn clones_to(name: &str, to: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, PathBuf) {
     let root = folder(name);
     let origin = root.join("origin.git");
     let one = root.join("one");
@@ -1284,7 +1289,7 @@ fn clones_with(name: &str, pr_state: Option<&str>) -> (PathBuf, PathBuf, PathBuf
             &origin.to_string_lossy(),
         ],
     );
-    repo(&one, "PullRequest");
+    repo(&one, to);
     if let Some(line) = pr_state {
         let ron = read(&one, "shuyi-crew.ron").replacen(
             "    land: (\n",
@@ -1638,6 +1643,134 @@ fn a_failed_adopted_landing_says_whether_the_earlier_record_is_back() {
     assert!(err.contains("isn't this landing's to replace"), "{err}");
     assert!(!err.contains("git push"), "{err}");
     assert_eq!(land_commit(&one).as_deref(), Some(other.as_str()));
+}
+
+/// [`clones`] whose `deadlines` are `deadlines`, on `origin`'s `main`, and
+/// whose first clone's pre-push hook is `hook`, a shell script, in a folder
+/// only `core.hooksPath` names (ticket 0198). In it, `beat <file>` writes
+/// to a file five times a second for two minutes, as long as it runs.
+fn hooked_clone(name: &str, deadlines: &str, hook: &str) -> (PathBuf, PathBuf) {
+    let (origin, one, _two) = clones(name);
+    let ron = read(&one, "shuyi-crew.ron").replacen(
+        "    land: (\n",
+        &format!("    deadlines: {deadlines},\n    land: (\n"),
+        1,
+    );
+    fs::write(one.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&one, &["commit", "--quiet", "--all", "-m", "deadlines"]);
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    let hooks = one.with_file_name("their-hooks");
+    fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
+    let script = format!(
+        "#!/bin/sh\n\
+         beat() {{ i=0; while [ $i -lt 600 ]; do echo x >>\"$1\"; sleep 0.2; i=$((i+1)); done; }}\n\
+         cd \"{}\" || exit 1\n\
+         {hook}\n",
+        hooks.to_string_lossy().replace('\\', "/")
+    );
+    let file = hooks.join("pre-push");
+    fs::write(&file, script).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    git(
+        &one,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
+    );
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    (origin, one)
+}
+
+/// Asserts that the hook's processes that wrote `files` ran, and run no
+/// more: none of the files grows.
+fn beats_no_more(one: &Path, files: &[&str]) {
+    let sizes = || -> Vec<u64> {
+        files
+            .iter()
+            .map(|f| {
+                fs::metadata(one.with_file_name("their-hooks").join(f))
+                    .unwrap_or_else(|e| panic!("{f}: {e}"))
+                    .len()
+            })
+            .collect()
+    };
+    let before = sizes();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(before, sizes(), "a process of the hook still runs");
+}
+
+// Ticket 0198: the hook takes longer than a network call may, and the
+// landing says what it waits for.
+#[test]
+fn a_landing_waits_for_a_pre_push_hook_slower_than_a_network_call() {
+    let (origin, one) = hooked_clone("slow-hook", "(network_git_secs: 30)", "sleep 35");
+    let out = crew(&one, &["land", "0001"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    assert_eq!(
+        err.matches("the project's pre-push hook may still be running")
+            .count(),
+        1,
+        "{err}"
+    );
+    assert!(
+        err.contains("(`deadlines.push_secs`, 1200s in all)"),
+        "{err}"
+    );
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&origin, &["rev-parse", "refs/heads/a"]), head);
+}
+
+// Ticket 0198: nothing the hook started outlives the push, not even a
+// process whose parent has ended, and the landing is undone.
+#[test]
+fn a_landing_whose_hook_outlasts_push_secs_stops_all_of_it_and_pushes_nothing() {
+    let (origin, one) = hooked_clone(
+        "stopped-hook",
+        "(push_secs: 10)",
+        "(beat orphan >/dev/null 2>&1 &)\nbeat hook",
+    );
+    let before = git(&one, &["rev-parse", "HEAD"]);
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    for said in [
+        "the push of a failed: timed out after 10s: `git push",
+        "`deadlines.push_secs`",
+        "pre-push hook",
+    ] {
+        assert!(err.contains(said), "no {said} in {err}");
+    }
+    assert!(!err.contains("couldn't be"), "{err}");
+    beats_no_more(&one, &["orphan", "hook"]);
+    assert_eq!(git(&origin, &["branch", "--list", "a"]), "");
+    // As after any failed push: the branch back, the lock let go of.
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), before);
+    assert_eq!(land_commit(&one), None);
+}
+
+// Ticket 0198: git has ended, its push done, and a process the hook left
+// behind still holds its output: it is stopped, and the push counts.
+#[test]
+fn a_process_the_hook_leaves_behind_is_stopped_and_the_push_that_arrived_counts() {
+    let (origin, one) = hooked_clone("left-behind", "(push_secs: 15)", "beat left &");
+    let out = crew(&one, &["land", "0001"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("the push of a reached origin"), "{err}");
+    beats_no_more(&one, &["left"]);
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&origin, &["rev-parse", "refs/heads/a"]), head);
 }
 
 /// The answers of the fixture's `land.pr_state` (ticket 0011): a git
@@ -3443,4 +3576,235 @@ fn under_nextest_a_landing_by_pull_request_starts_no_maintenance() {
         .filter(|s| s.line.starts_with("maintenance") || s.line.starts_with("gc"))
         .collect();
     assert!(ran.is_empty(), "{ran:#?}");
+}
+
+// ---- Items landing side by side (ticket 0211) -----------------------------
+
+/// `land.to` of a project whose host runs its checks.
+const SIDE_BY_SIDE: &str = "PullRequest, host_checks: true";
+
+/// The land lock, held on `origin` by another item's pushed landing, as an
+/// older session's `land` left it: its commit.
+fn lock_of_another(clone: &Path) -> String {
+    let rev = |rev: &str| git(clone, &["rev-parse", rev]);
+    let message = format!(
+        "Land refs/shuyi-crew/land\n\nItem: 0009\nBranch: other\nMain: main\nHost: h\nPid: 1\n\
+         Started: 1\nState: pushed\nBase: {}\nHead: {}\nTree: {}\n",
+        rev("HEAD"),
+        rev("HEAD"),
+        rev("HEAD^{tree}"),
+    );
+    let commit = git(clone, &["commit-tree", "HEAD^{tree}", "-m", &message]);
+    let refspec = format!("{commit}:refs/shuyi-crew/land");
+    git(clone, &["push", "--quiet", "origin", &refspec]);
+    commit
+}
+
+/// The guard of 2026-12-23: three finished items land one after the other
+/// with no pull request merged, and the lock another item's landing holds.
+/// Each is on `origin` at once; none is queued, and the lock isn't touched.
+#[test]
+fn finished_items_are_all_pushed_with_no_pull_request_merged() {
+    let (origin, one, _two) = clones_to("side/three", SIDE_BY_SIDE, None);
+    let lock = lock_of_another(&one);
+    for (item, name) in [("0001", "a"), ("0002", "b"), ("0003", "c")] {
+        branch(
+            &one,
+            name,
+            &Change {
+                note: Some(name),
+                ..Change::default()
+            },
+        );
+        let out = crew(&one, &["land", item]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            said.starts_with(&format!("pushed {item} ({name}) at ")),
+            "{said}"
+        );
+        assert!(!said.contains("lock"), "{said}");
+    }
+    for name in ["a", "b", "c"] {
+        assert_eq!(
+            git(&origin, &["rev-parse", name]),
+            git(&one, &["rev-parse", name])
+        );
+    }
+    let all = events(&one);
+    for kind in ["land-queued", "land-lock", "land-released"] {
+        assert!(!all.iter().any(|e| e["kind"] == kind), "{kind}: {all:#?}");
+    }
+    assert_eq!(land_commit(&one).as_deref(), Some(lock.as_str()));
+}
+
+/// Two landings at once, both past their rebase and in `land.checks`
+/// before either pushes: both push.
+#[test]
+fn two_landings_at_once_both_push() {
+    let to = format!("{SIDE_BY_SIDE}, checks: Some({:?})", step("checks", ""));
+    let (origin, one, two) = clones_to("side/two", &to, None);
+    let go = one.with_file_name("go");
+    let mut landings = Vec::new();
+    for (clone, item, name) in [(&one, "0001", "a"), (&two, "0002", "b")] {
+        branch(
+            clone,
+            name,
+            &Change {
+                note: Some(name),
+                ..Change::default()
+            },
+        );
+        landings.push(spawn(clone, &["land", item], Some(&go)));
+    }
+    for (clone, item) in [(&one, "0001"), (&two, "0002")] {
+        wait_for(clone, |e| is(e, "land-step", item, "step", "rebase"));
+    }
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    for landing in landings {
+        let out = finish(landing);
+        assert!(out.status.success(), "{out:?}");
+    }
+    for (clone, name) in [(&one, "a"), (&two, "b")] {
+        assert_eq!(
+            git(&origin, &["rev-parse", name]),
+            git(clone, &["rev-parse", name])
+        );
+    }
+}
+
+/// `commands.checks` are the host's: a branch they fail on is pushed.
+/// `land.checks`, named, run, and their failure pushes nothing and puts
+/// the branch back.
+#[test]
+fn where_the_host_checks_only_lands_own_checks_run_here() {
+    let broken = |name: &str, to: &str| {
+        let (origin, one, _two) = clones_to(name, to, None);
+        git(&one, &["switch", "--quiet", "-c", "a"]);
+        commit_file(&one, BROKEN, "x\n");
+        let out = crew(&one, &["land", "0001"]);
+        (origin, one, out)
+    };
+    let (origin, one, out) = broken("side/no-checks", SIDE_BY_SIDE);
+    assert!(out.status.success(), "{out:?}");
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&origin, &["rev-parse", "a"]), head);
+    assert!(
+        !events(&one)
+            .iter()
+            .any(|e| is(e, "land-step", "0001", "step", "checks"))
+    );
+
+    let to = format!("{SIDE_BY_SIDE}, checks: Some({:?})", step("checks", ""));
+    let (origin, one, out) = broken("side/checks", &to);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("landing 0001 failed at checks: "), "{err}");
+    assert!(
+        err.contains("run `shuyi-crew land 0001` again once"),
+        "{err}"
+    );
+    assert_eq!(git(&origin, &["branch", "--list", "a"]), "");
+    assert_eq!(git(&one, &["log", "-1", "--format=%s"]), BROKEN);
+}
+
+/// An item pushed under the land lock, before `main` moved and named
+/// `host_checks`: it lands again by a merge, its pushed commit never
+/// rewritten, and lets go of the lock it left. Killed right after that
+/// push, it runs again and pushes nothing new.
+#[test]
+fn an_item_pushed_before_main_moved_lands_again_by_a_merge() {
+    let (origin, one, two) = clones("side/again");
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    ok(&one, &["land", "0001"]);
+    let first = git(&origin, &["rev-parse", "a"]);
+    assert_ne!(land_ref(&one), "");
+    fs::write(two.join("shuyi-crew.ron"), ron(SIDE_BY_SIDE)).unwrap_or_else(|e| panic!("{e}"));
+    git(&two, &["commit", "--quiet", "--all", "-m", "side by side"]);
+    git(&two, &["push", "--quiet", "origin", "main"]);
+
+    let out = crew_env(&one, &["land", "0001"], &[(KILL, "push")]);
+    assert_eq!(out.status.code(), Some(KILLED), "{out:?}");
+    let pushed = git(&origin, &["rev-parse", "a"]);
+    assert_ne!(pushed, first);
+    assert!(descends(&origin, &first, &pushed), "{first} {pushed}");
+    assert!(descends(&origin, "main", &pushed), "{pushed}");
+
+    let said = ok(&one, &["land", "0001"]);
+    assert!(said.contains("nothing new to push"), "{said}");
+    assert_eq!(git(&origin, &["rev-parse", "a"]), pushed);
+    assert_eq!(land_ref(&one), "");
+    let all = events(&one);
+    find(&all, |e| {
+        is(e, "land-released", "0001", "why", "side by side")
+    });
+    let journaled =
+        |e: &&Value| is(e, "land-step", "0001", "step", "push") && e["commit"] == *pushed;
+    assert_eq!(all.iter().filter(journaled).count(), 1, "{all:#?}");
+}
+
+/// Side by side, an item is held as it is under the lock: for its report,
+/// the user's sign-off, and a path another run holds. Nothing is pushed.
+#[test]
+fn an_item_landing_side_by_side_is_held_for_its_report_sign_off_and_claims() {
+    let (origin, one, two) = clones_to("side/holds", SIDE_BY_SIDE, None);
+    let print = |file: &str| {
+        if cfg!(windows) {
+            format!("type {file}")
+        } else {
+            format!("cat {file}")
+        }
+    };
+    let ron = read(&one, "shuyi-crew.ron").replacen(
+        "        checks:",
+        &format!(
+            "        graph: Some({:?}),\n        resources: Some(\"git res\"),\n        checks:",
+            print("graph.json")
+        ),
+        1,
+    );
+    fs::write(one.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    let graph = r#"{"items":[{"id":"0002","human":"sign-off"},{"id":"0001"},{"id":"0003"}]}"#;
+    fs::write(one.join("graph.json"), graph).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(one.join("rules.txt"), "one\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&one, &["add", "."]);
+    git(&one, &["commit", "--quiet", "-m", "holds"]);
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    git(&two, &["pull", "--quiet", "--ff-only", "origin", "main"]);
+    for clone in [&one, &two] {
+        git(clone, &["config", "alias.res", RESOURCES]);
+    }
+    let held = |item: &str, name: &str, why: &str| {
+        let out = crew(&one, &["land", item]);
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        let err = stderr(&out);
+        assert!(err.contains(why), "{err}");
+        assert_eq!(git(&origin, &["branch", "--list", name]), "");
+    };
+    let note = |name: &'static str| Change {
+        note: Some(name),
+        ..Change::default()
+    };
+
+    branch(&one, "a", &note("a"));
+    ok(&one, &["journal", "start", "0001"]);
+    held("0001", "a", "journaled no report");
+
+    branch(&one, "b", &note("b"));
+    held("0002", "b", "the user signs off its result before it lands");
+    ok(&one, &["sign-off", "0002", "--branch", "b"]);
+    assert!(ok(&one, &["land", "0002"]).starts_with("pushed 0002"));
+
+    git(&two, &["switch", "--quiet", "-c", "holder"]);
+    hold_rules(&two);
+    git(&one, &["switch", "--quiet", "-c", "c", "origin/main"]);
+    commit_file(&one, "rules.txt", "one, by c\n");
+    held("0003", "c", "own:rules.txt (rules.txt) is held exclusively");
 }

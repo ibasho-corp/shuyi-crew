@@ -794,71 +794,90 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
         Live::Release { holder, force } => {
             release(root, &store, &Writer::here(root), holder, force.as_deref())?;
         }
-        Live::Watch {
-            every,
-            once,
-            base,
-            fetch,
-            until,
-            step,
-            prose,
-        } => loop {
-            // The conductor's last handled event, for the stop hook (ticket
-            // 3732): what it waits past is what it has handled.
-            if let Some(n) = until
-                && store.last_handled() != Some(n)
-            {
-                store.handled(n)?;
-            }
-            let (events, notes) = watch_pass(&store, root, config, base.as_deref(), fetch)?;
-            for note in notes {
-                eprintln!("shuyi-crew: {note}");
-            }
-            // A pass's commands are summed up once a pass, not once a
-            // watcher, which may never end (ticket 0026).
-            crate::stderr::print_summary();
-            // With `--until-event`, what this pass wrote is printed with
-            // the rest of what it waited for, once.
-            for event in events.iter().filter(|_| until.is_none()) {
-                println!(
-                    "{}",
-                    serde_json::to_string(event).map_err(|e| e.to_string())?
-                );
-            }
-            if once {
-                break;
-            }
-            if let Some(n) = until {
-                let events = store.events()?;
-                let new = watch::after(&events, n);
-                if !new.is_empty() {
-                    // The bookkeeping the events call for, done before the
-                    // session wakes, so it wakes with the launches ready
-                    // (ticket 0102); its prose shares the bound (0122).
-                    let count = |given| crate::course::for_a_step(&events, given);
-                    let stepped = step.as_ref().map(|(harness, agents)| {
-                        crate::step::after(root, config, harness, count(*agents), prose)
-                    });
-                    let lines = if prose {
-                        let left = crate::prose::limit()
-                            .saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
-                        watch::wake_prose_in(&new, left)
-                    } else {
-                        watch::wake_lines(&new)?
-                    };
-                    for line in lines {
-                        println!("{line}");
-                    }
-                    if let Some(stepped) = stepped {
-                        println!("{stepped}");
-                    }
-                    break;
-                }
-            }
-            std::thread::sleep(Duration::from_secs(every));
-        },
+        live @ Live::Watch { .. } => watch(root, config, &store, &live)?,
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `watch`'s loop, as `live`, a [`Live::Watch`], says.
+fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(), String> {
+    let Live::Watch {
+        every,
+        once,
+        base,
+        fetch,
+        until,
+        step,
+        prose,
+    } = live
+    else {
+        return Ok(());
+    };
+    let (every, once, fetch, until, prose) = (*every, *once, *fetch, *until, *prose);
+    let mut watching = crate::ready::Watching::default();
+    loop {
+        // The conductor's last handled event, for the stop hook (ticket
+        // 3732): what it waits past is what it has handled.
+        if let Some(n) = until
+            && store.last_handled() != Some(n)
+        {
+            store.handled(n)?;
+        }
+        let (events, notes) = watch_pass(store, root, config, base.as_deref(), fetch)?;
+        for note in notes {
+            eprintln!("shuyi-crew: {note}");
+        }
+        // A pass's commands are summed up once a pass, not once a
+        // watcher, which may never end (ticket 0026).
+        crate::stderr::print_summary();
+        // With `--until-event`, what this pass wrote is printed with
+        // the rest of what it waited for, once.
+        for event in events.iter().filter(|_| until.is_none()) {
+            println!(
+                "{}",
+                serde_json::to_string(event).map_err(|e| e.to_string())?
+            );
+        }
+        if once {
+            break;
+        }
+        if let Some(n) = until {
+            // The course's pull requests, read with no lock held
+            // (ticket 0185): a merge or a close is answered for here.
+            watching.pass(root, config, store)?;
+            let events = store.events()?;
+            let new = watch::after(&events, n);
+            if !new.is_empty() {
+                // The bookkeeping the events call for, done before the
+                // session wakes, so it wakes with the launches ready
+                // (ticket 0102); its prose shares the bound (0122).
+                let count = |given| crate::course::for_a_step(&events, given);
+                // Said once, by the event, not again by the step.
+                let answered = new
+                    .iter()
+                    .any(|e| matches!(e.kind, Kind::PullRequests { .. }));
+                let stepped = step.as_ref().map(|(harness, agents)| {
+                    crate::step::after(root, config, harness, count(*agents), prose, answered)
+                });
+                let lines = if prose {
+                    let left = crate::prose::limit()
+                        .saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
+                    watch::wake_prose_in(&new, left)
+                } else {
+                    watch::wake_lines(&new)?
+                };
+                for line in lines {
+                    println!("{line}");
+                }
+                if let Some(stepped) = stepped {
+                    println!("{stepped}");
+                }
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(every));
+    }
+    Ok(())
 }
 
 /// One pass of `watch`, its time written to the store: against `base`, or

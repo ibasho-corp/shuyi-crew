@@ -42,10 +42,11 @@ mod others;
 mod patch;
 mod plan;
 mod problem;
-mod process;
 mod prose;
+mod ready;
 mod refusal;
 mod rehydrate;
+mod removal;
 mod report;
 mod run;
 mod status;
@@ -59,12 +60,10 @@ mod waiting;
 mod watch;
 mod work;
 
-use shuyi_crew::cap::{
-    SessionNeed, building_sessions, jobs_per_session, run_cap, with_jobs, with_usage,
-};
+use shuyi_crew::cap::{SessionNeed, jobs_per_session, with_jobs};
 use shuyi_crew::cap_report;
-use shuyi_crew::machine::{Machine, ThisMachine};
-use shuyi_crew::{git, refs};
+use shuyi_crew::machine::ThisMachine;
+use shuyi_crew::{git, process, refs};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -107,7 +106,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{PR}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -173,6 +172,7 @@ const SUBCOMMANDS: &[&str] = &[
     "harness",
     "harness launch",
     "problem",
+    "pr",
     "report",
     "announce",
     "announce --step",
@@ -234,6 +234,7 @@ fn help() -> String {
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
+        .replace("{PR}", ready::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{STEP}", step::HELP)
@@ -261,6 +262,7 @@ enum Subcommand {
     Report(report::Args),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
+    Pr(String),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Step(step::Parsed),
@@ -366,6 +368,7 @@ fn main() -> ExitCode {
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
+        Subcommand::Pr(item) => ready::run(root, &config, &item),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
@@ -502,6 +505,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
+        | Subcommand::Pr(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
@@ -556,6 +560,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = fix_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Fix));
+    }
+    if let Some(parsed) = ready::parse(words) {
+        return Some(parsed.map(Subcommand::Pr));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
@@ -623,6 +630,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
+        | Subcommand::Pr(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
@@ -739,18 +747,38 @@ fn pinned_by(flags: &[&str]) -> ExitCode {
     }
 }
 
-/// The count `given`, else the one kept by the course in force in the
-/// store here. A folder outside a clone, or a clone with no store, keeps
-/// none, and no store is made for the look.
-fn kept_limit(given: Option<u32>) -> Result<Option<u32>, String> {
-    let dir = match git::common_dir(Path::new(".")) {
-        Ok(common) => common.join(store::DIR),
-        Err(_) => return Ok(given),
-    };
-    if given.is_some() || !dir.is_dir() {
-        return Ok(given);
+/// The store here, if there is one: a folder outside a clone, or a clone
+/// with no store, has none, and none is made for the look.
+fn store_here() -> Result<Option<store::Store>, String> {
+    match git::common_dir(Path::new(".")) {
+        Ok(common) if common.join(store::DIR).is_dir() => {
+            store::Store::at(common.join(store::DIR)).map(Some)
+        }
+        _ => Ok(None),
     }
-    Ok(course::limit(&store::Store::at(dir)?.events()?, None))
+}
+
+/// The cap here at `need`, as `plan` measures it: under the count `agents`,
+/// else the one the course in force keeps, with what the running workers
+/// hold; with no store, neither.
+fn cap_here(
+    need: SessionNeed,
+    agents: Option<u32>,
+    file: Option<&Path>,
+) -> Result<shuyi_crew::cap::Cap, String> {
+    let root = Path::new(".");
+    let (limit, at_work) = match store_here()? {
+        None => (agents, plan::AtWork::default()),
+        Some(store) => {
+            let events = store.events()?;
+            let awaiting = plan::kept_awaiting(&store, &events);
+            (
+                course::limit(&events, agents),
+                plan::AtWork::of(root, &events, &awaiting).walked(&ThisMachine, root, need),
+            )
+        }
+    };
+    plan::measure_cap(&ThisMachine, root, need, limit, file, &at_work)
 }
 
 /// Prints the run's cap. The worktrees are measured where the program
@@ -769,29 +797,13 @@ fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
         Ok(None) => (SessionNeed::DEFAULT, format!("the default; no {FILE} here")),
         Err(e) => return error(&e),
     };
-    let measures = match ThisMachine.measure(Path::new(".")) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("shuyi-crew: can't measure the machine: {e}");
-            return ExitCode::FAILURE;
-        }
+    let cap = match cap_here(need, agents, file) {
+        Ok(cap) => cap,
+        Err(e) => return error(&e),
     };
     println!(
         "session:  {} cores, {} MiB memory, {} MiB disk ({whose})",
         need.cores, need.memory_mib, need.disk_mib
-    );
-    let reading = match usage_cmd::reading(Path::new("."), file) {
-        Ok(reading) => reading,
-        Err(e) => return error(&e),
-    };
-    let agents = match kept_limit(agents) {
-        Ok(agents) => agents,
-        Err(e) => return error(&e),
-    };
-    let cap = with_usage(
-        run_cap(agents, building_sessions(measures, need)),
-        reading.as_ref(),
-        usage_cmd::now(),
     );
     print!("{}", cap_report(&cap));
     if cap.cap == 0 {
