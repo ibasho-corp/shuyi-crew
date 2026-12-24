@@ -19,6 +19,7 @@ use shuyi_crew::fix::{
 use shuyi_crew::{deadline, git, refs, secret};
 
 use crate::config::Config;
+use crate::merged::{CameIn, came_in};
 use crate::refusal;
 use crate::run::ProjectCommand;
 use crate::store::{self, Store, open_starts};
@@ -353,8 +354,22 @@ impl<'a> Ctx<'a> {
         Some((sha, time))
     }
 
-    /// Where the pull request of `branch` stands.
-    fn pr(&self, branch: &str) -> PrState {
+    /// Where the pull request of `branch` stands, one that merged before
+    /// `since` left out: `tip` is the branch's tip, and `from` the commit its
+    /// run started at, when known.
+    fn pr_since(&self, branch: &str, since: u64, tip: Option<&str>, from: Option<&str>) -> PrState {
+        match self.pr(branch, Some(since)) {
+            // `gh`'s answer is dated already.
+            PrState::Merged if self.pr_state.is_some() && self.merged_before(since, tip, from) => {
+                PrState::Missing
+            }
+            state => state,
+        }
+    }
+
+    /// Where the pull request of `branch` stands. `gh` leaves out one that
+    /// merged before `since`; `land.pr_state` gives no time.
+    fn pr(&self, branch: &str, since: Option<u64>) -> PrState {
         if let Some(line) = &self.pr_state {
             if !plain_branch(branch) {
                 return PrState::Unknown(format!(
@@ -383,7 +398,7 @@ impl<'a> Ctx<'a> {
                 "no `land.pr_state` in shuyi-crew.ron, and origin isn't on GitHub".to_owned(),
             );
         }
-        gh_pr(self.root, branch)
+        gh_pr(self.root, branch, since)
     }
 
     /// The claim `name` points at, `commit`, as `who` shows it: `None` when
@@ -393,14 +408,20 @@ impl<'a> Ctx<'a> {
         let tip = self.tip(&claim.branch);
         let renewed = tip.as_ref().map_or(claimed, |(_, t)| claimed.max(*t));
         let main = self.main_rev();
+        // A branch whose pull request merged took no claim, so a merge from
+        // before the claim is an earlier one's (ticket 0215).
         let tip_landed = tip.as_ref().is_some_and(|(sha, _)| {
-            self.is_ancestor(sha, &main) && !self.is_ancestor(sha, &claim.seen)
+            self.is_ancestor(sha, &main)
+                && !self.is_ancestor(sha, &claim.seen)
+                && !came_in(self.root, sha, &main).before(claimed)
         });
+        let sha = tip.as_ref().map(|(sha, _)| sha.as_str());
+        let from = self.start(&claim.branch).and_then(|start| start.head);
         let now = now();
         let (standing, standing_why) = fix::standing(&Facts {
             now,
             renewed,
-            pr: self.pr(&claim.branch),
+            pr: self.pr_since(&claim.branch, claimed, sha, from.as_deref()),
             tip_landed,
             gave_up: claim.gave_up,
         });
@@ -435,19 +456,34 @@ impl<'a> Ctx<'a> {
         Ok(shown)
     }
 
-    /// The item of the journal's open start on `branch`, read only.
-    fn item(&self, branch: &str) -> Option<String> {
+    /// The journal's open start on `branch`, read only.
+    fn start(&self, branch: &str) -> Option<store::Event> {
         let dir = git::common_dir(self.root).ok()?.join(store::DIR);
         if !dir.is_dir() {
             return None;
         }
         let events = Store::at(dir).ok()?.events().ok()?;
-        open_starts(&events).into_iter().find_map(|start| {
-            let store::Kind::Start { item, .. } = &start.kind else {
-                return None;
-            };
-            (start.branch.as_deref() == Some(branch)).then(|| item.clone())
-        })
+        open_starts(&events)
+            .into_iter()
+            .find(|start| start.branch.as_deref() == Some(branch))
+            .cloned()
+    }
+
+    /// Whether the merge that `land.pr_state` says of a branch is one from
+    /// before `since` (ticket 0215): a merge brought its tip `tip`, or, with
+    /// work past it, the commit `from` its run started at or the last it
+    /// shares with `main`, into `main` before then.
+    fn merged_before(&self, since: u64, tip: Option<&str>, from: Option<&str>) -> bool {
+        let main = self.main_rev();
+        match tip.map(|tip| came_in(self.root, tip, &main)) {
+            Some(came @ CameIn::Merged(_)) => return came.before(since),
+            Some(CameIn::OwnLine | CameIn::Not) | None => {}
+        }
+        let shared = tip.and_then(|tip| git::text(self.root, &["merge-base", tip, &main]).ok());
+        [from, shared.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|commit| came_in(self.root, commit, &main).before(since))
     }
 
     fn claim(
@@ -467,7 +503,17 @@ impl<'a> Ctx<'a> {
                 self.main_name()
             )
         })?;
-        match self.pr(&branch) {
+        // A ticket worked on the branch that first carried it: that one's
+        // merge, before the run started, isn't its own (ticket 0215).
+        let start = self.start(&branch);
+        let state = match &start {
+            Some(start) => {
+                let tip = self.commit(&format!("refs/heads/{branch}"));
+                self.pr_since(&branch, start.at, tip.as_deref(), start.head.as_deref())
+            }
+            None => self.pr(&branch, None),
+        };
+        match state {
             PrState::Merged => {
                 return Err(refusal::text(&format!(
                     "{branch}'s pull request merged: a landed branch takes no new work\n\
@@ -484,7 +530,7 @@ impl<'a> Ctx<'a> {
         let mine = Claim {
             check: check.clone(),
             branch: branch.clone(),
-            item: self.item(&branch),
+            item: start.as_ref().and_then(store::start_item).cloned(),
             pr,
             seen,
             why: why.to_owned(),
@@ -714,14 +760,23 @@ pub(crate) fn plain_branch(branch: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
-/// The pull requests of `branch` on GitHub, by `gh`: merged when one
-/// merged, open when one is, closed when all closed, missing when none.
-fn gh_pr(root: &Path, branch: &str) -> PrState {
+/// The pull requests of `branch` on GitHub, by `gh`, those that merged
+/// before `since` left out: merged when one merged, open when one is, closed when all closed, missing when none.
+fn gh_pr(root: &Path, branch: &str, since: Option<u64>) -> PrState {
     let name = "`gh pr list`";
     let mut command = Command::new("gh");
     command
         .args([
-            "pr", "list", "--head", branch, "--state", "all", "--limit", "50", "--json", "state",
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "50",
+            "--json",
+            "state,mergedAt",
         ])
         .current_dir(root)
         .env("GH_PROMPT_DISABLED", "1")
@@ -738,18 +793,23 @@ fn gh_pr(root: &Path, branch: &str) -> PrState {
             line.unwrap_or("no reason given")
         ));
     }
-    gh_states(&String::from_utf8_lossy(&out.stdout))
+    gh_states(&String::from_utf8_lossy(&out.stdout), since)
         .unwrap_or_else(|e| PrState::Unknown(format!("{name} {e}")))
 }
 
-/// `gh pr list --json state`'s answer read.
-fn gh_states(text: &str) -> Result<PrState, String> {
+/// `gh pr list --json state,mergedAt`'s answer read, those that merged
+/// before `since` left out.
+fn gh_states(text: &str, since: Option<u64>) -> Result<PrState, String> {
     let value: serde_json::Value =
         serde_json::from_str(text.trim()).map_err(|e| format!("answered no JSON: {e}"))?;
     let states: Vec<String> = value
         .as_array()
         .ok_or("answered no list")?
         .iter()
+        .filter(|pr| {
+            let merged = pr.get("mergedAt").and_then(crate::merged::seconds);
+            !merged.zip(since).is_some_and(|(at, since)| at < since)
+        })
         .filter_map(|pr| pr.get("state").and_then(serde_json::Value::as_str))
         .map(str::to_ascii_uppercase)
         .collect();
@@ -835,7 +895,7 @@ mod tests {
 
     #[test]
     fn gh_states_read_merged_first_then_open() {
-        let s = |t: &str| gh_states(t).unwrap_or_else(PrState::Unknown);
+        let s = |t: &str| gh_states(t, None).unwrap_or_else(PrState::Unknown);
         assert_eq!(
             s(r#"[{"state":"CLOSED"},{"state":"MERGED"}]"#),
             PrState::Merged
@@ -844,6 +904,17 @@ mod tests {
         assert_eq!(s(r#"[{"state":"CLOSED"}]"#), PrState::Closed);
         assert_eq!(s("[]"), PrState::Missing);
         assert!(matches!(s("nope"), PrState::Unknown(_)));
+        // Ticket 0215: a merge before the run started isn't its own.
+        let since = |t: &str| gh_states(t, Some(1_798_084_213)).unwrap_or_else(PrState::Unknown);
+        let old = r#"{"state":"MERGED","mergedAt":"2026-12-24T03:50:12Z"}"#;
+        let own = r#"{"state":"MERGED","mergedAt":"2026-12-24T03:50:13Z"}"#;
+        assert_eq!(since(&format!("[{old}]")), PrState::Missing);
+        assert_eq!(
+            since(&format!(r#"[{old},{{"state":"OPEN","mergedAt":null}}]"#)),
+            PrState::Open
+        );
+        assert_eq!(since(&format!("[{old},{own}]")), PrState::Merged);
+        assert_eq!(s(&format!("[{old}]")), PrState::Merged);
         assert!(plain_branch("t0084-a/b.c_d"));
         assert!(!plain_branch("-x") && !plain_branch("123") && !plain_branch("a b"));
     }

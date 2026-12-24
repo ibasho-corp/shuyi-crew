@@ -126,6 +126,30 @@ pub fn held_now(trees: &[String]) -> Option<Vec<u64>> {
     (!table.is_empty()).then(|| held(&table, trees))
 }
 
+/// A process that runs in the worktree `tree` now: its folder or its program
+/// is in it (ticket 0215). An error when no process can be listed.
+pub fn running_in(tree: &Path) -> Result<Option<u32>, String> {
+    let table = crate::deadline::resident_table();
+    if table.is_empty() {
+        return Err("the running processes can't be listed".to_owned());
+    }
+    Ok(first_in(&table, &key(tree)))
+}
+
+/// The first process of `table` whose folder or program is in `tree`, a
+/// worktree as [`key`] gives it.
+fn first_in(table: &[Resident], tree: &str) -> Option<u32> {
+    let trees = [tree.to_owned()];
+    let within = |p: &Option<std::path::PathBuf>| {
+        p.as_deref()
+            .is_some_and(|p| tree_of(&process_key(p), &trees).is_some())
+    };
+    table
+        .iter()
+        .find(|r| within(&r.folder) || within(&r.program))
+        .map(|r| r.proc.pid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +196,21 @@ mod tests {
         assert_eq!(held(&table, &trees), [3, 1_110, 1_110_000]);
         assert_eq!(held(&[], &trees), [0, 0, 0]);
         assert_eq!(held(&table, &[]), [0u64; 0]);
+    }
+
+    #[test]
+    fn a_process_runs_in_the_worktree_its_folder_or_its_program_is_in() {
+        let tree = &keys(&["/w/main/.worktrees/1"])[0];
+        let mut table = vec![
+            at(10, 1, 100, Some("/w/main"), 1),
+            at(11, 1, 100, Some("/w/main/.worktrees/10"), 1),
+            at(12, 1, 100, None, 1),
+        ];
+        assert_eq!(first_in(&table, tree), None);
+        table.push(at(13, 1, 100, Some("/w/main/.worktrees/1/src"), 0));
+        assert_eq!(first_in(&table, tree), Some(13));
+        table[2].program = Some(PathBuf::from("/w/main/.worktrees/1/target/t"));
+        assert_eq!(first_in(&table, tree), Some(12));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! `cargo xtask tickets wait-landed` (ticket 0076): the one look at GitHub
 //! a wait needs. It returns when each named ticket has **landed** (its file
-//! in `tickets/done/` on `origin/main`, or its pull request merged), been
+//! in `tickets/done/` on `origin/main`, or its pull request merged, unless
+//! the merge left it in `tickets/open/`, ticket 0215), been
 //! **dropped** (its pull requests all closed unmerged, none open on its
 //! branch), or is **unknown** (`git fetch`, `git` or `gh` failed
 //! [`FAILURES`] polls in a row).
@@ -26,6 +27,7 @@
 //! The rule ([`settle`]) is pure; the loop ([`wait_landed`]) reads through
 //! a [`Runner`] and a [`Clock`], so the tests fake both and never sleep.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -92,6 +94,10 @@ pub struct LandPr {
     pub merge_commit: Option<String>,
     /// Its title.
     pub title: String,
+    /// The tickets waited for that its merge commit still has in
+    /// `tickets/open/`: it wrote or changed them, and didn't finish them
+    /// (ticket 0215).
+    pub left_open: BTreeSet<String>,
 }
 
 impl LandPr {
@@ -147,6 +153,11 @@ impl Settled {
 pub fn settle(id: &str, done: bool, prs: &[LandPr]) -> Settled {
     let mut theirs: Vec<&LandPr> = prs.iter().filter(|pr| pr.works(id)).collect();
     theirs.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+    // A pull request that only added the ticket, from the branch it is then
+    // worked on, merged without landing it.
+    let (added, theirs): (Vec<&LandPr>, Vec<&LandPr>) = theirs
+        .into_iter()
+        .partition(|pr| pr.state == PrState::Merged && pr.left_open.contains(id));
     let merged = theirs.iter().find(|pr| pr.state == PrState::Merged);
     let open = theirs.iter().rev().find(|pr| pr.state == PrState::Open);
     let row = |state, pr: Option<&&LandPr>, why: String| Settled {
@@ -183,6 +194,13 @@ pub fn settle(id: &str, done: bool, prs: &[LandPr]) -> Settled {
             pr.number
         );
         return row(State::Dropped, Some(pr), why);
+    }
+    if let Some(pr) = added.first() {
+        let why = format!(
+            "PR #{} merged with the ticket still open, no other PR yet",
+            pr.number
+        );
+        return row(State::Waiting, None, why);
     }
     row(State::Waiting, None, "no PR yet".to_owned())
 }
@@ -307,8 +325,13 @@ impl Outcome {
 }
 
 /// One poll: `git fetch origin main`, then `origin/main`'s tickets, every
-/// pull request of `origin`'s repository, and its `owner/name`.
-fn poll(root: &Path, runner: &dyn Runner) -> Result<(Tickets, Vec<LandPr>, String), String> {
+/// pull request of `origin`'s repository, and its `owner/name`. A merged one
+/// of a ticket of `ids` that isn't done says whether it left it open.
+fn poll(
+    root: &Path,
+    runner: &dyn Runner,
+    ids: &[String],
+) -> Result<(Tickets, Vec<LandPr>, String), String> {
     git(runner, root, &["fetch", "--quiet", "origin", "main"])?;
     let tree = git(
         runner,
@@ -324,8 +347,25 @@ fn poll(root: &Path, runner: &dyn Runner) -> Result<(Tickets, Vec<LandPr>, Strin
         ],
     )?;
     let slug = repo_of(&git(runner, root, &["remote", "get-url", "origin"])?);
-    let prs = read_prs(runner, root, &slug)?;
-    Ok((Tickets::from_tree(&tree), prs, slug))
+    let mut prs = read_prs(runner, root, &slug)?;
+    let on_main = Tickets::from_tree(&tree);
+    for pr in &mut prs {
+        let theirs: Vec<&String> = ids
+            .iter()
+            .filter(|id| !on_main.done.contains(*id) && pr.works(id))
+            .collect();
+        let Some(sha) = pr.merge_commit.as_deref().filter(|_| !theirs.is_empty()) else {
+            continue;
+        };
+        let args = ["ls-tree", "-r", "--name-only", sha, "--", "tickets/open"];
+        let open = Tickets::from_tree(&git(runner, root, &args)?).open;
+        pr.left_open = theirs
+            .into_iter()
+            .filter(|id| open.contains(*id))
+            .cloned()
+            .collect();
+    }
+    Ok((on_main, prs, slug))
 }
 
 /// `git <args>` in `dir`: its stdout, or why it failed.
@@ -388,6 +428,7 @@ pub fn parse_prs(lines: &str, slug: &str) -> Result<Vec<LandPr>, String> {
             merge_commit: row.merge_commit.filter(|_| state == PrState::Merged),
             state,
             title: row.title,
+            left_open: BTreeSet::new(),
         });
     }
     Ok(prs)
@@ -423,7 +464,7 @@ pub fn wait_landed(
     let mut polls = 0;
     loop {
         polls += 1;
-        match poll(root, runner) {
+        match poll(root, runner, &options.ids) {
             Ok((on_main, prs, _)) => {
                 failures = 0;
                 tickets = options
@@ -657,7 +698,7 @@ pub fn watch_own(
     let interval = Duration::from_secs(options.interval);
     let mut failures = 0;
     let (slug, number) = loop {
-        match poll(root, runner) {
+        match poll(root, runner, std::slice::from_ref(&options.id)) {
             Ok((on_main, prs, slug)) => {
                 let settled = settle(id, on_main.done.contains(id), &prs);
                 match (settled.state, settled.pr) {

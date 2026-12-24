@@ -258,6 +258,61 @@ fn a_claim_from_a_branch_whose_pull_request_merged_is_refused() {
     assert!(refs.is_empty(), "{refs}");
 }
 
+/// Merges `w.one`'s branch `t-a` into `main` by a merge commit made at `at`
+/// (git's date), as its pull request does, and pushes both.
+fn merge_t_a(w: &World, at: &str) {
+    git(&w.one, &["push", "--quiet", "origin", "t-a"]);
+    git(&w.one, &["switch", "--quiet", "--detach", "origin/main"]);
+    let out = Command::new("git")
+        .args(["merge", "--quiet", "--no-ff", "-m", "merge", "t-a"])
+        .current_dir(&w.one)
+        .env("GIT_COMMITTER_DATE", at)
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    git(&w.one, &["push", "--quiet", "origin", "HEAD:main"]);
+    git(&w.one, &["fetch", "--quiet", "origin"]);
+    git(&w.one, &["switch", "--quiet", "t-a"]);
+}
+
+/// Ticket 0215: a run on a branch whose earlier pull request merged before
+/// it started claims a fix, with work of its own or none, and the claim is
+/// open; once its own pull request merged, it is refused.
+#[test]
+fn a_run_on_a_branch_merged_before_it_started_claims_until_its_own_merge() {
+    let w = world("merged-before");
+    write(&w.one, "ticket.md", "the ticket\n");
+    commit(&w.one, "ticket");
+    merge_t_a(&w, "2026-01-02T03:04:05Z");
+    w.prs.set(&[("t-a", "merged"), ("t-b", "open")]);
+    let started = crew(&w.one, &["journal", "start", "0001"]);
+    assert_eq!(code(&started), Some(0), "{started:?}");
+
+    assert_eq!(code(&claim(&w.one, &[])), Some(0));
+    let open = |dir: &Path| {
+        let who = stdout(&crew(dir, &["fix", "who", CHECK]));
+        assert!(who.contains("open (no pull request yet"), "{who}");
+    };
+    open(&w.two);
+    write(&w.one, "a.txt", "fixed\n");
+    commit(&w.one, "fix");
+    git(&w.one, &["push", "--quiet", "origin", "t-a"]);
+    let renewed = claim(&w.one, &[]);
+    assert_eq!(code(&renewed), Some(0), "{renewed:?}");
+    open(&w.one);
+    open(&w.two);
+
+    merge_t_a(&w, "2099-01-02T03:04:05Z");
+    let own = claim(&w.one, &[]);
+    assert_eq!(code(&own), Some(3), "{own:?}");
+    assert!(
+        stderr(&own).contains("t-a's pull request merged"),
+        "{own:?}"
+    );
+    let who = stdout(&crew(&w.two, &["fix", "who", CHECK]));
+    assert!(who.contains("landed (its pull request merged)"), "{who}");
+}
+
 #[test]
 fn who_lists_every_claim_names_one_owner_or_nobody_and_says_stale_and_why() {
     let w = world("who");
