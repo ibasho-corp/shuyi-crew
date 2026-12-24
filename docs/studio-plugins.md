@@ -19,7 +19,9 @@ Engine's ADR-0187 §6).
 1. **The rails: the harness's settings hooks.** Each hook is one call,
    `shuyi-crew hook <harness> <event>`, reading the harness's JSON on
    stdin and answering in the harness's JSON. The command finds the
-   project's root from the hook's `cwd`.
+   project's root from the hook's `cwd`; where that checkout names its
+   own build (`crew`), that build answers, never the one of the folder
+   the session was opened in (0138).
    - In a repository without a `shuyi-crew.ron` it prints nothing and
      exits 0 (`AGENTS.md`, rule 6).
    - Where `shuyi-crew` starts but can't do its work (an unreadable
@@ -447,7 +449,8 @@ repository with a `shuyi-crew.ron`:
 - **The rails** start through git (`git -c alias.shuyi-studio-rail=...`)
   and the plugin's `hooks/rail.sh`, which runs `shuyi-crew hook
   claude-code <event>` once it is installed and does nothing before, so
-  no hook fails on the way. Every Crew project has git, and git its
+  no hook fails on the way. It exits 0 whatever that call's exit code,
+  so a broken build blocks no tool call (0138). Every Crew project has git, and git its
   shell, on Windows too.
 
 ### For every teammate

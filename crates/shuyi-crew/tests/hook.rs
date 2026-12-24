@@ -956,6 +956,40 @@ fn every_commit_of_a_command_is_checked_in_its_own_worktree() {
     assert!(claimed("b", "first.rs"));
 }
 
+// Guard of ticket 0207: a commit whose absolute `-C` says where it runs was
+// passed over after a `cd` the reader can't follow.
+#[test]
+fn an_absolute_c_after_an_unread_cd_is_checked_in_its_worktree() {
+    let main = folder("lost-cd/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let c = worktree(&main, "c");
+    hold_all(&a);
+    fs::write(c.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    let abs = c.to_string_lossy().replace('\\', "/");
+    let said = |command: &str| hook(&main, "claude-code", "PreToolUse", &bash_in(&main, command));
+    for command in [
+        format!("cd - && true; git -C {abs} commit -am x"),
+        format!("cd \"$W\" && cargo fmt; git -C {abs} commit -am x"),
+        format!("cd -; git -C {abs} add rules.txt; git -C {abs} commit -m x"),
+    ] {
+        let said = said(&command);
+        assert!(is_deny("claude-code", &said), "{command}: {said}");
+        assert!(said.contains("own:rules.txt"), "{command}: {said}");
+    }
+    // A relative one is taken from the unknown folder: passed over.
+    assert_eq!(said("cd - && true; git -C ../repo-c commit -am x"), "");
+
+    // An ignored file `a` holds, which only the `git add` names.
+    git(&c, &["checkout", "--quiet", "--", "rules.txt"]);
+    fs::write(c.join("ignored.rs"), "// c\n").unwrap_or_else(|e| panic!("{e}"));
+    let said = said(&format!(
+        "cd -; git -C {abs} add -f ignored.rs; git -C {abs} commit -m x"
+    ));
+    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(said.contains("own:ignored.rs"), "{said}");
+}
+
 /// A checkout of another clone is never checked from this one: its
 /// `shuyi-crew.ron`'s commands don't run for an edit or a commit there
 /// (the review of PR #102).
@@ -1513,6 +1547,54 @@ fn with_no_shuyi_crew_installed_every_plugin_hook_exits_0_and_says_nothing() {
     for (event, matcher, _, args, _) in plugin_hooks() {
         assert_eq!(rail(&main, &args, &input, &path), "", "{event} {matcher}");
     }
+}
+
+/// The rail's `PreToolUse` with a `shuyi-crew` that is the script `body`.
+fn rail_with(name: &str, body: &str) -> String {
+    let dir = folder(name);
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
+    let program = bin.join("shuyi-crew");
+    fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    // `rail` checks the exit code: 0.
+    rail(
+        &dir,
+        &["PreToolUse".to_owned()],
+        &json!({}),
+        &path_with(&bin),
+    )
+}
+
+#[test]
+fn a_shuyi_crew_that_exits_2_fails_no_hook_of_the_plugin() {
+    let ran = std::env::temp_dir().join(format!("shuyi-crew-rail-{}", std::process::id()));
+    let at = ran.to_string_lossy().replace('\\', "/");
+    assert_eq!(
+        rail_with("plugin/exits-2", &format!(": > '{at}'; exit 2")),
+        ""
+    );
+    assert!(ran.is_file(), "the fake shuyi-crew didn't run");
+    let _ = fs::remove_file(&ran);
+}
+
+#[test]
+fn a_refusals_json_passes_the_rail_as_it_is() {
+    let refusal = r#"{"hookSpecificOutput":{"permissionDecision":"deny"}}"#;
+    assert_eq!(
+        rail_with("plugin/refuses", &format!("echo '{refusal}'")),
+        refusal
+    );
+}
+
+#[test]
+fn the_rail_never_hands_its_exit_code_to_shuyi_crew() {
+    assert!(!repo_file("studio/hooks/rail.sh").contains("exec shuyi-crew"));
 }
 
 #[test]

@@ -790,7 +790,10 @@ few. Where the build isn't there, it says so on standard error, names
 `crew.build` (`cargo xtask crew`), and the installed one answers; where a
 file under `crew.sources` is newer than the build, it says the build is
 older than its sources, names the same command, and runs the older build.
-Run that command when it says so. The `cargo nextest` gate builds it too.
+Run that command when it says so. A hook differs (ticket 0138): it goes
+by the folder its input names, the installed one answers it where the
+build is stale, and it exits 0 however the build ends
+([`studio-hooks.md`](studio-hooks.md)). The `cargo nextest` gate builds it too.
 
 `cargo xtask tickets overlaps <id> <ids>...` is not Crew's: the
 `work-ticket` skill runs it to skip a ticket whose `**Touches:**`

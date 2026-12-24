@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -256,7 +257,7 @@ fn run_main(args: &[&str], empty_is_none: bool) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     };
-    let input = read_capped(std::io::stdin().lock(), CAP).map(|bytes| {
+    let input = input().clone().map(|bytes| {
         if empty_is_none && bytes.iter().all(u8::is_ascii_whitespace) {
             b"{}".to_vec()
         } else {
@@ -269,6 +270,14 @@ fn run_main(args: &[&str], empty_is_none: bool) -> ExitCode {
         println!("{json}");
     }
     ExitCode::SUCCESS
+}
+
+/// This hook call's standard input, at most [`CAP`] bytes, read once: the
+/// hand-off reads it first, to find the folder it names (ticket 0138), and
+/// the hook answers from the same bytes where no build is handed them.
+pub fn input() -> &'static Result<Vec<u8>, String> {
+    static INPUT: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
+    INPUT.get_or_init(|| read_capped(std::io::stdin().lock(), CAP))
 }
 
 /// Reads at most `cap` bytes of `input`: more is an error, as is one that
@@ -306,20 +315,28 @@ fn find_root(dir: &Path) -> Root {
     }
 }
 
+/// A hook's input as its JSON object, or why it is none.
+fn parse_input(bytes: &[u8]) -> Result<Value, String> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|e| format!("its input isn't the hook's JSON: {e}"))?;
+    if value.is_object() {
+        Ok(value)
+    } else {
+        Err("its input isn't a JSON object".to_owned())
+    }
+}
+
+/// The folder a hook call is for, from its input's `bytes`: the hand-off
+/// goes by it, and [`run`] by the same reading (ticket 0138). `None` where
+/// the input names no folder that is there: the process's own is meant.
+pub fn folder_named(bytes: &[u8]) -> Option<PathBuf> {
+    input_cwd(&parse_input(bytes).ok()?)
+}
+
 /// The answer of `harness`'s `event` hook to `input` (its bytes, or why
 /// they can't be read), `here` the process's folder.
 pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here: &Path) -> Answer {
-    let parsed: Result<Value, String> = input.and_then(|bytes| {
-        serde_json::from_slice::<Value>(&bytes)
-            .map_err(|e| format!("its input isn't the hook's JSON: {e}"))
-            .and_then(|v| {
-                if v.is_object() {
-                    Ok(v)
-                } else {
-                    Err("its input isn't a JSON object".to_owned())
-                }
-            })
-    });
+    let parsed = input.and_then(|bytes| parse_input(&bytes));
     // `grok` runs Claude Code's plugins too (its docs, 2026-12-20): there
     // the Grok Build plugin's hook answers, and this one says nothing, so
     // one call gets one answer (ticket 0049).
@@ -330,7 +347,6 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         .as_ref()
         .ok()
         .and_then(input_cwd)
-        .filter(|p| p.is_dir())
         .unwrap_or_else(|| here.to_path_buf());
     let place = match find_root(&cwd) {
         Root::Found(place) if place.root.join(config::FILE).is_file() => place,
@@ -640,7 +656,7 @@ fn run_by_grok(input: Option<&Value>) -> bool {
 }
 
 /// The folder the hook's input names: its `cwd`, else Grok Build's first
-/// workspace root (`workspaceRoot` in `grok`).
+/// workspace root (`workspaceRoot` in `grok`), where it is a folder.
 fn input_cwd(input: &Value) -> Option<PathBuf> {
     input["cwd"]
         .as_str()
@@ -648,6 +664,7 @@ fn input_cwd(input: &Value) -> Option<PathBuf> {
         .or_else(|| input["workspaceRoot"].as_str())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
+        .filter(|p| p.is_dir())
 }
 
 /// The failure line for `session` in the worktree `root`, once: recorded
@@ -1151,8 +1168,8 @@ pub struct GitCall {
     /// `-C <dir>`, in order (ticket 0101).
     pub dirs: Vec<String>,
     /// A `cd` before it that the reader can't follow (`cd -`, `popd`,
-    /// `cd ~`, a variable), with no absolute `cd` since: where it runs is
-    /// unknown.
+    /// `cd ~`, a variable), with no absolute `cd` since and no absolute
+    /// `-C` of its own (ticket 0207): where it runs is unknown.
     pub lost: bool,
     /// The subcommand: `commit`, `push`, `add`...
     pub sub: String,
@@ -1184,7 +1201,8 @@ impl GitCall {
 /// `echo git commit` isn't one. A `cd` segment (`cd`, `pushd`,
 /// `Set-Location`...) moves the calls after it that run only where it ran
 /// ([`cd_sure`]); one they may run without leaves them `lost` (ticket
-/// 0101). Read as a POSIX shell reads it; [`git_calls_in`] names the shell.
+/// 0101), unless their own `-C` is absolute (ticket 0207). Read as a POSIX
+/// shell reads it; [`git_calls_in`] names the shell.
 #[cfg(test)]
 fn git_calls(command: &str) -> Vec<GitCall> {
     git_calls_in(command, Shell::Posix)
@@ -1221,8 +1239,7 @@ pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
             }
             match target {
                 Cd::To(dir) if cd_sure(&segments, i, j) => {
-                    let p = Path::new(&dir);
-                    if p.is_absolute() || p.has_root() {
+                    if absolute(&dir) {
                         cds.clear();
                         lost = false;
                     }
@@ -1231,11 +1248,31 @@ pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
                 _ => lost = true,
             }
         }
+        call.lost = lost && !placed(&call.dirs);
         call.dirs.splice(0..0, cds);
-        call.lost = lost;
         calls.push(call);
     }
     calls
+}
+
+/// Whether `dir` names one folder whatever folder it is read from.
+fn absolute(dir: &str) -> bool {
+    let p = Path::new(dir);
+    p.is_absolute() || p.has_root()
+}
+
+/// Whether the reader can follow `dir`: no `~` and no variable.
+fn readable(dir: &str) -> bool {
+    !dir.starts_with('~') && !dir.contains(['$', '%', '`'])
+}
+
+/// Whether a call's own `-C` folders say where it runs, whatever the
+/// `cd`s before it (ticket 0207): the last absolute one, and each after
+/// it, can be followed.
+fn placed(dirs: &[String]) -> bool {
+    dirs.iter()
+        .rposition(|d| absolute(d))
+        .is_some_and(|i| dirs[i..].iter().all(|d| readable(d)))
 }
 
 /// What follows a shell segment.
@@ -1301,7 +1338,7 @@ fn cd_target(words: &[String]) -> Cd {
     }
     let dirs: Vec<&String> = words[1..].iter().filter(|w| !w.starts_with('-')).collect();
     match dirs.as_slice() {
-        [dir] if !dir.starts_with('~') && !dir.contains(['$', '%', '`']) => Cd::To((*dir).clone()),
+        [dir] if readable(dir) => Cd::To((*dir).clone()),
         _ => Cd::Lost,
     }
 }
@@ -1783,6 +1820,35 @@ mod tests {
             git_calls("git commit -m \"a && b\"")[0].args,
             ["-m", "a && b"]
         );
+    }
+
+    // Guard of ticket 0207: an absolute `-C` was lost after an unread `cd`.
+    #[test]
+    fn an_absolute_c_says_where_a_call_runs_after_an_unread_cd() {
+        for shell in [Shell::Posix, Shell::PowerShell] {
+            for (command, dirs, lost) in [
+                ("cd -; git -C /w commit", &["/w"][..], false),
+                ("cd $W; git -C /w add x", &["/w"], false),
+                ("popd; git -C /w -C sub commit", &["/w", "sub"], false),
+                ("cd -; git -C sub -C /w commit", &["sub", "/w"], false),
+                ("cd -; git -C $W -C /w commit", &["$W", "/w"], false),
+                ("cd x | git -C /w commit", &["/w"], false),
+                ("cd -; git -C w commit", &["w"], true),
+                ("cd -; git commit", &[], true),
+                // A variable or `~` in what decides the folder.
+                ("cd -; git -C $W commit", &["$W"], true),
+                ("cd -; git -C ~/w commit", &["~/w"], true),
+                ("cd -; git -C /w/$W commit", &["/w/$W"], true),
+                ("cd -; git -C /w -C $W commit", &["/w", "$W"], true),
+            ] {
+                let call = &git_calls_in(command, shell)[0];
+                assert_eq!(call.dirs, dirs, "{shell:?} {command}");
+                assert_eq!(call.lost, lost, "{shell:?} {command}");
+            }
+            // It places its own call only, never the next.
+            let calls = git_calls_in("cd -; git -C /w add x; git commit", shell);
+            assert!(!calls[0].lost && calls[1].lost, "{shell:?}: {calls:?}");
+        }
     }
 
     #[test]
