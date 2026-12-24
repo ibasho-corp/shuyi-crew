@@ -15,6 +15,9 @@
 //!   keeps a `Waited on by:` line and tells each waiter when it lands,
 //!   the waiter watches GitHub itself only when no publisher acks, and a
 //!   false start announces again;
+//! - the merge verdict (ticket 0185): the conductor says a pull request is
+//!   ready only on `shuyi-crew pr`, and relays the watcher's lines after a
+//!   merge in the same turn;
 //! - Nick's standing rules (ticket 0135): `CodeRabbit`'s free plan and no
 //!   usage-based pricing, the main chat, a ticket written off the
 //!   conductor's chat, a follow-up that is a written ticket, and a rule
@@ -23,10 +26,7 @@
 //! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
 //!   feature in a minor, a breaking change in a major;
 //! - Nick's desktop-first rule (ticket 0164), in `AGENTS.md`: Codex and
-//!   Grok Build tickets wait for his word;
-//! - the merge verdict (ticket 0185): the conductor says a pull request is
-//!   ready only on `shuyi-crew pr`, and relays the watcher's lines after a
-//!   merge in the same turn.
+//!   Grok Build tickets wait for his word.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
