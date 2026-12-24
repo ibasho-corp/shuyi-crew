@@ -87,6 +87,8 @@ pub struct Args {
     pub agents: Option<u32>,
     /// The conductor's prose in place of the JSON line (ticket 0122).
     pub prose: bool,
+    /// The course's pull requests were just answered for: not read again.
+    pub answered: bool,
 }
 
 /// `journal sessions`'s arguments.
@@ -250,6 +252,11 @@ pub struct StepV1 {
     pub detached: Vec<Detached>,
     /// The items admitted but not started, each with why.
     pub not_started: Vec<NotStarted>,
+    /// Whether each open pull request of the course can be merged, read
+    /// afresh (ticket 0185). Left out when there is none, or when the
+    /// watcher's own event has just said it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prs: Vec<crate::store::PrLine>,
     /// What else it found, in a line each.
     pub notes: Vec<String>,
     /// Why the step failed, when it did: run by `watch` or `course`, a
@@ -478,12 +485,19 @@ pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
 /// each run to resume or launch again, and each other row; past the prose
 /// bound, a count per row and the file. No JSON, journal line or help.
 pub fn prose(answer: &StepV1, rows: &str) -> String {
+    // The pull requests' lines have a bound of their own (ticket 0185).
+    let prs = crate::ready::prose(&answer.prs);
+    [rows_prose(answer, rows), prs].concat().join("\n")
+}
+
+/// [`prose`]'s lines but the pull requests'.
+fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     if let Some(e) = &answer.error {
-        return format!(
+        return vec![format!(
             "The step failed: {}. Run the step once yourself; if it fails again, tell the user \
              its words.",
             crate::prose::short(e, 300)
-        );
+        )];
     }
     let mut lines = vec![format!("The step's whole answer is in `{rows}`.")];
     for r in &answer.launches {
@@ -576,7 +590,7 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             crate::prose::counted(&counts)
         )]
     };
-    crate::prose::bounded(lines, over).join("\n")
+    crate::prose::bounded(lines, over)
 }
 
 /// The prose's one line on the runs that only wait (ticket 0195).
@@ -618,8 +632,15 @@ pub fn after(
     harness: &str,
     agents: Option<u32>,
     prose: bool,
+    answered: bool,
 ) -> String {
-    after_with(root, config, harness, agents, prose).0
+    let args = Args {
+        harness: harness.to_owned(),
+        agents,
+        prose,
+        answered,
+    };
+    after_args(root, config, &args).0
 }
 
 /// [`after`], and the plan the step made, when it got that far (`course`
@@ -635,8 +656,14 @@ pub fn after_with(
         harness: harness.to_owned(),
         agents,
         prose,
+        answered: false,
     };
-    let (answer, planned) = match step(root, config, &args) {
+    after_args(root, config, &args)
+}
+
+fn after_args(root: &Path, config: &Config, args: &Args) -> (String, Option<plan::Planned>) {
+    let prose = args.prose;
+    let (answer, planned) = match step(root, config, args) {
         Ok((answer, planned)) => (answer, Some(planned)),
         Err(e) => {
             eprintln!("shuyi-crew: the step failed: {e}");
@@ -769,6 +796,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
                 start.id
             )),
         }
+    }
+    if !args.answered {
+        answer.prs = crate::ready::lines(root, config, &events);
     }
     answer.detached = detached(&events, config.land.to == Target::PullRequest);
     Ok((answer, planned))
@@ -1701,6 +1731,7 @@ mod tests {
                 harness: "claude-code".to_owned(),
                 agents: Some(2),
                 prose: false,
+                answered: false,
             })))
         );
         for bad in [

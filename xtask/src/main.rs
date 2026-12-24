@@ -76,6 +76,11 @@ usage:
       (default 120, at least 30) where gh has none; prints `landed <sha>`
       or `dropped`, exit 0; `unknown: <why>`, exit 3, when 3 tries in a
       row failed or there is no PR (the work-ticket skill's step 6, 0113)
+  cargo xtask tickets pr-ready <branch>
+      whether the branch's pull request can be merged into its base as it
+      is now: `ready`, `pending` or `not-ready` and why, `settling` on a
+      second line when only GitHub's own answer is waited for: this
+      repository's `land.pr_ready`, which `shuyi-crew pr` asks (0185)
   cargo xtask ticket start <NNNN> [--named]
       in this worktree: `git fetch --prune origin`, then `taken by <what>`
       (exit 3) when a branch t<NNNN>-* is checked out in another worktree,
@@ -137,6 +142,7 @@ fn main() -> ExitCode {
         ["tickets", "sessions"] => sessions(),
         ["tickets", "wait-landed", rest @ ..] => wait_landed(rest, &args),
         ["tickets", "watch-own", rest @ ..] => watch_own(rest, &args),
+        ["tickets", "pr-ready", branch] => pr_ready(branch),
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
         ["ticket", rest @ ..] => ticket(rest).unwrap_or_else(|| usage(&args)),
         ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
@@ -411,6 +417,22 @@ fn watch_own(rest: &[&str], args: &[String]) -> ExitCode {
     );
     println!("{}", watched.line());
     ExitCode::from(watched.code())
+}
+
+/// `cargo xtask tickets pr-ready`: whether the branch's pull request can
+/// be merged now (ticket 0185).
+fn pr_ready(branch: &str) -> ExitCode {
+    use xtask::tickets::{ready, sessions::System};
+    match ready::run(&repository_root(), branch, &System) {
+        Ok(verdict) => {
+            println!("{}", verdict.text());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// The tickets another session has taken (ticket 0078), read in the
