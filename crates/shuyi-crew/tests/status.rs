@@ -847,7 +847,9 @@ fn a_problem_without_its_read_id_over_the_limit_or_from_another_run_is_refused()
 }
 
 /// A usage reading's file in `dir`: the seven-day window at `used`,
-/// recorded `age` seconds ago, resetting in four hours.
+/// recorded `age` seconds ago, resetting in two and a half days: the
+/// countdown reads `2 days` for the next 12 hours, however slow the
+/// commands that read it are (ticket 0202).
 fn usage_file(dir: &Path, used: u32, age: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -855,7 +857,7 @@ fn usage_file(dir: &Path, used: u32, age: u64) -> String {
     let text = format!(
         r#"{{"schema":"shuyi-crew/usage-window/v1","harness":"claude-code","recorded_at":{},"windows":[{{"window":"seven_day","used":{used},"resets_at":{}}}]}}"#,
         now - age,
-        now + 4 * 3_600 + 30,
+        now + 2 * 86_400 + 12 * 3_600,
     );
     write(dir, "usage.json", &text);
     dir.join("usage.json").to_string_lossy().into_owned()
@@ -896,13 +898,13 @@ fn status_shows_the_usage_window_under_its_cap_and_nothing_without_one() {
     assert_eq!(v["cap"]["bound"], "usage");
     assert_eq!(
         v["cap"]["why"],
-        "paused: this week's usage is used up, resets in 4h00m"
+        "paused: this week's usage is used up, resets in 2 days"
     );
     assert!(v["cap"]["usage"][0]["age"].as_u64() >= Some(7_200));
     assert_eq!(v["next_wave"]["run"], json!([]));
     let text = ok(&dir, &["status", "--agents", "1", "--usage", &file]);
     assert!(
-        text.contains("usage        paused: this week's usage is used up, resets in 4h00m\n"),
+        text.contains("usage        paused: this week's usage is used up, resets in 2 days\n"),
         "{text}"
     );
 }
