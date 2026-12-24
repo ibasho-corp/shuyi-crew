@@ -69,8 +69,11 @@ import {
   EDIT_TOOLS,
   LEVELS,
   REFUSED,
+  NO_PIECE_ASKS,
   SCHEMA,
+  arrival,
   asksAutoUpdate,
+  asksWords,
   atWork,
   bandColumns,
   bandRow,
@@ -94,6 +97,7 @@ import {
   lookFailure,
   mainCheckout,
   needsYou,
+  nextAsking,
   oldLine,
   parseSnapshot,
   readFailureText,
@@ -104,6 +108,9 @@ import {
 } from './model'
 import type { BandSegment } from './model'
 import { COMPACT_INSTRUCTIONS, LONG_CHAT_LINE, asksForCompact, compactsNow, isConductSkill } from './compact'
+
+/** How long a toast about what needs the person stays (0208), in milliseconds: long enough to read a sentence. */
+const TOAST_MS = 8000
 
 /** The pane's id, and the command that opens it. */
 const PANE = 'studio'
@@ -646,8 +653,11 @@ async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | 
   // The next snapshot that changes ends a refused edit's amber (0080).
   const held: Refusal | null = await read($, refusal)
   if (held !== null && !isOver() && mine.id > held.since && answer.digest !== before?.digest) await update($, refusal, () => null)
-  if (before !== null && !isOver() && needsYou(answer) > needsYou(before)) {
-    $.ui.toast('A question needs you: it is in the studio pane.')
+  // The toast names what came, and the button's next press goes there (0208).
+  const came = before === null || isOver() ? null : arrival(before, answer)
+  if (came !== null) {
+    if (came.item !== null) arrived = came.item
+    $.ui.toast(came.text, { timeoutMs: TOAST_MS })
   }
   return null
 }
@@ -696,9 +706,9 @@ async function refreshAgents($: any): Promise<void> {
  * prompt box naming the worker by its title or group, never its id, and
  * the line saying why nothing opened (0186). On
  * the terminal a toast says how to come back, as the viewed worker takes
- * the prompt's next Enter.
+ * the prompt's next Enter. Answers null once something opened, else the line.
  */
-async function open($: any, run: Run, surface: string): Promise<void> {
+async function open($: any, run: Run, surface: string): Promise<string | null> {
   const name = runName(run)
   const session = run.session
   if (typeof session === 'string' && session !== '') {
@@ -708,7 +718,7 @@ async function open($: any, run: Run, surface: string): Promise<void> {
         if (surface === 'terminal') {
           $.ui.toast(`Showing ${name}: your next prompt goes to it. Pick the main conversation in the tasks list to come back.`)
         }
-        return
+        return null
       }
     } catch {
       // Not viewed: the next way.
@@ -720,35 +730,76 @@ async function open($: any, run: Run, surface: string): Promise<void> {
           tool: OPEN_SESSION,
           session_id: session,
           target: 'split',
-          consent: `Pressed ${name} on the Shuyi Studio map`,
+          consent: `Pressed ${name} in Shuyi Studio`,
         })
-        if (ran?.deny === undefined && ran?.isError !== true) return
+        if (ran?.deny === undefined && ran?.isError !== true) return null
       }
     } catch {
       // Refused or failed: the draft.
     }
   }
-  await sayWhy($, run)
+  const line = await sayWhy($, run)
   await $.prompt.fill({ text: `open the session of ${name}` })
+  return line
 }
 
-/** Leaves the line under the map that says why the press on `run` opened nothing (0186). */
-async function sayWhy($: any, run: Run): Promise<void> {
-  await update($, unopened, () => ({ item: run.item, line: whyClosed(run) }))
+/** Leaves the line under the map that says why the press on `run` opened nothing (0186), and with it the ring round its desk (0208); the line. */
+async function sayWhy($: any, run: Run): Promise<string> {
+  const line = whyClosed(run)
+  await update($, unopened, () => ({ item: run.item, line }))
+  return line
+}
+
+/**
+ * Which workers a press may open: a run whose session is one of this
+ * session's agents (0086), or any other, such as a desktop session the
+ * user started, where the app lists its split view (0096). The ids are
+ * keys, never drawn. The map's desks and the band's button both ask it (0208).
+ */
+async function openable($: any): Promise<(run: Run) => boolean> {
+  const ids = new Set<string>(await read($, agents))
+  const isSplit: boolean = await read($, canSplit)
+  return run => hasSession(run) && (isSplit || ids.has(run.session!))
 }
 
 /**
  * A press on a piece at a desk, which always answers (0186): the worker
  * of one that can be opened is opened; an empty desk (0089), with no
  * worker to open, drafts its question in the prompt box (0173), naming it
- * by its title or group, never its id; a worker that can't be opened
- * leaves the line saying why. The last press's line goes first.
+ * by its title or group, never its id. One that opened nothing leaves the
+ * line saying why. The last press's line goes first. Answers null once
+ * something opened, else that line.
  */
-async function press($: any, run: Run, surface: string, canOpen: (run: Run) => boolean): Promise<void> {
+async function press($: any, run: Run, surface: string, canOpen: (run: Run) => boolean): Promise<string | null> {
   await clearWhy($)
   if (canOpen(run)) return open($, run, surface)
-  if (atWork(run)) await sayWhy($, run)
-  else await $.prompt.fill({ text: emptyDeskDraft(run) })
+  const line = await sayWhy($, run)
+  if (!atWork(run)) await $.prompt.fill({ text: emptyDeskDraft(run) })
+  return line
+}
+
+/** The piece the "needs you" button last went to, and the one the last arrival's toast named, until a press (0208): keys, never drawn. */
+let lastAsked: string | null = null
+let arrived: string | null = null
+
+/**
+ * A press on the "needs you" button (0208): the press on the desk of the
+ * next piece that needs the person. Where that opened nothing, or no piece
+ * holds the question, it opens the pane and says why in a toast too, as
+ * the pane may be open already or scrolled.
+ */
+async function pressNeeds($: any, board: Snapshot, surface: string, canOpen: (run: Run) => boolean): Promise<void> {
+  const run = nextAsking(board.runs, lastAsked, arrived)
+  arrived = null
+  let line: string | null = NO_PIECE_ASKS
+  if (run === null) await clearWhy($)
+  else {
+    lastAsked = run.item
+    line = await press($, run, surface, canOpen)
+  }
+  if (line === null) return
+  $.ui.toast(line, { timeoutMs: TOAST_MS })
+  await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
 }
 
 /** Takes the last press's line away (0186): a press of any kind in the pane does. */
@@ -1138,12 +1189,13 @@ export const register: Register = on => {
     const asks = needsYou(now)
     // One row, never wider than the band (0179).
     const row = bandRow(now, bandColumns(e.props.bodyColumns, e.viewport?.columns), true)
+    const canOpen = await openable($)
     if (row.length === 0 && notes.length === 0) return next(e)
     const dots = (
       <Box key="dots" flexDirection="row">
         {row.map((part, i) =>
           part.kind === 'pill' ? (
-            <Button key="needs" plain label={`${asks} needs you`} onPress={() => $.ui.open({ id: PANE, title: 'Shuyi Studio' })}>
+            <Button key="needs" plain label={asksWords(asks)} onPress={() => pressNeeds($, now, e.surface, canOpen)}>
               <Text color={COLOR['needs-you']}>{part.text}</Text>
             </Button>
           ) : (
@@ -1214,14 +1266,8 @@ export const register: Register = on => {
       </Box>
     )
     const asks = needsYou(now)
-    // The workers the map may open: a run whose session is one of this
-    // session's agents (0086), or any other, such as a desktop session the
-    // user started, where the app lists its split view (0096). The ids are
-    // keys, never drawn.
-    const openable = new Set<string>(await read($, agents))
-    const isSplit: boolean = await read($, canSplit)
-    const canOpen = (run: Run) => hasSession(run) && (isSplit || openable.has(run.session!))
-    // Why the last press on a desk opened nothing (0186).
+    const canOpen = await openable($)
+    // Why the last press on a desk opened nothing (0186), its desk marked (0208).
     const why: Unopened | null = await read($, unopened)
     const whyLine = why === null ? null : <Text color={COLOR.waiting} wrap="wrap">{why.line}</Text>
     if (e.surface === 'terminal') {
@@ -1232,7 +1278,9 @@ export const register: Register = on => {
             {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
               part.kind === 'dot' && atDesk(part.run) ? (
                 <Button key={`open-${part.run.item}`} plain label={runName(part.run)} onPress={() => press($, part.run, 'terminal', canOpen)}>
-                  <Text color={COLOR[part.run.state]}>{part.text}</Text>
+                  <Text color={COLOR[part.run.state]} {...(part.run.item === why?.item ? { bold: true, inverse: true } : {})}>
+                    {part.text}
+                  </Text>
                 </Button>
               ) : (
                 rowText(Text, part, i)
@@ -1246,7 +1294,7 @@ export const register: Register = on => {
               {g.line === null ? '' : ` · ${g.line}`}
             </Text>
           ))}
-          {asks > 0 && <Text color={COLOR['needs-you']}>{asks} needs you: its worker asks in its own session.</Text>}
+          {asks > 0 && <Text color={COLOR['needs-you']}>{asksWords(asks)}: {asks === 1 ? 'its worker asks in its own session' : 'each worker asks in its own session'}.</Text>}
           <Text>{`How much I ask you: ${LEVELS[levelInForce(now.level).index]!.label}${levelInForce(now.level).isDefault ? ' (the default)' : ''}`}</Text>
           {stopButtons({ Box, Text, Button }, $, now.level)}
           <Text dimColor>{levelLine(now.level)}</Text>
@@ -1271,7 +1319,7 @@ export const register: Register = on => {
         {head}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
-            <Svg source={mapSvg(now, mapWidth)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
+            <Svg source={mapSvg(now, mapWidth, why?.item ?? null)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
             {buttons.map(b => (
               <Box
                 key={`hit-${b.item}`}

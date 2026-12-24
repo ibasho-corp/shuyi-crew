@@ -75,6 +75,60 @@ export function needsYou(snapshot: Snapshot): number {
   return Math.max(countStates(snapshot.runs)['needs-you'], snapshot.questions)
 }
 
+/** How a count of things that wait for the person is said, everywhere (0208): "1 needs you", "2 need you". */
+export function asksWords(count: number): string {
+  return stateCount('needs-you', count)
+}
+
+/** The legend's words after a state's count (0208): "at work", and "need you" but for one. */
+export function countedWords(state: RunState, count: number): string {
+  if (state === 'needs-you' && count !== 1) return 'need you'
+  return LEGEND.find(([s]) => s === state)?.[1] ?? state
+}
+
+/** A state's count in the legend's words: "3 at work", "2 need you". */
+export function stateCount(state: RunState, count: number): string {
+  return `${count} ${countedWords(state, count)}`
+}
+
+/** The pieces that need the person, in the board's order. */
+function asking(runs: readonly Run[]): Run[] {
+  return runs.filter(run => run.state === 'needs-you')
+}
+
+/**
+ * The piece the "needs you" button goes to next (0208): the first that
+ * needs the person after `last`, the one it last went to, in the board's
+ * order, starting again after the end. `last` counts from its place even
+ * once it needs nobody; one no longer on the board starts at the first.
+ * `arrived`, the one the last toast named, goes first while it still needs
+ * the person. Null where no piece does.
+ */
+export function nextAsking(runs: readonly Run[], last: string | null, arrived: string | null): Run | null {
+  const named = asking(runs).find(run => run.item === arrived)
+  if (named !== undefined) return named
+  const at = runs.findIndex(run => run.item === last)
+  return asking(runs.slice(at + 1))[0] ?? asking(runs)[0] ?? null
+}
+
+/**
+ * What the snapshot `now` newly asks of the person since `before` (0208):
+ * the toast's words, which point at the button as a toast takes no press,
+ * and the first piece that came, for the button's next press. Null where
+ * nothing new came. A question no new piece shows is said without a name.
+ */
+export function arrival(before: Snapshot, now: Snapshot): { item: string | null; text: string } | null {
+  const had = new Set(asking(before.runs).map(run => run.item))
+  const came = asking(now.runs).filter(run => !had.has(run.item))
+  const [first] = came
+  if (first === undefined && needsYou(now) <= needsYou(before)) return null
+  const who = first === undefined ? 'A question needs you' : came.length === 1 ? `${runName(first)} needs you` : `${came.length} pieces need you`
+  return { item: first?.item ?? null, text: `${who}: press "${asksWords(needsYou(now))}" above the message box.` }
+}
+
+/** What the "needs you" button says where a question waits and no piece on the board needs the person (0208). */
+export const NO_PIECE_ASKS = 'A question waits for you, but no piece on the map holds it.'
+
 /**
  * Whether a session is at work on `run` (0089): the snapshot's `at_work`,
  * read as yes from a CLI before it, which drew every piece as a person.
@@ -94,13 +148,15 @@ export function emptyDeskDraft(run: Run): string {
 }
 
 /**
- * Why a press on a worker at its desk opened nothing (0186), as the pane's
- * line under the map: its session was never recorded; or it was, and the
- * app no longer lists it or refused to open it. Names the piece by its
- * title, else its group, never an id.
+ * Why a press on a desk opened nothing (0186), as the pane's line under
+ * the map: no worker runs on it, so the press drafted a question (0208);
+ * its session was never recorded; or it was, and the app no longer lists
+ * it or refused to open it. Names the piece by its title, else its group,
+ * never an id.
  */
 export function whyClosed(run: Run): string {
   const name = runName(run)
+  if (!atWork(run)) return `${name}: its worker isn't running, so there is nothing to open. A question about it is in the message box.`
   if (!hasSession(run)) return `${name}: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here.`
   return `${name}: its worker can't be opened, as the app no longer lists its session or refused to open it.`
 }
@@ -177,15 +233,15 @@ export function bandRow(snapshot: Snapshot, columns: number, hasPill: boolean): 
   const asks = hasPill ? needsYou(snapshot) : 0
   const bodies: BandSegment[][] = [
     snapshot.runs.map(run => ({ kind: 'dot', run, text: '●' })),
-    LEGEND.filter(([state]) => state !== 'landed' && counts[state] > 0).map(([state, word], i) => ({
+    LEGEND.filter(([state]) => state !== 'landed' && counts[state] > 0).map(([state], i) => ({
       kind: 'count',
       state,
       text: i === 0 ? '●' : ' ●',
-      words: ` ${counts[state]} ${word}`,
+      words: ` ${stateCount(state, counts[state])}`,
     })),
     [],
   ]
-  const pills = asks > 0 ? [`✋ ${asks} needs you`, `✋ ${asks}`] : [null]
+  const pills = asks > 0 ? [`✋ ${asksWords(asks)}`, `✋ ${asks}`] : [null]
   const line = landedLine(snapshot)
   const rows = bodies.flatMap(body =>
     pills.map((pill): BandSegment[] => [

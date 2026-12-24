@@ -77,7 +77,11 @@ export type Snapshot = {
  */
 export type Refusal = { since: number; ticks: number }
 
-/** Why the last press on a desk opened nothing (0186): the line under the map, and the `item` pressed, a key never drawn. */
+/**
+ * Why the last press on a desk, or on the "needs you" button for it (0208),
+ * opened nothing (0186): the line under the map, and the `item` pressed, a
+ * key never drawn, whose desk the map rings while the line is there.
+ */
 export type Unopened = { item: string; line: string }
 
 /**
