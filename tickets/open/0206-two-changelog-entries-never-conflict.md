@@ -50,6 +50,23 @@ lint, but leaves the changelog to the release; it isn't a blocker, and
 whichever lands second keeps both. Everything on `main` ships in the
 next release, so the collection takes every entry, whatever its kind.
 
+**The files are already being written (2026-12-23).** Finished tickets now
+open their pull requests side by side, by hand, from a brief (`<git
+common dir>/shuyi-crew/briefs/side-by-side.md`; 0211 replaces it), which
+has each one take its entry out of `CHANGELOG.md` and put the same words
+in `changelog/<its id>.md`. 0149, 0150, 0154, 0164, 0179, 0199, 0201 and
+0202 go up that way. Read on their branches that evening, 0154, 0164,
+0179, 0199 and 0201 have their file; 0149, 0150 and 0202 have no entry
+at all, as they change nothing a user of the program sees. So
+`changelog/` will be on `main`, with those files in it, before this
+ticket starts, and nothing collects them until it lands. The format in
+Scope is the brief's.
+
+**0210, the 0.3.1 release, needs this first:** as written on 2026-12-23
+it turns `## Unreleased` into the version's section, reads no
+`changelog/`, and doesn't wait on 0206, so it would leave those entries
+out.
+
 ## Nick input
 
 None.
@@ -59,15 +76,19 @@ None.
 **Touches:** `changelog/`, `CHANGELOG.md`, `xtask/src/changelog.rs`, `xtask/src/main.rs`, `xtask/src/lib.rs`, `xtask/src/ticket_lint.rs`, `xtask/tests/changelog.rs`, `xtask/tests/ticket_lint.rs`, `xtask/tests/fixtures/`, `xtask/tests/skills.rs`, `.claude/skills/work-ticket/SKILL.md`, `.claude/skills/write-ticket/SKILL.md`, `docs/releasing.md`, `tickets/README.md`, `tickets/open/`
 
 **In:**
-- **`changelog/<NNNN>.md`**, one file per ticket: the entry as it will
-  read, under the heading of the part it changes (`` ### `shuyi-crew` ``,
-  `### Shuyi Studio`, or another the changelog already uses), both when
-  it changes both.
+- **`changelog/<NNNN>.md`**, one file per ticket, in the format the files
+  on `main` already have: the heading of the part it changes
+  (`` ### `shuyi-crew` ``, `### Shuyi Studio`, or another the changelog
+  already uses), a blank line, then the entry word for word as
+  `CHANGELOG.md` will have it, a `- ` item that names its ticket's id;
+  both headings, each with its entry, when it changes both. No version,
+  no frontmatter. A ticket with no entry has no file.
 - **`cargo xtask changelog collect <version>`**, the release's step:
   writes the section `## <version>` under an empty `## Unreleased`, the
   entries grouped by heading and ordered by id, and removes the files it
-  took. It refuses a version whose section exists, and a file it can't
-  read, changing nothing. The release's author still writes the
+  took. It takes every file in `changelog/`, those written before this
+  ticket included. It refuses a version whose section exists, and a
+  file it can't read, changing nothing. The release's author still writes the
   section's title and opening words.
 - **The lint** (`cargo xtask ticket-lint`) fails, naming the fix, on:
   an entry under `## Unreleased`; a file in `changelog/` whose name
@@ -76,11 +97,16 @@ None.
   `CHANGELOG.md`, unless it names `changelog/` too (a release, which
   empties that folder).
 - **What is there now moves**: each entry under `## Unreleased` when this
-  lands goes to its ticket's file, word for word. Open tickets' `Touches:`
-  lines (0052, 0134, 0136, 0138, 0173, 0188, 0189 and 0197 on
+  lands goes to its ticket's file, word for word. The files already in
+  `changelog/` stay as they are: the lint passes them unchanged. Open
+  tickets' `Touches:` lines (0052, 0134, 0136, 0138, 0173, 0188, 0189 and 0197 on
   2026-12-23) name their own `changelog/<NNNN>.md` instead.
 - `work-ticket`, `write-ticket`, `docs/releasing.md` step 1,
   `tickets/README.md` and `CHANGELOG.md`'s own opening say it.
+- **The release collects them:** `docs/releasing.md` step 1 is `cargo
+  xtask changelog collect <version>`, and 0210, if still open, names
+  that step, `changelog/` in its `Touches:`, and 0206 in its
+  `blocked_by`.
 
 **Out (do not do):**
 - A released section: none changes (0071).
@@ -108,6 +134,11 @@ None.
       in the order above, leaves `## Unreleased` empty and first, removes
       the three files, and the result passes 0071's lint.
 - [ ] `collect` changes nothing when it refuses.
+- [ ] The files that were on `main` before this ticket pass the lint
+      unchanged, and `collect`, run on a copy of this branch, puts each
+      of their entries in the section and leaves no file behind.
+- [ ] `docs/releasing.md` names `collect` as a step, and an open release
+      ticket names it too.
 - [ ] The lint fails on each case above and passes each corrected twin.
 - [ ] Nothing is left under `## Unreleased` on this branch, and each
       entry that was there is in its ticket's file, unchanged.
