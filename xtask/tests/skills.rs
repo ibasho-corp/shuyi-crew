@@ -15,6 +15,9 @@
 //!   keeps a `Waited on by:` line and tells each waiter when it lands,
 //!   the waiter watches GitHub itself only when no publisher acks, and a
 //!   false start announces again;
+//! - the merge verdict (ticket 0185): the conductor says a pull request is
+//!   ready only on `shuyi-crew pr`, and relays the watcher's lines after a
+//!   merge in the same turn;
 //! - Nick's standing rules (ticket 0135): `CodeRabbit`'s free plan and no
 //!   usage-based pricing, the main chat, a ticket written off the
 //!   conductor's chat, a follow-up that is a written ticket, and a rule
@@ -22,6 +25,8 @@
 //!   for these too;
 //! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
 //!   feature in a minor, a breaking change in a major;
+//! - the changelog entry (ticket 0206): `work-ticket` sends it to the
+//!   ticket's own `changelog/<NNNN>.md`, so two never conflict;
 //! - Nick's desktop-first rule (ticket 0164), in `AGENTS.md`: Codex and
 //!   Grok Build tickets wait for his word;
 //! - a run that only waits isn't messaged (ticket 0205): the announce step
@@ -72,6 +77,9 @@ const DESKTOP_FIRST: &str = "Nick's desktop-first rule, ticket 0164,";
 
 /// Why a phrase on the runs that only wait is kept.
 const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
+
+/// Why the place of a changelog entry is kept.
+const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
 
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
@@ -128,6 +136,12 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "no Codex or Grok Build ticket is started or holds a release until Nick says so. What \
          already works there stays, and removing it is his call.",
         DESKTOP_FIRST,
+    ),
+    (
+        WORK_TICKET,
+        "writes its changelog entry in a file of its own, `changelog/<NNNN>.md`, never in \
+         `CHANGELOG.md`",
+        CHANGELOG_ENTRY,
     ),
     (WORK_TICKET, RULE, MERGE_ORDER),
     (WORK_TICKET, AGREED_DRAFT, AGREED_ORDER),
@@ -467,6 +481,25 @@ fn a_rule_of_0205_removed_is_named_with_its_file_and_the_ticket() {
     }
 }
 
+/// `work-ticket` without the place of the entry is named, with 0206.
+#[test]
+fn the_changelog_entrys_place_removed_is_named_with_its_file_and_0206() {
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, why)| *why == CHANGELOG_ENTRY)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let (file, phrase, why) = kept[0];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let without = squash(&text).replace(&squash(phrase), "");
+    let found = missing(file, &without, &[(phrase, why)]);
+    assert_eq!(found.len(), 1);
+    for part in [WORK_TICKET, "0206"] {
+        assert!(found[0].contains(part), "{part} not in {}", found[0]);
+    }
+}
+
 #[test]
 fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
     let text = "On a me too, the second is a draft.\n   An agreement that leaves neither \
@@ -487,4 +520,48 @@ fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
                 .to_owned()
         ]
     );
+}
+
+/// The rules of ticket 0185, each on a page of the conduct skill.
+const VERDICT: [(&str, &str); 9] = [
+    (
+        CONDUCT,
+        "run `shuyi-crew pr <item>` in the same turn, right before the message, and say it only on `ready`",
+    ),
+    (
+        CONDUCT,
+        "Never judge it from checks, comments or reviews you read yourself, nor from an earlier answer",
+    ),
+    (CONDUCT, "withdraw the ask in one line"),
+    (
+        CONDUCT,
+        "Tell the user each of them **in the same turn**, unasked, \"still ready\" too",
+    ),
+    (
+        CONDUCT,
+        "those lines are a fresh verdict, so run no `pr` for them",
+    ),
+    (
+        CONDUCT,
+        "the lines of your first `status` or `step` after a compaction or a restart",
+    ),
+    (CONDUCT, "Its checks ran before #161 and did not run again."),
+    (
+        EVENTS,
+        "| `pull-requests` (the watcher answered for the course's open pull requests; ticket 0185) |",
+    ),
+    (EVENTS, "Tell the user each line in the same turn"),
+];
+
+/// The conduct skill's page on each event.
+const EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
+
+#[test]
+fn the_conductor_says_ready_only_on_crews_verdict_and_relays_a_merges_lines() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (file, phrase) in VERDICT {
+        let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let lost = missing(file, &text, &[(phrase, "ticket 0185")]);
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
+    }
 }

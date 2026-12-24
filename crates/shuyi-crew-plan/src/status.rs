@@ -55,6 +55,20 @@ pub struct StatusInput {
     pub groups: Vec<GroupLine>,
     /// The conductor's line for each item that has one (ticket 0045).
     pub lines: Vec<ItemLine>,
+    /// Whether each open pull request of the course can be merged.
+    pub prs: Vec<PrRow>,
+}
+
+/// Whether an open pull request can be merged (ticket 0185), as
+/// `shuyi-crew pr` says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PrRow {
+    /// Its item.
+    pub item: String,
+    /// `ready`, `waiting` or `needs a fix`.
+    pub verdict: String,
+    /// The whole line.
+    pub line: String,
 }
 
 /// The course in force (ticket 3732), as `status` shows it: what the
@@ -184,6 +198,10 @@ pub struct Status {
     pub charter: Charter,
     /// The run's cap.
     pub cap: Option<CapLine>,
+    /// The course's open pull requests, each with its verdict read with
+    /// this answer (ticket 0185); left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prs: Vec<PrRow>,
     /// The runs in flight.
     pub running: Vec<RunningRow>,
     /// The next wave.
@@ -395,6 +413,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
             rule_count: u32::try_from(input.rules.len()).unwrap_or(u32::MAX),
         },
         cap: input.cap.clone(),
+        prs: input.prs.clone(),
         running,
         next_wave,
         blocked,
@@ -528,9 +547,10 @@ enum Part {
     Checks,
     Claims,
     Brief,
+    Prs,
 }
 
-const ORDER: [Part; 8] = [
+const ORDER: [Part; 9] = [
     Part::Rules,
     Part::Unworded,
     Part::Blocked,
@@ -539,6 +559,7 @@ const ORDER: [Part; 8] = [
     Part::Checks,
     Part::Claims,
     Part::Brief,
+    Part::Prs,
 ];
 
 /// How long the brief is cut to, in bytes, once it is cut.
@@ -546,7 +567,7 @@ const BRIEF_CUT: usize = 160;
 
 /// `status` kept to `budget` bytes as `measure` counts them: the charter's
 /// rule ids are cut first, then the unworded items, the blocked rows, the held rows, the
-/// failing checks, the running rows' claims, and last the brief, each
+/// failing checks, the running rows' claims, the brief, and last the pull requests, each
 /// from its end, one at a time, until the answer fits. `limits.cut` says
 /// what was cut and where the whole is. When nothing more can be cut, the
 /// answer says by how much it is over.
@@ -560,10 +581,11 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.checks.len(),
         status.problems.len(),
         status.unworded.len(),
+        status.prs.len(),
     );
-    let mut notes: [Option<String>; 8] = Default::default();
+    let mut notes: [Option<String>; 9] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 8]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 9]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -609,6 +631,10 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                         )
                     }),
                 Part::Brief => cut_brief(&mut status.brief),
+                Part::Prs => status.prs.pop().map(|_| {
+                    let (k, n) = (totals.6 - status.prs.len(), totals.6);
+                    format!("prs: {k} of {n} cut; `shuyi-crew pr <item>` says each")
+                }),
             };
             let Some(cut) = cut else { break };
             notes[slot] = Some(cut);
@@ -751,6 +777,9 @@ pub fn text(status: &Status, digest: &str) -> String {
             cap.cap, cap.sessions, cap.sessions_bound, cap.bound
         );
     }
+    for pr in &status.prs {
+        let _ = writeln!(out, "pr           {}", pr.line);
+    }
     for r in &status.running {
         let _ = write!(
             out,
@@ -871,6 +900,7 @@ mod tests {
             mode: String::new(),
             groups: vec![],
             lines: vec![],
+            prs: vec![],
         }
     }
 

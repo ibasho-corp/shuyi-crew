@@ -296,6 +296,12 @@ pub struct Land {
     /// pushed lock runs it; without it, only `origin` is read.
     #[serde(default)]
     pub pr_state: Option<String>,
+    /// Whether the pull request of the branch `{branch}` can be merged now:
+    /// `ready`, `pending` or `not-ready` and a reason on the first line
+    /// ([`crate::ready`]). Naming it makes the watcher, `step` and `status`
+    /// answer for the course's open pull requests.
+    #[serde(default)]
+    pub pr_ready: Option<String>,
 }
 
 impl Default for Land {
@@ -309,6 +315,7 @@ impl Default for Land {
             checks: None,
             mechanical: None,
             pr_state: None,
+            pr_ready: None,
         }
     }
 }
@@ -330,6 +337,16 @@ impl Land {
             target: self.to,
             named,
         }
+    }
+
+    /// The commands asked about a branch's pull request, as [`check`] reads
+    /// them: each field, its line and the placeholder it needs.
+    fn of_a_branch(&self) -> impl Iterator<Item = (String, &str, Option<&'static str>)> {
+        [("pr_state", &self.pr_state), ("pr_ready", &self.pr_ready)]
+            .into_iter()
+            .filter_map(|(name, line)| {
+                Some((format!("land.{name}"), line.as_deref()?, Some("{branch}")))
+            })
     }
 
     /// The line `command` names; `None` for `commands.checks`.
@@ -635,9 +652,7 @@ fn check(config: &Config) -> Result<(), (String, String)> {
             fields.push((format!("land.{name}"), line, None));
         }
     }
-    if let Some(line) = &land.pr_state {
-        fields.push(("land.pr_state".to_owned(), line, Some("{branch}")));
-    }
+    fields.extend(land.of_a_branch());
     if let Some(ids) = &config.ids {
         check_ids(ids)?;
         fields.push(("ids.of".to_owned(), &ids.of, None));

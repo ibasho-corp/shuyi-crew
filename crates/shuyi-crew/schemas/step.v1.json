@@ -106,6 +106,23 @@
         }
       }
     },
+    "prs": {
+      "description": "Whether each open pull request of the course can be merged, read afresh (ticket 0185), as `shuyi-crew pr` says it. Left out when there is none, or when the watcher's `pull-requests` event, printed before this answer, has just said it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "branch", "verdict", "line"],
+        "properties": {
+          "item": { "type": "string" },
+          "branch": { "type": "string" },
+          "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
+          "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
+          "line": { "type": "string", "maxLength": 300 },
+          "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges." }
+        }
+      }
+    },
     "notes": { "type": "array", "items": { "type": "string" } },
     "error": { "type": "string", "description": "Why the step failed, when run by `watch` or `course`." }
   },

@@ -449,7 +449,8 @@ When may a lock whose holder crashed be taken, and by whom (ticket
   `land.pr_state` (ticket 0011; [`shuyi-crew-ron.md`](shuyi-crew-ron.md)),
   such as `gh pr view {branch} --json state --jq .state`. A lander that
   sees a pushed lock runs it, `{branch}` the lock's branch, and reads
-  one word, any case:
+  one word, any case (whether a pull request can be merged is another
+  command's, `land.pr_ready`, which `land` doesn't ask; ticket 0185):
   - `closed` frees it (`closed`), its branch kept on `origin` or not;
   - `merged` frees it (`merged`) only when `origin`'s `main` has the
     recorded push, as above. A pull request the host merged while a

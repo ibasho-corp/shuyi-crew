@@ -90,6 +90,22 @@ the conducting, so it stays fast and its compactions are rare:
   work, a peer's message, a worker's progress, a launch, a landing the
   user needn't act on) does its calls and ends with no message at all,
   not even "nothing new".
+- **A pull request is ready only when Crew says so** (ticket 0185):
+  - Before you tell the user that one can be merged, run `shuyi-crew pr
+    <item>` in the same turn, right before the message, and say it only
+    on `ready`. Never judge it from checks, comments or reviews you read
+    yourself, nor from an earlier answer.
+  - When a verdict turns back (the watcher's line, or `pr`), withdraw
+    the ask in one line, with what it waits for.
+  - When a pull request merges or closes, the watcher wakes you with
+    what ended and one line for each other open one of the course. Tell
+    the user each of them **in the same turn**, unasked, "still ready"
+    too: those lines are a fresh verdict, so run no `pr` for them. Do the
+    same with the lines of your first `status` or `step` after a
+    compaction or a restart.
+  - A `ready` whose line says its checks are old is said whole, in plain
+    words: "#159 can still be merged: no conflict with #161. Its checks
+    ran before #161 and did not run again."
 - **This chat compacts at about 400K tokens**, by Claude Code's own
   auto-compaction. Shuyi Studio's mod asks for it at 400K too
   (`studio/hooks/compact.ts`), but the Claude desktop app refuses that
@@ -348,8 +364,9 @@ degrades to the CLI's own check, never to no check.
    notifies on a background command's exit, run `shuyi-crew watch
    --until-event --after E<n> --harness <h> --prose` in the background
    (`--fetch` too for a project landing by pull request, so a landing made elsewhere and
-   other clones' runs are seen, on its next event: a merge on the host
-   wakes no watcher, 0134; the base is the `main` `land` lands on),
+   other clones' runs are seen; where the project names `land.pr_ready`, a
+   merge or a close on the host wakes it at its next read, 0185; the
+   base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One
    watcher runs at a time: start it only when none of yours is running.
    Before it exits it runs `step`: it wakes you with the events, one
@@ -380,8 +397,9 @@ degrades to the CLI's own check, never to no check.
    by pull request, `land`'s exit 0 is a push, not a landing (ticket
    0175): the worker stays until the pull request's checks are green,
    then ends with `ended-unfinished --waits merge`, takes no worker slot
-   from there (ticket 0195), and never journals `landed`. **The merge wakes
-   nobody** (0134): the first `step`, `status`, `plan` or `course` after
+   from there (ticket 0195), and never journals `landed`. **The merge
+   journals nothing of the item** (0134), though its lines wake you
+   where the project names `land.pr_ready` (0185): the first `step`, `status`, `plan` or `course` after
    it, the watcher's step on another event included, journals the
    `finish landed`, on proof that the branch's tip is what merged
    (0183). Told of a merge, run `shuyi-crew status`, and never write

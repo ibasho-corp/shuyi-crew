@@ -53,7 +53,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/machine.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/tests/plan.rs`, `crates/shuyi-crew/tests/project.rs`, `docs/shuyi-crew-ron.md`, `CHANGELOG.md`
+**Touches:** `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/machine.rs`, `crates/shuyi-crew/src/process.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/tests/plan.rs`, `crates/shuyi-crew/tests/project.rs`, `docs/shuyi-crew-ron.md`, `changelog/0188.md`
 
 **In:**
 - **The rule.** For memory and for disk, what the machine has for the

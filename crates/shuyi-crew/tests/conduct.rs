@@ -714,7 +714,7 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
         "Launch nothing for it, and never journal it `landed` before the merge",
         // The merge is seen at the next command, closed on the tip's proof,
         // and its lines are the conductor's to send.
-        "The merge itself wakes nobody (0134)",
+        "The merge itself journals nothing of the item (0134)",
         "never close it from the pull request's state alone",
         "On one that lands by pull request nobody has, whoever wrote the `finish`",
     ] {

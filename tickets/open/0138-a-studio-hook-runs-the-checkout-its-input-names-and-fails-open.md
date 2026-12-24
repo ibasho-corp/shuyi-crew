@@ -67,7 +67,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/handoff.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/tests/handoff.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/hooks/rail.sh`, `studio/hooks/register.tsx`, `studio/tests/rail.test.ts`, `docs/studio-hooks.md`, `docs/studio-plugins.md`, `CHANGELOG.md`
+**Touches:** `crates/shuyi-crew/src/handoff.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/tests/handoff.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/hooks/rail.sh`, `studio/hooks/register.tsx`, `studio/tests/rail.test.ts`, `docs/studio-hooks.md`, `docs/studio-plugins.md`, `changelog/0138.md`
 
 **In:**
 - **A hook is handed to the build of the checkout its input names.**
