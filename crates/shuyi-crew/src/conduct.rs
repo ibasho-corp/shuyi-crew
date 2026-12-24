@@ -215,7 +215,9 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              give no address of your own; send each `tell` entry's `message` to its `address` \
              with your harness's messaging (`SendMessage` in Claude Code, `to` the address as \
              it is), and record its `coordinated` lines; a run `unreachable` for having no \
-             handle yet, run it again once before your first edit. Answer an \
+             handle yet, run it again once before your first edit. One left out as \
+             `waiting` only waits: send it nothing, and read its branch for a file you \
+             share. Answer an \
              `[shuyi-intent]` from a run of your course whose files overlap yours, as \
              `shuyi-crew announce --step` says."
         ),

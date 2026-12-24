@@ -18,7 +18,9 @@
 //! journal and the project doesn't say the item is done. It is left out,
 //! with why, when it is in another repository ([`Reason::AnotherRepository`]),
 //! works no item ([`Reason::NoItem`]), works a done one ([`Reason::Done`]),
-//! or is the session asking ([`Reason::Itself`]). One it can't place is
+//! is a run that only waits ([`Reason::Waiting`], ticket 0205: a message
+//! would wake its ended worker to say nothing), or is the session asking
+//! ([`Reason::Itself`]). One it can't place is
 //! unknown, never told.
 //!
 //! A run of a course (ticket 0124), a worker whose harness can't list its
@@ -148,9 +150,72 @@ pub struct Started {
     pub session: Option<String>,
     /// The worktree it was started in.
     pub worktree: Option<String>,
+    /// What it only waits for, its session ended (ticket 0205); `None`
+    /// for a run at work, or one that ended with work left.
+    pub waits: Option<Wait>,
+}
+
+/// What a run that only waits is waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Wait {
+    /// Its pull request's merge.
+    Merge,
+    /// The land lock, which another landing holds.
+    Lock,
+}
+
+impl Wait {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Merge => "its pull request's merge",
+            Self::Lock => "the land lock",
+        }
+    }
 }
 
 impl Started {
+    /// The run left out as [`Reason::Waiting`], `None` when it doesn't
+    /// only wait. `address` and `name` are its session's.
+    fn left_waiting(
+        &self,
+        address: String,
+        name: String,
+        repository: Option<String>,
+    ) -> Option<Left> {
+        let waits_for = self.waits?;
+        let on = match &self.branch {
+            Some(branch) => format!(" on {branch}"),
+            None => String::new(),
+        };
+        Some(Left {
+            reason: Reason::Waiting,
+            line: Line {
+                address,
+                name,
+                repository,
+                item: Some(self.item.clone()),
+                why: format!(
+                    "{}{on} only waits for {}: a message would wake its ended session",
+                    self.item,
+                    waits_for.text()
+                ),
+            },
+            waiting: Some(Waiting {
+                branch: self.branch.clone(),
+                waits_for,
+                shared: None,
+            }),
+        })
+    }
+
+    /// Whether it is the start of the session at `address`, or the one on
+    /// its `branch`.
+    fn is_of(&self, address: &str, branch: Option<&str>) -> bool {
+        self.session.as_deref() == Some(address)
+            || (branch.is_some() && self.branch.as_deref() == branch)
+    }
+
     /// How a reader calls the run: `<item> on <branch>`.
     fn label(&self) -> String {
         match &self.branch {
@@ -178,15 +243,17 @@ pub fn own_start<'a>(started: &'a [Started], root: &str, branch: &str) -> Option
 /// 0124): every other open start, of the course's `course` items when
 /// one runs and holds `own`'s item, else of the clone. Each with a handle
 /// is a session to judge, at its handle, in its worktree, on its branch;
-/// one without a handle the run can name is unreachable, with why.
+/// one without a handle the run can name is unreachable, with why, or
+/// left out when it only waits (ticket 0205): nobody has to reach it.
 pub fn journal_peers(
     started: &[Started],
     own: &Started,
     course: Option<&[String]>,
-) -> (Vec<Session>, Vec<Line>) {
+) -> (Vec<Session>, Vec<Line>, Vec<Left>) {
     let course = course.filter(|items| items.contains(&own.item));
     let mut sessions = Vec::new();
     let mut unreachable = Vec::new();
+    let mut waiting = Vec::new();
     for start in started {
         if start == own || start.item == own.item {
             continue;
@@ -209,6 +276,10 @@ pub fn journal_peers(
             Some(_) => "its session handle in the journal can't be named in a message",
             None => "its start in the journal has no session handle",
         };
+        if let Some(left) = start.left_waiting(String::new(), start.label(), None) {
+            waiting.push(left);
+            continue;
+        }
         unreachable.push(Line {
             address: String::new(),
             name: start.label(),
@@ -217,7 +288,7 @@ pub fn journal_peers(
             why: why.to_owned(),
         });
     }
-    (sessions, unreachable)
+    (sessions, unreachable, waiting)
 }
 
 /// The addresses of `sessions` that are the course's conductor: the ones
@@ -273,6 +344,7 @@ pub fn merge(
                     item: None,
                     why: "the course's conductor: never told of a run's files".to_owned(),
                 },
+                waiting: None,
             });
         } else {
             sessions.push(session);
@@ -444,6 +516,9 @@ pub enum Reason {
     /// Its project says its item is done, or its pull request merged or
     /// closed.
     Done,
+    /// Its run only waits, for the land lock or its pull request's merge
+    /// (ticket 0205): a message would wake its ended session.
+    Waiting,
     /// The session `--me` names.
     Itself,
     /// The course's conductor (ticket 0124): never told of a run's files.
@@ -451,10 +526,11 @@ pub enum Reason {
 }
 
 impl Reason {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::AnotherRepository,
         Self::NoItem,
         Self::Done,
+        Self::Waiting,
         Self::Itself,
         Self::Conductor,
     ];
@@ -464,6 +540,7 @@ impl Reason {
             Self::AnotherRepository => "another repository",
             Self::NoItem => "no item",
             Self::Done => "done",
+            Self::Waiting => "only waits, not told",
             Self::Itself => "itself",
             Self::Conductor => "the course's conductor",
         }
@@ -506,6 +583,44 @@ pub struct Left {
     /// The session.
     #[serde(flatten)]
     pub line: Line,
+    /// For `waiting`: the run, what it waits for and what it shares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<Waiting>,
+}
+
+/// A run that only waits (ticket 0205), for the session announcing to read
+/// by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Waiting {
+    /// Its branch, to read for a shared file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// What it waits for.
+    pub waits_for: Wait,
+    /// The announced files its branch changes; left out when git couldn't
+    /// say (a warning tells why) or it is another repository's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<Vec<String>>,
+}
+
+impl Left {
+    /// Says which of the announced files this waiting run's branch
+    /// changes: `shared`, in its `waiting` and its `why`.
+    pub fn share(&mut self, shared: Vec<String>) {
+        let Some(waiting) = &mut self.waiting else {
+            return;
+        };
+        let what = if shared.is_empty() {
+            "it changes no file announced".to_owned()
+        } else {
+            format!(
+                "it changes {}: read its branch, write against it and land second",
+                shared.join(", ")
+            )
+        };
+        let _ = write!(self.line.why, "; {what}");
+        waiting.shared = Some(shared);
+    }
 }
 
 /// Who to tell, who is left out, and who could not be placed; each list by
@@ -647,6 +762,19 @@ pub fn eligible(
 ) -> Verdicts {
     let mut verdicts = Verdicts::default();
     for (session, placed) in sessions.iter().zip(place_all(sessions, repositories, me)) {
+        // A run whose worktree is gone, or that names none, still only waits.
+        if matches!(placed, Placed::Unknown(_) | Placed::Another(_))
+            && let Some(left) = repositories.iter().find_map(|r| {
+                waiting_start(r, &session.address(), None)?.left_waiting(
+                    session.address(),
+                    session.label(),
+                    Some(r.name.clone()),
+                )
+            })
+        {
+            verdicts.left_out.push(left);
+            continue;
+        }
         let line = |repository: Option<&Repository>, item: Option<String>, why: String| Line {
             address: session.address(),
             name: session.label(),
@@ -658,11 +786,13 @@ pub fn eligible(
             Placed::Itself => verdicts.left_out.push(Left {
                 reason: Reason::Itself,
                 line: line(None, None, "this session (--me)".to_owned()),
+                waiting: None,
             }),
             Placed::Unknown(why) => verdicts.unknown.push(line(None, None, why)),
             Placed::Another(why) => verdicts.left_out.push(Left {
                 reason: Reason::AnotherRepository,
                 line: line(None, None, why),
+                waiting: None,
             }),
             Placed::Ask(i, query) => {
                 let repository = &repositories[i];
@@ -678,11 +808,19 @@ pub fn eligible(
                         Err(why) => Err(why.clone()),
                     },
                 );
+                if let Some(left) = left_waiting(session, &query, repository, &answer) {
+                    verdicts.left_out.push(left);
+                    continue;
+                }
                 let (bucket, item, why) = judge(&query, repository, answer);
                 let line = line(Some(repository), item, why);
                 match bucket {
                     Bucket::Tell => verdicts.tell.push(line),
-                    Bucket::Left(reason) => verdicts.left_out.push(Left { reason, line }),
+                    Bucket::Left(reason) => verdicts.left_out.push(Left {
+                        reason,
+                        line,
+                        waiting: None,
+                    }),
                     Bucket::Unknown => verdicts.unknown.push(line),
                 }
             }
@@ -694,6 +832,46 @@ pub fn eligible(
     verdicts.unreachable.sort_by_key(key);
     verdicts.left_out.sort_by_key(|l| (l.reason, key(&l.line)));
     verdicts
+}
+
+/// The open start of `repository`'s journal that the session at `address`,
+/// or on `branch`, has, when all it has only wait: with one at work, the
+/// session is at work.
+fn waiting_start<'a>(
+    repository: &'a Repository,
+    address: &str,
+    branch: Option<&str>,
+) -> Option<&'a Started> {
+    let mut own = repository
+        .started
+        .iter()
+        .filter(|s| s.is_of(address, branch))
+        .peekable();
+    let first = *own.peek()?;
+    own.all(|s| s.waits.is_some()).then_some(first)
+}
+
+/// A placed session left out because its run only waits (ticket 0205),
+/// whatever its project says but two things: its item is done, or it works
+/// another item now.
+fn left_waiting(
+    session: &Session,
+    query: &SessionQuery,
+    repository: &Repository,
+    answer: &Result<SessionItem, String>,
+) -> Option<Left> {
+    let start = waiting_start(repository, &query.session, query.branch.as_deref())?;
+    if let Ok(row) = answer {
+        let another = row.item.as_ref().is_some_and(|i| *i != start.item);
+        if row.state == ItemState::Done || (row.state == ItemState::Open && another) {
+            return None;
+        }
+    }
+    start.left_waiting(
+        session.address(),
+        session.label(),
+        Some(repository.name.clone()),
+    )
 }
 
 /// Where a session's line goes.
@@ -725,10 +903,12 @@ fn judge(
             ItemState::None | ItemState::Unknown => {}
         }
     }
-    let started = repository.started.iter().find(|s| {
-        s.session.as_deref() == Some(query.session.as_str())
-            || (query.branch.is_some() && s.branch == query.branch)
-    });
+    // One at work before one that only waits, when the session has both.
+    let started = repository
+        .started
+        .iter()
+        .filter(|s| s.is_of(&query.session, query.branch.as_deref()))
+        .min_by_key(|s| s.waits.is_some());
     if let Some(start) = started {
         let why = match &start.branch {
             Some(branch) => format!(
@@ -1080,7 +1260,19 @@ pub fn report(
             message: message.clone(),
         })
         .collect();
-    let coordinated = coordinated(listed || journal, &tell, failed, &verdicts.unreachable);
+    let waiting: Vec<&Line> = verdicts
+        .left_out
+        .iter()
+        .filter(|l| l.reason == Reason::Waiting)
+        .map(|l| &l.line)
+        .collect();
+    let coordinated = coordinated(
+        listed || journal,
+        &tell,
+        failed,
+        &verdicts.unreachable,
+        &waiting,
+    );
     Ok(AnnounceV1 {
         schema: SCHEMA.to_owned(),
         item: intent.item.clone(),
@@ -1103,8 +1295,9 @@ pub fn report(
 }
 
 /// The `Coordinated:` lines: whom it told, each send refused, each of the
-/// journal's open runs it couldn't tell (`unreachable`, ticket 0124), or
-/// that there was no one to tell (`no peers`, only when neither the list
+/// journal's open runs it couldn't tell (`unreachable`, ticket 0124), each
+/// run left out because it only waits (`waiting`, ticket 0205), or that
+/// there was no one to tell (`no peers`, only when neither the list
 /// nor the journal has one) or no source to tell from (`no peers
 /// reachable`). `read` says a session list or the journal was read. An
 /// address is in a code span; a harness's words too, each backtick in them
@@ -1114,6 +1307,7 @@ pub fn coordinated(
     tell: &[Told],
     failed: &[Failed],
     unreachable: &[Line],
+    waiting: &[&Line],
 ) -> Vec<String> {
     if !read {
         return vec!["Coordinated: no peers reachable".to_owned()];
@@ -1125,7 +1319,7 @@ pub fn coordinated(
             escaped(&l.why).replace('`', "'")
         )
     };
-    if tell.is_empty() {
+    if tell.is_empty() && waiting.is_empty() {
         if unreachable.is_empty() {
             return vec!["Coordinated: no peers".to_owned()];
         }
@@ -1163,6 +1357,12 @@ pub fn coordinated(
     }
     for l in unreachable {
         lines.push(format!("Coordinated: {} unreachable", run(l)));
+    }
+    for l in waiting {
+        lines.push(format!(
+            "Coordinated: {} only waits, not told",
+            l.item.as_deref().unwrap_or("a run")
+        ));
     }
     lines
 }

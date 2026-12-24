@@ -650,3 +650,146 @@ fn a_peer_with_no_handle_is_unreachable_never_no_peers() {
     let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
     assert!(validator.is_valid(&report), "{report:#}");
 }
+
+// -- Ticket 0205: a run that only waits isn't told --
+
+/// The guard for "an announce wakes no run that only waits": of a course
+/// with one run at work, one that waits for the lock and one that waits
+/// for its merge, only the first is told, from the journal alone and with
+/// a session list whose project answers `open` for all; a waiting run
+/// resumed since, or one that ended with work left, is told.
+#[test]
+fn a_run_that_only_waits_is_listed_with_its_branch_and_files_and_never_told() {
+    let dir = project("waiting", true);
+    let at = |p: &str| dir.join(p).display().to_string();
+    git(&dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    // 0004's branch changes the file 0001 announces, and another.
+    let run = dir.join("wt/run");
+    fs::create_dir_all(run.join("src")).unwrap_or_else(|e| panic!("{e}"));
+    write(&run, "src/announce.rs", "");
+    write(&run, "src/other.rs", "");
+    git(&run, &["add", "."]);
+    git(&run, &["commit", "--quiet", "-m", "work"]);
+    let start = |item: &str, branch: &str, wt: &str| json!({"branch": branch, "kind": "start", "item": item, "worktree": at(wt)});
+    let session = |n: usize, branch: &str, handle: &str| json!({"branch": branch, "kind": "session", "start": format!("E{n}"), "session": handle});
+    let finish = |n: usize, item: &str, branch: &str, waits: Option<&str>| {
+        let mut e = json!({"branch": branch, "kind": "finish", "item": item,
+            "start": format!("E{n}"), "outcome": "ended-unfinished", "why": "ended"});
+        if let Some(waits) = waits {
+            e["waits"] = json!(waits);
+        }
+        e
+    };
+    let mut events = vec![
+        json!({"branch": "claude/studio", "kind": "course", "goal": "0001 0002 0003 0004",
+            "items": ["0001", "0002", "0003", "0004"], "fill": false, "worktree": at("")}),
+        start("0001", "t0001-announce", ""),
+        start("0002", "t0002-open", "wt/open"),
+        start("0003", "t0003-done", "wt/done"),
+        start("0004", "t0004-run", "wt/run"),
+        session(2, "t0001-announce", "a_0001"),
+        session(3, "t0002-open", "a_0002"),
+        session(4, "t0003-done", "a_0003"),
+        session(5, "t0004-run", "a_0004"),
+        finish(4, "0003", "t0003-done", Some("lock")),
+        finish(5, "0004", "t0004-run", Some("merge")),
+    ];
+    let rewrite = |events: &[Value]| {
+        let common = git(&dir, &["rev-parse", "--git-common-dir"]);
+        let _ = fs::remove_file(dir.join(common).join("shuyi-crew/journal.jsonl"));
+        journal(&dir, events);
+    };
+    rewrite(&events);
+    let open =
+        |s: &str, item: &str| json!({"session": s, "item": item, "state": "open", "why": "open"});
+    let answer = json!({"sessions": [open("a_0002", "0002"), open("a_0003", "0003"), open("a_0004", "0004")]});
+    write(&dir, "answer.json", &answer.to_string());
+    let row = |s: &str, wt: &str| json!({"sessionId": s, "title": s, "cwd": at(wt)});
+    let list = json!([
+        row("a_0002", "wt/open"),
+        row("a_0003", "wt/done"),
+        row("a_0004", "wt/run")
+    ]);
+    write(&dir, "sessions.json", &list.to_string());
+    let announce = |extra: &[&str]| -> Value {
+        let out = crew(&dir, &[&["announce", "0001", "--json"], extra].concat());
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"))
+    };
+    for extra in [&[][..], &["--sessions", "sessions.json"][..]] {
+        let report = announce(extra);
+        assert_eq!(addresses(&report, "tell"), ["a_0002"], "{report:#}");
+        let left: Vec<&Value> = report["left_out"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|l| l["reason"] == "waiting")
+            .collect();
+        assert_eq!(left.len(), 2, "{report:#}");
+        assert_eq!(
+            left[0]["waiting"],
+            json!({"branch": "t0003-done", "waits_for": "lock", "shared": []})
+        );
+        assert_eq!(
+            left[1]["waiting"],
+            json!({"branch": "t0004-run", "waits_for": "merge", "shared": ["src/announce.rs"]})
+        );
+        assert_eq!(
+            report["coordinated"],
+            json!([
+                "Coordinated: told 0002 (`a_0002`) before the first edit",
+                "Coordinated: 0003 only waits, not told",
+                "Coordinated: 0004 only waits, not told",
+            ])
+        );
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas/announce.v1.json");
+        let schema: Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}")))
+                .unwrap_or_else(|e| panic!("{e}"));
+        let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+        assert!(validator.is_valid(&report), "{report:#}");
+    }
+    // 0004 is resumed, and 0003 ended with work left: both are told.
+    events[9] = finish(4, "0003", "t0003-done", None);
+    events.push(session(5, "t0004-run", "a_0004"));
+    rewrite(&events);
+    let report = announce(&[]);
+    assert_eq!(
+        addresses(&report, "tell"),
+        ["a_0002", "a_0003", "a_0004"],
+        "{report:#}"
+    );
+}
+
+/// A branch git can't read is a warning, never a refusal, and its run
+/// still isn't told.
+#[test]
+fn a_waiting_run_whose_branch_cant_be_read_is_a_warning() {
+    let dir = project("waiting-unread", false);
+    let at = |p: &str| dir.join(p).display().to_string();
+    journal(
+        &dir,
+        &[
+            json!({"branch": "t0001-announce", "kind": "start", "item": "0001", "worktree": at("")}),
+            json!({"branch": "t0004-run", "kind": "start", "item": "0004", "worktree": at("wt/run")}),
+            json!({"branch": "t0004-run", "kind": "finish", "item": "0004", "start": "E2",
+                "outcome": "ended-unfinished", "waits": "merge"}),
+        ],
+    );
+    // The branch the journal names is gone.
+    git(&dir, &["branch", "-m", "t0004-run", "t0004-renamed"]);
+    let out = crew(&dir, &["announce", "0001", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        stderr(&out).contains("the files `t0004-run` changes can't be read"),
+        "{out:?}"
+    );
+    let report: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report["left_out"][0]["reason"], "waiting");
+    assert_eq!(report["left_out"][0]["waiting"].get("shared"), None);
+    assert_eq!(
+        report["coordinated"],
+        json!(["Coordinated: 0004 only waits, not told"])
+    );
+}

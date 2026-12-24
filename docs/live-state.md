@@ -861,8 +861,8 @@ write two states of one pair from readings out of order; the next pass
 reads again. Nothing is claimed or refused: this only tells. Another clone's
 working trees are never read, only its pushed branches, as above.
 
-An `overlap` ends `watch --until-event`; the conductor tells both runs,
-which agree an owner of the shared file before either commits it
+An `overlap` ends `watch --until-event`; the conductor tells the runs at
+work, never one that only waits (ticket 0205); two at work agree an owner of the shared file before either commits it
 ([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 An `overlap-cleared` wakes no one.
 
