@@ -473,6 +473,16 @@ compacts rarely.
 - **Silent unless it is the user's.** The conductor writes the user a
   message only for a PR ready to merge, a decision or action that is
   theirs, a failure that reached it, or an answer to their own message.
+- **In Codex, the line the conductor's chat starts with sets the point
+  (0172).** `shuyi-crew harness codex` prints it (`start the conductor
+  with:`): the session's own limit at 400K, and the feature that gives
+  each sub-agent its model's default back, as a sub-agent otherwise
+  takes its parent's limit. It writes no settings file, and needs Codex
+  0.163.0 or later. The desktop app takes no such line: Codex compacts
+  there by itself, at 90% of the model's window (450K on a 500K one).
+- **In Grok Build nothing sets the conductor's point alone (0172)**, and
+  no hook sees the context's size in time to ask. It compacts by itself
+  at 80% of Grok 4.5's and 4.6's 500K window, so at 400K.
 - **It compacts at about 400K tokens, by Claude Code's own
   auto-compaction.** On its `auto` window (400K on today's 1M models)
   Claude Code compacts the chat by itself a little before that. A user
@@ -489,8 +499,8 @@ compacts rarely.
   2026-12-22, ticket 0143), and the mod shows no error, so don't count
   on it there. Every window setting Claude Code offers is
   the session's, inherited by its sub-agents, so none is set
-  (`harnesses.ron`'s `ConductorCompactPoint` row, which names Codex's
-  and Grok Build's as to verify). 0042's hooks still write the handoff
+  (`harnesses.ron`'s `ConductorCompactPoint` row). 0042's hooks still
+  write the handoff
   before it and re-inject the state after it.
 
 ## The end report

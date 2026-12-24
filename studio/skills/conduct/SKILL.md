@@ -84,7 +84,7 @@ the conducting, so it stays fast and its compactions are rare:
   work, a peer's message, a worker's progress, a launch, a landing the
   user needn't act on) does its calls and ends with no message at all,
   not even "nothing new".
-- **This chat compacts at about 400K tokens**, by Claude Code's own
+- **This chat compacts at about 400K tokens**, in Claude Code by its own
   auto-compaction. Shuyi Studio's mod asks for it at 400K too
   (`studio/hooks/compact.ts`), but the Claude desktop app refuses that
   call today, so don't count on it. You can't compact this chat
@@ -191,7 +191,10 @@ degrades to the CLI's own check, never to no check.
    course in one group; a milestone or ids the user named go as they
    are. End the turn: it plans and makes the first worktrees, which
    takes a while, and the user can talk to you meanwhile. Its exit wakes
-   you: give the user its head line, then that turn is a wake turn on its
+   you: give the user its head line (and, where `shuyi-crew harness <h>`
+   prints a `start the conductor with:` line, that line once, for the next
+   chat they conduct from: it compacts that chat at 400K tokens and no
+   worker's), then that turn is a wake turn on its
    end, the step's prose (the first launches, the handles' call,
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the

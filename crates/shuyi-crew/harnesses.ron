@@ -132,6 +132,9 @@
         (
             name: "codex",
             title: "Codex",
+            // Both halves or neither: the point alone would reach the
+            // workers (its ConductorCompactPoint row, ticket 0172).
+            conductor_start: Some("codex -c model_auto_compact_token_limit=400000 --enable subagent_default_context_limits"),
             rows: [
                 (row: ParallelWorkers, cell: Known("subagents in parallel, no worktree each; Command Center sessions get one (0.156.0) (research 3721 §3, 2026-12-15)")),
                 (row: WavesAsAScript, cell: No("none in the chat; only `codex exec`, `codex queue` or the SDK from outside (research 3721 §3, 2026-12-15)")),
@@ -146,7 +149,7 @@
                 (row: UnansweredPermissionPrompt, cell: Known("unattended, the action fails back to the parent (research 3721 §3, 2026-12-15)")),
                 (row: ReportsWaitingForInput, cell: Known("on the desktop, its Activity view (research 3721 §3, 2026-12-15)")),
                 (row: ListAndStopSessions, cell: Known("`/subagents` and `/agents` in its terminal UI (research 3721 §3, 2026-12-15)")),
-                (row: ConductorCompactPoint, cell: ToVerify("`model_auto_compact_token_limit` sets a session's point (its config reference, 2026-12-20); whether a launch's `-c` sets it for one session and a sub-agent inherits it, to verify. Stands in: the conduct skill's prose-only turns and off-thread jobs (0122)")),
+                (row: ConductorCompactPoint, cell: Known("in the terminal, the `conductor_start` line. `-c model_auto_compact_token_limit=400000` sets the one session's point, its file settings untouched; a sub-agent starts from its parent's settings, that point included, unless the feature `subagent_default_context_limits` (0.163.0 and later, off by default, marked under development) clears it, so both go together. The limit is held to 90% of the model's window: 400K on a 500K one (450K without the line), about 245K on a 272K one either way. The desktop app takes no such line: Codex's own point, that 90%, stands in. No hook compacts (its config reference and hooks docs; `core/src/agent/child_config.rs`, `protocol/src/openai_models.rs` and `models-manager/models.json` at `rust-v0.180.0`; 2026-12-23; read, not run)")),
             ],
             usage: [],
             budget: None,
@@ -170,7 +173,7 @@
                 (row: UnansweredPermissionPrompt, cell: ToVerify("unverified (research 3721 §3, 2026-12-15)")),
                 (row: ReportsWaitingForInput, cell: ToVerify("unverified (research 3721 §3, 2026-12-15)")),
                 (row: ListAndStopSessions, cell: ToVerify("`grok`: `/workflow runs` and `stop`; the editor unverified (research 3721 §3, 2026-12-15)")),
-                (row: ConductorCompactPoint, cell: ToVerify("not checked. Stands in: the conduct skill's prose-only turns and off-thread jobs (0122)")),
+                (row: ConductorCompactPoint, cell: No("every control reaches the sub-agents too: `GROK_AUTO_COMPACT_THRESHOLD_PERCENT`, `[session] auto_compact_threshold_percent` and the per-model one are resolved again for each sub-agent; no hook compacts, and only `preCompact` gives the context's size, when it compacts already, so no hook can ask in time. Stands in: its own auto-compaction, at 80% of Grok 4.5's and 4.6's 500K window, so 400K (its settings reference and hooks docs; `resolve/compaction.rs`, `subagent/mod.rs` and `default_models.json` of `xai-org/grok-build` at `2bdd1d6`; 2026-12-23)")),
             ],
             usage: [],
             budget: None,

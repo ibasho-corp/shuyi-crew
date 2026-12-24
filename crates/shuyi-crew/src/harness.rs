@@ -76,6 +76,10 @@ pub struct Harness {
     pub name: String,
     /// Its name for people.
     pub title: String,
+    /// The line a user starts the conductor's own chat with, where a
+    /// launch sets its compaction point and no worker's (ticket 0172).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conductor_start: Option<String>,
     /// Each row's cell, every row once.
     pub rows: Vec<RowCell>,
     /// The usage fields it reports; a field it doesn't is absent from a
@@ -554,6 +558,9 @@ pub fn text(harnesses: &Harnesses) -> String {
             };
             let _ = writeln!(out, "  {}: {state}{note}", rc.row.words());
         }
+        if let Some(line) = &h.conductor_start {
+            let _ = writeln!(out, "  start the conductor with: {line}");
+        }
         let usage: Vec<&str> = h.usage.iter().map(|u| u.name()).collect();
         let _ = writeln!(
             out,
@@ -885,5 +892,53 @@ mod tests {
             text.contains("reports a session waiting for input: to verify"),
             "{text}"
         );
+    }
+
+    /// Ticket 0172: the conductor's start line sets the point the mod
+    /// holds Claude Code's to, and gives the sub-agents their default
+    /// back; nothing a worker starts with names a compaction point.
+    #[test]
+    fn a_start_line_sets_the_conductors_point_and_never_a_workers() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studio/hooks");
+        let read = |file: &str| {
+            std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+        };
+        let point = read("compact.ts")
+            .lines()
+            .find_map(|l| l.strip_prefix("export const CONDUCTOR_COMPACT_TOKENS = "))
+            .unwrap_or_else(|| panic!("compact.ts names no point"))
+            .trim()
+            .replace('_', "");
+        let h = matrix();
+        let codex = h.harness("codex").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            codex.conductor_start.as_deref(),
+            Some(
+                format!(
+                    "codex -c model_auto_compact_token_limit={point} \
+                     --enable subagent_default_context_limits"
+                )
+                .as_str()
+            )
+        );
+        let text = text(&h);
+        assert!(
+            text.contains("  start the conductor with: codex -c model_auto"),
+            "{text}"
+        );
+        for one in &h.harnesses {
+            // A line is there only where the row says it works.
+            assert!(one.conductor_start.is_none() || one.has(Row::ConductorCompactPoint));
+        }
+        let grok = h.harness("grok-build").unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(
+            grok.cell(Row::ConductorCompactPoint),
+            Some(Cell::No(_))
+        ));
+        // What a worker gets: its brief's line on limits, and the hooks.
+        let worker = budget_line(codex);
+        for said in [worker, read("codex.json"), read("grok-build.json")] {
+            assert!(!said.contains("auto_compact"), "{said}");
+        }
     }
 }

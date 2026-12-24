@@ -18,6 +18,9 @@ section (`docs/releasing.md`).
 - Shuyi Studio's hook checks every `git commit` of a shell command, each
   in its own worktree, not only the first: a refusal for any one denies
   the command (0139).
+- `shuyi-crew harness codex` prints the line to start a conductor's chat
+  with in Codex: it compacts at 400K tokens, and its workers keep
+  Codex's own point. `harness --json` has it as `conductor_start` (0172).
 
 ### Shuyi Studio
 
