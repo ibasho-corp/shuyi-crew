@@ -221,11 +221,11 @@ function Invoke-Phase($name, $n, $attempt, [bool]$measured) {
         $jobs.Add($job)
         $p = [Diagnostics.Process]::Start($start)
         $job.Add($p.Handle)
-        [pscustomobject]@{ I = $i; Job = $job; Process = $p; Resident = 0; Private = 0; Most = 0; AtPeak = ''; Names = [Collections.Generic.HashSet[string]]::new() }
+        [pscustomobject]@{ I = $i; Job = $job; Process = $p; Resident = [long]0; Private = [long]0; Most = 0; AtPeak = ''; Names = [Collections.Generic.HashSet[string]]::new() }
     }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     foreach ($t in $trees) { $t.Process.StandardInput.WriteLine(); $t.Process.StandardInput.Close() }
-    $least = $before[0]; $commitMost = $before[1]; $together = 0; $disturbed = $null; $count = 0; $gap = 0; $last = 0; $othersSeen = 0; $othersMiB = 0
+    $least = $before[0]; $commitMost = $before[1]; $together = [long]0; $disturbed = $null; $count = 0; $gap = 0; $last = 0; $othersSeen = 0; $othersMiB = 0
     try {
         while ($trees | Where-Object { -not $_.Process.HasExited }) {
             $next = 1000 * ([Math]::Floor($clock.ElapsedMilliseconds / 1000) + 1)
@@ -234,13 +234,13 @@ function Invoke-Phase($name, $n, $attempt, [bool]$measured) {
             $earlier = @{}
             foreach ($t in $trees) { $earlier[$t.I] = [int[]]$t.Job.Ids() }
             $processes = [Diagnostics.Process]::GetProcesses()
-            $own = [Collections.Generic.HashSet[int]]::new(); $sum = 0; $count++
+            $own = [Collections.Generic.HashSet[int]]::new(); $sum = [long]0; $count++
             $rows = foreach ($t in $trees) {
                 $ids = [Collections.Generic.HashSet[int]]::new([int[]]$t.Job.Ids())
                 $ids.UnionWith($earlier[$t.I])
                 $own.UnionWith($ids)
                 $mine = @($processes | Where-Object { $ids.Contains($_.Id) })
-                $resident = 0; $private = 0
+                $resident = [long]0; $private = [long]0
                 foreach ($p in $mine) { $resident += $p.WorkingSet64; $private += $p.PrivateMemorySize64; [void]$t.Names.Add($p.ProcessName) }
                 if ($resident -gt $t.Resident) {
                     $t.Resident = $resident
