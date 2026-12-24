@@ -486,6 +486,7 @@ mod tests {
         };
         let course = Now {
             agents: None,
+            harness: None,
             id: "E1".to_owned(),
             goal: "3D".to_owned(),
             items: ["1", "2", "3", "4", "5", "6", "7"]

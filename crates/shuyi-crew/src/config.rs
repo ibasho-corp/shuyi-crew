@@ -302,6 +302,16 @@ pub struct Land {
     /// answer for the course's open pull requests.
     #[serde(default)]
     pub pr_ready: Option<String>,
+    /// Waits until the pull request of the branch `{branch}` changes, or
+    /// for a time of its own, then exits (ticket 0134): the watcher runs it
+    /// beside each open pull request, and its exit says only to look at
+    /// [`Self::pr_state`] again ([`crate::hosted`]).
+    #[serde(default)]
+    pub pr_wait: Option<String>,
+    /// What the project does of its own once `{item}` landed (ticket 0134):
+    /// `step` runs it once a landing, in the conductor's checkout.
+    #[serde(default)]
+    pub landed: Option<String>,
     /// The project's host runs its checks on each pull request (ticket
     /// 0211): items land side by side, each pushed as soon as it is
     /// finished with no land lock, and `land` runs `checks` alone, never
@@ -322,6 +332,8 @@ impl Default for Land {
             mechanical: None,
             pr_state: None,
             pr_ready: None,
+            pr_wait: None,
+            landed: None,
             host_checks: false,
         }
     }
@@ -356,11 +368,16 @@ impl Land {
     /// The commands asked about a branch's pull request, as [`check`] reads
     /// them: each field, its line and the placeholder it needs.
     fn of_a_branch(&self) -> impl Iterator<Item = (String, &str, Option<&'static str>)> {
-        [("pr_state", &self.pr_state), ("pr_ready", &self.pr_ready)]
-            .into_iter()
-            .filter_map(|(name, line)| {
-                Some((format!("land.{name}"), line.as_deref()?, Some("{branch}")))
-            })
+        [
+            ("pr_state", &self.pr_state, "{branch}"),
+            ("pr_ready", &self.pr_ready, "{branch}"),
+            ("pr_wait", &self.pr_wait, "{branch}"),
+            ("landed", &self.landed, "{item}"),
+        ]
+        .into_iter()
+        .filter_map(|(name, line, needs)| {
+            Some((format!("land.{name}"), line.as_deref()?, Some(needs)))
+        })
     }
 
     /// The line `command` names; `None` for `commands.checks`.
@@ -601,6 +618,18 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
                 land.main
             ),
         ));
+    }
+    if land.pr_wait.is_some() {
+        let why = if land.to != Target::PullRequest {
+            Some("waits on a pull request, and `land.to` is LocalMain")
+        } else if land.pr_state.is_none() {
+            Some("only says when to look: name `land.pr_state`, the look, too")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Err(("land.pr_wait".to_owned(), why.to_owned()));
+        }
     }
     if land.host_checks && land.to != Target::PullRequest {
         return Err((
@@ -1086,6 +1115,14 @@ mod tests {
         assert_names(&with_land("(main: \"\")"), "land.main");
         assert_names(&with_land("(main: \"-x\")"), "land.main");
         assert_names(&with_land("(to: Somewhere)"), "land.to");
+        for wait in [
+            "(to: LocalMain, pr_state: Some(\"s {branch}\"), pr_wait: Some(\"w {branch}\"))",
+            "(to: PullRequest, pr_wait: Some(\"w {branch}\"))",
+            "(to: PullRequest, pr_state: Some(\"s {branch}\"), pr_wait: Some(\"w\"))",
+        ] {
+            assert_names(&with_land(wait), "land.pr_wait");
+        }
+        assert_names(&with_land("(landed: Some(\"x\"))"), "land.landed");
         assert_names(&with_land("(host_checks: true)"), "land.host_checks");
         assert_names(
             &with_land("(to: LocalMain, host_checks: true)"),

@@ -61,6 +61,9 @@ struct Run {
     from: Option<String>,
     /// It only waits for its pull request's merge (ticket 0195).
     waits: bool,
+    /// Its start was closed with another outcome before the merge (ticket
+    /// 0134), as the watcher found it: its landing is journaled all the same.
+    late: bool,
 }
 
 /// A merged or closed pull request as `gh` lists it: its head's branch, its
@@ -77,6 +80,8 @@ pub struct EndedPr {
     pub merged: bool,
     /// When it merged, in seconds since the Unix epoch, when known.
     pub merged_at: Option<u64>,
+    /// The commit it merged as, when known.
+    pub commit: Option<String>,
 }
 
 impl EndedPr {
@@ -115,10 +120,16 @@ impl CameIn {
 /// How `commit` came into `main`: by the first commit of main's own line
 /// that holds it.
 pub fn came_in(root: &Path, commit: &str, main: &str) -> CameIn {
+    brought_in(root, commit, main).0
+}
+
+/// [`came_in`], and the commit of main's own line that brought it in, when
+/// one did.
+fn brought_in(root: &Path, commit: &str, main: &str) -> (CameIn, Option<String>) {
     let inside = git::run(root, &["merge-base", "--is-ancestor", commit, main])
         .is_ok_and(|out| out.status.success());
     if !inside {
-        return CameIn::Not;
+        return (CameIn::Not, None);
     }
     let since = format!("{commit}..{main}");
     let (Ok(line), Ok(holding)) = (
@@ -128,19 +139,22 @@ pub fn came_in(root: &Path, commit: &str, main: &str) -> CameIn {
         ),
         git::text(root, &["rev-list", "--ancestry-path", &since]),
     ) else {
-        return CameIn::Not;
+        return (CameIn::Not, None);
     };
     let holding: BTreeSet<&str> = holding.lines().map(str::trim).collect();
     // The oldest is last.
     let first = line.lines().rev().find_map(|l| {
         let mut words = l.split_whitespace();
         let (id, at, parent) = (words.next()?, words.next()?, words.next());
-        holding.contains(id).then_some((at, parent))
+        holding.contains(id).then_some((id, at, parent))
     });
     match first {
-        None => CameIn::OwnLine,
-        Some((_, Some(parent))) if parent == commit => CameIn::OwnLine,
-        Some((at, _)) => at.parse().map_or(CameIn::Not, CameIn::Merged),
+        None => (CameIn::OwnLine, None),
+        Some((_, _, Some(parent))) if parent == commit => (CameIn::OwnLine, None),
+        Some((id, at, _)) => (
+            at.parse().map_or(CameIn::Not, CameIn::Merged),
+            Some(id.to_owned()),
+        ),
     }
 }
 
@@ -173,6 +187,13 @@ struct Found {
 /// whose merge may be older than it, and one for a read that failed. A project that doesn't land by pull request has none
 /// to read.
 pub fn close(root: &Path, config: &Config) -> Read {
+    close_with(root, config, &[])
+}
+
+/// [`close`], and the same for the runs of the starts `late`, closed before
+/// with another outcome (ticket 0134): the watcher saw their pull request
+/// merge.
+pub fn close_with(root: &Path, config: &Config, late: &[String]) -> Read {
     let failed = |e: &str| Read {
         notes: vec![unread(e)],
         ..Read::default()
@@ -185,7 +206,7 @@ pub fn close(root: &Path, config: &Config) -> Read {
         Err(e) => return failed(&e),
     };
     let runs = match store.events() {
-        Ok(events) => runs(root, &events),
+        Ok(events) => runs(root, &events, late),
         Err(e) => return failed(&e),
     };
     if runs.is_empty() {
@@ -244,12 +265,18 @@ fn unread(e: &str) -> String {
 }
 
 /// This clone's open starts that are runs of their own (a sub-agent's is
-/// its parent's), each with its branch's local tip; one whose branch is
-/// gone here is the sweep's.
-fn runs(root: &Path, events: &[crate::store::Event]) -> Vec<Run> {
+/// its parent's), and the starts `late` that are closed, each with its
+/// branch's local tip; one whose branch is gone here is the sweep's.
+fn runs(root: &Path, events: &[crate::store::Event], late: &[String]) -> Vec<Run> {
     let open = open_starts(events);
+    let is_open = |id: &str| open.iter().any(|s| s.id == id);
+    let late = events
+        .iter()
+        .filter(|e| late.contains(&e.id) && !is_open(&e.id));
     open.iter()
-        .filter_map(|&s| {
+        .copied()
+        .chain(late)
+        .filter_map(|s| {
             let (Kind::Start { parent: None, .. }, Some(branch), Some(item)) =
                 (&s.kind, &s.branch, start_item(s))
             else {
@@ -258,9 +285,11 @@ fn runs(root: &Path, events: &[crate::store::Event]) -> Vec<Run> {
             let tip = commit(root, &format!("refs/heads/{branch}"))?;
             let first = open
                 .iter()
+                .copied()
                 .filter(|o| o.branch == s.branch && start_item(o) == Some(item))
+                .chain([s])
                 .min_by_key(|o| o.at)
-                .unwrap_or(&s);
+                .unwrap_or(s);
             Some(Run {
                 start: s.id.clone(),
                 item: item.clone(),
@@ -269,6 +298,7 @@ fn runs(root: &Path, events: &[crate::store::Event]) -> Vec<Run> {
                 at: first.at,
                 from: first.head.clone(),
                 waits: waits(events, s) == Some(Waits::Merge),
+                late: !is_open(&s.id),
             })
         })
         .collect()
@@ -298,7 +328,7 @@ fn merged_at_tip(runs: &[Run], prs: &[EndedPr]) -> Vec<(Run, String)> {
             let pr = prs
                 .iter()
                 .find(|pr| at_tip(run, pr) && pr.merged_at.is_some() && !pr.before(run))?;
-            Some((run.clone(), why(&pr.url, &run.tip)))
+            Some((run.clone(), why(&pr.url, &run.tip, pr.commit.as_deref())))
         })
         .collect()
 }
@@ -383,9 +413,27 @@ pub fn closed_here(why: Option<&str>) -> bool {
 }
 
 /// A `finish`'s `why`: the pull request, and where its merge was seen.
-fn why(pr: &str, tip: &str) -> String {
-    let short = tip.get(..12).unwrap_or(tip);
-    format!("pull request {pr} merged, seen at the branch's tip {short}; {CLOSED_HERE}")
+fn why(pr: &str, tip: &str, commit: Option<&str>) -> String {
+    let short = |c: &str| c.get(..12).unwrap_or(c).to_owned();
+    let as_commit = commit.map_or_else(String::new, |c| format!(" as {}", short(c)));
+    let tip = short(tip);
+    format!("pull request {pr} merged{as_commit}, seen at the branch's tip {tip}; {CLOSED_HERE}")
+}
+
+/// What `why`, a `finish landed`'s, says of the merge, for a reader who
+/// needs neither the tip nor who wrote it.
+pub fn merge_of(why: &str) -> &str {
+    why.split_once(", seen at the branch's tip")
+        .map_or(why, |(merge, _)| merge)
+}
+
+/// The URL of the pull request of `branch` that ended at `tip`, where `gh`
+/// can say.
+pub fn ended_at(root: &Path, branch: &str, tip: &str) -> Option<String> {
+    let prs = by_gh(root)?.ok()?;
+    prs.into_iter()
+        .find(|pr| pr.branch == branch && pr.oid == tip)
+        .map(|pr| pr.url)
 }
 
 /// The merged and closed pull requests `gh` lists, where `origin` is on GitHub;
@@ -427,16 +475,17 @@ fn by_pr_state(root: &Path, config: &Config, line: &str, runs: &[Run]) -> Found 
             }
             _ => continue,
         }
-        match came_in(root, &run.tip, &main) {
+        match brought_in(root, &run.tip, &main) {
             // Merged before the run: it has done nothing yet.
-            came if came.before(run.at) => {}
-            CameIn::Merged(_) => {
+            (came, _) if came.before(run.at) => {}
+            (CameIn::Merged(_), commit) => {
                 // A `finish`'s why is bounded; a branch's name isn't.
                 let name = run.branch.get(..200).unwrap_or(&run.branch);
                 let pr = format!("of `{name}` (`land.pr_state`: merged)");
-                found.merged.push((run.clone(), why(&pr, &run.tip)));
+                let why = why(&pr, &run.tip, commit.as_deref());
+                found.merged.push((run.clone(), why));
             }
-            came => unproven.push((run.clone(), came)),
+            (came, _) => unproven.push((run.clone(), came)),
         }
     }
     if !unproven.is_empty() {
@@ -538,7 +587,7 @@ fn finish(root: &Path, store: &Store, found: &[(Run, String)]) -> Vec<String> {
         };
         let open = open_starts(&events).iter().any(|s| s.id == run.start);
         let tip = commit(root, &format!("refs/heads/{}", run.branch));
-        if !open || tip.as_deref() != Some(run.tip.as_str()) {
+        if (!open && !run.late) || tip.as_deref() != Some(run.tip.as_str()) {
             continue;
         }
         let writer = Writer {
@@ -547,15 +596,20 @@ fn finish(root: &Path, store: &Store, found: &[(Run, String)]) -> Vec<String> {
             unreadable: None,
         };
         let by = FinishBy::Start(run.start.clone());
-        notes.push(
-            match lock.finish(&run.item, &Outcome::Landed, Some(why), &by, &writer) {
-                Ok(event) => format!(
-                    "{}: {}'s run {} on `{}` is closed as landed: its {why}",
-                    event.id, run.item, run.start, run.branch
-                ),
-                Err(e) => failed(&name, &e),
-            },
-        );
+        let written = if open {
+            lock.finish(&run.item, &Outcome::Landed, Some(why), &by, &writer)
+                .map(Some)
+        } else {
+            lock.landed_late(&run.item, &run.start, why, &writer)
+        };
+        notes.push(match written {
+            Ok(None) => continue,
+            Ok(Some(event)) => format!(
+                "{}: {}'s run {} on `{}` is closed as landed: its {why}",
+                event.id, run.item, run.start, run.branch
+            ),
+            Err(e) => failed(&name, &e),
+        });
     }
     notes
 }
@@ -573,6 +627,7 @@ mod tests {
             at: 100,
             from: None,
             waits: false,
+            late: false,
         }
     }
 
@@ -583,6 +638,7 @@ mod tests {
             oid: oid.to_owned(),
             merged: true,
             merged_at: Some(200),
+            commit: Some("c0ffee".to_owned()),
         }
     }
 
@@ -639,6 +695,8 @@ mod tests {
         assert_eq!(found[0].0.start, "E1");
         assert!(found[0].1.contains("pull/t2337"), "{}", found[0].1);
         assert!(found[0].1.contains("tip a1"), "{}", found[0].1);
+        assert!(found[0].1.contains("merged as c0ffee"), "{}", found[0].1);
+        assert!(merge_of(&found[0].1).ends_with("merged as c0ffee"));
     }
 
     // Ticket 0215: a pull request that merged before the run started, at the
@@ -690,7 +748,7 @@ mod tests {
 
     #[test]
     fn only_a_finish_crew_wrote_reads_as_crews() {
-        assert!(closed_here(Some(&why("#7", "a1"))));
+        assert!(closed_here(Some(&why("#7", "a1", None))));
         assert!(!closed_here(Some("pull request #7 merged")));
         assert!(!closed_here(None));
     }

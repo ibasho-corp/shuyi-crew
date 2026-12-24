@@ -72,6 +72,8 @@ struct Pr {
     merged: bool,
     /// When it merged, in seconds since the Unix epoch, when `gh` gave it.
     merged_at: Option<u64>,
+    /// The commit it merged as, when `gh` gave it.
+    commit: Option<String>,
 }
 
 /// Finds the runs of other clones on `origin` and fetches their branches
@@ -248,7 +250,7 @@ fn prs_within(root: &Path, state: &str, secs: u64) -> Result<(Vec<Pr>, bool), St
         "--limit",
         &limit,
         "--json",
-        "number,url,state,mergedAt,headRefName,headRefOid,headRepository,headRepositoryOwner",
+        "number,url,state,mergedAt,mergeCommit,headRefName,headRefOid,headRepository,headRepositoryOwner",
     ];
     let name = format!("`gh pr list --state {state}`");
     let name = name.as_str();
@@ -272,6 +274,7 @@ pub fn ended_prs(root: &Path) -> Result<Vec<crate::merged::EndedPr>, String> {
                 url: pr.url,
                 merged: pr.merged,
                 merged_at: pr.merged_at,
+                commit: pr.commit,
             })
         })
         .collect())
@@ -424,7 +427,7 @@ fn gh(root: &Path, args: &[&str], secs: u64, name: &str) -> Result<String, Strin
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// `gh pr list --json number,url,state,mergedAt,headRefName,headRefOid,
+/// `gh pr list --json number,url,state,mergedAt,mergeCommit,headRefName,headRefOid,
 /// headRepository,headRepositoryOwner`'s answer read: the pull requests whose head's
 /// repository is `repo` (`<owner>/<repo>`, any case), and how many it
 /// listed in all.
@@ -463,6 +466,7 @@ fn parse_prs(text: &str, repo: &str) -> Result<(Vec<Pr>, usize), String> {
             oid: field(&["headRefOid"]).map(str::to_owned),
             merged: field(&["state"]).is_some_and(|s| s.eq_ignore_ascii_case("merged")),
             merged_at: pr.get("mergedAt").and_then(crate::merged::seconds),
+            commit: field(&["mergeCommit", "oid"]).map(str::to_owned),
         });
     }
     Ok((prs, list.len()))
@@ -516,6 +520,7 @@ mod tests {
                     oid: Some("c7".to_owned()),
                     merged: true,
                     merged_at: Some(1_798_084_212),
+                    commit: None,
                 },
                 Pr {
                     branch: "t3".to_owned(),
@@ -523,6 +528,7 @@ mod tests {
                     oid: None,
                     merged: false,
                     merged_at: None,
+                    commit: None,
                 },
             ]
         );
@@ -540,6 +546,7 @@ mod tests {
             oid: oid.map(str::to_owned),
             merged: true,
             merged_at: None,
+            commit: None,
         };
         let tips: BTreeMap<String, String> = [
             ("merged", "m1"),

@@ -88,6 +88,18 @@ usage:
       is now: `ready`, `pending` or `not-ready` and why, `settling` on a
       second line when only GitHub's own answer is waited for: this
       repository's `land.pr_ready`, which `shuyi-crew pr` asks (0185)
+  cargo xtask tickets pr-state <branch>
+      where the branch's pull request stands: `open`, `merged`, `closed` or
+      `none`: this repository's `land.pr_state` (0134)
+  cargo xtask tickets pr-wait <branch>
+      wait until GitHub's event stream tells of a change to the branch's
+      open pull request (its state, a push, a conflict, a check suite, a
+      review, a comment), 15 minutes at most: this repository's
+      `land.pr_wait`, which the course's watcher runs (0134)
+  cargo xtask tickets landed <NNNN>
+      remove this checkout's `tickets/open/<NNNN>-*.md` that git doesn't
+      track, once the ticket is done on origin/main; any other is left and
+      named: this repository's `land.landed` (0134)
   cargo xtask ticket start <NNNN> [--named]
       in this worktree: `git fetch --prune origin`, then `taken by <what>`
       (exit 3) when a branch t<NNNN>-* is checked out in another worktree,
@@ -150,6 +162,18 @@ fn main() -> ExitCode {
         ["tickets", "wait-landed", rest @ ..] => wait_landed(rest, &args),
         ["tickets", "watch-own", rest @ ..] => watch_own(rest, &args),
         ["tickets", "pr-ready", branch] => pr_ready(branch),
+        ["tickets", "pr-state", branch] => hosted(|root, runner| {
+            xtask::tickets::hosted::pr_state(root, branch, runner).map(|s| vec![s.to_owned()])
+        }),
+        ["tickets", "pr-wait", branch] => {
+            xtask::tickets::hosted::stay_replaceable();
+            hosted(|root, runner| {
+                xtask::tickets::hosted::pr_wait(root, branch, runner).map(|()| Vec::new())
+            })
+        }
+        ["tickets", "landed", id] if ids::parse_id(id).is_some() => {
+            hosted(|root, runner| xtask::tickets::hosted::landed(root, id, runner))
+        }
         ["tickets", rest @ ..] => tickets(rest).unwrap_or_else(|| usage(&args)),
         ["ticket", rest @ ..] => ticket(rest).unwrap_or_else(|| usage(&args)),
         ["crew", rest @ ..] => match xtask::crew::Crew::parse(rest) {
@@ -453,6 +477,25 @@ fn pr_ready(branch: &str) -> ExitCode {
     match ready::run(&repository_root(), branch, &System) {
         Ok(verdict) => {
             println!("{}", verdict.text());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `cargo xtask tickets pr-state`, `pr-wait` and `landed` (ticket 0134):
+/// what `run` says of this repository, a line each.
+fn hosted(
+    run: impl FnOnce(&Path, &dyn xtask::tickets::sessions::Runner) -> Result<Vec<String>, String>,
+) -> ExitCode {
+    match run(&repository_root(), &xtask::tickets::sessions::System) {
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

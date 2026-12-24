@@ -1,0 +1,489 @@
+//! The watcher's ear on the host (ticket 0134): `watch --until-event` hears
+//! a pull request of the course merge or close by itself, whoever ended it
+//! and whether or not the worker's session is alive.
+//!
+//! The project's `land.pr_state` says where a branch's pull request stands
+//! and `land.pr_wait` blocks until something about it changes (`AGENTS.md`
+//! rule 4: no host's API here). The watcher reads the state of every run
+//! it listens for at its start and at each timed pass, and keeps one
+//! `land.pr_wait` running beside each open pull request, whose exit means
+//! only "look now".
+//!
+//! Two holes a listener alone would have are closed here. A listener hears
+//! nothing from before it attached, so the state is read as it starts, and
+//! at each timed pass. And a host may still answer `open` for a while after
+//! it told of the merge (journal E2797): after each exit the state is read
+//! again every [`AGAIN`] for [`FRESH`], a new listener already beside it.
+//!
+//! On a merge, [`crate::merged`] proves it and writes the one `finish
+//! landed`, and [`settle`] lets go of the claims and the land lock: here,
+//! in the watcher's own process. No lock of the store is held while a
+//! command runs or between looks.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+
+use shuyi_crew::deadline;
+use shuyi_crew::fix::{PrState, pr_word};
+use shuyi_crew_plan::Target;
+
+use crate::config::Config;
+use crate::fix_cmd::plain_branch;
+use crate::landing::number;
+use crate::ready::asked;
+use crate::run::{ProjectCommand, shell};
+use crate::store::{
+    Event, Kind, Store, Waits, Writer, landed_branches, open_starts, start_item, waits,
+};
+use crate::{claim, git, land, merged, refs};
+
+/// How long after a listener's exit the host's answer may be an old one.
+const FRESH: Duration = Duration::from_secs(90);
+
+/// Between two reads in that time.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// How often a wait looks at its listeners.
+const TICK: Duration = Duration::from_millis(200);
+
+/// The failures in a row after which a branch is only read on time.
+const FAILURES: u32 = 3;
+
+/// A listener that heard something sooner than this so many times in a row
+/// is started again only at the next timed pass, so one that never blocks
+/// costs no more than none.
+const SOON: Duration = Duration::from_secs(2);
+
+/// A run whose pull request is listened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Heard {
+    item: String,
+    /// Its last start.
+    start: String,
+    branch: String,
+    /// Its branch's tip here.
+    tip: String,
+    /// Whether that start is open.
+    open: bool,
+    /// Whether it only waits for its pull request's merge.
+    waits: bool,
+}
+
+/// The runs to listen for: each of the course's items' last start on its
+/// branch, whatever became of its session, but one that landed. With no
+/// course, this clone's open starts, and a closed one only while `origin`
+/// has its branch.
+fn runs(root: &Path, events: &[Event]) -> Vec<Heard> {
+    let course = crate::course::now(events);
+    let landed = landed_branches(events);
+    let open = open_starts(events);
+    let mut found: Vec<Heard> = Vec::new();
+    for start in events.iter().rev() {
+        let (Kind::Start { parent: None, .. }, Some(item), Some(branch)) =
+            (&start.kind, start_item(start), &start.branch)
+        else {
+            continue;
+        };
+        let is_open = open.iter().any(|s| s.id == start.id);
+        if course.as_ref().is_some_and(|c| !c.items.contains(item))
+            || (landed.contains(branch) && !is_open)
+            || !plain_branch(branch)
+            || found.iter().any(|h| h.branch == *branch)
+        {
+            continue;
+        }
+        let there = |name: String| git::text(root, &["rev-parse", "--verify", "--quiet", &name]);
+        if course.is_none()
+            && !is_open
+            && there(format!("refs/remotes/{}/{branch}", refs::REMOTE)).is_err()
+        {
+            continue;
+        }
+        // One whose branch is gone here is the sweep's.
+        let Ok(tip) = there(format!("refs/heads/{branch}")) else {
+            continue;
+        };
+        found.push(Heard {
+            item: item.clone(),
+            start: start.id.clone(),
+            branch: branch.clone(),
+            tip,
+            open: is_open,
+            waits: waits(events, start) == Some(Waits::Merge),
+        });
+    }
+    found
+}
+
+/// One branch's `land.pr_wait`.
+#[derive(Debug, Default)]
+struct Listener {
+    child: Option<(Child, Instant)>,
+    /// Its failures in a row.
+    failed: u32,
+    /// Its exits in a row sooner than [`SOON`].
+    soon: u32,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Some((mut child, _)) = self.child.take() {
+            deadline::stop(&mut child);
+        }
+    }
+}
+
+/// The longest one listener is left to run: a `land.pr_wait` ends by itself
+/// well before, and one that doesn't may no longer hear anything.
+const LONGEST: Duration = Duration::from_secs(3600);
+
+/// How a listener stands when looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ear {
+    /// It listens, or isn't running.
+    Quiet,
+    /// It exited: look now.
+    Heard,
+    /// It failed.
+    Failed,
+}
+
+impl Listener {
+    /// Starts it unless it runs, or is given up on.
+    fn listen(&mut self, root: &Path, line: &str, branch: &str, timed: bool) {
+        if self.child.is_some()
+            || self.failed >= FAILURES
+            || (!timed && (self.failed > 0 || self.soon >= FAILURES))
+        {
+            return;
+        }
+        let command = ProjectCommand::new("land.pr_wait", line, &[("{branch}", branch)]);
+        let spawned = shell(&command.line)
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match spawned {
+            Ok(child) => self.child = Some((child, Instant::now())),
+            Err(_) => self.failed += 1,
+        }
+    }
+
+    fn look(&mut self) -> Ear {
+        let Some((child, since)) = &mut self.child else {
+            return Ear::Quiet;
+        };
+        let ok = match child.try_wait() {
+            Ok(None) if since.elapsed() < LONGEST => return Ear::Quiet,
+            Ok(None) => {
+                deadline::stop(child);
+                true
+            }
+            Ok(Some(status)) => status.success(),
+            Err(_) => false,
+        };
+        let soon = since.elapsed() < SOON;
+        self.child = None;
+        if !ok {
+            self.failed += 1;
+            return Ear::Failed;
+        }
+        self.failed = 0;
+        self.soon = if soon { self.soon + 1 } else { 0 };
+        Ear::Heard
+    }
+}
+
+/// What a watcher keeps of the host from pass to pass.
+#[derive(Debug, Default)]
+pub struct Hosted {
+    listeners: BTreeMap<String, Listener>,
+    /// Each branch's last state read.
+    last: BTreeMap<String, PrState>,
+    /// The journal's last event when each branch was last read open.
+    open_at: BTreeMap<String, u64>,
+    /// The branches whose state is read again: when next, and until when.
+    fresh: BTreeMap<String, (Instant, Instant)>,
+    /// What was said on standard error, each once.
+    said: BTreeSet<String>,
+}
+
+impl Hosted {
+    fn say(&mut self, note: String) {
+        if !self.said.contains(&note) {
+            eprintln!("shuyi-crew: {note}");
+            self.said.insert(note);
+        }
+    }
+
+    /// One look at the host, `timed` when it isn't a listener's or a fresh
+    /// read's: journals what merged and what closed unmerged since the
+    /// journal's last word, lets go of what a landed run held, and keeps a
+    /// listener beside each pull request still open. Only the store's
+    /// errors end it.
+    pub fn pass(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+        timed: bool,
+    ) -> Result<(), String> {
+        if config.land.to != Target::PullRequest {
+            return Ok(());
+        }
+        let Some(template) = &config.land.pr_state else {
+            self.say(
+                "shuyi-crew.ron names no `land.pr_state`: this watcher listens for no merge, \
+                 which is seen only by the next `land`, `step` or `status`"
+                    .to_owned(),
+            );
+            return Ok(());
+        };
+        let events = store.events()?;
+        let runs = runs(root, &events);
+        let states = read(root, template, &runs);
+        let mut merges: Vec<&Heard> = Vec::new();
+        let now = Instant::now();
+        for (run, state) in runs.iter().zip(states) {
+            let was = self.last.get(&run.branch).cloned();
+            match &state {
+                PrState::Unknown(why) => {
+                    self.say(format!("{}'s pull request wasn't read: {why}", run.item));
+                    continue;
+                }
+                PrState::Merged => {
+                    merges.push(run);
+                    if was != Some(PrState::Merged) {
+                        // Its proof may come a little after the word.
+                        self.fresh
+                            .insert(run.branch.clone(), (now + AGAIN, now + FRESH));
+                    }
+                }
+                PrState::Closed => {
+                    self.fresh.remove(&run.branch);
+                    // One closed before the run opened its own isn't its.
+                    let open_at = self.open_at.get(&run.branch).copied();
+                    if run.open && (run.waits || open_at.is_some()) {
+                        closed(root, store, run, open_at.unwrap_or(0))?;
+                    }
+                }
+                PrState::Open => {
+                    let last = events.last().map_or(0, number);
+                    self.open_at.insert(run.branch.clone(), last);
+                }
+                PrState::Missing => {}
+            }
+            self.last.insert(run.branch.clone(), state);
+        }
+        if !merges.is_empty() {
+            self.landed(root, config, store, &merges)?;
+        }
+        self.listen(root, config, &runs, timed);
+        Ok(())
+    }
+
+    /// Journals the landing of each of `merges` proven to be its run's own,
+    /// and lets go of what it held.
+    fn landed(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+        merges: &[&Heard],
+    ) -> Result<(), String> {
+        if let Err(e) = git::fetch_main(root, refs::REMOTE, &config.land.main) {
+            self.say(format!("{e}: a merge is looked for as last fetched"));
+        }
+        let late: Vec<String> = merges
+            .iter()
+            .filter(|run| !run.open)
+            .map(|run| run.start.clone())
+            .collect();
+        for note in merged::close_with(root, config, &late).notes {
+            self.say(note);
+        }
+        let landed = landed_branches(&store.events()?);
+        let now: BTreeSet<String> = merges
+            .iter()
+            .map(|run| run.branch.clone())
+            .filter(|branch| landed.contains(branch))
+            .collect();
+        for branch in &now {
+            self.fresh.remove(branch);
+        }
+        if !now.is_empty() {
+            for note in settle(root, config, store, &now)? {
+                self.say(note);
+            }
+        }
+        Ok(())
+    }
+
+    /// A listener beside each of `runs` whose pull request is open, and
+    /// none beside any other.
+    fn listen(&mut self, root: &Path, config: &Config, runs: &[Heard], timed: bool) {
+        let Some(line) = &config.land.pr_wait else {
+            return;
+        };
+        let open: BTreeSet<&str> = runs
+            .iter()
+            .map(|run| run.branch.as_str())
+            .filter(|b| self.last.get(*b) == Some(&PrState::Open))
+            .collect();
+        self.listeners.retain(|b, _| open.contains(b.as_str()));
+        for branch in open {
+            self.listeners
+                .entry(branch.to_owned())
+                .or_default()
+                .listen(root, line, branch, timed);
+        }
+    }
+
+    /// Waits until `until`, holding nothing. True, at once, when a listener
+    /// exited or a fresh read says something new: look now.
+    pub fn wait(&mut self, root: &Path, config: &Config, until: Instant) -> bool {
+        loop {
+            let mut heard = false;
+            let mut gave_up = Vec::new();
+            for (branch, listener) in &mut self.listeners {
+                match listener.look() {
+                    Ear::Heard => {
+                        heard = true;
+                        let now = Instant::now();
+                        self.fresh
+                            .insert(branch.clone(), (now + AGAIN, now + FRESH));
+                    }
+                    Ear::Failed if listener.failed >= FAILURES => gave_up.push(branch.clone()),
+                    Ear::Quiet | Ear::Failed => {}
+                }
+            }
+            for branch in gave_up {
+                self.say(format!(
+                    "`land.pr_wait` failed {FAILURES} times in a row for `{branch}`: its pull \
+                     request is read every pass instead"
+                ));
+            }
+            if heard || self.changed(root, config) {
+                return true;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(left.min(TICK));
+        }
+    }
+
+    /// Whether a branch read again now is no longer open: the host caught
+    /// up with what it told of.
+    fn changed(&mut self, root: &Path, config: &Config) -> bool {
+        let Some(template) = &config.land.pr_state else {
+            return false;
+        };
+        let now = Instant::now();
+        self.fresh.retain(|_, (_, until)| *until > now);
+        let mut changed = false;
+        for (branch, (next, _)) in &mut self.fresh {
+            if *next > now {
+                continue;
+            }
+            *next = Instant::now() + AGAIN;
+            changed |= matches!(
+                state(root, template, branch, limit()),
+                PrState::Merged | PrState::Closed
+            );
+        }
+        changed
+    }
+}
+
+/// When a look at the host that starts now is given up.
+fn limit() -> Instant {
+    Instant::now() + Duration::from_secs(deadline::get().network_git)
+}
+
+/// What `template`, the project's `land.pr_state`, says of `branch`.
+fn state(root: &Path, template: &str, branch: &str, end: Instant) -> PrState {
+    match asked(root, "land.pr_state", template, branch, end) {
+        Ok(out) => pr_word(&out).unwrap_or_else(|| {
+            PrState::Unknown(format!(
+                "`land.pr_state` printed `{}`, not `open`, `merged`, `closed` or `none`",
+                crate::prose::short(&out, 60)
+            ))
+        }),
+        Err(e) => PrState::Unknown(e),
+    }
+}
+
+/// The state of each of `runs`, read side by side.
+fn read(root: &Path, template: &str, runs: &[Heard]) -> Vec<PrState> {
+    let end = limit();
+    std::thread::scope(|scope| {
+        let reads: Vec<_> = runs
+            .iter()
+            .map(|run| scope.spawn(move || state(root, template, &run.branch, end)))
+            .collect();
+        reads
+            .into_iter()
+            .map(|read| {
+                read.join()
+                    .unwrap_or_else(|_| PrState::Unknown("its read failed".to_owned()))
+            })
+            .collect()
+    })
+}
+
+/// Journals that the host closed `run`'s pull request unmerged, once for
+/// its tip since it was last read open, at `E<open_at>`.
+fn closed(root: &Path, store: &Store, run: &Heard, open_at: u64) -> Result<(), String> {
+    let known = |events: &[Event]| {
+        events.iter().filter(|e| number(e) > open_at).any(|e| {
+            matches!(&e.kind, Kind::PullRequestClosed { start, tip, .. }
+                if *start == run.start && *tip == run.tip)
+        })
+    };
+    if known(&store.events()?) {
+        return Ok(());
+    }
+    let pr = merged::ended_at(root, &run.branch, &run.tip);
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    // Another watcher wrote it, or the run ended, while this one looked.
+    if known(&events) || !open_starts(&events).iter().any(|s| s.id == run.start) {
+        return Ok(());
+    }
+    lock.append(
+        Kind::PullRequestClosed {
+            item: run.item.clone(),
+            start: run.start.clone(),
+            tip: run.tip.clone(),
+            pr,
+        },
+        &Writer {
+            branch: Some(run.branch.clone()),
+            head: Some(run.tip.clone()),
+            unreadable: None,
+        },
+    )?;
+    Ok(())
+}
+
+/// Lets go of what landed runs still hold: their claims here and on
+/// `origin`, whoever wrote the `finish landed`, and the land lock where a
+/// push of `branches`, just landed, holds it. The notes to say.
+pub fn settle(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    branches: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let mut notes = claim::release_landed(store, root, &Writer::here(root))?;
+    match land::free_landed(root, config, store, branches) {
+        Ok(note) => notes.extend(note),
+        Err(e) => notes.push(format!("the land lock wasn't looked at: {e}")),
+    }
+    Ok(notes)
+}

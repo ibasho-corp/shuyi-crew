@@ -274,8 +274,9 @@ below (`land --break` is for a person):
 - by pull request: its merge is seen only after a fetch, and the next
   `land` fetches `origin` before it looks; a closed pull request frees
   the lock at the next `land` that looks (`land.pr_state`, or its branch
-  gone from `origin`), and nothing before one, since nothing of Shuyi
-  Crew's watches the host;
+  gone from `origin`), and nothing before one: the course's watcher
+  hears a merge by itself and frees the lock then (ticket 0134), but a
+  closed pull request may be reopened, so it frees nothing;
 - this clone's holder: a `land-released` this clone writes is in its
   journal, but one another clone's `land` makes (it saw the pull request
   closed) is not; another clone's holder: none of its releases reaches

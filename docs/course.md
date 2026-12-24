@@ -326,8 +326,9 @@ at that wake.
 
 What only the conductor's session can do is small: answer the user,
 launch a sub-agent, and say which handle it got. The rest is
-deterministic, and is `shuyi-crew step --harness <h>`'s, one command
-safe to repeat, run in the conductor's background:
+deterministic, and is `shuyi-crew step`'s, one command safe to repeat,
+run in the conductor's background (the course keeps the `--harness` its
+first call gave, ticket 0134):
 
 1. For a project that lands by pull request it fetches `origin`
    (`--prune`), so the project's `items` sees what another clone has
@@ -335,7 +336,10 @@ safe to repeat, run in the conductor's background:
 2. It removes the worktree of each start it made whose item landed,
    with `git worktree remove`, never forced: one git won't remove
    (uncommitted changes, a process in it) is `kept`, with git's reason,
-   and tried again at the next step.
+   and tried again at the next step. Before that it lets go of the claims
+   of every landed run, and after it deletes the run's local branch once
+   its tip is out, and runs the project's `land.landed` once
+   (ticket 0134, [`live-state.md`](live-state.md)).
 3. It plans, and for each item admitted makes its worktree,
    `.worktrees/<item>` in the conductor's checkout (the folder ignores
    itself), on the branch the project's `graph` names (`crew/<id>`

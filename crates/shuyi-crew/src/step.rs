@@ -29,6 +29,7 @@ use shuyi_crew_plan::Target;
 use crate::config::Config;
 use crate::course;
 use crate::git;
+use crate::landing::{self, LandedRow, Landing};
 use crate::plan;
 use crate::report;
 use crate::run::check_id;
@@ -40,16 +41,19 @@ use crate::waiting::Waiting;
 
 /// The help lines of this subcommand.
 pub const HELP: &str = "\
-\x20 shuyi-crew step --harness <h> [--agents <n>] [--prose]
+\x20 shuyi-crew step [--harness <h>] [--agents <n>] [--prose]
                                   the conductor's bookkeeping, safe to repeat
-                                  (docs/course.md): remove the worktrees of
-                                  the items that landed (never forced); plan;
+                                  (docs/course.md): finish each landing (its
+                                  claims, its worktree, never forced, its
+                                  branch, `land.landed`); plan;
                                   and for each item admitted make its
                                   worktree and branch and journal its start.
                                   Prints each launch ready to send, with the
                                   worker's prompt (shuyi-crew/step/v1 JSON,
                                   one line). --prose: the conductor's form, a
                                   few lines naming the file the JSON is in.
+                                  --harness: the course keeps it, so only the
+                                  first call gives it (ticket 0134).
                                   --agents: changes the most workers the
                                   course in force keeps to; left out, the
                                   kept one holds (ticket 0193)
@@ -81,14 +85,16 @@ pub enum Parsed {
 /// `step`'s arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Args {
-    /// The harness the workers are launched in.
-    pub harness: String,
+    /// The harness the workers are launched in; the course's when left out.
+    pub harness: Option<String>,
     /// The user's agent count.
     pub agents: Option<u32>,
     /// The conductor's prose in place of the JSON line (ticket 0122).
     pub prose: bool,
     /// The course's pull requests were just answered for: not read again.
     pub answered: bool,
+    /// The last event its caller has told of: a landing after it is said.
+    pub since: Option<u64>,
 }
 
 /// `journal sessions`'s arguments.
@@ -136,12 +142,11 @@ pub fn count(n: &str) -> Result<u32, String> {
 
 fn step_flags(mut flags: &[&str]) -> Result<Args, String> {
     let mut args = Args::default();
-    let mut harness = None;
     loop {
         flags = match flags {
             [] => break,
-            ["--harness", h, rest @ ..] if harness.is_none() => {
-                harness = Some((*h).to_owned());
+            ["--harness", h, rest @ ..] if args.harness.is_none() => {
+                args.harness = Some((*h).to_owned());
                 rest
             }
             ["--agents", n, rest @ ..] if args.agents.is_none() => {
@@ -155,8 +160,6 @@ fn step_flags(mut flags: &[&str]) -> Result<Args, String> {
             [other, ..] => return Err(format!("`step` doesn't take `{other}`")),
         };
     }
-    args.harness = harness
-        .ok_or_else(|| "`step` takes `--harness <h>`: the harness the workers run in".to_owned())?;
     Ok(args)
 }
 
@@ -224,6 +227,12 @@ fn sessions_flags(mut flags: &[&str]) -> Result<Sessions, String> {
 pub struct StepV1 {
     /// `shuyi-crew/step/v1`.
     pub schema: &'static str,
+    /// What landed since the caller's last word, a line each (ticket 0134).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub landed: Vec<LandedRow>,
+    /// The landed items' local branches deleted, their work on the host.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<String>,
     /// The landed items' worktrees removed.
     pub removed: Vec<Removed>,
     /// The landed items' worktrees kept, each with why (git's reason).
@@ -307,6 +316,9 @@ pub struct Removed {
 pub struct Kept {
     pub item: String,
     pub worktree: String,
+    /// Its branch, when that is what was kept, the worktree gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     pub why: String,
 }
 
@@ -487,10 +499,20 @@ pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
 pub fn prose(answer: &StepV1, rows: &str) -> String {
     // The pull requests' lines have a bound of their own (ticket 0185).
     let prs = crate::ready::prose(&answer.prs);
-    [rows_prose(answer, rows), prs].concat().join("\n")
+    // And so has what landed: the watcher prints no other line on it.
+    let landed = answer.landed.iter().map(|l| l.line.clone()).collect();
+    let landed = crate::prose::bounded(landed, || {
+        let items: Vec<&str> = answer.landed.iter().map(|l| l.item.as_str()).collect();
+        vec![format!(
+            "{} items landed: {}",
+            items.len(),
+            crate::prose::short(&items.join(", "), 1000)
+        )]
+    });
+    [rows_prose(answer, rows), landed, prs].concat().join("\n")
 }
 
-/// [`prose`]'s lines but the pull requests'.
+/// [`prose`]'s lines but the landings' and the pull requests'.
 fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     if let Some(e) = &answer.error {
         return vec![format!(
@@ -552,14 +574,7 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
             crate::prose::short(&n.why, 200)
         ));
     }
-    for k in &answer.kept {
-        lines.push(format!(
-            "kept {}'s worktree `{}`: {}",
-            k.item,
-            k.worktree,
-            crate::prose::short(&k.why, 200)
-        ));
-    }
+    lines.extend(answer.kept.iter().map(kept_line));
     for n in &answer.notes {
         lines.push(format!("note: {}", crate::prose::short(n, 200)));
     }
@@ -593,6 +608,19 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     crate::prose::bounded(lines, over)
 }
 
+/// The prose's line on a worktree or a branch kept.
+fn kept_line(k: &Kept) -> String {
+    let (what, name) = match &k.branch {
+        Some(branch) => ("branch", branch),
+        None => ("worktree", &k.worktree),
+    };
+    format!(
+        "kept {}'s {what} `{name}`: {}",
+        k.item,
+        crate::prose::short(&k.why, 200)
+    )
+}
+
 /// The prose's one line on the runs that only wait (ticket 0195).
 fn waiting_line(waiting: &[Waiting]) -> Option<String> {
     // Each wait once, its items beside each other: a queue names its lock's
@@ -623,28 +651,9 @@ pub fn line(answer: &StepV1) -> Result<String, String> {
     serde_json::to_string(answer).map_err(|e| e.to_string())
 }
 
-/// The step run for `watch` or `course`, as the line they print last: its
-/// answer, or, when it failed, a line naming why (also said on standard
-/// error), so the conductor sees a failure where it reads the launches.
-pub fn after(
-    root: &Path,
-    config: &Config,
-    harness: &str,
-    agents: Option<u32>,
-    prose: bool,
-    answered: bool,
-) -> String {
-    let args = Args {
-        harness: harness.to_owned(),
-        agents,
-        prose,
-        answered,
-    };
-    after_args(root, config, &args).0
-}
-
-/// [`after`], and the plan the step made, when it got that far (`course`
-/// answers with it, so it plans once).
+/// The step run for `course`, as the line it prints last ([`said`]), and
+/// the plan the step made, when it got that far (`course` answers with it,
+/// so it plans once).
 pub fn after_with(
     root: &Path,
     config: &Config,
@@ -653,17 +662,20 @@ pub fn after_with(
     prose: bool,
 ) -> (String, Option<plan::Planned>) {
     let args = Args {
-        harness: harness.to_owned(),
+        harness: Some(harness.to_owned()),
         agents,
         prose,
-        answered: false,
+        ..Args::default()
     };
-    after_args(root, config, &args)
+    let (answer, planned) = after(root, config, &args);
+    (said(root, &answer, prose), planned)
 }
 
-fn after_args(root: &Path, config: &Config, args: &Args) -> (String, Option<plan::Planned>) {
-    let prose = args.prose;
-    let (answer, planned) = match step(root, config, args) {
+/// The step run for `watch` or `course`: its answer, or, when it failed,
+/// one naming why (also said on standard error), so the conductor sees a
+/// failure where it reads the launches.
+pub fn after(root: &Path, config: &Config, args: &Args) -> (StepV1, Option<plan::Planned>) {
+    match step(root, config, args) {
         Ok((answer, planned)) => (answer, Some(planned)),
         Err(e) => {
             eprintln!("shuyi-crew: the step failed: {e}");
@@ -674,18 +686,20 @@ fn after_args(root: &Path, config: &Config, args: &Args) -> (String, Option<plan
             };
             (failed, None)
         }
-    };
+    }
+}
+
+/// `answer` as `watch` and `course` print it last: the conductor's prose,
+/// or its one line of JSON.
+pub fn said(root: &Path, answer: &StepV1, prose: bool) -> String {
     if prose {
-        let rows = Store::open(root).and_then(|store| rows_file(&store, &answer));
-        let said = match rows {
-            Ok(rows) => self::prose(&answer, &rows),
+        let rows = Store::open(root).and_then(|store| rows_file(&store, answer));
+        return match rows {
+            Ok(rows) => self::prose(answer, &rows),
             Err(e) => format!("The step's answer couldn't be kept in a file: {e}"),
         };
-        return (said, planned);
     }
-    let line =
-        line(&answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"));
-    (line, planned)
+    line(answer).unwrap_or_else(|e| format!("{{\"schema\":\"{SCHEMA}\",\"error\":{e:?}}}"))
 }
 
 /// The answer's schema name.
@@ -695,9 +709,9 @@ pub const SCHEMA: &str = "shuyi-crew/step/v1";
 /// --until-event` and `course` print after their own.
 pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::Planned), String> {
     let matrix = harness::load()?;
-    let name = harness::canonical(&args.harness).to_owned();
-    matrix.harness(&name)?;
     let store = Store::open(root)?;
+    let name = course::harness(root, &store, args.harness.as_deref())?;
+    matrix.harness(&name)?;
     // One step at a time in a clone: two at once would both admit an item
     // and both print its launch.
     let _held = StepLock::take(&store)?;
@@ -706,15 +720,12 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         schema: SCHEMA,
         ..StepV1::default()
     };
-    if let Some(note) = fetch(root, config) {
-        answer.notes.push(note);
-    }
-    // A run whose pull request merged holds no slot (ticket 0183).
-    let merges = crate::merged::close(root, config);
-    answer.notes.extend(merges.notes);
-    remove_landed(root, &store, &mut answer)?;
+    let since = args
+        .since
+        .unwrap_or(store.events()?.last().map_or(0, landing::number));
+    let (landings, over) = finish_landings(root, config, &store, since, &mut answer)?;
 
-    let planned = plan::wave(root, config, args.agents, None, Some(&merges.over))?;
+    let planned = plan::wave(root, config, args.agents, None, Some(&over))?;
     answer.notes.extend(planned.notes.iter().cloned());
     answer.waiting.clone_from(&planned.waiting);
     plan::write_pane(root, &planned);
@@ -801,7 +812,41 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         answer.prs = crate::ready::lines(root, config, &events);
     }
     answer.detached = detached(&events, config.land.to == Target::PullRequest);
+    let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
+    answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
+}
+
+/// What `step` does of each landing before it plans, so the plan sees
+/// nothing of a landed run left (tickets 0183, 0134): the runs whose pull
+/// request merged closed, their claims let go of, their worktrees and
+/// branches removed, the project's `land.landed` run. Returns the landings
+/// after `E<since>` and [`crate::merged::Read::over`].
+fn finish_landings(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    since: u64,
+    answer: &mut StepV1,
+) -> Result<(Vec<Landing>, BTreeSet<String>), String> {
+    if let Some(note) = fetch(root, config) {
+        answer.notes.push(note);
+    }
+    // A run whose pull request merged holds no slot (ticket 0183).
+    let merges = crate::merged::close(root, config);
+    answer.notes.extend(merges.notes);
+    // Whoever wrote the `finish landed`, the plan below sees nothing of the
+    // run hold anything (ticket 0134).
+    let landings = landing::fresh(store, &store.events()?, since);
+    let branches = landings.iter().map(|l| l.branch.clone()).collect();
+    answer
+        .notes
+        .extend(crate::hosted::settle(root, config, store, &branches)?);
+    remove_landed(root, config, store, &landings, answer)?;
+    answer
+        .notes
+        .extend(landing::done(root, config, store, &landings));
+    Ok((landings, merges.over))
 }
 
 /// Whether the harness `name` can list its sessions, as the matrix has
@@ -1240,11 +1285,19 @@ fn fetch(root: &Path, config: &Config) -> Option<String> {
     }
 }
 
-/// Removes the worktree of each start `step` made whose item landed, whole
-/// or not at all ([`crate::removal`]): one with uncommitted changes, one in
+/// Removes the worktree of each start `step` made whose item landed, and of
+/// each of `landings` that Shuyi Crew journaled at its merge (ticket 0134),
+/// whole or not at all ([`crate::removal`]): one with uncommitted changes, one in
 /// use, and one whose worker may still be at work ([`at_work`], ticket 0215)
-/// is kept with why, and looked at again next step.
-fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), String> {
+/// is kept with why, and looked at again next step. The local branch goes
+/// with it ([`landing::drop_branch`]).
+fn remove_landed(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    landings: &[Landing],
+    answer: &mut StepV1,
+) -> Result<(), String> {
     let events = store.events()?;
     let open = open_starts(&events);
     let in_use: BTreeSet<&str> = open
@@ -1259,12 +1312,23 @@ fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), 
         let Kind::Start {
             item,
             worktree,
-            harness: Some(_),
+            harness,
             ..
         } = &start.kind
         else {
             continue;
         };
+        // One no `step` made is a session's own: never the main checkout,
+        // nor one its session may still be in.
+        let own = harness.is_none();
+        if own
+            && (!landings.iter().any(|l| l.worktree == *worktree)
+                || !Path::new(worktree).join(".git").is_file()
+                || !landings_here(&events, start)
+                || at_work(&events, worktree).is_some())
+        {
+            continue;
+        }
         if in_use.contains(worktree.as_str())
             || !landed(&events, start)
             || !(Path::new(worktree).is_dir() || crate::removal::begun(Path::new(worktree)))
@@ -1277,18 +1341,62 @@ fn remove_landed(root: &Path, store: &Store, answer: &mut StepV1) -> Result<(), 
             None => crate::removal::remove(root, Path::new(worktree)),
         };
         match removed {
-            Ok(()) => answer.removed.push(Removed {
-                item: item.clone(),
-                worktree: worktree.clone(),
-            }),
+            Ok(()) => {
+                answer.removed.push(Removed {
+                    item: item.clone(),
+                    worktree: worktree.clone(),
+                });
+                if let Some(branch) = &start.branch {
+                    drop_branch(root, config, &events, (item, worktree, branch), answer);
+                }
+            }
             Err(why) => answer.kept.push(Kept {
                 item: item.clone(),
                 worktree: worktree.clone(),
+                branch: None,
                 why,
             }),
         }
     }
+    // Those whose worktree somebody else removed.
+    for l in landings {
+        if !Path::new(&l.worktree).exists() && !seen.contains(&l.worktree) {
+            drop_branch(
+                root,
+                config,
+                &events,
+                (&l.item, &l.worktree, &l.branch),
+                answer,
+            );
+        }
+    }
     Ok(())
+}
+
+/// Deletes the landed `branch` of `item`, or says in `answer` why it is
+/// kept.
+fn drop_branch(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    (item, worktree, branch): (&str, &str, &str),
+    answer: &mut StepV1,
+) {
+    match landing::drop_branch(root, config, events, branch) {
+        Ok(true) => answer.branches.push(branch.to_owned()),
+        Ok(false) => {}
+        Err(why) => answer.kept.push(Kept {
+            item: item.to_owned(),
+            worktree: worktree.to_owned(),
+            branch: Some(branch.to_owned()),
+            why,
+        }),
+    }
+}
+
+/// Whether Shuyi Crew itself journaled `start`'s landing, at its merge.
+fn landings_here(events: &[Event], start: &Event) -> bool {
+    landings(events, start).any(crate::merged::closed_here)
 }
 
 /// Whether a `finish landed` closed `start`.
@@ -1817,20 +1925,21 @@ mod tests {
         assert_eq!(
             parse(&["step", "--harness", "claude-code", "--agents", "2"]),
             Some(Ok(Parsed::Step(Args {
-                harness: "claude-code".to_owned(),
+                harness: Some("claude-code".to_owned()),
                 agents: Some(2),
-                prose: false,
-                answered: false,
+                ..Args::default()
             })))
         );
         for bad in [
-            &["step"][..],
+            &["step", "--harness"][..],
             &["step", "--harness", "claude-code", "--handle", "0001=a"],
             &["step", "--harness", "claude-code", "--agents", "0"],
             &["step", "--harness", "claude-code", "--json"],
         ] {
             assert!(matches!(parse(bad), Some(Err(_))), "{bad:?}");
         }
+        // The course's harness, then (ticket 0134).
+        assert_eq!(parse(&["step"]), Some(Ok(Parsed::Step(Args::default()))));
         assert!(parse(&["plan"]).is_none());
         assert!(parse(&["journal", "start", "0001"]).is_none());
     }

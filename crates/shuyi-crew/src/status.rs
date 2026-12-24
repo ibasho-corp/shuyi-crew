@@ -1557,6 +1557,7 @@ mod tests {
                 outside: Vec::new(),
                 worktree: None,
                 agents: None,
+                harness: None,
             };
             event(id, kind)
         };
@@ -1584,6 +1585,7 @@ mod tests {
         assert_eq!(course_start(&events, 8), 7);
         let now = crate::course::Now {
             agents: None,
+            harness: None,
             id: "E4".to_owned(),
             goal: "g".to_owned(),
             items: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],

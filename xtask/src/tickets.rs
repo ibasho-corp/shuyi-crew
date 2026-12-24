@@ -16,6 +16,8 @@
 //!   and `watch-own`, a session's watch on its own pull request (0113).
 //! - [`mod@ready`]: `pr-ready`, whether a branch's pull request can be
 //!   merged now, for `shuyi-crew pr` (ticket 0185).
+//! - [`hosted`]: `pr-state`, `pr-wait` and `landed`, for the course's
+//!   watcher and `step` (ticket 0134).
 //!
 //! A ticket's footprint is its writer's estimate, read from the
 //! `**Touches:**` line of its Scope: the files, folders or globs it
@@ -30,6 +32,7 @@ use serde_json::{Value, json};
 use crate::ticket::Hold;
 use crate::ticket_lint::{self, Ticket};
 
+pub mod hosted;
 pub mod ready;
 pub mod sessions;
 pub mod wait;

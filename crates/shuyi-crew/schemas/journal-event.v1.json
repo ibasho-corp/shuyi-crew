@@ -42,6 +42,7 @@
     { "$ref": "#/$defs/detached-start" },
     { "$ref": "#/$defs/detached-finish" },
     { "$ref": "#/$defs/pull-requests" },
+    { "$ref": "#/$defs/pull-request-closed" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
@@ -448,6 +449,17 @@
         "code": { "type": ["integer", "null"] }
       }
     },
+    "pull-request-closed": {
+      "description": "The host closed the pull request of an open run unmerged (ticket 0134), seen by the watcher. Nothing is journaled as landed and nothing released: whether to reopen it, work on or drop the item is to be settled. Once per tip since it was last seen open.",
+      "required": ["kind", "item", "start", "tip"],
+      "properties": {
+        "kind": { "const": "pull-request-closed" },
+        "item": { "type": "string" },
+        "start": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The run's `start` event." },
+        "tip": { "type": "string", "description": "The branch's tip in this clone then." },
+        "pr": { "type": "string", "description": "The pull request's URL, when the host's list gave it." }
+      }
+    },
     "pull-requests": {
       "description": "The watcher answered for the course's open pull requests (ticket 0185): one into the base merged or closed, the base moved, or a verdict went from ready to not ready or back. Written before it is printed. With `prs` empty it wakes nobody, and keeps `base` and `seen` for the next look.",
       "required": ["kind", "prs"],
@@ -534,7 +546,8 @@
         "groups": { "type": "array", "items": { "type": "object", "required": ["name", "items"], "properties": { "name": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } } }, "description": "The conductor's groups, each a name and its items." },
         "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids its items wait on that the project's graph doesn't list." },
         "worktree": { "type": "string", "description": "The conductor's worktree: its chat is the one the stop hook continues." },
-        "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once, when they gave a count (ticket 0193)." }
+        "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once, when they gave a count (ticket 0193)." },
+        "harness": { "type": "string", "description": "The harness the course's workers are launched in, when the call named one (ticket 0134)." }
       }
     },
     "groups": {
@@ -574,7 +587,8 @@
         "groups": { "type": "array", "items": { "type": "object", "required": ["name", "items"], "properties": { "name": { "type": "string" }, "items": { "type": "array", "items": { "type": "string" } } } }, "description": "The groups it names, each whole: the items the group held and the ones the call put in it (a new name adds one). Read as a `groups` event's." },
         "outside": { "type": "array", "items": { "type": "string" }, "description": "The ids the added items wait on that the project's graph doesn't list." },
         "branches": { "type": "array", "items": { "type": "object", "required": ["item", "branch"], "properties": { "item": { "type": "string" }, "branch": { "type": "string" }, "pr": { "type": "integer", "minimum": 1 } } }, "description": "The items that already have a branch, and maybe a pull request: `step` starts each there, never on a new branch." },
-        "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once from here on, when the call gave a count; alone, with no items, it only changes that limit (ticket 0193)." }
+        "agents": { "type": "integer", "minimum": 1, "description": "The most workers the user allows at once from here on, when the call gave a count; alone, with no items, it only changes that limit (ticket 0193)." },
+        "harness": { "type": "string", "description": "The harness the course's workers are launched in from here on; alone, with no items, it only changes that (ticket 0134)." }
       }
     },
     "mode": {

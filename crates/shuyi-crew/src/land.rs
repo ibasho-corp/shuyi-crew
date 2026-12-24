@@ -1308,7 +1308,7 @@ impl Lander<'_> {
                 "its merge is seen here only after a fetch shows it on {origin}'s `{main}`: the next `land` fetches before it looks"
             ));
             line(format!(
-                "a closed pull request frees the lock at the next `land` that looks ({}), and nothing before one: nothing of Shuyi Crew's watches the host",
+                "a closed pull request frees the lock at the next `land` that looks ({}), and nothing before one: the course's watcher frees it at a merge alone",
                 if self.config.land.pr_state.is_some() {
                     "`land.pr_state` answers `closed`"
                 } else {
@@ -2643,6 +2643,56 @@ pub fn look(
         }
     };
     Ok(Look { seen, main })
+}
+
+/// Lets go of the land lock when the push that holds it is one of a run of
+/// `branches`, which landed, and is on `main` (ticket 0134): what the next
+/// `land` would do on seeing it, by the same rule ([`verdict`]), so no queue
+/// waits for that call. What there is to say, if anything.
+pub fn free_landed(
+    root: &Path,
+    config: &Config,
+    store: &Store,
+    branches: &std::collections::BTreeSet<String>,
+) -> Result<Option<String>, String> {
+    if config.land.to != Target::PullRequest || config.land.side_by_side() || branches.is_empty() {
+        return Ok(None);
+    }
+    let Some(commit) = refs::listed(root, LAND_REF)? else {
+        return Ok(None);
+    };
+    let Some(record) = refs::message(root, LAND_REF, &commit)
+        .as_deref()
+        .and_then(Record::parse)
+    else {
+        return Ok(None);
+    };
+    if record.pushed.is_none() || !branches.contains(&record.branch) {
+        return Ok(None);
+    }
+    let mut said = Vec::new();
+    let held = see(root, config, &record, &me(), None, &mut |what| {
+        said.push(what);
+    });
+    if verdict(held, false) != LockVerdict::Free(Freed::Merged) {
+        return Ok(said.pop());
+    }
+    refs::delete(root, LAND_REF, &commit)?;
+    store.lock()?.append(
+        Kind::LandLock {
+            item: record.item.clone(),
+            lock: lock_name(Lock::Ref).to_owned(),
+            action: "release".to_owned(),
+            why: Freed::Merged.word().to_owned(),
+            attempt: None,
+        },
+        &Writer::here(root),
+    )?;
+    Ok(Some(format!(
+        "let go of the land lock of {}: {}",
+        record.item,
+        Freed::Merged.word()
+    )))
 }
 
 /// The state `out`, a `land.pr_state`'s output, says: one word, any case.

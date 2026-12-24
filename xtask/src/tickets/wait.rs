@@ -390,7 +390,7 @@ fn open_at(runner: &dyn Runner, root: &Path, sha: &str) -> Result<BTreeSet<Strin
 }
 
 /// `git <args>` in `dir`: its stdout, or why it failed.
-fn git(runner: &dyn Runner, dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git(runner: &dyn Runner, dir: &Path, args: &[&str]) -> Result<String, String> {
     let ran = runner.run(dir, "git", args)?;
     if ran.ok {
         Ok(ran.stdout)

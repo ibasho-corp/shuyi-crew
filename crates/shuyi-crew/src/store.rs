@@ -531,13 +531,19 @@ pub enum Kind {
         /// count (ticket 0193); none in an older journal.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agents: Option<u32>,
+        /// The harness its workers are launched in, once a call named one
+        /// (ticket 0134): `step` and the watcher use it with no
+        /// `--harness`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
     },
     /// Items the user added to the course in force (ticket 0120), each
     /// with every open item it waits on that the course didn't hold, and
     /// the branches given for items that already have one. The course
     /// keeps its goal, title, groups and lines; `groups` revise them as a
     /// `groups` event does. One with only `agents` changes the user's
-    /// limit (ticket 0193).
+    /// limit (ticket 0193), one with only `harness` the course's harness
+    /// (ticket 0134).
     CourseAdded {
         /// The items it added, in wave order; none when it only gives
         /// branches or a limit.
@@ -558,6 +564,11 @@ pub enum Kind {
         /// call gave a count (ticket 0193).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agents: Option<u32>,
+        /// The harness its workers are launched in, from here on
+        /// (ticket 0134): `step` and the watcher use it with no
+        /// `--harness`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        harness: Option<String>,
     },
     /// The course was ended (ticket 3732): the plan goes back to every
     /// ready item.
@@ -792,6 +803,21 @@ pub enum Kind {
         moved: bool,
         /// Each open pull request answered for.
         prs: Vec<PrLine>,
+    },
+    /// The host closed the pull request of `item`'s run `start` unmerged
+    /// (ticket 0134), seen by the watcher: whether to reopen it, work on or
+    /// drop the item is the conductor's to settle. Nothing is released.
+    PullRequestClosed {
+        /// The item.
+        item: String,
+        /// The run's `start` event.
+        start: String,
+        /// The branch's tip then: a later push, or a reopened one closed
+        /// again, is news again.
+        tip: String,
+        /// The pull request's URL, when the host's list gave it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pr: Option<String>,
     },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
@@ -2012,6 +2038,7 @@ impl Locked<'_> {
     ) -> Result<Event, String> {
         within_why(why)?;
         let events = self.events()?;
+        let by = &by.agreed(&events, item)?;
         let replay = Replay::of(&events);
         let of_item: Vec<&&Event> = replay
             .open
@@ -2042,6 +2069,7 @@ impl Locked<'_> {
                 .find(|s| &s.id == id)
                 .map(|s| **s)
                 .or_else(|| unknown().into_iter().find(|s| &s.id == id)),
+            FinishBy::StartOn(..) => None,
         };
         let Some(start) = found else {
             // The run it means has its outcome already (a retry of a finish
@@ -2052,25 +2080,12 @@ impl Locked<'_> {
                     .as_deref()
                     .and_then(|b| replay.last_run(b, item)),
                 FinishBy::Branch(b) => replay.last_run(b, item),
-                FinishBy::Start(id) => events
+                FinishBy::Start(id) | FinishBy::StartOn(id, _) => events
                     .iter()
                     .find(|e| &e.id == id && start_item(e).map(String::as_str) == Some(item))
                     .map(|e| e.id.as_str()),
             };
-            // `item`'s open starts, each with the flag that finishes it.
-            let open_list = (!of_item.is_empty()).then(|| {
-                let each: Vec<String> = of_item
-                    .iter()
-                    .map(|s| {
-                        let b = s.branch.as_deref().unwrap_or("?");
-                        format!("{} on `{b}` (`--branch {b}` or `--start {}`)", s.id, s.id)
-                    })
-                    .collect();
-                format!(
-                    "`{item}`'s open starts: {}. Finish one with its flag.",
-                    each.join(", ")
-                )
-            });
+            let open_list = open_list(item, &of_item);
             if let Some((first, by_finish)) = meant.and_then(|id| replay.outcome_of(id)) {
                 self.sync()?;
                 let next = open_list.unwrap_or_else(|| "`shuyi-crew journal` shows it.".to_owned());
@@ -2085,7 +2100,7 @@ impl Locked<'_> {
                     None => "here: HEAD is detached".to_owned(),
                 },
                 FinishBy::Branch(b) => format!("on `{b}`"),
-                FinishBy::Start(id) => format!("with the id {id}"),
+                FinishBy::Start(id) | FinishBy::StartOn(id, _) => format!("with the id {id}"),
             };
             let unknown = unknown();
             let recovery = match (open_list, unknown.last()) {
@@ -2118,6 +2133,63 @@ impl Locked<'_> {
             },
             writer,
         )
+    }
+
+    /// The `finish landed` that ended the run a `finish <item> landed` by
+    /// `by` means, when one has and no start of it is open since: another
+    /// would say nothing new (ticket 0134).
+    pub fn landed_before(
+        &self,
+        item: &str,
+        by: &FinishBy,
+        writer: &Writer,
+    ) -> Result<Option<String>, String> {
+        let events = self.events()?;
+        let replay = Replay::of(&events);
+        let run = match by.agreed(&events, item)? {
+            FinishBy::Here => writer
+                .branch
+                .as_deref()
+                .and_then(|b| replay.last_run(b, item)),
+            FinishBy::Branch(b) => replay.last_run(&b, item),
+            FinishBy::Start(id) | FinishBy::StartOn(id, _) => events
+                .iter()
+                .find(|e| e.id == id && start_item(e).map(String::as_str) == Some(item))
+                .map(|e| e.id.as_str()),
+        };
+        Ok(run
+            .and_then(|id| replay.outcome_of(id))
+            .and_then(|(_, by)| events.iter().find(|e| e.id == by))
+            .filter(|e| is_landing(e))
+            .map(|e| e.id.clone()))
+    }
+
+    /// Journals that the run of `start`, closed before with another outcome,
+    /// landed after all (ticket 0134): its pull request merged. `None` when
+    /// a `finish landed` ended it already.
+    pub fn landed_late(
+        &self,
+        item: &str,
+        start: &str,
+        why: &str,
+        writer: &Writer,
+    ) -> Result<Option<Event>, String> {
+        within_why(Some(why))?;
+        let by = FinishBy::Start(start.to_owned());
+        if self.landed_before(item, &by, writer)?.is_some() {
+            return Ok(None);
+        }
+        self.append_any(
+            Kind::Finish {
+                item: item.to_owned(),
+                outcome: Outcome::Landed.word(),
+                start: Some(start.to_owned()),
+                why: Some(why.to_owned()),
+                waits: None,
+            },
+            writer,
+        )
+        .map(Some)
     }
 
     /// Syncs the journal to disk, if it exists.
@@ -2317,6 +2389,55 @@ pub enum FinishBy {
     Branch(String),
     /// The start with this id.
     Start(String),
+    /// The start with this id, on this branch: refused when it isn't.
+    StartOn(String, String),
+}
+
+impl FinishBy {
+    /// This, with a start given beside its branch read as the start alone
+    /// once the two agree; refused, naming the mismatch, when they don't.
+    fn agreed(&self, events: &[Event], item: &str) -> Result<Self, String> {
+        let Self::StartOn(id, branch) = self else {
+            return Ok(self.clone());
+        };
+        let start = events
+            .iter()
+            .find(|e| &e.id == id && matches!(e.kind, Kind::Start { .. }))
+            .ok_or_else(|| refused(&format!("{id} is no start: nothing to finish.")))?;
+        let (of, on) = (
+            start_item(start).map_or("", String::as_str),
+            start.branch.as_deref().unwrap_or("no branch"),
+        );
+        if of != item || on != branch {
+            return Err(refused(&format!(
+                "`--start {id}` is `{of}`'s start on `{on}`, not `{item}`'s on `{branch}`: \
+                 nothing to finish.\nGive `--branch` or `--start` alone, or the two of one run."
+            )));
+        }
+        Ok(Self::Start(id.clone()))
+    }
+}
+
+/// Whether `event` is a `finish landed`.
+pub fn is_landing(event: &Event) -> bool {
+    matches!(&event.kind, Kind::Finish { outcome, .. } if Outcome::read(outcome) == Outcome::Landed)
+}
+
+/// `open`, `item`'s open starts, each with the flag that finishes it.
+fn open_list(item: &str, open: &[&&Event]) -> Option<String> {
+    let each: Vec<String> = open
+        .iter()
+        .map(|s| {
+            let b = s.branch.as_deref().unwrap_or("?");
+            format!("{} on `{b}` (`--branch {b}` or `--start {}`)", s.id, s.id)
+        })
+        .collect();
+    (!each.is_empty()).then(|| {
+        format!(
+            "`{item}`'s open starts: {}. Finish one with its flag.",
+            each.join(", ")
+        )
+    })
 }
 
 /// The journal's runs, replayed: one item on one branch, from its first
@@ -3662,6 +3783,7 @@ mod tests {
                 outside: Vec::new(),
                 worktree: None,
                 agents: None,
+                harness: None,
             },
             Kind::CourseEnded {},
             Kind::CourseAdded {
@@ -3670,6 +3792,7 @@ mod tests {
                 outside: Vec::new(),
                 branches: Vec::new(),
                 agents: None,
+                harness: None,
             },
             Kind::Mode { mode: w() },
             Kind::SignOff {
@@ -3746,6 +3869,12 @@ mod tests {
                 ended: vec![],
                 moved: false,
                 prs: vec![],
+            },
+            Kind::PullRequestClosed {
+                item: w(),
+                start: w(),
+                tip: w(),
+                pr: None,
             },
             Kind::Report {
                 item: w(),

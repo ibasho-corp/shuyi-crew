@@ -18,8 +18,8 @@ use crate::git;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::store::{
-    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Store, Writer, open_item,
-    open_refusals, open_starts, parent_holder, start_item,
+    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Store, Writer, landed_branches,
+    open_item, open_refusals, open_starts, parent_holder, start_item,
 };
 use shuyi_crew::deadline;
 
@@ -1582,7 +1582,9 @@ pub fn release_holder(
     });
     // Its own branch is no other run's: no liveness to read.
     let own = writer.branch.as_deref() == Some(holder);
-    if force.is_none() && !own {
+    // Nor of a landed one: its work is in, its worktree there or not.
+    let landed = landed(&store.events()?).contains(holder);
+    if force.is_none() && !own && !landed {
         let unreadable = if let Some(c) = here.first() {
             match gone(root, holder, &c.worktree) {
                 Ok(Some(_)) => None,
@@ -1694,6 +1696,50 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
         }
     }
     Ok(runs)
+}
+
+/// The branches whose every start is closed, the last by a `finish landed`
+/// (ticket 0134): nothing of theirs holds a claim any more, whoever wrote
+/// the finish and whether or not the worktree is still there.
+fn landed(events: &[Event]) -> BTreeSet<String> {
+    let mut landed = landed_branches(events);
+    for start in open_starts(events) {
+        if let Some(branch) = &start.branch {
+            landed.remove(branch);
+        }
+    }
+    landed
+}
+
+/// Releases what each landed run ([`landed`]) still claims, here and on
+/// `origin`. Returns a note for each release that failed, tried again by
+/// the next call.
+pub fn release_landed(store: &Store, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
+    let held: BTreeSet<String> = store
+        .lock()?
+        .claims()?
+        .claims
+        .into_iter()
+        .map(|c| c.branch)
+        .collect();
+    let mut notes = Vec::new();
+    if held.is_empty() {
+        return Ok(notes);
+    }
+    for branch in landed(&store.events()?).intersection(&held) {
+        match release(store, root, writer, branch, "its item landed", &[]) {
+            Ok(freed) => {
+                notes.extend(freed.notes);
+                if freed.kept > 0 {
+                    notes.push(kept_note(branch, freed.kept));
+                }
+            }
+            Err(e) => notes.push(format!(
+                "warning: the claims of `{branch}`, which landed, are kept: {e}"
+            )),
+        }
+    }
+    Ok(notes)
 }
 
 /// Lets go of every run that is gone (its branch deleted or its worktree

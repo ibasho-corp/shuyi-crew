@@ -1,9 +1,10 @@
 //! The live-state subcommands, `journal`, `claim`, `release` and `watch`:
 //! their arguments, and what each prints.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use shuyi_crew::secret;
 
@@ -37,7 +38,7 @@ pub const HELP: &str = "\
                                   its own <handle>; journals it only on a run
                                   it started so and no conductor's handle is
                                   on: never a conductor's worker's to pass
-  shuyi-crew journal finish <item> <outcome> [--branch <b> | --start E<n>]
+  shuyi-crew journal finish <item> <outcome> [--branch <b>] [--start E<n>]
             [--waits merge|lock] [--why <text>]
                                   ... and ends it. <outcome> is one of:
                                   landed, abandoned (they close <item>'s
@@ -309,7 +310,9 @@ fn usage_event(
     };
     let open = crate::store::open_starts(events);
     let start = match &args.by {
-        FinishBy::Start(id) => events.iter().filter(of_item).find(|s| &s.id == id),
+        FinishBy::Start(id) | FinishBy::StartOn(id, _) => {
+            events.iter().filter(of_item).find(|s| &s.id == id)
+        }
         FinishBy::Branch(b) => open
             .into_iter()
             .filter(of_item)
@@ -387,27 +390,27 @@ fn start_flags(item: String, mut flags: &[&str]) -> Result<Live, String> {
 /// `journal finish <item> <outcome>`'s flags.
 fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live, String> {
     let outcome = Outcome::parse(outcome)?;
-    let (mut by, mut why, mut waits) = (None, None, None);
+    let (mut branch, mut start, mut why, mut waits) = (None, None, None, None);
     loop {
         flags = match flags {
             [] => {
                 if waits.is_some() && outcome != Outcome::EndedUnfinished {
                     return Err(WAITS_UNFINISHED.to_owned());
                 }
-                return Ok(Live::Note(Note::Finish(
-                    item,
-                    outcome,
-                    by.unwrap_or(FinishBy::Here),
-                    why,
-                    waits,
-                )));
+                let by = match (branch, start) {
+                    (None, None) => FinishBy::Here,
+                    (Some(b), None) => FinishBy::Branch(b),
+                    (None, Some(e)) => FinishBy::Start(e),
+                    (Some(b), Some(e)) => FinishBy::StartOn(e, b),
+                };
+                return Ok(Live::Note(Note::Finish(item, outcome, by, why, waits)));
             }
-            ["--branch", b, rest @ ..] if by.is_none() => {
-                by = Some(FinishBy::Branch((*b).to_owned()));
+            ["--branch", b, rest @ ..] if branch.is_none() => {
+                branch = Some((*b).to_owned());
                 rest
             }
-            ["--start", e, rest @ ..] if by.is_none() && is_event_id(e) => {
-                by = Some(FinishBy::Start((*e).to_owned()));
+            ["--start", e, rest @ ..] if start.is_none() && is_event_id(e) => {
+                start = Some((*e).to_owned());
                 rest
             }
             ["--waits", w, rest @ ..] if waits.is_none() => {
@@ -423,7 +426,7 @@ fn finish_flags(item: String, outcome: &str, mut flags: &[&str]) -> Result<Live,
             }
             _ => {
                 return Err("`journal finish <item> <outcome>` takes nothing more, or \
-                     `--branch <b>` or `--start E<n>`, `--waits merge|lock` and `--why <text>`"
+                     `--branch <b>`, `--start E<n>`, `--waits merge|lock` and `--why <text>`"
                     .to_owned());
             }
         };
@@ -682,14 +685,18 @@ fn watch_flags(mut flags: &[&str]) -> Result<Live, String> {
 }
 
 impl Live {
-    /// Keeps a watcher's `--agents` as it starts, never at its end, where
-    /// it would put back a limit changed since (ticket 0193).
+    /// Keeps a watcher's `--agents` and `--harness` as it starts, never at
+    /// its end, where it would put back one changed since (tickets 0193,
+    /// 0134).
     fn keep_limit(&self, root: &Path, store: &Store) -> Result<(), String> {
         match self {
             Live::Watch {
-                step: Some((_, agents)),
+                step: Some((harness, agents)),
                 ..
-            } => crate::course::keep_limit(root, store, *agents),
+            } => {
+                crate::course::keep_limit(root, store, *agents)?;
+                crate::course::harness(root, store, Some(harness)).map(|_| ())
+            }
             _ => Ok(()),
         }
     }
@@ -775,6 +782,16 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
                 }
                 Note::Start(item, with) => start(root, &lock, &item, &with, &writer)?,
                 Note::Finish(item, outcome, by, why, waits) => {
+                    if outcome == Outcome::Landed
+                        && let Some(before) = lock.landed_before(&item, &by, &writer)?
+                    {
+                        eprintln!(
+                            "shuyi-crew: `{item}` is journaled as landed already ({before}): \
+                             nothing journaled"
+                        );
+                        println!("{before}");
+                        return Ok(ExitCode::SUCCESS);
+                    }
                     lock.finish_waiting(&item, &outcome, (why.as_deref(), waits), &by, &writer)?
                 }
                 Note::Rework(item, caused_by) => {
@@ -807,14 +824,16 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         base,
         fetch,
         until,
-        step,
-        prose,
+        ..
     } = live
     else {
         return Ok(());
     };
-    let (every, once, fetch, until, prose) = (*every, *once, *fetch, *until, *prose);
+    let (every, once, fetch, until) = (*every, *once, *fetch, *until);
     let mut watching = crate::ready::Watching::default();
+    let mut hosted = crate::hosted::Hosted::default();
+    let mut timed = true;
+    let mut due = Instant::now();
     loop {
         // The conductor's last handled event, for the stop hook (ticket
         // 3732): what it waits past is what it has handled.
@@ -823,7 +842,13 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
         {
             store.handled(n)?;
         }
-        let (events, notes) = watch_pass(store, root, config, base.as_deref(), fetch)?;
+        let (events, notes) = if timed {
+            let passed = watch_pass(store, root, config, base.as_deref(), fetch)?;
+            due = Instant::now() + Duration::from_secs(every);
+            passed
+        } else {
+            (Vec::new(), Vec::new())
+        };
         for note in notes {
             eprintln!("shuyi-crew: {note}");
         }
@@ -842,42 +867,80 @@ fn watch(root: &Path, config: &Config, store: &Store, live: &Live) -> Result<(),
             break;
         }
         if let Some(n) = until {
-            // The course's pull requests, read with no lock held
-            // (ticket 0185): a merge or a close is answered for here.
+            // The host, read with no lock held: what merged is journaled
+            // as landed and let go of (ticket 0134), then the course's
+            // open pull requests are answered for (ticket 0185).
+            hosted.pass(root, config, store, timed)?;
             watching.pass(root, config, store)?;
-            let events = store.events()?;
-            let new = watch::after(&events, n);
-            if !new.is_empty() {
-                // The bookkeeping the events call for, done before the
-                // session wakes, so it wakes with the launches ready
-                // (ticket 0102); its prose shares the bound (0122).
-                let count = |given| crate::course::for_a_step(&events, given);
-                // Said once, by the event, not again by the step.
-                let answered = new
-                    .iter()
-                    .any(|e| matches!(e.kind, Kind::PullRequests { .. }));
-                let stepped = step.as_ref().map(|(harness, agents)| {
-                    crate::step::after(root, config, harness, count(*agents), prose, answered)
-                });
-                let lines = if prose {
-                    let left = crate::prose::limit()
-                        .saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
-                    watch::wake_prose_in(&new, left)
-                } else {
-                    watch::wake_lines(&new)?
-                };
-                for line in lines {
-                    println!("{line}");
-                }
-                if let Some(stepped) = stepped {
-                    println!("{stepped}");
-                }
+            if tell(root, config, store, live, n)? {
                 break;
             }
         }
-        std::thread::sleep(Duration::from_secs(every));
+        // A listener that heard something is looked at once, the branches
+        // merged again only on time.
+        timed = !hosted.wait(root, config, due);
     }
     Ok(())
+}
+
+/// Whether a watcher waiting past `E<n>` is done, having printed what woke
+/// it: first the bookkeeping the events call for, so the session wakes with
+/// the launches ready (ticket 0102). A landing Shuyi Crew journaled itself
+/// is one of them, whatever its step left to do (ticket 0134): the
+/// conductor tells the runs that wait for it.
+fn tell(root: &Path, config: &Config, store: &Store, live: &Live, n: u64) -> Result<bool, String> {
+    let Live::Watch { step, prose, .. } = live else {
+        return Ok(true);
+    };
+    let events = store.events()?;
+    let new = watch::after(&events, n);
+    if new.is_empty() {
+        return Ok(false);
+    }
+    let listens = config.land.pr_state.is_some();
+    let course = crate::course::now(&events);
+    // The course keeps both once it is in force, and may have been given
+    // others since this watcher started (tickets 0193, 0134).
+    let args = match step {
+        Some((harness, agents)) => Some(crate::step::Args {
+            harness: course.is_none().then(|| harness.clone()),
+            agents: crate::course::for_a_step(&events, *agents),
+            ..crate::step::Args::default()
+        }),
+        None => (listens && course.is_some_and(|c| c.harness.is_some()))
+            .then(crate::step::Args::default),
+    };
+    let answer = args.map(|args| {
+        let args = crate::step::Args {
+            prose: *prose,
+            // Said once, by the event, not again by the step.
+            answered: new
+                .iter()
+                .any(|e| matches!(e.kind, Kind::PullRequests { .. })),
+            since: Some(n),
+            ..args
+        };
+        crate::step::after(root, config, &args).0
+    });
+    // A landing is one line, the step's, never an event line beside it.
+    let told: BTreeSet<String> = answer
+        .iter()
+        .flat_map(|a| a.landed.iter().map(|l| l.finish.clone()))
+        .collect();
+    let stepped = answer.map(|answer| crate::step::said(root, &answer, *prose));
+    let lines = if *prose {
+        // The step's prose shares the bound (ticket 0122).
+        let left =
+            crate::prose::limit().saturating_sub(stepped.as_ref().map_or(0, |s| s.len() + 1));
+        watch::wake_prose_in(&new, &told, left)
+    } else {
+        let rest: Vec<&Event> = new.into_iter().filter(|e| !told.contains(&e.id)).collect();
+        watch::wake_lines(&rest)?
+    };
+    for line in lines.into_iter().chain(stepped) {
+        println!("{line}");
+    }
+    Ok(true)
 }
 
 /// One pass of `watch`, its time written to the store: against `base`, or

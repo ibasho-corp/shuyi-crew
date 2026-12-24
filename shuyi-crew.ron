@@ -40,6 +40,13 @@
         // Whether a run's pull request can be merged now, for `shuyi-crew
         // pr`, the watcher, `step` and `status` (ticket 0185).
         pr_ready: Some("cargo xtask tickets pr-ready {branch}"),
+        // How the course's watcher hears a merge by itself (ticket 0134):
+        // the wait is 0113's listener on GitHub's event stream, the state
+        // what it reads at each exit.
+        pr_state: Some("cargo xtask tickets pr-state {branch}"),
+        pr_wait: Some("cargo xtask tickets pr-wait {branch}"),
+        // The conductor's never committed copy of a landed ticket goes.
+        landed: Some("cargo xtask tickets landed {item}"),
     ),
     // `shuyi-crew` here runs this checkout's own build, so each worktree
     // runs the code it is changing (ticket 0115, docs/shuyi-crew-ron.md).

@@ -860,11 +860,14 @@ mod tests {
     // its own, and no more: its supervisor waits whole for the same
     // `land` a caller would run, which keeps every deadline itself, with
     // nobody waiting on the supervisor; and on Unix the supervisor is a
-    // spawn nobody ever waits for, which is what detached means.
+    // spawn nobody ever waits for, which is what detached means. A
+    // `land.pr_wait` (ticket 0134) blocks on purpose and is never waited
+    // for: `hosted.rs` looks at it between two passes, and stops it past a
+    // bound of its own.
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let spawns_then_bounded = ["run.rs", "land.rs"];
+        let spawns_then_bounded = ["run.rs", "land.rs", "hosted.rs"];
         let detached = [
             "command.spawn().map(drop).map_err(|e| e.to_string())",
             ".status();",

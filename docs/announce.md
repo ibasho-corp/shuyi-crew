@@ -64,6 +64,12 @@ from before it attached, so a merge in that gap is read at the next
 look), polls as `wait-landed` does where `gh` has no `event listen`,
 and prints `landed <sha>`, `dropped` or `unknown: <why>` (exit 3).
 
+A course's worker ends once its pull request is green, and watches nothing:
+the course's watcher hears that merge, whoever makes it and whether or not
+the worker's session is alive (ticket 0134;
+[`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)), and the
+conductor sends the `[shuyi-landed]` lines.
+
 On the merge the session sends `[shuyi-landed] <item> merged <sha>` to
 every session it told, not only those that wait on it, and stays done:
 it answers no `[shuyi-intent]` and no `[shuyi-reply]` that asks nothing,
