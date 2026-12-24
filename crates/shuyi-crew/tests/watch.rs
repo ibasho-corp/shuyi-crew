@@ -1044,6 +1044,71 @@ fn a_new_start_on_a_branch_hears_the_pair_anew() {
     assert_eq!(overlaps(&main).len(), 2);
 }
 
+/// A run `b` stopped in a merge of `main`, on a conflict in `log.txt`,
+/// the one path it changed. `main` also changed `other.txt`, deleted
+/// `lock.txt` and added `new.txt`; the run `a`, from before that, changes
+/// all three. Returns the main checkout and `b`.
+fn stopped_merge(name: &str) -> (PathBuf, PathBuf) {
+    let main = folder(&format!("overlap-merge-{name}/repo"));
+    repo(&main, "LocalMain", "main");
+    let a = run(&main, "a", "0001");
+    let b = run(&main, "b", "0002");
+    write(&a, "other.txt", "one\ntwo, by a\nthree\n");
+    write(&a, "lock.txt", "by a\n");
+    write(&a, "new.txt", "by a\n");
+    write(&main, "other.txt", "one\ntwo, by main\nthree\n");
+    write(&main, "log.txt", "start\nby main\n");
+    write(&main, "new.txt", "by main\n");
+    git(&main, &["rm", "--quiet", "lock.txt"]);
+    commit(&main, "main's own");
+    write(&b, "log.txt", "start\nby b\n");
+    commit(&b, "b's own");
+    let out = git_output(&b, &["merge", "--quiet", "main"]);
+    assert_eq!(out.status.code(), Some(1), "a conflict: {out:?}");
+    let staged = git(
+        &b,
+        &["diff", "--cached", "--name-only", "--diff-filter=AMD"],
+    );
+    for path in ["lock.txt", "new.txt", "other.txt"] {
+        assert!(staged.lines().any(|l| l == path), "{path}: {staged}");
+    }
+    (main, b)
+}
+
+#[test]
+fn a_run_stopped_in_a_merge_overlaps_nobody_on_what_the_merge_brought() {
+    let (main, b) = stopped_merge("brought");
+    watch(&main, &[]);
+    assert!(overlaps(&main).is_empty(), "{:#?}", overlaps(&main));
+
+    // The conflict resolved and staged, not committed yet: the same.
+    write(&b, "log.txt", "start\nby main\nby b\n");
+    git(&b, &["add", "log.txt"]);
+    watch(&main, &[]);
+    assert!(overlaps(&main).is_empty(), "{:#?}", overlaps(&main));
+}
+
+#[test]
+fn a_runs_own_change_on_top_of_a_merge_still_overlaps() {
+    for staged in [false, true] {
+        let (main, b) = stopped_merge(if staged { "staged" } else { "unstaged" });
+        write(&b, "other.txt", "one\ntwo, by main and b\nthree\n");
+        if staged {
+            git(&b, &["add", "other.txt"]);
+        }
+        watch(&main, &[]);
+        let seen = overlaps(&main);
+        assert_eq!(seen.len(), 1, "staged {staged}: {seen:#?}");
+        let e = &seen[0];
+        assert_eq!(
+            (&e["kind"], &e["a"], &e["b"]),
+            (&json!("overlap"), &json!("a"), &json!("b"))
+        );
+        // Its own path alone, never the others the merge brought.
+        assert_eq!(e["resources"], json!(["path:other.txt", "rules"]), "{e}");
+    }
+}
+
 // ---- The store's lock during a pass (ticket 0127) -------------------------
 
 /// Two runs, `a` and `b`, on a fresh fixture for `name`, each with a
