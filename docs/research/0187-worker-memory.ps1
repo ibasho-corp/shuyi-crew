@@ -8,6 +8,9 @@ it, and it is not kept working.
   pwsh docs/research/0187-worker-memory.ps1 -Out <folder>             the run
   pwsh docs/research/0187-worker-memory.ps1 -Out <folder> -FloorGiB 200 `
        -Counts 1 -Phases build                                        the trial
+  pwsh docs/research/0187-worker-memory.ps1 -Out <folder> -Counts 4 `
+       -Phases nextest -TwoTookMiB <MiB>             one phase again, judged by
+                                                     what 2 took in a run before
   pwsh docs/research/0187-worker-memory.ps1 -Harness                  reads only
 
 Every process it starts is in a Windows job object of its own, one per
@@ -23,6 +26,7 @@ param(
     [int]$MaxMinutes = 90,
     [int]$QuietSeconds = 20,
     [int]$OthersMost = 4,
+    [int]$TwoTookMiB = 0,
     [switch]$Harness
 )
 $ErrorActionPreference = 'Stop'
@@ -174,6 +178,7 @@ function Get-Others($processes, $own) {
             # One that has exited since the list was read may have been ours: its
             # handle still says so, and one that can't be opened is left out.
             try { $handle = $_.Handle } catch { return $false }
+            if ($null -eq $handle) { return $false }
             -not ($jobs | Where-Object { $_.Holds($handle) })
         })
     $rustc = @($theirs | Where-Object { $_.ProcessName -in $compilers })
@@ -320,8 +325,8 @@ try {
         if ($n -gt 4) { throw 'no count above 4' }
         if ($n -eq 4) {
             $two = @($phasesDone | Where-Object { $_.Count -eq 2 -and -not $_.Dropped })
-            if (-not $two) { Note 'count 4 skipped: count 2 has no figure to judge it by'; continue }
-            $took = ($two | ForEach-Object { $_.AvailableBeforeMiB - $_.AvailableLeastMiB } | Measure-Object -Maximum).Maximum
+            if (-not $two -and -not $TwoTookMiB) { Note 'count 4 skipped: count 2 has no figure to judge it by'; continue }
+            $took = (@($two | ForEach-Object { $_.AvailableBeforeMiB - $_.AvailableLeastMiB }) + $TwoTookMiB | Measure-Object -Maximum).Maximum
             $now = MiB ([M0187.Machine]::Read()[0])
             Note "2 worktrees took $took MiB at most, so 4 would leave $($now - 2 * $took) of $now MiB"
             if ($now - 2 * $took -lt $FloorGiB * 1024) { Note 'count 4 skipped: it would cross the floor'; continue }
@@ -336,8 +341,9 @@ try {
         foreach ($name in $Phases) {
             foreach ($attempt in 1, 2) {
                 if ($name -eq 'build') { Clear-Targets $n }
-                elseif ($name -eq 'clippy' -and $attempt -eq 2) {
-                    # Clippy starts from a built worktree without its own output.
+                elseif (($name -eq 'clippy' -and $attempt -eq 2) -or -not (Test-Path (Join-Path $root "$n/target"))) {
+                    # Clippy and nextest start from a built worktree, and clippy
+                    # from one without its own output.
                     Clear-Targets $n
                     Invoke-Phase 'build' $n $attempt $false | Out-Null
                 }
