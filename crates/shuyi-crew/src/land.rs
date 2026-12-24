@@ -311,6 +311,7 @@ fn land(
     let steps = land_steps(item, &land.main, &target.config.land.plan());
     let lander = Lander {
         root,
+        crew: config.crew.as_ref(),
         config: target.config,
         target: target.name,
         store,
@@ -1006,6 +1007,9 @@ enum Held {
 /// A landing in progress.
 struct Lander<'a> {
     root: &'a Path,
+    /// The worktree's own build of `shuyi-crew`, if its `shuyi-crew.ron`
+    /// names one: as the hand-off read it, before the landing changes it.
+    crew: Option<&'a crate::handoff::Crew>,
     /// The `shuyi-crew.ron` of the commit it lands onto: what it runs.
     config: Config,
     /// That commit's name: `origin/<main>` or `<main>`.
@@ -1544,6 +1548,11 @@ impl Lander<'_> {
     /// Rebases the branch on `onto`, a conflict the project calls
     /// mechanical taken from `onto`.
     fn rebase(&mut self, onto: &str, fetch: bool) -> Result<(), Failure> {
+        // Before anything changes the worktree: the checks may rebuild the
+        // program this landing runs (ticket 0209).
+        if let Some(crew) = self.crew {
+            crate::handoff::keep_name(self.root, crew, &folder_name(&self.logs));
+        }
         self.abort_left()?;
         // Looked at again now the lock is held: a change made while it
         // waited is the user's, and a failure's cleanup would take it.

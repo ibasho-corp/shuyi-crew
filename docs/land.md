@@ -256,6 +256,25 @@ renumber tells whether the item took a number from `{fork}` to
 A project that names no `land` step rebases, runs `commands.checks` and
 lands.
 
+### The program it runs from
+
+In a project whose `shuyi-crew.ron` names `crew`, its own build of
+`shuyi-crew`, `land` runs from the build its checks may rebuild. Windows
+refuses to remove the last name of a running program, so there `land`
+first makes one more hard link to it, in the same folder,
+`<build>.land-<seconds>-<pid>` (ticket 0209): the checks replace the
+build as cargo does, and the landing runs on. The link takes no disk
+while the build is unchanged. A program can't remove its own last name,
+so each such landing removes the names earlier ones left, skipping one
+still in use: a worktree holds one at most, with no other landing running
+there. The build's folder is one git ignores, or the link would count as
+a change of the worktree.
+
+A link that can't be made stops nothing: `land` says why on standard
+error, with `crew.build`, the command that builds it by hand. None is
+made without `crew`, when the installed `shuyi-crew` is what runs, by
+`land --detached` or `land --break`, or on another system.
+
 ### Queued
 
 A `land` that finds the lock held changes nothing, writes `land-queued`
