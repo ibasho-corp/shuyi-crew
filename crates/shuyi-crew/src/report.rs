@@ -252,16 +252,20 @@ pub fn changed(root: &Path, target: &str, rev: &str) -> Result<Vec<String>, Stri
     Ok(paths)
 }
 
+/// Whether a footprint's `pattern` (a file, a folder ending `/`, or a
+/// glob) names `path`.
+pub fn covers(pattern: &str, path: &str) -> bool {
+    pattern == path
+        || (pattern.ends_with('/') && path.starts_with(pattern))
+        || (pattern.contains('*') && glob_matches(pattern, path))
+}
+
 /// Whether `path` is in the footprint: one of its paths (a file, a folder
 /// ending `/`, or a glob), or a path a resource of it covers, as the
 /// project's `resources` command lists it (`listed`).
 fn inside(path: &str, footprint: &Footprint, listed: &BTreeSet<String>) -> bool {
-    footprint.paths.iter().any(|p| {
-        let p = p.path.as_str();
-        p == path
-            || (p.ends_with('/') && path.starts_with(p))
-            || (p.contains('*') && glob_matches(p, path))
-    }) || footprint.resources.iter().any(|r| listed.contains(&r.id))
+    footprint.paths.iter().any(|p| covers(&p.path, path))
+        || footprint.resources.iter().any(|r| listed.contains(&r.id))
 }
 
 /// The report's bytes: `--file`'s, or those of the branch's own file in

@@ -56,7 +56,9 @@ turns long, and the worker reads it itself.
   (`SendMessage` in Claude Code, by the handle as it is), records the
   `coordinated` lines (a run `unreachable` for having no handle yet is
   asked again once, before the first edit: the handles are recorded
-  just after launch), and answers an `[shuyi-intent]` from a run of its
+  just after launch; one it lists as `waiting` only waits, is sent
+  nothing, and has its branch read for a shared file, ticket 0205), and
+  answers an `[shuyi-intent]` from a run of its
   course whose files overlap its own, as `shuyi-crew announce --step`
   says.
 - **Told of an overlap** (ticket 0126): the watcher saw another run
