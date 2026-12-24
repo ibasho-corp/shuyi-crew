@@ -18,8 +18,8 @@ now, and gets its own repository, `ibasho-corp/shuyi-studio`, later.
 
 Both came out of [Shuyi Engine](https://github.com/ibasho-corp/shuyi-engine),
 an open-source 2D game engine in Rust, whose own process they were first
-built for. The engine and the game Visions of Shuyi stay their first
-users; they don't depend on either.
+built for. The engine and a game stay their first users; they don't
+depend on either.
 
 ## Status
 
@@ -73,10 +73,10 @@ or conditions.
 ### Who owns it
 
 Shuyi Crew and Shuyi Studio belong to Nick Wentz personally. Their
-repository is hosted in the GitHub organization of Ibasho Corp., the
-company that makes Visions of Shuyi, for convenience only. That doesn't
-transfer their ownership, and gives Ibasho Corp. no rights in them
-beyond those the licenses above give everyone.
+repository is hosted in the GitHub organization of the company
+Ibasho Corp., for convenience only. That doesn't transfer their
+ownership, and gives Ibasho Corp. no rights in them beyond those the
+licenses above give everyone.
 
 ### The name
 
