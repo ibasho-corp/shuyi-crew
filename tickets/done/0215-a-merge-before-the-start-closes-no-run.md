@@ -190,7 +190,8 @@ a close the journal takes no `ended-unfinished` any more, so `kept` names
 
 The removal is in a file of its own, `removal.rs`: the folder is renamed
 aside (which Windows refuses while it is in use), emptied with its `.git`
-last, and moved back with its files when that fails.
+last, and moved back with its tracked files when that fails. On Unix a
+read-only folder in it is refused before anything is deleted.
 
 `fix who` and `fix wait` needed the rule beside `fix claim`: a claim made
 on such a branch read as landed at once.

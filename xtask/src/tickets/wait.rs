@@ -98,6 +98,9 @@ pub struct LandPr {
     /// `tickets/open/`: it wrote or changed them, and didn't finish them
     /// (ticket 0215).
     pub left_open: BTreeSet<String>,
+    /// Its merge commit couldn't be read here (it isn't on `main`), so what
+    /// it left open isn't known.
+    pub unread: bool,
 }
 
 impl LandPr {
@@ -157,7 +160,7 @@ pub fn settle(id: &str, done: bool, prs: &[LandPr]) -> Settled {
     // worked on, merged without landing it.
     let (added, theirs): (Vec<&LandPr>, Vec<&LandPr>) = theirs
         .into_iter()
-        .partition(|pr| pr.state == PrState::Merged && pr.left_open.contains(id));
+        .partition(|pr| pr.state == PrState::Merged && (pr.unread || pr.left_open.contains(id)));
     let merged = theirs.iter().find(|pr| pr.state == PrState::Merged);
     let open = theirs.iter().rev().find(|pr| pr.state == PrState::Open);
     let row = |state, pr: Option<&&LandPr>, why: String| Settled {
@@ -196,10 +199,12 @@ pub fn settle(id: &str, done: bool, prs: &[LandPr]) -> Settled {
         return row(State::Dropped, Some(pr), why);
     }
     if let Some(pr) = added.first() {
-        let why = format!(
-            "PR #{} merged with the ticket still open, no other PR yet",
-            pr.number
-        );
+        let how = if pr.unread {
+            "but its merge commit isn't on the fetched main"
+        } else {
+            "with the ticket still open, no other PR yet"
+        };
+        let why = format!("PR #{} merged {how}", pr.number);
         return row(State::Waiting, None, why);
     }
     row(State::Waiting, None, "no PR yet".to_owned())
@@ -357,8 +362,14 @@ fn poll(
         let Some(sha) = pr.merge_commit.as_deref().filter(|_| !theirs.is_empty()) else {
             continue;
         };
-        let args = ["ls-tree", "-r", "--name-only", sha, "--", "tickets/open"];
-        let open = Tickets::from_tree(&git(runner, root, &args)?).open;
+        // It may have merged since the fetch. One that can't be read stops
+        // no other ticket.
+        let open = open_at(runner, root, sha).or_else(|_| {
+            git(runner, root, &["fetch", "--quiet", "origin", "main"])?;
+            open_at(runner, root, sha)
+        });
+        pr.unread = open.is_err();
+        let open = open.unwrap_or_default();
         pr.left_open = theirs
             .into_iter()
             .filter(|id| open.contains(*id))
@@ -366,6 +377,12 @@ fn poll(
             .collect();
     }
     Ok((on_main, prs, slug))
+}
+
+/// The tickets in `tickets/open/` at the commit `sha`.
+fn open_at(runner: &dyn Runner, root: &Path, sha: &str) -> Result<BTreeSet<String>, String> {
+    let args = ["ls-tree", "-r", "--name-only", sha, "--", "tickets/open"];
+    Ok(Tickets::from_tree(&git(runner, root, &args)?).open)
 }
 
 /// `git <args>` in `dir`: its stdout, or why it failed.
@@ -429,6 +446,7 @@ pub fn parse_prs(lines: &str, slug: &str) -> Result<Vec<LandPr>, String> {
             state,
             title: row.title,
             left_open: BTreeSet::new(),
+            unread: false,
         });
     }
     Ok(prs)
@@ -685,8 +703,8 @@ fn read_state(
 /// pr view`). A change that leaves it open, or no change, listens again,
 /// at most once every [`MIN_INTERVAL`] seconds.
 /// Where `gh` has no `event listen`, it polls as [`wait_landed`] does.
-/// [`FAILURES`] failed tries in a row, or no pull request to watch, are
-/// [`Watched::Unknown`].
+/// [`FAILURES`] failed tries in a row, no pull request to watch, or one that
+/// merged with its ticket still open, are [`Watched::Unknown`].
 pub fn watch_own(
     root: &Path,
     options: &WatchOptions,
@@ -746,9 +764,26 @@ pub fn watch_own(
             Ok(ran) => Err(format!("`gh event listen` failed: {}", ran.stderr.trim())),
             Err(why) => Err(why),
         };
-        let state = heard.and_then(|()| read_state(runner, root, &slug, number));
+        let state = heard.and_then(|()| {
+            let state = read_state(runner, root, &slug, number)?;
+            // As [`settle`] has it: a merge that left the ticket open isn't
+            // its landing.
+            let left_open = match &state {
+                Watched::Landed(Some(sha)) => {
+                    git(runner, root, &["fetch", "--quiet", "origin", "main"])?;
+                    open_at(runner, root, sha)?.contains(id)
+                }
+                _ => false,
+            };
+            Ok((state, left_open))
+        });
         match state {
-            Ok(Watched::Unknown(still)) => {
+            Ok((_, true)) => {
+                return Watched::Unknown(format!(
+                    "PR #{number} merged with ticket {id} still open: its work isn't in"
+                ));
+            }
+            Ok((Watched::Unknown(still), _)) => {
                 failures = 0;
                 warn(&format!("open: {still}, listening again"));
                 let spent = clock.now().saturating_sub(started);
@@ -757,7 +792,7 @@ pub fn watch_own(
                     clock.sleep(rest);
                 }
             }
-            Ok(settled) => return settled,
+            Ok((settled, _)) => return settled,
             Err(why) => {
                 if let Some(out) = failed(&mut failures, &why, interval, clock, warn) {
                     return out;

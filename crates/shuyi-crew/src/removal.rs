@@ -5,9 +5,11 @@
 //! above it.
 //!
 //! So the worktree is moved aside first ([`ASIDE`]), in one rename: Windows
-//! refuses to rename a folder in use, and leaves it as it was. Only then is
-//! it emptied, its `.git` last. A failure after the move puts it back, the
-//! files already deleted written again from its index; a call killed after
+//! refuses to rename a folder in use, and leaves it as it was. Elsewhere a
+//! folder that can't be emptied is looked for before anything is deleted
+//! ([`stuck`]). Only then is it emptied, its `.git` last. Should that fail all
+//! the same, it is put back, the files already deleted written again from its
+//! index (one git ignores, a build's output, isn't in it); a call killed after
 //! the move is finished by the next one.
 
 use std::fs;
@@ -19,7 +21,7 @@ use crate::git;
 const ASIDE: &str = ".removing";
 
 /// Where `worktree` is moved to.
-fn aside_of(worktree: &Path) -> PathBuf {
+pub fn aside_of(worktree: &Path) -> PathBuf {
     let mut name = worktree.as_os_str().to_owned();
     name.push(ASIDE);
     PathBuf::from(name)
@@ -46,6 +48,7 @@ pub fn remove(root: &Path, worktree: &Path) -> Result<(), String> {
         return Err("it has no `.git` file, so git no longer knows it as a worktree".to_owned());
     }
     clean(worktree, false)?;
+    stuck(worktree)?;
     moved(root, worktree, &aside)?;
     finish(root, worktree, &aside)
 }
@@ -56,6 +59,8 @@ fn finish(root: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
         // Cut off in git's own last step: nothing else is left in it.
         return fs::remove_dir(aside).map_err(|e| format!("{}: {e}", aside.display()));
     }
+    // A move cut off between the rename and git's own record of it.
+    let _ = run(root, &["worktree", "repair", &aside.to_string_lossy()]);
     // Looked at again now that nobody works at its path: a file written
     // before the move is seen here.
     let removed = clean(aside, true)
@@ -67,7 +72,8 @@ fn finish(root: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
         });
     removed.map_err(|why| match put_back(root, worktree, aside) {
         Ok(()) => why,
-        Err(e) => format!("{why}; what is left is in {} ({e})", aside.display()),
+        Err(e) if aside.exists() => format!("{why}; what is left is in {} ({e})", aside.display()),
+        Err(e) => format!("{why}; {e}"),
     })
 }
 
@@ -79,19 +85,56 @@ fn put_back(root: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
     if !aside.join(".git").exists() {
         return Err("its `.git` is gone".to_owned());
     }
+    // Before the move, so a call killed here is finished by the next one. It
+    // writes only the files that are missing.
+    let restored = run(aside, &["checkout-index", "--all", "--quiet", "--index"]);
     moved(root, aside, worktree)?;
-    // It writes only the files that are missing.
-    run(worktree, &["checkout-index", "--all", "--quiet", "--index"])
+    restored.map_err(|e| format!("put back at {} without every file: {e}", worktree.display()))
+}
+
+/// Refuses `dir` when a folder in it can't be emptied: on Unix, one its
+/// owner may not write to or list. Windows refuses the rename instead.
+fn stuck(dir: &Path) -> Result<(), String> {
+    if cfg!(not(unix)) {
+        return Ok(());
+    }
+    let mut left = vec![dir.to_owned()];
+    while let Some(dir) = left.pop() {
+        let failed = |e: std::io::Error| format!("{} can't be read: {e}", dir.display());
+        if fs::symlink_metadata(&dir)
+            .map_err(failed)?
+            .permissions()
+            .readonly()
+        {
+            return Err(format!("{} is read-only", dir.display()));
+        }
+        for entry in fs::read_dir(&dir).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            if entry.file_type().map_err(failed)?.is_dir() {
+                left.push(entry.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Moves the worktree `from` to `to`, which mustn't be there: git would
-/// move it inside.
+/// move it inside. Git renames the folder, then records it: where the record
+/// fails, the folder is renamed back.
 fn moved(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
     if to.exists() {
         return Err(format!("{} is in the way", to.display()));
     }
-    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
-    run(root, &["worktree", "move", &from, &to])
+    let args = [from.to_string_lossy(), to.to_string_lossy()];
+    run(root, &["worktree", "move", &args[0], &args[1]]).map_err(|why| {
+        if from.exists() || !to.exists() {
+            return why;
+        }
+        match fs::rename(to, from) {
+            Ok(()) => why,
+            Err(e) => format!("{why}; it is in {} ({e})", to.display()),
+        }
+    })
 }
 
 /// Refuses the worktree at `dir` when it holds changes: any, or, once
@@ -227,6 +270,24 @@ mod tests {
 
         moved(&root, &worktree, &aside).unwrap_or_else(|e| panic!("{e}"));
         fs::remove_dir_all(aside.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(remove(&root, &worktree), Ok(()));
+        assert!(!worktree.exists() && !begun(&worktree));
+        assert_eq!(registered(&root), 1);
+        done(&root);
+    }
+
+    // Renamed with git's record of it not written: ended by the next call,
+    // or put back whole.
+    #[test]
+    fn a_folder_moved_without_gits_record_is_still_removed() {
+        let (root, worktree) = repository("unrecorded");
+        let aside = aside_of(&worktree);
+        fs::rename(&worktree, &aside).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(aside.join("new.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
+        assert!(remove(&root, &worktree).is_err());
+        fs::remove_file(worktree.join("new.txt")).unwrap_or_else(|e| panic!("{e}"));
+        whole(&worktree);
+        fs::rename(&worktree, &aside).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(remove(&root, &worktree), Ok(()));
         assert!(!worktree.exists() && !begun(&worktree));
         assert_eq!(registered(&root), 1);

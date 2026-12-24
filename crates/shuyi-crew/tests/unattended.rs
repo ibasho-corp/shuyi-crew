@@ -1019,6 +1019,9 @@ fn a_removal_that_fails_leaves_the_worktree_whole() {
     let dir = folder("whole");
     let (_, two) = closed_at_their_merge(&dir);
     let held = two.join("fp");
+    // A file git ignores, which it couldn't write again.
+    write(&dir, ".git/info/exclude", "cache\n");
+    write(&two, "cache", "kept\n");
     #[cfg(windows)]
     let open = fs::File::open(held.join("0001.json")).unwrap_or_else(|e| panic!("{e}"));
     #[cfg(unix)]
@@ -1035,7 +1038,7 @@ fn a_removal_that_fails_leaves_the_worktree_whole() {
     #[cfg(unix)]
     mode(0o755);
     assert_eq!(items_of(&next["removed"]), none(), "{next}");
-    assert!(held.join("0001.json").is_file());
+    assert!(held.join("0001.json").is_file() && two.join("cache").is_file());
     is_whole(&two);
     let why = row(&next["kept"], "0002")["why"]
         .as_str()

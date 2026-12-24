@@ -1337,11 +1337,16 @@ fn at_work(events: &[Event], worktree: &str) -> Option<String> {
             id = start.id
         ));
     }
-    match shuyi_crew::process::running_in(Path::new(worktree)) {
-        Ok(None) => None,
-        Ok(Some(pid)) => Some(format!("the process {pid} runs in it")),
-        Err(e) => Some(format!("{e}, so whether one runs in it isn't known")),
-    }
+    // Where a removal cut off left it, too: that is what would be emptied.
+    let worktree = Path::new(worktree);
+    [worktree, &crate::removal::aside_of(worktree)]
+        .into_iter()
+        .filter(|dir| dir.is_dir())
+        .find_map(|dir| match shuyi_crew::process::running_in(dir) {
+            Ok(None) => None,
+            Ok(Some(pid)) => Some(format!("the process {pid} runs in it")),
+            Err(e) => Some(format!("{e}, so whether one runs in it isn't known")),
+        })
 }
 
 /// Whether the journal says the last session of `start`'s run ended: a

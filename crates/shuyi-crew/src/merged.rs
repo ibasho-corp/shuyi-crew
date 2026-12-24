@@ -473,7 +473,9 @@ fn unproved(
             continue;
         }
         let from = run.from.as_deref();
-        if came == CameIn::OwnLine {
+        if let Some(no_time) = undated(std::slice::from_ref(&run), prs).pop() {
+            found.untold.push(no_time);
+        } else if came == CameIn::OwnLine {
             let why = "its tip is on main's own line, where git keeps no merge's time";
             found.untold.push((run, why));
         } else if run.waits
@@ -665,6 +667,25 @@ mod tests {
         }];
         assert_eq!(unmerged(&waits, &[at("a1", Some(99))]).len(), 0);
         assert_eq!(unmerged(&waits, &[at("a1", Some(101))]).len(), 1);
+    }
+
+    // By `land.pr_state`, `gh`'s list has the tip merged at no time: told,
+    // and the wait isn't over.
+    #[test]
+    fn a_wait_whose_tip_merged_at_no_time_is_not_over() {
+        let waits = Run {
+            waits: true,
+            ..run("E1", "t0211", "a1")
+        };
+        let prs = [EndedPr {
+            merged_at: None,
+            ..pr("t0211", "a1")
+        }];
+        let mut found = Found::default();
+        let runs = vec![(waits, CameIn::Not)];
+        unproved(Path::new("."), "main", runs, &prs, &mut found);
+        assert_eq!((found.untold.len(), found.over.len()), (1, 0));
+        assert_eq!(found.merged.len(), 0);
     }
 
     #[test]

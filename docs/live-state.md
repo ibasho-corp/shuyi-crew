@@ -191,8 +191,10 @@ Each line is a JSON object, its schema
   `kept` with why, and the next step looks again. A worktree with changes, a
   locked one and one in use are kept too. The removal is whole or not at
   all: the folder is renamed to `<worktree>.removing` first, which Windows
-  refuses while it is in use, then emptied, its `.git` last; one that fails
-  is moved back with its files, and one cut off is ended by the next step.
+  refuses while it is in use, then emptied, its `.git` last; elsewhere a
+  read-only folder in it is refused before anything is deleted. One that
+  fails all the same is moved back with its tracked files, and one cut off
+  is ended by the next step.
 - **A landed run's kept claims are no run at work** (ticket 0183): a
   branch whose last run landed, with no start and no claim since, isn't
   among `status`'s running runs and pairs with no run for `conflict` or

@@ -14,6 +14,7 @@ fn pr(number: u32, branch: &str, state: PrState, title: &str) -> LandPr {
         merge_commit: (state == PrState::Merged).then(|| format!("sha{number}")),
         title: title.to_owned(),
         left_open: BTreeSet::new(),
+        unread: false,
     }
 }
 
@@ -113,6 +114,14 @@ fn a_merge_that_left_the_ticket_open_has_not_landed_it() {
     let s = settle("0211", false, std::slice::from_ref(&added));
     assert_eq!((s.state, s.pr), (State::Waiting, None));
     assert!(s.why.contains("PR #171 merged with the ticket still open"));
+
+    let unread = LandPr {
+        unread: true,
+        ..pr(172, "t0211-side", PrState::Merged, "[0211] Side by side")
+    };
+    let s = settle("0211", false, &[unread]);
+    assert_eq!((s.state, s.pr), (State::Waiting, None));
+    assert!(s.why.contains("isn't on the fetched main"), "{s:?}");
 
     let work = |state| pr(180, "t0211-side", state, "[0211] Side by side");
     let s = settle("0211", false, &[added.clone(), work(PrState::Open)]);
@@ -336,7 +345,9 @@ impl Runner for Script {
         Ok(match (program, args.first().copied()) {
             ("git", Some("remote")) => ok("https://github.com/o/r.git\n"),
             // The merge moved the ticket out of `tickets/open/`.
-            ("git", Some("ls-tree")) if args.contains(&"def456") => ok(""),
+            ("git", Some("ls-tree")) if args.iter().any(|a| ["def456", "abc123"].contains(a)) => {
+                ok("")
+            }
             ("git", _) => ok("tickets/open/0113-quiet.md\n"),
             ("gh", Some("api")) => {
                 let prs = next(&self.prs, "PR list");
@@ -419,6 +430,16 @@ fn watch_own_reads_the_state_again_when_a_listen_times_out() {
     let (out, warnings) = watch(&gh, &FakeClock::default());
     assert_eq!(out.line(), "landed abc123");
     assert!(warnings.is_empty(), "a timeout is no failure: {warnings:?}");
+}
+
+// Ticket 0215: the event path asks what `settle` does.
+#[test]
+fn watch_own_is_unknown_for_a_merge_that_left_its_ticket_open() {
+    let merged = r#"{"state":"MERGED","mergeCommit":{"oid":"left"}}"#;
+    let gh = script(&[OWN_OPEN], vec![ok("")], &[merged]);
+    let (out, _) = watch(&gh, &FakeClock::default());
+    assert_eq!(out.code(), EXIT_UNKNOWN);
+    assert!(out.line().contains("ticket 0113 still open"), "{out:?}");
 }
 
 #[test]
