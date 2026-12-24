@@ -41,6 +41,7 @@
     { "$ref": "#/$defs/denied" },
     { "$ref": "#/$defs/detached-start" },
     { "$ref": "#/$defs/detached-finish" },
+    { "$ref": "#/$defs/pull-requests" },
     { "$ref": "#/$defs/report" },
     { "$ref": "#/$defs/problem" },
     { "$ref": "#/$defs/resolved" },
@@ -445,6 +446,32 @@
         "call": { "enum": ["land"] },
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "code": { "type": ["integer", "null"] }
+      }
+    },
+    "pull-requests": {
+      "description": "The watcher answered for the course's open pull requests (ticket 0185): one into the base merged or closed, the base moved, or a verdict went from ready to not ready or back. Written before it is printed. With `prs` empty it wakes nobody, and keeps `base` and `seen` for the next look.",
+      "required": ["kind", "prs"],
+      "properties": {
+        "kind": { "const": "pull-requests" },
+        "base": { "type": "string", "description": "The base's tip on `origin` as last read." },
+        "seen": { "type": "string", "description": "When the last ended pull request the host listed ended; empty when it listed none, absent while its list was never read." },
+        "ended": { "type": "array", "items": { "type": "string" }, "description": "What ended since the event before: `#161 merged` or `#161 closed`." },
+        "moved": { "type": "boolean", "description": "Whether the base's tip moved since the event before; left out when it didn't." },
+        "prs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "branch", "verdict", "line"],
+            "properties": {
+              "item": { "type": "string" },
+              "branch": { "type": "string" },
+              "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
+              "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
+              "line": { "type": "string", "maxLength": 300, "description": "As `shuyi-crew pr` prints it." },
+              "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." }
+            }
+          }
+        }
       }
     },
     "problem": {

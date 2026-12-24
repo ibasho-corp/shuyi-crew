@@ -220,56 +220,55 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `shuyi-crew pr` never says `ready` with any of these open, each
+- [x] `shuyi-crew pr` never says `ready` with any of these open, each
       saying what: a failed check run, a failed commit status, a
       pending check run, a pending commit status, a review asked for
       and not delivered, an unresolved review thread, a draft, a
       conflict, no check reported yet, a worker still active, a worker
       that has not handed back, a command that failed (a test each).
-- [ ] With all of them closed it says `ready`.
-- [ ] The 2026-12-21 case as one test: green and handed back says
+- [x] With all of them closed it says `ready`.
+- [x] The 2026-12-21 case as one test: green and handed back says
       `ready`; a review is then asked for, with no status showing yet,
       and the next call says `waiting`, as does the call with the
       status pending; the watcher prints one line for the change.
-- [ ] The line is at most 300 bytes; with no merge, close or move of
+- [x] The line is at most 300 bytes; with no merge, close or move of
       the base, the watcher adds one line per change between ready and
       not ready and none otherwise.
-- [ ] **The 2026-12-23 case as one test:** two ready pull requests of
+- [x] **The 2026-12-23 case as one test:** two ready pull requests of
       the course, one merges, the other's verdict stays `ready`: the
       watcher ends by itself with the head line and `ready` for the
       other, and no other command is run.
-- [ ] The same when what merged is no item of the course, when a pull
+- [x] The same when what merged is no item of the course, when a pull
       request closes unmerged, and when the base moves with none known
       (a test each); with no other course pull request open, no wake.
-- [ ] A pull request that now conflicts is reported as `needs a fix`,
+- [x] A pull request that now conflicts is reported as `needs a fix`,
       naming the conflict, beside one that is still ready: one line each.
-- [ ] A verdict read while mergeability is `UNKNOWN`, or worked out for
+- [x] A verdict read while mergeability is `UNKNOWN`, or worked out for
       the older base, is never `ready`. One that settles within 90 s is
       reported once, settled; one that doesn't is reported as `waiting`,
       and its settled answer wakes once more, also when it is not ready
       (a test each, on a fake clock).
-- [ ] Two merges close together give one report, on the newer base,
+- [x] Two merges close together give one report, on the newer base,
       naming both.
-- [ ] **A conductor restarted between the merge and the report:** the
+- [x] **A conductor restarted between the merge and the report:** the
       watcher is stopped after the merge, before it printed. The first
       `status`, and the first `step`, each print the other pull
       request's fresh verdict; a new watcher reports the merge at once;
       and a report journaled but never printed is printed by the next
       `watch --until-event --after E<n>` (a test each). Two watchers
       write one event.
-- [ ] Checks older than the base's tip, with no conflict, give `ready`
+- [x] Checks older than the base's tip, with no conflict, give `ready`
       with the note naming the merge; with checks run since, no note;
       where the host says `BEHIND`, `needs a fix` (a test each).
-- [ ] No store lock is held while the verdicts are read or settle.
-- [ ] With 0134 in: an exit of a fake `land.pr_wait` makes the watcher
+- [x] No store lock is held while the verdicts are read or settle.
+- [ ] ~~With 0134 in: an exit of a fake `land.pr_wait` makes the watcher
       read the verdict before the next `--every`, with one listener per
-      pull request; a change the listener never reports (a commit
-      status) is still heard at the next timed read (a test each). If
-      0134 isn't in, this line moves to it.
-- [ ] The conduct skill says the rules above, the relay in the same
+      pull request; a change the listener never reports is still heard at
+      the next timed read.~~ (not done: moved to 0134, which isn't in)
+- [x] The conduct skill says the rules above, the relay in the same
       turn and the first call after a compaction among them;
       `xtask/tests/skills.rs` pins each.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -287,6 +286,40 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, a `Follow-ups:`
-line and a `Guard:` line.)*
+Done as the Scope says: `land.pr_ready`, `shuyi-crew pr <item>`, this
+repository's `cargo xtask tickets pr-ready <branch>`, the watcher's
+`pull-requests` event, the lines in `step` and `status`, and the skill.
+
+What a reader wouldn't expect:
+
+- **A second line, `settling`**, in `land.pr_ready`'s answer: Shuyi Crew
+  can't tell from a reason that a `pending` waits only on the host.
+- **Naming `land.pr_ready` turns all of it on.** A project without it gets
+  no lines, no event and no new wake.
+- **Git settles a conflict, not GitHub.** On 2026-12-23 GitHub called #165
+  a conflict twice when git merged it cleanly, so an answer of GitHub's
+  that isn't for the base's tip, or is `CONFLICTING`, is checked by a
+  merge in memory: a conflict is a fix at once, a clean merge `settling`.
+- **A review refused at CodeRabbit's limit counts as answered**, since
+  `AGENTS.md` rule 10 forbids asking again. A skipped CodeRabbit check
+  alone is not "a check reported": it shows before the code's own.
+- **The first `ready` of a pull request wakes the conductor too**: one
+  never seen counts as not ready.
+- **The first look journals an event with no line**, which wakes nobody,
+  so the next watcher has a base to compare with.
+- The pull requests' lines have a bound of their own beside the step's
+  prose, so launches never push them out.
+- The integration tests are all in `tests/ready.rs`, on one fixture with a
+  stand-in `gh` (`SHUYI_CREW_GH`); the settling is tested on a fake clock
+  in `src/ready.rs`.
+
+@@SEEN@@
+
+Follow-ups: 0134 (its listener makes the verdicts read sooner: the
+criterion is there now).
+
+Guard: `a_merge_ends_the_watcher_with_a_line_for_the_other_pull_request`
+and `a_restart_between_the_merge_and_the_report_loses_nothing`
+(`crates/shuyi-crew/tests/ready.rs`), `a_review_asked_for_is_waited_for_until_it_is_delivered`
+(`xtask/src/tickets/ready.rs`), and the skill's phrases in
+`xtask/tests/skills.rs`.

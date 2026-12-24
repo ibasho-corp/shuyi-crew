@@ -467,6 +467,13 @@ A suggested plan; say where order matters and why.
       on one whose cell isn't `Known`, a step after a session ended
       without usage says "usage missing: 1", and no longer once it is
       journaled (a test).
+- [ ] Moved here from 0185: where `land.pr_wait` is named, each exit of
+      it also makes the watcher read the pull requests' verdicts at once
+      (`Watching::pass` in `crates/shuyi-crew/src/ready.rs`), before the
+      next `--every`, with one listener per pull request; a change the
+      listener never reports (a commit status) is still heard at the next
+      timed read (a test each). This repository's `land.pr_wait` listens
+      for the six event types 0185's Context lists.
 - [ ] The conduct skill, its `journal-events.md`, the worker's brief
       and `work-ticket` step 6 say the course's watcher hears a merge
       and the conductor runs nothing for one; `xtask/tests/skills.rs`

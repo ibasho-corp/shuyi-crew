@@ -23,7 +23,10 @@
 //! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
 //!   feature in a minor, a breaking change in a major;
 //! - Nick's desktop-first rule (ticket 0164), in `AGENTS.md`: Codex and
-//!   Grok Build tickets wait for his word.
+//!   Grok Build tickets wait for his word;
+//! - the merge verdict (ticket 0185): the conductor says a pull request is
+//!   ready only on `shuyi-crew pr`, and relays the watcher's lines after a
+//!   merge in the same turn.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -410,4 +413,48 @@ fn a_forbidden_phrase_is_named_with_its_file_and_the_ticket() {
                 .to_owned()
         ]
     );
+}
+
+/// The rules of ticket 0185, each on a page of the conduct skill.
+const VERDICT: [(&str, &str); 9] = [
+    (
+        CONDUCT,
+        "run `shuyi-crew pr <item>` in the same turn, right before the message, and say it only on `ready`",
+    ),
+    (
+        CONDUCT,
+        "Never judge it from checks, comments or reviews you read yourself, nor from an earlier answer",
+    ),
+    (CONDUCT, "withdraw the ask in one line"),
+    (
+        CONDUCT,
+        "Tell the user each of them **in the same turn**, unasked, \"still ready\" too",
+    ),
+    (
+        CONDUCT,
+        "those lines are a fresh verdict, so run no `pr` for them",
+    ),
+    (
+        CONDUCT,
+        "the lines of your first `status` or `step` after a compaction or a restart",
+    ),
+    (CONDUCT, "Its checks ran before #161 and did not run again."),
+    (
+        EVENTS,
+        "| `pull-requests` (the watcher answered for the course's open pull requests; ticket 0185) |",
+    ),
+    (EVENTS, "Tell the user each line in the same turn"),
+];
+
+/// The conduct skill's page on each event.
+const EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
+
+#[test]
+fn the_conductor_says_ready_only_on_crews_verdict_and_relays_a_merges_lines() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (file, phrase) in VERDICT {
+        let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let lost = missing(file, &text, &[(phrase, "ticket 0185")]);
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
+    }
 }

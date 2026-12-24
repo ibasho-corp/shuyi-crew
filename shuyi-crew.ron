@@ -33,6 +33,9 @@
     )),
     land: (
         to: PullRequest,
+        // Whether a run's pull request can be merged now, for `shuyi-crew
+        // pr`, the watcher, `step` and `status` (ticket 0185).
+        pr_ready: Some("cargo xtask tickets pr-ready {branch}"),
     ),
     // `shuyi-crew` here runs this checkout's own build, so each worktree
     // runs the code it is changing (ticket 0115, docs/shuyi-crew-ron.md).

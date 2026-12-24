@@ -14,6 +14,8 @@
 //! - [`wait`]: `wait-landed`, which returns when named tickets land or
 //!   are dropped, for a session that waits on an overlap (ticket 0076),
 //!   and `watch-own`, a session's watch on its own pull request (0113).
+//! - [`mod@ready`]: `pr-ready`, whether a branch's pull request can be
+//!   merged now, for `shuyi-crew pr` (ticket 0185).
 //!
 //! A ticket's footprint is its writer's estimate, read from the
 //! `**Touches:**` line of its Scope: the files, folders or globs it
@@ -28,6 +30,7 @@ use serde_json::{Value, json};
 use crate::ticket::Hold;
 use crate::ticket_lint::{self, Ticket};
 
+pub mod ready;
 pub mod sessions;
 pub mod wait;
 

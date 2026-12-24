@@ -30,7 +30,10 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 10] = [
+pub const ACTS_ON: [&str; 11] = [
+    // The course's open pull requests answered for (ticket 0185); one with
+    // no line in it is the watcher's own note ([`after`]).
+    "pull-requests",
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -65,6 +68,7 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             // A problem that holds nothing is noted for the end report,
             // from the journal: it needs nothing of the conductor now.
             Kind::Problem { blocking, .. } => *blocking,
+            Kind::PullRequests { prs, .. } => !prs.is_empty(),
             _ => true,
         })
         .filter(|e| {
@@ -125,12 +129,46 @@ pub fn wake_lines(events: &[&Event]) -> Result<Vec<String>, String> {
         events.first().map_or("", |e| e.id.as_str()),
         events.last().map_or("", |e| e.id.as_str()),
     );
-    Ok(vec![format!(
+    let mut lines = vec![format!(
         "{} events from {first} to {last}, more than {WAKE_LINES} to print: {}; each is in \
          `shuyi-crew journal`",
         events.len(),
         counts.join(", ")
-    )])
+    )];
+    // What the conductor owes the user at once is never a count.
+    lines.extend(pull_requests(events));
+    Ok(lines)
+}
+
+/// The course's open pull requests as `events` leave them (ticket 0185):
+/// what merged or closed, then each one's last line.
+fn pull_requests(events: &[&Event]) -> Vec<String> {
+    let (mut ended, mut moved) = (Vec::new(), false);
+    let mut last: Vec<crate::store::PrLine> = Vec::new();
+    for e in events {
+        if let Kind::PullRequests {
+            ended: more,
+            moved: again,
+            prs,
+            ..
+        } = &e.kind
+        {
+            ended.extend(more.iter().cloned());
+            moved |= again;
+            // A merge's or a close's lines are every one still open: one
+            // said before and not among them is the one that ended.
+            if *again || !more.is_empty() {
+                last.clear();
+            }
+            for pr in prs {
+                last.retain(|l| l.branch != pr.branch);
+                last.push(pr.clone());
+            }
+        }
+    }
+    let mut lines: Vec<String> = crate::ready::head(&ended, moved).into_iter().collect();
+    lines.extend(crate::ready::prose(&last));
+    lines
 }
 
 /// What `--until-event --prose` prints of `events` (ticket 0122), the
@@ -147,11 +185,17 @@ pub fn wake_prose(events: &[&Event]) -> Vec<String> {
 pub fn wake_prose_in(events: &[&Event], bytes: usize) -> Vec<String> {
     let last = events.last().map_or("", |e| e.id.as_str());
     let next = format!("Handled through {last}: the next watcher is `--after {last}`.");
+    // The pull requests' lines have a bound of their own (ticket 0185).
+    let prs = pull_requests(events);
+    let events: Vec<&&Event> = events
+        .iter()
+        .filter(|e| !matches!(e.kind, Kind::PullRequests { .. }))
+        .collect();
     let lines: Vec<String> = events.iter().map(|e| said(e)).collect();
     let left = bytes.saturating_sub(next.len() + 1);
     let mut said = crate::prose::bounded_in(lines, left, || {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for e in events {
+        for e in &events {
             *counts.entry(kind_of(e)).or_default() += 1;
         }
         vec![format!(
@@ -161,6 +205,7 @@ pub fn wake_prose_in(events: &[&Event], bytes: usize) -> Vec<String> {
             crate::prose::counted(&counts)
         )]
     });
+    said.extend(prs);
     said.push(next);
     said
 }
