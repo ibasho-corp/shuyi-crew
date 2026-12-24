@@ -196,7 +196,8 @@ last, and moved back with its files when that fails.
 on such a branch read as landed at once.
 
 With this branch's tests on `main`'s sources, the six new tests that run the
-program fail. The whole suite ran on GitHub, not here: the machine is shared.
+program fail. Only the tests near the change ran here, as the machine is
+shared: the whole suite is GitHub's to run.
 
 Guard: `a_merge_from_before_the_start_closes_no_run_and_its_own_does` and
 `a_run_fast_forwarded_to_a_newer_main_is_not_closed` (`tests/course.rs`);

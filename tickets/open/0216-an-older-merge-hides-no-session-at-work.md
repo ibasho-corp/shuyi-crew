@@ -35,6 +35,9 @@ while it was worked, neither in its Scope:
 
 Both were read in the code, not seen to fail.
 
+**Ready on landing:** it reuses the reads 0215 adds, and waits on nothing
+else.
+
 ## Nick input
 
 `None.`
