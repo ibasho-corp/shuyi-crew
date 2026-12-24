@@ -1628,15 +1628,23 @@ pub fn release_holder(
     let own = writer.branch.as_deref() == Some(holder);
     // Nor of a landed one: its work is in, its worktree there or not.
     let landed = landed(&store.events()?).contains(holder);
-    let mut pick = Pick::All;
+    // What was read above may be old by the time the claims are marked: only
+    // the user's word, its own branch or a run seen gone takes them all. A
+    // landed branch is read again then, and one that held nothing has none
+    // to give.
+    let mut pick = if force.is_none() && !own {
+        Pick::Landed
+    } else {
+        Pick::All
+    };
     if force.is_none() && !own && !(landed && here.is_empty()) {
         let unreadable = if let Some(c) = here.first() {
             match gone(root, holder, &c.worktree) {
-                Ok(Some(_)) => None,
-                Ok(None) if landed => {
-                    pick = Pick::Landed;
+                Ok(Some(_)) => {
+                    pick = Pick::All;
                     None
                 }
+                Ok(None) if landed => None,
                 Ok(None) => Some(format!(
                     "`{holder}` is {LIVE} ({}), and a run at work looks the same \
                      as one whose chat crashed. Its claims are kept.",
@@ -1687,16 +1695,7 @@ pub fn release_holder(
         notes.push(kept_note(holder, freed.kept));
     }
     let report = if freed.claims == 0 && freed.refs == 0 {
-        let mut holders: Vec<String> = claims.iter().map(|c| c.branch.clone()).collect();
-        holders.extend(on_origin.iter().flatten().filter_map(|r| r.holder.clone()));
-        holders.sort();
-        holders.dedup();
-        let listed = if holders.is_empty() {
-            "nobody holds a claim".to_owned()
-        } else {
-            let names: Vec<String> = holders.iter().map(|h| format!("`{h}`")).collect();
-            format!("the holders are {}", names.join(", "))
-        };
+        let listed = holders(&claims, on_origin.as_deref().unwrap_or_default());
         format!(
             "`{holder}` holds no claim here or on {}; {listed}",
             refs::REMOTE
@@ -1705,6 +1704,19 @@ pub fn release_holder(
         released(holder, &freed)
     };
     Ok((report, notes))
+}
+
+/// Who holds a claim, by `claims` here and the refs `on_origin`.
+fn holders(claims: &[Claim], on_origin: &[OriginRef]) -> String {
+    let mut holders: Vec<String> = claims.iter().map(|c| c.branch.clone()).collect();
+    holders.extend(on_origin.iter().filter_map(|r| r.holder.clone()));
+    holders.sort();
+    holders.dedup();
+    if holders.is_empty() {
+        return "nobody holds a claim".to_owned();
+    }
+    let names: Vec<String> = holders.iter().map(|h| format!("`{h}`")).collect();
+    format!("the holders are {}", names.join(", "))
 }
 
 /// What a refusal to free a live run tells the agent to do instead.

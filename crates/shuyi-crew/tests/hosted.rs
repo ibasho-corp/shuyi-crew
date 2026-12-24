@@ -1108,3 +1108,46 @@ fn append(c: &Course, event: &Value) {
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
     fs::write(&path, format!("{text}{event}\n")).unwrap_or_else(|e| panic!("{e}"));
 }
+
+/// `release --holder` of a landed branch reads `origin` for a while: a run
+/// started on that branch meanwhile keeps what it claims.
+#[test]
+fn a_run_started_while_a_landed_branch_is_released_keeps_its_claims() {
+    let c = Course::new("restarted", 1, "1", &hears());
+    c.ok(&["journal", "finish", "0001", "landed", "--branch", "t0001-x"]);
+    // The first read of `origin` waits, once, until it is told to go on.
+    write(
+        &c.dir,
+        "slow.sh",
+        "if mkdir asked 2>/dev/null; then n=0\nuntil [ -e go ] || [ $n -ge 500 ]; do\n\
+         n=$((n+1))\nsleep 0.1\ndone; fi\nexec git-upload-pack \"$@\"\n",
+    );
+    let slow = c.dir.join("slow.sh").to_string_lossy().replace('\\', "/");
+    git(
+        &c.dir,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            &format!("sh '{slow}'"),
+        ],
+    );
+    let release = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["release", "--holder", "t0001-x"])
+        .current_dir(&c.dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    until("origin asked", || c.dir.join("asked").exists());
+    let at = c.worktree("0001");
+    // Nothing exclusive: no ref on `origin` says somebody is at work.
+    write(&at, "resources.json", r#"{"resources":[]}"#);
+    c.ok_in(&at, &["journal", "start", "0001", "--session", "again"]);
+    c.acked_in(&at, &["claim", "0001.txt"]);
+    let held = c.held("0001");
+    assert!(held >= 1, "{}", c.claims());
+    write(&c.dir, "go", "");
+    let out = release.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(c.held("0001"), held, "{out:?}");
+    assert_eq!(c.of_kind("release").len(), 0, "{out:?}");
+}
