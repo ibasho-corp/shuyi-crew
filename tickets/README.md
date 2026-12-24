@@ -39,7 +39,8 @@ and the PR moves the ticket from `open/` to `done/`. The form is
 id: "0001"
 title: Short imperative title
 type: feature        # feature | infra | decision | bug | research
-milestone: "0.3.0"
+change: feature      # optional: fix | feature | breaking (*Releases*)
+milestone: "0.4.0"   # the release it ships in, or a name such as Later
 model: opus-5.6 / gpt-6.1-sol    # the Claude / OpenAI pair, as Shuyi Engine's
 effort: medium       # low | medium | high | xhigh | max
 status: todo         # todo | in-progress | blocked | done
@@ -48,6 +49,38 @@ nick_input: none     # none | decision | setup | sign-off
 completed:           # YYYY-MM-DD when done
 ---
 ```
+
+A release ticket has one more, `release: "0.4.0"`, the version it
+publishes.
+
+## Releases
+
+Polish and fixes ship in a patch release, features in a minor, breaking
+changes in a major, and there is no major until Nick declares 1.0
+(Nick, 2026-12-20; ticket 0164). `change` names a ticket's kind:
+
+- `fix`: a bug, a polish, a doc or a process fix;
+- `feature`: new behaviour, a new command, a new option;
+- `breaking`: a removed or changed interface a user relies on.
+
+Without the field, `type` says it: a `bug` is a `fix`, every other type
+a `feature`. So a `feature`, `infra` or `research` ticket that only
+polishes, or changes only how this repository works, says `change: fix`.
+
+The ticket lint holds each open ticket to it:
+
+- a `milestone` that is a version fits the ticket's `change`: a `fix` in
+  X.Y.Z with Z above 0, a `feature` in X.Y.0. A milestone that is a name
+  (`Later`, `Engine: studio`) isn't read;
+- a `breaking` ticket has a name as its milestone, and no ticket releases
+  a major, until Nick's decision of 1.0 is in `docs/decisions.md`;
+- a release ticket's `blocked_by` names only tickets whose milestone is
+  its `release` and whose `change` fits it: a patch waits on no feature,
+  a minor on no fix. Another repository's ticket, or one not yet written,
+  isn't read.
+
+What a minor can't ship without is part of its feature, whatever it
+repairs: it says `change: feature`.
 
 ## Blockers
 

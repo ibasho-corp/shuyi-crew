@@ -14,6 +14,16 @@ Those pins lag on purpose ("game on crew v1 engine on crew v50 crew on
 v100 at head", Nick, 2026-12-12). **No step of a release waits for a
 project to move its pin**, and a project moves its pin when it chooses.
 
+## Which release takes which change
+
+Polish and fixes ship in a patch release, features in a minor, breaking
+changes in a major, and there is no major until Nick declares 1.0
+(ticket 0164). Each ticket's `change` says its kind, and its `milestone`
+the release. A release has a ticket with `release: "<version>"`, whose
+`blocked_by` names only that release's own tickets; the ticket lint
+checks all three (`tickets/README.md`, *Releases*). A release waits only
+on the tickets that change a published crate or the Studio it ships.
+
 ## The order of a release
 
 1. **The version and the changelog.** One PR sets the shared version in

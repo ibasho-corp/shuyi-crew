@@ -2,7 +2,10 @@
 id: "NNNN"
 title: Short imperative title
 type: feature
-milestone: "0.3.0"
+# change: fix | feature | breaking; without it, a bug is a fix and any other type a feature
+# milestone: the next patch for a fix, the next minor for a feature, or a name such as Later
+milestone: Later
+# release: "X.Y.Z", only on a release ticket: the version it publishes
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

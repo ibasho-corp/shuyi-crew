@@ -2,6 +2,7 @@
 id: "0187"
 title: "One bounded measurement on Nick's machine records what a worker of this repository really takes in memory, phase by phase, alone and beside others, and shuyi-crew.ron's session need is set from it"
 type: research
+change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium

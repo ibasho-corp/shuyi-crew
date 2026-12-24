@@ -202,6 +202,11 @@ degrades to the CLI's own check, never to no check.
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the
    watcher runs.
+   **A course for a release takes only that release's kind of change**
+   (ticket 0164), unless the project's own rules differ: polish and fixes
+   ship in a patch release, features in a minor, breaking changes in a
+   major. A polish or fix found while it runs goes under the next patch
+   release, not into the course, unless it blocks the release.
    **The user adds a ticket while the course runs** (ticket 0120): add
    it, never set the course again. A sub-agent writes it, off the thread
    ([`references/off-thread.md`](references/off-thread.md), *A ticket the
