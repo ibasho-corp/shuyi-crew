@@ -96,7 +96,8 @@ the conducting, so it stays fast and its compactions are rare:
   turn with none of the four (a worker waiting on its own background
   work, a peer's message, a worker's progress, a launch, a landing the
   user needn't act on) does its calls and ends with no message at all,
-  not even "nothing new".
+  not even "nothing new". Where the harness asks for some text, use its
+  own no-reply tool if the session offers one, else the shortest reply.
 - **A pull request is ready only when Crew says so** (ticket 0185):
   - Before you tell the user that one can be merged, run `shuyi-crew pr
     <item>` in the same turn, right before the message, and say it only
@@ -265,7 +266,8 @@ degrades to the CLI's own check, never to no check.
    plain words; tell the user that line when it slows or pauses the run.
    No budget question is asked: the runs use the user's subscription.
 3. **Start each item: `step` does it, safe to repeat** (ticket 0102).
-   `shuyi-crew step --harness <h> --prose` (or the end
+   `shuyi-crew step --prose` (the course keeps the harness its first call
+   gave, ticket 0134; or the end
    of the watcher's or `course`'s output) prints its prose: a line
    naming the file its whole `shuyi-crew/step/v1` answer is in
    (`crates/shuyi-crew/schemas/step.v1.json`; never read it into this
@@ -357,8 +359,9 @@ degrades to the CLI's own check, never to no check.
      in the graph, a word the harness doesn't know, git's refusal): stop
      that item, and say so; never guess an argument or take the
      harness's default.
-   - **`kept`**: a landed item's worktree git wouldn't remove: note it
-     for the end report; the next step tries again.
+   - **`kept`**: a landed item's worktree git wouldn't remove, which the
+     next step tries again, or its branch, when a commit on it was never
+     pushed: note it for the end report.
    Where the harness can list its sessions, a live worker on an open
    start is reattached to first; where it can't, launch nothing for that
    item until the user says the old worker is gone.
@@ -372,10 +375,10 @@ degrades to the CLI's own check, never to no check.
 4. **End the turn on the watcher, never on a wait.** Where the harness
    notifies on a background command's exit, run `shuyi-crew watch
    --until-event --after E<n> --harness <h> --prose` in the background
-   (`--fetch` too for a project landing by pull request, so a landing made elsewhere and
-   other clones' runs are seen; where the project names `land.pr_ready`, a
-   merge or a close on the host wakes it at its next read, 0185; the
-   base is the `main` `land` lands on),
+   (`--fetch` too for a project landing by pull request, so other clones'
+   runs are seen; where the project names `land.pr_state`, it hears a
+   merge or a close on the host by itself, at once with `land.pr_wait`,
+   ticket 0134; the base is the `main` `land` lands on),
    `E<n>` the last event this turn handled, and end the turn. One
    watcher runs at a time: start it only when none of yours is running.
    Before it exits it runs `step`: it wakes you with the events, one
@@ -406,14 +409,14 @@ degrades to the CLI's own check, never to no check.
    by pull request, `land`'s exit 0 is a push, not a landing (ticket
    0175): the worker stays until the pull request's checks are green,
    then ends with `ended-unfinished --waits merge`, takes no worker slot
-   from there (ticket 0195), and never journals `landed`. **The merge
-   journals nothing of the item** (0134), though its lines wake you
-   where the project names `land.pr_ready` (0185): the first `step`, `status`, `plan` or `course` after
-   it, the watcher's step on another event included, journals the
-   `finish landed`, on proof that the branch's tip is what merged
-   (0183). Told of a merge, run `shuyi-crew status`, and never write
-   that `finish` from the pull request's state alone
-   (`journal-events.md`). A failed landing is its
+   from there (ticket 0195), and never journals `landed`. **The course's
+   watcher hears the merge, and you run nothing for one** (ticket 0134):
+   whoever merges it, it journals the `finish landed` on proof that the
+   branch's tip is what merged (0183), lets go of the claims, and its
+   step does the rest and wakes you with one line. A worker's session
+   needn't be alive for it. Where the project names no `land.pr_state`,
+   the next `step` or `status` does the same. Never write that `finish`
+   from the pull request's state alone (`journal-events.md`). A failed landing is its
    worker's to fix there; you neither land nor retry an item whose
    session is at work.
    **Finished items run their CI side by side: never hold a finished item
@@ -440,8 +443,8 @@ degrades to the CLI's own check, never to no check.
    is an item with no session at work: start a fresh worker on it
    (`retry`, `journal-events.md`), which lands it.
    On its `finish landed`, the step has removed its worktree (never
-   forced: one with uncommitted changes is `kept`) and started the next
-   item. **Each ended session's usage** goes in the handles' call, by
+   forced: one with uncommitted changes is `kept`) and its branch, run
+   the project's `land.landed`, and started the next item. **Each ended session's usage** goes in the handles' call, by
    its handle, whenever the harness reports it, before or after the
    `finish`: `--usage <handle>` followed by only what the harness
    reported (Claude Code: a sub-agent's end gives `--tokens

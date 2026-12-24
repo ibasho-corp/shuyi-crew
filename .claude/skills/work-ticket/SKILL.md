@@ -390,6 +390,9 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      `event listen`. Its exit wakes you when the user merges the PR on
      GitHub, which wakes no session on its own: it prints `landed
      <sha>`, `dropped`, or `unknown: <why>` (exit 3).
+     A conductor's worker runs none and leaves its pull request to the
+     course's watcher, which hears the merge whether or not the worker's
+     session is alive (ticket 0134).
    - **Publish** when it lands: send `[shuyi-landed] <your id> merged
      <merge commit>`, or `[shuyi-landed] <your id> dropped` when the PR
      closed unmerged, to every session you told (step 2's `tell` list

@@ -18,8 +18,8 @@ use crate::git;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::store::{
-    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Store, Writer, open_item,
-    open_refusals, open_starts, parent_holder, start_item,
+    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Store, Writer, landed_branches,
+    open_item, open_refusals, open_starts, parent_holder, start_item,
 };
 use shuyi_crew::deadline;
 
@@ -1330,6 +1330,11 @@ enum Pick {
     All,
     /// Each pending one whose process is gone.
     DeadPending,
+    /// Every one, only while the holder is [`landed`], read again under the
+    /// lock that marks them: a run started on the branch since keeps its
+    /// own (ticket 0134). A ref `origin` still has keeps its claim, so the
+    /// next call tries it again.
+    Landed,
 }
 
 /// Lets go of every claim of `holder`, deleting its refs on `origin`, and
@@ -1390,6 +1395,9 @@ fn release_where(
     let mut doomed: Vec<SharedRef> = Vec::new();
     {
         let lock = store.lock()?;
+        if pick == Pick::Landed && !landed(&lock.events()?).contains(holder) {
+            return Ok(freed);
+        }
         let mut claims = lock.claims()?;
         for c in claims.claims.iter_mut().filter(|c| c.branch == holder) {
             let take = match c.pending {
@@ -1397,7 +1405,7 @@ fn release_where(
                     freed.kept += 1;
                     false
                 }
-                p => pick == Pick::All || p.is_some(),
+                p => pick != Pick::DeadPending || p.is_some(),
             };
             if take {
                 was.push((c.resource.clone(), c.pending));
@@ -1418,7 +1426,11 @@ fn release_where(
         return Ok(freed);
     }
 
-    let deleted = delete_refs(root, &doomed, on_origin, holder, &mut freed.notes);
+    let deleted = if pick == Pick::Landed {
+        delete_landed(root, &doomed, on_origin, holder, &mut freed.notes)
+    } else {
+        delete_refs(root, &doomed, on_origin, holder, &mut freed.notes)
+    };
 
     let lock = store.lock()?;
     let mut claims = lock.claims()?;
@@ -1469,6 +1481,38 @@ fn release_where(
     }
     lock.write_claims(&claims)?;
     Ok(freed)
+}
+
+/// [`delete_refs`] for a landed run: an error too when a pushed ref is still
+/// on `origin` at our commit, or can't be read there. Its claim is kept
+/// then, as nothing else would ever delete the ref; one gone, or another's
+/// by now, is done with.
+fn delete_landed(
+    root: &Path,
+    doomed: &[SharedRef],
+    on_origin: &[OriginRef],
+    holder: &str,
+    notes: &mut Vec<String>,
+) -> Result<(usize, Vec<String>), String> {
+    let (mine, rest): (Vec<SharedRef>, Vec<SharedRef>) =
+        doomed.iter().cloned().partition(|r| r.pushed);
+    let mut deleted = 0;
+    for r in &mine {
+        match refs::delete(root, &r.name, &r.commit) {
+            Ok(()) => deleted += 1,
+            Err(e) => match refs::listed(root, &r.name) {
+                Ok(at) if at.as_deref() != Some(r.commit.as_str()) => {}
+                _ => return Err(e),
+            },
+        }
+    }
+    let others: Vec<OriginRef> = on_origin
+        .iter()
+        .filter(|r| !mine.iter().any(|m| m.name == r.name))
+        .cloned()
+        .collect();
+    let (more, theirs) = delete_refs(root, &rest, &others, holder, notes)?;
+    Ok((deleted + more, theirs))
 }
 
 /// Deletes `doomed`, a released claim's refs, on `origin`, then each of
@@ -1582,10 +1626,25 @@ pub fn release_holder(
     });
     // Its own branch is no other run's: no liveness to read.
     let own = writer.branch.as_deref() == Some(holder);
-    if force.is_none() && !own {
+    // Nor of a landed one: its work is in, its worktree there or not.
+    let landed = landed(&store.events()?).contains(holder);
+    // What was read above may be old by the time the claims are marked: only
+    // the user's word, its own branch or a run seen gone takes them all. A
+    // landed branch is read again then, and one that held nothing has none
+    // to give.
+    let mut pick = if force.is_none() && !own {
+        Pick::Landed
+    } else {
+        Pick::All
+    };
+    if force.is_none() && !own && !(landed && here.is_empty()) {
         let unreadable = if let Some(c) = here.first() {
             match gone(root, holder, &c.worktree) {
-                Ok(Some(_)) => None,
+                Ok(Some(_)) => {
+                    pick = Pick::All;
+                    None
+                }
+                Ok(None) if landed => None,
                 Ok(None) => Some(format!(
                     "`{holder}` is {LIVE} ({}), and a run at work looks the same \
                      as one whose chat crashed. Its claims are kept.",
@@ -1621,29 +1680,22 @@ pub fn release_holder(
         || "released".to_owned(),
         |why| format!("forced by the user: {why}"),
     );
-    let freed = release(
+    let freed = release_where(
         store,
         root,
         writer,
         holder,
         &why,
         on_origin.as_deref().unwrap_or_default(),
+        pick,
+        false,
     )?;
     notes.extend(freed.notes.iter().cloned());
     if freed.kept > 0 {
         notes.push(kept_note(holder, freed.kept));
     }
     let report = if freed.claims == 0 && freed.refs == 0 {
-        let mut holders: Vec<String> = claims.iter().map(|c| c.branch.clone()).collect();
-        holders.extend(on_origin.iter().flatten().filter_map(|r| r.holder.clone()));
-        holders.sort();
-        holders.dedup();
-        let listed = if holders.is_empty() {
-            "nobody holds a claim".to_owned()
-        } else {
-            let names: Vec<String> = holders.iter().map(|h| format!("`{h}`")).collect();
-            format!("the holders are {}", names.join(", "))
-        };
+        let listed = holders(&claims, on_origin.as_deref().unwrap_or_default());
         format!(
             "`{holder}` holds no claim here or on {}; {listed}",
             refs::REMOTE
@@ -1652,6 +1704,19 @@ pub fn release_holder(
         released(holder, &freed)
     };
     Ok((report, notes))
+}
+
+/// Who holds a claim, by `claims` here and the refs `on_origin`.
+fn holders(claims: &[Claim], on_origin: &[OriginRef]) -> String {
+    let mut holders: Vec<String> = claims.iter().map(|c| c.branch.clone()).collect();
+    holders.extend(on_origin.iter().filter_map(|r| r.holder.clone()));
+    holders.sort();
+    holders.dedup();
+    if holders.is_empty() {
+        return "nobody holds a claim".to_owned();
+    }
+    let names: Vec<String> = holders.iter().map(|h| format!("`{h}`")).collect();
+    format!("the holders are {}", names.join(", "))
 }
 
 /// What a refusal to free a live run tells the agent to do instead.
@@ -1694,6 +1759,51 @@ pub fn runs(lock: &Locked<'_>) -> Result<BTreeMap<String, String>, String> {
         }
     }
     Ok(runs)
+}
+
+/// The branches whose every start is closed, the last by a `finish landed`
+/// (ticket 0134): nothing of theirs holds a claim any more, whoever wrote
+/// the finish and whether or not the worktree is still there.
+fn landed(events: &[Event]) -> BTreeSet<String> {
+    let mut landed = landed_branches(events);
+    for start in open_starts(events) {
+        if let Some(branch) = &start.branch {
+            landed.remove(branch);
+        }
+    }
+    landed
+}
+
+/// Releases what each landed run ([`landed`]) still claims, here and on
+/// `origin`. Returns a note for each release that failed, tried again by
+/// the next call.
+pub fn release_landed(store: &Store, root: &Path, writer: &Writer) -> Result<Vec<String>, String> {
+    let held: BTreeSet<String> = store
+        .lock()?
+        .claims()?
+        .claims
+        .into_iter()
+        .map(|c| c.branch)
+        .collect();
+    let mut notes = Vec::new();
+    if held.is_empty() {
+        return Ok(notes);
+    }
+    for branch in landed(&store.events()?).intersection(&held) {
+        let why = "its item landed";
+        match release_where(store, root, writer, branch, why, &[], Pick::Landed, false) {
+            Ok(freed) => {
+                notes.extend(freed.notes);
+                if freed.kept > 0 {
+                    notes.push(kept_note(branch, freed.kept));
+                }
+            }
+            Err(e) => notes.push(format!(
+                "warning: the claims of `{branch}`, which landed, are kept: {e}"
+            )),
+        }
+    }
+    Ok(notes)
 }
 
 /// Lets go of every run that is gone (its branch deleted or its worktree

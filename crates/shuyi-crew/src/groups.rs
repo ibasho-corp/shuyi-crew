@@ -419,6 +419,7 @@ mod tests {
             outside: vec![],
             worktree: None,
             agents: None,
+            harness: None,
         }
     }
 

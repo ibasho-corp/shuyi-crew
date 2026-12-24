@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0134 — The course hears a merge by itself
@@ -393,39 +393,41 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] With a fake `land.pr_wait` and `land.pr_state`, a running `watch
+- [x] With a fake `land.pr_wait` and `land.pr_state`, a running `watch
       --until-event` whose course has an item with a pushed branch and
       an `ended-unfinished` session: when the state turns `merged`, the
       journal gains one `finish <item> landed` with the commit, the
       branch holds no claim here or on `origin`, the land lock is free,
       and the step's answer starts the next item, with no other command
       run by anyone.
-- [ ] The same with the item's session still at work, and with its
+- [x] The same with the item's session still at work, and with its
       start already closed by a hand `finish`.
-- [ ] A pull request merged before the watcher started is handled at
+- [x] A pull request merged before the watcher started is handled at
       the watcher's start, without waiting for an event.
-- [ ] Two watchers at once write one `finish landed` and release once.
-- [ ] A `finish landed` written by hand, with the branch's claims and
+- [x] Two watchers at once write one `finish landed` and release once.
+- [x] A `finish landed` written by hand, with the branch's claims and
       worktree still there: the next `step` plans the items that touch
       those claims, with no `release --holder`.
-- [ ] A branch whose pull request is `open` keeps its claims through
+- [x] A branch whose pull request is `open` keeps its claims through
       any number of listener exits.
-- [ ] `closed` journals no `finish landed`, releases nothing, and
+- [x] `closed` journals no `finish landed`, releases nothing, and
       wakes the conductor with one line.
-- [ ] What a merge adds to the watcher's output is one line of at most
+- [ ] ~~What a merge adds to the watcher's output is one line of at most
       300 bytes, for an item id, branch and title each at their longest
       allowed; a merge whose step has no launch, `resume`,
       `not_started` or `kept`, with runs still at work, doesn't end the
-      watcher.
-- [ ] The watcher holds no lock of the store while a `land.pr_wait`
+      watcher.~~ (not done: dropped, a silent merge
+      would leave a run that waits for it waiting for good; the 300-byte
+      line is done, the rest in the notes)
+- [x] The watcher holds no lock of the store while a `land.pr_wait`
       child runs: `course` and `journal sessions` answer at once
       meanwhile.
-- [ ] A project without `land.pr_wait` and `land.pr_state` gets today's
+- [x] A project without `land.pr_wait` and `land.pr_state` gets today's
       output and exit codes, byte for byte, and one note on standard
       error.
-- [ ] This repository's `shuyi-crew.ron` names both commands, and
+- [x] This repository's `shuyi-crew.ron` names both commands, and
       `shuyi-crew check` passes on it.
-- [ ] **The second incident, as one test** (`tests/conduct.rs`, fake
+- [x] **The second incident, as one test** (`tests/conduct.rs`, fake
       commands): a course started with `--harness`; a worker's pull
       request is squash-merged on the host; an untracked copy of its
       ticket is in the conductor's checkout and the fake `items`
@@ -434,54 +436,54 @@ A suggested plan; say where order matters and why.
       the branch holds no claim, its worktree and its local branch
       are gone, `land.landed` ran once for the item, the item is not
       started again, and the next item is launched.
-- [ ] After a squash merge, a local branch whose tip was pushed is
+- [x] After a squash merge, a local branch whose tip was pushed is
       deleted; one with a commit never pushed is kept and named in
       `kept` (a test each).
-- [ ] `land.landed` runs once per landed item, in the conductor's
+- [x] `land.landed` runs once per landed item, in the conductor's
       checkout, also when `step` is run twice; a `land.landed` that
       exits 1 is a note and the step goes on (tests).
-- [ ] This repository's `cargo xtask tickets landed <id>` removes an
+- [x] This repository's `cargo xtask tickets landed <id>` removes an
       untracked `tickets/open/<id>-*.md` when the ticket is in
       `tickets/done/` on `origin/main`, and leaves a tracked one, a
       modified one, and one whose ticket isn't done yet, naming each
       (a test each); `shuyi-crew.ron` names it as `land.landed`.
-- [ ] `step` with no `--harness`, in a course started with one, runs
+- [x] `step` with no `--harness`, in a course started with one, runs
       with the course's; after `step --harness <other>`, the next bare
       `step` uses the other; with no course and no `--harness` the
       refusal names both ways (a test each).
-- [ ] `journal finish <item> landed --branch <b> --start E<n>` is
+- [x] `journal finish <item> landed --branch <b> --start E<n>` is
       accepted when they agree and refused naming the mismatch when
       they don't; a second `finish landed` writes nothing, exit 0
       (tests).
-- [ ] `release --holder <branch>` on a branch whose starts are all
+- [x] `release --holder <branch>` on a branch whose starts are all
       `finish landed`, its worktree still there, exits 0 and leaves no
       claim (a test).
-- [ ] The mod, given `turn.complete` for a sub-agent whose handle is on
+- [ ] ~~The mod, given `turn.complete` for a sub-agent whose handle is on
       a start: the journal gains that session's usage on that start,
       once and summed over its turns, also when the `finish` came
       first; a main-loop turn and an unknown `agentId` journal nothing;
       the conductor's session gets no output; without a
       `shuyi-crew.ron` it does nothing (a test each). The completion
-      notes give one real worker's numbers beside the harness's own.
-- [ ] `harnesses.ron` has `ReportsWorkerUsageToHook` for each harness;
+      notes give one real worker's numbers beside the harness's own.~~ (not done: moved to 0217)
+- [ ] ~~`harnesses.ron` has `ReportsWorkerUsageToHook` for each harness;
       on one whose cell isn't `Known`, a step after a session ended
       without usage says "usage missing: 1", and no longer once it is
-      journaled (a test).
-- [ ] Moved here from 0185: where `land.pr_wait` is named, each exit of
+      journaled (a test).~~ (not done: moved to 0217)
+- [x] Moved here from 0185: where `land.pr_wait` is named, each exit of
       it also makes the watcher read the pull requests' verdicts at once
       (`Watching::pass` in `crates/shuyi-crew/src/ready.rs`), before the
       next `--every`, with one listener per pull request; a change the
       listener never reports (a commit status) is still heard at the next
       timed read (a test each). This repository's `land.pr_wait` listens
       for the six event types 0185's Context lists.
-- [ ] The conduct skill, its `journal-events.md`, the worker's brief
+- [x] The conduct skill, its `journal-events.md`, the worker's brief
       and `work-ticket` step 6 say the course's watcher hears a merge
       and the conductor runs nothing for one; `xtask/tests/skills.rs`
       pins the phrases, and fails if the conduct skill tells the
       conductor to run `journal finish … landed`, `release --holder`,
       `git worktree remove` or `git branch -d` after a merge (its
       `FORBIDDEN` list).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -513,11 +515,61 @@ A suggested plan; say where order matters and why.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+The watcher listens (`crates/shuyi-crew/src/hosted.rs`), and `step` does
+the rest of a landing (`landing.rs`).
+
+**What had landed before and is only built on.** 0183 and 0215 prove which
+merge closes a run: that proof stays the only one, now also asked for a run
+whose start was closed with another outcome. 0215 says when a worktree may
+go. 0185 answers for every other open pull request after a merge or a
+close, and wakes once when one turns `ready`, its worker done: unchanged,
+but read at once at a listener's exit. 0205's rule on waiting runs holds.
+With 0211's side-by-side landings there is no land lock to free here; the
+lock's release is for a project without `land.host_checks`.
+
+**Journal problem E2797** (a listener woken 1 s after the merge, the host
+still answering `open`): after each exit a new listener starts at once and
+the state is read again every 5 s for 90 s.
+
+**What differs from the Scope:**
+- **Every merge of a course item wakes the conductor**, in one line. The
+  Scope wanted silence when the step had nothing for it. Since 0175 the
+  conductor sends the `[shuyi-landed]` lines, so a silent merge would leave
+  a run that ended its turn to wait for that item waiting for good; and
+  Nick wants to be told of a merge at once.
+- `closed` is a journal event, `pull-request-closed`: a state read from
+  the journal survives a restart of the watcher.
+- `watch` too steps in the course's harness when given none, where the
+  project names `land.pr_state`.
+- The tests are in a file of their own, `tests/hosted.rs`.
+- A listener that runs an hour is stopped and started again, and one that
+  hears something within 2 s three times in a row waits for the next timed
+  pass, so a broken `land.pr_wait` costs little.
+- `xtask tickets pr-wait` gives its own running program a second name on
+  Windows, as 0209 found: without it, a listener of 15 minutes would keep
+  cargo from rebuilding `xtask` in the conductor's checkout. Tried by hand:
+  a rebuild while it listened succeeded.
+- The branch is deleted only on a project that lands by pull request.
+- The usage hook is 0217: its proof needs the installed mod to hear a real
+  worker's end. It is in 0.3.2: usage typed by hand still works, so it
+  holds no release.
+
+**Not seen yet:** a real merge heard by a real course's watcher. The
+commands were run on this repository's pull requests by hand, and the whole
+path on fixture projects.
+
+Guard: `crates/shuyi-crew/tests/hosted.rs`, the second incident as one test
+(`a_merge_on_the_host_is_a_whole_landing_with_no_command_typed`), the stale
+first answer
+(`a_merge_the_host_still_calls_open_is_heard_soon_after`) and each way a
+session can be gone; `xtask/tests/skills.rs` refuses a skill that has the
+conductor type a part of a landing.
+
+Coordinated: told 0209 and 0214 before the first edit.
+Coordinated: 0214 (owns `studio/skills/conduct/SKILL.md` and
+`xtask/tests/skills.rs`, and lands first; 0134 writes against it and lands
+second).
+Coordinated: 0209 (`land.rs`, `docs/land.md`, `docs/shuyi-crew-ron.md`,
+other places in each; it lands first, 0134 second).
+
+Follow-ups: 0217, 0218

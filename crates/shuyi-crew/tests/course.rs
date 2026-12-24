@@ -940,7 +940,8 @@ fn a_count_on_a_starting_call_changes_the_limit_and_on_a_reading_one_does_not() 
     let kept = cap(&dir, &[]);
     assert_eq!((&kept["agents"], &kept["cap"]), (&json!(1), &json!(1)));
     assert_eq!(kept["bound"], "agents", "{kept}");
-    assert_eq!(count(&dir, "course-added"), 1);
+    // The limit once, and once the harness the first step gave (0134).
+    assert_eq!(count(&dir, "course-added"), 2);
 
     // Above the machine's number: the machine's. The id is on the course
     // already, and the changed limit is what the call writes.

@@ -601,7 +601,9 @@ fn an_old_watcher_never_puts_back_a_limit_changed_since() {
     let limits = || -> Vec<Value> {
         let events = events(&dir);
         let added = events.iter().filter(|e| e["kind"] == "course-added");
-        added.map(|e| e["agents"].clone()).collect()
+        // One with none keeps the harness (ticket 0134).
+        let agents = added.map(|e| e["agents"].clone());
+        agents.filter(|n| !n.is_null()).collect()
     };
     let end = std::time::Instant::now() + Duration::from_secs(60);
     while limits().is_empty() {

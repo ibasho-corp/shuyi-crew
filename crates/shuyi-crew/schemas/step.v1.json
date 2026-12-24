@@ -8,8 +8,27 @@
   "additionalProperties": false,
   "properties": {
     "schema": { "const": "shuyi-crew/step/v1" },
+    "landed": {
+      "description": "Each item that landed since the caller's last word (ticket 0134), its bookkeeping done by this step or the watcher: nothing is left to do for it. Left out when there is none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "finish", "line"],
+        "properties": {
+          "item": { "type": "string" },
+          "finish": { "$ref": "#/$defs/event", "description": "Its `finish landed` event, which the watcher then prints no line for." },
+          "line": { "type": "string", "maxLength": 300, "description": "The item, its pull request, the commit it merged as when known, and on the last one what this step started next." }
+        }
+      }
+    },
+    "branches": {
+      "description": "The landed items' local branches deleted (ticket 0134): the worktree is gone, and the tip was on `origin`, merged by the pull request or on main. Left out when there is none.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "removed": {
-      "description": "The worktrees of landed items `step` made, removed with `git worktree remove`, never forced.",
+      "description": "The worktrees of landed items, those `step` made and those of a landing Shuyi Crew journaled at its merge, removed with `git worktree remove`, never forced.",
       "type": "array",
       "items": { "$ref": "#/$defs/worktree" }
     },
@@ -23,6 +42,7 @@
         "properties": {
           "item": { "type": "string" },
           "worktree": { "type": "string" },
+          "branch": { "type": "string", "description": "The item's local branch, when it is what was kept, its worktree gone: a commit on it was never pushed, as far as this clone knows (ticket 0134)." },
           "why": { "type": "string" }
         }
       }

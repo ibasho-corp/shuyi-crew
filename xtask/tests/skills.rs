@@ -35,6 +35,8 @@
 //! - a conductor leaves other chats alone (ticket 0214): it messages,
 //!   holds, resumes and reports on only its own runs, and tells the user
 //!   what matters elsewhere;
+//! - the course hears a merge by itself (ticket 0134): the watcher does a
+//!   landing's bookkeeping, and no text has the conductor type a part of it;
 //! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
 //!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
 //!   engine's profile say their host runs the checks.
@@ -86,6 +88,9 @@ const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
 
 /// Why a phrase on the chats that aren't the conductor's is kept.
 const OWN_RUNS: &str = "Nick's rule that a conductor leaves other chats alone, ticket 0214,";
+
+/// Why a phrase on who hears a merge is kept.
+const HEARD: &str = "the merge the course hears by itself, ticket 0134,";
 
 /// Why the place of a changelog entry is kept.
 const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
@@ -346,6 +351,31 @@ const PHRASES: &[(&str, &str, &str)] = &[
          or tell your conductor, and never keep it only in an agent's memory",
         STANDING,
     ),
+    (
+        CONDUCT,
+        "**The course's watcher hears the merge, and you run nothing for one** (ticket 0134)",
+        HEARD,
+    ),
+    (
+        CONDUCT,
+        "A worker's session needn't be alive for it.",
+        HEARD,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "**You run nothing for a merge** (0134)",
+        HEARD,
+    ),
+    (
+        JOURNAL_EVENTS,
+        "| `pull-request-closed` (the host closed an item's pull request unmerged; ticket 0134) |",
+        HEARD,
+    ),
+    (
+        WORK_TICKET,
+        "A conductor's worker runs none and leaves its pull request to the course's watcher",
+        HEARD,
+    ),
 ];
 
 /// Each `(file, phrase, why)` a text must not carry: the rule that an
@@ -374,6 +404,15 @@ const FORBIDDEN: &[(&str, &str, &str)] = &[
     (ANNOUNCE_STEP, "no draft is needed", AGREED_ORDER),
     (ANNOUNCE_STEP, "no draft is made", AGREED_ORDER),
     (ANNOUNCE_STEP, "needs no draft", AGREED_ORDER),
+    (CONDUCT, "journal finish <item> landed", HEARD),
+    (CONDUCT, "Told of a merge, run", HEARD),
+    (CONDUCT, "`shuyi-crew release --holder", HEARD),
+    (CONDUCT, "git worktree remove", HEARD),
+    (CONDUCT, "git branch -d", HEARD),
+    (CONDUCT, "gh pr view", HEARD),
+    (JOURNAL_EVENTS, "Told of a merge, run", HEARD),
+    (JOURNAL_EVENTS, "git worktree remove", HEARD),
+    (JOURNAL_EVENTS, "git branch -d", HEARD),
 ];
 
 /// Collapses every run of whitespace to one space, so a phrase matches a

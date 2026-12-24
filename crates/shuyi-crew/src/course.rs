@@ -481,6 +481,7 @@ pub fn run(root: &Path, config: &Config, args: Args) -> Result<ExitCode, String>
                     outside: unfolded.outside.iter().map(|i| i.0.clone()).collect(),
                     worktree,
                     agents,
+                    harness: harness.as_deref().map(canonical),
                 },
                 &writer,
             )?;
@@ -621,6 +622,7 @@ fn add(
             outside,
             branches: added.branches,
             agents: added.agents,
+            harness: added.harness.as_deref().map(canonical),
         },
         writer,
     )?;
@@ -1086,6 +1088,9 @@ pub struct Now {
     /// The most workers the user allows at once: the last count given
     /// since the course was set (ticket 0193).
     pub agents: Option<u32>,
+    /// The harness its workers are launched in, the last given (ticket
+    /// 0134).
+    pub harness: Option<String>,
 }
 
 impl Now {
@@ -1110,12 +1115,14 @@ pub fn now(events: &[Event]) -> Option<Now> {
             outside,
             branches,
             agents,
+            harness,
             ..
         } = &e.kind
         else {
             continue;
         };
         now.agents = agents.or(now.agents);
+        now.harness = harness.clone().or(now.harness);
         for id in items {
             if !now.items.contains(id) {
                 now.items.push(id.clone());
@@ -1158,10 +1165,47 @@ pub fn keep_limit(root: &Path, store: &Store, given: Option<u32>) -> Result<(), 
             outside: Vec::new(),
             branches: Vec::new(),
             agents: given,
+            harness: None,
         },
         &Writer::here(root),
     )?;
     Ok(())
+}
+
+/// `name` as the journal keeps a harness.
+fn canonical(name: &str) -> String {
+    shuyi_crew::harness::canonical(name).to_owned()
+}
+
+/// The harness a step launches in (ticket 0134): the one `given` to the
+/// call, which the course in force keeps from then on, else the course's.
+/// With neither, the refusal says both ways to give one.
+pub fn harness(root: &Path, store: &Store, given: Option<&str>) -> Result<String, String> {
+    let Some(given) = given.map(canonical) else {
+        return now(&store.events()?)
+            .and_then(|c| c.harness)
+            .ok_or_else(|| {
+                "`step` needs the harness the workers run in, and no course in force keeps one: \
+                 give `--harness <h>`, here or to `course <goal>`, which keeps it"
+                    .to_owned()
+            });
+    };
+    shuyi_crew::harness::load()?.harness(&given)?;
+    let lock = store.lock()?;
+    if now(&lock.events()?).is_some_and(|c| c.harness.as_ref() != Some(&given)) {
+        lock.append(
+            Kind::CourseAdded {
+                items: Vec::new(),
+                groups: Vec::new(),
+                outside: Vec::new(),
+                branches: Vec::new(),
+                agents: None,
+                harness: Some(given.clone()),
+            },
+            &Writer::here(root),
+        )?;
+    }
+    Ok(given)
 }
 
 /// The count a watcher's step is given of the one the watcher started
@@ -1182,6 +1226,7 @@ fn set(last: &Event) -> Option<Now> {
             outside,
             worktree,
             agents,
+            harness,
         } => Some(Now {
             id: last.id.clone(),
             goal: goal.clone(),
@@ -1193,6 +1238,7 @@ fn set(last: &Event) -> Option<Now> {
             worktree: worktree.clone(),
             branches: Vec::new(),
             agents: *agents,
+            harness: harness.clone(),
         }),
         _ => None,
     }
@@ -1804,6 +1850,7 @@ mod tests {
                     outside: Vec::new(),
                     worktree: None,
                     agents: None,
+                    harness: None,
                 },
             )
         };
@@ -1828,6 +1875,7 @@ mod tests {
                     pr: Some(7),
                 }],
                 agents: None,
+                harness: None,
             },
         );
         let grown = super::now(&[course(1), added.clone()]).unwrap_or_else(|| panic!("none"));

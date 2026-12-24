@@ -464,7 +464,13 @@ fn a_host_that_cant_be_listed_still_answers_for_a_moved_base() {
         &["config", "--file", "prs.cfg", "state.t0002-x", "closed"],
     );
     p.move_base();
-    assert_eq!(p.watch(&after), ["the base moved", "0001: ready"]);
+    // The closed one is the conductor's to settle (ticket 0134).
+    let said = p.watch(&after);
+    assert!(
+        said[0].starts_with("0002's pull request was closed unmerged"),
+        "{said:?}"
+    );
+    assert_eq!(said[1..], ["the base moved", "0001: ready"]);
 }
 
 /// `answer` is what its schema file says.

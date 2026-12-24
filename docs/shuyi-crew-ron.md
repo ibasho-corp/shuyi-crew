@@ -99,6 +99,15 @@ on standard error and exits 0, doing nothing, but those that need none:
         // the watcher, `step` and `status` answer for the course's open
         // pull requests; left out, `shuyi-crew pr` never says `ready`.
         pr_ready: Option<String>,
+        // Blocks until something about the pull request of the branch
+        // `{branch}` changes, or a time of its own runs out, then exits
+        // (*Hearing a merge*, below; ticket 0134). Only by pull request,
+        // and with `pr_state`.
+        pr_wait: Option<String>,
+        // What the project does of its own once `{item}` (its branch
+        // `{branch}`) landed: `step` runs it once a landing, in the
+        // conductor's checkout. Its failure is a note.
+        landed: Option<String>,
         // The project's host runs its checks on each pull request (ticket
         // 0211): finished items land side by side, each pushed at once
         // with no land lock, and `land` runs `checks` alone, if named,
@@ -167,9 +176,10 @@ What the program checks when it reads the file:
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
-  given, has `{block}`, `land.pr_state` and `land.pr_ready`, when given,
-  `{branch}`, and
-  `context.item`, when given, `{id}`.
+  given, has `{block}`, `land.pr_state`, `land.pr_ready` and
+  `land.pr_wait`, when given, `{branch}`, `land.landed`, when given,
+  `{item}`, and `context.item`, when given, `{id}`.
+- `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
@@ -287,6 +297,28 @@ first parent; for any other answer, `CONFLICTING` too, git merges the two
 in memory, and a conflict there is a fix while a clean merge is
 `settling`. Checks from before the base last moved count, with a note that
 says so.
+
+### Hearing a merge
+
+With `land.pr_state` named, `watch --until-event` hears a pull request of
+the course merge or close by itself (ticket 0134;
+[`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)). Its answer
+is one word, `open`, `merged`, `closed` or `none`. `land.pr_wait` makes it
+at once: the watcher keeps one running beside each open pull request, and
+its exit 0 says only "look now", whatever it heard and even when its own
+time ran out. Its output isn't read. A failure 3 times in a row leaves that
+branch to the timed read, with one note. It has no deadline: it should end
+by itself within minutes, and one still running after an hour is stopped
+and started again. `land.landed` runs under `command_secs`.
+
+This repository's are `cargo xtask tickets pr-state <branch>` and `pr-wait
+<branch>`, over GitHub's event stream (`gh event listen`, 15 minutes at
+most) for the six events that may change a verdict: the state, a push, a
+conflict, a finished check suite, a review and a comment. There is none for
+a commit status, a check that starts or a thread resolved: those are heard
+at the next timed read. Its `landed` is `cargo xtask tickets landed <id>`,
+which removes the conductor's untracked copy of a ticket that is done on
+`origin/main`.
 
 ### Standard error
 
@@ -645,7 +677,8 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
-`land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md)).
+`land.pr_state` keeps its own limit, `land --wait` ([`land.md`](land.md));
+the watcher reads a course's at once, under one `network_git_secs`.
 A git call that doesn't reach a remote has no deadline.
 
 A push under `push_secs` that has run for `network_git_secs` says once,

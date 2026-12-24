@@ -224,7 +224,7 @@ fn verdict(root: &Path, config: &Config, run: &Run, end: Instant) -> Verdict {
 /// What the command `template` of `field` prints for `branch`. Its standard
 /// error stays out of the store, whose file per command takes one call at a
 /// time ([`crate::stderr`]); a failure says its last line.
-fn asked(
+pub(crate) fn asked(
     root: &Path,
     field: &str,
     template: &str,
@@ -829,7 +829,7 @@ mod tests {
         if new.is_empty() {
             return Vec::new();
         }
-        let mut said = crate::watch::wake_prose_in(&new, 1536);
+        let mut said = crate::watch::wake_prose_in(&new, &std::collections::BTreeSet::new(), 1536);
         said.pop();
         said
     }

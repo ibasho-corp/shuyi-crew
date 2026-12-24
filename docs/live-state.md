@@ -179,8 +179,23 @@ Each line is a JSON object, its schema
   the start is still open and its branch still at that tip: a second
   caller writes nothing, and a run that commits during the read stays a
   run. A read or a `finish` that fails is a note (in `step`'s `notes`,
-  else on stderr), and that run still counts. The run's claims are kept
-  and still hold their resources (0134), its branch too.
+  else on stderr), and that run still counts. A run's `finish landed`,
+  whoever wrote it, lets go of its claims, here and on `origin`, at the
+  next `step`, before it plans, its worktree there or not (ticket 0134);
+  `release --holder` isn't needed, and isn't refused for a landed branch.
+- **`finish` takes `--branch` and `--start` together** when they name one
+  run, and is refused, naming the mismatch, when they don't. A second
+  `finish landed` of a run that landed writes nothing, says so and exits
+  0 (ticket 0134).
+- **A landed run's local branch goes with its worktree** (ticket 0134), on
+  a project that lands by pull request, once its tip is known to be out: it
+  is `origin`'s tip of the branch, the tip the pull request merged, or a
+  commit of main. A squash leaves the branch unmerged in git's eyes, so
+  that is the test, not `git branch -d`'s. One with a commit never pushed
+  is in `step`'s `kept`, with why; one checked out is left.
+- **What a project does of its own at a landing** is its `land.landed`,
+  run by `step` once for each landing of the course in force. The landings
+  done with are in the store's `landings`, a finish id a line.
 - **When a landed run's worktree goes** (ticket 0215). `step` removes one
   that a step made once its item landed, its worker's session is known to
   have ended and no process runs in it. A `finish landed` by the run's
@@ -941,6 +956,45 @@ happened while none ran, and `--after` prints a report that was journaled
 and never read. One with no line (the first look, or a merge with no
 other pull request open) wakes nobody. `step` and `status` say every line
 again at each call, but for the step a watcher runs after such an event.
+
+### A merge heard by the watcher
+
+Where the project names `land.pr_state` (ticket 0134;
+[`shuyi-crew-ron.md`](shuyi-crew-ron.md#hearing-a-merge)), `watch
+--until-event` also listens for the pull request of each of the course's
+runs that hasn't landed, whatever its session's state: at work, ended,
+capped, or its start closed with another outcome. With no course, that is
+each open start of this clone, and a closed one while `origin` has its
+branch.
+
+- **When it looks**: as it starts, so a merge made while no watcher ran is
+  seen at once; at each timed pass; and at each exit of a `land.pr_wait`,
+  one kept running beside each open pull request. An exit has the verdicts
+  above read at once too.
+- **A host may still say `open` just after it told of the merge.** After
+  each exit the state is read again every 5 s for 90 s, with a new listener
+  already beside it, so neither a late answer nor a second event is missed.
+- **On `merged`** it writes the one `finish landed` of ticket 0183, on the
+  same proof, also for a run whose start was closed with another outcome;
+  releases the branch's claims and their refs on `origin`; frees the land
+  lock where that push holds it; and ends, `step` run first: the worktree,
+  the branch, `land.landed`, the plan and the next launches. The step says
+  the landing in one line of at most 300 bytes (`landed`): the item, the
+  pull request, the commit, what started next. Two watchers write one
+  `finish`.
+- **On `closed`** it writes `pull-request-closed` and ends: nothing is
+  released, since whether to reopen, work on or drop the item is a
+  decision. Once per tip since it was last seen open.
+
+No lock of the store is held while a command runs or between looks. The
+listeners are stopped as the watcher ends. A project by pull request that
+names no `land.pr_state` is told once on standard error that nothing
+listens, and is watched as before.
+
+`step` needs no `--harness` once the course keeps one, nor does the watcher
+where the project names `land.pr_state`: a `course --harness` or the first
+`step --harness` of a course journals it, and one given later replaces it.
+Without `land.pr_state`, a watcher given none runs no step, as before.
 
 ## Exit codes
 

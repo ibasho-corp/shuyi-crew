@@ -30,10 +30,12 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 11] = [
+pub const ACTS_ON: [&str; 12] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
+    // The host closed an item's pull request unmerged (ticket 0134).
+    "pull-request-closed",
     "conflict",
     "cleared",
     // Two runs on one resource before a commit (ticket 0126); its
@@ -177,19 +179,20 @@ fn pull_requests(events: &[&Event]) -> Vec<String> {
 /// record's (`E<n>` first).
 #[cfg(test)]
 pub fn wake_prose(events: &[&Event]) -> Vec<String> {
-    wake_prose_in(events, crate::prose::limit())
+    wake_prose_in(events, &BTreeSet::new(), crate::prose::limit())
 }
 
 /// [`wake_prose`] within `bytes`: what the bound leaves beside the step's
-/// prose printed after it. The next `--after` line is always kept.
-pub fn wake_prose_in(events: &[&Event], bytes: usize) -> Vec<String> {
+/// prose printed after it. The next `--after` line is always kept; an
+/// event whose id is in `told` the step says itself.
+pub fn wake_prose_in(events: &[&Event], told: &BTreeSet<String>, bytes: usize) -> Vec<String> {
     let last = events.last().map_or("", |e| e.id.as_str());
     let next = format!("Handled through {last}: the next watcher is `--after {last}`.");
     // The pull requests' lines have a bound of their own (ticket 0185).
     let prs = pull_requests(events);
     let events: Vec<&&Event> = events
         .iter()
-        .filter(|e| !matches!(e.kind, Kind::PullRequests { .. }))
+        .filter(|e| !matches!(e.kind, Kind::PullRequests { .. }) && !told.contains(&e.id))
         .collect();
     let lines: Vec<String> = events.iter().map(|e| said(e)).collect();
     let left = bytes.saturating_sub(next.len() + 1);
@@ -264,6 +267,12 @@ fn said(e: &Event) -> String {
             Some(why) => format!("{item}'s session ended {outcome}: {}.", short(why, 200)),
             None => format!("{item}'s session ended {outcome}."),
         },
+        Kind::PullRequestClosed { item, pr, .. } => format!(
+            "{item}'s pull request{} was closed unmerged: whether to reopen it, work on it again \
+             or drop the item is to be settled.",
+            pr.as_ref()
+                .map_or_else(String::new, |pr| format!(" {}", short(pr, 150)))
+        ),
         Kind::OutcomeUnknown { item, why, .. } => {
             format!(
                 "{item}'s worker is gone without a finish: {}.",
@@ -1133,14 +1142,14 @@ mod tests {
             ),
         ];
         let woke: Vec<&Event> = events.iter().collect();
-        let whole = wake_prose_in(&woke, 1536);
+        let whole = wake_prose_in(&woke, &BTreeSet::new(), 1536);
         assert_eq!(
             whole[0],
             "Cleared: `t0001-x` and `t0002-y`: t0002-y is no longer a live run."
         );
         assert_eq!(whole[1], "Cleared: `t0001-x` and `t0003-z` merge again.");
         let total: usize = whole.iter().map(|l| l.len() + 1).sum();
-        let tight = wake_prose_in(&woke, total - 1);
+        let tight = wake_prose_in(&woke, &BTreeSet::new(), total - 1);
         assert!(
             tight[0].starts_with("3 events woke you (cleared 3)"),
             "{tight:?}"
@@ -1229,6 +1238,7 @@ mod tests {
                     outside: Vec::new(),
                     worktree: None,
                     agents: None,
+                    harness: None,
                 },
             )
         };

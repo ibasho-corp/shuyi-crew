@@ -1451,7 +1451,7 @@ fn a_lander_in_another_clone_is_queued_until_the_first_pull_request_merges() {
     assert!(err.contains("another clone's"), "{err}");
     assert!(err.contains("only after a fetch"), "{err}");
     assert!(
-        err.contains("nothing of Shuyi Crew's watches the host"),
+        err.contains("the course's watcher frees it at a merge alone"),
         "{err}"
     );
     assert!(err.contains("no notification reaches this run"), "{err}");
