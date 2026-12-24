@@ -21,12 +21,6 @@ section (`docs/releasing.md`).
 - Shuyi Studio's hook checks every `git commit` of a shell command, each
   in its own worktree, not only the first: a refusal for any one denies
   the command (0139).
-- A push that runs the project's pre-push hook (`land`'s, `push-main`'s)
-  has a deadline of its own, `deadlines.push_secs`, 1200 s by default, and
-  says when it waits longer than a network call may. One stopped at its
-  deadline names the field and the hook, leaves no process of the hook
-  behind, and `push-main` reads `origin` before it says whether the push
-  arrived (0198).
 
 ### Shuyi Studio
 

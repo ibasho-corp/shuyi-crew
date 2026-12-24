@@ -188,6 +188,9 @@ What a reader wouldn't expect:
 - A push that arrived though it reported a failure is a success, and now
   says on standard error what it ended with.
 
+The changelog's entry is `changelog/0198.md`, which 0206 collects at the
+release.
+
 Not measured: whether a hook's processes outlived a stopped push before
 this change.
 
