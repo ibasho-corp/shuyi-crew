@@ -32,6 +32,9 @@
 //! - a run that only waits isn't messaged (ticket 0205): the announce step
 //!   and the conductor name who, the exceptions, and what it is told when
 //!   it is resumed;
+//! - a conductor leaves other chats alone (ticket 0214): it messages,
+//!   holds, resumes and reports on only its own runs, and tells the user
+//!   what matters elsewhere;
 //! - the course hears a merge by itself (ticket 0134): the watcher does a
 //!   landing's bookkeeping, and no text has the conductor type a part of it;
 //! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
@@ -82,6 +85,9 @@ const DESKTOP_FIRST: &str = "Nick's desktop-first rule, ticket 0164,";
 
 /// Why a phrase on the runs that only wait is kept.
 const WAITING: &str = "the silence toward a run that only waits, ticket 0205,";
+
+/// Why a phrase on the chats that aren't the conductor's is kept.
+const OWN_RUNS: &str = "Nick's rule that a conductor leaves other chats alone, ticket 0214,";
 
 /// Why a phrase on who hears a merge is kept.
 const HEARD: &str = "the merge the course hears by itself, ticket 0134,";
@@ -138,6 +144,24 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "and so is a run that only waited (ticket 0205): it is told of each overlap still open \
          that names it",
         WAITING,
+    ),
+    (
+        CONDUCT,
+        "you message, hold, resume and report on only the runs and sessions you started or your \
+         course holds. Another chat of the user's, on this or another project, is left alone, \
+         even when it shares the machine.",
+        OWN_RUNS,
+    ),
+    (
+        CONDUCT,
+        "If something there matters to the user's request, tell the user, who decides.",
+        OWN_RUNS,
+    ),
+    (
+        CONDUCT,
+        "Two messages may still go out: one the user asks for, and the `[shuyi-landed]` line of \
+         step 6.",
+        OWN_RUNS,
     ),
     (
         JOURNAL_EVENTS,
@@ -531,6 +555,26 @@ fn a_rule_of_0205_removed_is_named_with_its_file_and_the_ticket() {
         let found = missing(file, &without, &[(phrase, why)]);
         assert_eq!(found.len(), 1, "{file}: {phrase}");
         for part in [*file, *phrase, "0205"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// Each part of ticket 0214's rule (the rule, what to do instead, the two
+/// exceptions), taken out of the skill, is named with the file and the
+/// ticket.
+#[test]
+fn a_rule_of_0214_removed_is_named_with_its_file_and_the_ticket() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES.iter().filter(|(_, _, w)| *w == OWN_RUNS).collect();
+    assert_eq!(kept.len(), 3);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0214"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
     }

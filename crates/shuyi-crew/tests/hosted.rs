@@ -22,11 +22,15 @@ const GH: &str = if cfg!(windows) { "gh.cmd" } else { "gh.sh" };
 /// The project's `land.pr_state`.
 const STATE: &str = "git config --file prs.cfg --default none pr.{branch}";
 
-/// Its `land.pr_wait`: says it listens, then blocks until it is woken, or
+/// Its `land.pr_wait`, by git, so one line runs it on every platform: a
+/// line for `sh` itself would have its `$` read by the shell around it.
+const WAIT: &str = "git -c alias.hear=\"!sh wait.sh\" hear {branch}";
+
+/// What [`WAIT`] runs: it says it listens, then blocks until it is woken, or
 /// for about a minute, should its watcher be killed.
-const WAIT: &str = "git -c alias.hear=\"!f(){ echo x >> on.$1; n=0; \
-                    until rm wake.$1 2>/dev/null || [ $n -ge 400 ]; do \
-                    n=$((n+1)); sleep 0.1; done; }; f\" hear {branch}";
+const WAIT_SH: &str = "echo x >> \"on.$1\"\nn=0\n\
+                       until rm \"wake.$1\" 2>/dev/null || [ $n -ge 400 ]; do\n\
+                       n=$((n+1))\nsleep 0.1\ndone\n";
 
 /// Its `land.landed`: each call kept.
 const LANDED: &str = "git config --file landed.cfg --add landed.item {item}";
@@ -157,6 +161,7 @@ impl Course {
         // where a test says so.
         let resources = r#"{"resources":[{"id":"rules","exclusive":true,"paths":["rules.txt"]}]}"#;
         write(&dir, "resources.json", resources);
+        write(&dir, "wait.sh", WAIT_SH);
         write(
             &dir,
             "shuyi-crew.ron",
@@ -802,10 +807,9 @@ fn a_merge_that_starts_nothing_is_told_in_one_line() {
 /// With no `land.pr_wait`, or one that fails, the timed read hears it.
 #[test]
 fn without_a_listener_the_merge_is_heard_at_the_next_timed_pass() {
-    let failing = format!(
-        "pr_state: Some({STATE:?}), pr_wait: Some({:?})",
-        ignoring("exit 1", "{branch}").replace(" & ", "& ")
-    );
+    // Says it was started, then fails.
+    let fails = "git -c alias.hear=\"!sh fail.sh\" hear {branch}";
+    let failing = format!("pr_state: Some({STATE:?}), pr_wait: Some({fails:?})");
     for (name, land, notes) in [
         ("timed", format!("pr_state: Some({STATE:?})"), 0),
         ("failing", failing, 1),
@@ -813,8 +817,11 @@ fn without_a_listener_the_merge_is_heard_at_the_next_timed_pass() {
         let c = Course::new(name, 2, "1", &land);
         c.work("0001");
         c.hand_back("0001");
+        write(&c.dir, "fail.sh", "echo x >> \"on.$1\"\nexit 1\n");
         let watcher = c.watch("1");
-        std::thread::sleep(Duration::from_secs(12));
+        // Each failure is tried again at the next timed pass alone.
+        until("three failures", || c.listeners("0001") >= 3 * notes);
+        std::thread::sleep(Duration::from_secs(3));
         c.squash("0001");
         c.pr("0001", "merged");
         let (_, err) = watcher.ended();

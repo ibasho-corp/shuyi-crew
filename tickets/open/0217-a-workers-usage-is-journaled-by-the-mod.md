@@ -2,7 +2,7 @@
 id: "0217"
 title: "A worker's usage and its handle are journaled by the mod when the worker's turn ends, never typed by the conductor, and a step says how many ended sessions have no usage journaled"
 type: bug
-milestone: "0.3.1"
+milestone: "0.3.2"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
@@ -29,6 +29,9 @@ runs is the plugin's, not the branch's.
 It matters beyond the numbers: `step` removes the worktree of a run Shuyi
 Crew closed at its merge only once the journal has the session's end
 (0215), and the usage is one of its two signs.
+
+It holds no release: usage typed by hand still works (0.3.2, the patch
+after 0134's).
 
 **Ready on landing:** it needs nothing of 0134's code; it was only cut
 from it.

@@ -551,7 +551,8 @@ the state is read again every 5 s for 90 s.
   a rebuild while it listened succeeded.
 - The branch is deleted only on a project that lands by pull request.
 - The usage hook is 0217: its proof needs the installed mod to hear a real
-  worker's end.
+  worker's end. It is in 0.3.2: usage typed by hand still works, so it
+  holds no release.
 
 **Not seen yet:** a real merge heard by a real course's watcher. The
 commands were run on this repository's pull requests by hand, and the whole

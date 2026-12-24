@@ -235,6 +235,39 @@ fn fixture_checks() {
     assert!(version.trim().parse::<u32>().is_ok(), "VERSION: {version}");
 }
 
+/// The build the `built` project's `crew.path` names, and its name in the
+/// build folder, as cargo's two: one file.
+fn builds(dir: &Path) -> (PathBuf, PathBuf) {
+    let name = format!("shuyi-crew{}", std::env::consts::EXE_SUFFIX);
+    let build = dir.join("build");
+    (build.join(&name), build.join("deps").join(&name))
+}
+
+/// Writes a new build in `dir`, replacing the one there as cargo does: the
+/// build folder's name first, then the one `crew.path` names.
+fn build(dir: &Path) {
+    let (named, inner) = builds(dir);
+    let remove = |path: &Path| {
+        if path.exists() {
+            fs::remove_file(path)
+                .unwrap_or_else(|e| panic!("failed to remove file {}: {e}", path.display()));
+        }
+    };
+    remove(&inner);
+    fs::copy(env!("CARGO_BIN_EXE_shuyi-crew"), &inner).unwrap_or_else(|e| panic!("{e}"));
+    remove(&named);
+    fs::hard_link(&inner, &named).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The `built` project's check: it rebuilds the program the landing runs.
+#[test]
+#[ignore = "a step of the fixture project"]
+fn fixture_rebuild() {
+    if as_step() {
+        build(Path::new("."));
+    }
+}
+
 // ---- Running things -------------------------------------------------------
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -3445,20 +3478,133 @@ fn two_detached_landings_of_one_item_at_once_start_one_and_read_its_finish() {
     assert!(said.contains("landed 0001 on main"), "{said}");
 }
 
+// ---- A landing run from the project's own build (ticket 0209) -------------
+
+/// What `crew.build` is in the `built` project.
+const BUILD: &str = "make the build";
+
+/// An item's worktree, `check` its project's one check, holding a build of
+/// `shuyi-crew` of its own, which `crew` names if `named`.
+fn built(name: &str, check: &str, named: bool) -> PathBuf {
+    let crew = format!("    crew: Some((path: \"build/shuyi-crew\", build: {BUILD:?})),\n");
+    let a = simple_item_with(name, check, if named { &crew } else { "" });
+    let (_, inner) = builds(&a);
+    fs::create_dir_all(inner.parent().unwrap_or(&a)).unwrap_or_else(|e| panic!("{e}"));
+    build(&a);
+    a
+}
+
+/// `args` run by `dir`'s own build, `env` set.
+fn by_build(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    Command::new(builds(dir).0)
+        .args(acked(dir, args))
+        .current_dir(dir)
+        .env(FIXTURE, "1")
+        .envs(env.iter().copied())
+        .output()
+        .unwrap_or_else(|e| panic!("the build didn't run: {e}"))
+}
+
+/// The names beside `dir`'s build that aren't the build's.
+fn beside(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir.join("build"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .map(|e| e.unwrap_or_else(|e| panic!("{e}")).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| n != "deps" && *n != format!("shuyi-crew{}", std::env::consts::EXE_SUFFIX))
+        .collect();
+    names.sort();
+    names
+}
+
+/// How many names a landing leaves beside the build: Windows alone needs one.
+const LEFT: usize = if cfg!(windows) { 1 } else { 0 };
+
+// Guard of ticket 0209: a landing without a second name for its own program
+// fails here on Windows, as its check can't remove the build's last name.
+// The next landing removes the name this one left, and only that.
+#[test]
+fn a_landing_whose_check_replaces_its_own_program_lands_and_leaves_one_name() {
+    let a = built("own-build", &step("rebuild", ""), true);
+    let out = by_build(&a, &["land", "0001"], &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!stderr(&out).contains("second name"), "{out:?}");
+    let first = beside(&a);
+    assert_eq!(first.len(), LEFT, "{first:?}");
+
+    let own = "shuyi-crew.exe.land-notes.txt";
+    fs::write(a.join("build").join(own), "mine").unwrap_or_else(|e| panic!("{e}"));
+    commit_file(&a, "b.txt", "b\n");
+    let out = by_build(&a, &["land", "0002"], &[]);
+    assert!(out.status.success(), "{out:?}");
+    let mut second = beside(&a);
+    assert!(second.contains(&own.to_owned()), "{second:?}");
+    second.retain(|n| n != own);
+    assert_eq!(second.len(), LEFT, "{second:?}");
+    assert!(second.iter().all(|n| !first.contains(n)), "{second:?}");
+}
+
+#[test]
+fn a_detached_landing_whose_check_replaces_its_own_program_finishes_with_0() {
+    let a = built("own-build-detached", &step("rebuild", ""), true);
+    let out = by_build(&a, &["land", "0001", "--detach"], &[]);
+    assert!(out.status.success(), "{out:?}");
+    // Read from `main`'s worktree, which has no build: the one here is
+    // being replaced.
+    let main = a.with_file_name("repo");
+    wait_for(&main, |e| e["kind"] == "detached-finish");
+    let finish = of_kind(&main, "detached-finish", "0001");
+    let log = crew(&main, &["land", "--detached", "0001"]);
+    assert_eq!(finish[0]["code"], 0, "{finish:#?} {log:?}");
+    assert_eq!(beside(&a).len(), LEFT, "{:?}", beside(&a));
+}
+
+#[test]
+fn a_second_name_that_cant_be_made_is_said_and_the_landing_goes_on() {
+    let a = built("own-build-no-link", "exit 0", true);
+    // The attempt's name is taken by a folder, which nothing here removes.
+    let taken = a.join("build/shuyi-crew.exe.land-1-1");
+    fs::create_dir(&taken).unwrap_or_else(|e| panic!("{e}"));
+    let out = by_build(&a, &["land", "0001"], &[(ATTEMPT, "1-1")]);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    let said: Vec<&str> = err.lines().filter(|l| l.contains("second name")).collect();
+    assert_eq!(said.len(), LEFT, "{err}");
+    for line in said {
+        assert!(line.contains("os error"), "{line}");
+        assert!(line.contains(&format!("`{BUILD}`")), "{line}");
+    }
+}
+
+#[test]
+fn a_landing_in_a_project_without_crew_makes_no_second_name() {
+    let a = built("own-build-unnamed", "exit 0", false);
+    let out = by_build(&a, &["land", "0001"], &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(beside(&a), Vec::<String>::new());
+}
+
 // ---- How many git processes a landing starts (ticket 0196) ----------------
 
 /// A project landing on its local `main`, its one check `check`, and an
 /// item of it adding one file: the item's worktree.
 fn simple_item(name: &str, check: &str) -> PathBuf {
+    simple_item_with(name, check, "")
+}
+
+/// [`simple_item`], `fields` added to its `shuyi-crew.ron`; git ignores
+/// its `build/`.
+fn simple_item_with(name: &str, check: &str, fields: &str) -> PathBuf {
     let main = folder(&format!("{name}/repo"));
     git(&main, &["init", "--quiet", "--initial-branch=main"]);
     identity(&main);
     let ron = format!(
         "(\n    version: 1,\n    commands: (\n        items: \"exit 0\",\n        \
          footprint: \"x {{id}}\",\n        conflicts: \"x {{ids}}\",\n        \
-         checks: [{check:?}],\n    ),\n    land: (to: LocalMain),\n)\n"
+         checks: [{check:?}],\n    ),\n    land: (to: LocalMain),\n{fields})\n"
     );
     fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(main.join(".gitignore"), "/build/\n").unwrap_or_else(|e| panic!("{e}"));
     git(&main, &["add", "."]);
     git(&main, &["commit", "--quiet", "-m", "start"]);
     let a = worktree(&main, "a");
