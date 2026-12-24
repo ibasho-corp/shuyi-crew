@@ -79,7 +79,7 @@ None.
 
 ## Scope
 
-**Touches:** `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/pane.test.tsx`, `studio/tests/map.test.ts`, `docs/studio-plugins.md`, `docs/studio-hooks.md`, `CHANGELOG.md`
+**Touches:** `studio/hooks/register.tsx`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/pane.test.tsx`, `studio/tests/map.test.ts`, `docs/studio-plugins.md`, `docs/studio-hooks.md`, `changelog/0197.md`
 
 **In:**
 - **It recovers by itself.** No awaited call can hold the refresh for

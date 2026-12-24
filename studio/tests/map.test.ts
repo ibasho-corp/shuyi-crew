@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, cardSvg, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
-import { LEVELS, asksAutoUpdate, capLine, countStates, crewNeed, crewVersion, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, parseSnapshot } from '../hooks/model'
+import { FAILURE_WORDS, LEVELS, asksAutoUpdate, capLine, cloneDir, countStates, crewNeed, crewVersion, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
 import { BETWEEN, CROWDED, CROWDED_DESKS, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
 import * as fixtures from './fixtures'
@@ -810,4 +810,39 @@ test('a look that failed is missing only where the system found no such program 
   expect(text).toContain(`First: 1970-01-01T00:00:00.000Z, not found (this app finds no such program). The system said: ${gone}`)
   expect(text).toContain(`Last: 1970-01-01T00:01:00.000Z, didn't answer (no answer after 5 seconds). The system said: ${late}`)
   expect(failedLooksText(null)).toMatch(/found it running/)
+})
+
+test('an old reading\'s line: its age, and each reason in plain words (0197)', () => {
+  const kinds = Object.keys(FAILURE_WORDS) as (keyof typeof FAILURE_WORDS)[]
+  expect(kinds.length).toBe(5)
+  const lines = kinds.flatMap(kind => [oldLine({ kind, from: '21:10' }, true), oldLine({ kind, from: null }, true), oldLine({ kind, from: null }, false)])
+  expect(new Set(lines).size).toBe(15)
+  expect(leaks(lines)).toEqual([])
+  expect(lines).toContain("This is from 21:10. Shuyi Crew didn't answer in time.")
+  expect(lines).toContain("This is from earlier. The project's folder is gone.")
+  expect(lines).toContain("Shuyi Crew couldn't be started.")
+})
+
+test('a reading\'s time is the person\'s clock, with the day once it is another (0197)', () => {
+  const at = new Date(2026, 11, 2, 21, 5).getTime()
+  expect(readingTime(at, new Date(2026, 11, 2, 23, 59).getTime())).toBe('21:05')
+  expect(readingTime(at, new Date(2026, 11, 3, 0, 1).getTime())).toBe('Dec 2, 21:05')
+})
+
+test('a rejected read timed out or never started; its words are kept in full (0197)', () => {
+  expect(runFailure('aborted: still running after 10000ms').kind).toBe('slow')
+  expect(runFailure('failed to start: ENOENT: no such folder').kind).toBe('not-started')
+  expect(readFailureText(null)).toMatch(/went well/)
+  expect(readFailureText({ kind: 'error', system: 'exit code 3: locked', at: 0 })).toBe(
+    'The last read of the studio that failed: 1970-01-01T00:00:00.000Z. Shuyi Crew answered with an error. The system said: exit code 3: locked',
+  )
+})
+
+test('a clone\'s git folder compares equal however Windows spells it, and an old git\'s echo is none (0197)', () => {
+  expect(cloneDir('D:\\Game\\.git\n')).toBe('d:/game/.git')
+  expect(cloneDir('/home/Me/game/.git\n')).toBe('/home/Me/game/.git')
+  expect(cloneDir('--path-format=absolute\n.git\n')).toBe(null)
+  expect(cloneDir('.git\n')).toBe(null)
+  expect(mainCheckout('d:/game/.git')).toBe('d:/game')
+  expect(mainCheckout('/srv/game.git')).toBe(null)
 })

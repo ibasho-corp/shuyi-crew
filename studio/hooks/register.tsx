@@ -8,7 +8,9 @@
 //   nothing and prints nothing.
 // - It refreshes on a 5 s timer and at each turn's end, each time calling
 //   the store-only `shuyi-crew status --pane --json`, never a project
-//   command.
+//   command. One that never ends is given up, a folder that is gone is
+//   found again in the same clone, and a reading that gets old says so
+//   with the reason (0197).
 // - Where shuyi-crew is missing, didn't answer or is older than this
 //   plugin, it looks again every 30 s until that is over (0191).
 // - A press that would change the studio's state (the level) puts the
@@ -34,7 +36,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, FailedLook, Install, LongChat, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
+import type { Cli, FailedLook, Failure, Install, LongChat, OldReading, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -64,11 +66,13 @@ import {
   EDIT_TOOLS,
   LEVELS,
   REFUSED,
+  SCHEMA,
   asksAutoUpdate,
   atWork,
   bandColumns,
   bandRow,
   capLine,
+  cloneDir,
   crewNeed,
   crewVersion,
   failedLooksText,
@@ -84,8 +88,13 @@ import {
   levelLine,
   lookExit,
   lookFailure,
+  mainCheckout,
   needsYou,
+  oldLine,
   parseSnapshot,
+  readFailureText,
+  readingTime,
+  runFailure,
   runName,
   snagDraft,
   whyClosed,
@@ -117,6 +126,15 @@ const LOOK_MS = 5000
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
 
+/** How many ticks a refresh may take before it is given up (0197): 25 s, longer than its two reads' timeouts together. */
+const GIVE_UP_TICKS = 5
+
+/** How many ticks refreshes must have failed for before the pane says its reading is old (0197): 30 s. */
+const OLD_TICKS = 6
+
+/** How many ticks pass between two reads of shuyi-crew's version (0197): 10 minutes. */
+const VERSION_TICKS = 120
+
 /** The app's tool that shows a desktop session beside this one (0081): the second way to open a worker. */
 const OPEN_SESSION = 'mcp__ccd_window__open_session_in'
 
@@ -126,6 +144,8 @@ const WIDE = 140
 const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
 const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-2' })
 const failedLooks = atom({ plugin: 'shuyi-studio', key: 'failedLooks' } as const, null, { shape: 'failedLooks-1' })
+const readFailure = atom({ plugin: 'shuyi-studio', key: 'readFailure' } as const, null, { shape: 'readFailure-1' })
+const oldReading = atom({ plugin: 'shuyi-studio', key: 'oldReading' } as const, null, { shape: 'oldReading-1' })
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
 const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
 const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null, { shape: 'unopened-1' })
@@ -205,7 +225,8 @@ type Answer = { crew: 'runs'; version: string | null } | Reason
 /** Asks `shuyi-crew --version` once. */
 async function askCrew($: any, root: string): Promise<Answer> {
   try {
-    const ran = await $.process.run(['shuyi-crew', '--version'], { cwd: root, timeoutMs: LOOK_MS })
+    // The folder may have been found again elsewhere since (0197).
+    const ran = await $.process.run(['shuyi-crew', '--version'], { cwd: active?.root ?? root, timeoutMs: LOOK_MS })
     return ran.exitCode === 0 ? { crew: 'runs', version: crewVersion(ran.stdout) } : lookExit(ran.exitCode, ran.stderr)
   } catch (err) {
     return lookFailure(err instanceof Error ? err.message : String(err))
@@ -245,8 +266,9 @@ async function keepReason($: any, why: Reason): Promise<void> {
  * Crew runs. The looking goes on while the band still needs something. A
  * Crew that ran stays so: a later look that fails only keeps its reason.
  */
-async function settle($: any, root: string, plugin: string | null, answer: Answer): Promise<void> {
+async function settle($: any, start: string, plugin: string | null, answer: Answer): Promise<void> {
   const before = active
+  const root = before?.root ?? start
   const hasRun = before?.crew === 'runs'
   const found: Cli =
     answer.crew === 'runs'
@@ -263,7 +285,7 @@ async function settle($: any, root: string, plugin: string | null, answer: Answe
   if (said !== null && (isOver || (said.state === 'no-answer' && answer.crew !== 'silent'))) await update($, install, () => null)
   if (need === null) stopLooking()
   else keepLooking($, root, plugin)
-  if (answer.crew === 'runs') startRefreshing($, root)
+  if (answer.crew === 'runs') startRefreshing($)
 }
 
 let lookTimer: { cancel: () => void } | null = null
@@ -314,15 +336,11 @@ async function answerUpdates($: any): Promise<void> {
 let isTimed = false
 
 /** Starts the refresh timer once: at the start where shuyi-crew runs, or once a look finds it. */
-function startRefreshing($: any, root: string): void {
+function startRefreshing($: any): void {
   if (isTimed) return
   isTimed = true
-  $.clock.every(EVERY_MS, () => {
-    void tick($)
-    void refresh($, root)
-    void refreshAgents($)
-  })
-  void refresh($, root)
+  $.clock.every(EVERY_MS, () => beat($))
+  void refresh($)
   void refreshAgents($)
 }
 
@@ -406,64 +424,229 @@ async function installCrew($: any, root: string, version: string | null): Promis
   }
 }
 
-let isRefreshing = false
 let lastUsage = ''
 /** How many refreshes have started: a refusal lasts until one started after it brings a changed snapshot. */
 let refreshes = 0
 
+/** The timer's ticks since the refreshing began: what the bounds below count in, as no awaited call can hold it. */
+let ticks = 0
+
+/** One refresh under way (0197): once `reading` is no longer it, whatever it still gets changes nothing. */
+type Reading = {
+  id: number
+  /** The tick it started at. */
+  started: number
+  /** The tick since which nothing was read: its own start, or that of the one it took the place of. */
+  since: number
+  /** What it waits on, in words, for the reason kept. */
+  waitsOn: string
+}
+
+let reading: Reading | null = null
+/** The tick since which every refresh failed; null after a good one. */
+let failingSince: number | null = null
+/** Why the last failed refresh failed. */
+let lastFailure: Failure | null = null
+/** When the last good refresh was, in milliseconds since the epoch. */
+let lastRead: number | null = null
+/** The clone's git folder, noted at the start: a folder found again must be of this clone (0197). */
+let clone: string | null = null
+
+/** One tick of the timer: gives up a refresh past its bound, reads again, and says so once the reading is old (0197). */
+function beat($: any): void {
+  ticks += 1
+  if (reading !== null && ticks - reading.started >= GIVE_UP_TICKS) {
+    const seconds = (GIVE_UP_TICKS * EVERY_MS) / 1000
+    fail($, reading, { kind: 'slow', system: `given up after ${seconds} seconds, still waiting on ${reading.waitsOn}` })
+  }
+  void fadeRefusal($)
+  void refresh($)
+  void refreshAgents($)
+  if (failingSince !== null && ticks - failingSince >= OLD_TICKS) void sayOld($).catch(() => {})
+  if (ticks % VERSION_TICKS === 0) readVersion($)
+}
+
+/** Reads the version of a Crew that runs again (0197), unless a look or a press is under way: it may have been replaced. */
+function readVersion($: any): void {
+  if (active === null || looking !== null || isPressed) return
+  void look($, active.root, active.pluginVersion).catch(() => {})
+}
+
 /** One tick of the timer: a refused edit's amber fades when its ticks run out. */
-async function tick($: any): Promise<void> {
+async function fadeRefusal($: any): Promise<void> {
   const now: Refusal | null = await read($, refusal)
   if (now === null) return
   await update($, refusal, () => (now.ticks <= 1 ? null : { ...now, ticks: now.ticks - 1 }))
 }
 
+/** Ends `mine` as failed (0197), unless it was given up or replaced before; what the pane drew stays. */
+function fail($: any, mine: Reading, why: Failure): void {
+  if (reading !== mine) return
+  reading = null
+  failingSince ??= mine.since
+  lastFailure = why
+  void keepFailure($, why)
+}
+
+/** Keeps the last failed refresh's reason, for `/studio crew`; only in `$.state`, sent nowhere (0197). */
+async function keepFailure($: any, why: Failure): Promise<void> {
+  try {
+    const at: number = await $.clock.now()
+    await update($, readFailure, () => ({ ...why, at }))
+  } catch {
+    // Not kept: the pane's line still says the reason.
+  }
+}
+
+/** Has the pane say how old its reading is and why (0197). */
+async function sayOld($: any): Promise<void> {
+  const why = lastFailure
+  if (why === null) return
+  const now: number = await $.clock.now()
+  const said: OldReading = { kind: why.kind, from: lastRead === null ? null : readingTime(lastRead, now) }
+  const before: OldReading | null = await read($, oldReading)
+  if (before !== null && before.kind === said.kind && before.from === said.from) return
+  // A good read that came meanwhile wins.
+  await update($, oldReading, kept => (failingSince === null ? kept : said))
+}
+
+/** The clone's common git folder as seen from `dir`, slashes forward; null where git can't say. */
+async function cloneOf($: any, dir: string): Promise<string | null> {
+  try {
+    const ran = await $.process.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, timeoutMs: 5000 })
+    return ran.exitCode === 0 ? cloneDir(ran.stdout) : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether `root` is still a checkout: an emptied folder a removed worktree left behind is none. */
+async function isCheckout($: any, root: string): Promise<boolean> {
+  if (await isFile($, `${root}/shuyi-crew.ron`)) return true
+  try {
+    await $.fs.stat(`${root}/.git`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The project's folder once `root` is gone (0197): from the session's
+ * folder of now, else the clone's main checkout; null when neither is a
+ * checkout of the same clone, as another project's course is never shown.
+ */
+async function findAgain($: any): Promise<string | null> {
+  if (clone === null) return null
+  let near: string | null = null
+  try {
+    near = await crewRoot($, await $.session.cwd())
+  } catch {
+    // No folder of the session's: the main checkout.
+  }
+  if (near !== null && (await cloneOf($, near)) === clone) return near
+  const main = mainCheckout(clone)
+  if (main === null || !(await isFile($, `${main}/shuyi-crew.ron`))) return null
+  return (await cloneOf($, main)) === clone ? main : null
+}
+
+/** The usage window's hand-off under way: one that never settles is waited for once, by one refresh (0197). */
+let handing: Promise<void> | null = null
+
+/** Hands the session's usage window to the cap (0050) when it changed. */
+async function handUsage($: any, root: string): Promise<void> {
+  try {
+    const usage = JSON.stringify(await $.session.usage())
+    if (usage === lastUsage) return
+    await $.process.run(['shuyi-crew', 'usage', 'record', '--harness', 'claude-code'], {
+      cwd: root,
+      stdin: usage,
+      timeoutMs: READ_MS,
+    })
+    lastUsage = usage
+  } catch {
+    // No usage reading: the cap is the machine's.
+  }
+}
+
 /**
  * Reads the snapshot again: first hands the session's usage window to the
- * cap (0050), then asks for the store-only snapshot. A question that
- * arrives raises a toast.
+ * cap (0050), then asks for the store-only snapshot. One runs at a time;
+ * one the person asked for (`/studio`) takes the place of any under way
+ * (0197). A failed one leaves what the pane drew, and keeps its reason.
  */
-async function refresh($: any, root: string): Promise<void> {
-  if (isRefreshing) return
-  isRefreshing = true
-  const mine = ++refreshes
+async function refresh($: any, isAsked = false): Promise<void> {
+  if (active === null || (reading !== null && !isAsked)) return
+  const mine: Reading = { id: ++refreshes, started: ticks, since: reading?.since ?? ticks, waitsOn: '' }
+  reading = mine
   try {
-    try {
-      const usage = JSON.stringify(await $.session.usage())
-      if (usage !== lastUsage) {
-        await $.process.run(['shuyi-crew', 'usage', 'record', '--harness', 'claude-code'], {
-          cwd: root,
-          stdin: usage,
-          timeoutMs: READ_MS,
-        })
-        lastUsage = usage
-      }
-    } catch {
-      // No usage reading: the cap is the machine's.
-    }
-    const before: Snapshot | null = await read($, snapshot)
-    // `--whole`: the mod reads the snapshot past the conductor's bound (0122).
-    const argv = ['shuyi-crew', 'status', '--pane', '--json', '--whole']
-    if (before !== null) argv.push('--since', before.digest)
-    const ran = await $.process.run(argv, { cwd: root, timeoutMs: READ_MS })
-    if (ran.exitCode !== 0) return
-    const answer = parseSnapshot(ran.stdout)
-    if (answer === null || answer === 'unchanged') return
-    await update($, snapshot, () => answer)
-    // A press's line goes once its run reads otherwise (0186).
-    const said: Unopened | null = await read($, unopened)
-    if (said !== null && hasChanged(said.item, before, answer)) await update($, unopened, () => null)
-    // The next snapshot that changes ends a refused edit's amber (0080).
-    const held: Refusal | null = await read($, refusal)
-    if (held !== null && mine > held.since && answer.digest !== before?.digest) await update($, refusal, () => null)
-    if (before !== null && needsYou(answer) > needsYou(before)) {
-      $.ui.toast('A question needs you: it is in the studio pane.')
-    }
-  } catch {
-    // The pane keeps what it drew.
+    const why = await readStudio($, mine, active)
+    if (why !== null) fail($, mine, why)
+  } catch (err) {
+    fail($, mine, { kind: 'unreadable', system: err instanceof Error ? err.message : String(err) })
   } finally {
-    isRefreshing = false
+    if (reading === mine) reading = null
   }
+}
+
+/** The work of one refresh: null when it went well or is no longer the one under way, else why it failed. */
+async function readStudio($: any, mine: Reading, found: Cli): Promise<Failure | null> {
+  const isOver = () => reading !== mine
+  mine.waitsOn = "the project's folder"
+  let root = found.root
+  if (!(await isCheckout($, root))) {
+    const again = await findAgain($)
+    if (isOver()) return null
+    if (again === null) return { kind: 'gone', system: `no checkout at ${root}, and none of its clone found` }
+    root = again
+    active = { ...(active ?? found), root }
+    await update($, cli, () => active)
+    if (isOver()) return null
+  }
+  mine.waitsOn = 'the usage window'
+  if (handing === null) {
+    handing = handUsage($, root).finally(() => {
+      handing = null
+    })
+    await handing
+    if (isOver()) return null
+  }
+  mine.waitsOn = 'what the pane drew'
+  const before: Snapshot | null = await read($, snapshot)
+  if (isOver()) return null
+  // `--whole`: the mod reads the snapshot past the conductor's bound (0122).
+  const argv = ['shuyi-crew', 'status', '--pane', '--json', '--whole']
+  if (before !== null) argv.push('--since', before.digest)
+  mine.waitsOn = 'shuyi-crew status'
+  let ran: { exitCode: number; stdout: string; stderr: string }
+  try {
+    ran = await $.process.run(argv, { cwd: root, timeoutMs: READ_MS })
+  } catch (err) {
+    return runFailure(err instanceof Error ? err.message : String(err))
+  }
+  if (isOver()) return null
+  if (ran.exitCode !== 0) return { kind: 'error', system: lookExit(ran.exitCode, ran.stderr).system }
+  const answer = parseSnapshot(ran.stdout)
+  if (answer === null) return { kind: 'unreadable', system: `${ran.stdout.length} characters that are no ${SCHEMA}` }
+  mine.waitsOn = 'drawing the answer'
+  const at: number = await $.clock.now()
+  if (isOver()) return null
+  if (answer !== 'unchanged') await update($, snapshot, (kept: Snapshot | null) => (isOver() ? kept : answer))
+  if (isOver()) return null
+  lastRead = at
+  failingSince = null
+  if ((await read($, oldReading)) !== null && !isOver()) await update($, oldReading, () => null)
+  if (answer === 'unchanged' || isOver()) return null
+  // A press's line goes once its run reads otherwise (0186).
+  const said: Unopened | null = await read($, unopened)
+  if (said !== null && !isOver() && hasChanged(said.item, before, answer)) await update($, unopened, () => null)
+  // The next snapshot that changes ends a refused edit's amber (0080).
+  const held: Refusal | null = await read($, refusal)
+  if (held !== null && !isOver() && mine.id > held.since && answer.digest !== before?.digest) await update($, refusal, () => null)
+  if (before !== null && !isOver() && needsYou(answer) > needsYou(before)) {
+    $.ui.toast('A question needs you: it is in the studio pane.')
+  }
+  return null
 }
 
 /** The CLI's user text for a refused edit of `path`, or null. */
@@ -759,6 +942,9 @@ export const register: Register = on => {
     const root = await crewRoot($, e.cwd)
     if (root === null || isStarting) return started
     isStarting = true
+    void cloneOf($, root).then(dir => {
+      clone = dir
+    })
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)
     await look($, root, await ownVersion($))
@@ -770,7 +956,15 @@ export const register: Register = on => {
   on('command.run', { command: 'studio' }, async ($, e, next) => {
     if (active === null) return next(e)
     // For the person alone: the system's words go in no request (0191).
-    if (e.args.trim() === 'crew') return { text: failedLooksText(await read($, failedLooks)), isTextDisplayOnly: true }
+    if (e.args.trim() === 'crew') {
+      const text = `${failedLooksText(await read($, failedLooks))}\n${readFailureText(await read($, readFailure))}`
+      return { text, isTextDisplayOnly: true }
+    }
+    // It reads again at once, in place of a read that hangs (0197).
+    if (active.crew === 'runs') {
+      void refresh($, true)
+      readVersion($)
+    }
     await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
     return { text: 'The studio pane is open.' }
   })
@@ -781,7 +975,7 @@ export const register: Register = on => {
     // The conductor's own turn compacts it past its point (0122).
     void compactConductor($, e.agentId)
     if (active.crew !== 'runs') return done
-    void refresh($, active.root)
+    void refresh($)
     void refreshAgents($)
     return done
   })
@@ -997,20 +1191,23 @@ export const register: Register = on => {
     if (e.surface === 'mobile') return <Box />
     const fresh: Snapshot | null = await read($, snapshot)
     const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
+    // How old the reading is and why, once reads have failed for a while (0197).
+    const old: OldReading | null = await read($, oldReading)
     if (now === null) {
-      const why = state.crew === 'runs' ? 'Reading the studio…' : state.crew === 'silent' ? "Shuyi Crew didn't answer: looking again." : "shuyi-crew can't run here."
+      const why = state.crew === 'runs' ? (old === null ? 'Reading the studio…' : oldLine(old, false)) : state.crew === 'silent' ? "Shuyi Crew didn't answer: looking again." : "shuyi-crew can't run here."
       return <Text dimColor>{why}</Text>
     }
     const cap = capLine(now.cap)
     // The goal is never in the limit's row (0199): however long, it wraps
     // on the pane's whole width, under the caption and the limit.
-    const head = now.goal === null && cap === null ? null : (
+    const head = now.goal === null && cap === null && old === null ? null : (
       <Box key="header" flexDirection="column">
         <Box key="caption" flexDirection="row" justifyContent="space-between" flexWrap="wrap" columnGap={2}>
           {now.goal !== null && <Text dimColor>Today's goal</Text>}
           {cap !== null && <Text dimColor wrap="wrap">{cap}</Text>}
         </Box>
         {now.goal !== null && <Text key="goal" bold wrap="wrap">{now.goal}</Text>}
+        {old !== null && <Text key="old" color={COLOR.waiting} wrap="wrap">{oldLine(old, true)}</Text>}
       </Box>
     )
     const asks = needsYou(now)
