@@ -64,7 +64,8 @@ name stays an alias.
   between it and the call, or has a `;` between them while it ran on
   an earlier `&&` (`false && cd w; git commit`), leaves where the call
   runs unknown; so does one the reader can't follow (`cd` alone, `cd -`,
-  `popd`, `~`, a variable), until an absolute `cd`.
+  `popd`, `~`, a variable), until an absolute `cd`. A call whose own
+  `-C` is absolute runs there, whatever the `cd`s before it (ticket 0207).
 - **PowerShell's quoting** (ticket 0105), for Claude Code's `PowerShell`
   tool, whose hooks file entry is the `Bash` one's twin (`matcher:
   "PowerShell"`, `if: "PowerShell(git *)"`, a 30 s timeout: an `if`

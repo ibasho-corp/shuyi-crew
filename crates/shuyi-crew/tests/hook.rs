@@ -956,6 +956,40 @@ fn every_commit_of_a_command_is_checked_in_its_own_worktree() {
     assert!(claimed("b", "first.rs"));
 }
 
+// Guard of ticket 0207: a commit whose absolute `-C` says where it runs was
+// passed over after a `cd` the reader can't follow.
+#[test]
+fn an_absolute_c_after_an_unread_cd_is_checked_in_its_worktree() {
+    let main = folder("lost-cd/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let c = worktree(&main, "c");
+    hold_all(&a);
+    fs::write(c.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    let abs = c.to_string_lossy().replace('\\', "/");
+    let said = |command: &str| hook(&main, "claude-code", "PreToolUse", &bash_in(&main, command));
+    for command in [
+        format!("cd - && true; git -C {abs} commit -am x"),
+        format!("cd \"$W\" && cargo fmt; git -C {abs} commit -am x"),
+        format!("cd -; git -C {abs} add rules.txt; git -C {abs} commit -m x"),
+    ] {
+        let said = said(&command);
+        assert!(is_deny("claude-code", &said), "{command}: {said}");
+        assert!(said.contains("own:rules.txt"), "{command}: {said}");
+    }
+    // A relative one is taken from the unknown folder: passed over.
+    assert_eq!(said("cd - && true; git -C ../repo-c commit -am x"), "");
+
+    // An ignored file `a` holds, which only the `git add` names.
+    git(&c, &["checkout", "--quiet", "--", "rules.txt"]);
+    fs::write(c.join("ignored.rs"), "// c\n").unwrap_or_else(|e| panic!("{e}"));
+    let said = said(&format!(
+        "cd -; git -C {abs} add -f ignored.rs; git -C {abs} commit -m x"
+    ));
+    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(said.contains("own:ignored.rs"), "{said}");
+}
+
 /// A checkout of another clone is never checked from this one: its
 /// `shuyi-crew.ron`'s commands don't run for an edit or a commit there
 /// (the review of PR #102).
