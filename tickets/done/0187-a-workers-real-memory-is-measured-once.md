@@ -118,16 +118,21 @@ and hands back when it isn't (below).
 
 Measured on 2026-12-24 on Nick's machine: the record is
 [`docs/research/0187-worker-memory.md`](../../docs/research/0187-worker-memory.md).
-`shuyi-crew.ron` sets `session.memory_mib: 12288`: a cold build's private
-bytes (9344 MiB) and the harness's share (472), plus a quarter. Resident
-memory peaked at 4307 MiB, so the ticket's rule took the private bytes.
+`shuyi-crew.ron` sets `session.memory_mib: 6144`: a cold build's resident
+peak (4307 MiB) and the harness's share (325), plus a quarter, is 5888, and
+6144 is the next step, at which the cap's workers also fit under the commit
+limit.
 
 What a reader wouldn't expect:
 
-- **The cap here falls to 2 workers** at 32 to 36 GiB free, though 4 builds
-  at once ran in 12.3 GiB of it: `cap` divides free physical memory by a
-  committed-memory need. The rule was followed as written; 0220 gives each
-  figure its own limit.
+- **The Scope's rule for the need was changed**, by the course's conductor.
+  The rule took private bytes (9344 MiB) and gave 12288, but `cap` divides
+  free physical memory by the need, a different limit from the one committed
+  memory meets: it would have allowed 2 workers where 4 builds at once ran in
+  12.3 GiB of 36. The need now comes from the resident peak, raised to the
+  smallest step at which the cap's highest count, at 9344 MiB each, stays
+  inside the free commit in every reading. 0220 has the cap read the commit
+  limit itself.
 - **nextest in 4 worktrees has no figure.** The script failed in it once
   (its own bug, fixed), then dropped it twice because Nick's game was
   building. The need is a build's, so it doesn't hang on it.

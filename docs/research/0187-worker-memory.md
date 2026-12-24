@@ -4,11 +4,12 @@ Measured once, for ticket 0187, on 2026-12-24 between 14:21 and 15:05
 (UTC-5), on Nick's machine. The script is
 [`0187-worker-memory.ps1`](0187-worker-memory.ps1), beside this file.
 
-**The answer.** `session.memory_mib` is **12288** (12 GiB), not the 4096
-nobody had measured. The peak is a cold build's, and it is committed
-memory: no worktree ever had more than 4307 MiB resident. Taken from
-resident memory the need would be 5888 (*The need*, below, says why it
-isn't, and what that costs).
+**The answer.** `session.memory_mib` is **6144** (6 GiB), not the 4096
+nobody had measured. A worker peaks in a cold build, at 4307 MiB resident,
+which with the harness's share and a quarter gives 5888. It commits far more
+at its peak, 9344 MiB, and at 5888 the cap could start more workers than the
+commit limit has room for; 6144 is the first step at which it couldn't, in
+any reading here (*The need*, below).
 
 ## The machine and the commit
 
@@ -105,31 +106,50 @@ share.
 
 ## The need
 
-The ticket's rule, on the table's highest:
+**The rule was changed.** The ticket's was: private bytes in place of
+resident memory when they peak above it by more than a quarter. They do
+(9344 against 4307), and it gave 12288:
 
 ```text
 resident  (4307 + 325) MiB + a quarter = 5790, rounded up to 256: 5888
 private   (9344 + 472) MiB + a quarter = 12270, rounded up to 256: 12288
 ```
 
-Private bytes peak at 9344 against 4307 resident, far more than a quarter
-above, so they are used in its place: **12288**. Windows refuses memory at
-the commit limit, whatever is still free, so a build's commit is what can
-fail.
+But `shuyi-crew cap` divides the machine's free *physical* memory by the
+need, and committed memory has another limit. At 12288 it fits 2 workers
+with 32 GiB free, where 4 at once ran their builds in 12.3 GiB of it. So the
+course's conductor overruled the rule on 2026-12-24: the need comes from the
+resident peak, and is raised only as far as the commit limit asks.
 
-**What that costs.** `shuyi-crew cap` divides the machine's *free physical*
-memory by this need, and here that is the stricter pairing: with 32 GiB
-free it now fits 2 workers, where 4 at once ran their builds in 12.3 GiB of
-it. A cap that weighed resident memory against free memory, and private
-bytes against the room under the commit limit, would let more start on the
-same figures. The cap has no such second figure today, and this ticket
-changes only the number; ticket
+**The check against the commit limit.** The most workers the cap would start
+on free memory, at 9344 MiB of commit each, against what was free under the
+limit at the same moment. The rows are the readings before the phases that
+come nearest to it either way, and the whole machine, as if nothing else
+ran:
+
+| Available | Free commit | At 5888 | Commit | At 6144 | Commit |
+|---|---|---|---|---|---|
+| 34305 | 52776 | 5 | 46720 | 5 | 46720 |
+| 35826 | 54687 | 6 | 56064, **over** | 5 | 46720 |
+| 37098 | 56885 | 6 | 56064 | 6 | 56064 |
+| 37457 | 57836 | 6 | 56064 | 6 | 56064 |
+| 64957 (all) | 98749 (all) | 11 | 102784, **over** | 10 | 93440 |
+
+5888 doesn't hold, and the next step of 256 does, in all of the readings:
+the need is **6144**. The cap it gave was 5, with 34 GiB free.
+
+**How thin that is.** At 6 workers 821 MiB of commit is left in the nearest
+reading, with no harness's share counted, and only if all 6 builds peak in
+the same second: the 4 measured together took 34990 MiB, 8748 each and not
+9344. Another program that commits much and holds little breaks the check
+unseen, because the cap doesn't read the commit limit. Ticket
 [0220](../../tickets/open/0220-the-cap-weighs-committed-memory-against-the-commit-limit.md)
-adds it.
+brings that in, and the need can then go back to 5888.
 
 **For 0189**, whose samples are resident memory: compare them with the 5888
-above, not with 12288. The margin of a quarter has nothing here against it:
-one worktree's private peak varied by 25 % between builds (7495 to 9344).
+above. Nothing here speaks against its margin of a quarter: one worktree's
+resident peak in a build went from 3183 to 4307 MiB, 35 % apart, so a single
+sample needs it.
 
 ## What was tried, stopped or repeated
 

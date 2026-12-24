@@ -1,6 +1,6 @@
 ---
 id: "0220"
-title: "On Windows the cap weighs a worker's committed memory against the room under the commit limit, and its resident memory against free memory, so a need measured in one is no longer divided into the other"
+title: "On Windows the cap weighs a worker's committed memory against the room under the commit limit, beside its resident memory against free memory, so it never starts more workers than Windows can give memory to"
 type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
@@ -17,19 +17,20 @@ completed:
 
 0187 measured a worker of this repository
 ([`docs/research/0187-worker-memory.md`](../../docs/research/0187-worker-memory.md)):
-at its peak a cold build has 4307 MiB resident and 9344 MiB committed. Its
-rule takes the committed figure when it is much the higher, since Windows
-refuses memory at the commit limit whatever is still free, so
-`shuyi-crew.ron` sets `memory_mib: 12288`.
+at its peak a cold build has 4307 MiB resident and 9344 MiB committed.
+Windows refuses memory at the commit limit whatever is still free, so a
+build can fail on the second figure with memory to spare.
 
-`cap` divides the machine's free physical memory by that number. With
-32 GiB free it now fits 2 workers here, though 4 at once ran their builds
-in 12.3 GiB of free memory and left 21 GiB under the commit limit. Each
-figure should be weighed against its own limit.
+`cap` reads only free physical memory. 0187 set this repository's
+`memory_mib` from the resident peak, 5888 with the harness's share and a
+quarter, and raised it to 6144 by hand, the first step at which the workers
+the cap starts also fitted under the commit limit in every reading of that
+day. That holds only while the machine's other programs commit about as much
+as they did then: with 6 workers 821 MiB was left. Each figure should be
+weighed against its own limit.
 
-0189 learns the need from resident samples, so with one number it and
-0187's can't agree; whichever of the two tickets lands second fits the
-other's fields.
+0189 learns the need from resident samples and touches the same files;
+whichever of the two tickets lands second fits the other's fields.
 
 ## Nick input
 
@@ -47,8 +48,8 @@ None.
   `shuyi-crew cap` prints the line and says when it binds.
 - Without the field, or where the system has no commit limit to read, the
   cap is as today.
-- This repository sets `memory_mib: 5888` and `commit_mib: 12288`, both
-  0187's.
+- This repository sets `memory_mib: 5888`, back from 6144, and
+  `commit_mib: 12288`, both worked out in 0187's record.
 
 **Out (do not do):**
 - Learning either number (0189), or measuring again.

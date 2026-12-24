@@ -27,10 +27,11 @@
         ],
     ),
     // What one worker here needs, measured on 2026-12-24 (ticket 0187,
-    // docs/research/0187-worker-memory.md): a cold build's committed memory
-    // and the harness's share, plus a quarter.
+    // docs/research/0187-worker-memory.md): a cold build's resident memory
+    // and the harness's share, plus a quarter, raised to where the cap's
+    // workers also fit under Windows' commit limit (0220 reads it).
     session: Some((
-        memory_mib: 12288,
+        memory_mib: 6144,
     )),
     // The ticket's text and acceptance in its worker's pack (ticket 0150,
     // docs/context.md).
