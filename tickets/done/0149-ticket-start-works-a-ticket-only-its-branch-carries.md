@@ -6,10 +6,10 @@ change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0149 — `ticket start` works a ticket only its branch carries
@@ -75,14 +75,14 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `ticket start` on a branch of another name that carries a `todo`
+- [x] `ticket start` on a branch of another name that carries a `todo`
       ticket `main` lacks prints `started <that branch>` and commits the
       start there (a test).
-- [ ] `ticket claim` pushes a branch origin already has, without a force
+- [x] `ticket claim` pushes a branch origin already has, without a force
       (a test).
-- [ ] A second worktree asking for the same ticket gets `taken by` (a
+- [x] A second worktree asking for the same ticket gets `taken by` (a
       test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -90,11 +90,30 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`ticket start` starts or resumes a ticket on the worktree's own branch,
+whatever its name, when that branch carries the ticket; `ticket claim`
+fast-forwards a branch origin already has. `ticket taken`, `tickets
+ready`, `tickets graph` and `ticket start` also read a ticket in
+progress on a branch of another name, from the branches' own ticket
+files.
+
+Choices a reader wouldn't expect:
+
+- Every branch cut from `main` holds `main`'s open tickets, so having the
+  file isn't enough where `main` has the ticket too: the branch must then
+  have a commit `main` lacks. A new session's branch still at `main`'s
+  commit gets `t<NNNN>-<slug>` as before, `main` itself never carries a
+  ticket, and a branch named for another ticket carries only one `main`
+  lacks.
+- `ticket claim` asks origin for the branch before it pushes. A branch
+  origin has at a commit this one builds on is pushed plainly, also for a
+  `t<NNNN>-*` name; one it has at another commit is `taken`, unpushed.
+- `--named` in another clone answers `taken by origin/<branch>` for a
+  ticket in progress on a branch of another name, rather than starting a
+  second branch; it doesn't switch to that branch.
+
+Coordinated: told 0164 (`aacd0f0d09a6ff9ec`) and 0198 (`aacdfc7588af152bb`) before the first edit
+Coordinated: 0150, 0154, 0172, 0179, 0199, 0201 and 0202 waiting, not messaged (0205)
+Coordinated: 0164 (both edit the usage text in `xtask/src/main.rs`; no shared piece, no order)
+
+Follow-ups: none

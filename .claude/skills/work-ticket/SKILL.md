@@ -179,7 +179,11 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    (`step` wrote it), not these two
    commands. A start commit is never written by hand, and `status`
    never set by an edit: an uncommitted change to the ticket's file
-   makes `ticket start` refuse, so commit or undo it first.
+   makes `ticket start` refuse, so commit or undo it first. Where the
+   brief's branch was given to the course (any name, the ticket maybe not
+   on `main` yet), the same two commands work the ticket on that branch:
+   `start` makes no other, and `claim` fast-forwards it on origin, never
+   with a force (ticket 0149).
 
    A session in another clone that resumed the branch and has pushed
    nothing yet leaves no trace this clone can read. That is a known
