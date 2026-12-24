@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0185 — One line says whether a run's PR can merge
@@ -313,7 +313,12 @@ What a reader wouldn't expect:
   stand-in `gh` (`SHUYI_CREW_GH`); the settling is tested on a fake clock
   in `src/ready.rs`.
 
-@@SEEN@@
+**What the test merge follows.** On 2026-12-24, with `main` at
+`ddde643e`, the open #172 and #173 both had a test merge commit whose
+first parent was `ddde643e`. No pull request merged while this was
+worked, so the parent moving after a real merge is not seen yet. If it
+didn't move, the verdict would stay `settling`: a false wait, never a
+false `ready`.
 
 Follow-ups: 0134 (its listener makes the verdicts read sooner: the
 criterion is there now).
