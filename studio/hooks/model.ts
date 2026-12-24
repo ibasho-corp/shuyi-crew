@@ -84,23 +84,23 @@ export function atWork(run: Run): boolean {
 }
 
 /**
- * The words a press on a snag's empty desk drafts in the prompt box
- * (0089): no session is at work on it to open. Named by its title, else
+ * The words a press on an empty desk drafts in the prompt box, as no
+ * session is at work on it to open: what went wrong with a snag (0089),
+ * else what the piece needs from the user (0173). Named by its title, else
  * its group, never its id.
  */
-export function snagDraft(run: Run): string {
-  return `What went wrong with ${runName(run)}?`
+export function emptyDeskDraft(run: Run): string {
+  return run.state === 'snag' ? `What went wrong with ${runName(run)}?` : `What do you need from me on ${runName(run)}?`
 }
 
 /**
- * Why a press on a desk opened nothing (0186), as the pane's line under
- * the map: no worker is at work on it; one is, but its session was never
- * recorded; or it was, and the app no longer lists it or refused to open
- * it. Names the piece by its title, else its group, never an id.
+ * Why a press on a worker at its desk opened nothing (0186), as the pane's
+ * line under the map: its session was never recorded; or it was, and the
+ * app no longer lists it or refused to open it. Names the piece by its
+ * title, else its group, never an id.
  */
 export function whyClosed(run: Run): string {
   const name = runName(run)
-  if (!atWork(run)) return `${name}: no worker is at work on it right now, so nothing opens.`
   if (!hasSession(run)) return `${name}: a worker is at work on it, but its session wasn't recorded, so it can't be opened from here.`
   return `${name}: its worker can't be opened, as the app no longer lists its session or refused to open it.`
 }
