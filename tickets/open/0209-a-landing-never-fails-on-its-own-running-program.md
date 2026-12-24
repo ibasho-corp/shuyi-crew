@@ -76,7 +76,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/handoff.rs`, `crates/shuyi-crew/tests/land.rs`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `CHANGELOG.md`
+**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/handoff.rs`, `crates/shuyi-crew/tests/land.rs`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `changelog/0209.md`
 
 **In:**
 - **`land` keeps a second name for its program.** On Windows, before the
