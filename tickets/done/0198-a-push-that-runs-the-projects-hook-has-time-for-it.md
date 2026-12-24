@@ -164,11 +164,17 @@ What a reader wouldn't expect:
 
 - **How a process whose parent has ended is found.** The push carries an
   environment variable, `SHUYI_CREW_PUSH`, that all it starts inherits,
-  and the stop looks for it. macOS hides its own programs' environment,
-  so there the push also has a process group of its own; `land` and
-  `push-main` pass a Ctrl-C on to it, which the terminal no longer does.
-  On macOS an `ssh` that asks for a passphrase at such a push can't read
-  the terminal, and waits until the deadline.
+  and the stop looks for it. A process can hide its environment (macOS's
+  own programs) or clear it, so on Linux and macOS the push also has a
+  process group of its own. Not in a terminal: there `ssh` couldn't read
+  a passphrase from outside the terminal's group, so the push stays in
+  it, and what may be left of the hook is named, not stopped. Whatever
+  still holds the push's output after the stop is told of too.
+- **A Ctrl-C stops the push the same way**, instead of waiting for what
+  the hook left behind.
+- **`push-main` reads `origin` where it pushes** (`pushurl`), under the
+  target's deadlines, and in a shallow clone says `unknown` rather than
+  take a history cut short for a commit that isn't there.
 - **Git is stopped first**, then the hook: a hook whose command is
   stopped could go on and succeed, and git would push.
 - **`push-main`'s third outcome** is a new `state` in the journal,

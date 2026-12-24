@@ -1931,11 +1931,11 @@ impl Lander<'_> {
         let args = push_args(&old, &new, &branch, self.remote_branch.as_deref(), &head);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let pushed = git::run(self.root, &args);
-        // A push that timed out is one that reports a failure: it may have
+        // A push that was stopped is one that reports a failure: it may have
         // reached `origin` (ticket 0024).
         let (success, code, reason) = match &pushed {
             Ok(out) => (out.status.success(), out.status.code(), git::reason(out)),
-            Err(e) if shuyi_crew::deadline::is_timed_out(e) => (false, None, e.clone()),
+            Err(e) if shuyi_crew::deadline::is_stopped(e) => (false, None, e.clone()),
             Err(e) => return Err(e.clone().into()),
         };
         // A push that reports a failure may have reached `origin` all the
@@ -3604,6 +3604,8 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
         )?;
         commit
     };
+    // The target's deadlines, not those of the worktree it runs in.
+    shuyi_crew::deadline::set(config.deadlines.get());
     let _ = ctrlc::set_handler(shuyi_crew::deadline::interrupt);
     push_commit(root, store, main, &commit)
 }

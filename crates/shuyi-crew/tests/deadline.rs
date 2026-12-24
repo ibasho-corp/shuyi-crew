@@ -414,6 +414,12 @@ fn a_claim_whose_push_stalls_times_out_and_refuses_the_commit() {
     let hooks = main.join(".git").join("own-hooks");
     fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
     fs::write(hooks.join("pre-push"), "#!/bin/sh\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(hooks.join("pre-push"), fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
     git(
         &main,
         &["config", "core.hooksPath", &hooks.to_string_lossy()],

@@ -95,7 +95,22 @@ fn pre_push_hook(dir: &Path) -> bool {
         "--git-path",
         "hooks/pre-push",
     ];
-    text(dir, &args).map_or(true, |path| Path::new(&path).is_file())
+    text(dir, &args).map_or(true, |path| runs_as_hook(Path::new(&path)))
+}
+
+/// Whether git runs the file at `path` as a hook: on Unix it ignores one
+/// that isn't executable.
+fn runs_as_hook(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 /// `git args` past any `-c <name>=<value>`: its subcommand first.
@@ -790,14 +805,17 @@ mod tests {
         );
         assert!(!pre_push_hook(&dir));
         let hook = hooks.join("pre-push");
+        assert!(!runs_as_hook(&hook));
         std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
+            // Git ignores one that isn't executable.
+            assert!(!runs_as_hook(&hook) && !pre_push_hook(&dir));
             std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
                 .unwrap_or_else(|e| panic!("{e}"));
         }
-        assert!(pre_push_hook(&dir));
+        assert!(runs_as_hook(&hook) && pre_push_hook(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

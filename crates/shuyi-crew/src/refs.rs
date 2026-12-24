@@ -121,31 +121,48 @@ pub fn listed(root: &Path, name: &str) -> Result<Option<String>, String> {
     Ok(exact(list(root, name)?, name))
 }
 
-/// Whether the ref `name` on [`REMOTE`] holds `commit`: at it, or at one
-/// that descends from it, fetched without writing a ref when this clone
-/// doesn't have it. An error when that can't be read.
+/// Whether the ref `name`, where [`REMOTE`] is pushed to, holds `commit`:
+/// at it, or at one that descends from it, fetched without writing a ref
+/// when this clone doesn't have it. An error when that can't be told: it
+/// can't be read, it is pushed to several places, or this clone is shallow
+/// and may lack the commits between.
 pub fn holds(root: &Path, name: &str, commit: &str) -> Result<bool, String> {
-    let Some(now) = listed(root, name)? else {
+    // A `pushurl` may name another repository than the one fetched from.
+    let urls = git::text(root, &["remote", "get-url", "--push", "--all", REMOTE])?;
+    let mut urls = urls.lines();
+    let (Some(url), None) = (urls.next(), urls.next()) else {
+        return Err(format!("{REMOTE} is pushed to several places"));
+    };
+    let Some(now) = exact(list_at(root, url, name)?, name) else {
         return Ok(false);
     };
-    if now == commit {
+    if now == commit || is_ancestor(root, commit, &now)? == Some(true) {
         return Ok(true);
     }
-    let args = ["merge-base", "--is-ancestor", commit, &now];
-    let mut out = git::run(root, &args)?;
-    if !matches!(out.status.code(), Some(0 | 1)) {
-        fetch_commits(root, &[name.to_owned()])?;
-        out = git::run(root, &args)?;
+    if is_ancestor(root, &now, commit)? == Some(true) {
+        return Ok(false);
     }
-    match out.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
+    fetch_commits_from(root, url, &[name.to_owned()])?;
+    match is_ancestor(root, commit, &now)? {
+        Some(true) => Ok(true),
+        Some(false) if git::text(root, &["rev-parse", "--is-shallow-repository"])? == "false" => {
+            Ok(false)
+        }
         _ => Err(format!(
-            "`git {}` failed: {}",
-            args.join(" "),
-            git::reason(&out)
+            "whether {now}, its {name}, descends from {commit} can't be told in this clone"
         )),
     }
+}
+
+/// Whether `old` is an ancestor of `new`, as far as this clone's history
+/// goes; `None` when it lacks one of them.
+fn is_ancestor(root: &Path, old: &str, new: &str) -> Result<Option<bool>, String> {
+    let out = git::run(root, &["merge-base", "--is-ancestor", old, new])?;
+    Ok(match out.status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    })
 }
 
 /// The commit of the ref named exactly `name` among `found`.
@@ -158,7 +175,13 @@ fn exact(found: Vec<(String, String)>, name: &str) -> Option<String> {
 
 /// The refs on [`REMOTE`] matching `pattern`, with their commits.
 pub fn list(root: &Path, pattern: &str) -> Result<Vec<(String, String)>, String> {
-    let out = git::text(root, &["ls-remote", REMOTE, pattern])?;
+    list_at(root, REMOTE, pattern)
+}
+
+/// The refs of the remote or URL `at` matching `pattern`, with their
+/// commits.
+fn list_at(root: &Path, at: &str, pattern: &str) -> Result<Vec<(String, String)>, String> {
+    let out = git::text(root, &["ls-remote", at, pattern])?;
     Ok(out
         .lines()
         .filter_map(|l| {
@@ -204,6 +227,11 @@ pub fn message(root: &Path, name: &str, commit: &str) -> Option<String> {
 /// without writing a ref or `FETCH_HEAD`, making a tag or fetching a
 /// submodule. A name `origin` doesn't have fails the fetch.
 pub fn fetch_commits(root: &Path, names: &[String]) -> Result<(), String> {
+    fetch_commits_from(root, REMOTE, names)
+}
+
+/// [`fetch_commits`] from the remote or URL `from`.
+fn fetch_commits_from(root: &Path, from: &str, names: &[String]) -> Result<(), String> {
     let mut args = vec![
         "fetch",
         "--quiet",
@@ -211,7 +239,7 @@ pub fn fetch_commits(root: &Path, names: &[String]) -> Result<(), String> {
         "--no-recurse-submodules",
         "--no-write-fetch-head",
         "--refmap=",
-        REMOTE,
+        from,
     ];
     args.extend(names.iter().map(String::as_str));
     git::text(root, &args).map(|_| ())
@@ -359,6 +387,74 @@ mod tests {
             Some("new")
         );
         assert_eq!(exact(found[..1].to_vec(), "refs/shuyi-crew/land"), None);
+    }
+
+    // Ticket 0198: what a push reached is read where it was pushed, and a
+    // history cut short is never read as "not there".
+    #[test]
+    fn what_origin_holds_is_read_where_it_is_pushed_and_never_guessed() {
+        let base = std::env::temp_dir().join(format!("shuyi-crew-holds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap_or_else(|e| panic!("{e}"));
+        let run = |dir: &Path, args: &[&str]| {
+            git::text(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        };
+        for name in ["read", "written"] {
+            run(&base, &["init", "--quiet", "--bare", name]);
+        }
+        run(&base, &["init", "--quiet", "work"]);
+        let (read, written, work) = (base.join("read"), base.join("written"), base.join("work"));
+        let main = "refs/heads/main";
+        let commit =
+            |parent: Option<&str>| commit_on(&work, "x", parent).unwrap_or_else(|e| panic!("{e}"));
+        let first = commit(None);
+        let second = commit(Some(&first));
+        let third = commit(Some(&second));
+        let put = |to: &Path, what: &str| {
+            let to = to.to_string_lossy();
+            run(
+                &work,
+                &[
+                    "push",
+                    "--quiet",
+                    "--no-verify",
+                    &to,
+                    &format!("{what}:{main}"),
+                ],
+            );
+        };
+        run(&work, &["remote", "add", REMOTE, &read.to_string_lossy()]);
+        run(
+            &work,
+            &[
+                "config",
+                "remote.origin.pushurl",
+                &written.to_string_lossy(),
+            ],
+        );
+        put(&read, &third);
+        assert_eq!(holds(&work, main, &second), Ok(false), "nothing written");
+        put(&written, &first);
+        assert_eq!(holds(&work, main, &second), Ok(false), "behind it");
+        put(&written, &third);
+        assert_eq!(holds(&work, main, &second), Ok(true), "past it");
+        assert_eq!(holds(&work, main, &third), Ok(true), "at it");
+
+        // A clone with both commits and no history between them.
+        let url = format!("file://{}", if cfg!(windows) { "/" } else { "" })
+            + &written.to_string_lossy().replace('\\', "/");
+        run(
+            &written,
+            &["config", "uploadpack.allowAnySHA1InWant", "true"],
+        );
+        run(&base, &["init", "--quiet", "cut"]);
+        let cut = base.join("cut");
+        run(&cut, &["remote", "add", REMOTE, &url]);
+        for one in [&first, &third] {
+            run(&cut, &["fetch", "--quiet", "--depth=1", REMOTE, one]);
+        }
+        assert_ne!(holds(&cut, main, &first), Ok(false), "cut short");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

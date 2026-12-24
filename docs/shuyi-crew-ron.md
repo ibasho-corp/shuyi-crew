@@ -576,7 +576,8 @@ on standard error, that the pre-push hook may still be running, and until
 when it is waited for. The error of a push that timed out ends with the
 field that set its limit. When it ran the hook, every process the hook
 started is stopped too, also one whose parent had ended; one that can't
-be stopped is named in the error.
+be stopped is named in the error, and so, on Linux and macOS in a terminal,
+is one that may be the hook's. A Ctrl-C stops such a push the same way.
 
 **What the error means.** A call that timed out didn't answer: what it
 would have said is unknown. It is in ticket 0013's "git can't answer"
