@@ -24,9 +24,6 @@ section (`docs/releasing.md`).
 
 ### Shuyi Studio
 
-- The pane's goal has a line of its own and wraps, however long; the
-  worker limit sits above it, at the right of "Today's goal", so the two
-  never touch (0199).
 - The band looks for `shuyi-crew` again every 30 s while it is missing,
   didn't answer or is older than the plugin, and the studio turns on by
   itself once it is found. Only a program the system can't find is called

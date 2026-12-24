@@ -136,7 +136,8 @@ never touch. Comment if you'd rather have the limit somewhere else.
 
 ## Progress
 
-Done, and signed off by Nick (2026-12-23). Left: the landing.
+Done, and signed off by Nick (2026-12-23). Left: the merge of its pull
+request.
 
 ## Completion notes
 
@@ -169,5 +170,9 @@ and this one's first form both failed on the old header.
 
 Coordinated: told 0135 (`af72c25f0a7de74e6`), 0150 (`a4662461c48d64d8e`), 0176 (`a95f4eb98874fa68e`), 0179 (`a1548f2d58de897f9`), 0190 (`acdd9de9f3d5c2a38`) and 0198 (`aacdfc7588af152bb`) before the first edit
 Coordinated: 0176, 0179, 0190, 0198 and 0139 (`a3c2765405329e634`) share a file with this one but no piece of it, so no order was agreed
+
+Its changelog line is in `changelog/0199.md`, which 0206 collects at the
+release, so that pull requests open side by side never clash on
+`CHANGELOG.md`.
 
 Follow-ups: none.
