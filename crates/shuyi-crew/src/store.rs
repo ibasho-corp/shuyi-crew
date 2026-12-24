@@ -381,15 +381,16 @@ pub enum Kind {
         worker: String,
     },
     /// The local `main`'s commit `commit` pushed to `origin`: `started`
-    /// (the floor answer used, before git runs), then `pushed` or `failed`.
+    /// (the floor answer used, before git runs), then `pushed`, `failed`, or
+    /// `unknown` when `origin` couldn't say whether it arrived.
     PushMain {
         /// The commit pushed.
         commit: String,
         /// The branch pushed: a push of it uses only the answers for it.
         target: String,
-        /// `started`, `pushed` or `failed`.
+        /// `started`, `pushed`, `failed` or `unknown`.
         state: String,
-        /// Why it failed, if it did.
+        /// Why it failed, or may have.
         why: Option<String>,
     },
     /// A successor session took over the open start `start`, with the
@@ -768,12 +769,56 @@ pub enum Kind {
         /// The call's exit code, if it exited with one.
         code: Option<i32>,
     },
+    /// The watcher answered for the course's open pull requests (ticket
+    /// 0185): a pull request into the base merged or closed, the base
+    /// moved, or a verdict went from ready to not ready or back. Written
+    /// before it is printed; with no line in `prs` it wakes nobody and only
+    /// keeps `base` and `seen` for the next look.
+    PullRequests {
+        /// The base's tip on `origin` as last read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        /// When the last ended pull request the host listed ended, as the
+        /// host writes it; empty when it listed none, absent while its list
+        /// was never read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<String>,
+        /// What ended since the event before, `#161 merged` or
+        /// `#161 closed` each.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ended: Vec<String>,
+        /// Whether the base's tip moved since the event before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        moved: bool,
+        /// Each open pull request answered for.
+        prs: Vec<PrLine>,
+    },
     /// A kind this build doesn't know, written by a newer one (ticket
     /// 0040): read, its id counted, and passed over by every reader, so
     /// a newer build's events never make the journal unreadable. Never
     /// written: `journal` prints its line as it was.
     #[serde(other)]
     Unknown,
+}
+
+/// Whether one run's pull request can be merged (ticket 0185), as
+/// `shuyi-crew pr` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrLine {
+    /// The item.
+    pub item: String,
+    /// Its branch.
+    pub branch: String,
+    /// Its pull request, `#<n>`, when the host listed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
+    /// `ready`, `waiting` or `needs a fix`.
+    pub verdict: String,
+    /// The whole line, at most 300 bytes.
+    pub line: String,
+    /// It waits only for the host to work out whether it merges.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settling: bool,
 }
 
 /// A course's group (ticket 3732): a name the conductor wrote in the
@@ -3688,6 +3733,13 @@ mod tests {
                 call: w(),
                 start: w(),
                 code: None,
+            },
+            Kind::PullRequests {
+                base: None,
+                seen: None,
+                ended: vec![],
+                moved: false,
+                prs: vec![],
             },
             Kind::Report {
                 item: w(),

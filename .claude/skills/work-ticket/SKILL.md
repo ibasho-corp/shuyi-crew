@@ -179,7 +179,11 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    (`step` wrote it), not these two
    commands. A start commit is never written by hand, and `status`
    never set by an edit: an uncommitted change to the ticket's file
-   makes `ticket start` refuse, so commit or undo it first.
+   makes `ticket start` refuse, so commit or undo it first. Where the
+   brief's branch was given to the course (any name, the ticket maybe not
+   on `main` yet), the same two commands work the ticket on that branch:
+   `start` makes no other, and `claim` fast-forwards it on origin, never
+   with a force (ticket 0149).
 
    A session in another clone that resumed the branch and has pushed
    nothing yet leaves no trace this clone can read. That is a known
@@ -230,7 +234,10 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    before the code existed: follow their order where the ticket says
    order matters and why, and otherwise choose your own path. Anything
    else worth doing becomes a ticket (`write-ticket`), never code in
-   this PR, so each PR stays one reviewable change. Keep `AGENTS.md`'s
+   this PR, so each PR stays one reviewable change. A standing rule Nick
+   gives in chat is work too: write its ticket with `write-ticket`, or
+   tell your conductor, and never keep it only in an agent's memory
+   (`AGENTS.md` rule 2). Keep `AGENTS.md`'s
    rules: no engine crate, no parsing of a project's files, state only
    under `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`, the mod
    fails open, the planner pure. When the environment or the ticket, not
@@ -328,11 +335,18 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    what was done and name only the choices a reader wouldn't expect (an
    interface or a format that differs from what Scope names, a split);
    following another path than the steps is not one. Always a
-   `Follow-ups:` line; a `bug` a `Guard:` line (`AGENTS.md` rule 14).
-   A ticket that changes what `shuyi-crew` or `shuyi-crew-plan` does
-   writes its `CHANGELOG.md` line, naming its id, under `## Unreleased`,
-   never under a version's section: a tagged section stays as it was
-   released, and the ticket lint fails a change to one (0071).
+   `Follow-ups:` line, each item starting with a written ticket's id,
+   or `Follow-ups: none`: a follow-up without a ticket is written first,
+   in this PR (`write-ticket`), never left as a placeholder. A `bug` has
+   a `Guard:` line (`AGENTS.md` rule 14).
+   A ticket that changes what `shuyi-crew`, `shuyi-crew-plan` or Shuyi
+   Studio does writes its changelog entry in a file of its own,
+   `changelog/<NNNN>.md`, never in `CHANGELOG.md`, so two tickets'
+   entries never conflict (0206): the heading of the part it changes
+   (`` ### `shuyi-crew` ``, `` ### `shuyi-crew-plan` `` or `### Shuyi
+   Studio`), a blank line, then a `- ` item that names its id. The
+   release collects the files; the ticket lint checks them, and fails an
+   entry under `## Unreleased` or a change to a released section (0071).
 6. **Commit and open the PR**: commits `[NNNN] imperative summary`, the
    PR titled `[NNNN] <ticket title>`, its body the summary, the ticked
    criteria, the `Follow-ups:` line, the files you announced, and the

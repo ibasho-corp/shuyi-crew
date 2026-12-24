@@ -14,6 +14,16 @@ Those pins lag on purpose ("game on crew v1 engine on crew v50 crew on
 v100 at head", Nick, 2026-12-12). **No step of a release waits for a
 project to move its pin**, and a project moves its pin when it chooses.
 
+## Which release takes which change
+
+Polish and fixes ship in a patch release, features in a minor, breaking
+changes in a major, and there is no major until Nick declares 1.0
+(ticket 0164). Each ticket's `change` says its kind, and its `milestone`
+the release. A release has a ticket with `release: "<version>"`, whose
+`blocked_by` names only that release's own tickets; the ticket lint
+checks all three (`tickets/README.md`, *Releases*). A release waits only
+on the tickets that change a published crate or the Studio it ships.
+
 ## The order of a release
 
 1. **The version and the changelog.** One PR sets the shared version in
@@ -22,17 +32,24 @@ project to move its pin**, and a project moves its pin when it chooses.
    the workspace's), and the same version in Studio's three plugin
    manifests (`studio/.claude-plugin/plugin.json`, `studio/plugin.json`
    and `studio/.cursor-plugin/plugin.json`; tests hold each to the
-   crate's), and moves the lines of `CHANGELOG.md`'s
-   `## Unreleased` into a new section `## <version>` under it, leaving
-   `## Unreleased` empty at the top. Once tagged (step 4), that section
-   reads as it did at its tag: the ticket lint fails any change to it,
-   and asks for `## Unreleased` first (ticket 0071).
+   crate's), and collects the changelog: `cargo xtask changelog collect
+   <version>` turns every ticket's entry, `changelog/<NNNN>.md`, into a
+   new section `## <version>` of `CHANGELOG.md` under an empty
+   `## Unreleased`, and removes those files (ticket 0206). The PR's
+   author then writes the section's title and opening words. Once tagged
+   (step 4), that section reads as it did at its tag: the ticket lint
+   fails any change to it, and asks for `## Unreleased` first (ticket
+   0071).
 2. **That merged commit is green.** This repository's CI (`ci.yml`)
    passes on the version PR's merge commit on `main`, and so does the run
    of Shuyi Engine's commands at the engine's `main`
    (`engine-profile.yml`, ticket 0002), run by hand (*Run workflow*) on
-   that commit, as the nightly run is older than it. These two are what
-   gate a release; nothing a pinning project does is.
+   that commit, as the nightly run is older than it. No entry is left
+   out of it: `git ls-tree -r --name-only <commit> changelog/` prints
+   nothing. A file it names landed after the collection, so its code
+   ships in this release: another PR moves the entry into the section,
+   not tagged yet, and that PR's merge commit is the one released. These
+   checks are what gate a release; nothing a pinning project does is.
 3. **Publish** both crates from `main`, the planner first, as ticket
    0005 did (`cargo publish -p shuyi-crew-plan`, then
    `cargo publish -p shuyi-crew`). This is Nick's, with his own

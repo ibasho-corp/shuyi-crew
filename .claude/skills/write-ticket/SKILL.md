@@ -5,6 +5,9 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
 
 # Write a ticket
 
+**A conductor never follows this skill in its own chat**: it starts a
+sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
+
 1. **Search first**, this checkout and the work in flight: a ticket
    that already covers it is amended, or left to its PR, never
    duplicated. This checkout's `tickets/` holds only `main` and this
@@ -48,7 +51,9 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
      `work-ticket` skips a ticket whose line overlaps one in flight.
      Without it, an overlap can only be a `blocked_by`, which serializes
      the tickets, or nothing, which leaves the collision for the PR. Name
-     specific files: a broad glob collides with everything. It is an
+     specific files: a broad glob collides with everything. A changelog
+     entry is the ticket's own `changelog/<NNNN>.md`, never
+     `CHANGELOG.md`, which only a release names (0206). It is an
      estimate; the worker's report (3708) compares the actual footprint
      with it;
    - **Implementation steps**: a suggested plan, not a contract. The
@@ -64,6 +69,14 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
      write a split rule into the ticket: `tickets/README.md`'s
      *Splitting* holds for every ticket, and the implementer chooses the
      cut;
+   - `change` and `milestone` (`tickets/README.md`, *Releases*): Nick's
+     rule is that polish and fixes ship in a patch release, features in a
+     minor, breaking changes in a major. Choose the kind by what the
+     ticket changes, and write `change:` when its `type` doesn't already
+     say it (a `bug` is a `fix`, every other type a `feature`). A fix or
+     polish found during a course takes the next patch's milestone, never
+     the running minor's; a breaking change takes `Later`, as there is no
+     major until Nick declares 1.0;
    - `model` and `effort`: the template's pair and effort are the
      default for a worker. A cheaper pair or a higher effort is set per
      ticket only with its reason in Context (a prose-only change, a
@@ -83,7 +96,10 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
 5. **Keep to `AGENTS.md`**: no ticket plans an engine dependency, a parse
    of a project's own files, or a PR or an issue on another project.
 6. Commit it alone as `Ticket NNNN: <title>`, or with the work that found
-   it, named in that PR's `Follow-ups:` line.
+   it, named by its id in that PR's `Follow-ups:` line: a placeholder is
+   refused there. A follow-up that belongs to Shuyi Engine or the game
+   and has no ticket there yet is a ticket here that waits on it
+   (`blocked_by: ["engine#?<slug>"]`), named by its id here.
 7. **A ticket the user wants worked now, while a course runs** (ticket
    0120): commit it at once, on the branch its worker will use
    (`t<NNNN>-<slug>`, from `origin/main`: `git switch -c t<NNNN>-<slug>

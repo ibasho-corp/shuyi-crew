@@ -22,11 +22,19 @@
 //! A detached call's return is never a `capped` finish: its outcome is its
 //! own `detached-finish` (`journal finish` refuses the one while the other
 //! is open).
+//!
+//! One detached landing charges its read id once (ticket 0176): the call
+//! that accepts `--detach` charges it and leaves a [`Token`] beside the
+//! step's log. The supervisor runs the landing as [`ACCEPTED`], which
+//! takes the token ([`accept`]) in place of a second charge.
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use shuyi_crew_plan::read_number;
 
 use crate::process;
 use crate::refusal;
@@ -35,6 +43,12 @@ use crate::store::{Event, Kind, Store, Writer, finish_closes, open_starts, start
 /// The supervisor's own argument: `shuyi-crew detached-supervise`. Never
 /// typed: `land --detach` starts it.
 pub const SUPERVISE: &str = "detached-supervise";
+
+/// What leads the supervised call's arguments: `shuyi-crew detached-land
+/// <detached-start> land <item> --ack R<n>`. Never typed. An argument and
+/// not a variable, so no `shuyi-crew` the landing's own checks run
+/// inherits it.
+pub const ACCEPTED: &str = "detached-land";
 
 /// The `detached-start` event the supervisor answers for; set on the
 /// landing it runs too, which says so that it is no foreground call.
@@ -281,10 +295,78 @@ fn holder_path(log: &Path) -> PathBuf {
     log.with_extension("holder")
 }
 
+/// The accepted call's one-time record, beside its log: the supervised
+/// landing takes it in place of a second charge of the read id.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Token {
+    /// The `detached-start` it was written for.
+    start: String,
+    /// The read id the accepting call charged, `R<n>`.
+    read: String,
+}
+
+/// Where a step's [`Token`] is.
+fn token_path(log: &Path) -> PathBuf {
+    log.with_extension("token")
+}
+
+/// `--ack`'s value as the journal writes a read id.
+fn read_id(ack: Option<&str>) -> Option<String> {
+    ack.and_then(read_number).map(|n| format!("R{n}"))
+}
+
+/// Takes the token of the detached step `start` for the landing of `item`
+/// quoting `ack` (ticket 0176). The step is open, the token names it and
+/// that read id, and the journal has the use the accepting call charged
+/// before the step; the token is then removed, under the store lock, so
+/// it passes one landing. Anything else is refused as an error (exit 1),
+/// never as a refusal: a `detached-finish` with exit 3 reads as queued.
+pub fn accept(root: &Path, start: &str, item: &str, ack: Option<&str>) -> Result<(), String> {
+    let refused = |why: &str| {
+        format!("the token of the detached landing {start} is refused: {why}: nothing was run")
+    };
+    let store = Store::open(root)?;
+    let locked = store.lock()?;
+    let events = locked.events()?;
+    let step = open(&events)
+        .into_iter()
+        .find(|s| s.start == start && s.item == item && s.call == LAND)
+        .ok_or_else(|| refused(&format!("no open detached landing of {item} is {start}")))?;
+    let path = token_path(Path::new(&step.log));
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(refused("it was used, or never written"));
+        }
+        Err(e) => return Err(refused(&format!("{}: {e}", path.display()))),
+    };
+    let token: Token =
+        serde_json::from_str(&text).map_err(|e| refused(&format!("{}: {e}", path.display())))?;
+    if token.start != start || read_id(ack).as_ref() != Some(&token.read) {
+        return Err(refused("it names another start or read id"));
+    }
+    let call = format!("{LAND} {item}");
+    let charged = events.iter().take_while(|e| e.id != start).any(
+        |e| matches!(&e.kind, Kind::Ack { read, call: c, .. } if *read == token.read && *c == call),
+    );
+    if !charged {
+        return Err(refused("the journal has no use of its read id before it"));
+    }
+    fs::remove_file(&path).map_err(|e| refused(&format!("{}: {e}", path.display())))
+}
+
 /// Starts `words` (a `land <item> ...` call, its `--detach` taken out, its
 /// `--ack` kept) detached, in the worktree `root`: journals its
-/// `detached-start`, starts its supervisor and returns.
-pub fn start(root: &Path, item: &str, words: &[String]) -> Result<ExitCode, String> {
+/// `detached-start`, leaves the token of its charged read id `ack`, starts
+/// its supervisor and returns.
+pub fn start(
+    root: &Path,
+    item: &str,
+    words: &[String],
+    ack: Option<&str>,
+) -> Result<ExitCode, String> {
+    let read = read_id(ack).ok_or("a detached landing quotes a read id: `--ack R<n>`")?;
     let store = Store::open(root)?;
     let folder = store.dir().join("detached");
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -334,7 +416,15 @@ pub fn start(root: &Path, item: &str, words: &[String]) -> Result<ExitCode, Stri
         (ITEM, item),
         (LOG, log_text.as_str()),
     ];
-    if let Err(why) = launch(&env) {
+    let token = token_path(Path::new(&log_text));
+    let written = serde_json::to_string(&Token {
+        start: event.id.clone(),
+        read,
+    })
+    .map_err(|e| e.to_string())
+    .and_then(|text| fs::write(&token, text).map_err(|e| format!("{}: {e}", token.display())));
+    if let Err(why) = written.and_then(|()| launch(&env)) {
+        let _ = fs::remove_file(&token);
         // Nothing runs: the step is closed at once, with no exit code.
         let closed = store.lock()?.append(
             Kind::DetachedFinish {
@@ -480,6 +570,7 @@ pub fn supervise() -> ExitCode {
         // through here): it is the same `land` a caller would run, which
         // keeps every deadline itself, and nobody waits on this process.
         let status = Command::new(me)
+            .args([ACCEPTED, start.as_str()])
             .args(&words)
             .stdin(Stdio::null())
             .stdout(out)
@@ -507,7 +598,12 @@ pub fn supervise() -> ExitCode {
         status.map_err(|e| format!("the call couldn't start: {e}"))?;
         Ok(code)
     };
-    match run() {
+    let ran = run();
+    // A token its landing didn't take passes no later call.
+    if let Ok(log) = std::env::var(LOG) {
+        let _ = fs::remove_file(token_path(Path::new(&log)));
+    }
+    match ran {
         Ok(Some(code)) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Ok(None) => ExitCode::FAILURE,
         Err(why) => {

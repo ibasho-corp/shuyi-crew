@@ -303,7 +303,10 @@ fn land(
     );
     // A Ctrl-C reaches the step's command too, which ends, failing the
     // step: the landing then lets go of the lock as for any failure.
-    let _ = ctrlc::set_handler(|| STOPPED.store(true, Ordering::SeqCst));
+    let _ = ctrlc::set_handler(|| {
+        STOPPED.store(true, Ordering::SeqCst);
+        shuyi_crew::deadline::interrupt();
+    });
 
     let steps = land_steps(item, &land.main, &target.config.land.plan());
     let lander = Lander {
@@ -1928,11 +1931,11 @@ impl Lander<'_> {
         let args = push_args(&old, &new, &branch, self.remote_branch.as_deref(), &head);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let pushed = git::run(self.root, &args);
-        // A push that timed out is one that reports a failure: it may have
+        // A push that was stopped is one that reports a failure: it may have
         // reached `origin` (ticket 0024).
         let (success, code, reason) = match &pushed {
             Ok(out) => (out.status.success(), out.status.code(), git::reason(out)),
-            Err(e) if shuyi_crew::deadline::is_timed_out(e) => (false, None, e.clone()),
+            Err(e) if shuyi_crew::deadline::is_stopped(e) => (false, None, e.clone()),
             Err(e) => return Err(e.clone().into()),
         };
         // A push that reports a failure may have reached `origin` all the
@@ -1957,7 +1960,11 @@ impl Lander<'_> {
                 },
             };
             match reached {
-                Some(true) => {}
+                Some(true) => eprintln!(
+                    "shuyi-crew: the push of {} reached {}, though it ended with: {reason}",
+                    self.branch,
+                    refs::REMOTE
+                ),
                 Some(false) => {
                     failed(self);
                     return Err(Failure::new(format!(
@@ -3597,21 +3604,61 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
         )?;
         commit
     };
+    // The target's deadlines, not those of the worktree it runs in.
+    shuyi_crew::deadline::set(config.deadlines.get());
+    let _ = ctrlc::set_handler(shuyi_crew::deadline::interrupt);
+    push_commit(root, store, main, &commit)
+}
+
+/// How [`push_commit`]'s push ended.
+enum Sent {
+    Arrived,
+    Failed(String),
+    /// It reported a failure, and `origin` couldn't be read: why.
+    Unknown(String),
+}
+
+/// Pushes `commit` as `main` and journals how it ended. A push that
+/// reports a failure, or was stopped at its deadline, may have reached
+/// `origin` all the same: `origin`, read after it, says (ticket 0198).
+fn push_commit(root: &Path, store: &Store, main: &str, commit: &str) -> Result<ExitCode, String> {
     // The commit itself, not the branch, which a landing may move meanwhile.
     // A git that doesn't start is a failed push too, journaled as one.
-    let args = push_main_args(&name, &commit);
+    let name = format!("refs/heads/{main}");
+    let args = push_main_args(&name, commit);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let why = match git::run(root, &args) {
         Ok(out) => (!out.status.success()).then(|| git::reason(&out)),
         Err(e) => Some(e),
     };
+    let sent = match why {
+        None => Sent::Arrived,
+        Some(why) => match refs::holds(root, &name, commit) {
+            Ok(true) => {
+                eprintln!(
+                    "shuyi-crew: the push of {main} reached {}, though it ended with: {why}",
+                    refs::REMOTE
+                );
+                Sent::Arrived
+            }
+            Ok(false) => Sent::Failed(why),
+            Err(unread) => {
+                Sent::Unknown(format!("{why}; {} can't be read: {unread}", refs::REMOTE))
+            }
+        },
+    };
+    let (state, why) = match &sent {
+        Sent::Arrived => ("pushed", None),
+        Sent::Failed(why) => ("failed", Some(why.clone())),
+        Sent::Unknown(why) => ("unknown", Some(why.clone())),
+    };
     let recorded = store.lock().and_then(|lock| {
         lock.append(
             Kind::PushMain {
-                commit: commit.clone(),
-                target: main.clone(),
-                state: if why.is_none() { "pushed" } else { "failed" }.to_owned(),
-                why: why.clone(),
+                commit: commit.to_owned(),
+                target: main.to_owned(),
+                state: state.to_owned(),
+                why,
             },
             &Writer::here(root),
         )
@@ -3619,13 +3666,17 @@ fn push_main(root: &Path, worktree: &Config, store: &Store) -> Result<ExitCode, 
     if let Err(e) = recorded {
         eprintln!("shuyi-crew: warning: the journal didn't record how the push ended: {e}");
     }
-    match why {
-        None => {
+    match sent {
+        Sent::Arrived => {
             println!("pushed {main} at {commit} to {}", refs::REMOTE);
             Ok(ExitCode::SUCCESS)
         }
-        Some(why) => Err(format!(
+        Sent::Failed(why) => Err(format!(
             "the push of {main} failed: {why}; the local {main} is as it was, and landings go on from it"
+        )),
+        Sent::Unknown(why) => Err(format!(
+            "the push of {main} may or may not have reached {}: {why}. Compare its `{main}` with {commit} before pushing again; the local {main} is as it was, and landings go on from it",
+            refs::REMOTE
         )),
     }
 }
@@ -3749,6 +3800,144 @@ mod tests {
         ] {
             assert_eq!(Journaled::from(command).name(), command.name());
         }
+    }
+
+    /// The deadlines are the process's: one test sets them at a time.
+    static LIMITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// `push-main`'s push once the user's answer counts, which none does
+    /// yet: of a new repository's `main` to `url`, or to a new bare `origin`
+    /// beside it whose post-receive hook is `after`, through the pre-push
+    /// hook `hook`, under `network_git` and `push` seconds (ticket 0198).
+    /// The folder, what it answered, and how the journal says it ended.
+    fn pushed_main(
+        name: &str,
+        (hook, after): (Option<&str>, Option<&str>),
+        url: Option<&str>,
+        (network_git, push): (u64, u64),
+    ) -> (PathBuf, Result<ExitCode, String>, String) {
+        let root =
+            std::env::temp_dir().join(format!("shuyi-crew-push-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (repo, origin, hooks) = (root.join("repo"), root.join("origin"), root.join("hooks"));
+        for dir in [&repo, &origin, &hooks] {
+            fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let run = |dir: &Path, args: &[&str]| {
+            git::text(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        };
+        let script = |file: &Path, body: &str| {
+            fs::write(file, format!("#!/bin/sh\n{body}\n")).unwrap_or_else(|e| panic!("{e}"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(file, fs::Permissions::from_mode(0o755))
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        };
+        run(&origin, &["init", "--quiet", "--bare"]);
+        let theirs = origin.join("hooks");
+        fs::create_dir_all(&theirs).unwrap_or_else(|e| panic!("{e}"));
+        run(
+            &origin,
+            &["config", "core.hooksPath", &theirs.to_string_lossy()],
+        );
+        if let Some(after) = after {
+            script(&theirs.join("post-receive"), after);
+        }
+        run(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        run(
+            &repo,
+            &["config", "core.hooksPath", &hooks.to_string_lossy()],
+        );
+        if let Some(hook) = hook {
+            script(&hooks.join("pre-push"), hook);
+        }
+        let origin = origin.to_string_lossy();
+        run(&repo, &["remote", "add", "origin", url.unwrap_or(&origin)]);
+        let commit = refs::commit_with(&repo, "start").unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::at(root.join("store")).unwrap_or_else(|e| panic!("{e}"));
+
+        let _one = LIMITS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = shuyi_crew::deadline::get();
+        shuyi_crew::deadline::set(shuyi_crew::deadline::Deadlines {
+            network_git,
+            push,
+            ..before
+        });
+        let answer = push_commit(&repo, &store, "main", &commit);
+        shuyi_crew::deadline::set(before);
+
+        let events = store
+            .lock()
+            .and_then(|l| l.events())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let state = events.iter().rev().find_map(|e| match &e.kind {
+            Kind::PushMain { state, .. } => Some(state.clone()),
+            _ => None,
+        });
+        (root, answer, state.unwrap_or_default())
+    }
+
+    /// Whether `main` is on the `origin` of [`pushed_main`]'s folder.
+    fn on_origin(root: &Path) -> bool {
+        git::has_branch(&root.join("origin"), "main").unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn push_main_waits_for_a_hook_slower_than_a_network_call() {
+        let (root, answer, state) = pushed_main("slow", (Some("sleep 3"), None), None, (1, 600));
+        assert!(answer.is_ok(), "{answer:?}");
+        assert_eq!(state, "pushed");
+        assert!(on_origin(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn push_main_stopped_in_the_hook_failed_and_names_its_deadline() {
+        let (root, answer, state) =
+            pushed_main("stopped", (Some("sleep 120"), None), None, (60, 5));
+        let why = answer.err().unwrap_or_default();
+        assert!(
+            why.contains("the push of main failed: timed out after 5s"),
+            "{why}"
+        );
+        assert!(why.contains("`deadlines.push_secs`"), "{why}");
+        assert!(why.contains("pre-push hook"), "{why}");
+        assert_eq!(state, "failed");
+        assert!(!on_origin(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // `origin` has the push, and its own post-receive hook keeps git
+    // waiting past the deadline.
+    #[test]
+    fn push_main_stopped_after_its_push_arrived_is_pushed() {
+        let (root, answer, state) =
+            pushed_main("arrived", (None, Some("sleep 120")), None, (15, 1200));
+        assert!(answer.is_ok(), "{answer:?}");
+        assert_eq!(state, "pushed");
+        assert!(on_origin(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // An `origin` that never answers: neither the push, which has no hook
+    // and so the network's deadline, nor the read after it.
+    #[test]
+    fn push_main_whose_origin_cant_be_read_is_unknown_never_failed() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+        let port = silent.local_addr().unwrap_or_else(|e| panic!("{e}")).port();
+        let url = format!("git://127.0.0.1:{port}/silent.git");
+        let (root, answer, state) = pushed_main("unread", (None, None), Some(&url), (2, 1200));
+        let why = answer.err().unwrap_or_default();
+        assert!(why.contains("may or may not have reached origin"), "{why}");
+        assert!(why.contains("timed out after 2s: `git push"), "{why}");
+        assert!(why.contains("`deadlines.network_git_secs`"), "{why}");
+        assert!(!why.contains("pre-push hook"), "{why}");
+        assert_eq!(state, "unknown");
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn parsed(words: &[&str]) -> Result<Args, String> {

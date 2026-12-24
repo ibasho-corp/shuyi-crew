@@ -44,6 +44,7 @@ mod plan;
 mod problem;
 mod process;
 mod prose;
+mod ready;
 mod refusal;
 mod rehydrate;
 mod report;
@@ -107,7 +108,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{PR}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -173,6 +174,7 @@ const SUBCOMMANDS: &[&str] = &[
     "harness",
     "harness launch",
     "problem",
+    "pr",
     "report",
     "announce",
     "announce --step",
@@ -234,6 +236,7 @@ fn help() -> String {
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
+        .replace("{PR}", ready::HELP)
         .replace("{USAGE}", usage_cmd::HELP)
         .replace("{COURSE}", course::HELP)
         .replace("{STEP}", step::HELP)
@@ -261,6 +264,7 @@ enum Subcommand {
     Report(report::Args),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
+    Pr(String),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Step(step::Parsed),
@@ -279,6 +283,15 @@ fn main() -> ExitCode {
     // A project that names its own build runs it (ticket 0115).
     if let Some(code) = handoff::run(&args) {
         return code;
+    }
+    // The landing a detached call's supervisor runs (ticket 0176): the
+    // `detached-start` whose token stands for the read id's charged use.
+    let mut accepted = None;
+    if args.first().is_some_and(|a| a == detach::ACCEPTED) {
+        if args.get(2).is_none_or(|a| a != detach::LAND) {
+            return usage(&format!("`{}` is started by `land --detach`", args[0]));
+        }
+        accepted = args.drain(..2).nth(1);
     }
     // `--verbose` comes first, before the subcommand, so no free text a
     // subcommand takes is ever read as it (ticket 0026).
@@ -324,18 +337,10 @@ fn main() -> ExitCode {
     if let Err(e) = no_credential(&subcommand) {
         return error(&e);
     }
-    if let Some(gate) = &gate {
-        let call = match &subcommand {
-            Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
-            Subcommand::Problem(args) => format!("problem {}", args.item()),
-            Subcommand::Course(args) => args.call(),
-            Subcommand::Groups(_) => "groups".to_owned(),
-            Subcommand::Work(_) => "agree".to_owned(),
-            _ => "claim".to_owned(),
-        };
-        if let Err(code) = charter::check(root, &config, gate, &call) {
-            return code;
-        }
+    if let Some(gate) = &gate
+        && let Err(code) = pass_gate(root, &config, &subcommand, gate, accepted.as_deref())
+    {
+        return code;
     }
     let result = match subcommand {
         // The gate has passed: the landing starts detached, with the same
@@ -345,7 +350,8 @@ fn main() -> ExitCode {
             item, detach: true, ..
         }) => {
             let words: Vec<String> = args.iter().filter(|a| *a != "--detach").cloned().collect();
-            detach::start(root, &item, &words)
+            let ack = gate.as_ref().and_then(|g| g.ack.as_deref());
+            detach::start(root, &item, &words, ack)
         }
         Subcommand::Live(live) => live::run(root, &config, live),
         Subcommand::Work(work) => {
@@ -364,6 +370,7 @@ fn main() -> ExitCode {
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
+        Subcommand::Pr(item) => ready::run(root, &config, &item),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
@@ -377,6 +384,32 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) => error(&e),
     }
+}
+
+/// The gate of a state-changing call: charges its read id, or, for the
+/// landing of an accepted detached call (`accepted`, its `detached-start`),
+/// takes that call's token in place of a second charge (ticket 0176).
+fn pass_gate(
+    root: &Path,
+    config: &config::Config,
+    subcommand: &Subcommand,
+    gate: &charter::Gate,
+    accepted: Option<&str>,
+) -> Result<(), ExitCode> {
+    if let Some(start) = accepted
+        && let Subcommand::Land(land::Args::Land { item, .. }) = subcommand
+    {
+        return detach::accept(root, start, item, gate.ack.as_deref()).map_err(|e| error(&e));
+    }
+    let call = match subcommand {
+        Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
+        Subcommand::Problem(args) => format!("problem {}", args.item()),
+        Subcommand::Course(args) => args.call(),
+        Subcommand::Groups(_) => "groups".to_owned(),
+        Subcommand::Work(_) => "agree".to_owned(),
+        _ => "claim".to_owned(),
+    };
+    charter::check(root, config, gate, &call)
 }
 
 /// `words` (`args`, its flags of a state-changing call taken out) as a
@@ -474,6 +507,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
+        | Subcommand::Pr(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
@@ -528,6 +562,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = fix_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Fix));
+    }
+    if let Some(parsed) = ready::parse(words) {
+        return Some(parsed.map(Subcommand::Pr));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
@@ -595,6 +632,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
+        | Subcommand::Pr(_)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)

@@ -36,7 +36,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/need.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/tests/need.rs`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/map.test.ts`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `docs/status.md`, `CHANGELOG.md`
+**Touches:** `crates/shuyi-crew/src/need.rs`, `crates/shuyi-crew/src/lib.rs`, `crates/shuyi-crew/src/cap.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/run.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/watch.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/tests/need.rs`, `studio/hooks/model.ts`, `studio/types/index.d.ts`, `studio/tests/map.test.ts`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `docs/status.md`, `changelog/0189.md`
 
 **In:**
 - **What it observes.** While `land` or `shuyi-crew checks` runs the

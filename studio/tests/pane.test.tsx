@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { LEVELS } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { BAND_MIN, LEVELS, bandColumns, bandRow, rowColumns, textColumns } from '../hooks/model'
+import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -43,6 +43,27 @@ type Machine = {
   building?: (() => void)[]
   /** The mod's 30 s timer, each period waiting for the test to end it with `tickLook` (0191). */
   periods?: (() => void)[]
+  /** The mod's 5 s timer, each period waiting for the test to end it with `beat` (0197). */
+  beats?: (() => void)[]
+  /** The time the machine's clock says, in milliseconds; the end of 2026-12-22 when left out. */
+  now?: number
+  /** The call to leave open once, by the name `isHeld` is asked with; the test may let it go with `letGo` (0197). */
+  hold?: string
+  /** How many calls of that name go through before the one held. */
+  passing?: number
+  /** Whether the test holds a call of `$.state` too. */
+  hasStateHeld?: boolean
+  letGo?: () => void
+  /** The session's usage; empty when left out. */
+  usage?: unknown
+  /** The folders that are checkouts, each with its clone's git folder; the game's alone when left out (0197). */
+  checkouts?: Record<string, string>
+  /** The session's folder of now; the game's when left out. */
+  cwd?: string
+  /** How `shuyi-crew status` answers instead (0197). */
+  status?: { deny: string } | { value: { exitCode: number; stdout: string; stderr: string } }
+  /** Every folder `shuyi-crew status` ran in. */
+  readIn?: string[]
   /** The version `shuyi-crew --version` prints; 0.2.0, the plugin's, when left out. */
   crewVersion?: string
   /** What `cargo` does (0115): installs, isn't there, or fails with its last line. */
@@ -77,8 +98,29 @@ type Machine = {
   opened?: string[]
 }
 
+/** The game's clone: its git folder. */
+const CLONE = `${ROOT}/.git`
+
+/** Leaves the call `name` open where the test holds it, once: until `letGo`, or for good. */
+async function isHeld(m: Machine, name: string): Promise<void> {
+  if (m.hold !== name) return
+  if ((m.passing ?? 0) > 0) {
+    m.passing! -= 1
+    return
+  }
+  m.hold = undefined
+  await new Promise<void>(r => (m.letGo = r))
+}
+
+/** The checkout `path` ends in (the engine resolves a path for this system), or undefined. */
+function checkoutOf(m: Machine, path: string): string | undefined {
+  const known = Object.keys(m.checkouts ?? { [ROOT]: CLONE })
+  return known.find(dir => path.replace(/\\/g, '/').endsWith(dir.replace(/^D:/, '')))
+}
+
 /** Stands for the engine and the machine beneath the mod. */
 function machine(on: any, m: Machine) {
+  machineNow = m
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', (_: unknown, e: { name?: string }) => {
     m.commands?.push(String(e.name))
@@ -108,12 +150,30 @@ function machine(on: any, m: Machine) {
     return { isFilled: true }
   })
   on('clock.every', (_: unknown, e: { ms: number }) => {
-    if (e.ms !== LOOK_EVERY_MS) return { value: {} }
+    if (e.ms !== LOOK_EVERY_MS) return new Promise(ended => (m.beats ??= []).push(() => ended({ value: {} })))
     return new Promise(ended => (m.periods ??= []).push(() => ended({ value: {} })))
   })
-  on('clock.now', () => ({ value: Date.UTC(2026, 11, 23) }))
+  on('clock.now', async () => {
+    await isHeld(m, 'clock.now')
+    return { value: m.now ?? Date.UTC(2026, 11, 23) }
+  })
+  on('session.cwd', () => ({ value: m.cwd ?? ROOT }))
+  // The kit's own bottom keeps `$.state`: these two only hold a call.
+  if (m.hasStateHeld === true) {
+    on('state.get', async (_: unknown, e: { key?: string }, next: (e: unknown) => unknown) => {
+      await isHeld(m, `state.get ${e.key}`)
+      return next(e)
+    })
+    on('state.set', async (_: unknown, e: { key?: string }, next: (e: unknown) => unknown) => {
+      await isHeld(m, `state.set ${e.key}`)
+      return next(e)
+    })
+  }
   on('clock.sleep', () => ({ value: undefined }))
-  on('session.usage', () => ({ value: {} }))
+  on('session.usage', async () => {
+    await isHeld(m, 'session.usage')
+    return { value: m.usage ?? {} }
+  })
   on('fs.read', (_: unknown, e: { path?: string }) => {
     const path = String(e.path).replace(/\\/g, '/')
     const answered = path.match(/\/answered-(.+)$/)
@@ -126,10 +186,12 @@ function machine(on: any, m: Machine) {
     if (turn === undefined) return { value: '' }
     return new Promise(ended => turn.push(() => ended({ value: '' })))
   })
-  on('fs.stat', (_: unknown, e: { path: string }) => {
+  on('fs.stat', async (_: unknown, e: { path: string }) => {
+    await isHeld(m, 'fs.stat')
     // The engine resolves the path for this system (on Linux, `D:/game` is a
     // relative folder), so the stub matches its end.
-    if (m.hasRon !== false && e.path.replace(/\\/g, "/").endsWith("/game/shuyi-crew.ron")) {
+    const path = e.path.replace(/\\/g, '/')
+    if (m.hasRon !== false && path.endsWith('/shuyi-crew.ron') && checkoutOf(m, path.slice(0, -'/shuyi-crew.ron'.length)) !== undefined) {
       return { value: { kind: 'file', size: 10, mtimeMs: 0, isLink: false } }
     }
     throw new Error('fs.stat failed: ENOENT')
@@ -138,10 +200,15 @@ function machine(on: any, m: Machine) {
     m.said.push({ text: e.text, asUser: e.origin?.asUser })
     return { text: e.text }
   })
-  on('process.run', async (_: unknown, e: { argv: string[] }) => {
+  on('process.run', async (_: unknown, e: { argv: string[]; init?: { cwd?: string } }) => {
     m.ran.push([...e.argv])
     const [cmd, ...args] = e.argv
-    if (cmd === 'git') return { value: { exitCode: 0, stdout: `${ROOT}\n`, stderr: '' } }
+    if (cmd === 'git') {
+      const at = checkoutOf(m, String(e.init?.cwd).replace(/[\\/]src$/, ''))
+      if (at === undefined) return { value: { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository\n' } }
+      const answer = args.includes('--git-common-dir') ? (m.checkouts?.[at] ?? CLONE) : at
+      return { value: { exitCode: 0, stdout: `${answer}\n`, stderr: '' } }
+    }
     if (cmd === 'cargo') {
       if (m.cargo === 'missing') throw new Error("failed to start: ENOENT: Command 'cargo' not found")
       // `cargo install` (0115): installs shuyi-crew at the version asked,
@@ -166,7 +233,14 @@ function machine(on: any, m: Machine) {
     // A stub that throws is skipped, its words with it: a deny rejects the call with them.
     if (m.canRun === false) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? '0.2.0'}\n`, stderr: '' } }
-    if (args[0] === 'status') return { value: { exitCode: 0, stdout: JSON.stringify(m.board ?? SKETCH), stderr: '' } }
+    if (args[0] === 'usage') await isHeld(m, 'usage record')
+    if (args[0] === 'status') {
+      m.readIn?.push(String(e.init?.cwd).replace(/\\/g, '/'))
+      // What it answers is settled as it starts: a late answer is an old one.
+      const answer = m.status ?? { value: { exitCode: 0, stdout: JSON.stringify(m.board ?? SKETCH), stderr: '' } }
+      await isHeld(m, 'status')
+      return answer
+    }
     if (args[0] === 'claim') {
       const answer = { ok: false, unknown: false, last_fetch_secs: 4, refused: [], agent: 'refused', user: 'Shadows is waiting for lighting to finish the shared shader. Nothing for you to do.' }
       return { value: { exitCode: 1, stdout: JSON.stringify(answer), stderr: '' } }
@@ -216,8 +290,48 @@ async function until(isDone: () => boolean, what: string) {
   throw new Error(`not within a second: ${what}`)
 }
 
-async function start($: any) {
-  await $.session.start({ cwd: `${ROOT}/src`, surface: 'desktop', isInteractive: true })
+/** The machine of the test under way. */
+let machineNow: Machine | null = null
+
+/** Starts the session, and waits for the first snapshot where one is to come. */
+async function start($: any, root = ROOT) {
+  await $.session.start({ cwd: `${root}/src`, surface: 'desktop', isInteractive: true })
+  const m = machineNow!
+  if (m.hasRon === false || m.canRun === false || m.silence !== undefined || m.hold !== undefined || m.status !== undefined) return
+  await untilPane($, /How much I ask you:/)
+}
+
+/** Ends one period of the mod's 5 s timer (0197). */
+async function beat(m: Machine) {
+  await until(() => (m.beats ?? []).length > 0, 'the timer waits for its period')
+  m.beats!.shift()!()
+}
+
+/** Lets `count` periods pass, each once the last one's work had a moment. */
+async function beats(m: Machine, count: number) {
+  for (let i = 0; i < count; i++) {
+    await beat(m)
+    await moment(20)
+  }
+}
+
+/** The pane's texts on the terminal, one a line. */
+async function paneText($: any): Promise<string> {
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  const texts = ((await ui.findAll({ type: 'Text' })) as { text?: string }[]).map(t => t.text ?? '')
+  await ui.unmount()
+  return texts.join('\n')
+}
+
+/** Waits until the pane's texts match `what`; the texts then. */
+async function untilPane($: any, what: RegExp): Promise<string> {
+  let text = ''
+  for (let i = 0; i < 100; i++) {
+    text = await paneText($)
+    if (what.test(text)) return text
+    await moment(10)
+  }
+  throw new Error(`the pane never said ${what}: ${text}`)
 }
 
 test('in a repository without shuyi-crew.ron the plugin draws nothing and runs no shuyi-crew', async ($, on) => {
@@ -274,11 +388,12 @@ test('in a repository without shuyi-crew.ron no hook does anything: no /studio, 
   await pane.unmount()
 })
 
-test('the pane draws the goal, the map, up next and the level on desktop and VS Code', async ($, on) => {
-  const m: Machine = { board: SKETCH, ran: [], said: [] }
-  machine(on, m)
-  await start($)
-  for (const surface of ['desktop', 'vscode'] as const) {
+// One test per surface: the two in one ran past the runner's 5 seconds on a busy CI machine (0199).
+for (const surface of ['desktop', 'vscode'] as const) {
+  test(`the pane draws the goal, the map, up next and the level on ${surface}`, async ($, on) => {
+    const m: Machine = { board: SKETCH, ran: [], said: [] }
+    machine(on, m)
+    await start($)
     const ui = await $.ui.mount({ ...PANE, surface } as any)
     expect((await ui.find({ type: 'Text', text: /^3D rendering$/ }))?.text).toBe('3D rendering')
     expect((await ui.find({ type: 'Text', text: /Automatic/ }))?.text).toBe('Automatic, up to 10 at once')
@@ -294,8 +409,8 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
     expect(await ui.find({ type: 'Button', key: 'thread-0' })).toBe(undefined)
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()
-  }
-})
+  })
+}
 
 test('a pane or band the app draws before the start has found shuyi-crew.ron is drawn again once it has, the knob with it (0109)', async ($, on) => {
   // The desktop restores an open pane with the window, and reopens it after
@@ -396,6 +511,123 @@ test('with no course in force the band draws nothing on any surface (0110)', asy
     expect(await ui.find({ type: 'Button' })).toBe(undefined)
     await ui.unmount()
   }
+})
+
+/** A band's width in columns at so many pixels (0179): the pane's ratio, less no margin. */
+const columnsAt = (px: number) => Math.floor(px / PX_PER_COLUMN)
+
+/** The drawn words of the row of pieces, and that it is one row: a row Box of texts with no line break. */
+function rowWords(tree: any): string {
+  const words = (node: any): string =>
+    typeof node === 'string' || typeof node === 'number'
+      ? String(node)
+      : Array.isArray(node)
+        ? node.map(words).join('')
+        : node === null || typeof node !== 'object'
+          ? ''
+          : words(node.children ?? node.props?.children)
+  const find = (node: any): any => {
+    if (Array.isArray(node)) return node.map(find).find(found => found !== undefined)
+    if (node === null || typeof node !== 'object') return undefined
+    const below = find(node.children ?? node.props?.children)
+    if (below !== undefined) return below
+    return node.type === 'Box' && / landed/.test(words(node)) ? node : undefined
+  }
+  const row = find(tree)
+  expect(row?.props?.flexDirection).toBe('row')
+  expect(row?.props?.flexWrap).toBe(undefined)
+  const text = words(row)
+  expect(text).not.toMatch(/\n/)
+  return text
+}
+
+const COUNTED = '● 1 at work ● 1 needs you ● 536 waiting ● 1 snag ● 1 queued'
+
+for (const [count, px, row] of [
+  [5, 240, '●●●●● 1 of 5 landed ✋ 1'],
+  [5, 900, '●●●●● 1 of 5 landed ✋ 1 needs you'],
+  [60, 240, '6 of 60 landed ✋ 1 needs you'],
+  [60, 900, `${'●'.repeat(60)} 6 of 60 landed ✋ 1 needs you`],
+  [600, 240, '60 of 600 landed ✋ 1 needs you'],
+  [600, 900, `${COUNTED} 60 of 600 landed ✋ 1 needs you`],
+] as const) {
+  test(`the band of ${count} pieces fits its one row at ${px} px (0179)`, async ($, on) => {
+    machine(on, { board: courseOf(count), ran: [], said: [] })
+    await start($)
+    const columns = columnsAt(px)
+    for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columns } } as any)
+      const tree = await ui.drawn()
+      expect(rowWords(tree)).toBe(row)
+      expect(textColumns(rowWords(tree))).toBeLessThanOrEqual(columns)
+      expect(await ui.find({ type: 'Button', key: 'needs' })).not.toBe(undefined)
+      expect(leaks(strings(tree))).toEqual([])
+      await ui.unmount()
+    }
+  })
+}
+
+test('with no course in force the band draws nothing at 240 and 900 px, on every surface (0179)', async ($, on) => {
+  machine(on, { board: NO_COURSE, ran: [], said: [] })
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  for (const px of [240, 900]) {
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columnsAt(px) } } as any)
+      expect(await ui.find({ type: 'Text' })).toBe(undefined)
+      expect(await ui.find({ type: 'Button' })).toBe(undefined)
+      await ui.unmount()
+    }
+  }
+})
+
+for (const [columns, row] of [[40, '60 of 600 landed'], [120, `${COUNTED} 60 of 600 landed`]] as const) {
+  test(`the terminal pane's row of 600 pieces fits ${columns} columns (0179)`, async ($, on) => {
+    machine(on, { board: courseOf(600), ran: [], said: [] })
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const tree = await ui.drawn()
+    expect(rowWords(tree)).toBe(row)
+    expect(textColumns(row)).toBeLessThanOrEqual(columns)
+    expect(leaks(strings(tree))).toEqual([])
+    await ui.unmount()
+  })
+}
+
+test('the row of pieces at 0, 10, 32 and 120 columns, and never wider than any width (0179)', () => {
+  const words = (count: number, columns: number, hasPill = true) =>
+    bandRow(courseOf(count), columns, hasPill)
+      .map(s => s.text + (s.kind === 'count' ? s.words : ''))
+      .join('')
+  for (const count of [5, 60, 600]) for (const columns of [0, 10]) expect(words(count, columns)).toBe('')
+  expect(words(5, 32)).toBe('●●●●● 1 of 5 landed ✋ 1')
+  expect(words(600, 32)).toBe('60 of 600 landed ✋ 1 needs you')
+  expect(words(600, 120)).toBe(`${COUNTED} 60 of 600 landed ✋ 1 needs you`)
+  // Landed pieces are counted once, by "N of M landed", even when all are.
+  expect(words(600, 120)).not.toMatch(/● \d+ landed/)
+  const done = courseOf(600)
+  const landed = { ...done, questions: 0, runs: done.runs.map(run => ({ ...run, state: 'landed' as const })) }
+  expect(bandRow(landed, 120, true).map(s => s.text)).toEqual(['600 of 600 landed'])
+  // The pill is cut, then dropped, before "N of M landed".
+  expect(words(600, 21)).toBe('60 of 600 landed ✋ 1')
+  expect(words(600, 20)).toBe('60 of 600 landed')
+  expect(words(600, 15)).toBe('')
+  for (const count of [5, 60, 600]) {
+    for (let columns = 0; columns <= 140; columns++) {
+      for (const hasPill of [true, false]) expect(rowColumns(bandRow(courseOf(count), columns, hasPill))).toBeLessThanOrEqual(columns)
+    }
+  }
+})
+
+test('the band\'s width is its body\'s, never past the surface\'s, and the narrowest where neither is given (0179)', () => {
+  expect(bandColumns(80, undefined)).toBe(80)
+  expect(bandColumns(80, 60)).toBe(55)
+  expect(bandColumns(undefined, 100)).toBe(95)
+  expect(bandColumns(0, 0)).toBe(BAND_MIN)
+  expect(bandColumns(undefined, undefined)).toBe(BAND_MIN)
 })
 
 test('a course\'s board with no goal and no group: the band counts its pieces (0110)', async ($, on) => {
@@ -520,10 +752,13 @@ async function tickLook(m: Machine) {
   m.periods!.shift()!()
 }
 
+/** How often `shuyi-crew status` ran. */
+const statuses = (m: Machine) => m.ran.filter(argv => argv[1] === 'status').length
+
 /** A moment of real time, for what must not happen. */
-async function moment() {
+async function moment(ms = 60) {
   const after = (globalThis as any).setTimeout as (run: () => void, ms: number) => unknown
-  await new Promise<void>(r => after(r, 60))
+  await new Promise<void>(r => after(r, ms))
 }
 
 /** The band's words and its buttons' labels, on the desktop. */
@@ -882,9 +1117,11 @@ test('a press on a stop while a turn runs answers within a moment, and its words
     // included; the press's own answer is the machine's `answered`.
     const pressing = ui.press({ key: 'level-designer' })
     await until(() => m.answered!.length === 1, 'the press answered while the turn runs')
+    await until(() => m.turn!.length === 1, 'its words wait for the turn')
     expect(m.said).toEqual([])
     for (const end of m.turn!.splice(0)) end()
     await pressing
+    await until(() => m.said.length > 0, 'its words come in')
     expect(m.said).toEqual([{ text: 'Set the level to Designer.', asUser: true }])
     await ui.unmount()
   }
@@ -1078,7 +1315,7 @@ function whyLines(tree: unknown): string[] {
   return elements(tree)
     .filter(el => el.type === 'Text')
     .map(el => el.children.filter(c => typeof c === 'string').join(''))
-    .filter(text => /(so nothing opens|opened from here|refused to open it)\.$/.test(text))
+    .filter(text => /(opened from here|refused to open it)\.$/.test(text))
 }
 
 /** A machine with the sketch's workers and the stubs 0086 reads. */
@@ -1250,7 +1487,7 @@ test('on the terminal a press on a run\'s dot opens its worker, and a toast says
   await ui.press({ key: 'open-0103' })
   expect(m.views).toEqual([sessionOf('0103')])
   expect(m.toasts?.some(t => /main conversation/.test(t))).toBe(true)
-  // Every desk's dot takes a press (0186); a queued or a landed one's none.
+  // Every desk's dot takes a press (0186); a queued or a landed one's none, nor one that only waits (0173).
   expect(await ui.find({ type: 'Button', key: 'open-0109' })).not.toBe(undefined)
   for (const item of ['0110', '0101']) expect(await ui.find({ type: 'Button', key: `open-${item}` })).toBe(undefined)
   await ui.unmount()
@@ -1345,7 +1582,7 @@ test('a press on a run the user\'s own session works opens it with the split vie
   for (const text of m.toasts!) expect(text.includes(OWN)).toBe(false)
 })
 
-test('a press on a snag\'s empty desk drafts the question; a needs-you desk says why nothing opens; no id in a draft (0089, 0186)', async ($, on) => {
+test('a press on a snag\'s empty desk drafts the question; a needs-you\'s drafts its own; no id in a draft (0089, 0173)', async ($, on) => {
   const listed = BETWEEN.runs.filter(r => r.session != null).map(r => r.session as string)
   const m = clicks({ board: BETWEEN, agents: listed })
   machine(on, m)
@@ -1354,14 +1591,12 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk says
   for (const surface of ['desktop', 'terminal'] as const) {
     m.filled = []
     const ui = await $.ui.mount({ ...PANE, surface } as any)
-    // The needs-you desk says why nothing opens; the snag's drafts the
-    // question by its title, opens nothing, and takes that line away.
+    // Each drafts its question by its title, and opens nothing.
     await ui.press({ key: 'open-0105' })
-    expect(whyLines(await ui.drawn())).toEqual(['Jump shadow: no worker is at work on it right now, so nothing opens.'])
-    expect(m.filled).toEqual([])
+    expect(m.filled).toEqual(['What do you need from me on Jump shadow?'])
     await ui.press({ key: 'open-0109' })
+    expect(m.filled).toEqual(['What do you need from me on Jump shadow?', 'What went wrong with Lighting tests?'])
     expect(whyLines(await ui.drawn())).toEqual([])
-    expect(m.filled).toEqual(['What went wrong with Lighting tests?'])
     expect(m.views).toEqual([])
     // A worker at work opens as before.
     expect(await ui.find({ type: 'Button', key: 'open-0103' })).not.toBe(undefined)
@@ -1369,13 +1604,14 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk says
   }
   // With no title, by its group.
   m.filled = []
-  m.board = { ...BETWEEN, digest: `sha256:${'3'.repeat(64)}`, runs: BETWEEN.runs.map(r => (r.item === '0109' ? { ...r, title: null } : r)) }
+  m.board = { ...BETWEEN, digest: `sha256:${'3'.repeat(64)}`, runs: BETWEEN.runs.map(r => (r.item === '0109' || r.item === '0105' ? { ...r, title: null } : r)) }
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   await ui.press({ key: 'open-0109' })
+  await ui.press({ key: 'open-0105' })
   await ui.unmount()
-  expect(m.filled).toEqual(['What went wrong with Tests?'])
-  for (const text of [...m.filled!, 'What went wrong with Lighting tests?']) {
+  expect(m.filled).toEqual(['What went wrong with Tests?', 'What do you need from me on Shadows?'])
+  for (const text of [...m.filled!, 'What went wrong with Lighting tests?', 'What do you need from me on Jump shadow?']) {
     for (const r of BETWEEN.runs) {
       expect(text.includes(r.item)).toBe(false)
       if (r.session != null) expect(text.includes(r.session)).toBe(false)
@@ -1383,7 +1619,7 @@ test('a press on a snag\'s empty desk drafts the question; a needs-you desk says
   }
 })
 
-test('on the board of a course with two resumed workers and a start never launched, the two at work open and every other desk says why (0186)', async ($, on) => {
+test('on the board of a course with two resumed workers and a start never launched, the two at work open and nothing else has a desk (0186, 0173)', async ($, on) => {
   const m = clicks({ board: RESUMED, agents: [sessionOf('0175'), sessionOf('0181')] })
   machine(on, m)
   await start($)
@@ -1395,14 +1631,11 @@ test('on the board of a course with two resumed workers and a start never launch
       expect(m.views).toEqual([sessionOf(item)])
       expect(whyLines(await ui.drawn())).toEqual([])
     }
-    m.views = []
     for (const r of RESUMED.runs.filter(r => r.at_work === false)) {
-      await ui.press({ key: `open-${r.item}` })
-      const lines = whyLines(await ui.drawn())
-      expect(lines).toEqual([`${r.title}: no worker is at work on it right now, so nothing opens.`])
-      expect(leaks(lines)).toEqual([])
+      expect(await ui.find({ type: 'Button', key: `open-${r.item}` })).toBe(undefined)
     }
-    expect(m.views).toEqual([])
+    // The terminal still counts every piece with a dot.
+    if (surface === 'terminal') expect((await ui.findAll({ type: 'Text', text: /^●$/ })).length).toBe(RESUMED.runs.length)
     await ui.unmount()
   }
   expect(m.filled).toEqual([])
@@ -1469,6 +1702,68 @@ test('the rows of the Up next chips and of the legend have a gap when they wrap 
   }
 })
 
+/** A goal of more than 120 characters, and a limit in the usage's own words. */
+const LONG_GOAL = 'The first release, and a quick sound check of every room, with the doors, the rain and the old lift heard from each of the floors above and below'
+const LONG_WHY = 'Up to 2 at once: this week\'s usage is at 91 percent, and it starts again on Monday at nine in the morning'
+
+const LIMITS = [
+  { says: 'the machine\'s limit', cap: SKETCH.cap, limit: 'Automatic, up to 10 at once' },
+  { says: 'the usage\'s long reason', cap: { ...SKETCH.cap, bound: 'usage', why: LONG_WHY }, limit: LONG_WHY },
+]
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  for (const { says, cap, limit } of LIMITS) {
+    test(`a long goal wraps on a line of its own, never beside the worker limit: ${says}, on ${surface} (0199)`, async ($, on) => {
+      expect(LONG_GOAL.length).toBeGreaterThanOrEqual(120)
+      const m: Machine = { board: { ...SKETCH, goal: LONG_GOAL, cap }, ran: [], said: [] }
+      machine(on, m)
+      await start($)
+      for (const bodyColumns of [30, 60, 120]) {
+        const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns } } as any)
+        const tree = elements(await ui.drawn())
+        const text = (words: string) => tree.find(el => el.type === 'Text' && el.children.join('') === words)
+        const [goal, max, caption] = [text(LONG_GOAL), text(limit), text("Today's goal")]
+        expect(goal?.props.wrap).toBe('wrap')
+        expect(max?.props.wrap).toBe('wrap')
+        // The goal is the column's own child; the caption and the limit are the row's.
+        expect(goal?.path.at(-1)).toBe('header')
+        expect(max?.path.at(-1)).toBe('caption')
+        expect(caption?.path.at(-1)).toBe('caption')
+        expect(tree.find(el => el.key === 'header')?.props.flexDirection).toBe('column')
+        const row = tree.find(el => el.key === 'caption')
+        expect(row?.path.at(-1)).toBe('header')
+        expect(row?.props.flexDirection).toBe('row')
+        expect(row?.props.justifyContent).toBe('space-between')
+        expect(row?.props.flexWrap).toBe('wrap')
+        expect(row?.props.columnGap).toBeGreaterThanOrEqual(2)
+        await ui.unmount()
+      }
+    })
+  }
+}
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  test(`the pane's header without a goal, a limit or both draws only what there is, on ${surface} (0199)`, async ($, on) => {
+    const m: Machine = { ran: [], said: [] }
+    machine(on, m)
+    for (const [goal, cap, words, drawn] of [
+      [null, SKETCH.cap, ['Automatic, up to 10 at once'], /Automatic/],
+      ['3D rendering', null, ["Today's goal", '3D rendering'], /Today's goal/],
+      [null, null, [], /^(?![\s\S]*(Today's goal|Automatic))/],
+    ] as const) {
+      m.board = { ...SKETCH, goal, cap }
+      if (goal === null && cap !== null) await start($)
+      else await beat(m)
+      await untilPane($, drawn)
+      const ui = await $.ui.mount({ ...PANE, surface } as any)
+      const tree = elements(await ui.drawn())
+      expect(tree.filter(el => el.type === 'Text' && el.path.includes('header')).map(el => el.children.join(''))).toEqual([...words])
+      expect(tree.some(el => el.key === 'header')).toBe(words.length > 0)
+      await ui.unmount()
+    }
+  })
+}
+
 test('the Up next bar and its chips have a gap between them (0119)', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
   machine(on, m)
@@ -1489,6 +1784,61 @@ test('the Up next bar and its chips have a gap between them (0119)', async ($, o
     expect(String(bar?.props.source)).toContain('height="8"')
     await ui.unmount()
   }
+})
+
+test('a piece that only waits has no button on the desktop or the terminal, and every press on a desk does something (0173)', async ($, on) => {
+  const board = { ...HELD, runs: HELD.runs.map(r => (r.item === '1100' ? { ...r, session: sessionOf('1100') } : r)) }
+  const m = clicks({ board, agents: [sessionOf('1100')] })
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'terminal'] as const) {
+    m.views = []
+    m.filled = []
+    const ui = await $.ui.mount({ ...PANE, surface } as any)
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.key ?? b.props.key)).filter(key => key.startsWith('open-'))
+    expect(keys.sort()).toEqual(['open-1100', 'open-1300', 'open-1301'])
+    if (surface === 'terminal') expect((await ui.findAll({ type: 'Text', text: /^●$/ })).length).toBe(board.runs.length)
+    for (const key of keys) await ui.press({ key })
+    expect(m.views).toEqual([sessionOf('1100')])
+    expect(m.filled).toEqual(['What do you need from me on Release name?', 'What went wrong with Release check?'])
+    expect(whyLines(await ui.drawn())).toEqual([])
+    expect(strings(await ui.drawn()).filter(text => /no worker is at work/.test(text))).toEqual([])
+    await ui.unmount()
+  }
+})
+
+test('this session\'s worker, waiting after a refused edit, still opens on a press (0173)', async ($, on) => {
+  const m = clicks({ board: { ...CLICKS, me: '0103' } })
+  machine(on, m)
+  on('tool.call', () => ({ deny: 'refused: this write needs what another run holds:\n  own:rules.txt is held exclusively' }))
+  await start($)
+  await $.tool.call({ tool: 'Edit', file_path: 'rules.txt', old_string: 'a', new_string: 'b' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(String((await ui.findAll({ type: 'Svg' }))[0]?.props.source)).toContain('style="color:#EF9F27;--chibi-screen:#854F0B"><title>Shared shader</title>')
+  await ui.press({ key: 'open-0103' })
+  expect(m.views).toEqual([sessionOf('0103')])
+  await ui.unmount()
+})
+
+test('the header, the map, the Up next bar and the slider end at one right edge (0173)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  for (const surface of ['desktop', 'vscode'] as const) {
+    for (const columns of [35, 60, 83, 120]) {
+      const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: columns } } as any)
+      const tree = elements(await ui.drawn())
+      const mapWidth = mapWidthFor(columns)
+      const width = (alt: RegExp) => tree.find(el => el.type === 'Svg' && alt.test(String(el.props.alt)))?.props.width
+      expect([width(/^Studio map/), width(/^Up next/), width(/^How much I ask you/)]).toEqual([mapWidth, mapWidth, mapWidth])
+      for (const key of ['header', 'chips']) expect(tree.find(el => el.key === key)?.props.width).toBe(columnsFor(mapWidth))
+      await ui.unmount()
+    }
+  }
+  // The terminal has no map: its header takes the pane.
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' } as any)
+  expect(elements(await ui.drawn()).find(el => el.key === 'header')?.props.width).toBe(undefined)
+  await ui.unmount()
 })
 
 test('the pane\'s buttons over a room of eleven desks are each at least the minimum, at the usual and the narrow width (0153)', async ($, on) => {
@@ -1530,4 +1880,242 @@ test('the pane\'s map draws a room\'s badge at the narrowest width (0161)', asyn
   const source = String((await ui.findAll({ type: 'Svg' }))[0]?.props.source)
   expect(source).toContain(`<title>${count.count} at work</title>`)
   await ui.unmount()
+})
+
+// 0197: the pane never stays on an old reading unsaid.
+
+/** The next course's board: another goal. */
+const NEXT = { ...SKETCH, goal: 'A quick sound check', digest: `sha256:${'5'.repeat(64)}` }
+
+/** The time the pane's line gives for the machine's clock at `at`: the person's own time zone. */
+function clockAt(at: number): string {
+  const then = new Date(at)
+  return `${String(then.getHours()).padStart(2, '0')}:${String(then.getMinutes()).padStart(2, '0')}`
+}
+
+/** Noon and a bit, UTC, so 20 minutes later is the same day in any time zone but a few. */
+const NOON = Date.UTC(2026, 11, 22, 12, 10)
+
+const OLD = /This is from/
+
+for (const call of [
+  'fs.stat',
+  'session.usage',
+  'usage record',
+  'state.get snapshot',
+  'status',
+  'clock.now',
+  'state.set snapshot',
+  'state.get oldReading',
+  'state.get unopened',
+  'state.get refusal',
+]) {
+  test(`a refresh whose ${call} never settles is given up, and a later tick draws the new course's goal (0197)`, async ($, on) => {
+    // Held once the first reading is drawn, so the state's hooks must be there from the start.
+    const m: Machine = { board: SKETCH, ran: [], said: [], hasStateHeld: true }
+    machine(on, m)
+    if (call === 'usage record') m.usage = { fiveHour: 1 }
+    await start($)
+    if (call === 'usage record') m.usage = { fiveHour: 2 }
+    // The board changes before the refresh that hangs, or after it where a
+    // later call of it would else have drawn it already.
+    m.board = { ...SKETCH, goal: 'Never mind', digest: `sha256:${'4'.repeat(64)}` }
+    m.hold = call
+    // Each tick first reads the refusal itself, to fade it.
+    m.passing = call === 'state.get refusal' ? 1 : 0
+    await beat(m)
+    await until(() => m.hold === undefined, `${call} is under way`)
+    m.board = NEXT
+    const reads = statuses(m)
+    await beats(m, 4)
+    expect(statuses(m)).toBe(reads)
+    await beat(m)
+    await untilPane($, /A quick sound check/)
+  })
+}
+
+test('the late answer of a refresh that was given up changes nothing (0197)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [], toasts: [] }
+  machine(on, m)
+  await start($)
+  m.board = { ...SKETCH, goal: 'An old course', digest: `sha256:${'4'.repeat(64)}`, questions: 9 }
+  m.hold = 'status'
+  await beat(m)
+  await until(() => m.letGo !== undefined, 'the read hangs')
+  m.board = NEXT
+  await beats(m, 5)
+  await untilPane($, /A quick sound check/)
+  m.letGo!()
+  await moment()
+  expect(await paneText($)).toMatch(/A quick sound check/)
+  expect(m.toasts).toEqual([])
+  // Nor does it end the refreshing: the next tick reads.
+  const reads = statuses(m)
+  await beat(m)
+  await until(() => statuses(m) === reads + 1, 'the next read')
+})
+
+test('a hang is said after about 30 s, though each refresh hangs (0197)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [], now: NOON }
+  machine(on, m)
+  await start($)
+  m.hold = 'status'
+  await beats(m, 1)
+  m.now = NOON + 25_000
+  await beats(m, 4)
+  m.hold = 'status'
+  expect(await paneText($)).not.toMatch(OLD)
+  await beats(m, 2)
+  expect(await untilPane($, OLD)).toContain(`This is from ${clockAt(NOON)}. Shuyi Crew didn't answer in time.`)
+  expect((await whyNot($)).text).toMatch(/given up after 25 seconds, still waiting on shuyi-crew status/)
+})
+
+const WORKTREE = 'D:/game/.worktrees/sound'
+
+test('a worktree removed during the session: the pane shows the clone\'s course again, with no press (0197)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [], readIn: [], checkouts: { [WORKTREE]: CLONE, [ROOT]: CLONE }, cwd: WORKTREE }
+  machine(on, m)
+  await start($, WORKTREE)
+  expect(m.readIn!.map(dir => dir.endsWith(WORKTREE.slice(2)) ? '' : dir)).toEqual([''])
+  m.checkouts = { [ROOT]: CLONE }
+  m.board = NEXT
+  await beat(m)
+  await untilPane($, /A quick sound check/)
+  expect(m.readIn!.at(-1)!.endsWith(ROOT.slice(2))).toBe(true)
+  expect(await paneText($)).not.toMatch(OLD)
+})
+
+test('the session\'s folder of now comes before the main checkout, and only in the same clone (0197)', async ($, on) => {
+  const OTHER = 'D:/game/.worktrees/other'
+  const m: Machine = { board: SKETCH, ran: [], said: [], readIn: [], checkouts: { [WORKTREE]: CLONE, [OTHER]: CLONE, [ROOT]: CLONE }, cwd: OTHER }
+  machine(on, m)
+  await start($, WORKTREE)
+  m.checkouts = { [OTHER]: CLONE, [ROOT]: CLONE }
+  await beat(m)
+  await until(() => m.readIn!.at(-1)!.endsWith(OTHER.slice(2)), 'a read in the folder of now')
+})
+
+test('with no checkout of the clone left the pane says the folder is gone, and shows no other project\'s course (0197)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [], checkouts: { [ROOT]: CLONE }, now: NOON }
+  machine(on, m)
+  await start($)
+  // The session is in another project by now, with a course of its own.
+  m.checkouts = { 'D:/another': 'D:/another/.git' }
+  m.cwd = 'D:/another'
+  m.board = NEXT
+  const reads = statuses(m)
+  await beats(m, 7)
+  const text = await untilPane($, OLD)
+  expect(text).toContain(`This is from ${clockAt(NOON)}. The project's folder is gone.`)
+  expect(text).toMatch(/3D rendering/)
+  expect(statuses(m)).toBe(reads)
+  // It comes back: so does the course.
+  m.checkouts = { [ROOT]: CLONE }
+  await beat(m)
+  expect(await untilPane($, /A quick sound check/)).not.toMatch(/folder is gone/)
+})
+
+test('/studio reads again at once, also while another read hangs (0197)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [], opened: [] }
+  machine(on, m)
+  await start($)
+  const reads = statuses(m)
+  await $.command.run({ command: 'studio', args: '' } as any)
+  expect(m.opened).toEqual(['studio'])
+  await until(() => statuses(m) === reads + 1, 'a read')
+  await moment()
+  m.hold = 'status'
+  await beat(m)
+  await until(() => m.hold === undefined, 'a read that hangs')
+  m.board = NEXT
+  await $.command.run({ command: 'studio', args: '' } as any)
+  await untilPane($, /A quick sound check/)
+})
+
+const FAILED = [
+  ['not-started', { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }, "Shuyi Crew couldn't be started.", /Command 'shuyi-crew' not found/],
+  ['slow', { deny: 'aborted: still running after 10000ms' }, "Shuyi Crew didn't answer in time.", /still running after 10000ms/],
+  ['error', { value: { exitCode: 3, stdout: '', stderr: 'the store at D:/game/.git is locked\n' } }, 'Shuyi Crew answered with an error.', /exit code 3: the store at D:\/game/],
+  ['unreadable', { value: { exitCode: 0, stdout: 'hello', stderr: '' } }, "Shuyi Crew's answer couldn't be read.", /5 characters that are no/],
+] as const
+
+for (const [kind, status, words, system] of FAILED) {
+  test(`reads that fail (${kind}) are said after 30 s with the reading's age, not after one, and no longer after a good one (0197)`, async ($, on) => {
+    const m: Machine = { board: SKETCH, ran: [], said: [], now: NOON }
+    machine(on, m)
+    await start($)
+    m.status = status as any
+    m.now = NOON + 20 * 60_000
+    await beats(m, 1)
+    expect(await paneText($)).not.toMatch(OLD)
+    m.status = undefined
+    await beats(m, 7)
+    expect(await paneText($)).not.toMatch(OLD)
+    const from = m.now
+    m.now += 60_000
+    m.status = status as any
+    await beats(m, 7)
+    await untilPane($, OLD)
+    for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface } as any)
+      expect((await ui.find({ type: 'Text', text: OLD }))?.text).toBe(`This is from ${clockAt(from)}. ${words}`)
+      expect((await ui.find({ type: 'Text', text: /^3D rendering$/ })) !== undefined).toBe(true)
+      expect(leaks(strings(await ui.drawn()))).toEqual([])
+      await ui.unmount()
+    }
+    m.status = undefined
+    await beat(m)
+    await untilPane($, /^(?![\s\S]*This is from)/)
+    // The reason stays for the person, with the system's words.
+    const why = await whyNot($)
+    expect(why.isTextDisplayOnly).toBe(true)
+    expect(why.text).toContain(words)
+    expect(why.text).toMatch(system)
+  })
+}
+
+test('an answer of "unchanged" is a good read: it never says old, and takes the line away (0197)', async ($, on) => {
+  const m: Machine = { board: SKETCH, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  const unchanged = { value: { exitCode: 0, stdout: JSON.stringify({ unchanged: SKETCH.digest }), stderr: '' } }
+  m.status = unchanged
+  await beats(m, 8)
+  expect(await paneText($)).not.toMatch(OLD)
+  m.status = { deny: 'aborted: still running after 10000ms' }
+  await beats(m, 7)
+  await untilPane($, OLD)
+  m.status = unchanged
+  await beat(m)
+  await untilPane($, /^(?![\s\S]*This is from)/)
+})
+
+test('a pane that never had a reading says the reason in place of "Reading the studio…" (0197)', async ($, on) => {
+  const m: Machine = { status: { value: { exitCode: 1, stdout: '', stderr: 'no store\n' } }, ran: [], said: [] }
+  machine(on, m)
+  await start($)
+  expect(await paneText($)).toBe('Reading the studio…')
+  await beats(m, 7)
+  expect(await untilPane($, /error/)).toBe('Shuyi Crew answered with an error.')
+})
+
+test('a shuyi-crew replaced by a newer one during the session: the band says Studio is older, on /studio and by itself, until they match (0197)', async ($, on) => {
+  const m: Machine = { board: NO_COURSE, ran: [], said: [], opened: [] }
+  machine(on, m)
+  await start($)
+  expect((await bandOf($)).text).not.toMatch(/older/)
+  m.crewVersion = '0.3.0'
+  await $.command.run({ command: 'studio', args: '' } as any)
+  await until(() => looks(m) === 2, 'its version read again')
+  await moment()
+  expect((await bandOf($)).text).toMatch(/Shuyi Studio is older than the shuyi-crew it calls/)
+  // By itself, at the 120th tick: ten minutes.
+  m.crewVersion = '0.2.0'
+  for (let i = 0; i < 119; i++) await beat(m)
+  await moment()
+  expect(looks(m)).toBe(2)
+  await beat(m)
+  await until(() => looks(m) === 3, 'its version read again')
+  await moment()
+  expect((await bandOf($)).text).not.toMatch(/older/)
 })

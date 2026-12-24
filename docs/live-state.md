@@ -117,7 +117,9 @@ Each line is a JSON object, its schema
   `detached-finish`, a landing started with `land --detach`
   ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
   `agree` and `note`, what runs say to each other while they work
-  ([`messages.md`](messages.md), ticket 3730), each with its own fields
+  ([`messages.md`](messages.md), ticket 3730), and `pull-requests`, the
+  watcher's answer for the course's open pull requests (below, *The
+  course's open pull requests*, ticket 0185), each with its own fields
   (the schema).
 - A `start` that `step` made for an item the plan admitted as
   speculative carries `scored_against` (ticket 0125): each item of its
@@ -353,6 +355,14 @@ top of the merge (its file mode alone counts), and every path a `git add`
 in the command names. A `git merge` that commits at once claims nothing:
 the paths of the branch it touches were claimed by the branch's own
 commits.
+
+**A path that holds a shell's character** (`$`, a backtick, `%NAME%`;
+tickets 0128 and 0154) is claimed when a file of the worktree is named
+so: in its index, on its disk, ignored or not, or in `HEAD`. Git says,
+given the path literally. Any other is a word no shell expanded: the
+claim is refused, exit 3, naming it, and a run's next claim lets go of
+one an older version stored, unless a worktree of the clone or the
+run's history has a file so named.
 
 A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
@@ -824,6 +834,14 @@ of them). A `work-report.json` at a worktree's root, where a brief
 before ticket 0137 had each worker write its report, and a nested
 repository are left out.
 
+While a merge is in progress (`MERGE_HEAD` exists), a path staged as the
+merged branch has it, its content and its file mode, and not changed
+since in the worktree, isn't one of the run's changes (ticket 0201), as
+it isn't one the commit claims: a run stopped on a conflict overlaps
+nobody on what the merge brought in. Its own change on top of the merge,
+staged or not, a path merged from both sides and one still in conflict
+count.
+
 Two runs changing one resource is an `overlap` event naming both
 branches and the shared `resources`; of them, `uncommitted` lists those
 one side changes only uncommitted (no commit of its range touches its
@@ -843,8 +861,8 @@ write two states of one pair from readings out of order; the next pass
 reads again. Nothing is claimed or refused: this only tells. Another clone's
 working trees are never read, only its pushed branches, as above.
 
-An `overlap` ends `watch --until-event`; the conductor tells both runs,
-which agree an owner of the shared file before either commits it
+An `overlap` ends `watch --until-event`; the conductor tells the runs at
+work, never one that only waits (ticket 0205); two at work agree an owner of the shared file before either commits it
 ([`journal-events.md`](../studio/skills/conduct/references/journal-events.md)).
 An `overlap-cleared` wakes no one.
 
@@ -856,7 +874,7 @@ conductor's (3708), which reads the event.
 watcher exits 0 at the first pass after which the journal holds an
 event with a later id of a kind the conduct skill acts on (`conflict`,
 `cleared`, `overlap`, `finish`, `outcome-unknown`, `problem`, `resolved`,
-`report`, `rework`, `land-step`, `refused`, `detached-finish`), whoever wrote it: its own pass, a
+`rework`, `refused`, `detached-finish`, `pull-requests`), whoever wrote it: its own pass, a
 `watch --once` the user or another session ran, a second watcher, a
 run. A `conflict`, `cleared` or `overlap` counts only where one side is a run of
 the course in force, a branch a start of one of its items was on, or,
@@ -871,6 +889,37 @@ it starts ends it at its first pass; a pass that writes none doesn't.
 A harness that notifies on a background command's exit runs it so, and
 the conductor starts it again with its new cursor once it has handled
 them.
+
+### The course's open pull requests
+
+Where the project names `land.pr_ready`
+([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-verdict-of-a-pull-request),
+ticket 0185), each pass of `watch --until-event` also reads the base's tip
+on `origin`, the pull requests into it that ended, whoever's they are, and
+the verdict of each open pull request of the course. It journals a
+`pull-requests` event, and ends on it, when:
+
+- a pull request into the base merged or closed, or the base moved with
+  none known: one line for **every** open pull request of the course,
+  still ready or not, under a head line (`#161 merged`, `the base moved`);
+- a verdict went from ready to not ready, or back: that line alone. A
+  pull request not seen before counts as not ready.
+
+After a merge the host needs a while to work out what still merges. A
+verdict that waits only on that is read again every 5 s for up to 90 s;
+another merge meanwhile starts the 90 s anew, and one event names both.
+Still unsettled then, its line says so, and its settled answer is one
+more event. A base that moved waits 15 s for its pull request to be
+listed.
+
+The event is written before it is printed, under the store's lock, which
+is held for nothing else here; a second watcher that read at the same time
+finds it and writes none. It keeps the base's tip and when the last pull
+request seen ended, so a watcher that starts later reports at once what
+happened while none ran, and `--after` prints a report that was journaled
+and never read. One with no line (the first look, or a merge with no
+other pull request open) wakes nobody. `step` and `status` say every line
+again at each call, but for the step a watcher runs after such an event.
 
 ## Exit codes
 

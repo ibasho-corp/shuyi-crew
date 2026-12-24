@@ -176,14 +176,16 @@ fn the_table_pauses_only_on_a_path_that_isnt_mechanical() {
 }
 
 /// An `overlap` (ticket 0126) wakes the conductor (`tests/watch.rs`,
-/// `an_overlap_ends_watch_until_event`), and the table says what it does: tell both runs, pause nothing; the resume line runs a pass
-/// first, and the brief says what a worker told of one does.
+/// `an_overlap_ends_watch_until_event`), and the table says what it
+/// does: tell the runs at work, never one that only waits (ticket 0205),
+/// pause nothing; the resume line runs a pass first, and the brief says what a worker told of one does.
 #[test]
-fn the_table_tells_both_runs_of_an_overlap_and_resumed_runs_hear_of_theirs() {
+fn the_table_tells_the_runs_at_work_of_an_overlap_and_resumed_runs_hear_of_theirs() {
     let table = flat(&read(&skill().join("references/journal-events.md")));
     assert!(
         table.contains("| `overlap` between two runs of your course")
-            && table.contains("Nothing is paused. Tell both runs"),
+            && table.contains("Nothing is paused. Tell each of the two runs that is at work")
+            && table.contains("One that only waits is never told (ticket 0205)"),
         "no row for `overlap`"
     );
     let steps = flat(&read(&skill().join("SKILL.md")));
@@ -712,7 +714,7 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
         "Launch nothing for it, and never journal it `landed` before the merge",
         // The merge is seen at the next command, closed on the tip's proof,
         // and its lines are the conductor's to send.
-        "The merge itself wakes nobody (0134)",
+        "The merge itself journals nothing of the item (0134)",
         "never close it from the pull request's state alone",
         "On one that lands by pull request nobody has, whoever wrote the `finish`",
     ] {

@@ -1,0 +1,1035 @@
+//! Whether a run's pull request can be merged, in one line (ticket 0185):
+//! `ready`, `waiting: <on what>` or `needs a fix: <what>`.
+//!
+//! The verdict is the project's own command's, `land.pr_ready` (`AGENTS.md`
+//! rule 4), read afresh at each call; this adds what only the journal
+//! knows, a worker still at work on the run. An answer that is missing,
+//! late or can't be read is never `ready`.
+//!
+//! The same lines answer for every open pull request of the course: in
+//! each `step` and `status` ([`lines`]), and in `watch --until-event`
+//! ([`Watching::pass`]), which journals a `pull-requests` event when a pull
+//! request into the base merged or closed, when the base moved, and when a
+//! verdict went from ready to not ready or back. The event is written
+//! before it is printed, and carries what was last seen of the base and of
+//! the ended pull requests, so a watcher that starts later goes on from it.
+//! The reads and the wait for the host to settle ([`settle`]) hold no lock
+//! of the store.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::{ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use shuyi_crew::deadline;
+use shuyi_crew::fix::{PrState, pr_word};
+
+use crate::config::Config;
+use crate::fix_cmd::plain_branch;
+use crate::others::{self, Ended, Host};
+use crate::prose::short;
+use crate::run::{ProjectCommand, check_id, shell};
+use crate::store::{
+    Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, start_item, waits,
+};
+
+/// The help lines of this subcommand.
+pub const HELP: &str = "\
+\x20 shuyi-crew pr <item>            one line: whether the item's pull request can
+                                  be merged now (`ready`), what it waits for
+                                  or what fix it needs, by the project's
+                                  `land.pr_ready`, read afresh; a run whose
+                                  worker is still at work is never `ready`
+";
+
+/// The words of a verdict, in a line and in the journal.
+pub const READY: &str = "ready";
+/// It waits, for what the line says.
+pub const WAITING: &str = "waiting";
+/// It needs a fix, which the line says.
+pub const FIX: &str = "needs a fix";
+
+/// The most bytes of a line.
+const LINE_BYTES: usize = 300;
+
+/// What a line says while the host has not worked out the merge.
+const UNSETTLED: &str = "the host hasn't worked out yet whether it merges";
+
+/// How long the host is given to settle after a merge or a close.
+const SETTLE: Duration = Duration::from_secs(90);
+
+/// How long a base that moved waits for its pull request to be listed.
+const NAMED: Duration = Duration::from_secs(15);
+
+/// The longest a report waits, however many merges come meanwhile.
+const LONGEST: Duration = Duration::from_secs(300);
+
+/// Between two reads while the host settles.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// The most ended pull requests a head line names.
+const NAMES: usize = 5;
+
+/// What one verdict is, before its line is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Verdict {
+    word: &'static str,
+    why: String,
+    /// It waits on nothing but the host working out the merge.
+    settling: bool,
+}
+
+impl Verdict {
+    fn waiting(why: impl Into<String>) -> Self {
+        Self {
+            word: WAITING,
+            why: why.into(),
+            settling: false,
+        }
+    }
+}
+
+/// `pr <item>`'s argument, or `None` when `words` aren't its.
+pub fn parse(words: &[&str]) -> Option<Result<String, String>> {
+    match words {
+        ["pr", item] => Some(check_id(item).map(|()| (*item).to_owned())),
+        ["pr", ..] => Some(Err("`pr` takes one item".to_owned())),
+        _ => None,
+    }
+}
+
+/// Runs `pr <item>` in `root`.
+pub fn run(root: &Path, config: &Config, item: &str) -> Result<ExitCode, String> {
+    let events = Store::open(root)?.events()?;
+    let open = open_starts(&events);
+    // The open run, else the item's last one: a run that landed may still
+    // have its pull request open.
+    let start = open
+        .iter()
+        .rev()
+        .copied()
+        .find(|s| own_run(s) && start_item(s).is_some_and(|i| i == item))
+        .or_else(|| {
+            events
+                .iter()
+                .rev()
+                .find(|s| own_run(s) && start_item(s).is_some_and(|i| i == item))
+        })
+        .ok_or_else(|| format!("no run of `{item}` is in this clone's journal"))?;
+    let worker = open
+        .iter()
+        .any(|s| s.id == start.id)
+        .then(|| worker(&events, start))
+        .flatten();
+    let end = deadline_from_now();
+    let mut run = Run {
+        item: item.to_owned(),
+        branch: start.branch.clone().unwrap_or_default(),
+        pr: None,
+        worker,
+    };
+    if config.land.pr_ready.is_some() && run.worker.is_none() {
+        run.pr = others::open_prs(root, left(end))
+            .ok()
+            .and_then(|open| open.get(&run.branch).cloned());
+    }
+    let verdict = verdict(root, config, &run, end);
+    println!("{}", line(&run, &verdict).line);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Whether `event` starts a run of its own, not a sub-agent's.
+fn own_run(event: &Event) -> bool {
+    matches!(event.kind, Kind::Start { parent: None, .. }) && event.branch.is_some()
+}
+
+/// A run whose pull request is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Run {
+    item: String,
+    branch: String,
+    /// Its pull request, `#<n>`, when it is known.
+    pr: Option<String>,
+    /// Why its worker keeps it from being ready, if it does.
+    worker: Option<&'static str>,
+}
+
+/// Why the worker of the open run `start` keeps its pull request waiting:
+/// `None` once it handed back, its session ended and only the merge to
+/// come.
+fn worker(events: &[Event], start: &Event) -> Option<&'static str> {
+    if !idle(events, start) {
+        return Some("its worker is still at work");
+    }
+    match waits(events, start) {
+        Some(Waits::Merge) => None,
+        Some(Waits::Lock) => Some("its worker's landing is queued for the land lock"),
+        None => Some("its worker ended without handing it back"),
+    }
+}
+
+/// The open runs of the course in force, or of this clone without one.
+fn runs(events: &[Event]) -> Vec<Run> {
+    let course = crate::course::now(events);
+    let mut runs: Vec<Run> = Vec::new();
+    for start in open_starts(events) {
+        let (true, Some(item), Some(branch)) = (own_run(start), start_item(start), &start.branch)
+        else {
+            continue;
+        };
+        if course.as_ref().is_some_and(|c| !c.items.contains(item))
+            || runs.iter().any(|r| r.branch == *branch)
+        {
+            continue;
+        }
+        runs.push(Run {
+            item: item.clone(),
+            branch: branch.clone(),
+            pr: None,
+            worker: worker(events, start),
+        });
+    }
+    runs
+}
+
+fn deadline_from_now() -> Instant {
+    Instant::now() + Duration::from_secs(deadline::get().command)
+}
+
+/// The whole seconds left until `end`, at least 1.
+fn left(end: Instant) -> u64 {
+    end.saturating_duration_since(Instant::now())
+        .as_secs()
+        .max(1)
+}
+
+/// The verdict of `run`, by `end`.
+fn verdict(root: &Path, config: &Config, run: &Run, end: Instant) -> Verdict {
+    if let Some(why) = run.worker {
+        return Verdict::waiting(why);
+    }
+    let Some(template) = &config.land.pr_ready else {
+        return Verdict::waiting("shuyi-crew.ron names no `land.pr_ready` to ask");
+    };
+    match asked(root, "land.pr_ready", template, &run.branch, end) {
+        Ok(out) => answer(&out),
+        Err(e) => Verdict::waiting(e),
+    }
+}
+
+/// What the command `template` of `field` prints for `branch`. Its standard
+/// error stays out of the store, whose file per command takes one call at a
+/// time ([`crate::stderr`]); a failure says its last line.
+fn asked(
+    root: &Path,
+    field: &str,
+    template: &str,
+    branch: &str,
+    end: Instant,
+) -> Result<String, String> {
+    if !plain_branch(branch) {
+        return Err(format!("`{branch}` can't be given to `{field}`"));
+    }
+    if end <= Instant::now() {
+        return Err(format!("no time was left to run `{field}`"));
+    }
+    let command = ProjectCommand::new(field, template, &[("{branch}", branch)]);
+    let mut started = shell(&command.line);
+    started.current_dir(root).stdin(Stdio::null());
+    let name = format!("`{field}`");
+    let out = deadline::output(&mut started, left(end), &name)?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let last = said.lines().map(str::trim).rfind(|l| !l.is_empty());
+        return Err(format!(
+            "{name} failed: {}",
+            short(last.unwrap_or("no reason given"), 150)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `land.pr_ready`'s answer read (docs/shuyi-crew-ron.md): `ready`,
+/// `pending` or `not-ready` and a reason on the first line, `settling`
+/// alone on the second when a `pending` waits only on the host. Any other
+/// answer is `waiting`, saying so.
+fn answer(out: &str) -> Verdict {
+    let mut lines = out.lines().map(str::trim);
+    let first = lines.next().unwrap_or_default();
+    let (word, why) = first.split_once(char::is_whitespace).unwrap_or((first, ""));
+    let why = why.trim();
+    let or = |other: &str| if why.is_empty() { other } else { why }.to_owned();
+    match word {
+        "ready" => Verdict {
+            word: READY,
+            why: why.to_owned(),
+            settling: false,
+        },
+        "pending" if lines.next() == Some("settling") => Verdict {
+            word: WAITING,
+            why: UNSETTLED.to_owned(),
+            settling: true,
+        },
+        "pending" => Verdict::waiting(or("`land.pr_ready` doesn't say on what")),
+        "not-ready" => Verdict {
+            word: FIX,
+            why: or("`land.pr_ready` doesn't say which"),
+            settling: false,
+        },
+        _ => Verdict::waiting(format!(
+            "`land.pr_ready` printed `{}`, not `ready`, `pending` or `not-ready`",
+            short(first, 60)
+        )),
+    }
+}
+
+/// The line of `run` with `verdict`, at most [`LINE_BYTES`].
+fn line(run: &Run, verdict: &Verdict) -> PrLine {
+    let pr = run
+        .pr
+        .as_ref()
+        .map_or_else(String::new, |pr| format!(" {pr}"));
+    let head = format!("{}{pr}: {}", run.item, verdict.word);
+    let text = match (verdict.word, verdict.why.as_str()) {
+        (_, "") => head,
+        (READY, note) => format!("{head}, {note}"),
+        (_, why) => format!("{head}: {why}"),
+    };
+    PrLine {
+        item: run.item.clone(),
+        branch: run.branch.clone(),
+        pr: run.pr.clone(),
+        verdict: verdict.word.to_owned(),
+        // `short` adds a three-byte ellipsis past its bound.
+        line: short(&text, LINE_BYTES - 3),
+        settling: verdict.settling,
+    }
+}
+
+/// The lines of `runs` whose pull request is open, read side by side by
+/// `end`. `open` is the host's list of open pull requests; without one, a
+/// run counts when the project's `land.pr_state` says `open` or can't say,
+/// or, with none named, once its worker handed it back.
+fn read(
+    root: &Path,
+    config: &Config,
+    runs: Vec<Run>,
+    open: Option<&BTreeMap<String, String>>,
+    end: Instant,
+) -> Vec<PrLine> {
+    let listed: Vec<Run> = runs
+        .into_iter()
+        .filter_map(|mut run| match open {
+            Some(open) => {
+                run.pr = Some(open.get(&run.branch)?.clone());
+                Some(run)
+            }
+            None if config.land.pr_state.is_none() => run.worker.is_none().then_some(run),
+            None => Some(run),
+        })
+        .collect();
+    let one = |run: &Run| -> Option<PrLine> {
+        if open.is_none()
+            && let Some(state) = &config.land.pr_state
+        {
+            let said = asked(root, "land.pr_state", state, &run.branch, end)
+                .ok()
+                .and_then(|out| pr_word(&out));
+            let counts = match said {
+                Some(PrState::Open) => true,
+                // Unread, only a run handed back is known to have one.
+                None | Some(PrState::Unknown(_)) => run.worker.is_none(),
+                Some(_) => false,
+            };
+            if !counts {
+                return None;
+            }
+        }
+        Some(line(run, &verdict(root, config, run, end)))
+    };
+    std::thread::scope(|scope| {
+        let reads: Vec<_> = listed
+            .iter()
+            .map(|run| (run, scope.spawn(|| one(run))))
+            .collect();
+        reads
+            .into_iter()
+            .filter_map(|(run, read)| {
+                read.join().unwrap_or_else(|_| {
+                    Some(line(run, &Verdict::waiting("its verdict wasn't read")))
+                })
+            })
+            .collect()
+    })
+}
+
+/// A line for each open pull request of the course, read afresh under one
+/// deadline; none for a project that names no `land.pr_ready`.
+pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
+    if config.land.pr_ready.is_none() {
+        return Vec::new();
+    }
+    let runs = runs(events);
+    if runs.is_empty() {
+        return Vec::new();
+    }
+    let end = deadline_from_now();
+    let open = others::open_prs(root, left(end)).ok();
+    read(root, config, runs, open.as_ref(), end)
+}
+
+/// The texts of `lines` as the conductor's prose, within a bound of their
+/// own, so no other part of an answer pushes them out: past it each is cut
+/// shorter, then the last ones are a count.
+pub fn prose(lines: &[PrLine]) -> Vec<String> {
+    let bytes = crate::prose::limit();
+    let whole: Vec<String> = lines.iter().map(|l| l.line.clone()).collect();
+    if crate::prose::fits(&whole, bytes) {
+        return whole;
+    }
+    let mut kept: Vec<String> = whole.iter().map(|l| short(l, 110)).collect();
+    let more = |n: usize| format!("{n} more open pull requests: `shuyi-crew pr <item>` says each.");
+    let mut cut = 0;
+    while kept.len() > 1 && !crate::prose::fits(&kept, bytes.saturating_sub(more(99_999).len() + 1))
+    {
+        kept.pop();
+        cut += 1;
+    }
+    if cut > 0 {
+        kept.push(more(cut));
+    }
+    kept
+}
+
+/// A `pull-requests` event's head line: what ended, or that the base moved.
+pub fn head(ended: &[String], moved: bool) -> Option<String> {
+    if ended.is_empty() {
+        return moved.then(|| "the base moved".to_owned());
+    }
+    let more = match ended.len().saturating_sub(NAMES) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let named: Vec<&str> = ended.iter().take(NAMES).map(String::as_str).collect();
+    Some(format!("{}{more}", named.join(", ")))
+}
+
+// ---- The watcher's part ---------------------------------------------------
+
+/// What the journal's last `pull-requests` event leaves known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Known {
+    /// That event's id; `None` before the first.
+    event: Option<String>,
+    /// The base's tip on `origin`.
+    base: Option<String>,
+    /// When the last ended pull request seen ended; empty for none yet,
+    /// `None` while the host's list was never read.
+    seen: Option<String>,
+    /// Each branch's last line.
+    last: BTreeMap<String, PrLine>,
+}
+
+fn known(events: &[Event]) -> Known {
+    let mut known = Known::default();
+    for e in events {
+        if let Kind::PullRequests {
+            base, seen, prs, ..
+        } = &e.kind
+        {
+            known.event = Some(e.id.clone());
+            known.base.clone_from(base);
+            known.seen.clone_from(seen);
+            for pr in prs {
+                known.last.insert(pr.branch.clone(), pr.clone());
+            }
+        }
+    }
+    known
+}
+
+/// What happened to the base since `known`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct News {
+    ended: Vec<String>,
+    moved: bool,
+}
+
+impl News {
+    fn of(known: &Known, host: &Host) -> Self {
+        let ended = match (&known.seen, &host.ended) {
+            (Some(seen), Some(ended)) => {
+                let mut new: Vec<&Ended> = ended.iter().filter(|e| e.at > *seen).collect();
+                new.sort_by(|a, b| a.at.cmp(&b.at));
+                new.iter().map(|e| e.text()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let moved = matches!((&known.base, &host.base), (Some(was), Some(now)) if was != now);
+        Self { ended, moved }
+    }
+
+    fn any(&self) -> bool {
+        self.moved || !self.ended.is_empty()
+    }
+}
+
+/// One look at the host and at the course's open pull requests.
+#[derive(Debug, Clone, Default)]
+struct Look {
+    host: Host,
+    lines: Vec<PrLine>,
+}
+
+/// Looks, tells the time and sleeps: [`Real`], or a test's.
+trait Eyes {
+    fn now(&mut self) -> Duration;
+    fn sleep(&mut self, span: Duration);
+    /// A fresh look; what the host doesn't answer is as in `before`.
+    fn look(&mut self, before: &Host) -> Look;
+}
+
+struct Real<'a> {
+    root: &'a Path,
+    config: &'a Config,
+    store: &'a Store,
+    began: Instant,
+}
+
+impl Eyes for Real<'_> {
+    fn now(&mut self) -> Duration {
+        self.began.elapsed()
+    }
+
+    fn sleep(&mut self, span: Duration) {
+        std::thread::sleep(span);
+    }
+
+    fn look(&mut self, before: &Host) -> Look {
+        let host = others::host(self.root, &self.config.land.main).or(before);
+        // The runs too, read anew: a worker hands back while this waits.
+        let runs = self
+            .store
+            .events()
+            .map_or_else(|_| Vec::new(), |e| runs(&e));
+        let end = deadline_from_now();
+        let lines = read(self.root, self.config, runs, host.open.as_ref(), end);
+        Look { host, lines }
+    }
+}
+
+/// `look`, taken when `news` was found, waited on until the host settled:
+/// read again every [`AGAIN`] until no line waits only on the host and what
+/// moved the base is named, for [`SETTLE`] at most. Another merge or close
+/// meanwhile starts that time anew, and the news returned names both.
+fn settle(eyes: &mut dyn Eyes, known: &Known, mut look: Look) -> (Look, News) {
+    let mut news = News::of(known, &look.host);
+    let start = eyes.now();
+    let mut from = start;
+    loop {
+        let now = eyes.now();
+        let named = !news.ended.is_empty()
+            || look.host.ended.is_none()
+            || now.saturating_sub(from) >= NAMED;
+        let settled = named && !look.lines.iter().any(|l| l.settling);
+        if look.lines.is_empty()
+            || settled
+            || now.saturating_sub(from) >= SETTLE
+            || now.saturating_sub(start) >= LONGEST
+        {
+            return (look, news);
+        }
+        eyes.sleep(AGAIN);
+        let next = eyes.look(&look.host);
+        let then = News::of(known, &next.host);
+        if next.host.base != look.host.base || then.ended.len() > news.ended.len() {
+            from = eyes.now();
+        }
+        look = next;
+        news = then;
+    }
+}
+
+/// What a watcher keeps from pass to pass: since when each branch's line,
+/// last ready, waits only on the host.
+#[derive(Debug, Default)]
+pub struct Watching {
+    unsettled: BTreeMap<String, Duration>,
+    began: Option<Instant>,
+}
+
+impl Watching {
+    /// One timed read (`watch --until-event`): journals a `pull-requests`
+    /// event when there is something to say, and says nothing itself. A
+    /// project that names no `land.pr_ready` has none.
+    pub fn pass(&mut self, root: &Path, config: &Config, store: &Store) -> Result<(), String> {
+        if config.land.pr_ready.is_none() {
+            return Ok(());
+        }
+        let began = *self.began.get_or_insert_with(Instant::now);
+        let mut eyes = Real {
+            root,
+            config,
+            store,
+            began,
+        };
+        self.pass_with(&mut eyes, store, &|| Writer::here(root))
+    }
+
+    fn pass_with(
+        &mut self,
+        eyes: &mut dyn Eyes,
+        store: &Store,
+        writer: &dyn Fn() -> Writer,
+    ) -> Result<(), String> {
+        let known = known(&store.events()?);
+        let look = eyes.look(&Host::default());
+        let Some(kind) = self.found(eyes, &known, look) else {
+            return Ok(());
+        };
+        let writer = writer();
+        let held = store.lock()?;
+        // Another watcher wrote while this one read: its event stands, and
+        // the next pass goes on from it.
+        if self::known(&held.events()?).event == known.event {
+            held.append(kind, &writer)?;
+        }
+        Ok(())
+    }
+
+    /// The event `look` calls for, if any.
+    fn found(&mut self, eyes: &mut dyn Eyes, known: &Known, look: Look) -> Option<Kind> {
+        if News::of(known, &look.host).any() {
+            let (look, news) = settle(eyes, known, look);
+            self.unsettled.clear();
+            return Some(event(known, &look.host, news, look.lines));
+        }
+        let now = eyes.now();
+        let changed: Vec<PrLine> = look
+            .lines
+            .into_iter()
+            .filter(|l| self.changed(known.last.get(&l.branch), l, now))
+            .collect();
+        // The first look at the base or at the list wakes nobody, and is
+        // written for the next one to be compared with.
+        let first = (known.base.is_none() && look.host.base.is_some())
+            || (known.seen.is_none() && look.host.ended.is_some());
+        (first || !changed.is_empty()).then(|| event(known, &look.host, News::default(), changed))
+    }
+
+    /// Whether `now` is news after `was`, the branch's last line: it went
+    /// from ready to not ready or back (a pull request never seen wasn't
+    /// ready), or it settled. One that waits only on the host is no news
+    /// until it has for [`SETTLE`].
+    fn changed(&mut self, was: Option<&PrLine>, now: &PrLine, at: Duration) -> bool {
+        let was_ready = was.is_some_and(|w| w.verdict == READY);
+        if now.settling {
+            let since = *self.unsettled.entry(now.branch.clone()).or_insert(at);
+            return was_ready && at.saturating_sub(since) >= SETTLE;
+        }
+        self.unsettled.remove(&now.branch);
+        was.is_some_and(|w| w.settling) || was_ready != (now.verdict == READY)
+    }
+}
+
+/// The `pull-requests` event of `news` and `prs`, with what is known now.
+fn event(known: &Known, host: &Host, news: News, prs: Vec<PrLine>) -> Kind {
+    let latest = host
+        .ended
+        .as_ref()
+        .map(|e| e.iter().map(|e| e.at.clone()).max().unwrap_or_default());
+    Kind::PullRequests {
+        base: host.base.clone().or_else(|| known.base.clone()),
+        seen: latest.max(known.seen.clone()),
+        ended: news.ended,
+        moved: news.moved,
+        prs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    fn run_of(item: &str) -> Run {
+        Run {
+            item: item.to_owned(),
+            branch: format!("t{item}"),
+            pr: Some(format!("#{item}")),
+            worker: None,
+        }
+    }
+
+    /// The line of `item` when the project's command prints `out`.
+    fn says(item: &str, out: &str) -> PrLine {
+        line(&run_of(item), &answer(out))
+    }
+
+    fn settling(item: &str) -> PrLine {
+        says(item, "pending not yet\nsettling\n")
+    }
+
+    #[test]
+    fn the_commands_words_become_the_line() {
+        let text = |out: &str| says("0159", out).line;
+        assert_eq!(text("ready\n"), "0159 #0159: ready");
+        assert_eq!(
+            text("ready old checks\r\n"),
+            "0159 #0159: ready, old checks"
+        );
+        assert_eq!(text("pending a review\n"), "0159 #0159: waiting: a review");
+        assert_eq!(text("not-ready lint"), "0159 #0159: needs a fix: lint");
+        assert_eq!(
+            text("pending x\nsettling\n"),
+            format!("0159 #0159: waiting: {UNSETTLED}")
+        );
+        for unread in ["", "Ready", "readyish", "yes", "{}"] {
+            assert_eq!(says("0159", unread).verdict, WAITING, "{unread}");
+        }
+        // Only a `pending` settles.
+        assert!(!says("0159", "ready\nsettling").settling);
+        let long = text(&format!("not-ready {}", "\u{e9}".repeat(400)));
+        assert!(long.len() <= LINE_BYTES, "{}", long.len());
+    }
+
+    #[test]
+    fn the_prose_keeps_its_own_bound_and_counts_what_it_cuts() {
+        let many: Vec<PrLine> = (0..60)
+            .map(|n| {
+                says(
+                    &format!("{n:04}"),
+                    &format!("not-ready {}", "x".repeat(250)),
+                )
+            })
+            .collect();
+        let said = prose(&many);
+        assert!(crate::prose::fits(&said, crate::prose::limit()), "{said:?}");
+        let last = said.last().map_or("", String::as_str);
+        let cut = 60 - (said.len() - 1);
+        assert!(last.starts_with(&format!("{cut} more open")), "{last}");
+    }
+
+    #[test]
+    fn a_head_line_names_what_ended_or_that_the_base_moved() {
+        assert_eq!(head(&[], false), None);
+        assert_eq!(head(&[], true).as_deref(), Some("the base moved"));
+        let ended: Vec<String> = (1..=7).map(|n| format!("#{n} merged")).collect();
+        assert_eq!(head(&ended[..1], true).as_deref(), Some("#1 merged"));
+        assert_eq!(
+            head(&ended, true).as_deref(),
+            Some("#1 merged, #2 merged, #3 merged, #4 merged, #5 merged and 2 more")
+        );
+    }
+
+    /// The looks a test plans, each taken once and the last one kept, on a
+    /// clock that only `sleep` moves.
+    struct Fake {
+        now: Duration,
+        looks: VecDeque<Look>,
+        /// Run at each look: another watcher, writing meanwhile.
+        meanwhile: Option<Box<dyn Fn()>>,
+    }
+
+    impl Fake {
+        fn new(looks: Vec<Look>) -> Self {
+            Self {
+                now: Duration::ZERO,
+                looks: looks.into(),
+                meanwhile: None,
+            }
+        }
+
+        fn next(&mut self, look: Look) {
+            self.looks = [look].into();
+        }
+    }
+
+    impl Eyes for Fake {
+        fn now(&mut self) -> Duration {
+            self.now
+        }
+
+        fn sleep(&mut self, span: Duration) {
+            self.now += span;
+        }
+
+        fn look(&mut self, _: &Host) -> Look {
+            if let Some(meanwhile) = &self.meanwhile {
+                meanwhile();
+            }
+            let next = if self.looks.len() > 1 {
+                self.looks.pop_front()
+            } else {
+                self.looks.front().cloned()
+            };
+            next.unwrap_or_default()
+        }
+    }
+
+    /// A look: the base's tip, what ended (number, merged, when), the lines.
+    fn look(base: &str, ended: &[(u64, bool, &str)], lines: &[PrLine]) -> Look {
+        Look {
+            host: Host {
+                base: Some(base.to_owned()),
+                open: None,
+                ended: Some(
+                    ended
+                        .iter()
+                        .map(|(number, merged, at)| Ended {
+                            number: *number,
+                            merged: *merged,
+                            at: (*at).to_owned(),
+                        })
+                        .collect(),
+                ),
+            },
+            lines: lines.to_vec(),
+        }
+    }
+
+    /// A store of its own for `name`, gone at the test's end.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("shuyi-crew-ready-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+            Self(dir)
+        }
+
+        fn store(&self) -> Store {
+            Store::at(self.0.clone()).unwrap_or_else(|e| panic!("{e}"))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// One pass; what it wrote that wakes, as the conductor's prose reads
+    /// it: the head line first, if any, then the lines.
+    fn pass(watching: &mut Watching, eyes: &mut Fake, store: &Store) -> Vec<String> {
+        let events = |s: &Store| s.events().unwrap_or_else(|e| panic!("{e}"));
+        let before = events(store).len();
+        watching
+            .pass_with(eyes, store, &Writer::default)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = events(store);
+        let new: Vec<&Event> = crate::watch::after(&after, before as u64);
+        if new.is_empty() {
+            return Vec::new();
+        }
+        let mut said = crate::watch::wake_prose_in(&new, 1536);
+        said.pop();
+        said
+    }
+
+    const OLD: (u64, bool, &str) = (150, true, "2026-12-23T01:00:00Z");
+    const M161: (u64, bool, &str) = (161, true, "2026-12-23T02:00:00Z");
+    const M162: (u64, bool, &str) = (162, false, "2026-12-23T03:00:00Z");
+
+    /// A watcher that has said that 0159 is ready, on the base `b1`.
+    fn begun(store: &Store) -> (Watching, Fake) {
+        let mut watching = Watching::default();
+        let mut eyes = Fake::new(vec![look("b1", &[OLD], &[says("0159", "ready")])]);
+        let first = pass(&mut watching, &mut eyes, store);
+        assert_eq!(first, ["0159 #0159: ready"]);
+        assert_eq!(pass(&mut watching, &mut eyes, store), Vec::<String>::new());
+        (watching, eyes)
+    }
+
+    /// 2026-12-23: #161 merged and #159 stayed ready, and nobody said so.
+    #[test]
+    fn a_merge_is_answered_for_though_the_verdict_stays_ready() {
+        let folder = Folder::new("still-ready");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        eyes.next(look("b2", &[M161, OLD], &[says("0159", "ready")]));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#161 merged", "0159 #0159: ready"]
+        );
+        assert_eq!(eyes.now, Duration::ZERO, "it waited for nothing");
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+    }
+
+    /// Two reports read at once: the first said the one that then merged.
+    #[test]
+    fn a_pull_request_that_merged_since_an_unread_report_isnt_said_again() {
+        let folder = Folder::new("unread");
+        let store = folder.store();
+        let both = [says("0159", "ready"), says("0161", "ready")];
+        let mut eyes = Fake::new(vec![look("b1", &[OLD], &both)]);
+        assert_eq!(pass(&mut Watching::default(), &mut eyes, &store).len(), 2);
+        eyes.next(look("b2", &[M161, OLD], &both[..1]));
+        pass(&mut Watching::default(), &mut eyes, &store);
+        let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+        let said = crate::watch::wake_prose(&crate::watch::after(&events, 0));
+        assert_eq!(said[..2], ["#161 merged", "0159 #0159: ready"]);
+        assert_eq!(said.len(), 3, "{said:?}");
+    }
+
+    #[test]
+    fn a_close_and_a_moved_base_are_answered_for_and_a_conflict_beside_a_ready_one() {
+        let folder = Folder::new("close");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        // Closed unmerged: the base stays.
+        let both = [
+            says("0159", "ready"),
+            says("0160", "not-ready conflict with main in a.rs"),
+        ];
+        eyes.next(look("b1", &[M162, OLD], &both));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            [
+                "#162 closed",
+                "0159 #0159: ready",
+                "0160 #0160: needs a fix: conflict with main in a.rs"
+            ]
+        );
+        // Moved with no pull request listed, waited for a while.
+        eyes.next(look("b2", &[M162, OLD], &both));
+        assert_eq!(pass(&mut watching, &mut eyes, &store)[0], "the base moved");
+        assert_eq!(eyes.now, NAMED);
+        // A host that lists none isn't waited for.
+        let mut unlisted = look("b3", &[], &both);
+        unlisted.host.ended = None;
+        eyes.next(unlisted);
+        assert_eq!(pass(&mut watching, &mut eyes, &store)[0], "the base moved");
+        assert_eq!(eyes.now, NAMED);
+    }
+
+    #[test]
+    fn with_no_other_pull_request_open_a_merge_wakes_nobody_then_or_later() {
+        let folder = Folder::new("alone");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        eyes.next(look("b2", &[M161, OLD], &[]));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        // One opened since hears nothing of that merge.
+        eyes.next(look("b2", &[M161, OLD], &[says("0160", "pending checks")]));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_verdict_that_settles_in_time_is_reported_once_settled() {
+        let folder = Folder::new("settles");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let wait = look("b2", &[M161, OLD], &[settling("0159")]);
+        let done = look("b2", &[M161, OLD], &[says("0159", "ready")]);
+        eyes.looks = [wait.clone(), wait, done].into();
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#161 merged", "0159 #0159: ready"]
+        );
+        assert_eq!(eyes.now, AGAIN * 2);
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_verdict_that_settles_late_is_said_as_waiting_then_once_more() {
+        for (n, settled) in ["ready", "not-ready conflict with main", "pending a check"]
+            .into_iter()
+            .enumerate()
+        {
+            let folder = Folder::new(&format!("late-{n}"));
+            let store = folder.store();
+            let (mut watching, mut eyes) = begun(&store);
+            eyes.next(look("b2", &[M161, OLD], &[settling("0159")]));
+            assert_eq!(
+                pass(&mut watching, &mut eyes, &store),
+                [
+                    "#161 merged".to_owned(),
+                    format!("0159 #0159: waiting: {UNSETTLED}")
+                ]
+            );
+            assert_eq!(eyes.now, SETTLE);
+            assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+            // By a new watcher too: the journal has it.
+            let mut watching = Watching::default();
+            eyes.next(look("b2", &[M161, OLD], &[says("0159", settled)]));
+            let said = pass(&mut watching, &mut eyes, &store);
+            assert_eq!(said, [says("0159", settled).line]);
+            assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn two_merges_close_together_are_one_report_on_the_newer_base() {
+        let folder = Folder::new("two-merges");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let merged = (163, true, "2026-12-23T03:00:00Z");
+        let one = look("b2", &[M161, OLD], &[settling("0159")]);
+        let two = look("b3", &[merged, M161, OLD], &[settling("0159")]);
+        // The second comes a minute in: its own 90 s start there.
+        let mut looks = vec![one; 13];
+        looks.push(two);
+        eyes.looks = looks.into();
+        let said = pass(&mut watching, &mut eyes, &store);
+        assert_eq!(said[0], "#161 merged, #163 merged");
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(eyes.now, AGAIN * 13 + SETTLE);
+        let events = store.events().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(known(&events).base.as_deref(), Some("b3"));
+    }
+
+    #[test]
+    fn only_a_turn_between_ready_and_not_ready_is_news_between_merges() {
+        let folder = Folder::new("turns");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        for (out, wakes) in [
+            ("ready with a note", false),
+            ("pending a review", true),
+            ("pending a check", false),
+            ("not-ready lint", false),
+            ("ready", true),
+        ] {
+            eyes.next(look("b1", &[OLD], &[says("0159", out)]));
+            let said = pass(&mut watching, &mut eyes, &store);
+            let want: Vec<String> = wakes.then(|| says("0159", out).line).into_iter().collect();
+            assert_eq!(said, want, "{out}");
+        }
+        // The host at work with no merge known is no turn until it lasts.
+        eyes.next(look("b1", &[OLD], &[settling("0159")]));
+        assert_eq!(pass(&mut watching, &mut eyes, &store), Vec::<String>::new());
+        eyes.now += SETTLE;
+        assert_eq!(pass(&mut watching, &mut eyes, &store).len(), 1);
+    }
+
+    /// The watcher that read while another wrote leaves it to that event.
+    /// No lock is held while it reads: the other could not write else.
+    #[test]
+    fn two_watchers_write_one_event() {
+        let folder = Folder::new("two-watchers");
+        let store = folder.store();
+        let (mut watching, mut eyes) = begun(&store);
+        let merged = look("b2", &[M161, OLD], &[says("0159", "ready")]);
+        eyes.next(merged.clone());
+        let other = folder.0.clone();
+        eyes.meanwhile = Some(Box::new(move || {
+            let store = Store::at(other.clone()).unwrap_or_else(|e| panic!("{e}"));
+            Watching::default()
+                .pass_with(
+                    &mut Fake::new(vec![merged.clone()]),
+                    &store,
+                    &Writer::default,
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+        }));
+        assert_eq!(
+            pass(&mut watching, &mut eyes, &store),
+            ["#161 merged", "0159 #0159: ready"]
+        );
+        assert_eq!(store.events().map(|e| e.len()), Ok(2));
+    }
+}

@@ -19,7 +19,9 @@ Engine's ADR-0187 §6).
 1. **The rails: the harness's settings hooks.** Each hook is one call,
    `shuyi-crew hook <harness> <event>`, reading the harness's JSON on
    stdin and answering in the harness's JSON. The command finds the
-   project's root from the hook's `cwd`.
+   project's root from the hook's `cwd`; where that checkout names its
+   own build (`crew`), that build answers, never the one of the folder
+   the session was opened in (0138).
    - In a repository without a `shuyi-crew.ron` it prints nothing and
      exits 0 (`AGENTS.md`, rule 6).
    - Where `shuyi-crew` starts but can't do its work (an unreadable
@@ -107,9 +109,9 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on a snag's empty desk drafts a question (0089); hovering a room, a worker or a thread says what it is |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on an empty desk drafts a question (0089, 0173); hovering a room, a worker or a thread says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
-| Up next, by group: a bar as wide as the pane, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
+| Up next, by group: a bar as wide as the map, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider, its track, four labelled, colour-coded stops and a knob on the level in force; with none set, on Director, marked as the default | `status` (3710's `direction`) | on the desktop, a drag of the knob, or a press anywhere on the bar, puts "Set the level to <the nearest stop>." in the chat (0099) |
 
 States and their colours, everywhere: working blue, needs you coral,
@@ -119,9 +121,11 @@ a hold code: a test checks every string the pane draws.
 
 - **Where it shows.** A pane docked beside the transcript, opened with
   `/studio` or on its own when the window is wide enough. A one-line
-  band above the prompt: one dot per piece in its state's colour,
-  "3 of 13 landed", and a "1 needs you" pill. A toast when a question
-  arrives.
+  band above the prompt, never wider than its room (0179): one dot per
+  piece in its state's colour while they fit, otherwise a dot and a count
+  per state ("● 3 at work ● 104 waiting"), then "3 of 13 landed" and a
+  "1 needs you" pill, cut to its hand and number where it is tight. The
+  terminal pane's dots do the same. A toast when a question arrives.
 - **Only the conductor's course** (Nick, 2026-12-19; ticket 0110). The
   studio is the conductor's view: its pieces are the course's items, and
   only them, whatever else the journal holds. With no course in force the
@@ -163,7 +167,21 @@ a hold code: a test checks every string the pane draws.
   as on the terminal.
 - **How it refreshes.** A `$.clock` timer and `turn.complete`, each
   calling one store-only `shuyi-crew` command, never the project's
-  commands.
+  commands. `/studio` reads again at once, in place of a read under way.
+- **A reading never gets old unsaid** (0197). A refresh that hasn't ended
+  after 25 s (five ticks, longer than its reads' timeouts together) is
+  given up, and the next tick reads again; what the old one still gets is
+  never drawn. When the project's folder is gone (a removed worktree), the
+  mod looks from the session's folder of now, then in the clone's main
+  checkout, and takes only a checkout of the same clone. Once reads have
+  failed for about 30 s, a line under the goal says "This is from 21:10."
+  and why: the folder is gone, Shuyi Crew couldn't be started, didn't
+  answer in time, answered with an error, or its answer couldn't be read.
+  The next good read takes the line away. The last failure stays in the
+  mod's session state (`readFailure`), and `/studio crew` shows it.
+- **Crew's version is read again** about every 10 minutes and on
+  `/studio` (0197), so the band's lines on an older Crew or an older
+  Studio hold when Crew is replaced while the session runs.
 - **Why buttons write into the chat.** The CLI can't tell a call the mod
   made from one the agent made: both run as the same user. A state
   change therefore goes through the chat, which holds the read id
@@ -211,14 +229,27 @@ a hold code: a test checks every string the pane draws.
   come back, as the viewed worker takes the prompt's next Enter; VS
   Code draws the map as before, with no click. The landed crates and
   the queued pieces take no click.
+- **A desk only where a press does something** (Nick, 2026-12-22; built
+  by 0173). A piece has a desk when a live worker is on it, in any state,
+  or when it needs the user with none on it (`needs-you` or `snag`, an
+  empty desk). One that only waits has none, whatever it waits for: the
+  legend, its group's "Up next" chip and its segment of the ring count
+  it. One function, `atDesk`, says so for the drawing, the rooms' sizes,
+  the buttons and the terminal, whose dots still count every piece.
+- **A room is as big as it needs** (0173): at most as wide as its desks
+  at full size with its crates, or its name on one line, and as tall as
+  its name and its rows of desks; a row narrower than the map is centred.
+  A room with no desk keeps its place, as its name and one line of its
+  counts ("3 waiting"). The space over the rooms for a thread's bubble is
+  there only while a thread from a top room is drawn. The header, the map,
+  the "Up next" bar and the slider end at one right edge.
 - **A click on a desk always answers** (Nick, 2026-12-21; built by
-  0186). A press that opens nothing leaves one line under the map (under
-  the dots on the terminal), naming the piece by its title, else its
-  group: no worker is at work on it right now; one is, but its session
-  wasn't recorded; or its session is recorded, but the app no longer
-  lists it or refused to open it, beside the draft where the pane tried.
-  A snag's empty desk drafts its question instead. The line goes at the
-  next press, or when that run's part of the snapshot changes.
+  0186). A press on a worker that can't be opened leaves one line under
+  the map (under the dots on the terminal), naming the piece by its title,
+  else its group: its session wasn't recorded; or it is recorded, but the
+  app no longer lists it or refused to open it, beside the draft where the
+  pane tried. An empty desk drafts its question instead. The line goes at
+  the next press, or when that run's part of the snapshot changes.
 - **Every piece that needs attention is a live session** (Nick's
   choice, 2026-12-18; built by 0089). The conductor only starts tracks.
   A piece that needs the user runs like any other, and its worker asks
@@ -226,12 +257,12 @@ a hold code: a test checks every string the pane draws.
   the question, answered there; a worker lands its own item and fixes a
   failed landing in its session, so its snag worker opens onto that.
   With no worker at work (the snapshot's `at_work` false: a run idle or
-  never launched, or a hold with no run open) the piece is an empty desk (`chibi-desk`) in its
+  never launched, or a hold with no run open) such a piece is an empty desk (`chibi-desk`) in its
   state's colour with its state's mark, never a person, placed by
   `placeMap` like a worker so 0086's guard holds it. A press on a snag's
   empty desk drafts `What went wrong with <its title, else its group>?`
-  in the prompt box; on any other, a needs-you one's too, it says why
-  nothing opens (0186). A CLI before 0089
+  in the prompt box, and on a needs-you one's `What do you need from me on
+  <its title, else its group>?` (0173). A CLI before 0089
   says nothing of `at_work`, and every piece is drawn a person. How each way fared on screen:
   [`research/0081-clickable-map.md`](research/0081-clickable-map.md).
 - **A refused edit's row.** The edit's hook denies with the CLI's agent
@@ -416,7 +447,7 @@ repository with a `shuyi-crew.ron`:
   cargo's last line where the install fails, with the press again. Once
   it runs, however it got there, the studio starts with no restart.
   `/studio crew` shows the session's first and last look that didn't
-  find it running, each with its time and the system's own words. They
+  find it running, and the pane's last failed read (0197), each with its time and the system's own words. They
   are kept in the mod's session state (`failedLooks`) alone, also once
   it was found, and the command's answer is for the person only: it goes
   in no request to the model. The plugin's version moves with the
@@ -431,7 +462,8 @@ repository with a `shuyi-crew.ron`:
 - **The rails** start through git (`git -c alias.shuyi-studio-rail=...`)
   and the plugin's `hooks/rail.sh`, which runs `shuyi-crew hook
   claude-code <event>` once it is installed and does nothing before, so
-  no hook fails on the way. Every Crew project has git, and git its
+  no hook fails on the way. It exits 0 whatever that call's exit code,
+  so a broken build blocks no tool call (0138). Every Crew project has git, and git its
   shell, on Windows too.
 
 ### For every teammate

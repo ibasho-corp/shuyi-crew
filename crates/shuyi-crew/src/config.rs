@@ -88,6 +88,9 @@ pub struct Deadlines {
     /// A network git call: `push`, `fetch`, `ls-remote`.
     #[serde(rename = "network_git_secs", default = "default_network_git")]
     pub network_git: u64,
+    /// A push that runs the project's pre-push hook.
+    #[serde(rename = "push_secs", default = "default_push")]
+    pub push: u64,
     /// A project command that answers a question.
     #[serde(rename = "command_secs", default = "default_command")]
     pub command: u64,
@@ -103,6 +106,7 @@ impl Default for Deadlines {
     fn default() -> Self {
         Self {
             network_git: default_network_git(),
+            push: default_push(),
             command: default_command(),
             checks: default_checks(),
             lock_wait: default_lock_wait(),
@@ -115,6 +119,7 @@ impl Deadlines {
     pub fn get(self) -> shuyi_crew::deadline::Deadlines {
         shuyi_crew::deadline::Deadlines {
             network_git: self.network_git,
+            push: self.push,
             command: self.command,
             checks: self.checks,
             lock_wait: self.lock_wait,
@@ -124,6 +129,10 @@ impl Deadlines {
 
 fn default_network_git() -> u64 {
     shuyi_crew::deadline::Deadlines::DEFAULT.network_git
+}
+
+fn default_push() -> u64 {
+    shuyi_crew::deadline::Deadlines::DEFAULT.push
 }
 
 fn default_command() -> u64 {
@@ -287,6 +296,12 @@ pub struct Land {
     /// pushed lock runs it; without it, only `origin` is read.
     #[serde(default)]
     pub pr_state: Option<String>,
+    /// Whether the pull request of the branch `{branch}` can be merged now:
+    /// `ready`, `pending` or `not-ready` and a reason on the first line
+    /// ([`crate::ready`]). Naming it makes the watcher, `step` and `status`
+    /// answer for the course's open pull requests.
+    #[serde(default)]
+    pub pr_ready: Option<String>,
 }
 
 impl Default for Land {
@@ -300,6 +315,7 @@ impl Default for Land {
             checks: None,
             mechanical: None,
             pr_state: None,
+            pr_ready: None,
         }
     }
 }
@@ -321,6 +337,16 @@ impl Land {
             target: self.to,
             named,
         }
+    }
+
+    /// The commands asked about a branch's pull request, as [`check`] reads
+    /// them: each field, its line and the placeholder it needs.
+    fn of_a_branch(&self) -> impl Iterator<Item = (String, &str, Option<&'static str>)> {
+        [("pr_state", &self.pr_state), ("pr_ready", &self.pr_ready)]
+            .into_iter()
+            .filter_map(|(name, line)| {
+                Some((format!("land.{name}"), line.as_deref()?, Some("{branch}")))
+            })
     }
 
     /// The line `command` names; `None` for `commands.checks`.
@@ -531,6 +557,7 @@ fn check_amounts(config: &Config) -> Result<(), (String, String)> {
     let d = config.deadlines;
     for (field, secs) in [
         ("network_git_secs", d.network_git),
+        ("push_secs", d.push),
         ("command_secs", d.command),
         ("checks_secs", d.checks),
         ("lock_wait_secs", d.lock_wait),
@@ -625,9 +652,7 @@ fn check(config: &Config) -> Result<(), (String, String)> {
             fields.push((format!("land.{name}"), line, None));
         }
     }
-    if let Some(line) = &land.pr_state {
-        fields.push(("land.pr_state".to_owned(), line, Some("{branch}")));
-    }
+    fields.extend(land.of_a_branch());
     if let Some(ids) = &config.ids {
         check_ids(ids)?;
         fields.push(("ids.of".to_owned(), &ids.of, None));
@@ -998,11 +1023,15 @@ mod tests {
         let d = config.deadlines.get();
         assert_eq!((d.network_git, d.lock_wait), (5, 7));
         let default = shuyi_crew::deadline::Deadlines::DEFAULT;
+        assert_eq!((d.push, default.push), (1200, 1200));
+        let config = parse(&with("(push_secs: 9)")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.deadlines.get().push, 9);
         assert_eq!((d.command, d.checks), (default.command, default.checks));
         let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.deadlines.get(), default);
         for field in [
             "network_git_secs",
+            "push_secs",
             "command_secs",
             "checks_secs",
             "lock_wait_secs",

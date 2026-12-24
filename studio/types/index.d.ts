@@ -23,9 +23,9 @@ export type Run = {
   /**
    * Whether a worker is at work on it (0089, 0186): a run of it is open,
    * not idle, and not one `step` started that no worker's handle is on.
-   * `state` is `working` only where it is true. A piece at a desk with
-   * none draws as an empty desk. Absent from a CLI before it, read as at
-   * work.
+   * `state` is `working` only where it is true. With none, a piece that
+   * needs the user draws as an empty desk, and one that waits has no desk
+   * (0173). Absent from a CLI before it, read as at work.
    */
   at_work?: boolean
 }
@@ -99,9 +99,22 @@ export type Reason = {
 /** A look that didn't find `shuyi-crew` running: its reason, and when, in milliseconds since the epoch. */
 export type FailedLook = Reason & { at: number }
 
+/**
+ * Why a refresh of the pane failed (0197): the project's folder is gone,
+ * `shuyi-crew` couldn't be started, didn't answer in time, answered with an
+ * error, or gave an answer that couldn't be read.
+ */
+export type FailureKind = 'gone' | 'not-started' | 'slow' | 'error' | 'unreadable'
+
+/** A failed refresh: its kind, and the system's own words, never drawn in the pane. */
+export type Failure = { kind: FailureKind; system: string }
+
+/** What the pane says of an old reading: why no newer one came, and when it was read, in words; null where not known. */
+export type OldReading = { kind: FailureKind; from: string | null }
+
 /** What the mod found in a Crew repository: at the session's start, and at each look since. */
 export type Cli = {
-  /** The repository's root, which holds `shuyi-crew.ron`. */
+  /** The repository's root, which holds `shuyi-crew.ron`; found again in the same clone when it is gone (0197). */
   root: string
   /** What the looks for `shuyi-crew` found; `runs` once one found it, for good (0191). */
   crew: CrewState
@@ -119,6 +132,9 @@ export type Cli = {
  */
 export type Install = { state: 'running' | 'failed' | 'no-cargo' | 'no-answer'; line: string }
 
+/** The band's line on a chat past its compaction point (0190): drawn, or hidden by the person. */
+export type LongChat = 'said' | 'hidden'
+
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
@@ -126,6 +142,10 @@ declare module 'claude-code' {
       cli: Shaped<Cli | null>
       /** The session's first and last look that didn't find shuyi-crew running, kept once it is found (0191): `/studio crew` shows them. */
       failedLooks: Shaped<{ first: FailedLook; last: FailedLook } | null>
+      /** The session's last failed refresh, and when, kept after a good one (0197): `/studio crew` shows it. */
+      readFailure: Shaped<(Failure & { at: number }) | null>
+      /** The pane's line on its old reading, while refreshes have failed for 30 s or more (0197). */
+      oldReading: Shaped<OldReading | null>
       /** The CLI's user text of each refused edit, by its tool call's id. */
       refused: Shaped<Record<string, string>>
       /** This session's last refused edit, while the map still draws it amber. */
@@ -144,8 +164,10 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
-      /** Whether this session ran the conduct skill: the mod asks for its chat's compaction at 400K tokens (0122). */
+      /** Whether this chat ran the conduct skill: the mod asks for its compaction at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
       isConductor: boolean
+      /** Whether the band asks for `/compact`, as the mod's call can't shorten the chat, or the person hid that line; null under the point (0190). */
+      longChat: Shaped<LongChat | null>
     }
   }
 }

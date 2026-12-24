@@ -51,6 +51,12 @@ name stays an alias.
   or the process's folder when the input names none. A hook run from a
   subfolder, or whose `cwd` names another worktree, finds that
   worktree's root.
+- **Which build answers** (0138), in a project whose `shuyi-crew.ron`
+  names `crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md), *Its own
+  build*): the build of the checkout that same folder is in, not of the
+  one the session was opened in, handed the input unchanged. A build that
+  is missing or older than its sources isn't run for a hook: the
+  installed `shuyi-crew` answers, and says so on standard error.
 - **The shell command** (`tool_input.command`; Grok Build's `command`):
   each segment split on `&&`, `||`, `;`, `|` and newlines outside quotes,
   past env assignments (`A=b`) and `git`'s own options (`-C <dir>`, `-c
@@ -64,7 +70,8 @@ name stays an alias.
   between it and the call, or has a `;` between them while it ran on
   an earlier `&&` (`false && cd w; git commit`), leaves where the call
   runs unknown; so does one the reader can't follow (`cd` alone, `cd -`,
-  `popd`, `~`, a variable), until an absolute `cd`.
+  `popd`, `~`, a variable), until an absolute `cd`. A call whose own
+  `-C` is absolute runs there, whatever the `cd`s before it (ticket 0207).
 - **PowerShell's quoting** (ticket 0105), for Claude Code's `PowerShell`
   tool, whose hooks file entry is the `Bash` one's twin (`matcher:
   "PowerShell"`, `if: "PowerShell(git *)"`, a 30 s timeout: an `if`
@@ -193,12 +200,19 @@ the whole tree for `-fA`), as git matches them (`git ls-files --others
 --ignored`, which only reads). A commit whose `cd` or `-C` names another
 worktree is checked in that worktree, with its `shuyi-crew.ron`; one
 that names no Crew worktree is not checked, nor one whose folder is
-unknown. A `git add` counts only for the worktree it runs in, as git
+unknown. Every `git commit` of the command is checked, each in its own
+worktree (ticket 0139): the first refusal denies the whole command, with
+that claim's words, the claims made before it stand, and a commit passed
+over, or whose check can't be made, never hides another's refusal. A
+second commit in one worktree makes no second claim: the first took every
+path the command could commit there. A `git add` counts only for the worktree it runs in, as git
 resolves its folder (`rev-parse --show-toplevel --show-prefix`, a link
 included), and a path
 it names in another worktree (a nested `.worktrees/<id>`) is never this
 commit's. During a merge, a path staged as the merged branch has it is
-left out ([`live-state.md`](live-state.md), ticket 0145). The claim is
+left out ([`live-state.md`](live-state.md), ticket 0145). A `git merge
+--continue` commits that same index, so it is checked as a `git commit`
+is (ticket 0200); any other `git merge` claims nothing. The claim is
 made, as the commit would make it. A refusal denies the call, and so does a claim
 that made nothing (a push that timed out, a pending claim that never
 finished): `claim --staged` refuses the commit then too.
@@ -253,6 +267,13 @@ mode stays the user's. It exits 0 always.
   and lets the call go. The session is the input's `session_id`,
   recorded under `<git common dir>/shuyi-crew/hooks/`; with git missing,
   or a record that can't be written, the line comes each time.
+- **A checkout's own build fails** (0138): it exits non-zero, doesn't
+  start, or prints no whole JSON object. The installed `shuyi-crew`
+  exits 0, prints only an answer that is whole, and names on standard
+  error the build, how it failed and the command that rebuilds it. In
+  Claude Code `hooks/rail.sh` also exits 0 whatever `shuyi-crew`'s own
+  exit code. So no exit code of a build blocks a call: a refusal is
+  always JSON.
 - **The CLI isn't installed**: no line can be printed. In Claude Code each
   hook starts through the plugin's `hooks/rail.sh`, which exits 0 and
   prints nothing while there is no `shuyi-crew` (0115), and the mod's
