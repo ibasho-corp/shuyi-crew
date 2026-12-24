@@ -306,6 +306,39 @@ fn a_follow_ups_item_that_names_no_ticket_fails() {
     assert!(errors[1].contains("Follow-ups: none"), "{errors:?}");
 }
 
+/// Ticket 0135: a follow-up is a written ticket. 0091's three forms of a
+/// placeholder and 0092's id of no ticket fail; the items beside them
+/// that name 0093, and 0093's own `none`, pass.
+#[test]
+fn a_follow_up_not_yet_written_fails() {
+    let errors = landing(&fixture("landing-follow-ups-unwritten"), &base(&[]));
+    let (placeholders, unknown) = errors.split_at(errors.len().min(3));
+    for (error, item) in placeholders.iter().zip([
+        "`?a-later-one` (later)",
+        "engine#?the-engine-side",
+        "`game#?the-game-side`",
+    ]) {
+        assert!(
+            error.starts_with(&format!(
+                "done/0091-placeholders.md: the Follow-ups item \"{item}\" is a placeholder"
+            )),
+            "{errors:?}"
+        );
+        assert!(
+            error.contains("write the ticket with `write-ticket` and start the item with its id"),
+            "{errors:?}"
+        );
+    }
+    assert_eq!(unknown.len(), 1, "{errors:?}");
+    assert!(
+        unknown[0].starts_with(
+            "done/0092-unknown.md: the Follow-ups item \"0099 (never written)\" names 0099, \
+             no ticket in open/ or done/"
+        ),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn a_ticket_done_on_the_base_isnt_read_again() {
     let errors = landing(

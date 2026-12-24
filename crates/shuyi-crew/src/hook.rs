@@ -701,48 +701,80 @@ impl Call<'_> {
         self.shell_in(command, Shell::Posix)
     }
 
-    /// A `shell` command: a `git commit` in it claims, in process, every
-    /// path the worktree would commit, and a refusal denies it.
+    /// A `shell` command: each `git commit` in it claims, in process, every
+    /// path its worktree would commit, and the first refusal denies the
+    /// command (ticket 0139). The claims made before it stand.
     fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
         let calls = git_calls_in(command, shell);
-        let Some(commit) = calls.iter().find(|c| c.sub == "commit") else {
-            // A push serves nothing yet (3719's).
-            return Ok(Answer::Nothing);
-        };
+        // The worktrees claimed for: a claim takes every path the whole
+        // command could commit there, so a second commit in one adds none.
+        let mut seen: Vec<PathBuf> = Vec::new();
+        // A commit whose check can't be made never hides another's refusal,
+        // as in [`Call::edit`].
+        let mut failed = None;
+        // A push serves nothing yet (3719's).
+        for commit in calls.iter().filter(|c| c.sub == "commit") {
+            let checked = self.commit_place(commit).and_then(|found| match found {
+                Some((place, _)) if seen.contains(&place.root) => Ok(Answer::Nothing),
+                Some((place, config)) => {
+                    seen.push(place.root.clone());
+                    let commands = config.as_ref().map_or(self.commands, |c| &c.commands);
+                    self.claim_commit(&place, commands, &calls)
+                }
+                None => Ok(Answer::Nothing),
+            });
+            match checked {
+                Ok(Answer::Nothing) => {}
+                Ok(answer) => return Ok(answer),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        failed.map_or(Ok(Answer::Nothing), Err)
+    }
+
+    /// The worktree `commit` runs in, the one its `cd` and `-C` name, else
+    /// this call's; with its config when it isn't this call's. `None` when
+    /// there is nothing of Shuyi Crew's to check there.
+    fn commit_place(
+        &self,
+        commit: &GitCall,
+    ) -> Result<Option<(git::Place, Option<config::Config>)>, String> {
         // A `cd` the reader can't follow: where it commits is unknown, and
         // the session's `cwd` alone never makes its checkout a run (ticket
         // 0101). `land`'s claim check still holds.
         if commit.lost {
-            return Ok(Answer::Nothing);
+            return Ok(None);
         }
-        // The worktree the commit runs in: the one its `cd` and `-C` name,
-        // else this one.
-        let other;
-        let (place, commands): (&git::Place, &config::Commands) = if commit.dirs.is_empty() {
-            (self.place, self.commands)
-        } else {
-            let dir = self.base(commit);
-            if !dir.is_dir() {
-                // The commit would fail: nothing to claim.
-                return Ok(Answer::Nothing);
-            }
-            match find_root(&dir) {
-                Root::Found(p) if p.root == self.root => (self.place, self.commands),
-                // Another clone's checkout: its `shuyi-crew.ron` isn't this
-                // session's to run (CodeRabbit on PR #102).
-                Root::Found(p) if !self.same_clone(&p) => return Ok(Answer::Nothing),
-                Root::Found(p) => match crew_config(&p.root)? {
-                    Some(config) => {
-                        other = (p, config);
-                        (&other.0, &other.1.commands)
-                    }
-                    // Not a Crew worktree: nothing of Shuyi Crew's to check.
-                    None => return Ok(Answer::Nothing),
-                },
-                Root::None => return Ok(Answer::Nothing),
-                Root::NoGit => return Err("`git` can't run".to_owned()),
-            }
-        };
+        if commit.dirs.is_empty() {
+            return Ok(Some((self.place.clone(), None)));
+        }
+        let dir = self.base(commit);
+        if !dir.is_dir() {
+            // The commit would fail: nothing to claim.
+            return Ok(None);
+        }
+        match find_root(&dir) {
+            Root::Found(p) if p.root == self.root => Ok(Some((self.place.clone(), None))),
+            // Another clone's checkout: its `shuyi-crew.ron` isn't this
+            // session's to run (CodeRabbit on PR #102).
+            Root::Found(p) if !self.same_clone(&p) => Ok(None),
+            // No config: not a Crew worktree.
+            Root::Found(p) => Ok(crew_config(&p.root)?.map(|config| (p, Some(config)))),
+            Root::None => Ok(None),
+            Root::NoGit => Err("`git` can't run".to_owned()),
+        }
+    }
+
+    /// Claims every path a commit in `place` would take, with what the
+    /// `git add`s among `calls` stage there; a refusal denies.
+    fn claim_commit(
+        &self,
+        place: &git::Place,
+        commands: &config::Commands,
+        calls: &[GitCall],
+    ) -> Result<Answer, String> {
         let root = place.root.as_path();
         let mut paths = worktree_paths(root)?;
         for c in calls.iter().filter(|c| c.sub == "add" && !c.lost) {

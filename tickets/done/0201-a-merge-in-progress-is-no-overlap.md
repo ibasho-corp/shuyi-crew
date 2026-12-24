@@ -72,16 +72,20 @@ is committed.
 
 The two tests stop a real merge on a conflict: `main` changed, added and
 deleted a path each, and another run changes all three. Both fail
-without the fix. The `CHANGELOG.md` line is outside `Touches:`, as the
-`work-ticket` skill asks for one.
+without the fix. The changelog entry is in `changelog/0201.md`,
+not `CHANGELOG.md`, so pull requests open side by side don't clash on it;
+0206 collects these files at the release.
 
 Local full runs, on a machine at 99% load, each failed one test, a
 different one each time, that passes in another run: the usage window's
 clock (0202) and a 10 s fetch deadline in `tests/hook.rs`.
 
 Coordinated: told 0135, 0139, 0150, 0176, 0179, 0190, 0198 and 0199
-before the first edit; the shared `CHANGELOG.md` holds one entry each,
-with no landing order.
+before the first edit; no shared piece and no landing order.
+
+The full checks passed on the commit before the last merge of `main`;
+after it, the format check and the ticket lint ran here, and the rest in
+CI.
 
 Guard: `a_run_stopped_in_a_merge_overlaps_nobody_on_what_the_merge_brought`
 and `a_runs_own_change_on_top_of_a_merge_still_overlaps` in

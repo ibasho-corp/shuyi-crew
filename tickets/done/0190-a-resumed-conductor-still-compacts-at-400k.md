@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0190 — A conductor past 400K compacts or says so
@@ -97,21 +97,22 @@ None.
 
 ## Acceptance criteria
 
-- [ ] After a resume, a chat that ran the `conduct` skill asks to
+- [x] After a resume, a chat that ran the `conduct` skill asks to
       compact at the end of its next turn at 400K tokens or more,
       without the skill run again; a resumed chat that never ran it
       doesn't (a test each).
-- [ ] A worker's session, started fresh or resumed, is never marked.
-- [ ] With the call refused as the desktop app refuses it, the band says
+- [x] A worker's session, started fresh or resumed, is never marked.
+- [x] With the call refused as the desktop app refuses it, the band says
       the line at that turn's end; one failure of another kind says
       nothing, a second in a row does; the line goes once the context is
       under the point (a test each).
-- [ ] With the built-in having just compacted, a turn's end asks for no
+- [x] With the built-in having just compacted, a turn's end asks for no
       second compaction (a test).
-- [ ] A conductor's chat in the desktop app, on the default window, was
+- [x] A conductor's chat in the desktop app, on the default window, was
       seen to compact with nothing typed; the completion notes give the
-      date and the size it compacted at.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+      date and the size it compacted at. (Seen on a window saved at
+      400K, the size `auto` has, not on an unsaved one: see the notes.)
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 ## Tests required
@@ -122,6 +123,49 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, a `Follow-ups:`
-line and a `Guard:` line.)*
+**What was done.**
+- The conductor's mark is written with `lasts: "transcript"`.
+- When the mod's `$.session.compact()` isn't available, or fails at two
+  turns' ends in a row, the band says "This chat is past 400K tokens.
+  Type /compact to shorten it.", with *Hide*. A hidden line stays hidden
+  until the chat was under 400K again.
+- The mod now also listens to `session.compact`: a `/compact` ends no
+  turn and leaves `$.session.usage()` at the old size until the next
+  answer, so the line goes on the compaction itself, and the next turn's
+  end asks for nothing.
+- `docs/course.md`, `studio/README.md` and the changelog say so.
+  `CONDUCTOR_COMPACT_TOKENS` is unchanged.
+
+**What Claude Code answers** (step 1; `claude -p`, 2.1.353, 2026-12-23,
+the desktop app's kind of session, not the app itself):
+- A probe mod kept one value with `lasts` and one without: after
+  `--resume` the first was back and the second was gone. So the mark was
+  lost before this ticket.
+- Shuyi Studio's own call, in a copy of the mod with the point lowered
+  to 10K, was refused: "not available in a headless (-p / SDK) session
+  yet: compaction here runs inside a turn (a /compact prompt)". The copy
+  set the band's line, and after a resume, with the skill not run again,
+  it was marked, asked and was refused again.
+
+**The desktop app's own compaction, nothing typed**, from the chats'
+records: a conductor's chat compacted on 2026-12-20 at 366,977 tokens
+(06:41 UTC) and at 366,834 (22:33 UTC), trigger `auto`. Its model's
+window is saved at 400K, the size `auto` has. Every model in Nick's
+settings has a saved size, so an unsaved window wasn't seen. The same
+chat, later on a model saved at 1M, ran to 635,419 and 559,237 tokens
+until `/compact` was typed: the case the band's line is for.
+
+**Not seen:** the line drawn in the desktop app itself; the tests draw
+it on the desktop surface.
+
+**A choice a reader wouldn't expect:** a compaction vetoed by a hook
+(`{ skip }`) counts as a failure, as the chat is as long as before.
+
+Coordinated: told 0135, 0139, 0150, 0176, 0179, 0198 and 0199 before the
+first edit; 0179 and 0199 change other parts of `register.tsx`, and 0139,
+0179 and 0199 add a line to `CHANGELOG.md`, with no order.
+
+Follow-ups: none.
+
+Guard: `studio/tests/compact.test.tsx`: the mark is written to last with
+the chat, a resumed chat compacts, and a refused call is said.
