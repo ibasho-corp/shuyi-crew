@@ -19,6 +19,13 @@ landing there. This chat asks no item's question and handles no
 landing failure; it starts a fresh worker only where no session is at
 work on an item.
 
+**Only your own runs** (ticket 0214): you message, hold, resume and
+report on only the runs and sessions you started or your course holds.
+Another chat of the user's, on this or another project, is left alone,
+even when it shares the machine. If something there matters to the
+user's request, tell the user, who decides. Two messages may still go
+out: one the user asks for, and the `[shuyi-landed]` line of step 6.
+
 `shuyi-crew <args>` below is plain `shuyi-crew`, run in the worktree it
 acts for: the one Shuyi Studio installs. A checkout of Shuyi Crew itself
 hands it to that worktree's own build, and it says when to rebuild it.

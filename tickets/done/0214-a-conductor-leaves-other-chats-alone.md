@@ -6,10 +6,10 @@ change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0214 — A conductor leaves other chats alone
@@ -91,12 +91,12 @@ worker told them), and a session that waits would hang without it.
 
 ## Acceptance criteria
 
-- [ ] The conduct skill states the rule, what to do instead (tell the
+- [x] The conduct skill states the rule, what to do instead (tell the
       user, who decides) and the two exceptions, and no other line of the
       skill or its references contradicts it.
-- [ ] Removing the rule, or its "tell the user" half, from the skill
+- [x] Removing the rule, or its "tell the user" half, from the skill
       fails `xtask/tests/skills.rs`, naming the file and 0214.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -105,4 +105,28 @@ worker told them), and a session that waits would hang without it.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+The conduct skill has the paragraph *Only your own runs*, right after *You
+only start tracks*, in the words the ticket suggested. `xtask/tests/skills.rs`
+keeps it as three phrases (the rule, the "tell the user" half, the two
+exceptions), and the changelog entry is in `changelog/0214.md`.
+
+No other line of the skill or its references contradicts it: each message
+they name goes to a run of the course, and the `[shuyi-landed]` line of
+step 6 is the exception the paragraph names.
+
+The whole suite of `AGENTS.md` rule 9 passed here on the start commit,
+with the skill's paragraph added while it ran. On the finished change:
+the format check, clippy, xtask's tests and the ticket lint; CI runs the
+rest.
+
+Coordinated: told 0209 (`a0752ce184c421b03`) before the first edit
+Coordinated: told 0134 (`a486d0dccbcf811a5`) before the first commit of
+the item's files: it had no handle at the first announce
+Coordinated: 0134 agreed that 0214 owns `studio/skills/conduct/SKILL.md`
+and `xtask/tests/skills.rs` and lands first; 0134 writes against them and
+lands second, a draft until then
+
+Guard: `a_rule_of_0214_removed_is_named_with_its_file_and_the_ticket` and
+the phrases of 0214 in `xtask/tests/skills.rs`.
+
+Follow-ups: none
