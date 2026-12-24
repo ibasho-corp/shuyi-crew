@@ -5,10 +5,10 @@ type: feature
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0135 — Nick's standing rules live in the repository
@@ -195,36 +195,36 @@ docs and skills 70).
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask ticket-lint --base <rev>` fails a ticket the PR
+- [x] `cargo xtask ticket-lint --base <rev>` fails a ticket the PR
       moves to `done/` whose `Follow-ups:` line has an item starting
       `?<slug>`, `engine#?<slug>` or `game#?<slug>`, naming the ticket
       and the item and saying to write the ticket and use its id; it
       passes the same line with ids, and `Follow-ups: none` (a test
       each, with fixtures).
-- [ ] The same pass fails a `Follow-ups:` item whose id of this
+- [x] The same pass fails a `Follow-ups:` item whose id of this
       repository is no ticket in `open/` or `done/` (a test).
-- [ ] A ticket in `open/` with `blocked_by: ["?<slug>"]` or
+- [x] A ticket in `open/` with `blocked_by: ["?<slug>"]` or
       `["engine#?<slug>"]` still passes the lint and still shows
       `waits on <slug>, not yet a ticket` in `tickets graph` (the
       existing tests, unchanged).
-- [ ] `tickets/README.md`, `tickets/TEMPLATE.md`, the `ticket-lint`
+- [x] `tickets/README.md`, `tickets/TEMPLATE.md`, the `ticket-lint`
       help, `work-ticket` step 5 and `write-ticket` step 6 no longer
       allow a placeholder on a `Follow-ups:` line.
-- [ ] `xtask/tests/skills.rs` fails, naming the file, the phrase and
+- [x] `xtask/tests/skills.rs` fails, naming the file, the phrase and
       0135, when any of these is removed: rule 10's four phrases in
       `AGENTS.md`; the "main chat" line in `AGENTS.md` and in the
       conduct skill; `write-ticket`'s line for a conductor;
       `work-ticket`'s follow-up sentence; the chat-rule sentence in
       `AGENTS.md`, the conduct skill and `work-ticket` (one test over
       a text with a phrase removed, as 0114's).
-- [ ] `grep -rn -i "main chat"` over `crates/`, `studio/hooks/`,
+- [x] `grep -rn -i "main chat"` over `crates/`, `studio/hooks/`,
       `docs/` and `xtask/src/` finds nothing: the word is in
       `AGENTS.md` and the conduct skill only.
-- [ ] The completion notes hold the table of the eight rules, each
+- [x] The completion notes hold the table of the eight rules, each
       with its home, its guard by name, and the memory notes that are
       redundant once it is on `main`; rules 5, 6 and 7 name the ticket
       whose landing they wait on, if it isn't done.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -235,3 +235,42 @@ docs and skills 70).
   read, and a removed phrase named with its file and 0135.
 
 ## Completion notes
+
+The `--base` pass of the ticket lint refuses a placeholder on a
+`Follow-ups:` line and an id of this repository with no ticket, the docs
+and skills say so, and `xtask/tests/skills.rs` reads `AGENTS.md` too and
+keeps the twelve phrases of the standing rules (`STANDING`). Rules 3 and
+7 were confirmed, and nothing of theirs changed.
+
+The rules as they ended. "Phrases" is
+`the_skills_keep_the_rules_tickets_rest_on` in `xtask/tests/skills.rs`;
+`a_standing_rule_removed_is_named_with_its_file_and_0135` proves it on
+each phrase of this ticket.
+
+| # | The rule | Home | Guard | Redundant memory note, once the guard is on `main` |
+|---|---|---|---|---|
+| 1 | One CodeRabbit `review` per big PR, never `resume` | `AGENTS.md` rule 10; `work-ticket` step 7 | phrases | `coderabbit-free-plan.md`, and its line in `memory-index-1078a202.md` |
+| 2 | Never usage-based pricing; a paid plan is flat per seat | `AGENTS.md` rule 10 | phrases | `no-usage-based-pricing.md` |
+| 3 | An agreed landing order makes the second PR a draft | `work-ticket` step 3, the conduct skill (*Merge order*), the announce step | phrases (`AGREED_DRAFT`, `FORBIDDEN`); `the_step_keeps_a_landed_session_done_a_red_check_claimed_and_the_second_a_draft` in `announce/tests.rs` | `merge-order-enforced-by-draft.md` |
+| 4 | "Main chat" is the conductor | `AGENTS.md`, *Who decides what*; the conduct skill, top | phrases | `main-chat-means-conductor.md` |
+| 5 | A ticket asked for mid-course is written by a sub-agent | the conduct skill, *Off the thread* (0122, done); `write-ticket`, top | `the_conductor_never_writes_a_ticket_in_its_own_chat` in `crates/shuyi-crew/tests/conduct.rs`; phrases | `ticket-writing-off-the-main-chat.md` |
+| 6 | The main chat stays lean, prose only; a failure resolves where it happens | the conduct skill, *Your own context stays small* (0122, done) | `the_skill_lists_the_jobs_off_its_thread_and_speaks_only_for_four_things` and `every_hand_back_is_a_few_prose_lines_with_a_file_for_the_detail` in `tests/conduct.rs`; `past_the_bound_course_step_and_sessions_print_counts_and_where_the_whole_is` in `tests/wake.rs` | `main-chat-lean.md` |
+| 7 | Between overlapping items, the first finished lands first | the conduct skill, *The loop* step 2; `docs/shuyi-crew-ron.md`, *How `plan` reads them* (0125, done) | `a_speculative_item_is_told_what_it_was_scored_against_and_lands_when_it_passes` in `crates/shuyi-crew/tests/course.rs`; 0052's guard is still to come | `merge-policy-clean-over-order.md`, only once 0052 is done |
+| 8 | A follow-up is a written ticket with its id | `tickets/README.md`, *Splitting*; the template; `work-ticket` step 5; `write-ticket` step 6 | `check_follow_ups` in the ticket lint, with `a_follow_up_not_yet_written_fails`; phrases | `follow-ups-are-tickets.md` |
+| 9 | Fixes are a patch, features a minor, breaking changes a major (added here as 0164 asks) | 0164, open | 0164's, still to come | `release-versioning-rule.md`, only once 0164 is done |
+
+The rule that a rule given in chat goes into the repository is in
+`AGENTS.md` rule 2, the conduct skill and `work-ticket` step 3, kept by
+the same phrases.
+
+The brief named no memory notes for rules 4 to 8. Their names here come
+from the list of notes the session was given, matched by each one's
+one-line summary; no note was opened, so the conductor reads each before
+it shows Nick the list.
+
+Coordinated: told 0145 (`aa16c22debc84c2ca`), 0176
+(`a95f4eb98874fa68e`), 0191 (`a5142c475dcbca22c`) and 0198
+(`aacdfc7588af152bb`) before the first edit.
+
+Follow-ups: 0052 (rule 7's second guard); 0164 (the versioning rule's
+guard).

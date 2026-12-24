@@ -1165,3 +1165,80 @@ fn a_late_supervisor_of_a_replaced_detached_start_runs_nothing() {
     let row = &step(&dir, "1")["detached"][0];
     assert_eq!(row["start"], taken.as_str(), "{row}");
 }
+
+/// Ticket 0176: a detached landing's token passes one landing, its own.
+/// Another read id, another item, another start, a token the journal has
+/// no charged use for, and a second use of it are each refused, exit 1 (3
+/// would read as queued), and charge nothing.
+#[test]
+fn a_detached_landings_token_passes_its_own_landing_once() {
+    let dir = folder("detached-token");
+    project(&dir, &["0001"]);
+    course(&dir, "0001", "1");
+    let folder = dir.join(".git/shuyi-crew/detached");
+    fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+    let token_of = |start: &str| {
+        let started = of_kind(&dir, "detached-start");
+        let step = started
+            .iter()
+            .find(|e| e["id"] == start)
+            .unwrap_or_else(|| panic!("no {start}"));
+        Path::new(step["log"].as_str().unwrap_or_default()).with_extension("token")
+    };
+    let put = |path: &Path, start: &str| {
+        let token = json!({"start": start, "read": "R1"});
+        fs::write(path, token.to_string()).unwrap_or_else(|e| panic!("{e}"));
+    };
+    let run = |start: &str, item: &str, read: &str| {
+        crew(&dir, &["detached-land", start, "land", item, "--ack", read])
+    };
+    let refused = |out: &Output, why: &str| {
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = text(&out.stderr);
+        assert!(err.contains("is refused") && err.contains(why), "{err}");
+    };
+
+    // No use of its read id was charged before it.
+    let start = detached_start(&dir, "0001", 1);
+    put(&token_of(&start), &start);
+    refused(&run(&start, "0001", "R1"), "no use of its read id");
+
+    // The accepted call's: its charge, its start, its token.
+    let id = format!("E{}", events(&dir).len() + 1);
+    journaled(
+        &dir,
+        &json!({
+            "v": 1, "id": id, "at": now(), "branch": "t0001-x", "head": "h",
+            "kind": "ack", "worker": "t0001-x", "read": "R1", "call": "land 0001",
+        }),
+    );
+    let start = detached_start(&dir, "0001", now());
+    let token = token_of(&start);
+    put(&token, "E1");
+    refused(&run(&start, "0001", "R1"), "another start or read id");
+    put(&token, &start);
+    refused(&run(&start, "0001", "R2"), "another start or read id");
+    refused(
+        &run(&start, "0002", "R1"),
+        "no open detached landing of 0002",
+    );
+    refused(&run("E1", "0001", "R1"), "no open detached landing of 0001");
+    assert!(token.exists(), "a refused call takes no token");
+
+    // Its own call passes, whatever its landing then says; again, not.
+    let out = run(&start, "0001", "R1");
+    let err = text(&out.stderr);
+    assert!(!err.contains("is refused"), "{err}");
+    assert!(!err.contains("ack-refused"), "{err}");
+    assert!(!token.exists());
+    refused(&run(&start, "0001", "R1"), "it was used, or never written");
+    let charged = of_kind(&dir, "ack")
+        .iter()
+        .filter(|e| e["call"] == "land 0001")
+        .count();
+    assert_eq!(charged, 1, "nothing charged again");
+
+    // Nor does it lead any other call.
+    let out = crew(&dir, &["detached-land", &start, "journal"]);
+    assert!(!out.status.success(), "{out:?}");
+}

@@ -177,6 +177,9 @@ Guard: `studio/tests/pane.test.tsx`, "the row of pieces at 0, 10, 32 and
 width from 0 to 140 for the band and the pane, and the drawn rows at 240
 and 900 px on each surface.
 
+The changelog entry is in `changelog/0179.md`, not `CHANGELOG.md`: 0206
+collects these files at the release.
+
 Coordinated: told 0135, 0139, 0150, 0176, 0190, 0198 and 0199 before the
 first edit; 0190 and 0199 also edit `register.tsx` and `CHANGELOG.md`,
 0199 `pane.test.tsx`, and 0139 `CHANGELOG.md`, each in other places, with

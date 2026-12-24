@@ -294,6 +294,15 @@ the run waits on the pull request's merge (ticket 0175). The next `step`
 names it under `detached`, `status` in its clock block, and a
 `detached-finish` wakes a conductor's watcher.
 
+**One use of the read id** (ticket 0176). The call that accepts
+`--detach` charges its read id, and leaves a one-time token beside the
+step's log naming the `detached-start` and the read id. The landing
+takes that token instead of charging again, so a read id with one use
+left lands detached. A token whose step isn't open, that names another
+start or read id, that no charged use in the journal stands behind, or
+that was taken already is refused, exit 1: exit 3 would read as queued.
+A `land` run any other way charges its read id as always.
+
 **Who owns it** (ticket 0175). A detached step is in one of four states,
 which admission, `step` and `status` read the same way: `starting` (its
 `detached-start` is journaled and its supervisor has written no holder

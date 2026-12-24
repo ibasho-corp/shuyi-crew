@@ -193,7 +193,12 @@ the whole tree for `-fA`), as git matches them (`git ls-files --others
 --ignored`, which only reads). A commit whose `cd` or `-C` names another
 worktree is checked in that worktree, with its `shuyi-crew.ron`; one
 that names no Crew worktree is not checked, nor one whose folder is
-unknown. A `git add` counts only for the worktree it runs in, as git
+unknown. Every `git commit` of the command is checked, each in its own
+worktree (ticket 0139): the first refusal denies the whole command, with
+that claim's words, the claims made before it stand, and a commit passed
+over, or whose check can't be made, never hides another's refusal. A
+second commit in one worktree makes no second claim: the first took every
+path the command could commit there. A `git add` counts only for the worktree it runs in, as git
 resolves its folder (`rev-parse --show-toplevel --show-prefix`, a link
 included), and a path
 it names in another worktree (a nested `.worktrees/<id>`) is never this
