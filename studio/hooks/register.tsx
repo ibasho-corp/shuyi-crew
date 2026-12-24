@@ -9,6 +9,8 @@
 // - It refreshes on a 5 s timer and at each turn's end, each time calling
 //   the store-only `shuyi-crew status --pane --json`, never a project
 //   command.
+// - Where shuyi-crew is missing, didn't answer or is older than this
+//   plugin, it looks again every 30 s until that is over (0191).
 // - A press that would change the studio's state (the level) puts the
 //   person's words in the chat and does nothing else; so does a drop of
 //   the desktop's level knob (0099), whose words go in without the
@@ -32,7 +34,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Cli, Install, Refusal, Run, Snapshot, Unopened } from '../types'
+import type { Cli, FailedLook, Install, Reason, Refusal, Run, Snapshot, Unopened } from '../types'
 import {
   BAR_HEIGHT,
   CHIP_HEIGHT,
@@ -67,6 +69,7 @@ import {
   capLine,
   crewNeed,
   crewVersion,
+  failedLooksText,
   groupCounts,
   groupName,
   hasChanged,
@@ -78,6 +81,8 @@ import {
   lastLine,
   levelInForce,
   levelLine,
+  lookExit,
+  lookFailure,
   needsYou,
   parseSnapshot,
   runName,
@@ -101,6 +106,12 @@ const REFUSAL_TICKS = 12
 /** The longest `cargo install shuyi-crew` is waited for: the most `$.process.run` waits. */
 const INSTALL_MS = 600000
 
+/** How often the mod looks for `shuyi-crew` again while it is missing, silent or older than this plugin (0191). */
+const LOOK_EVERY_MS = 30000
+
+/** The longest one look waits for `shuyi-crew --version`. */
+const LOOK_MS = 5000
+
 /** The CLI's timeout for one store-only read. */
 const READ_MS = 10000
 
@@ -111,7 +122,8 @@ const OPEN_SESSION = 'mcp__ccd_window__open_session_in'
 const WIDE = 140
 
 const snapshot = atom({ plugin: 'shuyi-studio', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
-const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-1' })
+const cli = atom({ plugin: 'shuyi-studio', key: 'cli' } as const, null, { shape: 'cli-2' })
+const failedLooks = atom({ plugin: 'shuyi-studio', key: 'failedLooks' } as const, null, { shape: 'failedLooks-1' })
 const refused = atom({ plugin: 'shuyi-studio', key: 'refused' } as const, {}, { shape: 'refused-1' })
 const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, { shape: 'refusal-1' })
 const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null, { shape: 'unopened-1' })
@@ -184,14 +196,86 @@ async function ownVersion($: any): Promise<string | null> {
   }
 }
 
-/** `shuyi-crew --version`, or null when it can't run (not on PATH). */
-async function crewRuns($: any, root: string): Promise<string | null> {
+/** A look's answer (0191): `shuyi-crew` runs, or why it wasn't found running. */
+type Answer = { crew: 'runs'; version: string | null } | Reason
+
+/** Asks `shuyi-crew --version` once. */
+async function askCrew($: any, root: string): Promise<Answer> {
   try {
-    const ran = await $.process.run(['shuyi-crew', '--version'], { cwd: root, timeoutMs: 5000 })
-    return ran.exitCode === 0 ? (crewVersion(ran.stdout) ?? '') : null
-  } catch {
-    return null
+    const ran = await $.process.run(['shuyi-crew', '--version'], { cwd: root, timeoutMs: LOOK_MS })
+    return ran.exitCode === 0 ? { crew: 'runs', version: crewVersion(ran.stdout) } : lookExit(ran.exitCode, ran.stderr)
+  } catch (err) {
+    return lookFailure(err instanceof Error ? err.message : String(err))
   }
+}
+
+/** The look under way, with what it writes; null between looks. */
+let looking: Promise<Answer> | null = null
+
+/** Looks for `shuyi-crew` and settles the answer (0191), after any look under way: they never overlap. */
+async function look($: any, root: string, plugin: string | null): Promise<Answer> {
+  while (looking !== null) await looking.catch(() => {})
+  const mine = (async () => {
+    const answer = await askCrew($, root)
+    if (answer.crew !== 'runs') await keepReason($, answer)
+    await settle($, root, plugin, answer)
+    return answer
+  })().finally(() => {
+    looking = null
+  })
+  looking = mine
+  return mine
+}
+
+/** Keeps why a look failed, beside the session's first; only in `$.state`, sent nowhere. */
+async function keepReason($: any, why: Reason): Promise<void> {
+  try {
+    const last: FailedLook = { ...why, at: await $.clock.now() }
+    await update($, failedLooks, kept => ({ first: kept?.first ?? last, last }))
+  } catch {
+    // Not kept: the look's answer still stands.
+  }
+}
+
+/**
+ * Writes what a look found: the band, and the studio, which starts once
+ * Crew runs. The looking goes on while the band still needs something. A
+ * Crew that ran stays so: a later look that fails only keeps its reason.
+ */
+async function settle($: any, root: string, plugin: string | null, answer: Answer): Promise<void> {
+  const before = active
+  const hasRun = before?.crew === 'runs'
+  const found: Cli =
+    answer.crew === 'runs'
+      ? { root, crew: 'runs', crewVersion: answer.version, pluginVersion: plugin }
+      : hasRun
+        ? before
+        : { root, crew: answer.crew, crewVersion: null, pluginVersion: plugin }
+  const isNew = before === null || found.crew !== before.crew || found.crewVersion !== before.crewVersion
+  active = found
+  if (isNew) await update($, cli, () => found)
+  const need = crewNeed(found.crew, found.crewVersion, found.pluginVersion)
+  const said: Install | null = await read($, install)
+  const isOver = answer.crew === 'runs' && (isNew || need === null)
+  if (said !== null && (isOver || (said.state === 'no-answer' && answer.crew !== 'silent'))) await update($, install, () => null)
+  if (need === null) stopLooking()
+  else keepLooking($, root, plugin)
+  if (answer.crew === 'runs') startRefreshing($, root)
+}
+
+let lookTimer: { cancel: () => void } | null = null
+
+/** Starts the slow look, once; a tick while a look or a press is under way starts none. */
+function keepLooking($: any, root: string, plugin: string | null): void {
+  if (lookTimer !== null) return
+  lookTimer = $.clock.every(LOOK_EVERY_MS, () => {
+    if (looking === null && !isPressed) void look($, root, plugin).catch(() => {})
+  })
+}
+
+function stopLooking(): void {
+  lookTimer?.cancel()
+  lookTimer = null
 }
 
 /**
@@ -226,7 +310,7 @@ async function answerUpdates($: any): Promise<void> {
 
 let isTimed = false
 
-/** Starts the refresh timer once: at the start where shuyi-crew runs, or once the band has installed it. */
+/** Starts the refresh timer once: at the start where shuyi-crew runs, or once a look finds it. */
 function startRefreshing($: any, root: string): void {
   if (isTimed) return
   isTimed = true
@@ -239,18 +323,47 @@ function startRefreshing($: any, root: string): void {
   void refreshAgents($)
 }
 
-let isInstalling = false
+/** Whether a press on the band's crew row is under way, its install with it: no other press or slow look starts then. */
+let isPressed = false
+
+/** The press "Look again" (0191): one look now, and never an install. */
+async function lookNow($: any, root: string, plugin: string | null): Promise<void> {
+  if (isPressed) return
+  isPressed = true
+  try {
+    const answer = await look($, root, plugin)
+    if (answer.crew === 'runs') sayHere($, answer.version, plugin)
+  } finally {
+    isPressed = false
+  }
+}
+
+/** Says Shuyi Crew was found with nothing installed, unless it is still too old. */
+function sayHere($: any, version: string | null, plugin: string | null): void {
+  if (crewNeed('runs', version, plugin) !== null) return
+  $.ui.toast(`Shuyi Crew ${version ?? ''} is already here: the studio is on.`.replace('  ', ' '))
+}
 
 /**
- * The band's one press (0115): installs `shuyi-crew` at this plugin's
- * version with cargo, the band saying it runs. Once
- * it runs, the studio starts as if it always had; where cargo is missing,
+ * The band's one press (0115): looks first (0191), as a Crew that runs and
+ * isn't older is never installed over, nor one that didn't answer; else
+ * installs `shuyi-crew` at this plugin's version with cargo, the band
+ * saying it runs. Once it runs, the studio starts as if it always had; where cargo is missing,
  * or the install fails, the band says why and offers the press again.
  */
 async function installCrew($: any, root: string, version: string | null): Promise<void> {
-  if (isInstalling) return
-  isInstalling = true
+  if (isPressed) return
+  isPressed = true
   try {
+    const here = await look($, root, version)
+    if (here.crew === 'silent') {
+      await update($, install, () => ({ state: 'no-answer', line: here.plain }))
+      return
+    }
+    if (here.crew === 'runs' && crewNeed('runs', here.version, version) === null) {
+      sayHere($, here.version, version)
+      return
+    }
     try {
       const cargo = await $.process.run(['cargo', '--version'], { cwd: root, timeoutMs: 10000 })
       if (cargo.exitCode !== 0) throw new Error('cargo failed')
@@ -271,23 +384,22 @@ async function installCrew($: any, root: string, version: string | null): Promis
       await update($, install, () => ({ state: 'failed', line }))
       return
     }
-    const now = await crewRuns($, root)
-    if (now === null) {
-      await update($, install, () => ({
-        state: 'failed',
-        line: "cargo installed it, but this app can't start it: add Cargo's bin folder to PATH and restart the app",
-      }))
+    const now = await look($, root, version)
+    if (now.crew !== 'runs') {
+      const said: Install =
+        now.crew === 'silent'
+          ? { state: 'no-answer', line: now.plain }
+          : {
+              state: 'failed',
+              line: "cargo installed it, but this app can't start it: add Cargo's bin folder to PATH and restart the app",
+            }
+      await update($, install, () => said)
       return
     }
-    const before: Cli | null = await read($, cli)
-    const found: Cli = { root, canRun: true, crewVersion: now === '' ? null : now, pluginVersion: before?.pluginVersion ?? version }
-    active = found
-    await update($, cli, () => found)
     await update($, install, () => null)
-    startRefreshing($, root)
-    $.ui.toast(`Shuyi Crew ${found.crewVersion ?? ''} is installed: the studio is on.`.replace('  ', ' '))
+    $.ui.toast(`Shuyi Crew ${now.version ?? ''} is installed: the studio is on.`.replace('  ', ' '))
   } finally {
-    isInstalling = false
+    isPressed = false
   }
 }
 
@@ -561,8 +673,8 @@ const PRESS_WAIT_MS = DROP_WAIT_MS
 
 /**
  * What `session.start` found (0108): the repository's root with its
- * `shuyi-crew.ron`, and whether `shuyi-crew` runs there. Null until then,
- * and for good in any other repository, where every hook hands its event on
+ * `shuyi-crew.ron`, and what the looks for `shuyi-crew` found (0191). Null
+ * until then, and for good in any other repository, where every hook hands its event on
  * untouched.
  */
 let active: Cli | null = null
@@ -607,25 +719,18 @@ export const register: Register = on => {
     const root = await crewRoot($, e.cwd)
     if (root === null || isStarting) return started
     isStarting = true
-    const version = await crewRuns($, root)
-    const found: Cli = {
-      root,
-      canRun: version !== null,
-      crewVersion: version === '' ? null : version,
-      pluginVersion: await ownVersion($),
-    }
-    active = found
     // A load starts the knob afresh: a module that failed may load now.
     await update($, isKnobDown, () => false)
-    await update($, cli, () => found)
+    await look($, root, await ownVersion($))
     if (await asksForUpdates($)) await update($, asksUpdates, () => true)
-    await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat' })
-    if (found.canRun) startRefreshing($, root)
+    await $.command.register({ name: 'studio', description: 'Open the Shuyi Studio pane beside the chat; "/studio crew" says why Shuyi Crew was not found' })
     return started
   })
 
   on('command.run', { command: 'studio' }, async ($, e, next) => {
     if (active === null) return next(e)
+    // For the person alone: the system's words go in no request (0191).
+    if (e.args.trim() === 'crew') return { text: failedLooksText(await read($, failedLooks)), isTextDisplayOnly: true }
     await $.ui.open({ id: PANE, title: 'Shuyi Studio' })
     return { text: 'The studio pane is open.' }
   })
@@ -635,7 +740,7 @@ export const register: Register = on => {
     if (active === null) return done
     // The conductor's own turn compacts it past its point (0122).
     void compactConductor($, e.agentId)
-    if (active.canRun !== true) return done
+    if (active.crew !== 'runs') return done
     void refresh($, active.root)
     void refreshAgents($)
     return done
@@ -652,7 +757,7 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     const found = active
-    if (found?.canRun !== true) return ran
+    if (found?.crew !== 'runs') return ran
     if (!EDIT_TOOLS.includes(String(e.tool))) return ran
     const result = ran as { isError?: boolean; text?: string; deny?: string }
     const said = result.deny ?? result.text ?? ''
@@ -688,10 +793,13 @@ export const register: Register = on => {
     const state = await started($)
     if (state === null || e.surface === 'mobile' || e.props.hasSurvey === true) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    const need = crewNeed(state.canRun, state.crewVersion, state.pluginVersion)
+    const need = crewNeed(state.crew, state.crewVersion, state.pluginVersion)
     const target = state.pluginVersion
     const installing: Install | null = await read($, install)
     const onInstall = () => installCrew($, state.root, target)
+    const isHidden: boolean = await read($, isNoticeHidden)
+    const isSilent = installing?.state !== 'running' && (need === 'look' || installing?.state === 'no-answer')
+    const silence = isSilent ? ((await read($, failedLooks))?.last.plain ?? installing?.line) : undefined
     // shuyi-crew isn't there, or is older than this plugin (0115): one
     // press installs it, and the band says how it goes.
     const crewRow =
@@ -701,6 +809,19 @@ export const register: Register = on => {
             {need === 'update' ? 'Updating' : 'Installing'} Shuyi Crew{target === null ? '' : ` ${target}`}: {installing.line}
           </Text>
         </Box>
+      ) : isSilent ? (
+        // It may well be installed (0191): no install is offered.
+        isHidden ? null : (
+          <Box key="crew" flexDirection="row">
+            <Text color={COLOR.waiting}>
+              Shuyi Crew didn't answer{silence === undefined ? '' : ` (${silence})`}
+              {state.crew === 'runs' ? '' : ', so the studio is empty for now'}. It is looking again by itself.{' '}
+            </Text>
+            <Button key="look" plain label="Look again" onPress={() => lookNow($, state.root, target)} />
+            <Text> </Text>
+            <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
+          </Box>
+        )
       ) : installing?.state === 'no-cargo' ? (
         <Box key="crew" flexDirection="row">
           <Text color={COLOR.waiting}>
@@ -716,7 +837,7 @@ export const register: Register = on => {
       ) : need === 'install' ? (
         <Box key="crew" flexDirection="row">
           <Text color={COLOR.waiting}>
-            Shuyi Crew isn't installed here, so the studio is empty and its checks before an edit and a commit are off.{' '}
+            Shuyi Crew isn't installed here (this app finds no such program), so the studio is empty and its checks before an edit and a commit are off.{' '}
           </Text>
           <Button key="install" plain label={`Install Shuyi Crew${target === null ? '' : ` ${target}`}`} onPress={onInstall} />
           <Text> </Text>
@@ -728,8 +849,8 @@ export const register: Register = on => {
           <Button key="install" plain label={`Update Shuyi Crew to ${target}`} onPress={onInstall} />
         </Box>
       ) : null
-    if (!state.canRun) {
-      if (installing === null && (await read($, isNoticeHidden))) return next(e)
+    if (state.crew !== 'runs') {
+      if (installing === null && isHidden) return next(e)
       return crewRow ?? next(e)
     }
     const askRow = (await read($, asksUpdates)) ? (
@@ -815,7 +936,7 @@ export const register: Register = on => {
     const fresh: Snapshot | null = await read($, snapshot)
     const now = fresh !== null && (await read($, refusal)) !== null ? afterRefusal(fresh) : fresh
     if (now === null) {
-      const why = state.canRun ? 'Reading the studio…' : "shuyi-crew can't run here."
+      const why = state.crew === 'runs' ? 'Reading the studio…' : state.crew === 'silent' ? "Shuyi Crew didn't answer: looking again." : "shuyi-crew can't run here."
       return <Text dimColor>{why}</Text>
     }
     const cap = capLine(now.cap)

@@ -701,48 +701,80 @@ impl Call<'_> {
         self.shell_in(command, Shell::Posix)
     }
 
-    /// A `shell` command: a `git commit` in it claims, in process, every
-    /// path the worktree would commit, and a refusal denies it.
+    /// A `shell` command: each `git commit` in it claims, in process, every
+    /// path its worktree would commit, and the first refusal denies the
+    /// command (ticket 0139). The claims made before it stand.
     fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
         let calls = git_calls_in(command, shell);
-        let Some(commit) = calls.iter().find(|c| c.sub == "commit") else {
-            // A push serves nothing yet (3719's).
-            return Ok(Answer::Nothing);
-        };
+        // The worktrees claimed for: a claim takes every path the whole
+        // command could commit there, so a second commit in one adds none.
+        let mut seen: Vec<PathBuf> = Vec::new();
+        // A commit whose check can't be made never hides another's refusal,
+        // as in [`Call::edit`].
+        let mut failed = None;
+        // A push serves nothing yet (3719's).
+        for commit in calls.iter().filter(|c| c.sub == "commit") {
+            let checked = self.commit_place(commit).and_then(|found| match found {
+                Some((place, _)) if seen.contains(&place.root) => Ok(Answer::Nothing),
+                Some((place, config)) => {
+                    seen.push(place.root.clone());
+                    let commands = config.as_ref().map_or(self.commands, |c| &c.commands);
+                    self.claim_commit(&place, commands, &calls)
+                }
+                None => Ok(Answer::Nothing),
+            });
+            match checked {
+                Ok(Answer::Nothing) => {}
+                Ok(answer) => return Ok(answer),
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        failed.map_or(Ok(Answer::Nothing), Err)
+    }
+
+    /// The worktree `commit` runs in, the one its `cd` and `-C` name, else
+    /// this call's; with its config when it isn't this call's. `None` when
+    /// there is nothing of Shuyi Crew's to check there.
+    fn commit_place(
+        &self,
+        commit: &GitCall,
+    ) -> Result<Option<(git::Place, Option<config::Config>)>, String> {
         // A `cd` the reader can't follow: where it commits is unknown, and
         // the session's `cwd` alone never makes its checkout a run (ticket
         // 0101). `land`'s claim check still holds.
         if commit.lost {
-            return Ok(Answer::Nothing);
+            return Ok(None);
         }
-        // The worktree the commit runs in: the one its `cd` and `-C` name,
-        // else this one.
-        let other;
-        let (place, commands): (&git::Place, &config::Commands) = if commit.dirs.is_empty() {
-            (self.place, self.commands)
-        } else {
-            let dir = self.base(commit);
-            if !dir.is_dir() {
-                // The commit would fail: nothing to claim.
-                return Ok(Answer::Nothing);
-            }
-            match find_root(&dir) {
-                Root::Found(p) if p.root == self.root => (self.place, self.commands),
-                // Another clone's checkout: its `shuyi-crew.ron` isn't this
-                // session's to run (CodeRabbit on PR #102).
-                Root::Found(p) if !self.same_clone(&p) => return Ok(Answer::Nothing),
-                Root::Found(p) => match crew_config(&p.root)? {
-                    Some(config) => {
-                        other = (p, config);
-                        (&other.0, &other.1.commands)
-                    }
-                    // Not a Crew worktree: nothing of Shuyi Crew's to check.
-                    None => return Ok(Answer::Nothing),
-                },
-                Root::None => return Ok(Answer::Nothing),
-                Root::NoGit => return Err("`git` can't run".to_owned()),
-            }
-        };
+        if commit.dirs.is_empty() {
+            return Ok(Some((self.place.clone(), None)));
+        }
+        let dir = self.base(commit);
+        if !dir.is_dir() {
+            // The commit would fail: nothing to claim.
+            return Ok(None);
+        }
+        match find_root(&dir) {
+            Root::Found(p) if p.root == self.root => Ok(Some((self.place.clone(), None))),
+            // Another clone's checkout: its `shuyi-crew.ron` isn't this
+            // session's to run (CodeRabbit on PR #102).
+            Root::Found(p) if !self.same_clone(&p) => Ok(None),
+            // No config: not a Crew worktree.
+            Root::Found(p) => Ok(crew_config(&p.root)?.map(|config| (p, Some(config)))),
+            Root::None => Ok(None),
+            Root::NoGit => Err("`git` can't run".to_owned()),
+        }
+    }
+
+    /// Claims every path a commit in `place` would take, with what the
+    /// `git add`s among `calls` stage there; a refusal denies.
+    fn claim_commit(
+        &self,
+        place: &git::Place,
+        commands: &config::Commands,
+        calls: &[GitCall],
+    ) -> Result<Answer, String> {
         let root = place.root.as_path();
         let mut paths = worktree_paths(root)?;
         for c in calls.iter().filter(|c| c.sub == "add" && !c.lost) {
@@ -1506,7 +1538,9 @@ fn ignored_matching(dir: &Path, specs: &[String]) -> Result<Vec<String>, String>
 
 /// Every path the worktree `root` would commit: staged, modified tracked,
 /// and untracked but not ignored, both sides of a rename (`git status
-/// --porcelain --untracked-files=all`).
+/// --porcelain --untracked-files=all`). During a merge, a path staged as
+/// the merged branch has it, and not changed since, is no work of this
+/// branch, and is left out (ticket 0145).
 pub fn worktree_paths(root: &Path) -> Result<Vec<String>, String> {
     let args = [
         "status",
@@ -1523,17 +1557,29 @@ pub fn worktree_paths(root: &Path) -> Result<Vec<String>, String> {
             git::reason(&out)
         ));
     }
-    Ok(porcelain_paths(&String::from_utf8_lossy(&out.stdout)))
+    let merging = git::Merging::of(root)?;
+    Ok(porcelain_paths(
+        &String::from_utf8_lossy(&out.stdout),
+        |xy, path| {
+            // Staged, with nothing in the worktree on top of it.
+            !xy.starts_with([' ', '?'])
+                && xy.ends_with(' ')
+                && merging.as_ref().is_some_and(|m| m.brings(path))
+        },
+    ))
 }
 
-/// The paths of `git status --porcelain=v1 -z`'s entries: `XY path`, a
-/// rename's or a copy's original path in the next field.
-fn porcelain_paths(text: &str) -> Vec<String> {
+/// The paths of `git status --porcelain=v1 -z`'s entries, `XY path`, a
+/// rename's or a copy's original path in the next field, but the entries
+/// `left_out` says to skip.
+fn porcelain_paths(text: &str, left_out: impl Fn(&str, &str) -> bool) -> Vec<String> {
     let mut paths = Vec::new();
     let mut fields = text.split('\0').filter(|f| !f.is_empty());
     while let Some(entry) = fields.next() {
         let (xy, path) = (entry.get(..2).unwrap_or_default(), entry.get(3..));
-        if let Some(path) = path {
+        if let Some(path) = path
+            && !left_out(xy, path)
+        {
             paths.push(path.to_owned());
         }
         if xy.contains(['R', 'C'])
@@ -1811,7 +1857,7 @@ mod tests {
     fn porcelain_entries_give_every_path_a_commit_would_take() {
         let text = "M  staged.rs\0 M modified.rs\0?? new/u.rs\0R  to.rs\0from.rs\0";
         assert_eq!(
-            porcelain_paths(text),
+            porcelain_paths(text, |_, _| false),
             ["staged.rs", "modified.rs", "new/u.rs", "to.rs", "from.rs"]
         );
     }

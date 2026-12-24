@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0191 — The band looks for Shuyi Crew again
@@ -147,28 +147,28 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A session that starts with no `shuyi-crew` shows the install
+- [x] A session that starts with no `shuyi-crew` shows the install
       message; once the program is there, the next look turns the studio
       on with no press, no cargo and no restart.
-- [ ] A press on Install, Update or Try again when Crew by then runs and
+- [x] A press on Install, Update or Try again when Crew by then runs and
       isn't older than the plugin runs no `cargo` command and turns the
       studio on.
-- [ ] A press when Crew is still missing, or still older, installs as
+- [x] A press when Crew is still missing, or still older, installs as
       before (0115's tests pass, their stubs changed only as needed).
-- [ ] A look that times out, or exits nonzero, never draws "isn't
+- [x] A look that times out, or exits nonzero, never draws "isn't
       installed" or an install press, and a later look that answers
       turns the studio on.
-- [ ] "Shuyi Crew X is older than Shuyi Studio" goes away by itself once
+- [x] "Shuyi Crew X is older than Shuyi Studio" goes away by itself once
       Crew is updated outside the session.
-- [ ] After a look that found no program, one that timed out and one that
+- [x] After a look that found no program, one that timed out and one that
       exited nonzero, the kept reason tells the three apart with the time
       and the system's own words, and is still there once a later look
       found Crew (a test each).
-- [ ] Looks never overlap, none runs during an install, they stop once
+- [x] Looks never overlap, none runs during an install, they stop once
       Crew runs and isn't older, and the refresh timer starts only once.
-- [ ] In a repository without a `shuyi-crew.ron` nothing looks for Crew
+- [x] In a repository without a `shuyi-crew.ron` nothing looks for Crew
       (`AGENTS.md` rule 6).
-- [ ] The checks in `AGENTS.md` rule 9 pass, and Studio's own tests.
+- [x] The checks in `AGENTS.md` rule 9 pass, and Studio's own tests.
 
 ## Tests required
 
@@ -192,6 +192,36 @@ and for an older version.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
+A look for `shuyi-crew` now answers one of three things (runs, missing,
+silent), is repeated every 30 s until Crew runs and isn't older than the
+plugin, and is what every press on the band's crew row does first.
+
+Choices a reader wouldn't expect:
+
+- **Where the reason is kept:** the mod's session state (`failedLooks`),
+  shown by a new `/studio crew`. Its answer is marked for the person
+  only, so it goes in no request to the model.
+- **What counts as missing.** Run once in the real app (Claude Code
+  2.1.353, Windows), `$.process.run` gives `failed to start: ENOENT:
+  Command 'x' not found ...` for a missing program, `aborted: still
+  running after 1000ms` for a timeout, and an ENOENT of another wording
+  for a missing working folder. Only the first, or a bare `spawn
+  shuyi-crew`, reads as missing. The wording on macOS and Linux wasn't
+  seen: one it doesn't know reads as "didn't answer", which offers no
+  install.
+- **An older Crew that then stops answering** stays an older Crew, so
+  what the studio drew stands; a press then says it didn't answer.
+- **The tests' stubs answer `{ deny }`.** One that throws is skipped by
+  the test kit, and its words never reach the mod.
+
+What the two sightings' looks met stays unknown; the next one can be read
+with `/studio crew`.
+
+Guard: the 0191 tests in `studio/tests/pane.test.tsx` (looks, presses,
+kept reasons, no overlap) and `studio/tests/map.test.ts` (`crewNeed`,
+`lookFailure`).
+
+Coordinated: told 0135, 0145, 0176 and 0198 before the first edit; 0145,
+0176 and 0198 share only `CHANGELOG.md`, a line each, with no order.
+
+Follow-ups: none.
