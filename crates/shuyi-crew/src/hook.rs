@@ -1151,8 +1151,8 @@ pub struct GitCall {
     /// `-C <dir>`, in order (ticket 0101).
     pub dirs: Vec<String>,
     /// A `cd` before it that the reader can't follow (`cd -`, `popd`,
-    /// `cd ~`, a variable), with no absolute `cd` since: where it runs is
-    /// unknown.
+    /// `cd ~`, a variable), with no absolute `cd` since and no absolute
+    /// `-C` of its own (ticket 0207): where it runs is unknown.
     pub lost: bool,
     /// The subcommand: `commit`, `push`, `add`...
     pub sub: String,
@@ -1184,7 +1184,8 @@ impl GitCall {
 /// `echo git commit` isn't one. A `cd` segment (`cd`, `pushd`,
 /// `Set-Location`...) moves the calls after it that run only where it ran
 /// ([`cd_sure`]); one they may run without leaves them `lost` (ticket
-/// 0101). Read as a POSIX shell reads it; [`git_calls_in`] names the shell.
+/// 0101), unless their own `-C` is absolute (ticket 0207). Read as a POSIX
+/// shell reads it; [`git_calls_in`] names the shell.
 #[cfg(test)]
 fn git_calls(command: &str) -> Vec<GitCall> {
     git_calls_in(command, Shell::Posix)
@@ -1221,8 +1222,7 @@ pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
             }
             match target {
                 Cd::To(dir) if cd_sure(&segments, i, j) => {
-                    let p = Path::new(&dir);
-                    if p.is_absolute() || p.has_root() {
+                    if absolute(&dir) {
                         cds.clear();
                         lost = false;
                     }
@@ -1231,11 +1231,31 @@ pub fn git_calls_in(command: &str, shell: Shell) -> Vec<GitCall> {
                 _ => lost = true,
             }
         }
+        call.lost = lost && !placed(&call.dirs);
         call.dirs.splice(0..0, cds);
-        call.lost = lost;
         calls.push(call);
     }
     calls
+}
+
+/// Whether `dir` names one folder whatever folder it is read from.
+fn absolute(dir: &str) -> bool {
+    let p = Path::new(dir);
+    p.is_absolute() || p.has_root()
+}
+
+/// Whether the reader can follow `dir`: no `~` and no variable.
+fn readable(dir: &str) -> bool {
+    !dir.starts_with('~') && !dir.contains(['$', '%', '`'])
+}
+
+/// Whether a call's own `-C` folders say where it runs, whatever the
+/// `cd`s before it (ticket 0207): the last absolute one, and each after
+/// it, can be followed.
+fn placed(dirs: &[String]) -> bool {
+    dirs.iter()
+        .rposition(|d| absolute(d))
+        .is_some_and(|i| dirs[i..].iter().all(|d| readable(d)))
 }
 
 /// What follows a shell segment.
@@ -1301,7 +1321,7 @@ fn cd_target(words: &[String]) -> Cd {
     }
     let dirs: Vec<&String> = words[1..].iter().filter(|w| !w.starts_with('-')).collect();
     match dirs.as_slice() {
-        [dir] if !dir.starts_with('~') && !dir.contains(['$', '%', '`']) => Cd::To((*dir).clone()),
+        [dir] if readable(dir) => Cd::To((*dir).clone()),
         _ => Cd::Lost,
     }
 }
@@ -1783,6 +1803,35 @@ mod tests {
             git_calls("git commit -m \"a && b\"")[0].args,
             ["-m", "a && b"]
         );
+    }
+
+    // Guard of ticket 0207: an absolute `-C` was lost after an unread `cd`.
+    #[test]
+    fn an_absolute_c_says_where_a_call_runs_after_an_unread_cd() {
+        for shell in [Shell::Posix, Shell::PowerShell] {
+            for (command, dirs, lost) in [
+                ("cd -; git -C /w commit", &["/w"][..], false),
+                ("cd $W; git -C /w add x", &["/w"], false),
+                ("popd; git -C /w -C sub commit", &["/w", "sub"], false),
+                ("cd -; git -C sub -C /w commit", &["sub", "/w"], false),
+                ("cd -; git -C $W -C /w commit", &["$W", "/w"], false),
+                ("cd x | git -C /w commit", &["/w"], false),
+                ("cd -; git -C w commit", &["w"], true),
+                ("cd -; git commit", &[], true),
+                // A variable or `~` in what decides the folder.
+                ("cd -; git -C $W commit", &["$W"], true),
+                ("cd -; git -C ~/w commit", &["~/w"], true),
+                ("cd -; git -C /w/$W commit", &["/w/$W"], true),
+                ("cd -; git -C /w -C $W commit", &["/w", "$W"], true),
+            ] {
+                let call = &git_calls_in(command, shell)[0];
+                assert_eq!(call.dirs, dirs, "{shell:?} {command}");
+                assert_eq!(call.lost, lost, "{shell:?} {command}");
+            }
+            // It places its own call only, never the next.
+            let calls = git_calls_in("cd -; git -C /w add x; git commit", shell);
+            assert!(!calls[0].lost && calls[1].lost, "{shell:?}: {calls:?}");
+        }
     }
 
     #[test]

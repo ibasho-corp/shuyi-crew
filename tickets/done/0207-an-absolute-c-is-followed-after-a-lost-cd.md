@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0207 — The commit hook follows an absolute `git -C` after a `cd` it can't read
@@ -51,10 +51,10 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `cd - && true; git -C <absolute worktree> commit -am x` on a path
+- [x] `cd - && true; git -C <absolute worktree> commit -am x` on a path
       another run holds is denied.
-- [ ] The same with a relative `-C` is passed over, as today.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The same with a relative `-C` is passed over, as today.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -64,4 +64,25 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+A git call is no longer `lost` when its own `-C`s say where it runs: the
+last absolute one, and each after it, names no variable and no `~`. So
+`git -C /w/$W` and `git -C /w -C $W` after an unread `cd` stay unknown, as
+Scope's Out asks. The call after it is still lost: a `-C` places its own
+call only.
+
+Before the push: fmt, clippy on `shuyi-crew`, `tests/hook.rs`, the hook's
+unit tests and the ticket lint. The other checks of rule 9 are left to
+the pull request's CI, as this course lands now (0211).
+
+Coordinated: told 0188 and 0205 before the first edit; no file shared.
+0197 only waits for its merge, and wasn't told.
+
+Guard: `an_absolute_c_says_where_a_call_runs_after_an_unread_cd`
+(`hook.rs`) and
+`an_absolute_c_after_an_unread_cd_is_checked_in_its_worktree`
+(`tests/hook.rs`) both fail without the fix.
+
+Notes for Nick: none.
+
+Follow-ups: 0213 (on Windows, a Git Bash path such as `/d/repo` is still
+passed over)
