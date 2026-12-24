@@ -658,6 +658,13 @@ commands and `AGENTS.md` rule 9's checks, and lands by pull request.
   top of its Scope: the files, folders and globs it expects to change),
   each path mapped through the resources below. A ticket without the
   line has an empty footprint, with a warning, and `plan`'s note.
+- `tickets item <id>` is `context.item` (ticket 0150): the ticket in the
+  worktree it runs in as item v1
+  ([`schemas/item.v1.json`](schemas/item.v1.json)), its Context, Scope,
+  steps and tests as the text and each acceptance box as one line. A
+  ticket its branch has already moved to `tickets/done/` answers too, for
+  a run resumed to land it. The profile names no other `context` command,
+  so a pack's decisions, outlines and docs are the paths only.
 - `tickets resources` has two exclusive resources, each a closed enum
   and the schema generated from it, which two tickets adding a variant
   each both rewrite: `journal-schema` (`crates/shuyi-crew/src/store.rs`
