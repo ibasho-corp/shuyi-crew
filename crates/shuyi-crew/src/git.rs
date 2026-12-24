@@ -4,7 +4,7 @@
 //! deadline (ticket 0024, [`crate::deadline`]), and a push that runs the
 //! project's pre-push hook under its own (ticket 0198).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -418,19 +418,93 @@ fn failed(args: &[&str], out: &Output) -> String {
     format!("`git {}` failed: {}", args.join(" "), reason(out))
 }
 
-/// The paths staged in `dir`'s worktree: added, changed, deleted, both
-/// sides of a rename.
-pub fn staged(dir: &Path) -> Result<Vec<String>, String> {
-    let args = ["diff", "--cached", "--name-only", "--no-renames", "-z"];
-    let out = run(dir, &args)?;
+/// The paths staged in the worktree whose root is `root`: added, changed,
+/// deleted, both sides of a rename. During a merge, only the branch's own:
+/// never one the merge brings in ([`Merging`], ticket 0145).
+pub fn staged(root: &Path) -> Result<Vec<String>, String> {
+    let mut paths = names(
+        root,
+        &["diff", "--cached", "--name-only", "--no-renames", "-z"],
+    )?;
+    if let Some(merging) = Merging::of(root)? {
+        paths.retain(|p| !merging.brings(p));
+    }
+    Ok(paths)
+}
+
+/// The paths `git args` prints, each ended by a NUL.
+fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+    let out = run(dir, args)?;
     if !out.status.success() {
-        return Err(failed(&args, &out));
+        return Err(failed(args, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .split('\0')
         .filter(|p| !p.is_empty())
         .map(str::to_owned)
         .collect())
+}
+
+/// A merge in progress in a worktree (`MERGE_HEAD` exists), read against
+/// its index (ticket 0145).
+#[derive(Debug)]
+pub struct Merging {
+    /// For each commit being merged, the paths whose staged entry, content
+    /// and file mode, isn't that commit's; an unmerged path is in each.
+    differs: Vec<BTreeSet<String>>,
+}
+
+impl Merging {
+    /// The merge in progress in the worktree whose root is `root`; `None`
+    /// without one, which starts no git process.
+    pub fn of(root: &Path) -> Result<Option<Self>, String> {
+        let file = git_dir(root)?.join("MERGE_HEAD");
+        let heads = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("`{}` can't be read: {e}", file.display())),
+        };
+        let mut differs = Vec::new();
+        for head in heads.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let args = [
+                "diff-index",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "-z",
+                head,
+                "--",
+            ];
+            differs.push(names(root, &args)?.into_iter().collect());
+        }
+        Ok(Some(Self { differs }))
+    }
+
+    /// Whether `path`, which the index changes from `HEAD`, came in with
+    /// the merge: its staged entry is a merged commit's own (absent from
+    /// both, when that commit deleted it).
+    pub fn brings(&self, path: &str) -> bool {
+        self.differs.iter().any(|d| !d.contains(path))
+    }
+}
+
+/// The git directory of the worktree whose root is `root`, read from its
+/// `.git` (a folder, or a linked worktree's `gitdir: <path>` file) so that
+/// a commit's hook starts no process for it (ticket 0196); git is asked
+/// only when there is neither.
+fn git_dir(root: &Path) -> Result<PathBuf, String> {
+    let dot = root.join(".git");
+    if dot.is_dir() {
+        return Ok(dot);
+    }
+    if let Ok(text) = std::fs::read_to_string(&dot)
+        && let Some(dir) = text.strip_prefix("gitdir: ")
+    {
+        return Ok(root.join(dir.trim_end_matches(['\r', '\n'])));
+    }
+    text(root, &["rev-parse", "--path-format=absolute", "--git-dir"])
+        .map(|dir| PathBuf::from(dir.trim()))
 }
 
 #[cfg(test)]

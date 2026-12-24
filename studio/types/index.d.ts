@@ -80,12 +80,31 @@ export type Refusal = { since: number; ticks: number }
 /** Why the last press on a desk opened nothing (0186): the line under the map, and the `item` pressed, a key never drawn. */
 export type Unopened = { item: string; line: string }
 
-/** What the mod found when the session started in a Crew repository. */
+/**
+ * What a look for `shuyi-crew` found (0191): it runs, the system found no
+ * such program, or it didn't answer (a timeout, a nonzero exit, any other
+ * error). Only `missing` is called not installed.
+ */
+export type CrewState = 'runs' | 'missing' | 'silent'
+
+/** Why a look didn't find `shuyi-crew` running (0191). */
+export type Reason = {
+  crew: 'missing' | 'silent'
+  /** The reason in plain words, for the band. */
+  plain: string
+  /** What the system gave: the error's own text, or the exit code with the last line on stderr. */
+  system: string
+}
+
+/** A look that didn't find `shuyi-crew` running: its reason, and when, in milliseconds since the epoch. */
+export type FailedLook = Reason & { at: number }
+
+/** What the mod found in a Crew repository: at the session's start, and at each look since. */
 export type Cli = {
   /** The repository's root, which holds `shuyi-crew.ron`. */
   root: string
-  /** Whether `shuyi-crew --version` ran. */
-  canRun: boolean
+  /** What the looks for `shuyi-crew` found; `runs` once one found it, for good (0191). */
+  crew: CrewState
   /** Its version, when it ran. */
   crewVersion: string | null
   /** This plugin's own version. */
@@ -95,15 +114,21 @@ export type Cli = {
 /**
  * The band's install or update of `shuyi-crew` (0115): while cargo runs,
  * the last line it wrote; when it failed, why; `no-cargo` where Rust's
- * cargo isn't there to run it.
+ * cargo isn't there to run it; `no-answer` where the press's own look got
+ * no answer, so nothing was installed (0191).
  */
-export type Install = { state: 'running' | 'failed' | 'no-cargo'; line: string }
+export type Install = { state: 'running' | 'failed' | 'no-cargo' | 'no-answer'; line: string }
+
+/** The band's line on a chat past its compaction point (0190): drawn, or hidden by the person. */
+export type LongChat = 'said' | 'hidden'
 
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
       snapshot: Shaped<Snapshot | null>
       cli: Shaped<Cli | null>
+      /** The session's first and last look that didn't find shuyi-crew running, kept once it is found (0191): `/studio crew` shows them. */
+      failedLooks: Shaped<{ first: FailedLook; last: FailedLook } | null>
       /** The CLI's user text of each refused edit, by its tool call's id. */
       refused: Shaped<Record<string, string>>
       /** This session's last refused edit, while the map still draws it amber. */
@@ -122,8 +147,10 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
-      /** Whether this session ran the conduct skill: the mod asks for its chat's compaction at 400K tokens (0122). */
+      /** Whether this chat ran the conduct skill: the mod asks for its compaction at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
       isConductor: boolean
+      /** Whether the band asks for `/compact`, as the mod's call can't shorten the chat, or the person hid that line; null under the point (0190). */
+      longChat: Shaped<LongChat | null>
     }
   }
 }

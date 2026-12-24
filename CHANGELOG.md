@@ -8,12 +8,38 @@ section (`docs/releasing.md`).
 
 ## Unreleased
 
+### `shuyi-crew`
+
+- A merge of `main` into a run's branch claims only the branch's own
+  paths (0145): the commit's claim (`claim --staged`, and Shuyi Studio's
+  hook on `git commit`) leaves out each path staged as the merged branch
+  has it, so it holds nobody off those files and isn't refused for a run
+  that holds one.
+- `land <item> --detach` charges its read id once: the landing it starts
+  runs on that acceptance, so a read id with one use left lands detached
+  instead of being refused after the call said it started (0176).
+- Shuyi Studio's hook checks every `git commit` of a shell command, each
+  in its own worktree, not only the first: a refusal for any one denies
+  the command (0139).
 - A push that runs the project's pre-push hook (`land`'s, `push-main`'s)
   has a deadline of its own, `deadlines.push_secs`, 1200 s by default, and
   says when it waits longer than a network call may. One stopped at its
   deadline names the field and the hook, leaves no process of the hook
   behind, and `push-main` reads `origin` before it says whether the push
   arrived (0198).
+
+### Shuyi Studio
+
+- The band looks for `shuyi-crew` again every 30 s while it is missing,
+  didn't answer or is older than the plugin, and the studio turns on by
+  itself once it is found. Only a program the system can't find is called
+  not installed; one that didn't answer gets *Look again*. Every press
+  looks first, so none installs over a Crew that runs, and `/studio crew`
+  says why a look failed (0191).
+- A conductor's chat past 400K tokens that the mod can't compact, as in
+  the Claude desktop app, says so in one line above the prompt: type
+  `/compact` to shorten it. The mod still knows the conductor's chat
+  after a resume (0190).
 
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 

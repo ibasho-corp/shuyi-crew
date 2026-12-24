@@ -193,12 +193,18 @@ the whole tree for `-fA`), as git matches them (`git ls-files --others
 --ignored`, which only reads). A commit whose `cd` or `-C` names another
 worktree is checked in that worktree, with its `shuyi-crew.ron`; one
 that names no Crew worktree is not checked, nor one whose folder is
-unknown. A `git add` counts only for the worktree it runs in, as git
+unknown. Every `git commit` of the command is checked, each in its own
+worktree (ticket 0139): the first refusal denies the whole command, with
+that claim's words, the claims made before it stand, and a commit passed
+over, or whose check can't be made, never hides another's refusal. A
+second commit in one worktree makes no second claim: the first took every
+path the command could commit there. A `git add` counts only for the worktree it runs in, as git
 resolves its folder (`rev-parse --show-toplevel --show-prefix`, a link
 included), and a path
 it names in another worktree (a nested `.worktrees/<id>`) is never this
-commit's. The claim is made, as the
-commit would make it. A refusal denies the call, and so does a claim
+commit's. During a merge, a path staged as the merged branch has it is
+left out ([`live-state.md`](live-state.md), ticket 0145). The claim is
+made, as the commit would make it. A refusal denies the call, and so does a claim
 that made nothing (a push that timed out, a pending claim that never
 finished): `claim --staged` refuses the commit then too.
 
@@ -255,7 +261,10 @@ mode stays the user's. It exits 0 always.
 - **The CLI isn't installed**: no line can be printed. In Claude Code each
   hook starts through the plugin's `hooks/rail.sh`, which exits 0 and
   prints nothing while there is no `shuyi-crew` (0115), and the mod's
-  band says which checks are off, with the one press that installs it;
+  band says which checks are off, with the one press that installs it,
+  and looks again every 30 s, so both come back by themselves once it is
+  there (0191); one that is there but doesn't answer is called that, and
+  no install is offered;
   in Codex and Grok Build the harness reports a hook that fails to start
   (Codex in its TUI, Grok Build in its Hooks output channel).
 

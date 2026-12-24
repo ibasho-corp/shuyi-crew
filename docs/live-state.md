@@ -342,6 +342,18 @@ until its branch lets go of it, since the project may name that resource
 otherwise now. Without a `resources` command, the paths are the only
 resources, and nothing is refused, but for such an older claim.
 
+**A merge claims only the branch's own paths** (ticket 0145). While a
+merge is in progress (`MERGE_HEAD` exists), `claim --staged` and the
+commit's hook leave out each path whose staged entry, its content and its
+file mode, is the merged branch's own: it came in with the merge, so the
+commit neither claims it nor is refused for a run that holds it. What is
+left is the branch's own work: a conflict resolved to anything but the
+merged branch's version, a path merged from both sides, a path changed on
+top of the merge (its file mode alone counts), and every path a `git add`
+in the command names. A `git merge` that commits at once claims nothing:
+the paths of the branch it touches were claimed by the branch's own
+commits.
+
 A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's

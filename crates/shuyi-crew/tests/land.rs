@@ -3289,6 +3289,57 @@ fn landings_cut_off_past_the_bound_hold_the_item_and_a_detached_one_lands_it() {
     assert!(said.contains("landed 0001 on main"), "{said}");
 }
 
+/// Ticket 0176: a detached landing charges its read id once. With one use
+/// a read id, a fresh read lands detached; the same id quoted by hand
+/// afterwards is used up, as for any landing.
+#[test]
+fn a_one_use_read_id_lands_detached_and_is_then_used_up() {
+    let main = folder("detached-one-use/repo");
+    repo(&main, "LocalMain");
+    let a = item(
+        &main,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    let arm = main.with_file_name("arm.ron");
+    fs::write(&arm, "(read_id_uses: Some(1))\n").unwrap_or_else(|e| panic!("{e}"));
+    let env = [("SHUYI_CREW_ARM", &*arm.to_string_lossy())];
+    let out = crew_env(&a, &["land", "0001", "--detach"], &env);
+    assert!(out.status.success(), "{out:?}");
+    wait_for(&main, |e| e["kind"] == "detached-finish");
+    let finish = of_kind(&main, "detached-finish", "0001");
+    let log = crew(&a, &["land", "--detached", "0001"]);
+    assert_eq!(finish[0]["code"], 0, "{finish:#?} {log:?}");
+    assert!(main.join("notes/a").exists());
+
+    let all = events(&main);
+    let acks: Vec<&Value> = all.iter().filter(|e| e["kind"] == "ack").collect();
+    assert_eq!(acks.len(), 1, "{acks:#?}");
+    assert_eq!(acks[0]["call"], "land 0001");
+    // Its token is gone with it.
+    let start = &of_kind(&main, "detached-start", "0001")[0];
+    let token = Path::new(start["log"].as_str().unwrap_or_default()).with_extension("token");
+    assert!(!token.exists(), "{}", token.display());
+
+    // By hand, with that read id: charged as before, so refused.
+    let read = acks[0]["read"].as_str().unwrap_or_default();
+    let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["land", "0001", "--ack", read])
+        .current_dir(&a)
+        .env(FIXTURE, "1")
+        .envs(env)
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        stderr(&out).contains(&format!("ack-refused: {read} is used: 1 of 1")),
+        "{out:?}"
+    );
+}
+
 /// Ticket 0142: while a detached landing runs, its reader says so (exit
 /// 3), a second one isn't started, `status` and `step` name it, and its
 /// run can't be finished `capped:time`: a detached call's return is never

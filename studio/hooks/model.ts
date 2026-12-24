@@ -4,7 +4,7 @@
 // or a fixed label of the pane's own: the mod counts and lays out, and
 // holds no rule (ADR-0187 §6). It never draws a run's `item`, a key.
 
-import type { Cap, Group, Run, RunState, Snapshot, Thread } from '../types'
+import type { Cap, CrewState, FailedLook, Group, Reason, Run, RunState, Snapshot, Thread } from '../types'
 
 export type { Cap, Group, Run, RunState, Snapshot, Thread }
 
@@ -219,13 +219,56 @@ export function isOlder(a: string, b: string): boolean {
 }
 
 /**
- * What the band offers for `shuyi-crew` (0115): to install it where it
- * can't run, to update it where it is older than this plugin, else nothing.
+ * What the band offers for `shuyi-crew` (0115, 0191): to install it where
+ * the system finds none, to look again where it didn't answer, to update it
+ * where it is older than this plugin, else nothing. Anything but null keeps
+ * the mod looking.
  */
-export function crewNeed(canRun: boolean, crew: string | null, plugin: string | null): 'install' | 'update' | null {
-  if (!canRun) return 'install'
-  if (crew !== null && plugin !== null && isOlder(crew, plugin)) return 'update'
+export function crewNeed(crew: CrewState, version: string | null, plugin: string | null): 'install' | 'look' | 'update' | null {
+  if (crew === 'missing') return 'install'
+  if (crew === 'silent') return 'look'
+  if (version !== null && plugin !== null && isOlder(version, plugin)) return 'update'
   return null
+}
+
+/**
+ * Why `$.process.run` rejected a look, from its error's text (0191). Claude
+ * Code 2.1.353 says `failed to start: ENOENT: Command 'x' not found ...` for
+ * a missing program, and `aborted: still running after <n>ms` for a timeout.
+ * ENOENT alone isn't enough: a missing working folder gives it too. What it
+ * can't place didn't answer, so it never offers an install.
+ */
+export function lookFailure(system: string): Reason {
+  if (/ENOENT/.test(system) && /Command '[^']*' not found|spawn '?shuyi-crew'?(\s|$)/.test(system)) {
+    return { crew: 'missing', plain: 'this app finds no such program', system }
+  }
+  const waited = /still running after (\d+)\s*ms/.exec(system)
+  if (waited !== null) {
+    return { crew: 'silent', plain: `no answer after ${Number(waited[1]) / 1000} seconds`, system }
+  }
+  return { crew: 'silent', plain: "this app couldn't run it", system }
+}
+
+/** Why a look that exited nonzero found nothing (0191). */
+export function lookExit(exitCode: number, stderr: string): Reason {
+  const line = lastLine(stderr)
+  return {
+    crew: 'silent',
+    plain: `it stopped with exit code ${exitCode}`,
+    system: `exit code ${exitCode}${line === '' ? '' : `: ${line}`}`,
+  }
+}
+
+/** The failed looks in full, as `/studio crew` shows them (0191). */
+export function failedLooksText(looks: { first: FailedLook; last: FailedLook } | null): string {
+  if (looks === null) return 'Every look for Shuyi Crew in this session found it running.'
+  const line = (which: string, look: FailedLook) =>
+    `${which}: ${new Date(look.at).toISOString()}, ${look.crew === 'missing' ? 'not found' : "didn't answer"} (${look.plain}). The system said: ${look.system}`
+  return [
+    "Looks in this session that didn't find Shuyi Crew running:",
+    line('First', looks.first),
+    line('Last', looks.last),
+  ].join('\n')
 }
 
 /** The one command the band's press runs (0115): `shuyi-crew` at this plugin's version, as its lockfile pins it. */
