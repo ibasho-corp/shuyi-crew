@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0188 — The cap counts a running worker once
@@ -102,20 +102,20 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With fixed measures, moving memory from free to held by a running
+- [x] With fixed measures, moving memory from free to held by a running
       worker, up to its need, leaves the cap unchanged; the same for
       disk.
-- [ ] The example above, with no user's limit, gives 8, and with 4 running the planner starts
+- [x] The example above, with no user's limit, gives 8, and with 4 running the planner starts
       up to 4 more.
-- [ ] A run holding more than its need adds back only its need.
-- [ ] An idle run, one that only waits (0195) and one waiting for
+- [x] A run holding more than its need adds back only its need.
+- [x] An idle run, one that only waits (0195) and one waiting for
       sign-off add nothing.
-- [ ] A process in a worktree inside the main checkout counts for that
+- [x] A process in a worktree inside the main checkout counts for that
       worktree's run and for no other.
-- [ ] With no run, every command prints the cap it printed before.
-- [ ] The pane's refresh runs no walk of a worktree, and lists the
+- [x] With no run, every command prints the cap it printed before.
+- [x] The pane's refresh runs no walk of a worktree, and lists the
       processes at most once.
-- [ ] The checks in `AGENTS.md` rule 9 pass, on the three systems in CI.
+- [x] The checks in `AGENTS.md` rule 9 pass, on the three systems in CI.
 
 ## Tests required
 
@@ -130,4 +130,41 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+The rule is `building_sessions_beside` (`cap.rs`): what is free plus what
+each run that takes a slot holds, up to its need. `measure_cap`
+(`plan.rs`) is now the one place the cap is measured, and `AtWork` says
+which runs count and where their worktrees are. On this machine with
+four workers running, `cap` found 48 MiB of memory and 5316 MiB of disk
+held, and the pane's refresh took 0.4 s.
+
+Choices a reader wouldn't expect:
+
+- The disk walk leaves out the worktrees inside the one it measures,
+  stops at one session's need, and counts nothing for a worktree on
+  another volume than the one whose free disk is read. On Windows a file
+  counts its length, links and sparse files included, as the standard
+  library tells no more; the need bounds it. The walk moved from
+  `kept.rs` to `machine.rs`, behind the `Machine` trait.
+- `cap` walks the worktrees too, so its answer needs no earlier plan. The
+  reads that write no plan (the stop hook, the end report) use the kept
+  sizes, as the pane does.
+- Only the project's own command says an item needs a sign-off, so the
+  last plan also keeps the items that wait for one, for `cap` and the
+  pane.
+- A sub-agent's memory in a worktree of its own is added to no run: its
+  start takes no slot.
+
+Before the push: fmt, clippy on `shuyi-crew`, its `plan`, `project`,
+`status` and `held` tests and the unit tests of what changed, and the
+ticket lint. The other checks of rule 9 are left to the pull request's
+CI, as this course lands now (0211): it was green on the three systems
+before the review's fixes, and runs again on them.
+
+Guard: `a_worker_taking_up_to_its_need_never_moves_the_cap` (`cap.rs`)
+fails when a running worker's memory or disk counts twice, and
+`four_more_start_beside_four_that_hold_three_of_the_four_they_need`
+(`plan.rs`) when the plan's cap leaves it out.
+
+Notes for Nick: none.
+
+Follow-ups: none

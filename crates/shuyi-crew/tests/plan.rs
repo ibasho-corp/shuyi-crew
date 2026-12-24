@@ -380,6 +380,59 @@ fn started(dir: &Path, branch: &str, item: &str) -> PathBuf {
     run
 }
 
+/// Two of three slots are free beside a running worker, whose process and
+/// files `cap` finds under its run: they are its own, never one more slot
+/// taken (ticket 0188).
+#[test]
+fn a_running_worker_takes_one_slot_and_what_it_holds_is_said() {
+    let dir = folder("held").join("repo");
+    fs::create_dir_all(dir.join("fp")).unwrap_or_else(|e| panic!("{e}"));
+    let ids = ["1", "2", "3", "4"];
+    project(&dir, &ids);
+    for id in ids {
+        footprint(&dir, id, &[&format!("{id}.rs")], &[]);
+    }
+    let said = |report: &str, what: &str| {
+        report
+            .lines()
+            .any(|l| l.trim_start().starts_with(what) && l.contains("the running workers hold"))
+    };
+    let before = ok(&dir, &["cap"]);
+    assert!(!before.contains("the running workers hold"), "{before}");
+
+    let run = started(&dir, "t1", "1");
+    fs::write(run.join("big"), vec![1u8; 2 << 20]).unwrap_or_else(|e| panic!("{e}"));
+    let mut worker = Command::new("git")
+        .args(["hash-object", "--stdin"])
+        .current_dir(&run)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    let mut report = String::new();
+    for _ in 0..30 {
+        report = ok(&dir, &["cap"]);
+        if said(&report, "memory") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let planned = plan_json(&dir, &["--agents", "3"]);
+    drop(worker.stdin.take());
+    let _ = worker.wait();
+    assert!(said(&report, "memory"), "{report}");
+    assert!(said(&report, "disk"), "{report}");
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let free = cores.min(3) - 1;
+    let runs = planned["run"].as_array().map_or(0, Vec::len);
+    assert_eq!(runs, free, "{planned}");
+
+    // Its session ended: idle, it holds nothing of the cap.
+    ok(&run, &["journal", "finish", "1", "capped:time"]);
+    let after = ok(&dir, &["cap"]);
+    assert!(!after.contains("the running workers hold"), "{after}");
+}
+
 /// With three ready items, one whose footprint command fails and then one
 /// whose answer isn't footprint v1 is held with `no-footprint`, naming the
 /// command and the error; the other two are planned (ticket 0018).

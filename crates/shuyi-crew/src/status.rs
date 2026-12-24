@@ -862,9 +862,17 @@ fn course_line(events: &[crate::store::Event]) -> Option<CourseLine> {
 /// store alone, the journal and the last plan written, and the machine
 /// for the cap. It runs no project command.
 fn pane(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String> {
-    let events = crate::store::Store::open(root)?.events()?;
+    let store = crate::store::Store::open(root)?;
+    let events = store.events()?;
     let agents = crate::course::limit(&events, args.agents);
-    let cap = match plan::measure_cap(root, config, agents, args.usage.as_deref()) {
+    let cap = match plan::pane_cap(
+        &shuyi_crew::machine::ThisMachine,
+        root,
+        config.session_need().unwrap_or_default(),
+        agents,
+        args.usage.as_deref(),
+        (&store, &events),
+    ) {
         Ok(cap) => Some(cap),
         Err(e) => {
             eprintln!("shuyi-crew: warning: the pane's cap is left out: {e}");

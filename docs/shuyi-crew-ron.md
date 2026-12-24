@@ -539,6 +539,36 @@ why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).
 
+A running worker counts once (ticket 0188). It takes a slot, and the
+memory and disk it holds are no longer free, so they are added back
+before the division, each up to one session's need:
+
+```text
+21504 MiB free + 12288 MiB the running workers hold / 4096 MiB a session = 8
+```
+
+Here 4 workers hold 3 GiB each: 8 fit in all, so 4 more may start. One
+that holds less than its need keeps the rest set aside; one that holds
+more adds only its need. What a run holds is:
+
+- **memory:** the resident memory of the processes whose working folder
+  or program is in its worktree, and of what they started. A process is
+  the deepest worktree's, so one in a worktree inside the main checkout
+  is that worktree's alone, and its own folder wins over its parent's.
+  One that can't be read counts nothing.
+- **disk:** its worktree's size, without the worktrees inside it, when it
+  lies on the volume whose free disk is read. `plan`, `status`, `step`
+  and `cap` walk it, up to the need; the pane, which walks nothing, reads
+  what the last plan kept for the same volume. On Unix a sparse file
+  counts what is allocated to it and a file with several links counts
+  once; on Windows a file counts its length, so linked build output may
+  count twice, never past the need.
+
+A run that takes no slot adds nothing: an idle one, one that only waits
+for its merge or the land lock, one that waits for the user's sign-off
+with its slot freed. With no run, or when no process can be listed, the
+cap is what is free alone.
+
 ### The usage window
 
 Where the harness reports its subscription's usage window, the cap

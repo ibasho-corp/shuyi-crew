@@ -104,8 +104,12 @@ impl Resource {
 pub struct Share {
     /// The resource.
     pub resource: Resource,
-    /// What the machine has of it (cores, or MiB).
+    /// What the machine has of it for the run's sessions (cores, or MiB):
+    /// what is free, and `held`.
     pub has: u64,
+    /// The part of `has` the running workers hold already, each counted up
+    /// to one session's need (ticket 0188). None of the cores.
+    pub held: u64,
     /// What one session needs of it.
     pub needs: u64,
     /// `has / needs`, rounded down.
@@ -123,22 +127,61 @@ pub struct Fit {
     pub bound: Resource,
 }
 
-/// How many building sessions `machine` fits at `need` each.
+/// What a run that takes a slot holds of the machine already (ticket 0188).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The resident memory of its processes, in MiB.
+    pub memory_mib: u64,
+    /// Its worktree's size, in MiB.
+    pub disk_mib: u64,
+}
+
+/// How many building sessions `machine` fits at `need` each, with none
+/// running.
 pub fn building_sessions(machine: Measures, need: SessionNeed) -> Fit {
-    let share = |resource, has: u64, needs: u64| Share {
-        resource,
-        has,
-        needs,
-        fits: u32::try_from(has / needs.max(1)).unwrap_or(u32::MAX),
+    building_sessions_beside(machine, &[], need)
+}
+
+/// How many building sessions `machine` fits at `need` each, the running
+/// ones among them. `machine` is what is free now, which what they hold
+/// (`held`, one a run that takes a slot) has lowered already: it is added
+/// back, or a running worker would count twice, by its slot and by its
+/// memory (ticket 0188). Each adds at most its need: one that holds less
+/// keeps the rest set aside, and what one holds past it is no session's.
+pub fn building_sessions_beside(machine: Measures, held: &[Held], need: SessionNeed) -> Fit {
+    let share = |resource, free: u64, held: u64, needs: u64| {
+        let has = free.saturating_add(held);
+        Share {
+            resource,
+            has,
+            held,
+            needs,
+            fits: u32::try_from(has / needs.max(1)).unwrap_or(u32::MAX),
+        }
+    };
+    let back = |of: fn(&Held) -> u64, needs: u64| {
+        held.iter()
+            .fold(0u64, |sum, h| sum.saturating_add(of(h).min(needs)))
     };
     let shares = [
         share(
             Resource::Cores,
             u64::from(machine.cores),
+            0,
             u64::from(need.cores),
         ),
-        share(Resource::Memory, machine.memory_mib, need.memory_mib),
-        share(Resource::Disk, machine.disk_mib, need.disk_mib),
+        share(
+            Resource::Memory,
+            machine.memory_mib,
+            back(|h| h.memory_mib, need.memory_mib),
+            need.memory_mib,
+        ),
+        share(
+            Resource::Disk,
+            machine.disk_mib,
+            back(|h| h.disk_mib, need.disk_mib),
+            need.disk_mib,
+        ),
     ];
     let lowest = shares
         .iter()
@@ -470,6 +513,93 @@ pub fn with_jobs(command: &str, jobs: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 0188: 4 workers hold 3 GiB each and 21 GiB is free, at a
+    /// need of 4 GiB.
+    #[test]
+    fn what_the_running_workers_hold_is_added_back_up_to_their_need() {
+        let free = Measures {
+            cores: 64,
+            memory_mib: 21 * 1024,
+            disk_mib: 1024 * 1024,
+        };
+        let memory = |gib: u64| Held {
+            memory_mib: gib * 1024,
+            disk_mib: 0,
+        };
+        let fit = building_sessions_beside(free, &[memory(3); 4], NEED);
+        assert_eq!((fit.sessions, fit.bound), (8, Resource::Memory));
+        assert_eq!(
+            (fit.shares[1].has, fit.shares[1].held),
+            (33 * 1024, 12 * 1024)
+        );
+        // At the need, and past it: only the need comes back.
+        for gib in [4, 5, 60] {
+            let fit = building_sessions_beside(free, &[memory(gib); 4], NEED);
+            assert_eq!(fit.shares[1].has, 37 * 1024, "{gib}");
+        }
+        // Nothing held, and nobody running: today's answer.
+        assert_eq!(
+            building_sessions_beside(free, &[Held::default(); 4], NEED),
+            building_sessions(free, NEED)
+        );
+        // Huge figures saturate.
+        let huge = Held {
+            memory_mib: u64::MAX,
+            disk_mib: u64::MAX,
+        };
+        let need = SessionNeed {
+            memory_mib: u64::MAX,
+            ..NEED
+        };
+        assert_eq!(
+            building_sessions_beside(free, &[huge; 3], need).shares[1].fits,
+            1
+        );
+    }
+
+    /// Guard of ticket 0188: whatever the need and however much is free, a
+    /// worker that takes memory or disk up to its need never moves the cap.
+    #[test]
+    fn a_worker_taking_up_to_its_need_never_moves_the_cap() {
+        for need in [1, 3, 7, 10] {
+            for free in 0..45 {
+                for workers in 1..4usize {
+                    let fit = |taken: u64| {
+                        let all = taken * workers as u64;
+                        let held = Held {
+                            memory_mib: taken,
+                            disk_mib: taken,
+                        };
+                        building_sessions_beside(
+                            Measures {
+                                cores: 1000,
+                                memory_mib: 30 + free - all,
+                                disk_mib: 30 + free - all,
+                            },
+                            &vec![held; workers],
+                            SessionNeed {
+                                cores: 1,
+                                memory_mib: need,
+                                disk_mib: need,
+                            },
+                        )
+                    };
+                    let before = fit(0);
+                    for taken in 1..=need {
+                        let after = fit(taken);
+                        for at in [1, 2] {
+                            assert_eq!(
+                                after.shares[at].fits, before.shares[at].fits,
+                                "need {need}, free {free}, {workers} hold {taken}"
+                            );
+                        }
+                        assert_eq!(after.sessions, before.sessions);
+                    }
+                }
+            }
+        }
+    }
 
     /// 16 cores, 64 GiB free, 200 GiB of disk: 8 sessions by cores, 16 by
     /// memory, 20 by disk at the default need.

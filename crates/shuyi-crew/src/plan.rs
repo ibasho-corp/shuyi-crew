@@ -11,8 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use shuyi_crew::answers::{self, Conflicts, Footprint, GraphV1};
-use shuyi_crew::cap::{Bound, Cap, SessionNeed, building_sessions, run_cap, with_usage};
+use shuyi_crew::cap::{
+    Bound, Cap, Held, SessionNeed, building_sessions_beside, run_cap, with_usage,
+};
 use shuyi_crew::machine::{Machine, ThisMachine};
+use shuyi_crew::process::key;
 use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
 use shuyi_crew_plan::{LastPlan, code_word};
 
@@ -96,6 +99,10 @@ pub struct Planned {
     /// The runs that only wait (ticket 0195), less the one offered: in
     /// `live` with no slot.
     pub waiting: Vec<Waiting>,
+    /// The runs that take a slot, with the disk each holds (ticket 0188).
+    pub at_work: AtWork,
+    /// The items waiting for the user's sign-off, their slot freed.
+    pub awaiting: Vec<String>,
     /// The run whose turn at the land lock it is, first in the plan's
     /// `run`: `step` resumes this start, whatever others its item has.
     pub turn: Option<Turn>,
@@ -181,7 +188,8 @@ fn waiting_lines(waiting: &[Waiting]) -> String {
 /// [`crate::merged::close`] read: the starts whose wait for a merge ended
 /// unmerged, offered as any idle run. Given it, the land lock is looked at
 /// too when a run waits for it, and the run whose turn it is takes a free
-/// slot before any item. `None` looks at neither: every such run waits.
+/// slot before any item. `None` looks at neither: every such run waits, and
+/// the disk the runs hold is the last plan's, not walked again.
 pub fn wave(
     root: &Path,
     config: &Config,
@@ -209,19 +217,7 @@ pub fn wave(
     let on_course = course::now(&events).is_some_and(|c| !c.items.is_empty())
         || !course::worked(&events).is_empty();
     if ids.is_empty() && (listing.is_none() || !on_course) {
-        let (waiting, _, notes) = looked(root, config, &events, over);
-        return Ok(Planned {
-            plan: shuyi_crew_plan::Plan::new(),
-            cap: None,
-            live,
-            events,
-            ready: ids,
-            titles,
-            scored: BTreeMap::new(),
-            waiting,
-            turn: None,
-            notes,
-        });
+        return nothing_ready(root, config, (live, events), ids, titles, over);
     }
 
     let Answered {
@@ -245,7 +241,9 @@ pub fn wave(
     if let Some(why) = wave::unplannable(&live) {
         return Err(why);
     }
-    let cap = cap_of(root, config, course::limit(&events, agents), usage)?;
+    let at_work = at_work(root, config, &events, &planning.awaiting, over.is_some())?;
+    let limit = course::limit(&events, agents);
+    let cap = cap_of(root, config, limit, usage, &at_work)?;
 
     let (mut waiting, look, notes) = looked(root, config, &events, over);
     let sources = Sources {
@@ -290,7 +288,38 @@ pub fn wave(
         ready: ids,
         titles,
         waiting,
+        at_work,
+        awaiting: planning.awaiting,
         turn,
+        notes,
+    })
+}
+
+/// What [`wave`] planned with nothing ready to plan: no cap, but the pane
+/// shows one, so what the runs hold of the disk is read all the same.
+fn nothing_ready(
+    root: &Path,
+    config: &Config,
+    (live, events): (Vec<LiveRun>, Vec<Event>),
+    ready: Vec<String>,
+    titles: BTreeMap<String, String>,
+    over: Option<&BTreeSet<String>>,
+) -> Result<Planned, String> {
+    let (waiting, _, notes) = looked(root, config, &events, over);
+    let awaiting = kept_awaiting(&Store::open(root)?, &events);
+    let at_work = at_work(root, config, &events, &awaiting, over.is_some())?;
+    Ok(Planned {
+        plan: shuyi_crew_plan::Plan::new(),
+        cap: None,
+        live,
+        events,
+        ready,
+        titles,
+        scored: BTreeMap::new(),
+        waiting,
+        at_work,
+        awaiting,
+        turn: None,
         notes,
     })
 }
@@ -821,25 +850,253 @@ fn gone_runs(root: &Path) -> Result<Vec<String>, String> {
     Ok(notes)
 }
 
-/// The run's cap in `root`: `agents` (as [`course::limit`] gives it), the machine at the project's need,
-/// and the usage window (`usage`'s file, or the one kept). It runs no
-/// project command: the pane reads it (ticket 0045).
-pub fn measure_cap(
+/// The item, branch and worktree of the run `start` began; `None` for a
+/// sub-agent's, whose slot is one its parent's item reserved (ticket 3708).
+fn run_of(start: &Event) -> Option<(&str, &str, &str)> {
+    match (&start.kind, &start.branch) {
+        (
+            Kind::Start {
+                item,
+                parent: None,
+                worktree,
+                ..
+            },
+            Some(branch),
+        ) => Some((item, branch, worktree)),
+        _ => None,
+    }
+}
+
+/// The worktrees of the clone of `root`, read from the files git keeps
+/// them in (`worktrees/<name>/gitdir`), as `status` starts no git process
+/// more for them (ticket 0196). What can't be read is left out.
+fn listed_worktrees(root: &Path) -> Vec<PathBuf> {
+    let Ok(common) = git::common_dir(root) else {
+        return Vec::new();
+    };
+    let main = common
+        .parent()
+        .filter(|_| common.file_name().is_some_and(|n| n == ".git"));
+    let mut trees: Vec<PathBuf> = main.into_iter().map(Path::to_path_buf).collect();
+    for admin in std::fs::read_dir(common.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        // The path of the worktree's `.git` file, which may be relative.
+        if let Ok(file) = std::fs::read_to_string(admin.path().join("gitdir"))
+            && let Some(tree) = admin.path().join(file.trim()).parent()
+        {
+            trees.push(tree.to_path_buf());
+        }
+    }
+    trees
+}
+
+/// The runs that take a slot of the cap, by their worktrees, and what each
+/// holds on disk: what the cap adds back to the machine's free memory and
+/// disk, so a running worker counts once (ticket 0188).
+#[derive(Debug, Clone, Default)]
+pub struct AtWork {
+    /// Their worktrees, each once, then every other one of the clone: a
+    /// process or a folder is the deepest one's.
+    trees: Vec<PathBuf>,
+    /// The `start` of each run, as `trees` begins with their worktrees: the
+    /// first one's, where two share a worktree.
+    runs: Vec<String>,
+    /// The MiB each run's worktree takes, by its `start`.
+    disk: BTreeMap<String, u64>,
+    /// The volume `disk` was read for, whose free disk it lowers.
+    volume: Option<String>,
+}
+
+impl AtWork {
+    /// The runs of `events` that take a slot, in the clone of `root`: not
+    /// an idle one, so not one that only waits (ticket 0195), nor one of
+    /// `awaiting`, the items that wait for the user's sign-off. Their disk
+    /// isn't read yet ([`Self::walked`], [`Self::kept`]).
+    pub fn of(root: &Path, events: &[Event], awaiting: &[String]) -> Self {
+        let mut seen = BTreeSet::new();
+        let mut trees: Vec<PathBuf> = Vec::new();
+        let mut add = |tree: &str, trees: &mut Vec<PathBuf>| {
+            let new = seen.insert(key(Path::new(tree)));
+            if new {
+                trees.push(PathBuf::from(tree));
+            }
+            new
+        };
+        let mut runs = Vec::new();
+        for start in open_starts(events) {
+            if let Some((item, _, worktree)) = run_of(start)
+                && !idle(events, start)
+                && !awaiting.iter().any(|a| a == item)
+                && add(worktree, &mut trees)
+            {
+                runs.push(start.id.clone());
+            }
+        }
+        if !runs.is_empty() {
+            for e in events {
+                if let Kind::Start { worktree, .. } = &e.kind {
+                    add(worktree, &mut trees);
+                }
+            }
+            // One no run was started in: git's own list knows it.
+            for tree in listed_worktrees(root) {
+                add(&tree.to_string_lossy(), &mut trees);
+            }
+        }
+        Self {
+            trees,
+            runs,
+            ..Self::default()
+        }
+    }
+
+    /// With each run's disk read by a walk of its worktree, up to `need`'s.
+    pub fn walked(mut self, machine: &impl Machine, root: &Path, need: SessionNeed) -> Self {
+        if self.runs.is_empty() {
+            return self;
+        }
+        self.volume = machine.volume(root);
+        self.disk = self
+            .runs
+            .iter()
+            .zip(&self.trees)
+            .map(|(start, tree)| {
+                let mib = machine.disk_held(root, tree, &self.trees, need.disk_mib);
+                (start.clone(), mib)
+            })
+            .collect();
+        self
+    }
+
+    /// With each run's disk as the last plan written in `store` read it:
+    /// nothing for a run that started since, nor when `root` lies on
+    /// another volume than that plan's.
+    pub fn kept(mut self, machine: &impl Machine, root: &Path, store: &Store) -> Self {
+        if !self.runs.is_empty()
+            && let Some(plan) = last_plan(store)
+            && !plan.disk.is_empty()
+            && plan.volume.is_some()
+            && plan.volume == machine.volume(root)
+        {
+            self.disk = plan.disk;
+            self.volume = plan.volume;
+        }
+        self
+    }
+
+    /// What each run holds; nothing when no process can be listed.
+    fn held(&self, machine: &impl Machine) -> Vec<Held> {
+        if self.runs.is_empty() {
+            return Vec::new();
+        }
+        let Some(memory) = machine.memory_held(&self.trees) else {
+            return Vec::new();
+        };
+        self.runs
+            .iter()
+            .zip(memory)
+            .map(|(start, memory_mib)| Held {
+                memory_mib,
+                disk_mib: self.disk.get(start).copied().unwrap_or(0),
+            })
+            .collect()
+    }
+}
+
+/// [`AtWork::of`] for a plan, the disk walked, or as kept.
+fn at_work(
     root: &Path,
     config: &Config,
+    events: &[Event],
+    awaiting: &[String],
+    walk: bool,
+) -> Result<AtWork, String> {
+    let runs = AtWork::of(root, events, awaiting);
+    Ok(if walk {
+        runs.walked(
+            &ThisMachine,
+            root,
+            config.session_need().unwrap_or_default(),
+        )
+    } else {
+        runs.kept(&ThisMachine, root, &Store::open(root)?)
+    })
+}
+
+/// The items that wait for the user's sign-off with their slot freed, as
+/// the last plan written in `store` read them, less those reported on no
+/// more or signed off since, as `events` say:
+/// for a reader that runs no project command, which alone says an item is a
+/// sign-off one.
+pub fn kept_awaiting(store: &Store, events: &[Event]) -> Vec<String> {
+    if course::attention(events) != shuyi_crew_plan::Attention::HandsOff {
+        return Vec::new();
+    }
+    let Some(plan) = last_plan(store) else {
+        return Vec::new();
+    };
+    let since = |e: &&Event| {
+        let n: Option<u64> = e.id.trim_start_matches('E').parse().ok();
+        n.is_some_and(|n| n > plan.events)
+    };
+    let signed: BTreeSet<&str> = events
+        .iter()
+        .filter(since)
+        .filter_map(|e| match &e.kind {
+            Kind::SignOff { item, .. } => Some(item.as_str()),
+            _ => None,
+        })
+        .collect();
+    let worked = course::worked(events);
+    let mut kept = plan.awaiting;
+    kept.retain(|i| worked.contains(i) && !signed.contains(i.as_str()));
+    kept
+}
+
+/// The run's cap in `root`, the one place it is measured: `agents` (as
+/// [`course::limit`] gives it), the `machine` at a session's `need`, with
+/// what the runs `at_work` hold of it, and the usage window (`usage`'s
+/// file, or the one kept). It runs no project command and walks no folder:
+/// the pane reads it (ticket 0045).
+pub fn measure_cap(
+    machine: &impl Machine,
+    root: &Path,
+    need: SessionNeed,
     agents: Option<u32>,
     usage: Option<&Path>,
+    at_work: &AtWork,
 ) -> Result<Cap, String> {
-    let need = config.session_need().unwrap_or(SessionNeed::DEFAULT);
-    let measures = ThisMachine
+    let measures = machine
         .measure(root)
         .map_err(|e| format!("can't measure the machine: {e}"))?;
     let reading = usage_cmd::reading(root, usage)?;
     Ok(with_usage(
-        run_cap(agents, building_sessions(measures, need)),
+        run_cap(
+            agents,
+            building_sessions_beside(measures, &at_work.held(machine), need),
+        ),
         reading.as_ref(),
         usage_cmd::now(),
     ))
+}
+
+/// [`measure_cap`] for the pane, from `store` and its `events`: the disk
+/// the runs hold is the last plan's, since a refresh walks no worktree, and
+/// the processes are listed once at most (ticket 0188).
+pub fn pane_cap(
+    machine: &impl Machine,
+    root: &Path,
+    need: SessionNeed,
+    agents: Option<u32>,
+    usage: Option<&Path>,
+    (store, events): (&Store, &[Event]),
+) -> Result<Cap, String> {
+    let at_work =
+        AtWork::of(root, events, &kept_awaiting(store, events)).kept(machine, root, store);
+    measure_cap(machine, root, need, agents, usage, &at_work)
 }
 
 /// [`measure_cap`], with a cap of 0 or one the usage window binds said on
@@ -849,8 +1106,10 @@ fn cap_of(
     config: &Config,
     agents: Option<u32>,
     usage: Option<&Path>,
+    at_work: &AtWork,
 ) -> Result<Cap, String> {
-    let cap = measure_cap(root, config, agents, usage)?;
+    let need = config.session_need().unwrap_or_default();
+    let cap = measure_cap(&ThisMachine, root, need, agents, usage, at_work)?;
     if let Bound::Usage(_) = cap.bound {
         eprintln!(
             "shuyi-crew: {}",
@@ -883,6 +1142,16 @@ pub struct PanePlan {
     /// run by it.
     #[serde(default)]
     pub titles: BTreeMap<String, String>,
+    /// The MiB each running worker's worktree takes, by its `start`'s
+    /// event (ticket 0188): the walk is too slow for the pane.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub disk: BTreeMap<String, u64>,
+    /// The volume `disk` was read for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
+    /// The items that wait for the user's sign-off, their slot freed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub awaiting: Vec<String>,
 }
 
 /// One item of the last plan.
@@ -967,6 +1236,9 @@ fn try_write_pane(root: &Path, planned: &Planned) -> Result<(), String> {
         window: 0,
         items,
         titles: planned.titles.clone(),
+        disk: planned.at_work.disk.clone(),
+        volume: planned.at_work.volume.clone(),
+        awaiting: planned.awaiting.clone(),
     };
     pane.window = shuyi_crew_plan::window(last, open, pane.queued(), events);
     let text = serde_json::to_string(&pane).map_err(|e| e.to_string())?;
@@ -1017,20 +1289,10 @@ pub fn live_runs(root: &Path, over: &BTreeSet<String>) -> Result<Seen, String> {
             if !at_work && !waiting.iter().any(|w| w.start == start.id) {
                 return None;
             }
-            // A sub-agent's branch is its parent's run (ticket 3708): its
-            // slot is one the item reserved, not a run of its own.
-            let (
-                Kind::Start {
-                    item, parent: None, ..
-                },
-                Some(branch),
-            ) = (&start.kind, &start.branch)
-            else {
-                return None;
-            };
+            let (item, branch, _) = run_of(start)?;
             Some(LiveRun {
-                item: item.clone(),
-                branch: branch.clone(),
+                item: item.to_owned(),
+                branch: branch.to_owned(),
                 claims: held_by(branch),
                 started: at_work,
             })
@@ -1149,7 +1411,258 @@ fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use shuyi_crew::machine::Measures;
     use shuyi_crew_plan::{Course, ItemId, Running};
+    use std::cell::Cell;
+
+    /// A machine of fixed figures: 21 GiB of memory free, and 3 GiB and
+    /// 5 GiB of disk held by each worktree of `/w`.
+    #[derive(Default)]
+    struct Fixed {
+        listed: Cell<u32>,
+        walked: Cell<u32>,
+        /// No process can be listed.
+        blind: bool,
+    }
+
+    impl Machine for Fixed {
+        fn measure(&self, _: &Path) -> std::io::Result<Measures> {
+            Ok(Measures {
+                cores: 64,
+                memory_mib: 21 * 1024,
+                disk_mib: 60 * 1024,
+            })
+        }
+
+        fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<u64>> {
+            self.listed.set(self.listed.get() + 1);
+            (!self.blind).then(|| vec![3 * 1024; trees.len()])
+        }
+
+        fn volume(&self, _: &Path) -> Option<String> {
+            Some("/w".to_owned())
+        }
+
+        fn disk_held(&self, _: &Path, _: &Path, _: &[PathBuf], most: u64) -> u64 {
+            self.walked.set(self.walked.get() + 1);
+            most.min(5 * 1024)
+        }
+    }
+
+    /// A journal of these events, each with its branch: `(kind, branch)`.
+    fn journal(events: &[(Value, &str)]) -> Vec<Event> {
+        events
+            .iter()
+            .enumerate()
+            .map(|(n, (kind, branch))| {
+                let mut event = kind.clone();
+                event["v"] = json!(1);
+                event["id"] = json!(format!("E{}", n + 1));
+                event["at"] = json!(1);
+                event["branch"] = json!(branch);
+                serde_json::from_value(event).unwrap_or_else(|e| panic!("{e}"))
+            })
+            .collect()
+    }
+
+    fn start(item: &str) -> (Value, String) {
+        (
+            json!({"kind": "start", "item": item, "worktree": format!("/w/{item}")}),
+            format!("t{item}"),
+        )
+    }
+
+    /// Four runs at work, and five that take no slot: an idle one, one that
+    /// waits for its merge, one whose worker reported and that waits for
+    /// the sign-off, a landed one and a sub-agent's.
+    fn four_at_work() -> Vec<Event> {
+        let mut events: Vec<(Value, String)> =
+            ["1", "2", "3", "4", "5", "6", "7", "8"].map(start).to_vec();
+        let end = |item: &str, more: Value| {
+            let mut e = json!({"kind": "finish", "item": item, "start": format!("E{item}")});
+            for (k, v) in more.as_object().into_iter().flatten() {
+                e[k] = v.clone();
+            }
+            (e, format!("t{item}"))
+        };
+        events.push(end("5", json!({"outcome": "capped"})));
+        events.push(end(
+            "6",
+            json!({"outcome": "ended-unfinished", "waits": "merge"}),
+        ));
+        events.push(end("8", json!({"outcome": "landed"})));
+        events.push((
+            json!({"kind": "start", "item": "1", "worktree": "/w/9", "parent": "t1"}),
+            "t1-sub".to_owned(),
+        ));
+        let events: Vec<(Value, &str)> = events
+            .iter()
+            .map(|(e, branch)| (e.clone(), branch.as_str()))
+            .collect();
+        journal(&events)
+    }
+
+    /// A folder in a git repository of its own, with a store.
+    fn repo(name: &str) -> (PathBuf, Store) {
+        let dir =
+            std::env::temp_dir().join(format!("shuyi-crew-plan-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        git::text(&dir, &["init", "--quiet"]).unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+        (dir, store)
+    }
+
+    /// A worktree no run was started in is known, or its processes would be
+    /// the main checkout's run's.
+    #[test]
+    fn a_worktree_of_no_run_is_listed_as_git_lists_it() {
+        let (dir, _) = repo("listed");
+        let tree = dir.join("inner");
+        let shown = tree.to_string_lossy().into_owned();
+        for args in [
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "start",
+            ][..],
+            &["worktree", "add", "--quiet", "--detach", &shown],
+        ] {
+            git::text(&dir, args).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let whole = |p: &Path| {
+            let p = std::fs::canonicalize(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            key(&p)
+        };
+        let listed: Vec<String> = listed_worktrees(&dir).iter().map(|t| whole(t)).collect();
+        assert_eq!(listed, [whole(&dir), whole(&tree)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ticket 0188's example: 4 workers hold 3 GiB each, 21 GiB is free and
+    /// a session needs 4 GiB. 8 fit in all, so 4 start beside them; what
+    /// takes no slot adds nothing.
+    #[test]
+    fn four_more_start_beside_four_that_hold_three_of_the_four_they_need() {
+        let (dir, _) = repo("example");
+        let need = SessionNeed::DEFAULT;
+        let events = four_at_work();
+        let machine = Fixed::default();
+        let at_work = AtWork::of(&dir, &events, &["7".to_owned()]).walked(&machine, &dir, need);
+        assert_eq!(at_work.runs, ["E1", "E2", "E3", "E4"], "{at_work:?}");
+        assert_eq!(machine.walked.get(), 4);
+        let cap = measure_cap(&machine, &dir, need, None, None, &at_work)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cap.fit.shares[1].fits, 8, "{cap:?}");
+        // 60 free and 4 times 5 held, at 10 a session.
+        assert_eq!(cap.fit.shares[2].fits, 8, "{cap:?}");
+        assert_eq!(cap.cap, 8);
+        // The user's limit still caps it.
+        let limited = measure_cap(&machine, &dir, need, Some(5), None, &at_work)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(limited.cap, 5);
+
+        let live: Vec<LiveRun> = ["1", "2", "3", "4"]
+            .map(|item| LiveRun {
+                item: item.to_owned(),
+                branch: format!("t{item}"),
+                claims: Vec::new(),
+                started: true,
+            })
+            .to_vec();
+        let ids: Vec<String> = (11..=20).map(|n| n.to_string()).collect();
+        let items: Vec<(String, Footprint)> = ids
+            .iter()
+            .map(|id| {
+                let f = json!({"paths": [], "resources": []});
+                let f = serde_json::from_value(f).unwrap_or_else(|e| panic!("{e}"));
+                (id.clone(), f)
+            })
+            .collect();
+        let running = wave::running(&live);
+        let plan = shuyi_crew_plan::plan(
+            &graph_of(&ids, &items, &[], &live),
+            &running,
+            &wave::params(wave::cap(cap.cap, &live, &running), vec![], vec![], vec![]),
+        );
+        assert_eq!(plan.run.len(), 4, "{plan:?}");
+
+        // No process listed, or no run: what is free alone.
+        let blind = Fixed {
+            blind: true,
+            ..Fixed::default()
+        };
+        for (machine, at_work) in [(&blind, &at_work), (&machine, &AtWork::default())] {
+            let cap = measure_cap(machine, &dir, need, None, None, at_work)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(cap.cap, 5);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The pane's refresh walks no worktree and lists the processes once;
+    /// it reads the disk the last plan kept, and who waits for a sign-off.
+    #[test]
+    fn the_panes_cap_walks_nothing_and_lists_the_processes_once() {
+        let (dir, store) = repo("pane");
+        let need = SessionNeed::DEFAULT;
+        let mut events = four_at_work();
+        let more = journal(&[
+            (json!({"kind": "mode", "mode": "hands-off"}), "main"),
+            (
+                json!({"kind": "report", "item": "7", "start": "E7", "report": "r",
+                       "paths": "p", "changed": 0, "outside": 0, "first": [], "most_at_once": 1}),
+                "t7",
+            ),
+        ]);
+        events.extend(more.into_iter().enumerate().map(|(n, mut e)| {
+            e.id = format!("E{}", 100 + n);
+            e
+        }));
+        let disk = [("E1", 5 * 1024), ("E5", 5 * 1024)];
+        let machine = Fixed::default();
+        let pane = |events: &[Event], volume: &str, awaiting: &[&str], disk: &[(&str, u64)]| {
+            let plan = json!({
+                "v": 1, "events": 101, "volume": volume, "window": 0, "items": [], "awaiting": awaiting,
+                "disk": disk.iter().copied().collect::<BTreeMap<_, _>>(),
+            });
+            store
+                .set_pane_plan(&plan.to_string())
+                .unwrap_or_else(|e| panic!("{e}"));
+            pane_cap(&machine, &dir, need, None, None, (&store, events))
+                .unwrap_or_else(|e| panic!("{e}"))
+                .fit
+        };
+        let fit = pane(&events, "/w", &["7"], &disk);
+        assert_eq!((machine.listed.get(), machine.walked.get()), (1, 0));
+        assert_eq!(fit.shares[1].held, 12 * 1024);
+        assert_eq!(fit.shares[2].held, 5 * 1024, "the idle run's adds nothing");
+        // What was read for another volume says nothing of this one's.
+        let fit = pane(&events, "/other", &["7"], &disk);
+        assert_eq!(fit.shares[2].held, 0);
+        // An older plan's file says neither.
+        let fit = pane(&events, "/w", &[], &[]);
+        assert_eq!(fit.shares[1].held, 15 * 1024);
+        // Signed off since the plan, its run takes its slot again.
+        let mut signed = events.clone();
+        let mut sign_off = journal(&[(
+            json!({"kind": "sign-off", "item": "7", "patch": "p"}),
+            "main",
+        )]);
+        sign_off[0].id = "E102".to_owned();
+        signed.extend(sign_off);
+        let fit = pane(&signed, "/w", &["7"], &disk);
+        assert_eq!(fit.shares[1].held, 15 * 1024);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The next of a fixed sequence of numbers, under `below`.
     fn next(state: &mut u32, below: u32) -> u32 {

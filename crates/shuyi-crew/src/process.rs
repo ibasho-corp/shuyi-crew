@@ -2,6 +2,13 @@
 //! that started at another time is another one with the same id. Land's
 //! lock record (ticket 3704) and a pending claim (ticket 0059) name their
 //! process so.
+//!
+//! And whose memory is whose: what the processes of each worktree hold
+//! ([`held`], ticket 0188).
+
+use std::path::Path;
+
+use crate::deadline::{Proc, Resident, descendants};
 
 /// When the process `pid` started, in seconds since the Unix epoch, if it
 /// runs.
@@ -22,9 +29,178 @@ pub fn alive(pid: u32, at: u64) -> bool {
     }
 }
 
+/// `path` as text to compare: without Windows' verbatim prefix nor a last
+/// separator, and on Windows in one case with one separator.
+pub fn key(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    // A share's verbatim form is `\\?\UNC\server\share`.
+    let share = text
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"));
+    let text = match &share {
+        Some(share) => share,
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text),
+    };
+    if cfg!(windows) {
+        let text = text.replace('/', "\\").to_lowercase();
+        text.trim_end_matches('\\').to_owned()
+    } else {
+        text.trim_end_matches('/').to_owned()
+    }
+}
+
+/// [`key`] of a process's path. On Windows a process keeps the short name
+/// it was given (`RUNNER~1`), which only the disk can spell out.
+fn process_key(path: &Path) -> String {
+    if cfg!(windows)
+        && path.to_string_lossy().contains('~')
+        && let Ok(long) = std::fs::canonicalize(path)
+    {
+        return key(&long);
+    }
+    key(path)
+}
+
+/// The deepest of `trees` that `path` is in, both as [`key`] gives them.
+fn tree_of(path: &str, trees: &[String]) -> Option<usize> {
+    let mut deepest: Option<usize> = None;
+    for (i, tree) in trees.iter().enumerate() {
+        let within = path
+            .strip_prefix(tree.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(std::path::MAIN_SEPARATOR));
+        if within && deepest.is_none_or(|d| tree.len() > trees[d].len()) {
+            deepest = Some(i);
+        }
+    }
+    deepest
+}
+
+/// The resident memory, in bytes, of the processes of each of `trees`
+/// (worktrees, as [`key`] gives them), from `table`. A process is of the
+/// deepest one its folder or its program is in (its folder's, when neither
+/// is deeper), as worktrees may lie inside the main checkout; one in none
+/// is of its nearest ancestor's that is in one ([`descendants`]'s walk, so
+/// a reused id makes no ancestor); each is of one worktree at most. What
+/// can't be read counts nothing.
+pub(crate) fn held(table: &[Resident], trees: &[String]) -> Vec<u64> {
+    let mut held = vec![0u64; trees.len()];
+    let own: Vec<Option<usize>> = table
+        .iter()
+        .map(|r| {
+            let of = |p: &Option<std::path::PathBuf>| tree_of(&process_key(p.as_deref()?), trees);
+            let (folder, program) = (of(&r.folder), of(&r.program));
+            match (folder, program) {
+                (Some(f), Some(p)) if trees[p].len() > trees[f].len() => Some(p),
+                (f, p) => f.or(p),
+            }
+        })
+        .collect();
+    let memory: std::collections::HashMap<u32, u64> =
+        table.iter().map(|r| (r.proc.pid, r.memory)).collect();
+    // Each walk sees its own root and the processes in no worktree: it
+    // stops at one with its own, so each is reached from its nearest.
+    let mut walked: Vec<Proc> = table
+        .iter()
+        .zip(&own)
+        .filter(|(_, own)| own.is_none())
+        .map(|(r, _)| r.proc)
+        .collect();
+    for (r, own) in table.iter().zip(&own) {
+        let Some(tree) = *own else {
+            continue;
+        };
+        held[tree] = held[tree].saturating_add(r.memory);
+        walked.push(r.proc);
+        for pid in descendants(r.proc.pid, r.proc.pid, &walked) {
+            let bytes = memory.get(&pid).copied().unwrap_or(0);
+            held[tree] = held[tree].saturating_add(bytes);
+        }
+        walked.pop();
+    }
+    held
+}
+
+/// [`held`] of the processes that run now; `None` when none can be listed.
+pub fn held_now(trees: &[String]) -> Option<Vec<u64>> {
+    let table = crate::deadline::resident_table();
+    (!table.is_empty()).then(|| held(&table, trees))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    /// A process of `memory` bytes in `folder`, its program elsewhere.
+    fn at(pid: u32, parent: u32, started: u64, folder: Option<&str>, memory: u64) -> Resident {
+        Resident {
+            proc: Proc {
+                pid,
+                parent: Some(parent),
+                started,
+            },
+            folder: folder.map(PathBuf::from),
+            program: Some(PathBuf::from("/usr/bin/tool")),
+            memory,
+        }
+    }
+
+    fn keys(trees: &[&str]) -> Vec<String> {
+        trees.iter().map(|t| key(Path::new(t))).collect()
+    }
+
+    #[test]
+    fn a_process_is_of_its_deepest_worktree_or_its_nearest_ancestors() {
+        let trees = keys(&["/w/main", "/w/main/.worktrees/1", "/w/main/.worktrees/2"]);
+        let mut table = vec![
+            at(10, 1, 100, Some("/w/main/src"), 1),
+            // Inside the main checkout: the worktree's, for no other.
+            at(20, 10, 100, Some("/w/main/.worktrees/1/"), 10),
+            // In another folder, or in one that can't be read: its parent's.
+            at(21, 20, 101, Some("/tmp"), 100),
+            at(22, 21, 102, None, 1_000),
+            // Its own folder wins over its parent's, for its children too.
+            at(30, 20, 103, Some("/w/main/.worktrees/2/x"), 10_000),
+            at(31, 30, 104, Some("/tmp"), 100_000),
+            // A name that only starts the same, and a stranger.
+            at(40, 1, 100, Some("/w/main/.worktrees/10"), 2),
+            at(41, 1, 100, Some("/w/mainly"), 1_000_000),
+        ];
+        assert_eq!(held(&table, &trees), [3, 1_110, 110_000]);
+        // A program built in a worktree is its, wherever it runs.
+        table[7].program = Some(PathBuf::from("/w/main/.worktrees/2/target/t"));
+        assert_eq!(held(&table, &trees), [3, 1_110, 1_110_000]);
+        assert_eq!(held(&[], &trees), [0, 0, 0]);
+        assert_eq!(held(&table, &[]), [0u64; 0]);
+    }
+
+    #[test]
+    fn a_verbatim_path_has_the_key_of_its_plain_one() {
+        for (verbatim, plain) in [
+            (r"\\?\D:\crew", r"D:\crew"),
+            (r"\\?\UNC\server\share\crew", r"\\server\share\crew"),
+        ] {
+            assert_eq!(key(Path::new(verbatim)), key(Path::new(plain)));
+        }
+    }
+
+    #[test]
+    fn a_reused_id_makes_no_ancestor_and_a_loop_ends() {
+        let trees = keys(&["/w/1"]);
+        // 21 started before 20 did: another process had 20's id then.
+        let reused = [
+            at(20, 1, 200, Some("/w/1"), 1),
+            at(21, 20, 150, Some("/tmp"), 10),
+            at(22, 21, 160, None, 100),
+        ];
+        assert_eq!(held(&reused, &trees), [1]);
+        let looped = [
+            at(20, 22, 100, Some("/w/1"), 1),
+            at(21, 20, 100, None, 10),
+            at(22, 21, 100, None, 100),
+        ];
+        assert_eq!(held(&looped, &trees), [111]);
+    }
 
     #[test]
     fn this_process_is_alive_and_another_start_time_is_not() {
