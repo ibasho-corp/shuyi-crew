@@ -15,9 +15,12 @@ section (`docs/releasing.md`).
   hook on `git commit`) leaves out each path staged as the merged branch
   has it, so it holds nobody off those files and isn't refused for a run
   that holds one.
-- A real file whose name holds `$`, a backtick or `%NAME%`
-  (`posts.$slug.tsx`) can be claimed and committed: `claim` refuses such
-  a path only when git knows no file of the worktree by that name (0154).
+- `land <item> --detach` charges its read id once: the landing it starts
+  runs on that acceptance, so a read id with one use left lands detached
+  instead of being refused after the call said it started (0176).
+- Shuyi Studio's hook checks every `git commit` of a shell command, each
+  in its own worktree, not only the first: a refusal for any one denies
+  the command (0139).
 
 ### Shuyi Studio
 
@@ -27,6 +30,10 @@ section (`docs/releasing.md`).
   not installed; one that didn't answer gets *Look again*. Every press
   looks first, so none installs over a Crew that runs, and `/studio crew`
   says why a look failed (0191).
+- A conductor's chat past 400K tokens that the mod can't compact, as in
+  the Claude desktop app, says so in one line above the prompt: type
+  `/compact` to shorten it. The mod still knows the conductor's chat
+  after a resume (0190).
 
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 

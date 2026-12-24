@@ -94,9 +94,16 @@ A split-off ticket whose only blocker is the ticket the same PR moves to
 `done/` is ready the moment the PR lands. The ticket lint's `--base` pass
 (CI) refuses that unless it is meant: name what it really waits on in
 `blocked_by` (an id, or a placeholder for a ticket not yet written), or
-add a `**Ready on landing:** <why>` line to its Context. In the same
-pass, each `Follow-ups:` item of a ticket the PR finishes starts with an
-id or a placeholder, or the line says `Follow-ups: none` (0079).
+add a `**Ready on landing:** <why>` line to its Context (0079).
+
+In the same pass, each `Follow-ups:` item of a ticket the PR finishes
+starts with the id of a written ticket (`NNNN`, in `open/` or `done/`,
+`engine#NNNN` or `game#NNNN`), or the line says `Follow-ups: none`. A
+placeholder is refused there: nothing reads a done ticket's notes again,
+so the follow-up is written in the same PR (0135). One that belongs to
+Shuyi Engine or the game and has no ticket there yet is a ticket here
+that waits on it (`blocked_by: ["engine#?<slug>"]`), named by its id
+here.
 
 ## Parked tickets
 

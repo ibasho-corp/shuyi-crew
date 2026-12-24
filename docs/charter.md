@@ -83,6 +83,10 @@ standard error how many are left:
 shuyi-crew: R12: 3 of 25 left
 ```
 
+A `land <item> --detach` is one use: its landing, run by its own
+supervisor, runs on that acceptance and charges none
+([`land.md`](land.md#a-landing-longer-than-a-call), ticket 0176).
+
 A refused call does nothing else, exits 3, a refusal's code apart
 from an error's 1 ([`live-state.md`](live-state.md#exit-codes)), and says, on standard error,
 the error code, the cause and its evidence, then the one next step:

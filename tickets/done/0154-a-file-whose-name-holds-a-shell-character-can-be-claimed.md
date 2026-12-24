@@ -89,8 +89,10 @@ now says what to do for a new file of that name: create it first.
   while its file is in the sub-agent's worktree, and a deletion the run
   committed leaves the file in no tree. Where git can't say, the claim
   stays.
-- `live.rs` needed no change. `docs/live-state.md` and `CHANGELOG.md` say
-  the rule.
+- `live.rs` needed no change. `docs/live-state.md` says the rule.
+- The changelog's line is in `changelog/0154.md`, not `CHANGELOG.md`, so
+  open pull requests don't clash on it; 0206 collects these files at the
+  release.
 - 0128's test of the refusal claimed real, staged files of such names,
   which this ticket allows: it now claims the same names with no file
   there, and asserts the same.

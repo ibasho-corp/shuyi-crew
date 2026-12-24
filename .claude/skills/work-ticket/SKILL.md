@@ -230,7 +230,10 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    before the code existed: follow their order where the ticket says
    order matters and why, and otherwise choose your own path. Anything
    else worth doing becomes a ticket (`write-ticket`), never code in
-   this PR, so each PR stays one reviewable change. Keep `AGENTS.md`'s
+   this PR, so each PR stays one reviewable change. A standing rule Nick
+   gives in chat is work too: write its ticket with `write-ticket`, or
+   tell your conductor, and never keep it only in an agent's memory
+   (`AGENTS.md` rule 2). Keep `AGENTS.md`'s
    rules: no engine crate, no parsing of a project's files, state only
    under `refs/shuyi-crew/*` and `<git common dir>/shuyi-crew/`, the mod
    fails open, the planner pure. When the environment or the ticket, not
@@ -328,7 +331,10 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    what was done and name only the choices a reader wouldn't expect (an
    interface or a format that differs from what Scope names, a split);
    following another path than the steps is not one. Always a
-   `Follow-ups:` line; a `bug` a `Guard:` line (`AGENTS.md` rule 14).
+   `Follow-ups:` line, each item starting with a written ticket's id,
+   or `Follow-ups: none`: a follow-up without a ticket is written first,
+   in this PR (`write-ticket`), never left as a placeholder. A `bug` has
+   a `Guard:` line (`AGENTS.md` rule 14).
    A ticket that changes what `shuyi-crew` or `shuyi-crew-plan` does
    writes its `CHANGELOG.md` line, naming its id, under `## Unreleased`,
    never under a version's section: a tagged section stays as it was

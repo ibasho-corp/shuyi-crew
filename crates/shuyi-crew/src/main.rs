@@ -280,6 +280,15 @@ fn main() -> ExitCode {
     if let Some(code) = handoff::run(&args) {
         return code;
     }
+    // The landing a detached call's supervisor runs (ticket 0176): the
+    // `detached-start` whose token stands for the read id's charged use.
+    let mut accepted = None;
+    if args.first().is_some_and(|a| a == detach::ACCEPTED) {
+        if args.get(2).is_none_or(|a| a != detach::LAND) {
+            return usage(&format!("`{}` is started by `land --detach`", args[0]));
+        }
+        accepted = args.drain(..2).nth(1);
+    }
     // `--verbose` comes first, before the subcommand, so no free text a
     // subcommand takes is ever read as it (ticket 0026).
     if args.first().is_some_and(|a| a == "--verbose") {
@@ -324,18 +333,10 @@ fn main() -> ExitCode {
     if let Err(e) = no_credential(&subcommand) {
         return error(&e);
     }
-    if let Some(gate) = &gate {
-        let call = match &subcommand {
-            Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
-            Subcommand::Problem(args) => format!("problem {}", args.item()),
-            Subcommand::Course(args) => args.call(),
-            Subcommand::Groups(_) => "groups".to_owned(),
-            Subcommand::Work(_) => "agree".to_owned(),
-            _ => "claim".to_owned(),
-        };
-        if let Err(code) = charter::check(root, &config, gate, &call) {
-            return code;
-        }
+    if let Some(gate) = &gate
+        && let Err(code) = pass_gate(root, &config, &subcommand, gate, accepted.as_deref())
+    {
+        return code;
     }
     let result = match subcommand {
         // The gate has passed: the landing starts detached, with the same
@@ -345,7 +346,8 @@ fn main() -> ExitCode {
             item, detach: true, ..
         }) => {
             let words: Vec<String> = args.iter().filter(|a| *a != "--detach").cloned().collect();
-            detach::start(root, &item, &words)
+            let ack = gate.as_ref().and_then(|g| g.ack.as_deref());
+            detach::start(root, &item, &words, ack)
         }
         Subcommand::Live(live) => live::run(root, &config, live),
         Subcommand::Work(work) => {
@@ -377,6 +379,32 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) => error(&e),
     }
+}
+
+/// The gate of a state-changing call: charges its read id, or, for the
+/// landing of an accepted detached call (`accepted`, its `detached-start`),
+/// takes that call's token in place of a second charge (ticket 0176).
+fn pass_gate(
+    root: &Path,
+    config: &config::Config,
+    subcommand: &Subcommand,
+    gate: &charter::Gate,
+    accepted: Option<&str>,
+) -> Result<(), ExitCode> {
+    if let Some(start) = accepted
+        && let Subcommand::Land(land::Args::Land { item, .. }) = subcommand
+    {
+        return detach::accept(root, start, item, gate.ack.as_deref()).map_err(|e| error(&e));
+    }
+    let call = match subcommand {
+        Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
+        Subcommand::Problem(args) => format!("problem {}", args.item()),
+        Subcommand::Course(args) => args.call(),
+        Subcommand::Groups(_) => "groups".to_owned(),
+        Subcommand::Work(_) => "agree".to_owned(),
+        _ => "claim".to_owned(),
+    };
+    charter::check(root, config, gate, &call)
 }
 
 /// `words` (`args`, its flags of a state-changing call taken out) as a
