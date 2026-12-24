@@ -107,6 +107,16 @@ exists.
 
 - The dry runs, in the completion notes.
 
+## Progress
+
+- Step 1 done: versions at `0.3.1`, the changelog's `0.3.1` section
+  collected (0135 had landed without an entry and got one first).
+- Dry run (`cargo publish --dry-run -p shuyi-crew-plan -p shuyi-crew`):
+  `shuyi-crew-plan` 26 files, 355.4 KiB (87.8 KiB compressed);
+  `shuyi-crew` 126 files, 3.4 MiB (859.4 KiB compressed). Both verified
+  and stopped at "aborting upload due to dry run".
+- Left: steps 2 to 5, after the version PR merges.
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*
