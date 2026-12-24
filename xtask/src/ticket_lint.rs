@@ -20,6 +20,9 @@
 //! `check_release_kinds`): a fix in a patch, a feature in a minor, and
 //! nothing breaking before 1.0 ([`ONE_POINT_ZERO_DECLARED`]).
 //!
+//! An open ticket's `**Touches:**` names its own `changelog/<NNNN>.md`,
+//! never `CHANGELOG.md`, which a release alone writes (ticket 0206).
+//!
 //! [`reservations`] is the guard of ticket 0032: a PR that adds a ticket
 //! whose id is new needs that id reserved for it by `cargo xtask next-id`.
 //! [`landing`] is ticket 0079's: a ticket the PR adds that is ready only
@@ -32,6 +35,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::changelog;
 use crate::ids::{self, Origin};
 
 /// The fields every ticket's frontmatter has (`tickets/README.md`).
@@ -238,6 +242,25 @@ fn lint_read(read: &[Ticket], engine: &dyn EngineTickets, report: &mut Report) {
     check_engine_ids(&engine_ids, engine, report);
     check_either_order(read, &mut report.errors);
     check_release_kinds(read, &mut report.errors);
+    check_changelog_touches(read, &mut report.errors);
+}
+
+/// An open ticket whose `**Touches:**` names `CHANGELOG.md`: its entry is
+/// a file of its own (ticket 0206). Only what empties `changelog/` into it,
+/// a release, names both.
+fn check_changelog_touches(read: &[Ticket], errors: &mut Vec<String>) {
+    for ticket in read.iter().filter(|t| !t.done) {
+        let paths = crate::tickets::touches(&ticket.body).unwrap_or_default();
+        let has = |path: &str| paths.iter().any(|p| p == path);
+        if has(changelog::FILE) && !has(&format!("{}/", changelog::DIR)) {
+            let id = ticket.file_number.as_deref().unwrap_or("NNNN");
+            errors.push(format!(
+                "{}: its `**Touches:**` names `CHANGELOG.md`, which only a release writes: name \
+                 `changelog/{id}.md`, the ticket's own entry, or, for a release, `changelog/` too",
+                ticket.name
+            ));
+        }
+    }
 }
 
 /// The kind of change a ticket makes, which names the kind of release it
@@ -495,7 +518,7 @@ fn either_order_ids(body: &str) -> BTreeSet<String> {
 /// Whether `text` names this repository's ticket `id`: the id with no
 /// digit on either side, and not the number of an `engine#` or `game#`
 /// id.
-fn names(text: &str, id: &str) -> bool {
+pub(crate) fn names(text: &str, id: &str) -> bool {
     text.match_indices(id).any(|(at, _)| {
         let before = &text[..at];
         let after = &text[at + id.len()..];
@@ -812,7 +835,7 @@ fn unquote(value: &str) -> &str {
 }
 
 /// The number a ticket file name starts with: `0001` of `0001-….md`.
-fn file_number(file: &str) -> Option<&str> {
+pub(crate) fn file_number(file: &str) -> Option<&str> {
     ids::ticket_number(file)
 }
 

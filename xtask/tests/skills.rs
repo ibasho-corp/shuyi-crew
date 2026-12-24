@@ -25,6 +25,8 @@
 //!   for these too;
 //! - Nick's versioning rule (ticket 0164): a fix ships in a patch, a
 //!   feature in a minor, a breaking change in a major;
+//! - the changelog entry (ticket 0206): `work-ticket` sends it to the
+//!   ticket's own `changelog/<NNNN>.md`, so two never conflict;
 //! - Nick's desktop-first rule (ticket 0164), in `AGENTS.md`: Codex and
 //!   Grok Build tickets wait for his word.
 //!
@@ -69,6 +71,9 @@ const RELEASE_KINDS: &str = "Nick's versioning rule, ticket 0164,";
 /// Why the desktop-first rule is kept.
 const DESKTOP_FIRST: &str = "Nick's desktop-first rule, ticket 0164,";
 
+/// Why the place of a changelog entry is kept.
+const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
+
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
@@ -80,6 +85,12 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "no Codex or Grok Build ticket is started or holds a release until Nick says so. What \
          already works there stays, and removing it is his call.",
         DESKTOP_FIRST,
+    ),
+    (
+        WORK_TICKET,
+        "writes its changelog entry in a file of its own, `changelog/<NNNN>.md`, never in \
+         `CHANGELOG.md`",
+        CHANGELOG_ENTRY,
     ),
     (WORK_TICKET, RULE, MERGE_ORDER),
     (WORK_TICKET, AGREED_DRAFT, AGREED_ORDER),
@@ -390,6 +401,25 @@ fn a_rule_of_0164_removed_is_named_with_its_file_and_the_ticket() {
         for part in [*file, *phrase, "0164"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
+    }
+}
+
+/// `work-ticket` without the place of the entry is named, with 0206.
+#[test]
+fn the_changelog_entrys_place_removed_is_named_with_its_file_and_0206() {
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, why)| *why == CHANGELOG_ENTRY)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let (file, phrase, why) = kept[0];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let text = fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let without = squash(&text).replace(&squash(phrase), "");
+    let found = missing(file, &without, &[(phrase, why)]);
+    assert_eq!(found.len(), 1);
+    for part in [WORK_TICKET, "0206"] {
+        assert!(found[0].contains(part), "{part} not in {}", found[0]);
     }
 }
 

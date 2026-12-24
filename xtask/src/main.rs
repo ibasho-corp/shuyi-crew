@@ -31,7 +31,14 @@ usage:
       items start with a written ticket's id, or say none. In the
       repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
       vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
-      first while the newest section is tagged
+      first while the newest section is tagged, and is empty: each entry is
+      its ticket's own changelog/<NNNN>.md, whose form it checks (0206)
+  cargo xtask changelog collect <version>
+      a release's step (docs/releasing.md): write the section
+      `## <version>` of CHANGELOG.md, under an empty `## Unreleased`, from
+      every changelog/<NNNN>.md, by heading and then id, and remove those
+      files. Exit 1, changing nothing, when the section exists or a file
+      can't be read
   cargo xtask answer-schema <schemas dir> <answer.json>...
       check each JSON answer against the schema its `schema` field names
       (`<prefix>/<command>/v<N>` is <schemas dir>/<command>.v<N>.schema.json):
@@ -150,6 +157,7 @@ fn main() -> ExitCode {
             None => usage(&args),
         },
         ["copies"] => copies(),
+        ["changelog", "collect", version] => changelog_collect(version),
         ["nextest-git-config"] => match nextest_git_config() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -163,6 +171,25 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => usage(&args),
+    }
+}
+
+/// `changelog collect <version>` (ticket 0206), on this repository.
+fn changelog_collect(version: &str) -> ExitCode {
+    match xtask::changelog::collect(&repository_root(), version) {
+        Ok(count) => {
+            println!(
+                "CHANGELOG.md: the section `## {version}` holds {count} tickets' entries, and \
+                 their files are gone; write its title and opening words"
+            );
+            ExitCode::SUCCESS
+        }
+        Err(errors) => {
+            for error in errors {
+                eprintln!("error: {error}");
+            }
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -761,7 +788,8 @@ fn ticket_lint(lint: &LintArgs) -> ExitCode {
                 .errors
                 .push(format!("the id reservations can't be read: {e}")),
         }
-        // A released changelog section stays as released (ticket 0071).
+        // A released changelog section stays as released (ticket 0071),
+        // and each entry is a file of its own (ticket 0206).
         report
             .errors
             .extend(xtask::changelog::check_repository(root));

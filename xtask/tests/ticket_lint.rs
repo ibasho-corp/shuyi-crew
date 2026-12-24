@@ -208,6 +208,24 @@ fn a_blocked_by_entry_is_no_other_half() {
     );
 }
 
+/// Ticket 0206: only a release, which empties `changelog/`, names
+/// `CHANGELOG.md`; any other ticket names its own file there.
+#[test]
+fn a_ticket_that_touches_the_shared_changelog_fails_naming_its_own_file() {
+    fails_with_only(
+        "changelog-touched",
+        &[
+            "open/0001-t.md: its `**Touches:**` names `CHANGELOG.md`, which only a release \
+           writes: name `changelog/0001.md`, the ticket's own entry, or, for a release, \
+           `changelog/` too",
+        ],
+    );
+    for name in ["changelog-own-file", "changelog-release"] {
+        let report = lint(&fixture(name), &ENGINE);
+        assert!(report.passes(), "{name}: {report:?}");
+    }
+}
+
 /// Ticket 0164: one fixture per way a change is in the wrong release,
 /// each named with the release it belongs in.
 #[test]

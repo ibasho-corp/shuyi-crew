@@ -339,10 +339,14 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    or `Follow-ups: none`: a follow-up without a ticket is written first,
    in this PR (`write-ticket`), never left as a placeholder. A `bug` has
    a `Guard:` line (`AGENTS.md` rule 14).
-   A ticket that changes what `shuyi-crew` or `shuyi-crew-plan` does
-   writes its `CHANGELOG.md` line, naming its id, under `## Unreleased`,
-   never under a version's section: a tagged section stays as it was
-   released, and the ticket lint fails a change to one (0071).
+   A ticket that changes what `shuyi-crew`, `shuyi-crew-plan` or Shuyi
+   Studio does writes its changelog entry in a file of its own,
+   `changelog/<NNNN>.md`, never in `CHANGELOG.md`, so two tickets'
+   entries never conflict (0206): the heading of the part it changes
+   (`` ### `shuyi-crew` ``, `` ### `shuyi-crew-plan` `` or `### Shuyi
+   Studio`), a blank line, then a `- ` item that names its id. The
+   release collects the files; the ticket lint checks them, and fails an
+   entry under `## Unreleased` or a change to a released section (0071).
 6. **Commit and open the PR**: commits `[NNNN] imperative summary`, the
    PR titled `[NNNN] <ticket title>`, its body the summary, the ticked
    criteria, the `Follow-ups:` line, the files you announced, and the
