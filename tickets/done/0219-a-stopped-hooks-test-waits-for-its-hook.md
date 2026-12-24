@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0219 — A stopped hook's test waits for its hook
@@ -61,11 +61,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With a hook that starts slower than the first limit, the test passes,
+- [x] With a hook that starts slower than the first limit, the test passes,
       and still fails if a process of the hook outlives the push.
-- [ ] Every test that uses `hooked_clone` with a short limit holds the
+- [x] Every test that uses `hooked_clone` with a short limit holds the
       same way.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -73,4 +73,21 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+The two tests with a short `push_secs` run their landing again on fresh
+clones, with twice the limit (five runs at most), while the hook hasn't got
+as far as the test needs: its files aren't there, or the push it held up
+timed out. Every run, the short ones too, checks that no process of the
+hook writes on, or starts to, after the push.
+
+The third user of `hooked_clone` is unchanged: its short limit is
+`network_git_secs`, which doesn't stop a push, and its `push_secs` is the
+default 1200.
+
+With `stop_marked` broken for a trial (git killed, the hook's processes
+left), all three tests failed with "a process of the hook still runs".
+
+Guard: `a_hook_slower_to_start_than_push_secs_is_given_a_wider_one`
+(`crates/shuyi-crew/tests/land.rs`): a hook that sleeps 5 seconds first,
+under a first limit of 3.
+
+Follow-ups: none
