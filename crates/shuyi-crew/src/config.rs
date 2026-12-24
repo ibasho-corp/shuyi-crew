@@ -88,6 +88,9 @@ pub struct Deadlines {
     /// A network git call: `push`, `fetch`, `ls-remote`.
     #[serde(rename = "network_git_secs", default = "default_network_git")]
     pub network_git: u64,
+    /// A push that runs the project's pre-push hook.
+    #[serde(rename = "push_secs", default = "default_push")]
+    pub push: u64,
     /// A project command that answers a question.
     #[serde(rename = "command_secs", default = "default_command")]
     pub command: u64,
@@ -103,6 +106,7 @@ impl Default for Deadlines {
     fn default() -> Self {
         Self {
             network_git: default_network_git(),
+            push: default_push(),
             command: default_command(),
             checks: default_checks(),
             lock_wait: default_lock_wait(),
@@ -115,6 +119,7 @@ impl Deadlines {
     pub fn get(self) -> shuyi_crew::deadline::Deadlines {
         shuyi_crew::deadline::Deadlines {
             network_git: self.network_git,
+            push: self.push,
             command: self.command,
             checks: self.checks,
             lock_wait: self.lock_wait,
@@ -124,6 +129,10 @@ impl Deadlines {
 
 fn default_network_git() -> u64 {
     shuyi_crew::deadline::Deadlines::DEFAULT.network_git
+}
+
+fn default_push() -> u64 {
+    shuyi_crew::deadline::Deadlines::DEFAULT.push
 }
 
 fn default_command() -> u64 {
@@ -531,6 +540,7 @@ fn check_amounts(config: &Config) -> Result<(), (String, String)> {
     let d = config.deadlines;
     for (field, secs) in [
         ("network_git_secs", d.network_git),
+        ("push_secs", d.push),
         ("command_secs", d.command),
         ("checks_secs", d.checks),
         ("lock_wait_secs", d.lock_wait),
@@ -998,11 +1008,15 @@ mod tests {
         let d = config.deadlines.get();
         assert_eq!((d.network_git, d.lock_wait), (5, 7));
         let default = shuyi_crew::deadline::Deadlines::DEFAULT;
+        assert_eq!((d.push, default.push), (1200, 1200));
+        let config = parse(&with("(push_secs: 9)")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.deadlines.get().push, 9);
         assert_eq!((d.command, d.checks), (default.command, default.checks));
         let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(config.deadlines.get(), default);
         for field in [
             "network_git_secs",
+            "push_secs",
             "command_secs",
             "checks_secs",
             "lock_wait_secs",

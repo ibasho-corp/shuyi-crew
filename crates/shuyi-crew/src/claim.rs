@@ -122,7 +122,8 @@ pub fn wanted(paths: &[String], listed: Option<serde_json::Value>) -> Result<Vec
 /// The shell expansion `path` holds, if any (ticket 0128): a `$` (POSIX,
 /// PowerShell), a backtick (POSIX's command substitution, PowerShell's
 /// escape) or cmd's `%NAME%`. Such a text is a command's word nobody
-/// expanded, never a path as written.
+/// expanded, unless a file is really named so, which git says ([`claim`]
+/// asks it, ticket 0154).
 pub fn expansion_in(path: &str) -> Option<&'static str> {
     if path.contains('$') {
         return Some("`$`");
@@ -139,40 +140,150 @@ pub fn expansion_in(path: &str) -> Option<&'static str> {
         .then_some("`%…%`")
 }
 
+/// The paths of `wanted`'s `path:` resources, or of claims', that hold a
+/// shell expansion ([`expansion_in`]).
+fn expansions<'r>(resources: impl Iterator<Item = &'r str>) -> BTreeSet<String> {
+    resources
+        .filter_map(|r| r.strip_prefix(PATH))
+        .filter(|p| expansion_in(p).is_some())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Takes from `paths` each one git prints for `args` in `root`, given the
+/// paths as literal pathspecs: `$`, a backtick and `%` are a name's own
+/// characters to it, and no shell reads them. A folder's name matches no
+/// file, so it is left.
+fn take_named(root: &Path, args: &[&str], paths: &mut BTreeSet<String>) -> Result<(), String> {
+    // Some at a time: a command line has a length limit.
+    let all: Vec<String> = paths.iter().cloned().collect();
+    for some in all.chunks(50) {
+        let mut words = vec!["--literal-pathspecs"];
+        words.extend(args);
+        words.push("--");
+        words.extend(some.iter().map(String::as_str));
+        let out = git::run(root, &words)?;
+        if !out.status.success() {
+            return Err(format!(
+                "`git {}` failed: {}",
+                args.join(" "),
+                git::reason(&out)
+            ));
+        }
+        for name in String::from_utf8_lossy(&out.stdout).split('\0') {
+            paths.remove(name.trim_start_matches('\n'));
+        }
+    }
+    Ok(())
+}
+
+/// Takes from `paths` each one that is a file of the worktree `root`
+/// (ticket 0154): in its index, on its disk (ignored or not), or in its
+/// `HEAD`, as a file whose deletion is staged is.
+fn take_files(root: &Path, paths: &mut BTreeSet<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    take_named(
+        root,
+        &["ls-files", "-z", "--cached", "--others", "--full-name"],
+        paths,
+    )?;
+    if paths.is_empty() || git::head(root)?.is_none() {
+        return Ok(());
+    }
+    take_named(
+        root,
+        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"],
+        paths,
+    )
+}
+
 /// Refuses `wanted` when one of its `path:` resources holds a shell
-/// expansion ([`expansion_in`]), naming the first.
-fn refuse_expansions(wanted: &[Wanted]) -> Result<(), ClaimError> {
+/// expansion ([`expansion_in`]) and is no file of the worktree `root`
+/// ([`take_files`]), naming the first.
+fn refuse_expansions(root: &Path, wanted: &[Wanted]) -> Result<(), ClaimError> {
+    let mut unknown = expansions(wanted.iter().map(|w| w.resource.as_str()));
+    take_files(root, &mut unknown)?;
     let found = wanted.iter().find_map(|w| {
         let path = w.resource.strip_prefix(PATH)?;
-        expansion_in(path).map(|what| (path, what))
+        let what = expansion_in(path)?;
+        unknown.contains(path).then_some((path, what))
     });
     match found {
         Some((path, what)) => Err(ClaimError::NotClaimed(refusal::text(&format!(
-            "the path `{path}` holds {what}, a shell expansion nobody expanded, so it \
-             names no file: nothing is claimed.\nClaim the file's real path."
+            "the path `{path}` holds {what}, and no file of this worktree is named so: \
+             it reads as a shell expansion nobody expanded, and nothing is claimed.\n\
+             Claim the file's real path. If the file is to have that very name, create \
+             it first."
         )))),
         None => Ok(()),
     }
 }
 
+/// Takes from `paths`, those of `holder`'s stored claims, each one that is
+/// or was a real file (ticket 0154): a file of `root` or of another
+/// worktree of the clone, as a sub-agent's claim is its parent's while its
+/// file is in its own worktree (ticket 3708), or one the history of `HEAD`
+/// or of `holder` names, as a file the run's own commit deleted.
+fn take_real(root: &Path, holder: &str, paths: &mut BTreeSet<String>) -> Result<(), String> {
+    take_files(root, paths)?;
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let listed = git::text(root, &["worktree", "list", "--porcelain"])?;
+    let (worktrees, _) = shuyi_crew::announce::parse_worktrees(&listed);
+    for w in worktrees.iter().map(Path::new).filter(|w| w.is_dir()) {
+        take_files(w, paths)?;
+    }
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["log", "-z", "--format=", "--name-only", "--no-renames"];
+    let branch = format!("refs/heads/{holder}");
+    if git::head(root)?.is_some() {
+        args.push("HEAD");
+    }
+    if git::has_ref(root, &branch)? {
+        args.push(&branch);
+    }
+    if args.len() == 5 {
+        // No commit yet, so no history.
+        return Ok(());
+    }
+    take_named(root, &args, paths)
+}
+
 /// Lets go, under `lock`, of each `path:` claim of `holder` that holds a
-/// shell expansion, which a version before ticket 0128 wrote from a word
-/// nobody expanded: it names no file. The release is journaled and noted.
-/// A pending one, or one with a ref, is another step's to remove.
+/// shell expansion and never was a real file ([`take_real`]), which a
+/// version before ticket 0128 wrote from a word nobody expanded. The
+/// release is journaled and noted. A pending one, or one with a ref, is
+/// another step's to remove. Where git can't say, the claims stay: the
+/// next claim asks again.
 fn let_go_of_expansions(
     lock: &Locked<'_>,
+    root: &Path,
     writer: &Writer,
     claims: &mut crate::store::Claims,
     holder: &str,
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
+    let settled = |c: &Claim| c.branch == holder && c.pending.is_none() && c.shared.is_none();
+    let mut unreal = expansions(
+        claims
+            .claims
+            .iter()
+            .filter(|c| settled(c))
+            .map(|c| c.resource.as_str()),
+    );
+    if unreal.is_empty() || take_real(root, holder, &mut unreal).is_err() {
+        return Ok(());
+    }
     let stale = |c: &Claim| {
-        c.branch == holder
-            && c.pending.is_none()
-            && c.shared.is_none()
+        settled(c)
             && c.resource
                 .strip_prefix(PATH)
-                .is_some_and(|p| expansion_in(p).is_some())
+                .is_some_and(|p| unreal.contains(p))
     };
     let gone: Vec<String> = claims
         .claims
@@ -457,7 +568,7 @@ pub fn claim(
 ) -> Result<Claimed, ClaimError> {
     writer.on_branch()?;
     // Every writer of a claim comes through here (ticket 0128).
-    refuse_expansions(wanted)?;
+    refuse_expansions(root, wanted)?;
     let mut done = Claimed {
         notes: sweep(store, root, writer)?,
         ..Claimed::default()
@@ -633,7 +744,7 @@ fn first_phase(
     let open = open_starts(&events);
     let item = open_item(&open, &holder).cloned();
     let mut claims = lock.claims()?;
-    let_go_of_expansions(lock, writer, &mut claims, &holder, &mut done.notes)?;
+    let_go_of_expansions(lock, root, writer, &mut claims, &holder, &mut done.notes)?;
 
     let mut refusals = held_elsewhere(&claims.claims, wanted, &holder);
     for h in &mut refusals {

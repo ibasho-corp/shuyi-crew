@@ -196,7 +196,9 @@ fn fork_of(worktree: &Path, base: Option<&str>) -> Result<Option<String>, String
 /// The paths changed in `worktree`: by a commit since its fork with
 /// `base` (none without a base, or with no common commit), and staged,
 /// unstaged or untracked, not ignored. A nested repository (an untracked
-/// folder git doesn't enter) and the worker's report are left out.
+/// folder git doesn't enter) and the worker's report are left out, and so
+/// is, during a merge, each path staged as the merged branch has it and
+/// not changed since ([`git::Merging`], ticket 0201).
 fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1>, String> {
     let fork = fork_of(worktree, base)?;
     // Committed: each path a commit of the range touches, and each path's
@@ -254,6 +256,14 @@ fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1
             .or_default()
             .push((x, y));
     }
+    let merging = git::Merging::of(worktree)?;
+    // Staged, with nothing in the worktree on top of it, as the merged
+    // branch has it.
+    let brought = |path: &str, entries: &[(char, char)]| {
+        !entries.is_empty()
+            && entries.iter().all(|(x, y)| !" ?".contains(*x) && *y == ' ')
+            && merging.as_ref().is_some_and(|m| m.brings(path))
+    };
     let mut paths = BTreeMap::new();
     // The paths changed now: the net diff and the status. A commit the
     // range put back changes nothing; the history only says `committed`.
@@ -263,6 +273,9 @@ fn changed(worktree: &Path, base: Option<&str>) -> Result<BTreeMap<String, Path1
         }
         let letter = net.get(path).copied();
         let entries = status.get(path).map_or(&[][..], Vec::as_slice);
+        if brought(path, entries) {
+            continue;
+        }
         let untracked = entries.contains(&('?', '?'));
         let present_now = if untracked {
             true

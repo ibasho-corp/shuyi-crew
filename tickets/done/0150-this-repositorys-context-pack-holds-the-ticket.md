@@ -2,13 +2,14 @@
 id: "0150"
 title: "This repository's context pack holds the ticket: shuyi-crew.ron names a context.item command, so a worker's pack shows its ticket's text and acceptance instead of a line to read it yourself"
 type: feature
+change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: low
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-23
 ---
 
 # 0150 — This repository's context pack holds the ticket
@@ -62,11 +63,11 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `cargo xtask tickets item <id>` prints item/v1 for an open ticket,
+- [x] `cargo xtask tickets item <id>` prints item/v1 for an open ticket,
       its acceptance boxes one each (a test).
-- [ ] `shuyi-crew context <id>` in this repository shows the ticket's
+- [x] `shuyi-crew context <id>` in this repository shows the ticket's
       text and acceptance, within the pack's budget.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -74,11 +75,24 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+`cargo xtask tickets item <id>` answers item v1, and `shuyi-crew.ron`
+names it as `context.item`. This ticket's own pack went from 8,025 to
+10,574 of its 24,576 bytes, now with its text and three acceptance lines.
+
+- **A done ticket answers too**, though Scope says the open one: a run
+  resumed to land its item finds the ticket already in `tickets/done/` on
+  its branch, and an error there would fail its whole pack. An id no
+  ticket has is an error.
+- **Prose outside the acceptance boxes** (3710, 0173) stays in the text,
+  under its heading, so the pack loses none of it.
+- **The longest tickets are over the budget**: the packs of 0134, 3751,
+  3752 and 3768 are 27 to 35 KB, printed whole with `shuyi-crew context`'s own
+  warning, as it never cuts an item ([`docs/context.md`](../../docs/context.md)).
+
+Coordinated: told 0135, 0145, 0176, 0191 and 0198 before the first edit.
+Coordinated: 0135 (its two lines of `xtask/src/main.rs`'s `ticket-lint`
+usage, my `tickets item` lines; no shared piece, no landing order).
+Coordinated: 0198 (its `deadlines` parts of `docs/shuyi-crew-ron.md`; no
+shared piece, no landing order).
+
+Follow-ups: none

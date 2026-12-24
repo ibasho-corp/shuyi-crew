@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use xtask::tickets::{
-    EngineDone, NONE_READY, RESOURCES, footprint, graph, overlap, overlaps, ready, resources,
+    EngineDone, NONE_READY, RESOURCES, footprint, graph, item, overlap, overlaps, ready, resources,
     touches,
 };
 
@@ -257,9 +257,9 @@ fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// `answer` checked against `docs/schemas/graph.v1.json`.
-fn assert_graph_v1(answer: &serde_json::Value) {
-    let text = std::fs::read_to_string(repository().join("docs/schemas/graph.v1.json"))
+/// `answer` checked against `docs/schemas/<name>.v1.json`.
+fn assert_v1(name: &str, answer: &serde_json::Value) {
+    let text = std::fs::read_to_string(repository().join(format!("docs/schemas/{name}.v1.json")))
         .unwrap_or_else(|e| panic!("{e}"));
     let schema: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
     let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
@@ -274,7 +274,7 @@ fn assert_graph_v1(answer: &serde_json::Value) {
 fn graph_is_every_open_ticket_with_its_waits_need_and_hold() {
     let answer =
         graph(&fixture(), &Engine(&[]), &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
-    assert_graph_v1(&answer.value);
+    assert_v1("graph", &answer.value);
     // How `shuyi-crew step` starts each (ticket 0102): the branch `ticket
     // start` names, its model and effort, and its slots when given.
     let mut value = answer.value.clone();
@@ -346,7 +346,7 @@ fn graph_drops_an_engine_blocker_done_and_keeps_one_it_cant_check() {
     assert_eq!(item(&done.value).get("waits_for"), None);
     let unreadable =
         graph(&fixture(), &Unreachable, &BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
-    assert_graph_v1(&unreadable.value);
+    assert_v1("graph", &unreadable.value);
     assert_eq!(item(&unreadable.value)["waits_for"], json!(["engine#3757"]));
     assert!(
         unreadable
@@ -366,7 +366,7 @@ fn graph_answers_for_this_repositorys_own_tickets() {
         &BTreeMap::new(),
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    assert_graph_v1(&answer.value);
+    assert_v1("graph", &answer.value);
     assert!(
         !answer.value["items"].as_array().is_none_or(Vec::is_empty),
         "{answer:?}"
@@ -378,4 +378,73 @@ fn the_ron_file_names_the_graph_command() {
     let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(ron.contains(r#"graph: Some("cargo xtask tickets graph")"#));
+}
+
+/// Ticket 0150: the text is its four sections, each box one line; prose
+/// among the boxes stays in the text, and a fenced `## ` is no heading.
+#[test]
+fn item_is_the_tickets_text_and_each_acceptance_box() {
+    let tickets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/item-ticket");
+    let answer = item(&tickets, "0014").unwrap_or_else(|e| panic!("{e}"));
+    assert_v1("item", &answer.value);
+    assert_eq!(answer.warnings, Vec::<String>::new());
+    assert_eq!(
+        answer.value,
+        json!({
+            "title": "Say \"hello\" twice",
+            "text": "## Context\n\nWhy.\n\n```text\n## Not a heading\n```\n\n\
+                     ## Scope\n\n**Touches:** `docs/live-state.md`\n\n\
+                     ## Implementation steps\n\n1. Do it.\n\n\
+                     ## Acceptance criteria\n\nA line of its own.\n\n\
+                     ## Tests required\n\n- One.",
+            "acceptance": [
+                "It says it once, and again on the next line.",
+                "Done already: - a nested point",
+            ],
+        })
+    );
+}
+
+/// Ticket 0150: a ticket its branch has archived still has its pack.
+#[test]
+fn item_answers_a_done_ticket_and_warns_of_no_box() {
+    let answer = item(&fixture(), "0004").unwrap_or_else(|e| panic!("{e}"));
+    assert_v1("item", &answer.value);
+    assert_eq!(answer.value["acceptance"], json!([]));
+    assert!(answer.warnings[0].contains("0004"), "{answer:?}");
+}
+
+#[test]
+fn item_of_an_id_no_ticket_has_is_an_error() {
+    let error = item(&fixture(), "0999").map(|a| a.value);
+    assert!(
+        error.as_ref().is_err_and(|e| e.contains("no ticket 0999")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn item_answers_for_this_repositorys_own_open_tickets() {
+    let tickets = repository().join("tickets");
+    let open = std::fs::read_dir(tickets.join("open")).unwrap_or_else(|e| panic!("{e}"));
+    for entry in open.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((id, _)) = name
+            .split_once('-')
+            .filter(|_| path.extension().is_some_and(|ext| ext == "md"))
+        else {
+            continue;
+        };
+        let answer = item(&tickets, id).unwrap_or_else(|e| panic!("{e}"));
+        assert_v1("item", &answer.value);
+        assert_eq!(answer.warnings, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn the_ron_file_names_the_item_command() {
+    let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ron.contains(r#"item: Some("cargo xtask tickets item {id}")"#));
 }

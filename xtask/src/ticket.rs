@@ -9,13 +9,15 @@
 //!   `t<NNNN>-<slug>` from `origin/main` and commit `status: in-progress`
 //!   with a claim token. On this worktree's own branch with the ticket
 //!   still `todo` (a branch a conductor's `step` made), it writes that
-//!   commit there (ticket 0129). `named` (a ticket the user named) skips the
+//!   commit there (ticket 0129), whatever the branch's name when the
+//!   branch itself carries the ticket (ticket 0149). `named` (a ticket the user named) skips the
 //!   origin-branch and PR checks and resumes on the pushed branch.
 //! - [`holds`] and [`taken`]: the one rule of a taken ticket, which
 //!   `start`, `ticket taken`, `tickets ready` and `tickets graph` share
 //!   (ticket 0078).
 //! - [`claim`]: the leased push that creates the branch on origin only if
-//!   origin has none of that name.
+//!   origin has none of that name; a branch origin has that this one
+//!   builds on is pushed plainly, never with a force.
 //! - [`done`]: `status: done`, `completed:`, `git mv` into
 //!   `tickets/done/`, and the ticket lint.
 //!
@@ -142,7 +144,8 @@ fn same_path(a: &str, b: &str) -> bool {
 /// What holds a ticket another session has taken (ticket 0078).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hold {
-    /// Origin has this branch `t<NNNN>-*`.
+    /// Origin has this branch: `t<NNNN>-*`, or one of another name with
+    /// the ticket in progress on it.
     Branch(String),
     /// An open PR titled `[NNNN] …`: its number and head branch.
     Review {
@@ -184,10 +187,122 @@ fn id_of_title(title: &str) -> Option<&str> {
     (number.len() == 4 && parse_id(number).is_some()).then_some(number)
 }
 
+/// The ticket's path in `tickets/open/` at `rev`, if it is there.
+fn file_at(dir: &Path, rev: &str, id: &str) -> Result<Option<String>, String> {
+    let names = git(dir, &["ls-tree", "--name-only", rev, "tickets/open/"])?;
+    let start = format!("tickets/open/{id}-");
+    Ok(names
+        .lines()
+        .find(|n| n.starts_with(&start) && Path::new(n).extension().is_some_and(|e| e == "md"))
+        .map(str::to_owned))
+}
+
+/// Whether `branch` is named for a ticket other than `id`: it may hold
+/// `id`'s file only because it was cut from `main` or merged another
+/// branch, so it carries `id` only when `main` lacks it.
+fn is_anothers(branch: &str, id: &str) -> bool {
+    id_of_branch(branch).is_some_and(|own| own != id)
+}
+
+/// Each ticket in progress on one of `branches` (names under `base`), as
+/// `(id, branch)`: a ticket is worked there whatever the branch's name
+/// (ticket 0149).
+fn in_progress(
+    dir: &Path,
+    base: &str,
+    branches: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    let mut found = Vec::new();
+    // A command line has a length limit: some branches at a time.
+    for some in branches.chunks(100) {
+        let revs: Vec<String> = some.iter().map(|b| format!("{base}{b}")).collect();
+        let mut args = vec!["grep", "-l", "--full-name", "-e", "^status: in-progress"];
+        args.extend(revs.iter().map(String::as_str));
+        args.extend(["--", ":/tickets/open/"]);
+        let out = git::run(dir, &args)?;
+        match out.status.code() {
+            Some(0) => {}
+            Some(1) => continue,
+            _ => {
+                return Err(format!(
+                    "the branches' tickets can't be read: {}",
+                    git::reason(&out)
+                ));
+            }
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Some((rev, path)) = line.split_once(':') else {
+                continue;
+            };
+            let Some(branch) = rev.strip_prefix(base) else {
+                continue;
+            };
+            let Some((id, _)) = path
+                .strip_prefix("tickets/open/")
+                .and_then(|n| n.split_once('-'))
+            else {
+                continue;
+            };
+            // The words may stand in the ticket's body, not its frontmatter.
+            if parse_id(id).is_none()
+                || field(&git(dir, &["show", line])?, "status") != Some("in-progress")
+                || (is_anothers(branch, id) && file_at(dir, "origin/main", id)?.is_some())
+            {
+                continue;
+            }
+            found.push((id.to_owned(), branch.to_owned()));
+        }
+    }
+    Ok(found)
+}
+
+/// How far a ticket is on the branch that carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carried {
+    /// Its start is still to write.
+    Todo,
+    /// It is started there.
+    InProgress,
+}
+
+/// Whether this worktree's branch `here`, of a name that isn't the
+/// ticket's own, carries ticket `id` (ticket 0149): the ticket is open at
+/// its head, and in progress, or missing on `origin/main`, or the branch
+/// has commits `origin/main` lacks. A branch still at `main`'s commits
+/// (a new session's) carries nothing of its own, and `main` never does.
+fn carried(dir: &Path, here: &str, id: &str) -> Result<Option<Carried>, String> {
+    if here == "main" {
+        return Ok(None);
+    }
+    let Some(path) = file_at(dir, "HEAD", id)? else {
+        return Ok(None);
+    };
+    let on_main = file_at(dir, "origin/main", id)?.is_some();
+    if on_main && is_anothers(here, id) {
+        return Ok(None);
+    }
+    let text = git(dir, &["show", &format!("HEAD:{path}")])?;
+    Ok(match field(&text, "status") {
+        Some("in-progress") => Some(Carried::InProgress),
+        Some("todo") if !on_main || !is_ancestor(dir, "HEAD", "origin/main")? => {
+            Some(Carried::Todo)
+        }
+        _ => None,
+    })
+}
+
+/// Whether `old` is `new` or a commit `new` builds on; a commit this
+/// clone doesn't have is none.
+fn is_ancestor(dir: &Path, old: &str, new: &str) -> Result<bool, String> {
+    let out = git::run(dir, &["merge-base", "--is-ancestor", old, new])?;
+    Ok(out.status.success())
+}
+
 /// Every ticket another session has taken, by id: the one rule `tickets
 /// ready`, `tickets graph`, `ticket taken` and `ticket start` share
 /// (ticket 0078). A ticket is taken when origin has a branch `t<NNNN>-*`
-/// (read as last fetched) or an open PR is titled `[NNNN] …` (read with
+/// (read as last fetched) or a branch of another name on which the ticket
+/// is in progress (ticket 0149), or an open PR is titled `[NNNN] …` (read with
 /// the program `gh`), unless that branch is checked out in a worktree of
 /// this clone: this clone's own run, a conductor's worker or one that
 /// crashed and will be resumed. A branch holds before a PR. When `gh`
@@ -203,6 +318,11 @@ pub fn holds(dir: &Path, gh: &str) -> Result<(BTreeMap<String, Hold>, Vec<String
             held.entry(id.to_owned())
                 .or_insert_with(|| Hold::Branch(branch.clone()));
         }
+    }
+    let mut others = refs(dir, "refs/remotes/origin/", "refs/remotes/origin/")?;
+    others.retain(|b| b != "HEAD" && b != "main" && !mine.contains(b));
+    for (id, branch) in in_progress(dir, "refs/remotes/origin/", &others)? {
+        held.entry(id).or_insert(Hold::Branch(branch));
     }
     let mut warnings = Vec::new();
     match open_prs(dir, gh) {
@@ -276,21 +396,6 @@ fn open_prs(dir: &Path, gh: &str) -> Result<Vec<(u64, String, String)>, String> 
         .collect())
 }
 
-/// The ticket's file name in `tickets/open/` on `origin/main`.
-fn file_on_main(dir: &Path, id: &str) -> Result<String, String> {
-    let names = git(
-        dir,
-        &["ls-tree", "--name-only", "origin/main", "tickets/open/"],
-    )?;
-    let start = format!("{id}-");
-    names
-        .lines()
-        .filter_map(|n| n.strip_prefix("tickets/open/"))
-        .find(|n| n.starts_with(&start) && Path::new(n).extension().is_some_and(|e| e == "md"))
-        .map(str::to_owned)
-        .ok_or_else(|| format!("ticket {id} isn't in tickets/open/ on origin/main"))
-}
-
 /// Sets the frontmatter field `key` to `value` in a ticket's text, keeping
 /// its line endings; `None` when the frontmatter has no such field.
 pub fn set_field(text: &str, key: &str, value: &str) -> Option<String> {
@@ -352,16 +457,16 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
     let prefix = prefix(id);
     let here = git::current_branch(dir)?;
 
-    for (path, branch) in worktrees(dir)? {
-        if let Some(branch) = branch
-            && branch.starts_with(&prefix)
-            && !same_path(&path, &root)
-        {
-            return Ok((
-                Start::Taken(format!("the worktree {path} (branch {branch})")),
-                warnings,
-            ));
-        }
+    let others: Vec<(String, String)> = worktrees(dir)?
+        .into_iter()
+        .filter(|(path, _)| !same_path(path, &root))
+        .filter_map(|(path, branch)| Some((path, branch?)))
+        .collect();
+    let there = |(path, branch): &(String, String)| {
+        Start::Taken(format!("the worktree {path} (branch {branch})"))
+    };
+    if let Some(other) = others.iter().find(|(_, b)| b.starts_with(&prefix)) {
+        return Ok((there(other), warnings));
     }
     let local = refs(dir, &format!("refs/heads/{prefix}*"), "refs/heads/")?;
     let remote = refs(
@@ -374,7 +479,7 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
     // branch something else made for the ticket (a conductor's `step`),
     // on which the ticket is still `todo` and the start is still to write
     // (ticket 0129).
-    if let Some(here) = here.filter(|b| b.starts_with(&prefix)) {
+    if let Some(here) = here.clone().filter(|b| b.starts_with(&prefix)) {
         if named && remote.contains(&here) {
             fast_forward(dir, &here)?;
         }
@@ -384,12 +489,36 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
         }
         return Ok((Start::Resumed(here), warnings));
     }
+
+    // A branch of another name that carries the ticket, such as a pull
+    // request's a course was given (ticket 0149).
+    let given = match &here {
+        Some(here) => given_here(dir, here, id, named)?,
+        None => None,
+    };
+    if let (Some(here), Some(Carried::InProgress)) = (&here, given) {
+        return Ok((Start::Resumed(here.clone()), warnings));
+    }
+    let checked_out: Vec<String> = others.iter().map(|(_, b)| b.clone()).collect();
+    if let Some((_, branch)) = in_progress(dir, "refs/heads/", &checked_out)?
+        .iter()
+        .find(|(ticket, _)| ticket == id)
+        && let Some(other) = others.iter().find(|(_, b)| b == branch)
+    {
+        return Ok((there(other), warnings));
+    }
     if !named {
         let (hold, found) = taken(dir, id, gh)?;
         warnings.extend(found);
         if let Some(hold) = hold {
             return Ok((Start::Taken(hold.what()), warnings));
         }
+    }
+    if let (Some(here), Some(Carried::Todo)) = (here, given) {
+        let path = todo_here(dir, &root, id)?
+            .ok_or_else(|| format!("ticket {id} isn't `status: todo` on {here}"))?;
+        commit_start(&root, id, &path)?;
+        return Ok((Start::Started(here), warnings));
     }
     clean(dir)?;
     if let Some(branch) = local.first() {
@@ -408,18 +537,51 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
         return Ok((Start::Resumed(branch.clone()), warnings));
     }
 
-    let file = file_on_main(dir, id)?;
-    let path = format!("tickets/open/{file}");
+    // No branch of the ticket's name: one of another name on which it is
+    // in progress still has it, named or not.
+    if let Some(branch) = worked_elsewhere(dir, id)? {
+        return Ok((Start::Taken(branch), warnings));
+    }
+    Ok((start_from_main(dir, &root, id)?, warnings))
+}
+
+/// [`carried`], after a `named` ticket's branch is moved to origin's tip.
+fn given_here(dir: &Path, here: &str, id: &str, named: bool) -> Result<Option<Carried>, String> {
+    let state = carried(dir, here, id)?;
+    if state.is_some() && named && git::has_ref(dir, &format!("refs/remotes/origin/{here}"))? {
+        fast_forward(dir, here)?;
+        return carried(dir, here, id);
+    }
+    Ok(state)
+}
+
+/// The branch, local or origin's, on which ticket `id` is in progress.
+fn worked_elsewhere(dir: &Path, id: &str) -> Result<Option<String>, String> {
+    for (base, shown) in [("refs/heads/", ""), ("refs/remotes/origin/", "origin/")] {
+        let mut branches = refs(dir, base, base)?;
+        branches.retain(|b| b != "HEAD" && b != "main");
+        let found = in_progress(dir, base, &branches)?;
+        if let Some((_, branch)) = found.iter().find(|(ticket, _)| ticket == id) {
+            return Ok(Some(format!("{shown}{branch}")));
+        }
+    }
+    Ok(None)
+}
+
+/// Creates `t<NNNN>-<slug>` from `origin/main` here and commits the start.
+fn start_from_main(dir: &Path, root: &str, id: &str) -> Result<Start, String> {
+    let path = file_at(dir, "origin/main", id)?
+        .ok_or_else(|| format!("ticket {id} isn't in tickets/open/ on origin/main"))?;
     let on_main = git(dir, &["show", &format!("origin/main:{path}")])?;
     if field(&on_main, "status") != Some("todo") {
         return Err(format!(
             "{path} on origin/main isn't `status: todo`, so it isn't started"
         ));
     }
-    let slug = file
+    let slug = path
         .trim_end_matches(".md")
-        .trim_start_matches(&format!("{id}-"));
-    let branch = format!("{prefix}{slug}");
+        .trim_start_matches(&format!("tickets/open/{id}-"));
+    let branch = format!("{}{slug}", prefix(id));
     git(
         dir,
         &[
@@ -431,8 +593,8 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
             "origin/main",
         ],
     )?;
-    commit_start(&root, id, &path)?;
-    Ok((Start::Started(branch), warnings))
+    commit_start(root, id, &path)?;
+    Ok(Start::Started(branch))
 }
 
 /// The path of the ticket's file in `tickets/open/` at this worktree's
@@ -441,26 +603,20 @@ pub fn start(dir: &Path, id: &str, named: bool, gh: &str) -> Result<(Start, Vec<
 /// isn't open here. A ticket file with uncommitted changes is an error:
 /// the start commit would carry them.
 fn todo_here(dir: &Path, root: &str, id: &str) -> Result<Option<String>, String> {
-    let names = git(dir, &["ls-tree", "--name-only", "HEAD", "tickets/open/"])?;
-    let start = format!("{id}-");
-    let Some(path) = names.lines().find(|n| {
-        n.strip_prefix("tickets/open/").is_some_and(|n| {
-            n.starts_with(&start) && Path::new(n).extension().is_some_and(|e| e == "md")
-        })
-    }) else {
+    let Some(path) = file_at(dir, "HEAD", id)? else {
         return Ok(None);
     };
     let committed = git(dir, &["show", &format!("HEAD:{path}")])?;
     if field(&committed, "status") != Some("todo") {
         return Ok(None);
     }
-    let changed = git(Path::new(root), &["status", "--porcelain", "--", path])?;
+    let changed = git(Path::new(root), &["status", "--porcelain", "--", &path])?;
     if !changed.is_empty() {
         return Err(format!(
             "{path} has uncommitted changes; commit or set them aside before the start is written"
         ));
     }
-    Ok(Some(path.to_owned()))
+    Ok(Some(path))
 }
 
 /// Sets `status: in-progress` in the ticket at `path` and commits it,
@@ -505,43 +661,50 @@ fn fast_forward(dir: &Path, branch: &str) -> Result<(), String> {
 }
 
 /// `ticket claim <id>`: pushes this worktree's ticket branch to origin
-/// only if origin has no branch of its name. Run after `AGENTS.md` rule
+/// only if origin has no branch of its name, or has it at a commit this
+/// one builds on (a given branch with its pull request, ticket 0149): then
+/// the push is a plain fast-forward, never a force. Run after `AGENTS.md` rule
 /// 9's checks.
 pub fn claim(dir: &Path, id: &str) -> Result<Claim, String> {
     parse_id(id).ok_or_else(|| format!("`{id}` isn't a ticket id"))?;
     let branch = git::branch(dir)?;
-    if !branch.starts_with(&prefix(id)) {
+    if !branch.starts_with(&prefix(id)) && carried(dir, &branch, id)? != Some(Carried::InProgress) {
         return Err(format!(
             "this worktree is on {branch}, not ticket {id}'s branch: run `cargo xtask ticket start {id}` first"
         ));
     }
+    let on_origin = || -> Result<Option<String>, String> {
+        let name = format!("refs/heads/{branch}");
+        let listed = git(dir, &["ls-remote", "origin", &name])?;
+        Ok(listed.split_whitespace().next().map(str::to_owned))
+    };
+    let taken = |sha: &str| {
+        Claim::Taken(format!(
+            "origin/{branch} at {}",
+            sha.get(..12).unwrap_or(sha)
+        ))
+    };
     let lease = format!("--force-with-lease=refs/heads/{branch}:");
-    let args = [
-        "push",
-        "--quiet",
-        "--set-upstream",
-        &lease,
-        "origin",
-        &branch,
-    ];
+    let mut args = vec!["push", "--quiet", "--set-upstream"];
+    match on_origin().map_err(|e| format!("origin's branches can't be read: {e}"))? {
+        // Only if origin still has none when the push arrives.
+        None => args.push(&lease),
+        Some(sha) if is_ancestor(dir, &sha, "HEAD")? => {}
+        Some(sha) => return Ok(taken(&sha)),
+    }
+    args.extend(["origin", &branch]);
     let out = git::run(dir, &args)?;
     if out.status.success() {
         return Ok(Claim::Claimed(branch));
     }
     let refused = git::reason(&out);
     let head = git(dir, &["rev-parse", "HEAD"])?;
-    let listed = git(
-        dir,
-        &["ls-remote", "origin", &format!("refs/heads/{branch}")],
-    )
-    .map_err(|e| format!("the push failed ({refused}), and origin can't say why: {e}"))?;
-    match listed.split_whitespace().next() {
+    match on_origin()
+        .map_err(|e| format!("the push failed ({refused}), and origin can't say why: {e}"))?
+    {
         Some(sha) if sha == head => Ok(Claim::Claimed(branch)),
-        Some(sha) => Ok(Claim::Taken(format!(
-            "origin/{branch} at {}",
-            sha.get(..12).unwrap_or(sha)
-        ))),
-        None => Err(format!("the push failed: {refused}")),
+        Some(sha) if !is_ancestor(dir, &sha, "HEAD")? => Ok(taken(&sha)),
+        _ => Err(format!("the push failed: {refused}")),
     }
 }
 

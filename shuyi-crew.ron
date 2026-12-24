@@ -26,6 +26,11 @@
             "cargo xtask ticket-lint",
         ],
     ),
+    // The ticket's text and acceptance in its worker's pack (ticket 0150,
+    // docs/context.md).
+    context: Some((
+        item: Some("cargo xtask tickets item {id}"),
+    )),
     land: (
         to: PullRequest,
     ),

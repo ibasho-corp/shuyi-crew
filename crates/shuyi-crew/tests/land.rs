@@ -1640,6 +1640,134 @@ fn a_failed_adopted_landing_says_whether_the_earlier_record_is_back() {
     assert_eq!(land_commit(&one).as_deref(), Some(other.as_str()));
 }
 
+/// [`clones`] whose `deadlines` are `deadlines`, on `origin`'s `main`, and
+/// whose first clone's pre-push hook is `hook`, a shell script, in a folder
+/// only `core.hooksPath` names (ticket 0198). In it, `beat <file>` writes
+/// to a file five times a second for two minutes, as long as it runs.
+fn hooked_clone(name: &str, deadlines: &str, hook: &str) -> (PathBuf, PathBuf) {
+    let (origin, one, _two) = clones(name);
+    let ron = read(&one, "shuyi-crew.ron").replacen(
+        "    land: (\n",
+        &format!("    deadlines: {deadlines},\n    land: (\n"),
+        1,
+    );
+    fs::write(one.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    git(&one, &["commit", "--quiet", "--all", "-m", "deadlines"]);
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    let hooks = one.with_file_name("their-hooks");
+    fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
+    let script = format!(
+        "#!/bin/sh\n\
+         beat() {{ i=0; while [ $i -lt 600 ]; do echo x >>\"$1\"; sleep 0.2; i=$((i+1)); done; }}\n\
+         cd \"{}\" || exit 1\n\
+         {hook}\n",
+        hooks.to_string_lossy().replace('\\', "/")
+    );
+    let file = hooks.join("pre-push");
+    fs::write(&file, script).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    git(
+        &one,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
+    );
+    branch(
+        &one,
+        "a",
+        &Change {
+            note: Some("a"),
+            ..Change::default()
+        },
+    );
+    (origin, one)
+}
+
+/// Asserts that the hook's processes that wrote `files` ran, and run no
+/// more: none of the files grows.
+fn beats_no_more(one: &Path, files: &[&str]) {
+    let sizes = || -> Vec<u64> {
+        files
+            .iter()
+            .map(|f| {
+                fs::metadata(one.with_file_name("their-hooks").join(f))
+                    .unwrap_or_else(|e| panic!("{f}: {e}"))
+                    .len()
+            })
+            .collect()
+    };
+    let before = sizes();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(before, sizes(), "a process of the hook still runs");
+}
+
+// Ticket 0198: the hook takes longer than a network call may, and the
+// landing says what it waits for.
+#[test]
+fn a_landing_waits_for_a_pre_push_hook_slower_than_a_network_call() {
+    let (origin, one) = hooked_clone("slow-hook", "(network_git_secs: 30)", "sleep 35");
+    let out = crew(&one, &["land", "0001"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    assert_eq!(
+        err.matches("the project's pre-push hook may still be running")
+            .count(),
+        1,
+        "{err}"
+    );
+    assert!(
+        err.contains("(`deadlines.push_secs`, 1200s in all)"),
+        "{err}"
+    );
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&origin, &["rev-parse", "refs/heads/a"]), head);
+}
+
+// Ticket 0198: nothing the hook started outlives the push, not even a
+// process whose parent has ended, and the landing is undone.
+#[test]
+fn a_landing_whose_hook_outlasts_push_secs_stops_all_of_it_and_pushes_nothing() {
+    let (origin, one) = hooked_clone(
+        "stopped-hook",
+        "(push_secs: 10)",
+        "(beat orphan >/dev/null 2>&1 &)\nbeat hook",
+    );
+    let before = git(&one, &["rev-parse", "HEAD"]);
+    let out = crew(&one, &["land", "0001"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = stderr(&out);
+    for said in [
+        "the push of a failed: timed out after 10s: `git push",
+        "`deadlines.push_secs`",
+        "pre-push hook",
+    ] {
+        assert!(err.contains(said), "no {said} in {err}");
+    }
+    assert!(!err.contains("couldn't be"), "{err}");
+    beats_no_more(&one, &["orphan", "hook"]);
+    assert_eq!(git(&origin, &["branch", "--list", "a"]), "");
+    // As after any failed push: the branch back, the lock let go of.
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), before);
+    assert_eq!(land_commit(&one), None);
+}
+
+// Ticket 0198: git has ended, its push done, and a process the hook left
+// behind still holds its output: it is stopped, and the push counts.
+#[test]
+fn a_process_the_hook_leaves_behind_is_stopped_and_the_push_that_arrived_counts() {
+    let (origin, one) = hooked_clone("left-behind", "(push_secs: 15)", "beat left &");
+    let out = crew(&one, &["land", "0001"]);
+    assert!(out.status.success(), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("the push of a reached origin"), "{err}");
+    beats_no_more(&one, &["left"]);
+    let head = git(&one, &["rev-parse", "HEAD"]);
+    assert_eq!(git(&origin, &["rev-parse", "refs/heads/a"]), head);
+}
+
 /// The answers of the fixture's `land.pr_state` (ticket 0011): a git
 /// config file the test writes, `pr.<branch> = <state>`, read by git
 /// itself, so the command prints the one word on every platform.
