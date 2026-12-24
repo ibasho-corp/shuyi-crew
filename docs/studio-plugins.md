@@ -119,9 +119,11 @@ a hold code: a test checks every string the pane draws.
 
 - **Where it shows.** A pane docked beside the transcript, opened with
   `/studio` or on its own when the window is wide enough. A one-line
-  band above the prompt: one dot per piece in its state's colour,
-  "3 of 13 landed", and a "1 needs you" pill. A toast when a question
-  arrives.
+  band above the prompt, never wider than its room (0179): one dot per
+  piece in its state's colour while they fit, otherwise a dot and a count
+  per state ("● 3 at work ● 104 waiting"), then "3 of 13 landed" and a
+  "1 needs you" pill, cut to its hand and number where it is tight. The
+  terminal pane's dots do the same. A toast when a question arrives.
 - **Only the conductor's course** (Nick, 2026-12-19; ticket 0110). The
   studio is the conductor's view: its pieces are the course's items, and
   only them, whatever else the journal holds. With no course in force the

@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { LEVELS } from '../hooks/model'
-import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, sessionOf, withSessions } from './fixtures'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { BAND_MIN, LEVELS, bandColumns, bandRow, rowColumns, textColumns } from '../hooks/model'
+import { BETWEEN, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
 const ROOT = 'D:/game'
@@ -274,11 +274,12 @@ test('in a repository without shuyi-crew.ron no hook does anything: no /studio, 
   await pane.unmount()
 })
 
-test('the pane draws the goal, the map, up next and the level on desktop and VS Code', async ($, on) => {
-  const m: Machine = { board: SKETCH, ran: [], said: [] }
-  machine(on, m)
-  await start($)
-  for (const surface of ['desktop', 'vscode'] as const) {
+// One test per surface: the two in one ran past the runner's 5 seconds on a busy CI machine (0199).
+for (const surface of ['desktop', 'vscode'] as const) {
+  test(`the pane draws the goal, the map, up next and the level on ${surface}`, async ($, on) => {
+    const m: Machine = { board: SKETCH, ran: [], said: [] }
+    machine(on, m)
+    await start($)
     const ui = await $.ui.mount({ ...PANE, surface } as any)
     expect((await ui.find({ type: 'Text', text: /^3D rendering$/ }))?.text).toBe('3D rendering')
     expect((await ui.find({ type: 'Text', text: /Automatic/ }))?.text).toBe('Automatic, up to 10 at once')
@@ -294,8 +295,8 @@ test('the pane draws the goal, the map, up next and the level on desktop and VS 
     expect(await ui.find({ type: 'Button', key: 'thread-0' })).toBe(undefined)
     expect(leaks(strings(await ui.drawn()))).toEqual([])
     await ui.unmount()
-  }
-})
+  })
+}
 
 test('a pane or band the app draws before the start has found shuyi-crew.ron is drawn again once it has, the knob with it (0109)', async ($, on) => {
   // The desktop restores an open pane with the window, and reopens it after
@@ -396,6 +397,123 @@ test('with no course in force the band draws nothing on any surface (0110)', asy
     expect(await ui.find({ type: 'Button' })).toBe(undefined)
     await ui.unmount()
   }
+})
+
+/** A band's width in columns at so many pixels (0179): the pane's ratio, less no margin. */
+const columnsAt = (px: number) => Math.floor(px / PX_PER_COLUMN)
+
+/** The drawn words of the row of pieces, and that it is one row: a row Box of texts with no line break. */
+function rowWords(tree: any): string {
+  const words = (node: any): string =>
+    typeof node === 'string' || typeof node === 'number'
+      ? String(node)
+      : Array.isArray(node)
+        ? node.map(words).join('')
+        : node === null || typeof node !== 'object'
+          ? ''
+          : words(node.children ?? node.props?.children)
+  const find = (node: any): any => {
+    if (Array.isArray(node)) return node.map(find).find(found => found !== undefined)
+    if (node === null || typeof node !== 'object') return undefined
+    const below = find(node.children ?? node.props?.children)
+    if (below !== undefined) return below
+    return node.type === 'Box' && / landed/.test(words(node)) ? node : undefined
+  }
+  const row = find(tree)
+  expect(row?.props?.flexDirection).toBe('row')
+  expect(row?.props?.flexWrap).toBe(undefined)
+  const text = words(row)
+  expect(text).not.toMatch(/\n/)
+  return text
+}
+
+const COUNTED = '● 1 at work ● 1 needs you ● 536 waiting ● 1 snag ● 1 queued'
+
+for (const [count, px, row] of [
+  [5, 240, '●●●●● 1 of 5 landed ✋ 1'],
+  [5, 900, '●●●●● 1 of 5 landed ✋ 1 needs you'],
+  [60, 240, '6 of 60 landed ✋ 1 needs you'],
+  [60, 900, `${'●'.repeat(60)} 6 of 60 landed ✋ 1 needs you`],
+  [600, 240, '60 of 600 landed ✋ 1 needs you'],
+  [600, 900, `${COUNTED} 60 of 600 landed ✋ 1 needs you`],
+] as const) {
+  test(`the band of ${count} pieces fits its one row at ${px} px (0179)`, async ($, on) => {
+    machine(on, { board: courseOf(count), ran: [], said: [] })
+    await start($)
+    const columns = columnsAt(px)
+    for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columns } } as any)
+      const tree = await ui.drawn()
+      expect(rowWords(tree)).toBe(row)
+      expect(textColumns(rowWords(tree))).toBeLessThanOrEqual(columns)
+      expect(await ui.find({ type: 'Button', key: 'needs' })).not.toBe(undefined)
+      expect(leaks(strings(tree))).toEqual([])
+      await ui.unmount()
+    }
+  })
+}
+
+test('with no course in force the band draws nothing at 240 and 900 px, on every surface (0179)', async ($, on) => {
+  machine(on, { board: NO_COURSE, ran: [], said: [] })
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  for (const px of [240, 900]) {
+    for (const surface of SURFACES) {
+      const ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columnsAt(px) } } as any)
+      expect(await ui.find({ type: 'Text' })).toBe(undefined)
+      expect(await ui.find({ type: 'Button' })).toBe(undefined)
+      await ui.unmount()
+    }
+  }
+})
+
+for (const [columns, row] of [[40, '60 of 600 landed'], [120, `${COUNTED} 60 of 600 landed`]] as const) {
+  test(`the terminal pane's row of 600 pieces fits ${columns} columns (0179)`, async ($, on) => {
+    machine(on, { board: courseOf(600), ran: [], said: [] })
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns: columns } } as any)
+    const tree = await ui.drawn()
+    expect(rowWords(tree)).toBe(row)
+    expect(textColumns(row)).toBeLessThanOrEqual(columns)
+    expect(leaks(strings(tree))).toEqual([])
+    await ui.unmount()
+  })
+}
+
+test('the row of pieces at 0, 10, 32 and 120 columns, and never wider than any width (0179)', () => {
+  const words = (count: number, columns: number, hasPill = true) =>
+    bandRow(courseOf(count), columns, hasPill)
+      .map(s => s.text + (s.kind === 'count' ? s.words : ''))
+      .join('')
+  for (const count of [5, 60, 600]) for (const columns of [0, 10]) expect(words(count, columns)).toBe('')
+  expect(words(5, 32)).toBe('●●●●● 1 of 5 landed ✋ 1')
+  expect(words(600, 32)).toBe('60 of 600 landed ✋ 1 needs you')
+  expect(words(600, 120)).toBe(`${COUNTED} 60 of 600 landed ✋ 1 needs you`)
+  // Landed pieces are counted once, by "N of M landed", even when all are.
+  expect(words(600, 120)).not.toMatch(/● \d+ landed/)
+  const done = courseOf(600)
+  const landed = { ...done, questions: 0, runs: done.runs.map(run => ({ ...run, state: 'landed' as const })) }
+  expect(bandRow(landed, 120, true).map(s => s.text)).toEqual(['600 of 600 landed'])
+  // The pill is cut, then dropped, before "N of M landed".
+  expect(words(600, 21)).toBe('60 of 600 landed ✋ 1')
+  expect(words(600, 20)).toBe('60 of 600 landed')
+  expect(words(600, 15)).toBe('')
+  for (const count of [5, 60, 600]) {
+    for (let columns = 0; columns <= 140; columns++) {
+      for (const hasPill of [true, false]) expect(rowColumns(bandRow(courseOf(count), columns, hasPill))).toBeLessThanOrEqual(columns)
+    }
+  }
+})
+
+test('the band\'s width is its body\'s, never past the surface\'s, and the narrowest where neither is given (0179)', () => {
+  expect(bandColumns(80, undefined)).toBe(80)
+  expect(bandColumns(80, 60)).toBe(55)
+  expect(bandColumns(undefined, 100)).toBe(95)
+  expect(bandColumns(0, 0)).toBe(BAND_MIN)
+  expect(bandColumns(undefined, undefined)).toBe(BAND_MIN)
 })
 
 test('a course\'s board with no goal and no group: the band counts its pieces (0110)', async ($, on) => {
@@ -1468,6 +1586,66 @@ test('the rows of the Up next chips and of the legend have a gap when they wrap 
     await ui.unmount()
   }
 })
+
+/** A goal of more than 120 characters, and a limit in the usage's own words. */
+const LONG_GOAL = 'The first release, and a quick sound check of every room, with the doors, the rain and the old lift heard from each of the floors above and below'
+const LONG_WHY = 'Up to 2 at once: this week\'s usage is at 91 percent, and it starts again on Monday at nine in the morning'
+
+const LIMITS = [
+  { says: 'the machine\'s limit', cap: SKETCH.cap, limit: 'Automatic, up to 10 at once' },
+  { says: 'the usage\'s long reason', cap: { ...SKETCH.cap, bound: 'usage', why: LONG_WHY }, limit: LONG_WHY },
+]
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  for (const { says, cap, limit } of LIMITS) {
+    test(`a long goal wraps on a line of its own, never beside the worker limit: ${says}, on ${surface} (0199)`, async ($, on) => {
+      expect(LONG_GOAL.length).toBeGreaterThanOrEqual(120)
+      const m: Machine = { board: { ...SKETCH, goal: LONG_GOAL, cap }, ran: [], said: [] }
+      machine(on, m)
+      await start($)
+      for (const bodyColumns of [30, 60, 120]) {
+        const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns } } as any)
+        const tree = elements(await ui.drawn())
+        const text = (words: string) => tree.find(el => el.type === 'Text' && el.children.join('') === words)
+        const [goal, max, caption] = [text(LONG_GOAL), text(limit), text("Today's goal")]
+        expect(goal?.props.wrap).toBe('wrap')
+        expect(max?.props.wrap).toBe('wrap')
+        // The goal is the column's own child; the caption and the limit are the row's.
+        expect(goal?.path.at(-1)).toBe('header')
+        expect(max?.path.at(-1)).toBe('caption')
+        expect(caption?.path.at(-1)).toBe('caption')
+        expect(tree.find(el => el.key === 'header')?.props.flexDirection).toBe('column')
+        const row = tree.find(el => el.key === 'caption')
+        expect(row?.path.at(-1)).toBe('header')
+        expect(row?.props.flexDirection).toBe('row')
+        expect(row?.props.justifyContent).toBe('space-between')
+        expect(row?.props.flexWrap).toBe('wrap')
+        expect(row?.props.columnGap).toBeGreaterThanOrEqual(2)
+        await ui.unmount()
+      }
+    })
+  }
+}
+
+for (const surface of ['terminal', 'desktop', 'vscode'] as const) {
+  test(`the pane's header without a goal, a limit or both draws only what there is, on ${surface} (0199)`, async ($, on) => {
+    const m: Machine = { ran: [], said: [] }
+    machine(on, m)
+    for (const [goal, cap, words] of [
+      [null, SKETCH.cap, ['Automatic, up to 10 at once']],
+      ['3D rendering', null, ["Today's goal", '3D rendering']],
+      [null, null, []],
+    ] as const) {
+      m.board = { ...SKETCH, goal, cap }
+      await start($)
+      const ui = await $.ui.mount({ ...PANE, surface } as any)
+      const tree = elements(await ui.drawn())
+      expect(tree.filter(el => el.type === 'Text' && el.path.includes('header')).map(el => el.children.join(''))).toEqual([...words])
+      expect(tree.some(el => el.key === 'header')).toBe(words.length > 0)
+      await ui.unmount()
+    }
+  })
+}
 
 test('the Up next bar and its chips have a gap between them (0119)', async ($, on) => {
   const m: Machine = { board: SKETCH, ran: [], said: [] }
