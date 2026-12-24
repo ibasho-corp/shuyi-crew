@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-24
 ---
 
 # 0173 — Only desks that do something, in rooms no bigger than they need
@@ -231,40 +231,40 @@ workers (2026-12-20); **B**, of 3, 1 with 2 crates, and 2 live workers
 with 3 held, one with a question and no worker, a failed check and no
 worker, and 1 held.
 
-- [ ] On every fixture board, a piece has a desk exactly when a live
+- [x] On every fixture board, a piece has a desk exactly when a live
       worker is on it or its state is `needs-you` or `snag`; no other
       `waiting` piece is drawn at a desk or has a button.
-- [ ] On board C the legend says "6 waiting", and each group's "Up next"
+- [x] On board C the legend says "6 waiting", and each group's "Up next"
       chip still counts its held pieces.
-- [ ] On board C the second room is drawn with its name and "3 waiting",
+- [x] On board C the second room is drawn with its name and "3 waiting",
       no desk and no button. A row of only such rooms, with one-line
       names and no crates, is under 48 units tall.
-- [ ] A live worker whose claim was refused, and the `me` run after a
+- [x] A live worker whose claim was refused, and the `me` run after a
       refused edit, are people at desks and open on a press.
-- [ ] Giving board C's second group a live worker, and taking it away
+- [x] Giving board C's second group a live worker, and taking it away
       again, leaves the same rooms in the same order and rows.
-- [ ] Every press on a desk opens a worker, drafts a question (a snag's
+- [x] Every press on a desk opens a worker, drafts a question (a snag's
       and a needs-you's empty desk) or, for a worker that can't be
       opened, shows 0186's line; no text says that no worker is at work,
       and none holds an id.
-- [ ] The terminal draws one dot per piece, and only a piece with a desk
+- [x] The terminal draws one dot per piece, and only a piece with a desk
       has a button.
-- [ ] No room is wider than its full-size desks and crates, its name and
+- [x] No room is wider than its full-size desks and crates, its name and
       badge on one line, or its line of counts and crates, need with
       their padding (or `ROOM_MIN`).
-- [ ] No desk is drawn narrower than before this ticket, nor under
+- [x] No desk is drawn narrower than before this ticket, nor under
       `MIN_DESK`; a room of many desks still takes the row and wraps.
-- [ ] Each row is no taller than its tallest room's `roomNeed`, and a
+- [x] Each row is no taller than its tallest room's `roomNeed`, and a
       room with one row of full-size desks and a one-line name is under
       114 units. No emote covers a room's name.
-- [ ] The rooms are in two rows (one above the hub, one below) as
+- [x] The rooms are in two rows (one above the hub, one below) as
       before, the first with the first two rooms, and a row narrower
       than the map is centred on the hub.
-- [ ] With no thread drawn, the top row starts at `INSET`; with one
+- [x] With no thread drawn, the top row starts at `INSET`; with one
       from a top-row room, its arc and bubble lie wholly inside the map.
-- [ ] The header, the map, the "Up next" bar and the slider share one
+- [x] The header, the map, the "Up next" bar and the slider share one
       right edge, within a column, and it leaves `RIGHT_MARGIN` free.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -287,6 +287,39 @@ worker, and 1 held.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line. A `bug` adds a `Guard:` line.)*
+Done as scoped. The sign-off is Nick's, on the live pane: a preview mod
+(`/studio-preview`) shows the new map on the course of now and on four
+sample boards.
+
+Choices a reader wouldn't expect:
+
+- A room whose desks wrap onto more rows keeps a least height: one row of
+  full-size desks and a least row more for each further one. 0153's test
+  asks that it be taller than a room of one row, which small desks alone
+  would not give once the fixed floor is gone.
+- A crowded row that leaves a room with no desk too little for its counts
+  on one line wraps them, rather than clip them or move the room to
+  another row, as a worker starting must not move rooms.
+- "+n landed" is drawn a little higher, and a room's rows grow by up to 7
+  units where that line would run over the desks, so no emote covers it.
+  Its room over the crates is kept only while it is drawn.
+- The empty board's one room is only its name, about 25 units tall.
+- The chips under the "Up next" bar wrap at the same right edge as it.
+- 0153's tests are unchanged, but the fixture they draw gives its waiting
+  pieces a live worker, as one with none has no desk any more.
+
+Every desk of every fixture board, at each width from 240 to 900 px, was
+compared with the layout before this ticket: none is narrower.
+
+The checks run here: the Studio tests, fmt and the ticket lint; the full
+Rust suite, with clippy and cargo-deny, runs in the pull request's CI, as
+no Rust changed.
+
+Coordinated: 0188 only waits, not told
+Coordinated: 0207 only waits, not told
+
+Guard: the tests of `studio/tests/map.test.ts` and
+`studio/tests/pane.test.tsx` marked (0173): over every fixture board, who
+has a desk, and each room's width, height and row.
+
+Follow-ups: none
