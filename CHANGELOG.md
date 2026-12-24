@@ -30,6 +30,10 @@ section (`docs/releasing.md`).
   not installed; one that didn't answer gets *Look again*. Every press
   looks first, so none installs over a Crew that runs, and `/studio crew`
   says why a look failed (0191).
+- A conductor's chat past 400K tokens that the mod can't compact, as in
+  the Claude desktop app, says so in one line above the prompt: type
+  `/compact` to shorten it. The mod still knows the conductor's chat
+  after a resume (0190).
 
 ## 0.3.0 — one chat conducts a course, with Shuyi Studio beside it
 
