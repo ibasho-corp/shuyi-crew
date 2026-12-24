@@ -85,11 +85,10 @@ fn put_back(root: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
     if !aside.join(".git").exists() {
         return Err("its `.git` is gone".to_owned());
     }
-    // Before the move, so a call killed here is finished by the next one. It
-    // writes only the files that are missing.
-    let restored = run(aside, &["checkout-index", "--all", "--quiet", "--index"]);
-    moved(root, aside, worktree)?;
-    restored.map_err(|e| format!("put back at {} without every file: {e}", worktree.display()))
+    // Before the move: one that fails, or is killed here, stays aside, where
+    // the next call goes on. It writes only the files that are missing.
+    run(aside, &["checkout-index", "--all", "--quiet", "--index"])?;
+    moved(root, aside, worktree)
 }
 
 /// Refuses `dir` when a folder in it can't be emptied: on Unix, one its
@@ -273,6 +272,30 @@ mod tests {
         assert_eq!(remove(&root, &worktree), Ok(()));
         assert!(!worktree.exists() && !begun(&worktree));
         assert_eq!(registered(&root), 1);
+        done(&root);
+    }
+
+    // The files can't be written again (the index is locked): it stays aside,
+    // and the next call puts it back whole.
+    #[test]
+    fn a_restoration_that_fails_is_tried_again() {
+        let (root, worktree) = repository("locked");
+        let aside = aside_of(&worktree);
+        moved(&root, &worktree, &aside).unwrap_or_else(|e| panic!("{e}"));
+        fs::remove_dir_all(aside.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(aside.join("new.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
+        let lock = root.join(".git/worktrees/wt/index.lock");
+        fs::write(&lock, "").unwrap_or_else(|e| panic!("{e}"));
+        let why = remove(&root, &worktree).err().unwrap_or_default();
+        assert!(why.contains("what is left is in"), "{why}");
+        assert!(begun(&worktree) && !worktree.exists());
+        assert!(aside.join(".git").is_file());
+
+        fs::remove_file(&lock).unwrap_or_else(|e| panic!("{e}"));
+        assert!(remove(&root, &worktree).is_err());
+        fs::remove_file(worktree.join("new.txt")).unwrap_or_else(|e| panic!("{e}"));
+        whole(&worktree);
+        assert_eq!(remove(&root, &worktree), Ok(()));
         done(&root);
     }
 
