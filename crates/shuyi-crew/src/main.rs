@@ -46,6 +46,7 @@ mod prose;
 mod ready;
 mod refusal;
 mod rehydrate;
+mod removal;
 mod report;
 mod run;
 mod status;
