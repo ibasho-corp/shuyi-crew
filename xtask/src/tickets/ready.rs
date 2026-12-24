@@ -30,11 +30,15 @@ const REVIEWER: &str = "coderabbitai";
 /// request is answered then (`AGENTS.md` rule 10: no retry).
 const LIMITED: &str = "rate limited by coderabbit.ai";
 
+/// What its summary says once it has looked at a push and won't review it:
+/// a push after the request writes this over [`LIMITED`].
+const SKIPPED: &str = "skip review by coderabbit.ai";
+
 /// The most rows read of each list; past them the verdict isn't `ready`.
 const ROWS: usize = 100;
 
 const QUERY: &str = "query($owner:String!,$name:String!,$branch:String!){\
-repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:20,\
+repository(owner:$owner,name:$name){pullRequests(headRefName:$branch,first:5,\
 orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state isDraft mergeable \
 mergeStateStatus baseRefName headRefOid headRepository{nameWithOwner} \
 baseRef{target{... on Commit{committedDate}}} \
@@ -42,7 +46,7 @@ potentialMergeCommit{parents(first:2){nodes{oid}}} \
 reviewThreads(first:100){totalCount nodes{isResolved}} \
 comments(last:100){nodes{createdAt updatedAt body author{login}}} \
 reviews(last:100){nodes{submittedAt author{login}}} \
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{\
+commits(last:10){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{\
 __typename ... on CheckRun{name status conclusion startedAt \
 checkSuite{workflowRun{event workflow{name}}}} \
 ... on StatusContext{context state createdAt}}}}}}}}}}}";
@@ -270,8 +274,10 @@ impl Pr {
     }
 
     /// Whether the last review asked for in a comment isn't delivered yet:
-    /// no review of the reviewer's, no passed check of its and no word that
-    /// it won't, since.
+    /// no review of the reviewer's since, no passed check of its on any of
+    /// the last commits (a push may follow the review), and no word that
+    /// it won't. A skip counts as that word only while none of its checks
+    /// runs: a review of an earlier commit may be at work.
     fn review_owed(&self) -> bool {
         let asks = |c: &&Comment| {
             !is_reviewer(c.author.as_ref())
@@ -291,14 +297,22 @@ impl Pr {
         let reviewed = self.reviews.nodes.iter().any(|r| {
             is_reviewer(r.author.as_ref()) && r.submitted_at.as_deref().is_some_and(|at| at > asked)
         });
-        let passed = self
-            .checks()
+        let its_checks: Vec<&Check> = self
+            .commits
+            .nodes
             .iter()
-            .any(|c| c.is_review() && c.end() == End::Passed && c.at() > asked);
+            .filter_map(|c| c.commit.status_check_rollup.as_ref())
+            .flat_map(|r| &r.contexts.nodes)
+            .filter(|c| c.is_review())
+            .collect();
+        let passed = its_checks
+            .iter()
+            .any(|c| c.end() == End::Passed && c.at() > asked);
+        let at_work = its_checks.iter().any(|c| c.end() == End::Pending);
         let refused = self.comments.nodes.iter().any(|c| {
             is_reviewer(c.author.as_ref())
                 && c.updated_at.as_str() > asked
-                && c.body.contains(LIMITED)
+                && (c.body.contains(LIMITED) || (c.body.contains(SKIPPED) && !at_work))
         });
         !(reviewed || passed || refused)
     }
@@ -875,6 +889,48 @@ mod tests {
                 pr["comments"]["nodes"][0]["updatedAt"] = json!(after);
             }),
             "ready"
+        );
+    }
+
+    /// 2026-12-24, on this ticket's own pull request: the request met the
+    /// review limit, and the next push wrote over the word of it.
+    #[test]
+    fn a_push_after_the_request_doesnt_leave_the_review_owed_for_good() {
+        let after = "2026-12-23T12:20:00Z";
+        // The pull request once pushed to: `earlier` is the reviewer's
+        // check on the commit it was asked for.
+        let pushed = |earlier: Value| {
+            said(|pr| {
+                let mut summary = comment(
+                    "coderabbitai",
+                    &format!("<!-- {SKIPPED} -->"),
+                    "2026-12-23T11:00:00Z",
+                );
+                summary["updatedAt"] = json!(after);
+                let ask = comment("nick", "@coderabbitai review", "2026-12-23T12:00:00Z");
+                pr["comments"]["nodes"] = json!([summary, ask]);
+                let head = pr["commits"]["nodes"][0].clone();
+                let old = json!({"commit": {"statusCheckRollup": {"contexts": {
+                    "totalCount": 1, "nodes": [earlier]}}}});
+                pr["commits"]["nodes"] = json!([old, head]);
+                let skipped = check("CodeRabbit", "SKIPPED", after);
+                let list = "/commits/nodes/1/commit/statusCheckRollup/contexts/nodes";
+                let list = pr.pointer_mut(list).and_then(Value::as_array_mut);
+                list.unwrap_or_else(|| panic!("no checks")).push(skipped);
+            })
+        };
+        let earlier = check("CodeRabbit", "SKIPPED", "2026-12-23T11:00:00Z");
+        assert_eq!(pushed(earlier), "ready");
+        assert_eq!(
+            pushed(check("CodeRabbit", "SUCCESS", "2026-12-23T12:01:00Z")),
+            "ready"
+        );
+        // A review of the earlier commit still at work is waited for.
+        let mut running = check("CodeRabbit", "SUCCESS", "2026-12-23T12:01:00Z");
+        running["status"] = json!("IN_PROGRESS");
+        assert_eq!(
+            pushed(running),
+            "pending a review was asked for and isn't delivered"
         );
     }
 

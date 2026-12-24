@@ -301,7 +301,8 @@ What a reader wouldn't expect:
   that isn't for the base's tip, or is `CONFLICTING`, is checked by a
   merge in memory: a conflict is a fix at once, a clean merge `settling`.
 - **A review refused at CodeRabbit's limit counts as answered**, since
-  `AGENTS.md` rule 10 forbids asking again. A skipped CodeRabbit check
+  `AGENTS.md` rule 10 forbids asking again, also after a push writes
+  "skipped" over that word (seen on this pull request). A skipped CodeRabbit check
   alone is not "a check reported": it shows before the code's own.
 - **The first `ready` of a pull request wakes the conductor too**: one
   never seen counts as not ready.
