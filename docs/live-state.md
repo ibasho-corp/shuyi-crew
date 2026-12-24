@@ -354,6 +354,14 @@ in the command names. A `git merge` that commits at once claims nothing:
 the paths of the branch it touches were claimed by the branch's own
 commits.
 
+**A path that holds a shell's character** (`$`, a backtick, `%NAME%`;
+tickets 0128 and 0154) is claimed when a file of the worktree is named
+so: in its index, on its disk, ignored or not, or in `HEAD`. Git says,
+given the path literally. Any other is a word no shell expanded: the
+claim is refused, exit 3, naming it, and a run's next claim lets go of
+one an older version stored, unless a worktree of the clone or the
+run's history has a file so named.
+
 A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's
@@ -823,6 +831,14 @@ run's (a command that lists a resource whatever it is given names none
 of them). A `work-report.json` at a worktree's root, where a brief
 before ticket 0137 had each worker write its report, and a nested
 repository are left out.
+
+While a merge is in progress (`MERGE_HEAD` exists), a path staged as the
+merged branch has it, its content and its file mode, and not changed
+since in the worktree, isn't one of the run's changes (ticket 0201), as
+it isn't one the commit claims: a run stopped on a conflict overlaps
+nobody on what the merge brought in. Its own change on top of the merge,
+staged or not, a path merged from both sides and one still in conflict
+count.
 
 Two runs changing one resource is an `overlap` event naming both
 branches and the shared `resources`; of them, `uncommitted` lists those

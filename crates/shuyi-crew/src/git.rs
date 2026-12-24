@@ -1,7 +1,8 @@
 //! Running git in a worktree, for the few questions the live state asks
 //! it. A failure is an error naming the command and git's reason. A
 //! network call (`push`, `fetch`, `ls-remote`) runs under the network
-//! deadline (ticket 0024, [`crate::deadline`]).
+//! deadline (ticket 0024, [`crate::deadline`]), and a push that runs the
+//! project's pre-push hook under its own (ticket 0198).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,25 +35,102 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<Output, String> {
 }
 
 /// Runs `git`, a [`command`] given `args`, to its end: a network call
-/// ([`is_network`]) for at most the network deadline, then stopped with
+/// ([`is_network`]) for at most its deadline ([`limit`]), then stopped with
 /// [`deadline::timed_out`]'s error naming it; any other call as it goes.
 /// Every git this crate starts ends here.
 pub fn finish(git: &mut Command, args: &[&str]) -> Result<Output, String> {
-    if is_network(args) {
-        let secs = deadline::get().network_git;
-        deadline::output(git, secs, &format!("`git {}`", args.join(" ")))
-    } else {
-        git.output().map_err(|e| format!("`git` didn't run: {e}"))
+    let dir = git.get_current_dir().map(Path::to_path_buf);
+    let has_hook = || pre_push_hook(dir.as_deref().unwrap_or_else(|| Path::new(".")));
+    let name = format!("`git {}`", args.join(" "));
+    match limit(args, has_hook) {
+        Limit::Unbounded => git.output().map_err(|e| format!("`git` didn't run: {e}")),
+        Limit::Network => deadline::output(git, deadline::get().network_git, &name).map_err(|e| {
+            if is_push(args) && deadline::is_timed_out(&e) {
+                format!("{e} (its limit is `deadlines.network_git_secs`)")
+            } else {
+                e
+            }
+        }),
+        Limit::Hooked => deadline::hooked_push(git, &name),
     }
+}
+
+/// What bounds a git call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Limit {
+    /// It reaches no remote: nothing.
+    Unbounded,
+    /// `deadlines.network_git_secs`.
+    Network,
+    /// A push that runs the project's pre-push hook: `deadlines.push_secs`.
+    Hooked,
+}
+
+/// What bounds `git args`: the one place that decides it (ticket 0198). A
+/// push skips the hooks (`--no-verify`) or is [`Limit::Hooked`] wherever
+/// `has_hook` says the clone has one, so none runs a hook under the short
+/// deadline.
+fn limit(args: &[&str], has_hook: impl FnOnce() -> bool) -> Limit {
+    if !is_network(args) {
+        Limit::Unbounded
+    } else if is_push(args) && !args.contains(&"--no-verify") && has_hook() {
+        Limit::Hooked
+    } else {
+        Limit::Network
+    }
+}
+
+/// Whether a push from `dir` runs a pre-push hook, by git's own answer:
+/// `git hook list`, or, for a git without it, the file where git says its
+/// hooks are (`core.hooksPath` counts). When git can't say, it may.
+fn pre_push_hook(dir: &Path) -> bool {
+    match run(dir, &["hook", "list", "pre-push"]).map(|o| o.status.code()) {
+        Ok(Some(0)) => return true,
+        Ok(Some(1)) => return false,
+        _ => {}
+    }
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "hooks/pre-push",
+    ];
+    text(dir, &args).map_or(true, |path| runs_as_hook(Path::new(&path)))
+}
+
+/// Whether git runs the file at `path` as a hook: on Unix it ignores one
+/// that isn't executable.
+fn runs_as_hook(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// `git args` past any `-c <name>=<value>`: its subcommand first.
+fn subcommand<'a, 'b>(args: &'a [&'b str]) -> &'a [&'b str] {
+    let mut rest = args;
+    while let ["-c", _, tail @ ..] = rest {
+        rest = tail;
+    }
+    rest
+}
+
+/// Whether `git args` is a push.
+fn is_push(args: &[&str]) -> bool {
+    subcommand(args).first() == Some(&"push")
 }
 
 /// Whether `git args` reaches a remote: its subcommand, past any `-c
 /// <name>=<value>`, is one that talks to one.
 pub fn is_network(args: &[&str]) -> bool {
-    let mut rest = args;
-    while let ["-c", _, tail @ ..] = rest {
-        rest = tail;
-    }
+    let rest = subcommand(args);
     matches!(
         rest.first(),
         Some(&("push" | "fetch" | "ls-remote" | "pull" | "clone"))
@@ -696,6 +774,119 @@ mod tests {
         ] {
             assert!(!is_network(args), "{args:?}");
         }
+    }
+
+    #[test]
+    fn a_push_skips_the_hooks_or_has_time_for_them() {
+        let bound = |args: &[&str], hook| limit(args, || hook);
+        for push in [
+            &["push", "--quiet", "origin", "a:b"][..],
+            &["-c", "push.default=simple", "push", "origin", "a"],
+        ] {
+            assert_eq!(bound(push, true), Limit::Hooked, "{push:?}");
+            assert_eq!(bound(push, false), Limit::Network, "{push:?}");
+        }
+        let skips = ["push", "--no-verify", "origin", "a:b"];
+        assert_eq!(bound(&skips, true), Limit::Network);
+        assert_eq!(bound(&["fetch", "origin"], true), Limit::Network);
+        assert_eq!(bound(&["status"], true), Limit::Unbounded);
+    }
+
+    // Ticket 0198: git says where the hooks are.
+    #[test]
+    fn a_pre_push_hook_is_found_where_git_looks_for_it() {
+        let dir = repository("pre-push-hook");
+        ok(&dir, &["init", "--quiet"]);
+        let hooks = dir.join("elsewhere");
+        std::fs::create_dir_all(&hooks).unwrap_or_else(|e| panic!("{e}"));
+        ok(
+            &dir,
+            &["config", "core.hooksPath", &hooks.to_string_lossy()],
+        );
+        assert!(!pre_push_hook(&dir));
+        let hook = hooks.join("pre-push");
+        assert!(!runs_as_hook(&hook));
+        std::fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            // Git ignores one that isn't executable.
+            assert!(!runs_as_hook(&hook) && !pre_push_hook(&dir));
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert!(runs_as_hook(&hook) && pre_push_hook(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The string literals of the innermost `[...]` around `at` in `text`,
+    /// if `at` is in one.
+    fn list_around(text: &str, at: usize) -> Option<Vec<&str>> {
+        let (mut depth, mut open) = (0, None);
+        for (i, c) in text[..at].char_indices().rev() {
+            match c {
+                ']' => depth += 1,
+                '[' if depth == 0 => {
+                    open = Some(i);
+                    break;
+                }
+                '[' => depth -= 1,
+                ';' | '{' if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        let list = &text[open? + 1..];
+        let list = &list[..list.find(']')?];
+        Some(list.split('"').skip(1).step_by(2).collect())
+    }
+
+    // Guard of ticket 0198: a push that runs the project's hook under the
+    // network deadline is stopped while the hook still works. Each push
+    // written in the crate is one `limit` knows as a push, and every git is
+    // run by `finish`, which asks it (`claim.rs`'s one is a fetch).
+    #[test]
+    fn every_push_of_the_crate_skips_the_hooks_or_runs_under_push_secs() {
+        let src = here().join("src");
+        let (mut pushes, mut found) = (0, Vec::new());
+        for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
+            let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
+            if path.extension().is_none_or(|e| e != "rs") || path.ends_with("git.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("source reads: {e}"))
+                .replace("\r\n", "\n");
+            // What ships: up to the tests.
+            let text = text
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or_default();
+            let place = |at: usize| format!("{}:{}", path.display(), text[..at].lines().count());
+            for (at, _) in text.match_indices("\"push\"") {
+                let Some(args) = list_around(text, at) else {
+                    continue;
+                };
+                pushes += 1;
+                let bound = limit(&args, || true);
+                let skips = args.contains(&"--no-verify") && bound == Limit::Network;
+                if bound != Limit::Hooked && !skips {
+                    found.push(format!("{}: {args:?} is {bound:?}", place(at)));
+                }
+            }
+            for (at, _) in text.match_indices("git::command(") {
+                let before = text[..at].trim_end();
+                let fetch = before.ends_with("deadline::output(") && path.ends_with("claim.rs");
+                if !before.ends_with("git::finish(") && !fetch {
+                    found.push(format!("{}: not run by `git::finish`", place(at)));
+                }
+            }
+        }
+        assert!(pushes >= 3, "the pushes weren't found: {pushes}");
+        assert!(
+            found.is_empty(),
+            "a push that may run the project's hook under the network deadline (ticket 0198): \
+             run it with `git::run` or `git::finish`, `push` its subcommand: {found:#?}"
+        );
     }
 
     // Guard of ticket 0033: a read that takes `index.lock` makes another

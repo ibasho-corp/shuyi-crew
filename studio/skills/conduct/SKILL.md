@@ -8,6 +8,8 @@ description: Conduct waves of ready tickets from one chat — plan, start one fr
 **Goal:** land every ready item the plan offers, each by a fresh worker
 of its own, without the chat holding anything the journal doesn't.
 
+The user may call this chat the "main chat": it means the conductor.
+
 **You only start tracks** (ticket 0089): you plan, start a worker per
 item, record each one's handle, and read the journal. What needs the
 user and what goes wrong are each owned by a live session, which the
@@ -62,6 +64,10 @@ the conducting, so it stays fast and its compactions are rare:
   doesn't answer; **reading any large output** (a failed command's log,
   a long report, a diff, a CI log); **a retro's or end report's long
   parts**. The rule is "off unless listed", not "on unless heavy".
+- **A standing rule the user gives in chat is work too** (ticket 0135):
+  it goes into the repository by a ticket, written off the thread as
+  above, to a check, a hook, a mod or guarded text, in that order, and
+  never only into an agent's memory.
 - **Prose only.** Every `shuyi-crew` call in a wake turn is its prose
   form (`--prose`, or `status --pane` with no `--json`): a few lines, no
   JSON, journal lines, diffs, logs or help text. Past its bound a
@@ -196,6 +202,11 @@ degrades to the CLI's own check, never to no check.
    and the watcher after the course's event, which its first line
    names). Read [`references/course.md`](references/course.md) once the
    watcher runs.
+   **A course for a release takes only that release's kind of change**
+   (ticket 0164), unless the project's own rules differ: polish and fixes
+   ship in a patch release, features in a minor, breaking changes in a
+   major. A polish or fix found while it runs goes under the next patch
+   release, not into the course, unless it blocks the release.
    **The user adds a ticket while the course runs** (ticket 0120): add
    it, never set the course again. A sub-agent writes it, off the thread
    ([`references/off-thread.md`](references/off-thread.md), *A ticket the

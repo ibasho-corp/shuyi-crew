@@ -324,13 +324,13 @@
       }
     },
     "push-main": {
-      "description": "The local main's commit `commit` pushed to origin: `started` before git runs (the floor answer used, under the journal's lock), then `pushed`, or `failed` and `why`.",
+      "description": "The local main's commit `commit` pushed to origin: `started` before git runs (the floor answer used, under the journal's lock), then `pushed`, `failed` and `why`, or `unknown` and `why`: the push reported a failure and origin couldn't be read, so it may have arrived (ticket 0198).",
       "required": ["kind", "commit", "target", "state", "why"],
       "properties": {
         "kind": { "const": "push-main" },
         "commit": { "type": "string" },
         "target": { "type": "string", "description": "The branch pushed: a push of it uses only the floor answers for it." },
-        "state": { "enum": ["started", "pushed", "failed"] },
+        "state": { "enum": ["started", "pushed", "failed", "unknown"] },
         "why": { "type": ["string", "null"] }
       }
     },

@@ -28,7 +28,7 @@ usage:
       for the PR's head: with --base (CI) an error, else a warning. A
       ticket it adds that its finished tickets alone unblock needs a
       **Ready on landing:** line, and each finished ticket's Follow-ups
-      items start with an id or a placeholder (`?<slug>`). In the
+      items start with a written ticket's id, or say none. In the
       repository it also checks CHANGELOG.md: a section `## X.Y.Z` whose tag
       vX.Y.Z exists reads as it did at that tag, and `## Unreleased` comes
       first while the newest section is tagged
@@ -47,6 +47,9 @@ usage:
   cargo xtask tickets footprint <NNNN> [--dir <tickets dir>]
       the ticket's `**Touches:**` paths and the exclusive resources they
       write, as footprint v1 JSON: this repository's `footprint`
+  cargo xtask tickets item <NNNN> [--dir <tickets dir>]
+      the ticket's text and acceptance boxes, as item v1 JSON: this
+      repository's `context.item`
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
@@ -81,18 +84,20 @@ usage:
       t<NNNN>-<slug> from origin/main with `status: in-progress` committed
       with a claim token, or that commit on this worktree's own t<NNNN>-*
       branch while the ticket is still `todo` on it (a branch a
-      conductor's step made, 0129). --named (a ticket the user named) skips the
+      conductor's step made, 0129) or on its branch of any name that
+      carries the ticket (a given branch, 0149). --named (a ticket the user named) skips the
       origin and PR checks and resumes on origin's branch
   cargo xtask ticket taken <NNNN>
       `taken: origin/<branch>` or `in review: #<n>` (exit 3) when origin
-      has a branch t<NNNN>-* (as last fetched) or an open PR is titled
+      has a branch t<NNNN>-*, or one with the ticket in progress on it
+      (as last fetched), or an open PR is titled
       [NNNN], unless that branch is checked out in a worktree of this
       clone; else `free`. Without `gh`, the PRs go unchecked, with a
       warning (the conduct skill's step 3, ticket 0078)
   cargo xtask ticket claim <NNNN>
       the claiming push, after AGENTS.md rule 9's checks: creates this
       worktree's ticket branch on origin only if origin has none of its
-      name; `claimed <branch>`, or `taken by <what>` (exit 3)
+      name, or fast-forwards the one it builds on; `claimed <branch>`, or `taken by <what>` (exit 3)
   cargo xtask ticket done <NNNN> [--date <YYYY-MM-DD>]
       `status: done`, `completed:` (today, UTC), `git mv` into
       tickets/done/, then the ticket lint on this worktree's tickets/
@@ -466,6 +471,9 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["footprint", id] if is_id(id) => tickets::footprint(&dir, &root, id)
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
+        ["item", id] if is_id(id) => {
+            tickets::item(&dir, id).map(|a| (vec![a.value.to_string()], a.warnings, true))
+        }
         ["resources"] => {
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)

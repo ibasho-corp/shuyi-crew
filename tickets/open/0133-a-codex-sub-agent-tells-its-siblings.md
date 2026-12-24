@@ -1,17 +1,22 @@
 ---
 id: "0133"
-title: "A Codex sub-agent tells the other runs of its course what it starts on: by Codex's own messaging if a sibling can be reached by the journaled handle, through the journal if not, and harnesses.ron says which"
+title: "Parked: A Codex sub-agent tells the other runs of its course what it starts on: by Codex's own messaging if a sibling can be reached by the journaled handle, through the journal if not, and harnesses.ron says which"
 type: feature
-milestone: "0.4.0"
+milestone: Later
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: blocked
 blocked_by: ["0048"]
 nick_input: setup
 completed:
 ---
 
 # 0133 — A Codex sub-agent tells its siblings
+
+> **Parked** (Nick, 2026-12-23, 0164): the Claude desktop app comes first,
+> and it is Codex work only. Nobody starts it until Nick
+> unparks it, which sets `status: todo` and a release's milestone and drops
+> `Parked:` from the title.
 
 ## Context
 
