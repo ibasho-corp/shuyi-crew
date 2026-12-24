@@ -16,13 +16,19 @@ repository's own tickets shows the need.
   review code and doesn't want technical questions.
 - **The coding agent** decides everything technical.
 
+**Main chat** is Nick's word for the conductor: the chat that runs a
+course with the `conduct` skill.
+
 ## Rules
 
 1. **One ticket = one branch = one PR**, worked from `tickets/open/`
    with the `work-ticket` skill. The PR moves the ticket to
    `tickets/done/`.
 2. **No unticketed work.** Found something else to do? Write a ticket
-   (`write-ticket` skill).
+   (`write-ticket` skill). A standing rule Nick gives in chat is work
+   too: it goes into the repository by a ticket, to a check, a hook, a
+   mod or guarded text, in that order, and never only into an agent's
+   memory (ticket 0135).
 3. **Parked stays parked.** A ticket whose title starts with `Parked:`
    is not started until Nick unparks it.
 4. **It knows no game and no engine.** No dependency on any crate of

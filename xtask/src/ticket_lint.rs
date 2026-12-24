@@ -20,7 +20,8 @@
 //! whose id is new needs that id reserved for it by `cargo xtask next-id`.
 //! [`landing`] is ticket 0079's: a ticket the PR adds that is ready only
 //! because the PR finished its blockers says so, and the `Follow-ups:` of
-//! a ticket the PR finishes name what they leave.
+//! a ticket the PR finishes name what they leave, each by the id of a
+//! written ticket (ticket 0135).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -373,9 +374,10 @@ pub const READY_ON_LANDING: &str = "**Ready on landing:**";
 /// - **Follow-ups that name what they leave.** Each ticket in `done/`
 ///   that isn't done on the base (moved there, or added there, by the PR)
 ///   has a `Follow-ups:` line whose every item starts with an id
-///   (`NNNN`, `engine#NNNN`, `game#NNNN`) or a blocker not yet a ticket
-///   ([`placeholder`]), or that says `none`. Done tickets already on the
-///   base aren't read.
+///   (`NNNN`, a ticket in `open/` or `done/`; `engine#NNNN`;
+///   `game#NNNN`), or that says `none`. A [`placeholder`] is refused:
+///   nothing reads a done ticket's notes again (ticket 0135). Done
+///   tickets already on the base aren't read.
 ///
 /// A file that can't be read is [`lint`]'s error, not this one's.
 pub fn landing(tickets: &Path, base: &[String]) -> Vec<String> {
@@ -397,12 +399,13 @@ pub fn landing(tickets: &Path, base: &[String]) -> Vec<String> {
         .filter(|t| t.done && !base_done.contains(&id_of(t)))
         .map(id_of)
         .collect();
+    let written: BTreeSet<String> = read.iter().map(id_of).collect();
     let mut errors = Vec::new();
     for ticket in &read {
         let id = id_of(ticket);
         if ticket.done {
             if finished.contains(&id) {
-                check_follow_ups(ticket, &mut errors);
+                check_follow_ups(ticket, &written, &mut errors);
             }
             continue;
         }
@@ -447,10 +450,11 @@ fn context_has(body: &str, prefix: &str) -> bool {
 }
 
 /// A finished ticket's `Follow-ups:` line names what it leaves: `none`,
-/// or items that each start with an id or a placeholder. The line runs
-/// to a blank line; its list ends at its first sentence's end, so a
+/// or items that each start with the id of a written ticket (`written`
+/// holds this repository's; another's is taken by its form). The line
+/// runs to a blank line; its list ends at its first sentence's end, so a
 /// sentence after the list isn't read as items ([`follow_up_items`]).
-fn check_follow_ups(ticket: &Ticket, errors: &mut Vec<String>) {
+fn check_follow_ups(ticket: &Ticket, written: &BTreeSet<String>, errors: &mut Vec<String>) {
     let Some(text) = notes_line(&ticket.body, "Follow-ups:") else {
         // [`lint`] asks for the line.
         return;
@@ -469,17 +473,28 @@ fn check_follow_ups(ticket: &Ticket, errors: &mut Vec<String>) {
             .next()
             .unwrap_or_default();
         let token = token.trim_end_matches('-');
-        let named = is_number(token)
-            || ["engine#", "game#"]
-                .iter()
-                .any(|prefix| token.strip_prefix(prefix).is_some_and(is_number))
-            || placeholder(token).is_some();
-        if !named {
+        let name = &ticket.name;
+        if placeholder(token).is_some() {
             errors.push(format!(
-                "{}: the Follow-ups item \"{item}\" names no ticket: start each item with its \
-                 id (NNNN, engine#NNNN, game#NNNN), or `engine#?<slug>`, `game#?<slug>` or \
-                 `?<slug>` for one not yet written, or write `Follow-ups: none`",
-                ticket.name
+                "{name}: the Follow-ups item \"{item}\" is a placeholder, and nothing reads a \
+                 done ticket's notes again: write the ticket with `write-ticket` and start the \
+                 item with its id (for one Shuyi Engine or the game has yet to write, a ticket \
+                 here `blocked_by` the placeholder)"
+            ));
+        } else if is_number(token) {
+            if !written.contains(token) {
+                errors.push(format!(
+                    "{name}: the Follow-ups item \"{item}\" names {token}, no ticket in open/ or \
+                     done/: write the ticket with `write-ticket` and start the item with its id"
+                ));
+            }
+        } else if !["engine#", "game#"]
+            .iter()
+            .any(|prefix| token.strip_prefix(prefix).is_some_and(is_number))
+        {
+            errors.push(format!(
+                "{name}: the Follow-ups item \"{item}\" names no ticket: start each item with its \
+                 id (NNNN, engine#NNNN, game#NNNN), or write `Follow-ups: none`"
             ));
         }
     }

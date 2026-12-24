@@ -8,6 +8,8 @@ description: Conduct waves of ready tickets from one chat — plan, start one fr
 **Goal:** land every ready item the plan offers, each by a fresh worker
 of its own, without the chat holding anything the journal doesn't.
 
+The user may call this chat the "main chat": it means the conductor.
+
 **You only start tracks** (ticket 0089): you plan, start a worker per
 item, record each one's handle, and read the journal. What needs the
 user and what goes wrong are each owned by a live session, which the
@@ -62,6 +64,10 @@ the conducting, so it stays fast and its compactions are rare:
   doesn't answer; **reading any large output** (a failed command's log,
   a long report, a diff, a CI log); **a retro's or end report's long
   parts**. The rule is "off unless listed", not "on unless heavy".
+- **A standing rule the user gives in chat is work too** (ticket 0135):
+  it goes into the repository by a ticket, written off the thread as
+  above, to a check, a hook, a mod or guarded text, in that order, and
+  never only into an agent's memory.
 - **Prose only.** Every `shuyi-crew` call in a wake turn is its prose
   form (`--prose`, or `status --pane` with no `--json`): a few lines, no
   JSON, journal lines, diffs, logs or help text. Past its bound a
