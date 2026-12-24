@@ -15,6 +15,9 @@ section (`docs/releasing.md`).
   hook on `git commit`) leaves out each path staged as the merged branch
   has it, so it holds nobody off those files and isn't refused for a run
   that holds one.
+- `land <item> --detach` charges its read id once: the landing it starts
+  runs on that acceptance, so a read id with one use left lands detached
+  instead of being refused after the call said it started (0176).
 - Shuyi Studio's hook checks every `git commit` of a shell command, each
   in its own worktree, not only the first: a refusal for any one denies
   the command (0139).
