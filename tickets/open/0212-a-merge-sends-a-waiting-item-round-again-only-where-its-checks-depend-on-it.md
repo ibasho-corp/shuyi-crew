@@ -1,6 +1,6 @@
 ---
 id: "0212"
-title: "After a merge, a waiting pull request takes in the base and runs its CI again only on a conflict or where the merge changed a file its checks depend on, and otherwise its old checks count and its line says so"
+title: "After a merge, a waiting pull request takes in the base and runs its CI again only on a conflict or where the merge changed a file its checks depend on, and otherwise its old checks count and its line says so; and landings that run project commands at the same time on one clone are limited"
 type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
@@ -25,6 +25,13 @@ lets through an item whose checks no longer say anything.
 the verdict is `ready`, and its note says `no conflict; its checks ran
 before #161 merged and did not run again`. A conflict is `needs a fix`.
 This ticket keeps both, and adds the one exception and who acts on it.
+
+**Also here, moved out of 0211** when Nick put that one in 0.3.1, to keep
+the patch small: a limit on landings that run project commands at the
+same time. 0211 ends the queue, which also kept a machine from building
+for every item at once, and landings here failed on git's timeouts at
+100% CPU. The limit is per clone, as Shuyi Crew's state is (`AGENTS.md`
+rule 5): two projects on one machine each have their own.
 
 **Decided: the test is on paths, with git alone.** What merged is the
 change from the merge base of the item's pushed tip and the base, to the
@@ -52,7 +59,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/waiting.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/conduct.rs`, `shuyi-crew.ron`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `xtask/tests/skills.rs`, `changelog/0212.md`
+**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/tests/land.rs`, `tickets/open/0166-a-sign-off-item-is-shown-live-not-listed.md`, `crates/shuyi-crew/src/ready.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/waiting.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/tests/ready.rs`, `crates/shuyi-crew/tests/conduct.rs`, `shuyi-crew.ron`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `docs/status.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/journal-events.md`, `xtask/tests/skills.rs`, `changelog/0212.md`
 
 **In:**
 - **`land.rerun_on`**, a list of globs, empty by default; `shuyi-crew
@@ -71,6 +78,19 @@ None.
   `step` offers it under `resume`, with that line as its reason. Its
   worker runs `shuyi-crew land <item>`, which takes the base in and
   pushes (0211), and waits for the CI. Several go side by side.
+- **The slot for local work,** with `land.host_checks`. The project's
+  steps, `land.checks` and a push that runs the project's pre-push hook
+  run under a slot, a file in the store's folder locked by the system,
+  so a crash frees it. `land.local_at_once` (default 1, `check` refuses
+  0) says how many there are. Fetches, merges and the ids guard hold
+  none. A `land` that finds every slot taken waits, naming on standard
+  error whose they are; past `--wait` (480 s by default here) it exits
+  3, its last line naming `land --detach`, which waits until its turn.
+- **A queued `land` by pull request names the field:** without
+  `land.host_checks`, it says that the field lets finished items run
+  their CI side by side, if the host runs the project's checks.
+- 0166, if still open, names "the item holding the land lock"; it says
+  any green sign-off item for a project with `land.host_checks`.
 - **This repository's list:** `Cargo.toml`, `Cargo.lock`,
   `rust-toolchain.toml`, `deny.toml`, `.github/workflows/*` and
   `shuyi-crew.ron`.
@@ -82,13 +102,15 @@ None.
 - Following what a check reads, or a map of tests to files.
 - Running anything again on a project without `land.host_checks`.
 
-**Estimated size:** about 300 lines (code 120, tests 130, the rest text).
+**Estimated size:** about 500 lines (code 220, tests 210, the rest text).
 
 ## Implementation steps
 
 1. The field and the test, on its own with unit tests.
 2. The verdict's line, then `step`'s offer.
-3. The profile and the words.
+3. The slot, which stands alone: it may be split off (`tickets/README.md`,
+   *Splitting*).
+4. The profile and the words.
 
 ## Acceptance criteria
 
@@ -103,6 +125,13 @@ None.
 - [ ] After the item's `land`, its verdict no longer names that merge.
 - [ ] A commit that isn't there gives `waiting`, never `ready`.
 - [ ] `check` refuses `rerun_on` without `host_checks`.
+- [ ] Two `land`s started together never run the project's commands at
+      the same time with one slot, and do with two; both push. A killed
+      holder frees its slot.
+- [ ] A `land` past `--wait` for a slot exits 3, changes nothing and
+      names `--detach`; a detached one waits and pushes.
+- [ ] Without `host_checks`, a queued `land` by pull request names the
+      field, and nothing else of the queue changes.
 - [ ] `xtask/tests/skills.rs` fails, naming the file and 0212, when the
       conduct skill's sentence is taken out.
 - [ ] The checks in `AGENTS.md` rule 9 pass.
@@ -112,6 +141,7 @@ None.
 - `crates/shuyi-crew/tests/ready.rs`: the test's cases and the lines.
 - `crates/shuyi-crew/tests/conduct.rs`: the offer, and what isn't
   offered.
+- `crates/shuyi-crew/tests/land.rs`: the slot, and the queued message.
 - `xtask/tests/skills.rs`: the phrase.
 
 ## Completion notes

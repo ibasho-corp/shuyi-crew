@@ -1,8 +1,8 @@
 ---
 id: "0211"
 title: "Finished items run their CI side by side: on a project whose host runs its checks, land pushes each item as soon as it is finished, whatever other pull request is open, and only the merge keeps an order"
-type: feature
-milestone: "0.4.0"
+type: bug
+milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
 status: todo
@@ -51,8 +51,20 @@ the host's CI be the full check. That skips `land`'s guards (the report,
 the claims, the reserved ids), and lasts as long as the conductor
 remembers it.
 
-**A feature, for 0.4.0.** The queue works as 3704 and 0031 decided it;
-this is new behaviour with a new field, so it goes in a minor.
+**A fix, for 0.3.1.** Told that this was first in line for 0.4.0, Nick
+answered on 2026-12-23: "feels like a minor ver to me, prob 0.3.1", the
+small, patch release. The fault it fixes: finished work waits hours for
+checks that could have started at once. `land.host_checks` is only how a
+project says that they can. So it is kept to what starts a finished
+item's push, pull request and CI at once, with the rule and its guard;
+the rest is 0212's, for 0.4.0.
+
+**It goes before 0134, 0185 and 0209** where they share files (`land.rs`,
+`config.rs`, `step.rs`, the docs and the conduct skill), so that the
+0.3.1 tickets after it land side by side. Nothing in them must land
+first: 0134 frees the land lock only where an item's push holds it, 0185
+reads pull requests and not the lock, and 0209 only links `land`'s own
+program. Whichever of them is in flight merges `main` once this is in.
 
 **Decided:**
 
@@ -60,8 +72,7 @@ this is new behaviour with a new field, so it goes in a minor.
   true`, off by default. Shuyi Crew can't see a host's CI (`AGENTS.md`
   rule 4), and without one, today's serial queue is what makes each item
   green on the `main` it lands on. So a project without the field, or
-  one that lands on its local `main`, keeps today's behaviour. A queue
-  is where its absence costs, so there `land` names the field.
+  one that lands on its local `main`, keeps today's behaviour.
 - **What the land lock still protects: the merge.** A push changes only
   the item's own branch, which its lease and `lander.lock` already
   protect, so it takes no land lock. Where the user merges on the host,
@@ -71,11 +82,11 @@ this is new behaviour with a new field, so it goes in a minor.
 - **The local checks are the quick ones.** With `host_checks`, `land`
   runs `land.checks` if the project names it, and never falls back to
   `commands.checks`: the host runs those.
-- **One landing at a time runs project commands on a clone,** by
-  default. The queue also kept a machine from building for every item at
-  once, and landings here failed on git's timeouts at 100% CPU. This
-  limit is per clone, as Shuyi Crew's state is (`AGENTS.md` rule 5): two
-  projects on one machine each have their own.
+- **No limit yet on landings that run project commands at once.** The
+  queue also kept a machine from building for every item at once, and
+  landings here failed on git's timeouts at 100% CPU. What `land` still
+  runs is quick, as in the brief, and 0198 gives a push that runs a hook
+  its time. A limit is 0212's.
 
 **Either order with 0131:** 0131 has `land` merge, and says its lock is
 held until the pull request merges or closes. If 0131 is done, this
@@ -85,9 +96,7 @@ with `host_checks`; if not, 0131 builds it so.
 What a merge does to the other open pull requests' checks is 0185's
 (old checks count, and the line says so) and 0212's (the exception).
 Neither is a blocker: until 0212, a waiting item runs again when the
-host shows a conflict, as in the brief above. 0198 gives a push that
-runs a hook its deadline; 0166 names "the item holding the land lock",
-which on a project with `host_checks` becomes any green sign-off item.
+host shows a conflict, as in the brief above.
 
 An older `shuyi-crew` refuses a `shuyi-crew.ron` with a field it doesn't
 know. The engine's own file is the engine's: it sets the field when it
@@ -99,7 +108,7 @@ None. Nick decided it (Context).
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew-plan/src/land.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/waiting.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/tests/land.rs`, `crates/shuyi-crew/tests/conduct.rs`, `shuyi-crew.ron`, `docs/profiles/shuyi-engine.ron`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `AGENTS.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `.claude/skills/work-ticket/SKILL.md`, `xtask/tests/skills.rs`, `tickets/open/0166-a-sign-off-item-is-shown-live-not-listed.md`, `changelog/0211.md`
+**Touches:** `crates/shuyi-crew/src/land.rs`, `crates/shuyi-crew-plan/src/land.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/waiting.rs`, `crates/shuyi-crew/src/plan.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/tests/land.rs`, `crates/shuyi-crew/tests/conduct.rs`, `shuyi-crew.ron`, `docs/profiles/shuyi-engine.ron`, `docs/land.md`, `docs/shuyi-crew-ron.md`, `AGENTS.md`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `.claude/skills/work-ticket/SKILL.md`, `xtask/tests/skills.rs`, `changelog/0211.md`
 
 **In:**
 - **`land.host_checks: bool`**, default `false`, read from the target's
@@ -113,22 +122,11 @@ None. Nick decided it (Context).
   record its own item left there. Exit 0 and its last line say `pushed`,
   as today. An item whose branch is pushed and already has `<main>`'s
   tip pushes nothing and exits 0.
-- **The slot for local work.** The project's steps, `land.checks` and a
-  push that runs the project's pre-push hook run under a slot, a file in
-  the store's folder locked by the system, so a crash frees it.
-  `land.local_at_once` (default 1, `check` refuses 0) says how many
-  there are. Fetches, merges and the ids guard hold none. A `land` that
-  finds every slot taken waits, naming on standard error whose they are;
-  past `--wait` (480 s by default here) it exits 3, its last line
-  naming `land --detach`, which waits until its turn.
 - **Nobody waits for the land lock.** On such a project, `step`, `plan`,
   `course` and `status` never list a run as waiting for the lock: each
   run that ended `--waits lock` (an older session's) is offered under
   `resume`, all of them, within the worker limit, and before new items.
-- **Without it, today's queue,** with one line more: a `land` by pull
-  request that is queued says that `land.host_checks: true` lets
-  finished items run their CI side by side, if the host runs the
-  project's checks.
+- **Without it, today's queue,** unchanged.
 - **The brief `step` writes** (`land_line`), and `worker-brief.md`: with
   the field, the worker lands as soon as it has reported, opens its pull
   request at once, waits for its CI, and is never told to wait for the
@@ -147,11 +145,12 @@ None. Nick decided it (Context).
     CI side by side: never hold a finished item back for another's pull
     request".
 - `work-ticket`, `docs/land.md` (*Side by side*, and what the lock
-  protects in each mode) and `docs/shuyi-crew-ron.md` say it, and 0166,
-  if still open, says which item it shows on such a project.
+  protects in each mode) and `docs/shuyi-crew-ron.md` say it.
 
 **Out (do not do):**
 - What a merge does to the pull requests still open: 0185, 0212.
+- A limit on landings that run project commands at once, a queued
+  `land` that names the field, and 0166's words: 0212.
 - Merging: 0131, 0132. GitHub's own merge queue.
 - An order between pull requests: an agreed one stays a draft (0114).
 - Opening the pull request from `land`: the worker does, as today.
@@ -160,12 +159,12 @@ None. Nick decided it (Context).
   worker's memory.
 - The engine's own `shuyi-crew.ron`.
 
-**Estimated size:** about 600 lines (code 250, tests 250, the rest text).
+**Estimated size:** about 400 lines (code 150, tests 170, the rest text).
 
 ## Implementation steps
 
-1. `config.rs`: the two fields and their refusals.
-2. The slot in `store.rs`, then `land`'s steps for this mode.
+1. `config.rs`: the field and its refusal.
+2. `land`'s steps for this mode.
 3. `waiting.rs`, `plan.rs`, `step.rs`; the brief.
 4. The profiles, the rule and its guard, the docs. This repository's
    opt-in goes last: from then on `land` here runs the new path.
@@ -176,11 +175,7 @@ None. Nick decided it (Context).
       finished items land one after the other with no pull request
       merged: all three branches are on `origin`, no `land` exits 3, and
       no `land-queued` is written.
-- [ ] Two `land`s started together never run the project's commands at
-      the same time with one slot, and do with two; both push. A killed
-      holder frees its slot.
-- [ ] A `land` past `--wait` for a slot exits 3, changes nothing and
-      names `--detach`; a detached one waits and pushes.
+- [ ] Two `land`s of two items started together both push.
 - [ ] With `host_checks` and no `land.checks`, `commands.checks` aren't
       run; with `land.checks`, only that is, and its failure pushes
       nothing.
@@ -191,7 +186,7 @@ None. Nick decided it (Context).
 - [ ] Two runs that ended `--waits lock` are both offered by one `step`,
       and its prose has no "waiting" line for the lock.
 - [ ] Without the field, by pull request and on a local `main`, today's
-      `land` tests pass unchanged but for the queued message's new line.
+      `land` tests pass unchanged.
 - [ ] The brief of each mode is as in Scope.
 - [ ] `xtask/tests/skills.rs` fails, naming the file and 0211, when
       either sentence of the rule is taken out.
@@ -201,10 +196,10 @@ None. Nick decided it (Context).
 
 ## Tests required
 
-- `crates/shuyi-crew/tests/land.rs`: the first six above, on a bare
-  `origin`.
+- `crates/shuyi-crew/tests/land.rs`: the push, checks, holds and
+  merge cases above, on a bare `origin`.
 - `crates/shuyi-crew/tests/conduct.rs`: the offers and the briefs.
-- Unit: the fields and their refusals.
+- Unit: the field and its refusal.
 - `xtask/tests/skills.rs`: the two phrases, and the opt-ins.
 
 ## Completion notes
@@ -212,4 +207,5 @@ None. Nick decided it (Context).
 *(Filled in by the session that completes the ticket: what was done,
 the choices a reader wouldn't expect, notes for Nick, and always a
 `Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`.)*
+none`. A `bug` adds a `Guard:` line: what now fails if the problem comes
+back, or `Guard: none, <why>`.)*
