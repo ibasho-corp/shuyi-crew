@@ -194,7 +194,7 @@ mod tests {
     fn a_clean_worktree_goes_whole_and_one_with_changes_or_a_lock_stays() {
         let (root, worktree) = repository("clean");
         fs::write(worktree.join("left.txt"), "x").unwrap_or_else(|e| panic!("{e}"));
-        let why = remove(&root, &worktree).unwrap_err();
+        let why = remove(&root, &worktree).err().unwrap_or_default();
         assert!(why.contains("left.txt"), "{why}");
         fs::remove_file(worktree.join("left.txt")).unwrap_or_else(|e| panic!("{e}"));
         whole(&worktree);
@@ -239,7 +239,7 @@ mod tests {
         let (root, _) = repository("bare");
         let folder = root.join("left");
         fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
-        let why = remove(&root, &folder).unwrap_err();
+        let why = remove(&root, &folder).err().unwrap_or_default();
         assert!(why.contains("no `.git` file"), "{why}");
         assert!(folder.is_dir());
         done(&root);

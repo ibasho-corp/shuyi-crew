@@ -649,21 +649,21 @@ mod tests {
             ..pr("t0211", oid)
         };
         let started = [run("E1", "t0211", "a1")];
-        assert!(merged_at_tip(&started, &[at("a1", Some(99))]).is_empty());
-        assert!(undated(&started, &[at("a1", Some(99))]).is_empty());
+        assert_eq!(merged_at_tip(&started, &[at("a1", Some(99))]).len(), 0);
+        assert_eq!(undated(&started, &[at("a1", Some(99))]).len(), 0);
         assert_eq!(merged_at_tip(&started, &[at("a1", Some(100))]).len(), 1);
         // Its own merges later, at the same tip or past it.
         let both = [at("a1", Some(99)), at("a1", Some(101))];
         assert_eq!(merged_at_tip(&started, &both).len(), 1);
         let none = [at("a1", None)];
-        assert!(merged_at_tip(&started, &none).is_empty());
+        assert_eq!(merged_at_tip(&started, &none).len(), 0);
         assert_eq!(undated(&started, &none).len(), 1);
 
         let waits = [Run {
             waits: true,
             ..run("E1", "t0211", "a2")
         }];
-        assert!(unmerged(&waits, &[at("a1", Some(99))]).is_empty());
+        assert_eq!(unmerged(&waits, &[at("a1", Some(99))]).len(), 0);
         assert_eq!(unmerged(&waits, &[at("a1", Some(101))]).len(), 1);
     }
 
