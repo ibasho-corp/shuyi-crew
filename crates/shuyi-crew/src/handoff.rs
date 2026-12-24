@@ -155,6 +155,61 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// What follows the build's file name in the names [`keep_name`] makes,
+/// before the attempt.
+const KEPT: &str = ".land-";
+
+/// Keeps a second name (a hard link) for this program beside the build
+/// `crew` names at `root`, when it is that build (ticket 0209): Windows
+/// refuses to remove a running program's last name, so without it a
+/// landing's checks couldn't replace the build the landing runs from.
+/// `attempt` (`<secs>-<pid>`) makes the name unique.
+///
+/// The names earlier landings left are removed first, as a program can't
+/// remove its own last one; one still in use is skipped. A link that can't
+/// be made is said on standard error, and stops nothing. Elsewhere than on
+/// Windows a running program's file can be removed: nothing is made.
+pub fn keep_name(root: &Path, crew: &Crew, attempt: &str) {
+    if !cfg!(windows) {
+        return;
+    }
+    let build = build_path(root, crew);
+    let is_me = std::env::current_exe().is_ok_and(|me| same_file(&build, &me));
+    let (Some(folder), Some(name)) = (build.parent(), build.file_name()) else {
+        return;
+    };
+    if !is_me {
+        return;
+    }
+    let name = name.to_string_lossy();
+    for entry in std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+    {
+        if is_kept(&name, &entry.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    if let Err(e) = std::fs::hard_link(&build, folder.join(format!("{name}{KEPT}{attempt}"))) {
+        eprintln!(
+            "shuyi-crew: warning: this checkout's own build ({}) got no second name: {e}; if the \
+             checks can't replace it while it runs, bring main in, run `{}`, then land again",
+            crew.path, crew.build
+        );
+    }
+}
+
+/// Whether `file` is a name [`keep_name`] makes for the build `build`.
+fn is_kept(build: &str, file: &str) -> bool {
+    file.strip_prefix(build)
+        .and_then(|rest| rest.strip_prefix(KEPT))
+        .is_some_and(|attempt| {
+            attempt.starts_with(|c: char| c.is_ascii_digit())
+                && attempt.chars().all(|c| c.is_ascii_digit() || c == '-')
+        })
+}
+
 /// Hands this call off where the project names its own build: `Some` with
 /// the build's exit code, `None` where this program answers it.
 pub fn run(args: &[String]) -> Option<ExitCode> {
@@ -306,6 +361,26 @@ mod tests {
         }
         for words in [&["status", "--pane"][..], &["hook", "claude-code", "Stop"]] {
             assert!(!is_own(words), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_names_a_landing_makes_are_its_leftovers() {
+        let build = "shuyi-crew.exe";
+        for file in [
+            "shuyi-crew.exe.land-1798078769-67036",
+            "shuyi-crew.exe.land-1798078769-67036-2",
+        ] {
+            assert!(is_kept(build, file), "{file}");
+        }
+        for file in [
+            "shuyi-crew.exe",
+            "shuyi-crew.exe.land-",
+            "shuyi-crew.exe.land-notes.txt",
+            "shuyi-crew.pdb",
+            "other.exe.land-1798078769-67036",
+        ] {
+            assert!(!is_kept(build, file), "{file}");
         }
     }
 

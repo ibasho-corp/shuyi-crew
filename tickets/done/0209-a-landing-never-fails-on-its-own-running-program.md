@@ -5,10 +5,10 @@ type: bug
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-24
 ---
 
 # 0209 — A landing never fails because of its own running program
@@ -118,19 +118,19 @@ A suggested plan; say where order matters and why.
 
 ## Acceptance criteria
 
-- [ ] On Windows, a landing run from the build `crew.path` names passes
+- [x] On Windows, a landing run from the build `crew.path` names passes
       when its check replaces that build as cargo does: remove the
       build-folder name, write a new file there, remove the `crew.path`
       name, link it to the new file. The test fails without the link.
-- [ ] The same holds for `land --detach`, whose `detached-finish` has
+- [x] The same holds for `land --detach`, whose `detached-finish` has
       exit code 0.
-- [ ] A second landing in that worktree removes the first one's leftover
+- [x] A second landing in that worktree removes the first one's leftover
       name: one is left, not two. A file beside the build that `land`
       didn't make is untouched.
-- [ ] When the link can't be made, the landing goes on and standard
+- [x] When the link can't be made, the landing goes on and standard
       error names the reason and `crew.build`.
-- [ ] A landing in a project without `crew` makes no link.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A landing in a project without `crew` makes no link.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -144,11 +144,22 @@ A suggested plan; say where order matters and why.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+On Windows, `land` hard-links its own program beside the build as
+`<build>.land-<seconds>-<pid>`, after it holds its lock and before its
+rebase, so a queued landing makes none. It first removes the names earlier
+landings left (`handoff::keep_name`). Which build is the project's is read
+from the worktree's `shuyi-crew.ron` before the rebase, as the hand-off
+read it.
+
+- The build's folder must be one git ignores, or the link would show as a
+  change of the worktree; `docs/land.md` says so.
+- The changelog entry is `changelog/0209.md`, not `CHANGELOG.md` (0206).
+- A landing started by a build from before this ticket still has no link:
+  the first landing of an older branch can fail as 0135 did.
+
+Guard: `a_landing_whose_check_replaces_its_own_program_lands_and_leaves_one_name`
+and `a_detached_landing_whose_check_replaces_its_own_program_finishes_with_0`
+(`crates/shuyi-crew/tests/land.rs`), run on Windows by CI; without the link
+both failed with 0135's `Access is denied. (os error 5)`.
+
+Follow-ups: none
