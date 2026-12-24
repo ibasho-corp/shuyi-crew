@@ -779,6 +779,84 @@ fn an_unsure_cd_claims_nothing_and_a_failed_check_hides_no_refusal() {
     assert!(said.contains("own:rules.txt"), "{said}");
 }
 
+// Guard of ticket 0139: only a command's first commit was checked.
+#[test]
+fn every_commit_of_a_command_is_checked_in_its_own_worktree() {
+    let main = folder("two-commits/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    let c = worktree(&main, "c");
+    hold_all(&a);
+    let claimed = |branch: &str, path: &str| {
+        events_of(&main, "claim").iter().any(|e| {
+            e["branch"] == branch
+                && e["resources"].as_array().is_some_and(|r| {
+                    r.iter()
+                        .any(|r| r.as_str().is_some_and(|r| r.ends_with(&format!(":{path}"))))
+                })
+        })
+    };
+    // Each harness's hook, fed `command` from the main checkout.
+    let said = |harness: &str, command: &str| match harness {
+        "claude-code" => hook(&main, harness, "PreToolUse", &bash_in(&main, command)),
+        "codex" => {
+            let input = codex_input(&main, "Bash", command);
+            hook(&main, harness, "PreToolUse", &input)
+        }
+        _ => {
+            let input = json!({
+                "conversation_id": "s",
+                "cwd": main.to_string_lossy(),
+                "command": command,
+            });
+            hook(&main, harness, "beforeShellExecution", &input)
+        }
+    };
+    let two = "git -C ../repo-b commit -am x && git -C ../repo-c commit -am y";
+
+    // Both free: it passes, and each worktree's claim is made.
+    fs::write(b.join("free.txt"), "by b\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(c.join("sub/keep.txt"), "by c\n").unwrap_or_else(|e| panic!("{e}"));
+    for harness in HARNESSES {
+        assert_eq!(said(harness, two), "", "{harness}");
+    }
+    assert!(claimed("b", "free.txt"));
+    assert!(claimed("c", "sub/keep.txt"));
+
+    // The second on a path `a` holds: denied, the first's claim standing.
+    fs::write(b.join("first.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(c.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
+    // The first in the main checkout, or passed over: its folder unknown,
+    // missing, or its check impossible.
+    let broken = worktree(&main, "broken");
+    fs::write(broken.join("shuyi-crew.ron"), "(not ron").unwrap_or_else(|e| panic!("{e}"));
+    for command in [
+        two,
+        "git commit -am x; cd ../repo-c && git commit -am y",
+        "cd - && git commit -am x; cd ABS && git commit -am y",
+        "git -C ../nowhere commit -am x; git -C ../repo-c commit -am y",
+        "git -C ../repo-broken commit -am x; git -C ../repo-c commit -am y",
+    ] {
+        let command = command.replace("ABS", &c.to_string_lossy().replace('\\', "/"));
+        // The harnesses share the reader: each is fed the first command.
+        let harnesses = if command == two {
+            &HARNESSES[..]
+        } else {
+            &HARNESSES[..1]
+        };
+        for harness in harnesses {
+            let said = said(harness, &command);
+            assert!(is_deny(harness, &said), "{harness} {command}: {said}");
+            assert!(
+                said.contains("own:rules.txt"),
+                "{harness} {command}: {said}"
+            );
+        }
+    }
+    assert!(claimed("b", "first.rs"));
+}
+
 /// A checkout of another clone is never checked from this one: its
 /// `shuyi-crew.ron`'s commands don't run for an edit or a commit there
 /// (the review of PR #102).

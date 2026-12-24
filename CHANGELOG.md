@@ -15,6 +15,9 @@ section (`docs/releasing.md`).
   hook on `git commit`) leaves out each path staged as the merged branch
   has it, so it holds nobody off those files and isn't refused for a run
   that holds one.
+- Shuyi Studio's hook checks every `git commit` of a shell command, each
+  in its own worktree, not only the first: a refusal for any one denies
+  the command (0139).
 
 ### Shuyi Studio
 
