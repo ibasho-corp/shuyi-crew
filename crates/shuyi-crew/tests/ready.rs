@@ -1,0 +1,483 @@
+//! Whether a run's pull request can be merged (ticket 0185), on fixture
+//! projects in temporary folders: `shuyi-crew pr`, the watcher that answers
+//! for every open pull request of the course at a merge or a close, and the
+//! lines `step` and `status` say again.
+//!
+//! The project's `land.pr_ready` reads `prs.cfg` with git itself, so it
+//! prints the same on every platform; the host's lists come from a stand-in
+//! `gh` (`SHUYI_CREW_GH`) that prints `open.json` and `ended.json`. The
+//! host settling, on a fake clock, is tested in `src/ready.rs`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+const RUNS: [(&str, u32); 2] = [("0001", 159), ("0002", 161)];
+
+/// The project's `land.pr_ready`.
+const FROM_FILE: &str = "git config --file prs.cfg ready.{branch}";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    fs::write(dir.join(path), text).unwrap_or_else(|e| panic!("{path}: {e}"));
+}
+
+/// The clone of a project: its folder, and its stand-in `gh`.
+struct Project {
+    dir: PathBuf,
+    gh: PathBuf,
+}
+
+impl Project {
+    fn crew(&self, dir: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+            .args(args)
+            .current_dir(dir)
+            .env("SHUYI_CREW_GH", &self.gh)
+            .output()
+            .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"))
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.crew(&self.dir, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    }
+
+    fn pr(&self, item: &str) -> String {
+        self.ok(&["pr", item]).trim_end().to_owned()
+    }
+
+    /// The project's command says `out` of `item`'s pull request.
+    fn says(&self, item: &str, out: &str) {
+        let key = format!("ready.{}", branch(item));
+        git(&self.dir, &["config", "--file", "prs.cfg", &key, out]);
+    }
+
+    /// The host lists the pull requests of `items` as open.
+    fn open(&self, items: &[&str]) {
+        let repo = format!("{}-origin", name_of(&self.dir));
+        let list: Vec<Value> = RUNS
+            .iter()
+            .filter(|(item, _)| items.contains(item))
+            .map(|(item, n)| {
+                json!({"number": n, "url": format!("https://github.com/ready/{repo}/pull/{n}"),
+                       "state": "OPEN", "headRefName": branch(item), "headRefOid": "0",
+                       "headRepository": {"name": repo}, "headRepositoryOwner": {"login": "ready"}})
+            })
+            .collect();
+        write(&self.dir, "open.json", &json!(list).to_string());
+    }
+
+    /// The host lists these as ended: number, merged, hour.
+    fn ended(&self, ended: &[(u32, bool, u32)]) {
+        let list: Vec<Value> = ended
+            .iter()
+            .map(|(n, merged, hour)| {
+                let at = format!("2026-12-23T{hour:02}:00:00Z");
+                json!({"number": n, "closed_at": at, "merged_at": merged.then_some(&at)})
+            })
+            .collect();
+        write(&self.dir, "ended.json", &json!(list).to_string());
+    }
+
+    /// The base moves on `origin`, as a merge there moves it.
+    fn move_base(&self) {
+        git(
+            &self.dir,
+            &["commit", "--quiet", "--allow-empty", "-m", "x"],
+        );
+        git(&self.dir, &["push", "--quiet", "origin", "main"]);
+    }
+
+    fn events(&self) -> Vec<Value> {
+        let journal = self.ok(&["journal"]);
+        let line = |l: &str| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}"));
+        journal.lines().map(line).collect()
+    }
+
+    fn last(&self) -> String {
+        let last = self.events().pop().unwrap_or_default();
+        last["id"].as_str().unwrap_or("E0").to_owned()
+    }
+
+    /// What a watcher started at `after` prints before it ends by itself,
+    /// without its line for the next one.
+    fn watch(&self, after: &str) -> Vec<String> {
+        let out = self.ok(&[
+            "watch",
+            "--until-event",
+            "--every",
+            "1",
+            "--prose",
+            "--after",
+            after,
+        ]);
+        let mut lines: Vec<String> = out.lines().map(str::to_owned).collect();
+        let next = lines.pop().unwrap_or_default();
+        assert!(next.starts_with("Handled through E"), "{out}");
+        lines
+    }
+
+    /// The worker of `item` hands it back: only the merge to come.
+    fn hand_back(&self, item: &str) {
+        let out = self.crew(
+            &worktree(&self.dir, item),
+            &[
+                "journal",
+                "finish",
+                item,
+                "ended-unfinished",
+                "--waits",
+                "merge",
+                "--why",
+                "pushed",
+            ],
+        );
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+fn name_of(dir: &Path) -> String {
+    dir.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+fn branch(item: &str) -> String {
+    format!("t{item}-x")
+}
+
+fn worktree(dir: &Path, item: &str) -> PathBuf {
+    dir.with_file_name(format!("{}-{item}", name_of(dir)))
+}
+
+/// A project named `name`, its `land` fields `land`, with an `origin` and
+/// the two runs of [`RUNS`] at work, their pull requests open and ready.
+fn project(name: &str, land: &str) -> Project {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ready");
+    fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+    let dir = root.join(name);
+    let origin = root.join(format!("{name}-origin.git"));
+    for old in [
+        &dir,
+        &origin,
+        &worktree(&dir, "0001"),
+        &worktree(&dir, "0002"),
+    ] {
+        let _ = fs::remove_dir_all(old);
+    }
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    for (key, value) in [
+        ("user.name", "test"),
+        ("user.email", "test@example.invalid"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        git(&dir, &["config", key, value]);
+    }
+    let none = if cfg!(windows) {
+        "echo {\"pairs\":[]}& rem {ids}"
+    } else {
+        "echo '{\"pairs\":[]}' # {ids}"
+    };
+    write(
+        &dir,
+        "shuyi-crew.ron",
+        &format!(
+            "(\n    version: 1,\n    commands: (items: \"echo none\", items_none: Some(\"none\"), \
+             footprint: \"x {{id}}\", conflicts: {none:?}, checks: []),\n    \
+             land: (to: PullRequest, {land}),\n    deadlines: (command_secs: 20),\n)\n"
+        ),
+    );
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "start"]);
+    let at = origin.to_string_lossy().into_owned();
+    git(
+        &root,
+        &["init", "--quiet", "--bare", "--initial-branch=main", &at],
+    );
+    git(&dir, &["remote", "add", "origin", &at]);
+    git(&dir, &["push", "--quiet", "origin", "main"]);
+
+    let gh = if cfg!(windows) {
+        write(
+            &dir,
+            "gh.cmd",
+            "@echo off\r\nif \"%~1\"==\"api\" (type ended.json) else if \"%~4\"==\"open\" \
+             (type open.json) else (echo [])\r\n",
+        );
+        dir.join("gh.cmd")
+    } else {
+        write(
+            &dir,
+            "gh.sh",
+            "#!/bin/sh\nif [ \"$1\" = api ]; then cat ended.json; elif [ \"$4\" = open ]; \
+             then cat open.json; else echo '[]'; fi\n",
+        );
+        dir.join("gh.sh")
+    };
+    executable(&gh);
+    let project = Project { dir, gh };
+    for (item, _) in RUNS {
+        let at = worktree(&project.dir, item).to_string_lossy().into_owned();
+        let branch = branch(item);
+        git(
+            &project.dir,
+            &["worktree", "add", "--quiet", "-b", &branch, &at],
+        );
+        let out = project.crew(Path::new(&at), &["journal", "start", item]);
+        assert!(out.status.success(), "{out:?}");
+        project.says(item, "ready");
+    }
+    project.open(&["0001", "0002"]);
+    project.ended(&[(150, true, 1)]);
+    project
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[cfg(not(unix))]
+fn executable(_: &Path) {}
+
+/// [`project`] asking [`FROM_FILE`], both runs handed back.
+fn handed_back(name: &str) -> Project {
+    let project = project(name, &format!("pr_ready: Some({FROM_FILE:?})"));
+    for (item, _) in RUNS {
+        project.hand_back(item);
+    }
+    project
+}
+
+#[test]
+fn a_run_is_ready_only_once_its_worker_handed_it_back() {
+    let p = project("worker", &format!("pr_ready: Some({FROM_FILE:?})"));
+    assert_eq!(p.pr("0001"), "0001: waiting: its worker is still at work");
+    let ended = [
+        "journal",
+        "finish",
+        "0001",
+        "ended-unfinished",
+        "--why",
+        "x",
+    ];
+    let out = p.crew(&worktree(&p.dir, "0001"), &ended);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        p.pr("0001"),
+        "0001: waiting: its worker ended without handing it back"
+    );
+    p.hand_back("0002");
+    assert_eq!(p.pr("0002"), "0002 #161: ready");
+    // Resumed, it is at work again.
+    let again = ["journal", "start", "0002", "--session", "s-2"];
+    let out = p.crew(&worktree(&p.dir, "0002"), &again);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(p.pr("0002"), "0002: waiting: its worker is still at work");
+    let out = p.crew(&p.dir, &["pr", "0009"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+#[test]
+fn an_answer_that_is_missing_late_or_unreadable_is_never_ready() {
+    let p = handed_back("answers");
+    for (says, want) in [
+        ("pending a review", "0001 #159: waiting: a review"),
+        ("not-ready lint", "0001 #159: needs a fix: lint"),
+        ("ready old checks", "0001 #159: ready, old checks"),
+        (
+            "maybe",
+            "0001 #159: waiting: `land.pr_ready` printed `maybe`, not `ready`, `pending` or \
+             `not-ready`",
+        ),
+    ] {
+        p.says("0001", says);
+        assert_eq!(p.pr("0001"), want);
+    }
+    p.says("0001", &format!("not-ready {}", "long ".repeat(200)));
+    assert!(p.pr("0001").len() <= 300);
+    git(
+        &p.dir,
+        &["config", "--file", "prs.cfg", "--unset", "ready.t0001-x"],
+    );
+    let failed = p.pr("0001");
+    assert!(
+        failed.starts_with("0001 #159: waiting: `land.pr_ready` failed"),
+        "{failed}"
+    );
+
+    let none = project("no-command", "main: \"main\"");
+    none.hand_back("0001");
+    assert_eq!(
+        none.pr("0001"),
+        "0001: waiting: shuyi-crew.ron names no `land.pr_ready` to ask"
+    );
+
+    let slow = "git -c alias.wait=\"!sleep 30 #\" wait {branch}";
+    let late = project("late", &format!("pr_ready: Some({slow:?})"));
+    late.hand_back("0001");
+    let ron = fs::read_to_string(late.dir.join("shuyi-crew.ron")).unwrap_or_default();
+    let ron = ron.replace("command_secs: 20", "command_secs: 3");
+    write(&late.dir, "shuyi-crew.ron", &ron);
+    let said = late.pr("0001");
+    assert!(
+        said.contains("waiting: ") && said.contains("timed out"),
+        "{said}"
+    );
+}
+
+/// 2026-12-21: a green pull request handed back, a review asked for with
+/// no status showing yet, then its status pending.
+#[test]
+fn a_review_asked_for_turns_it_back_and_the_watcher_says_so_once() {
+    let p = handed_back("review");
+    p.open(&["0001"]);
+    assert_eq!(p.watch(&p.last()), ["0001 #159: ready"]);
+    assert_eq!(p.pr("0001"), "0001 #159: ready");
+    p.says("0001", "pending a review was asked for");
+    let after = p.last();
+    let turned = ["0001 #159: waiting: a review was asked for"];
+    assert_eq!(p.pr("0001"), turned[0]);
+    assert_eq!(p.watch(&after), turned);
+    let count = p.events().len();
+    p.says("0001", "pending checks still running: CodeRabbit");
+    assert!(p.pr("0001").contains("waiting: checks"));
+    // Another turn is the next thing heard: the change between said nothing.
+    p.says("0001", "ready");
+    assert_eq!(p.watch(&p.last()), ["0001 #159: ready"]);
+    assert_eq!(p.events().len(), count + 1);
+}
+
+/// 2026-12-23: one of two ready pull requests merges, the other stays
+/// ready, and the watcher says so by itself.
+#[test]
+fn a_merge_ends_the_watcher_with_a_line_for_the_other_pull_request() {
+    let p = handed_back("still-ready");
+    let both = ["0001 #159: ready", "0002 #161: ready"];
+    assert_eq!(p.watch(&p.last()), both);
+    let after = p.last();
+    p.open(&["0001"]);
+    p.ended(&[(161, true, 2), (150, true, 1)]);
+    p.move_base();
+    assert_eq!(p.watch(&after), ["#161 merged", "0001 #159: ready"]);
+    // Off the course, and closed unmerged.
+    let after = p.last();
+    p.ended(&[(7, false, 3), (161, true, 2)]);
+    assert_eq!(p.watch(&after), ["#7 closed", "0001 #159: ready"]);
+}
+
+/// The watcher is stopped after the merge, before it printed.
+#[test]
+fn a_restart_between_the_merge_and_the_report_loses_nothing() {
+    let p = handed_back("restart");
+    p.watch(&p.last());
+    let after = p.last();
+    p.open(&["0001"]);
+    p.ended(&[(161, true, 2)]);
+    p.move_base();
+    p.says("0001", "ready no conflict");
+    let want = "0001 #159: ready, no conflict";
+
+    let status = p.ok(&["status"]);
+    assert!(
+        status.contains(&format!("pr           {want}\n")),
+        "{status}"
+    );
+    let json: Value =
+        serde_json::from_str(&p.ok(&["status", "--json"])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        json["prs"],
+        json!([{"item": "0001", "verdict": "ready", "line": want}])
+    );
+    valid("status", &json);
+    // Again with nothing changed since, and under the smallest budget.
+    let digest = json["digest"].as_str().unwrap_or_default().to_owned();
+    let same: Value = serde_json::from_str(&p.ok(&["status", "--json", "--since", &digest]))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(same["unchanged"], true, "{same}");
+    assert_eq!(same["prs"][0]["line"], want, "{same}");
+    valid("status", &same);
+    let tight = p.ok(&["status", "--budget", "1024"]);
+    assert!(tight.contains(want), "{tight}");
+
+    let step = p.ok(&["step", "--harness", "claude-code"]);
+    let step: Value = serde_json::from_str(&step).unwrap_or_else(|e| panic!("{e}: {step}"));
+    assert_eq!(step["prs"][0]["line"], want, "{step}");
+    valid("step", &step);
+    let prose = p.ok(&["step", "--harness", "claude-code", "--prose"]);
+    assert!(prose.trim_end().ends_with(want), "{prose}");
+
+    // A new watcher reports at once; and one that is asked for the same
+    // events again, the report journaled but never read, prints it again.
+    let report = ["#161 merged", want];
+    assert_eq!(p.watch(&after), report);
+    let count = p.events().len();
+    assert_eq!(p.watch(&after), report);
+    assert_eq!(p.events().len(), count);
+}
+
+/// On a merge's wake the lines are printed once, not again by the step the
+/// watcher runs.
+#[test]
+fn the_watchers_step_doesnt_say_the_lines_again() {
+    let p = handed_back("once");
+    let after = p.last();
+    let args = ["watch", "--until-event", "--every", "1", "--after", &after];
+    let prose = p.ok(&[&args[..], &["--harness", "claude-code", "--prose"]].concat());
+    assert_eq!(prose.matches("0001 #159: ready").count(), 1, "{prose}");
+}
+
+/// Without a host that lists pull requests, the project's `land.pr_state`
+/// says which are open, and a moved base has no name.
+#[test]
+fn a_host_that_cant_be_listed_still_answers_for_a_moved_base() {
+    let land = format!(
+        "pr_ready: Some({FROM_FILE:?}), \
+         pr_state: Some(\"git config --file prs.cfg state.{{branch}}\")"
+    );
+    let mut p = project("unlisted", &land);
+    p.gh = p.dir.join("no-such-gh");
+    for (item, state) in [("0001", "open"), ("0002", "open")] {
+        p.hand_back(item);
+        let key = format!("state.{}", branch(item));
+        git(&p.dir, &["config", "--file", "prs.cfg", &key, state]);
+    }
+    assert_eq!(p.watch(&p.last()), ["0001: ready", "0002: ready"]);
+    let after = p.last();
+    git(
+        &p.dir,
+        &["config", "--file", "prs.cfg", "state.t0002-x", "closed"],
+    );
+    p.move_base();
+    assert_eq!(p.watch(&after), ["the base moved", "0001: ready"]);
+}
+
+/// `answer` is what its schema file says.
+fn valid(command: &str, answer: &Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("schemas")
+        .join(format!("{command}.v1.json"));
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let schema: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator
+        .iter_errors(answer)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(errors.is_empty(), "{errors:#?}\n{answer}");
+}

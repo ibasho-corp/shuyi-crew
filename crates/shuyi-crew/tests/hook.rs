@@ -2724,14 +2724,19 @@ fn journaled_of_b(main: &Path) -> Vec<Value> {
 
 #[test]
 fn a_merges_commit_claims_the_resolved_path_and_none_the_merge_brought() {
-    for (name, direct) in [("hook", false), ("staged", true)] {
+    for (name, command) in [
+        ("hook", Some("git commit --no-edit")),
+        // It commits the same index (ticket 0200).
+        ("continue", Some("git merge --continue")),
+        ("staged", None),
+    ] {
         let (main, b) = stopped_merge(name);
         resolve(&b, "free, by both\n");
-        if direct {
+        if let Some(command) = command {
+            assert_eq!(said_to(&b, command), "");
+        } else {
             let out = crew(&b, &["claim", "--staged"]);
             assert!(out.status.success(), "{out:?}");
-        } else {
-            assert_eq!(said_to(&b, "git commit --no-edit"), "");
         }
         let own = journaled_of_b(&main);
         assert_eq!(own.len(), 1, "{own:#?}");
@@ -2790,6 +2795,42 @@ fn a_merge_still_refuses_the_branchs_own_change_to_a_held_path() {
     assert!(is_deny("claude-code", &said), "{said}");
     let out = crew(&b, &["claim", "--staged"]);
     assert_eq!(out.status.code(), Some(3), "{out:?}");
+}
+
+/// `git merge --continue` commits the index as `git commit` does; an
+/// abort and a merge of a branch claim nothing (ticket 0200).
+#[test]
+fn a_merge_continued_over_a_held_path_is_denied_and_an_abort_claims_nothing() {
+    let main = folder("merge-continue-held/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    hold_all(&a);
+    // Both sides change `rules.txt`, which `a` holds: the conflict is in it.
+    fs::write(main.join("rules.txt"), "one, by main\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&main, &["commit", "--quiet", "-am", "main's own"]);
+    fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["commit", "--quiet", "-am", "b's own"]);
+    let out = Command::new("git")
+        .args(["merge", "--quiet", "main"])
+        .current_dir(&b)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert_eq!(out.status.code(), Some(1), "a conflict: {out:?}");
+    fs::write(b.join("rules.txt"), "one, by both\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    for command in ["git merge --abort", "git merge main"] {
+        assert_eq!(said_to(&b, command), "", "{command}");
+    }
+    for command in [
+        "git merge --continue",
+        "git add rules.txt && GIT_EDITOR=true git merge --continue",
+    ] {
+        let said = said_to(&b, command);
+        assert!(is_deny("claude-code", &said), "{command}: {said}");
+    }
+    let own = journaled_of_b(&main);
+    assert!(own.iter().all(|e| e["kind"] != "claim"), "{own:#?}");
 }
 
 #[test]

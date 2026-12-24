@@ -163,6 +163,7 @@
         "schema": { "const": "shuyi-crew/status/v1" },
         "digest": { "$ref": "#/$defs/digest" },
         "unchanged": { "const": true },
+        "prs": { "$ref": "#/$defs/answer/properties/prs" },
         "clock": { "$ref": "#/$defs/clock" }
       }
     },
@@ -279,6 +280,20 @@
               }
             }
           ]
+        },
+        "prs": {
+          "description": "Whether each open pull request of the course can be merged, read with this answer (ticket 0185), as `shuyi-crew pr` says it; left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item", "verdict", "line"],
+            "properties": {
+              "item": { "type": "string" },
+              "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
+              "line": { "type": "string", "maxLength": 300 }
+            }
+          }
         },
         "running": {
           "type": "array",

@@ -51,7 +51,9 @@ sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
      `work-ticket` skips a ticket whose line overlaps one in flight.
      Without it, an overlap can only be a `blocked_by`, which serializes
      the tickets, or nothing, which leaves the collision for the PR. Name
-     specific files: a broad glob collides with everything. It is an
+     specific files: a broad glob collides with everything. A changelog
+     entry is the ticket's own `changelog/<NNNN>.md`, never
+     `CHANGELOG.md`, which only a release names (0206). It is an
      estimate; the worker's report (3708) compares the actual footprint
      with it;
    - **Implementation steps**: a suggested plan, not a contract. The

@@ -94,6 +94,11 @@ on standard error and exits 0, doing nothing, but those that need none:
         // a pushed land lock runs it; without it, only origin is read
         // (docs/land.md, *The stale-lock rule*). Only by pull request.
         pr_state: Option<String>,
+        // Whether the pull request of the branch `{branch}` can be merged
+        // now (*The verdict of a pull request*, below; ticket 0185). Named,
+        // the watcher, `step` and `status` answer for the course's open
+        // pull requests; left out, `shuyi-crew pr` never says `ready`.
+        pr_ready: Option<String>,
     ),
     // The ids the project numbers, each reserved before it is used
     // (docs/ids.md): `shuyi-crew id`, and `land`'s guard. Left out, the
@@ -156,7 +161,8 @@ What the program checks when it reads the file:
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
-  given, has `{block}`, `land.pr_state`, when given, `{branch}`, and
+  given, has `{block}`, `land.pr_state` and `land.pr_ready`, when given,
+  `{branch}`, and
   `context.item`, when given, `{id}`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
@@ -226,6 +232,7 @@ line (ticket 0018).
 | `shuyi-crew claim --check <path>...` | `resources` | as `claim` | whether a claim would be granted, claiming nothing ([`live-state.md`](live-state.md)) |
 | `shuyi-crew announce <item> --me <session> --sessions <file>\|- [--json]` | `footprint`, `{id}` the item; then `sessions` once for each repository with sessions in its worktrees, the sessions on its standard input as JSON, `sessions` v1 | `footprint`: JSON; `sessions`: JSON, `session-items` v1 ([`announce.md`](announce.md)) | the `[shuyi-intent]` message, the sessions to tell, each left out with why, and the `Coordinated:` lines; `--json`, [`schemas/announce.v1.json`](schemas/announce.v1.json) |
 | `shuyi-crew announce --step` | nothing | | the step a project's `work-ticket` follows to announce; needs no `shuyi-crew.ron` |
+| `shuyi-crew pr <item>` | `land.pr_ready`, `{branch}` the run's branch; nothing while its worker is at work | *The verdict of a pull request*, below | one line, at most 300 bytes: the item, its pull request, and `ready` (with the command's note), `waiting: <on what>` or `needs a fix: <what>` |
 | `shuyi-crew checks` | each of `checks`, `{jobs}` the machine's cores (one session builds), its output shown | exit codes only | `pass  <line>` or `fail  <line>  (exited with N)` for each; exit 1 when one failed |
 | `shuyi-crew init game` | nothing | | writes a game's `shuyi-crew.ron` naming Shuyi Crew's own game commands, and its `work/` and `decisions/` folders; needs no `shuyi-crew.ron`, and refuses (exit 1, writing nothing) when one is there ([`game-items.md`](game-items.md), ticket 0111) |
 
@@ -241,6 +248,39 @@ command, each path is its own resource and none is exclusive, so a claim
 is never refused, but while another branch holds a `path:` resource
 exclusively, which only an older version could claim
 ([`live-state.md`](live-state.md)).
+
+### The verdict of a pull request
+
+`land.pr_ready` (ticket 0185) prints, on its first line, one word and a
+reason:
+
+| Word | Means | The reason |
+|---|---|---|
+| `ready` | it can be merged now | a note to pass on, or nothing |
+| `pending` | it waits, and nobody has to do anything | on what |
+| `not-ready` | it needs a fix | which |
+
+A `pending` that waits on nothing but the host working out whether the
+branch merges has the word `settling` alone on the second line: after a
+merge, the watcher reads such a one again every few seconds, for 90 s at
+most. Shuyi Crew adds what only its journal knows (a run whose worker
+is at work, or ended without handing it back, is `waiting`), and never
+says `ready` for a command that failed, ran past `command_secs` or
+printed another word. Several may run at once, one per pull request, so
+the command changes nothing they share. Its standard error isn't kept: a
+failure's line has its last one.
+
+This repository's (`cargo xtask tickets pr-ready <branch>`) answers
+`ready` only with the pull request open and no draft, every check run and
+commit status passed or skipped and one of the code's own passed, the last
+`CodeRabbit` review asked for delivered or refused at its limit, no review
+thread unresolved, and no conflict **with the base as it is now**. GitHub
+works a merge out in the background, so its answer counts only when the
+pull request's test merge commit has the base's tip on `origin` as its
+first parent; for any other answer, `CONFLICTING` too, git merges the two
+in memory, and a conflict there is a fix while a clean merge is
+`settling`. Checks from before the base last moved count, with a note that
+says so.
 
 ### Standard error
 
@@ -564,7 +604,7 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 |---|---|
 | A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s fetches, `id`'s reservations), but the next row's | `network_git_secs` |
 | A push that runs the project's pre-push hook: `land`'s and `push-main`'s, in a clone where git finds one (`core.hooksPath` counts). With no such hook they are the row above's, as is every push with `--no-verify` (ticket 0198) | `push_secs` |
-| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical` | `command_secs` |
+| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 

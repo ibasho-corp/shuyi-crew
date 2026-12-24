@@ -701,9 +701,10 @@ impl Call<'_> {
         self.shell_in(command, Shell::Posix)
     }
 
-    /// A `shell` command: each `git commit` in it claims, in process, every
-    /// path its worktree would commit, and the first refusal denies the
-    /// command (ticket 0139). The claims made before it stand.
+    /// A `shell` command: each `git commit` in it, and each `git merge
+    /// --continue` (ticket 0200), claims, in process, every path its
+    /// worktree would commit, and the first refusal denies the command
+    /// (ticket 0139). The claims made before it stand.
     fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
         let calls = git_calls_in(command, shell);
         // The worktrees claimed for: a claim takes every path the whole
@@ -713,7 +714,7 @@ impl Call<'_> {
         // as in [`Call::edit`].
         let mut failed = None;
         // A push serves nothing yet (3719's).
-        for commit in calls.iter().filter(|c| c.sub == "commit") {
+        for commit in calls.iter().filter(|c| c.commits()) {
             let checked = self.commit_place(commit).and_then(|found| match found {
                 Some((place, _)) if seen.contains(&place.root) => Ok(Answer::Nothing),
                 Some((place, config)) => {
@@ -1157,6 +1158,23 @@ pub struct GitCall {
     pub sub: String,
     /// The words after it.
     pub args: Vec<String>,
+}
+
+impl GitCall {
+    /// Whether it commits the worktree's index: `git commit`, or `git merge
+    /// --continue`, by any abbreviation git takes (`--con`; `--co` could be
+    /// `--commit`). Any other merge commits only what it brings (ticket
+    /// 0145).
+    fn commits(&self) -> bool {
+        match self.sub.as_str() {
+            "commit" => true,
+            "merge" => self
+                .args
+                .iter()
+                .any(|a| a.starts_with("--con") && "--continue".starts_with(a.as_str())),
+            _ => false,
+        }
+    }
 }
 
 /// The `git` calls of a shell `command`: each segment split on `&&`,
@@ -1765,6 +1783,30 @@ mod tests {
             git_calls("git commit -m \"a && b\"")[0].args,
             ["-m", "a && b"]
         );
+    }
+
+    #[test]
+    fn a_commit_and_a_continued_merge_commit_the_index_and_no_other_call() {
+        let commits = |command: &str| git_calls(command)[0].commits();
+        for command in [
+            "git commit",
+            "git merge --continue",
+            "git merge --cont",
+            "GIT_EDITOR=true git -c core.editor=true merge --continue 2>&1",
+        ] {
+            assert!(commits(command), "{command}");
+        }
+        for command in [
+            "git merge --abort",
+            "git merge --quit",
+            "git merge --commit main",
+            "git merge main",
+            "git merge continue",
+            "git rebase --continue",
+            "git cherry-pick --continue",
+        ] {
+            assert!(!commits(command), "{command}");
+        }
     }
 
     #[test]

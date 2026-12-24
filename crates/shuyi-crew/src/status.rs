@@ -17,8 +17,8 @@ use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{
-    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, ItemLine, PaneInput, PaneItem, ProblemIn,
-    RunningIn, Signals, Status, StatusInput,
+    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, ItemLine, PaneInput, PaneItem, PrRow,
+    ProblemIn, RunningIn, Signals, Status, StatusInput,
 };
 
 use crate::charter;
@@ -213,6 +213,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         mode: crate::course::attention_word(crate::course::attention(&events)).to_owned(),
         groups: Vec::new(),
         lines: Vec::new(),
+        prs: pr_rows(root, config, &events),
     };
     let input = with_groups(input, &events);
 
@@ -233,18 +234,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
     let watched = Store::open(root)?.last_pass();
     let clock = Clock::of(&status, &at, run_began, watched, now_s).with(extra);
     if args.since.as_deref() == Some(digest.as_str()) {
-        if args.json {
-            let value = serde_json::json!({
-                "schema": SCHEMA,
-                "digest": digest,
-                "unchanged": true,
-                "clock": clock,
-            });
-            println!("{value}");
-        } else {
-            println!("unchanged    {digest}: nothing changed since that answer");
-            print!("{}", clock.text());
-        }
+        say_unchanged(&status, &digest, &clock, args.json);
         return Ok(ExitCode::SUCCESS);
     }
     print!(
@@ -252,6 +242,42 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         render(&status, &digest, &clock, note.as_ref(), args.json)
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// `--since`'s answer when nothing changed: the clock, and the pull
+/// requests' verdicts, which each call says (ticket 0185).
+fn say_unchanged(status: &Status, digest: &str, clock: &Clock, json: bool) {
+    if json {
+        let mut value = serde_json::json!({
+            "schema": SCHEMA,
+            "digest": digest,
+            "unchanged": true,
+            "clock": clock,
+        });
+        if !status.prs.is_empty() {
+            value["prs"] = serde_json::json!(status.prs);
+        }
+        println!("{value}");
+        return;
+    }
+    println!("unchanged    {digest}: nothing changed since that answer");
+    for pr in &status.prs {
+        println!("pr           {}", pr.line);
+    }
+    print!("{}", clock.text());
+}
+
+/// The verdicts of the course's open pull requests, as the planner's
+/// status takes them.
+fn pr_rows(root: &Path, config: &Config, events: &[Event]) -> Vec<PrRow> {
+    crate::ready::lines(root, config, events)
+        .into_iter()
+        .map(|l| PrRow {
+            item: l.item,
+            verdict: l.verdict,
+            line: l.line,
+        })
+        .collect()
 }
 
 /// The open problems, as the planner's status takes them.

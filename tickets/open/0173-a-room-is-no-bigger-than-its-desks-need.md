@@ -120,7 +120,7 @@ waiting desks.
 
 ## Scope
 
-**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `studio/tests/fixtures.ts`, `docs/studio-plugins.md`, `docs/status.md`, `CHANGELOG.md`
+**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/types/index.d.ts`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `studio/tests/fixtures.ts`, `docs/studio-plugins.md`, `docs/status.md`, `changelog/0173.md`
 
 **In:**
 - **Which pieces have a desk.** A piece has a desk when a live worker is

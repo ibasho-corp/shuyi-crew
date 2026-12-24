@@ -8,7 +8,7 @@ release: "0.3.1"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
 status: todo
-blocked_by: ["0134", "0138", "0154", "0173", "0179", "0185", "0188", "0197", "0198", "0200", "0201", "0207"]
+blocked_by: ["0134", "0138", "0154", "0173", "0179", "0185", "0188", "0197", "0198", "0200", "0201", "0206", "0207", "0211"]
 nick_input: setup
 completed:
 ---
@@ -24,8 +24,9 @@ in a patch, features in a minor. So it collects the fixes found since
 `blocked_by`. Features wait for 0.4.0.
 
 `blocked_by` holds the open 0.3.1 tickets that change a published crate
-or the Studio the release ships. Already landed for it: 0139, 0145,
-0176, 0190 and 0191. A fix found later that this release must carry
+or the Studio the release ships, and two that change how it is made:
+0206, whose `changelog collect` writes its changelog section, and 0211.
+Already landed for it: 0139, 0145, 0176, 0190 and 0191. A fix found later that this release must carry
 joins `blocked_by` with the milestone `"0.3.1"`; any other takes the
 patch after it.
 
@@ -48,15 +49,16 @@ for 0.3.0 (the agent never handles the token).
 
 ## Scope
 
-**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `.claude-plugin/marketplace.json`, `studio/plugin.json`, `studio/.claude-plugin/plugin.json`, `studio/.cursor-plugin/plugin.json`
+**Touches:** `Cargo.toml`, `crates/shuyi-crew/Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `changelog/`, `.claude-plugin/marketplace.json`, `studio/plugin.json`, `studio/.claude-plugin/plugin.json`, `studio/.cursor-plugin/plugin.json`
 
 **In:**
 - The steps of `docs/releasing.md`, *The order of a release*, for
   0.3.1: the workspace version, `shuyi-crew`'s requirement on
   `shuyi-crew-plan` and Studio's three plugin manifests at `0.3.1`; the
-  changelog's `Unreleased` section becomes `0.3.1`, and each ticket since
-  0.3.0 that changes a crate or Studio and landed without a line gets
-  one.
+  changelog's `0.3.1` section is collected from every file of
+  `changelog/` with `cargo xtask changelog collect 0.3.1` (0206), and
+  each ticket since 0.3.0 that changes a crate or Studio and landed
+  without an entry gets its `changelog/<NNNN>.md` first.
 - `cargo publish --dry-run` of both, in one command as 0060 found.
 - `ci.yml` and `engine-profile.yml` (run by hand) green on the version
   PR's merge commit.
@@ -78,8 +80,9 @@ The order is `docs/releasing.md`'s, and it matters: the crates are
 published from a merged, green commit, and the pointer names a tag that
 exists.
 
-1. When `blocked_by` is done, bump the versions, write the changelog
-   entry and dry-run both crates, in a PR that leaves this ticket open.
+1. When `blocked_by` is done, bump the versions, run `cargo xtask
+   changelog collect 0.3.1`, write that section's title and opening
+   words, and dry-run both crates, in a PR that leaves this ticket open.
 2. Once that PR merges, run `engine-profile.yml` on its merge commit
    (*Run workflow*) and wait for it and `ci.yml` to pass there.
 3. Hand Nick the publish commands.
