@@ -18,6 +18,7 @@
 //! (`docs/shuyi-crew-ron.md`, *Deadlines*).
 
 use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -545,6 +546,52 @@ fn marked_table(mark: &str) -> Vec<(Proc, bool)> {
         .collect()
 }
 
+/// A process with what tells whose it is (ticket 0188).
+#[derive(Debug, Clone)]
+pub(crate) struct Resident {
+    pub(crate) proc: Proc,
+    /// Its working folder, when it can be read.
+    pub(crate) folder: Option<PathBuf>,
+    /// Its program's file, when it can be read.
+    pub(crate) program: Option<PathBuf>,
+    /// Its resident memory, in bytes.
+    pub(crate) memory: u64,
+}
+
+/// The processes that run now, each with its folder, its program and its
+/// memory; none when the table can't be read. A thread is no process: it
+/// would count its process's memory again.
+pub(crate) fn resident_table() -> Vec<Resident> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_memory()
+            .with_cwd(UpdateKind::Always)
+            .with_exe(UpdateKind::Always),
+    );
+    system
+        .processes()
+        .iter()
+        .filter(|(_, p)| p.thread_kind().is_none())
+        .map(|(pid, p)| Resident {
+            proc: Proc {
+                pid: pid.as_u32(),
+                parent: p.parent().map(sysinfo::Pid::as_u32),
+                started: p.start_time(),
+            },
+            folder: p.cwd().map(Path::to_path_buf),
+            program: p.exe().map(Path::to_path_buf),
+            memory: p.memory(),
+        })
+        .collect()
+}
+
 /// Kills each process of `procs`, as just read from the table. On Windows
 /// one `taskkill` takes them all: sysinfo starts one for each, slow on a
 /// loaded machine.
@@ -707,13 +754,13 @@ mod group {
 
 /// A process of a snapshot of the process table.
 #[derive(Debug, Clone, Copy)]
-struct Proc {
-    pid: u32,
+pub(crate) struct Proc {
+    pub(crate) pid: u32,
     /// Its parent's id, as the table records it: on Windows, the id its
     /// parent had when it started, which another process may have now.
-    parent: Option<u32>,
+    pub(crate) parent: Option<u32>,
     /// When it started, in seconds since the Unix epoch.
-    started: u64,
+    pub(crate) started: u64,
 }
 
 /// The processes `root` started, and those they started, nearest first,
@@ -724,7 +771,7 @@ struct Proc {
 /// isn't that process's, and is never stopped for it. Without the rule
 /// and the once, a loop of reused ids made the walk grow until memory ran
 /// out.
-fn descendants(root: u32, me: u32, table: &[Proc]) -> Vec<u32> {
+pub(crate) fn descendants(root: u32, me: u32, table: &[Proc]) -> Vec<u32> {
     let started = |pid: u32| table.iter().find(|p| p.pid == pid).map_or(0, |p| p.started);
     let mut taken = std::collections::HashSet::from([root, me]);
     let mut tree = vec![(root, started(root))];

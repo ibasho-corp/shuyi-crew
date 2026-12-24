@@ -16,6 +16,7 @@ pub mod harness;
 pub mod ids;
 pub mod machine;
 pub mod pinned;
+pub mod process;
 pub mod refs;
 pub mod roles;
 pub mod secret;
@@ -41,11 +42,15 @@ pub fn cap_report(cap: &Cap) -> String {
         } else {
             (" free", " MiB")
         };
+        let held = match s.held {
+            0 => String::new(),
+            n => format!(" + {n}{unit} the running workers hold"),
+        };
         let _ = writeln!(
             out,
-            "  {:<7} {}{unit}{has} / {}{unit} a session = {}",
+            "  {:<7} {}{unit}{has}{held} / {}{unit} a session = {}",
             s.resource.name(),
-            s.has,
+            s.has - s.held.min(s.has),
             s.needs,
             s.fits
         );
@@ -130,6 +135,24 @@ mod tests {
 
         let r = cap_report(&run_cap(Some(1), fit));
         assert!(r.contains("cap:      1: your count is lower"), "{r}");
+    }
+
+    #[test]
+    fn the_report_says_what_the_running_workers_hold_beside_what_is_free() {
+        let held = cap::Held {
+            memory_mib: 1024,
+            disk_mib: 0,
+        };
+        let fit = cap::building_sessions_beside(M, &[held], SessionNeed::DEFAULT);
+        let r = cap_report(&run_cap(None, fit));
+        assert!(
+            r.contains(
+                "  memory  65536 MiB free + 1024 MiB the running workers hold / \
+                 4096 MiB a session = 16\n"
+            ),
+            "{r}"
+        );
+        assert!(r.contains("  disk    25600 MiB free / 10240 MiB"), "{r}");
     }
 
     #[test]

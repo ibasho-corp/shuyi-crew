@@ -174,7 +174,9 @@ without `--json` is bad usage (exit 2); in a repository without
 
 **The last plan written.** `plan` and `status` write what they planned,
 each item's id, title and row (to run, speculative, or held with its
-code), every title the plan saw, and the journal's length then, to
+code), every title the plan saw, the disk each running worker's worktree
+takes and the items that wait for a sign-off (both for the pane's cap,
+0188), and the journal's length then, to
 `<git common dir>/shuyi-crew/pane/plan.json` (written beside, then
 renamed over, under the store's lock). Its **landed window** is where
 this stretch of work's landings start: the first plan written starts
