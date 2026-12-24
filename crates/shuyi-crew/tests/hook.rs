@@ -573,13 +573,12 @@ fn claim_refuses_a_path_with_a_shell_expansion_and_lets_go_of_a_stored_one() {
         crew(dir, &["claim", "--staged"])
     };
     for path in ["a/$x.md", "a/`x`.md", "a/%x%.md"] {
-        let out = staged(&a, path);
+        // No file is named so (one that is: the next test).
+        let out = crew(&a, &["claim", path, "--ack", &read_id(&a)]);
         assert_eq!(out.status.code(), Some(3), "{path}: {out:?}");
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(said.contains(&format!("the path `{path}` holds")), "{said}");
         assert!(!store(&a).join("claims.ron").exists(), "{path}");
-        git(&a, &["rm", "--quiet", "--cached", path]);
-        fs::remove_file(a.join(path)).unwrap_or_else(|e| panic!("{e}"));
     }
     // A `%` alone is a name's own character.
     let out = staged(&a, "a/100%.md");
@@ -608,6 +607,106 @@ fn claim_refuses_a_path_with_a_shell_expansion_and_lets_go_of_a_stored_one() {
             .iter()
             .any(|e| e.to_string().contains("path:t/$t.md")),
         "{released:?}"
+    );
+}
+
+/// A fresh read id for the run of the worktree `dir`.
+fn read_id(dir: &Path) -> String {
+    let out = crew(dir, &["charter"]);
+    let charter = stdout(&out);
+    charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {out:?}"))
+        .to_owned()
+}
+
+/// A file really named with a shell's character is claimed under its name
+/// and its commit passes (ticket 0154): staged, not staged yet, ignored,
+/// and with its deletion staged. Its claim is kept by the run's later
+/// claims, its own commit of the deletion included.
+#[test]
+fn a_real_file_named_with_a_shell_character_is_claimed_and_kept() {
+    let main = folder("expansion-real/repo");
+    project(&main);
+    let a = worktree(&main, "a");
+    let commit = |command: &str| {
+        json!({
+            "session_id": "s",
+            "hook_event_name": "PreToolUse",
+            "cwd": a.to_string_lossy(),
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    let write = |path: &str| {
+        let file = a.join(path);
+        fs::create_dir_all(file.parent().unwrap_or(&a)).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(file, "x\n").unwrap_or_else(|e| panic!("{e}"));
+    };
+    let claims = || fs::read_to_string(store(&a).join("claims.ron")).unwrap_or_default();
+    let route = "routes/posts.$slug.tsx";
+    // Staged, then not staged yet, each through the hook.
+    write(route);
+    git(&a, &["add", route]);
+    let said = hook(&a, "claude-code", "PreToolUse", &commit("git commit -m x"));
+    assert_eq!(said, "");
+    assert!(
+        claims().contains(&format!("\"path:{route}\"")),
+        "{}",
+        claims()
+    );
+    for path in ["50%off%.md", "a/`x`.md"] {
+        write(path);
+        let said = hook(
+            &a,
+            "claude-code",
+            "PreToolUse",
+            &commit("git add . && git commit -m x"),
+        );
+        assert_eq!(said, "", "{path}");
+        assert!(
+            claims().contains(&format!("\"path:{path}\"")),
+            "{}",
+            claims()
+        );
+    }
+    // An ignored one, by its path.
+    write("gen/A$B.class");
+    let out = crew(&a, &["claim", "gen/A$B.class", "--ack", &read_id(&a)]);
+    assert!(out.status.success(), "{out:?}");
+    // A folder so named is no file, nor is a name beside a real one.
+    write("$d/a.md");
+    for path in ["$d", "routes/posts.$id.tsx"] {
+        let out = crew(&a, &["claim", path, "--ack", &read_id(&a)]);
+        assert_eq!(out.status.code(), Some(3), "{path}: {out:?}");
+    }
+
+    // Its deletion is claimed too, by a run that holds nothing of it.
+    git(&a, &["add", "."]);
+    git(&a, &["commit", "--quiet", "-m", "add"]);
+    let out = crew(&a, &["release"]);
+    assert!(out.status.success(), "{out:?}");
+    git(&a, &["rm", "--quiet", route]);
+    let said = hook(&a, "claude-code", "PreToolUse", &commit("git commit -m x"));
+    assert_eq!(said, "");
+    assert!(
+        claims().contains(&format!("\"path:{route}\"")),
+        "{}",
+        claims()
+    );
+    // Committed, the file is in no tree: the run's next claim keeps it.
+    git(&a, &["commit", "--quiet", "-m", "delete"]);
+    write("next.md");
+    git(&a, &["add", "next.md"]);
+    let out = crew(&a, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(claims().contains("path:next.md"), "{}", claims());
+    assert!(
+        claims().contains(&format!("\"path:{route}\"")),
+        "{}",
+        claims()
     );
 }
 

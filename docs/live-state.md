@@ -354,6 +354,14 @@ in the command names. A `git merge` that commits at once claims nothing:
 the paths of the branch it touches were claimed by the branch's own
 commits.
 
+**A path that holds a shell's character** (`$`, a backtick, `%NAME%`;
+tickets 0128 and 0154) is claimed when a file of the worktree is named
+so: in its index, on its disk, ignored or not, or in `HEAD`. Git says,
+given the path literally. Any other is a word no shell expanded: the
+claim is refused, exit 3, naming it, and a run's next claim lets go of
+one an older version stored, unless a worktree of the clone or the
+run's history has a file so named.
+
 A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
 exclusive. The error names each resource, its paths and its holder's
