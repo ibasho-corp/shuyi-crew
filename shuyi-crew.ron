@@ -33,6 +33,10 @@
     )),
     land: (
         to: PullRequest,
+        // CI runs every check on each pull request, so finished tickets
+        // land side by side; `land` runs the quick ones (ticket 0211).
+        host_checks: true,
+        checks: Some("cargo fmt --all --check && cargo xtask ticket-lint"),
         // Whether a run's pull request can be merged now, for `shuyi-crew
         // pr`, the watcher, `step` and `status` (ticket 0185).
         pr_ready: Some("cargo xtask tickets pr-ready {branch}"),

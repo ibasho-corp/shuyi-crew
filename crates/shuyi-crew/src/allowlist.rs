@@ -263,6 +263,7 @@ mod tests {
                 ended: Some("E3 capped:context"),
                 given: None,
                 pull_request: false,
+                side_by_side: false,
             },
             &launch,
         );

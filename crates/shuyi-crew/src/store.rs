@@ -2670,7 +2670,7 @@ pub fn waits(events: &[Event], start: &Event) -> Option<Waits> {
 
 /// Where `start`'s run stands in the queue for the land lock: the index
 /// in `events` of its first `land-queued` since its start with no `take` of
-/// the lock by it after it. `None` when it isn't queued. Its own are its
+/// the lock by it after it, nor a push that took none (ticket 0211). `None` when it isn't queued. Its own are its
 /// item's from its branch, or from no branch (written while `HEAD` was
 /// detached): the item may have a run on another.
 pub fn queued_at(events: &[Event], start: &Event) -> Option<usize> {
@@ -2685,6 +2685,12 @@ pub fn queued_at(events: &[Event], start: &Event) -> Option<usize> {
             Kind::LandLock {
                 item: i, action, ..
             } if i == item && action == "take" => queued = None,
+            Kind::LandStep {
+                item: i,
+                step,
+                ok: true,
+                ..
+            } if i == item && step == "push" => queued = None,
             _ => {}
         }
     }

@@ -736,7 +736,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let mut made = BTreeSet::new();
     for (item, speculative) in admitted {
         let scored = planned.scored.get(&item).map_or(&[][..], Vec::as_slice);
-        let turn = planned.turn.as_ref().filter(|t| t.item == item);
+        let turn = planned.turns.iter().find(|t| t.item == item);
         match starter.start(&item, turn.map(|t| t.start.as_str()), speculative, scored) {
             Ok(Started::New(mut row)) => {
                 made.insert(row.start.clone());
@@ -1329,7 +1329,7 @@ struct Starter<'a> {
 
 impl Starter<'_> {
     /// Starts `item`: its idle run resumed (that of the start `turn`, when
-    /// it is that run's turn at the land lock), or its worktree and branch
+    /// it is that run's turn to land), or its worktree and branch
     /// made and its start journaled.
     fn start(
         &self,
@@ -1575,6 +1575,7 @@ fn row(
             ended: ended.as_deref(),
             given,
             pull_request: starter.config.land.to == Target::PullRequest,
+            side_by_side: starter.config.land.side_by_side(),
         },
         launch,
     );

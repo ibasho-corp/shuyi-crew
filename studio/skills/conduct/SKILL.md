@@ -303,7 +303,8 @@ degrades to the CLI's own check, never to no check.
      as `running`; `gone` is landed again, detached. Never journal a
      detached call `capped`.
    - **`waiting`**: a run that only waits, for its pull request's merge
-     or for the land lock (ticket 0195). Do nothing for it: it takes no
+     or for the land lock (ticket 0195; never the lock where the project
+     has `land.host_checks`, 0211). Do nothing for it: it takes no
      worker slot, its files are still held, and the step offers it under
      `resume` when there is something for a worker to do. **A run that
      only waits isn't messaged** (ticket 0205): a message wakes its ended
@@ -316,7 +317,8 @@ degrades to the CLI's own check, never to no check.
    - **`resume`**: an idle run the plan offers again, with how its last
      session `ended`: resume it once, as the journal-event table says,
      and its row is the launch into its open start. A finished run whose
-     turn at the land lock came, or whose pull request closed unmerged,
+     turn at the land lock came (every one queued for it at once, with
+     `land.host_checks`), or whose pull request closed unmerged,
      is one too (ticket 0195). **Record the handle after a message as
      after a launch** (ticket 0186): a message resumes the ended worker
      under its own id, and nothing journals it, so give the same
@@ -405,8 +407,14 @@ degrades to the CLI's own check, never to no check.
    (0183). Told of a merge, run `shuyi-crew status`, and never write
    that `finish` from the pull request's state alone
    (`journal-events.md`). A failed landing is its
-   worker's to fix there, `land`'s queue serializing the landings as
-   before; you neither land nor retry an item whose session is at work.
+   worker's to fix there; you neither land nor retry an item whose
+   session is at work.
+   **Finished items run their CI side by side: never hold a finished item
+   back for another's pull request** (ticket 0211). Where the project's
+   host runs its checks (`land.host_checks`), `land` pushes each as soon
+   as it is reported and only the merge keeps an order; without that
+   field, `land`'s own queue lands them one at a time, and you add no
+   other wait.
    **A landing longer than a call** (ticket 0142): where the harness
    ends a long call and doesn't say when a background one exits
    (`harnesses.ron`, the longest foreground call and the notice on a

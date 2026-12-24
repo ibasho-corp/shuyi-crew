@@ -135,7 +135,11 @@ turns long, and the worker reads it itself.
   while its landing is queued ends with `shuyi-crew journal finish
   <item> ended-unfinished --branch <branch> --waits lock --why "queued
   for the land lock"`: the run takes no worker slot, and a step offers
-  it again at its turn (ticket 0195). A failed step is
+  it again at its turn (ticket 0195). **Where the project's host runs its
+  checks** (`land.host_checks`, ticket 0211) the brief says instead: land
+  as soon as it is reported, never waiting for another item or its pull
+  request, and open the pull request at once; exit 3 is held only, and no
+  session ends waiting for the lock. A failed step is
   yours: fix it on your branch and land again, the map drawing you snag
   meanwhile. Hand it back only when you can't make it land (its checks
   keep failing past the retry bound, or a blocking `problem`):

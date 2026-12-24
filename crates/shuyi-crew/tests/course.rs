@@ -2332,6 +2332,58 @@ fn the_locks_owner_is_offered_though_a_queued_run_is_apart_from_it() {
     assert!(report.contains("1 are done and wait to land"), "{report}");
 }
 
+/// Where the host runs the checks nobody waits for the land lock (ticket
+/// 0211): each run that ended queued for it is to resume, all of them, the
+/// first queued first and before any new item, whoever holds the lock and
+/// though `conflicts` holds two apart; one past the slots is held by the
+/// cap as any item, and no answer says a run waits for the lock.
+#[test]
+fn side_by_side_every_run_queued_for_the_lock_is_offered_at_once() {
+    let dir = three_runs("side-by-side");
+    let ron = fs::read_to_string(dir.join("shuyi-crew.ron")).unwrap_or_else(|e| panic!("{e}"));
+    let ron = ron.replacen("to: PullRequest", "to: PullRequest, host_checks: true", 1);
+    write(&dir, "shuyi-crew.ron", &ron);
+    ends(&dir, "0001", "ended-unfinished", &["--waits", "merge"]);
+    for item in ["0003", "0002"] {
+        queue(&dir, item);
+        ends(&dir, item, "ended-unfinished", &["--waits", "lock"]);
+    }
+    let apart = json!({"pairs": [{"a": "0002", "b": "0003", "together": false, "trusted": true,
+                                  "score_permille": 900, "reasons": ["both"]}]});
+    write(&dir, "conflicts.json", &apart.to_string());
+
+    let one = plan(&dir, "1");
+    assert_eq!(one["run"], json!(["0003"]), "{one}");
+    assert_eq!(code(&one, "0002"), "cap", "{one}");
+
+    for said in [
+        ok(&dir, &["plan", "--agents", "1"]),
+        ok(&dir, &["status", "--agents", "1"]),
+        ok(&dir, &["course", "--report"]),
+        ok(
+            &dir,
+            &[
+                "step",
+                "--harness",
+                "claude-code",
+                "--prose",
+                "--agents",
+                "1",
+            ],
+        ),
+    ] {
+        assert!(!said.contains("land lock"), "{said}");
+    }
+
+    let answer = step(&dir, &["--agents", "3"]);
+    assert_eq!(items_of(&answer["resume"]), ["0003", "0002"], "{answer}");
+    assert_eq!(items_of(&answer["launches"]), ["0005"], "{answer}");
+    assert_eq!(items_of(&answer["waiting"]), ["0001"], "{answer}");
+    let brief = answer["resume"][0]["brief"].as_str().unwrap_or_default();
+    let brief = fs::read_to_string(brief).unwrap_or_else(|e| panic!("{e}"));
+    assert!(brief.contains("side by side"), "{brief}");
+}
+
 /// A run of 0003 in another clone, known by the claim it refused, is one
 /// with this clone's run of 0003: it gives no slot back, so with three at
 /// work under a cap of 3 nothing starts.
