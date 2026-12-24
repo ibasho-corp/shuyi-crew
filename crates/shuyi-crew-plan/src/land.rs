@@ -4,7 +4,10 @@
 //!
 //! One lander at a time holds the land lock, from before the rebase until
 //! the item is on `main`, so the next item rebases on a `main` that has
-//! it (Shuyi Engine's ADR-0187 §1):
+//! it (Shuyi Engine's ADR-0187 §1). A project whose host runs its checks
+//! ([`Land::host_checks`], ticket 0211) takes no lock: a landing only
+//! pushes the item's own branch, so any number run side by side.
+//! Otherwise:
 //!
 //! - a project that lands by pull request (Shuyi Engine) holds the shared
 //!   ref `refs/shuyi-crew/land` on `origin`, so landers in two clones
@@ -38,6 +41,10 @@ pub enum Target {
 pub struct Land {
     /// Where an item lands.
     pub target: Target,
+    /// The project's host runs its checks on each pull request, so items
+    /// land side by side (ticket 0211). Only by pull request: a landing on
+    /// a local `main` ignores it.
+    pub host_checks: bool,
     /// The commands named.
     pub named: Vec<Command>,
 }
@@ -117,6 +124,12 @@ pub enum Step {
     /// Run one of the project's commands, its exit code read and its
     /// output kept; a failure fails the landing.
     Run(Command),
+    /// Run the guard of reserved ids alone: a landing with no checks of its
+    /// own, which would run it first.
+    Ids,
+    /// Push the item's branch alone, no lock held: its host runs the
+    /// checks, beside the other items'.
+    PushBranch,
     /// Push the item's branch for its pull request. The lock is held past
     /// it, until the pull request merges or closes.
     Push,
@@ -139,13 +152,21 @@ pub enum Step {
 ///    then `land.checks`, or `commands.checks` when it isn't named;
 /// 4. push for the pull request, the lock kept; or merge into `<main>` and
 ///    let go of it.
+///
+/// With [`Land::host_checks`], by pull request, there is no lock and
+/// `commands.checks` never run: the host runs them. `land.checks` run when
+/// named, the guard of reserved ids alone when not, then the branch alone
+/// is pushed.
 pub fn land_steps(item: &str, main: &str, land: &Land) -> Vec<Step> {
     let lock = Lock::of(land.target);
+    let side_by_side = land.host_checks && land.target == Target::PullRequest;
     let mut steps = Vec::new();
-    steps.push(Step::Take {
-        lock,
-        item: item.into(),
-    });
+    if !side_by_side {
+        steps.push(Step::Take {
+            lock,
+            item: item.into(),
+        });
+    }
     steps.push(match land.target {
         Target::PullRequest => Step::Rebase {
             onto: alloc::format!("origin/{main}"),
@@ -162,12 +183,15 @@ pub fn land_steps(item: &str, main: &str, land: &Land) -> Vec<Step> {
             steps.push(Step::Run(command));
         }
     }
-    steps.push(Step::Run(if named(Command::Checks) {
-        Command::Checks
+    steps.push(if named(Command::Checks) {
+        Step::Run(Command::Checks)
+    } else if side_by_side {
+        Step::Ids
     } else {
-        Command::ProjectChecks
-    }));
+        Step::Run(Command::ProjectChecks)
+    });
     match land.target {
+        Target::PullRequest if side_by_side => steps.push(Step::PushBranch),
         Target::PullRequest => steps.push(Step::Push),
         Target::LocalMain => {
             steps.push(Step::Merge { into: main.into() });
@@ -192,7 +216,7 @@ pub fn releases_on_failure(steps: &[Step], failed: usize, adopted: bool) -> bool
         && !steps
             .iter()
             .take(failed)
-            .any(|s| matches!(s, Step::Push | Step::Merge { .. }))
+            .any(|s| matches!(s, Step::Push | Step::PushBranch | Step::Merge { .. }))
 }
 
 /// What a lander sees of a land ref another landing holds.
@@ -349,6 +373,7 @@ mod tests {
     fn land(target: Target, named: &[Command]) -> Land {
         Land {
             target,
+            host_checks: false,
             named: named.to_vec(),
         }
     }
@@ -445,6 +470,40 @@ mod tests {
             ]
         );
         assert!(!steps.iter().any(|s| matches!(s, Step::Release(_))));
+    }
+
+    /// Ticket 0211: no step takes, holds or lets go of the lock.
+    #[test]
+    fn where_the_host_runs_the_checks_a_landing_takes_no_lock() {
+        let steps = |target, named: &[Command]| {
+            let land = Land {
+                host_checks: true,
+                ..land(target, named)
+            };
+            land_steps("0001", "main", &land)
+        };
+        let rebase = Step::Rebase {
+            onto: "origin/main".into(),
+            fetch: true,
+        };
+        assert_eq!(
+            steps(Target::PullRequest, &[]),
+            [rebase.clone(), Step::Ids, Step::PushBranch]
+        );
+        assert_eq!(
+            steps(Target::PullRequest, &[Command::Checks, Command::Bless]),
+            [
+                rebase,
+                Step::Run(Command::Bless),
+                Step::Run(Command::Checks),
+                Step::PushBranch
+            ]
+        );
+        // A local `main` has no host: as without it.
+        assert_eq!(
+            steps(Target::LocalMain, &[]),
+            land_steps("0001", "main", &Land::default())
+        );
     }
 
     #[test]

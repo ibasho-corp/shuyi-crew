@@ -119,7 +119,7 @@ pub fn run(root: &Path, config: &Config, item: &str) -> Result<ExitCode, String>
     let worker = open
         .iter()
         .any(|s| s.id == start.id)
-        .then(|| worker(&events, start))
+        .then(|| worker(config, &events, start))
         .flatten();
     let end = deadline_from_now();
     let mut run = Run {
@@ -157,19 +157,23 @@ struct Run {
 /// Why the worker of the open run `start` keeps its pull request waiting:
 /// `None` once it handed back, its session ended and only the merge to
 /// come.
-fn worker(events: &[Event], start: &Event) -> Option<&'static str> {
+fn worker(config: &Config, events: &[Event], start: &Event) -> Option<&'static str> {
     if !idle(events, start) {
         return Some("its worker is still at work");
     }
     match waits(events, start) {
         Some(Waits::Merge) => None,
+        // Nobody waits for the lock there (ticket 0211).
+        Some(Waits::Lock) if config.land.side_by_side() => {
+            Some("its worker ended with its `land` still to run again")
+        }
         Some(Waits::Lock) => Some("its worker's landing is queued for the land lock"),
         None => Some("its worker ended without handing it back"),
     }
 }
 
 /// The open runs of the course in force, or of this clone without one.
-fn runs(events: &[Event]) -> Vec<Run> {
+fn runs(config: &Config, events: &[Event]) -> Vec<Run> {
     let course = crate::course::now(events);
     let mut runs: Vec<Run> = Vec::new();
     for start in open_starts(events) {
@@ -186,7 +190,7 @@ fn runs(events: &[Event]) -> Vec<Run> {
             item: item.clone(),
             branch: branch.clone(),
             pr: None,
-            worker: worker(events, start),
+            worker: worker(config, events, start),
         });
     }
     runs
@@ -369,7 +373,7 @@ pub fn lines(root: &Path, config: &Config, events: &[Event]) -> Vec<PrLine> {
     if config.land.pr_ready.is_none() {
         return Vec::new();
     }
-    let runs = runs(events);
+    let runs = runs(config, events);
     if runs.is_empty() {
         return Vec::new();
     }
@@ -511,7 +515,7 @@ impl Eyes for Real<'_> {
         let runs = self
             .store
             .events()
-            .map_or_else(|_| Vec::new(), |e| runs(&e));
+            .map_or_else(|_| Vec::new(), |e| runs(self.config, &e));
         let end = deadline_from_now();
         let lines = read(self.root, self.config, runs, host.open.as_ref(), end);
         Look { host, lines }

@@ -24,6 +24,9 @@ course with the `conduct` skill.
 1. **One ticket = one branch = one PR**, worked from `tickets/open/`
    with the `work-ticket` skill. The PR moves the ticket to
    `tickets/done/`.
+   **Finished tickets run their CI side by side: each is pushed and gets
+   its pull request as soon as it is done, and only the merge keeps an
+   order** (Nick, 2026-12-23; ticket 0211, `land.host_checks`).
 2. **No unticketed work.** Found something else to do? Write a ticket
    (`write-ticket` skill). A standing rule Nick gives in chat is work
    too: it goes into the repository by a ticket, to a check, a hook, a

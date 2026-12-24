@@ -99,6 +99,12 @@ on standard error and exits 0, doing nothing, but those that need none:
         // the watcher, `step` and `status` answer for the course's open
         // pull requests; left out, `shuyi-crew pr` never says `ready`.
         pr_ready: Option<String>,
+        // The project's host runs its checks on each pull request (ticket
+        // 0211): finished items land side by side, each pushed at once
+        // with no land lock, and `land` runs `checks` alone, if named,
+        // never `commands.checks` (docs/land.md, *Side by side*). Default
+        // false; refused with `LocalMain`.
+        host_checks: bool,
     ),
     // The ids the project numbers, each reserved before it is used
     // (docs/ids.md): `shuyi-crew id`, and `land`'s guard. Left out, the
@@ -217,7 +223,7 @@ line (ticket 0018).
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
 | `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
 | `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two); on a course without `--fill`, for the course's items and the running ones only | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
-| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks`, each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock, exit 3, queued, and what frees it; [`land.md`](land.md) |
+| `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks` (with `land.host_checks`, `land.checks` alone), each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock (never with `land.host_checks`), exit 3, queued, and what frees it; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
 | `shuyi-crew id reserve <kind> <number> [--for <head>]` | `ids.of`, `ids.open` | as above | `reserved <ref> for <head>`, or who holds the id |
 | `shuyi-crew id check [--base <rev>] [--head <head>]` | `ids.of` | as above | each new id not reserved for the head; exit 1 with `--base` |
@@ -445,7 +451,8 @@ shuyi-crew: `commands.footprint` (`cargo xtask tickets footprint 0002 --json`) p
   claimed before it started, or kept its claims after it finished) is a
   run too, `branch:<branch>`, taking no slot, so nothing a claim would
   refuse beside it is planned. So is a run that only waits, for its pull
-  request's merge or the land lock, under its own item (ticket 0195): it
+  request's merge or the land lock, under its own item (ticket 0195; with
+  `land.host_checks` nobody waits for the lock, ticket 0211): it
   isn't offered, and `plan` prints a `waiting` line for it on its text
   form. A `path:` resource held exclusively, which
   only an older version could claim, stops `plan` (exit 1) until its
@@ -706,7 +713,10 @@ commands shows here first, red in Shuyi Crew's CI only. A test keeps
 that it parses and reads as said below. The page links the file and
 copies none of it, so there is one profile to change (ticket 0085).
 
-It lands by pull request, with its checks alone: its `renumber`,
+It lands by pull request, side by side (`host_checks`, ticket 0211),
+with no check of `land`'s own, as its pre-push hook runs its quick gates;
+the engine's own file sets the field once it runs a release that has it.
+Its `renumber`,
 `regenerate` and `bless` are the engine's to write
 ([`land.md`](land.md), *Shuyi Engine's half*). Its context packs and
 `charter` take every section from the engine's own commands
@@ -725,7 +735,9 @@ nightly job says so in a notice and runs neither `footprint` nor
 
 Shuyi Crew plans its own tickets (ticket 0022): its root's
 [`shuyi-crew.ron`](../shuyi-crew.ron) names `cargo xtask tickets`
-commands and `AGENTS.md` rule 9's checks, and lands by pull request.
+commands and `AGENTS.md` rule 9's checks, and lands by pull request, side
+by side (`host_checks`, ticket 0211): `land` runs the format check and the
+ticket lint, and CI the rest.
 
 - `tickets ready` lists the ready tickets by `tickets/README.md`'s
   *Blockers*, or `No ticket is ready.`, leaving out a ticket another

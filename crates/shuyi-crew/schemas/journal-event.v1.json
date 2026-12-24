@@ -289,7 +289,7 @@
       }
     },
     "land-released": {
-      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
+      "description": "The land lock of `item`'s landing, on `item_branch`, attempt `attempt`, was let go of with the item not on main (ticket 0031): `why` is failed at <step>, stopped at <step>, closed (its pull request), holder-gone (its lander gone before its push) or broken (land --break). Where items land side by side (ticket 0211), which takes no lock, a landing that failed or was stopped writes it too (it ended), and `side by side` is a lock the item left before. The event's own `branch` is the writer's, which may be another landing's. A run queued behind it runs land again.",
       "required": ["kind", "item", "item_branch", "attempt", "why"],
       "properties": {
         "kind": { "const": "land-released" },
