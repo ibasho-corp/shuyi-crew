@@ -14,15 +14,21 @@
 //!   one in flight subscribes and waits instead of asking, its publisher
 //!   keeps a `Waited on by:` line and tells each waiter when it lands,
 //!   the waiter watches GitHub itself only when no publisher acks, and a
-//!   false start announces again.
+//!   false start announces again;
+//! - Nick's standing rules (ticket 0135): `CodeRabbit`'s free plan and no
+//!   usage-based pricing, the main chat, a ticket written off the
+//!   conductor's chat, a follow-up that is a written ticket, and a rule
+//!   given in chat that goes into the repository. `AGENTS.md` is read
+//!   for these too.
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
-//! skill loses one or carries a forbidden one.
+//! text loses one or carries a forbidden one.
 
 use std::fs;
 use std::path::Path;
 
+const AGENTS: &str = "AGENTS.md";
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
 const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
@@ -45,8 +51,10 @@ const WAIT: &str = "the wait on an overlap of ticket 0076";
 const AGREED_ORDER: &str = "the agreed-order draft of ticket 0114";
 /// Why a phrase of a session's watch on its own merge is kept.
 const OWN_MERGE: &str = "the watch on its own merge of ticket 0113";
+/// Why a phrase of one of Nick's standing rules is kept.
+const STANDING: &str = "Nick's standing rules, ticket 0135,";
 
-/// Each `(file, phrase, why)` the skills must carry. A phrase matches
+/// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
 const PHRASES: &[(&str, &str, &str)] = &[
     (WORK_TICKET, RULE, MERGE_ORDER),
@@ -162,6 +170,56 @@ const PHRASES: &[(&str, &str, &str)] = &[
     (CONDUCT, "A worker that waits on an overlap", WAIT),
     (CONDUCT, "don't start a second worker on its item", WAIT),
     (CONDUCT, "`Waited on by:` line", WAIT),
+    (AGENTS, "never usage-based pricing for any tool", STANDING),
+    (AGENTS, "flat per seat", STANDING),
+    (AGENTS, "post `@coderabbitai review` once", STANDING),
+    (AGENTS, "Never post `@coderabbitai resume`", STANDING),
+    (
+        WORK_TICKET,
+        "post `@coderabbitai review`, once. Never `resume`",
+        STANDING,
+    ),
+    (
+        AGENTS,
+        "**Main chat** is Nick's word for the conductor: the chat that runs a course with the \
+         `conduct` skill.",
+        STANDING,
+    ),
+    (
+        CONDUCT,
+        "The user may call this chat the \"main chat\": it means the conductor.",
+        STANDING,
+    ),
+    (
+        WRITE_TICKET,
+        "**A conductor never follows this skill in its own chat**: it starts a sub-agent that does",
+        STANDING,
+    ),
+    (
+        WORK_TICKET,
+        "Always a `Follow-ups:` line, each item starting with a written ticket's id",
+        STANDING,
+    ),
+    (
+        AGENTS,
+        "A standing rule Nick gives in chat is work too: it goes into the repository by a \
+         ticket, to a check, a hook, a mod or guarded text, in that order, and never only into \
+         an agent's memory",
+        STANDING,
+    ),
+    (
+        CONDUCT,
+        "**A standing rule the user gives in chat is work too** (ticket 0135): it goes into the \
+         repository by a ticket, written off the thread as above, to a check, a hook, a mod or \
+         guarded text, in that order, and never only into an agent's memory.",
+        STANDING,
+    ),
+    (
+        WORK_TICKET,
+        "A standing rule Nick gives in chat is work too: write its ticket with `write-ticket`, \
+         or tell your conductor, and never keep it only in an agent's memory",
+        STANDING,
+    ),
 ];
 
 /// Each `(file, phrase, why)` a text must not carry: the rule that an
@@ -238,7 +296,7 @@ fn of<'a>(list: &[(&str, &'a str, &'a str)], file: &str) -> Vec<(&'a str, &'a st
 fn the_skills_keep_the_rules_tickets_rest_on() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut failures = Vec::new();
-    for file in [WORK_TICKET, CONDUCT, WRITE_TICKET, ANNOUNCE_STEP] {
+    for file in [AGENTS, WORK_TICKET, CONDUCT, WRITE_TICKET, ANNOUNCE_STEP] {
         let text = fs::read_to_string(root.join(file))
             .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
         failures.extend(missing(file, &text, &of(PHRASES, file)));
@@ -268,6 +326,25 @@ fn a_missing_phrase_is_named_with_its_file_and_the_ticket() {
                 .to_owned()
         ]
     );
+}
+
+/// Each standing rule's phrase, taken out of its own file's text, is
+/// named with the file and ticket 0135.
+#[test]
+fn a_standing_rule_removed_is_named_with_its_file_and_0135() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let standing: Vec<_> = PHRASES.iter().filter(|(_, _, w)| *w == STANDING).collect();
+    assert_eq!(standing.len(), 12);
+    for (file, phrase, why) in standing {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}: {phrase}");
+        for part in [*file, *phrase, "0135"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
 }
 
 #[test]

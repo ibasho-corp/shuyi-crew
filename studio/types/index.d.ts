@@ -119,6 +119,9 @@ export type Cli = {
  */
 export type Install = { state: 'running' | 'failed' | 'no-cargo' | 'no-answer'; line: string }
 
+/** The band's line on a chat past its compaction point (0190): drawn, or hidden by the person. */
+export type LongChat = 'said' | 'hidden'
+
 declare module 'claude-code' {
   interface PluginState {
     'shuyi-studio': {
@@ -144,8 +147,10 @@ declare module 'claude-code' {
       asksAutoUpdate: boolean
       /** Whether the desktop knob's region failed since this load (0109): the pane draws the stops' buttons in its place. */
       isKnobDown: boolean
-      /** Whether this session ran the conduct skill: the mod asks for its chat's compaction at 400K tokens (0122). */
+      /** Whether this chat ran the conduct skill: the mod asks for its compaction at 400K tokens (0122). Kept with the chat, so a resume brings it back (0190). */
       isConductor: boolean
+      /** Whether the band asks for `/compact`, as the mod's call can't shorten the chat, or the person hid that line; null under the point (0190). */
+      longChat: Shaped<LongChat | null>
     }
   }
 }

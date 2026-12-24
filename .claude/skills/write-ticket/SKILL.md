@@ -5,6 +5,9 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
 
 # Write a ticket
 
+**A conductor never follows this skill in its own chat**: it starts a
+sub-agent that does (the `conduct` skill, *Off the thread*; ticket 0122).
+
 1. **Search first**, this checkout and the work in flight: a ticket
    that already covers it is amended, or left to its PR, never
    duplicated. This checkout's `tickets/` holds only `main` and this
@@ -83,7 +86,10 @@ description: Create a new ticket file in tickets/open/ from tickets/TEMPLATE.md 
 5. **Keep to `AGENTS.md`**: no ticket plans an engine dependency, a parse
    of a project's own files, or a PR or an issue on another project.
 6. Commit it alone as `Ticket NNNN: <title>`, or with the work that found
-   it, named in that PR's `Follow-ups:` line.
+   it, named by its id in that PR's `Follow-ups:` line: a placeholder is
+   refused there. A follow-up that belongs to Shuyi Engine or the game
+   and has no ticket there yet is a ticket here that waits on it
+   (`blocked_by: ["engine#?<slug>"]`), named by its id here.
 7. **A ticket the user wants worked now, while a course runs** (ticket
    0120): commit it at once, on the branch its worker will use
    (`t<NNNN>-<slug>`, from `origin/main`: `git switch -c t<NNNN>-<slug>
