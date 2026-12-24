@@ -1,7 +1,7 @@
 ---
 id: "0214"
 title: "A conductor messages, holds, resumes and reports on only the runs it started or its course holds, and leaves the user's other chats alone"
-type: docs
+type: infra
 change: fix
 milestone: "0.3.1"
 model: opus-5.6 / gpt-6.1-sol
