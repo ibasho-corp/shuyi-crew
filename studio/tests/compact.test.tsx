@@ -1,12 +1,29 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CONDUCTOR_COMPACT_TOKENS, compactsNow, isConductSkill } from '../hooks/compact'
+import { CONDUCTOR_COMPACT_TOKENS, LONG_CHAT_LINE, asksForCompact, compactsNow, isConductSkill } from '../hooks/compact'
 import { SKETCH } from './fixtures'
 
 // Ticket 0122: the conductor's chat compacts at 400K tokens, and nothing
 // a worker or a sub-agent runs is ever compacted by the mod.
 
 const ROOT = 'D:/game'
+
+/** The conductor's mark, as the mod keeps it. */
+const MARK = { plugin: 'shuyi-studio', key: 'isConductor' } as const
+
+/** The desktop app's refusal of the call (Claude Code 2.1.353, 2026-12-23). */
+const REFUSAL =
+  '$.session.compact: not available in a headless (-p / SDK) session yet: compaction here runs inside a turn (a /compact prompt); catch it and carry on'
+
+/** A conversation as it reads after a compaction. */
+const SHORT = [{ role: 'user', text: 'The summary', toolUses: [] }] as const
+
+const BAND = {
+  plugin: 'shuyi-studio',
+  component: 'AbovePrompt',
+  requestId: 'band',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 80, view: {} },
+} as const
 
 type Machine = {
   /** The context the session's last response was answered over, in tokens. */
@@ -15,6 +32,10 @@ type Machine = {
   hasRon?: boolean
   /** Each compaction the mod asked for, with its instructions. */
   compacted: (string | undefined)[]
+  /** What the mod's call throws, where it fails (0190). */
+  failure?: string
+  /** Each write of the conductor's mark: its value, and how long it lasts (0190). */
+  marks?: unknown[]
 }
 
 /** Stands for the engine and the machine beneath the mod. */
@@ -26,9 +47,19 @@ function machine(on: any, m: Machine) {
   on('clock.every', () => ({ value: {} }))
   on('clock.sleep', () => ({ value: undefined }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: m.tokens, window: 1_000_000 }, rateLimits: [] } }))
-  on('session.compact', (_: unknown, e: { instructions?: string }) => {
+  on('session.compact', (_: unknown, e: { trigger?: string; instructions?: string }) => {
+    // The kit gives the mod's own call no trigger; a test's stands for the user's or Claude Code's.
+    if (e.trigger !== undefined) return { messages: SHORT }
     m.compacted.push(e.instructions)
-    return { skip: 'the test only records the call' }
+    // The kit replaces a thrown error's text with its own, so the refusal,
+    // whose text the mod reads, comes as a skip: the mod reads both alike.
+    if (m.failure === REFUSAL) return { skip: REFUSAL }
+    if (m.failure !== undefined) throw new Error(m.failure)
+    return { messages: SHORT }
+  })
+  on('state.set', MARK, (_: unknown, e: any, next: any) => {
+    m.marks?.push([e.value, e.lasts])
+    return next(e)
   })
   on('skill.prompt', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('turn.complete', () => ({ text: '' }))
@@ -113,4 +144,129 @@ test('in a repository without shuyi-crew.ron the conduct skill sets nothing and 
   await turnEnds($)
   await settle()
   expect(m.compacted).toEqual([])
+})
+
+/** Whether the desktop's band says the chat is long. */
+async function saysLong($: any): Promise<boolean> {
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const found = await band.findAll({ type: 'Text', text: LONG_CHAT_LINE })
+  await band.unmount()
+  return found.length > 0
+}
+
+/** Starts a chat the conduct skill runs in. */
+async function conduct($: any) {
+  await start($)
+  await $.skill.prompt({ skill: 'shuyi-studio:conduct', text: 'Conduct' } as any)
+}
+
+// Ticket 0190.
+
+test('the mark is kept with the chat, so a resume brings it back', async ($, on) => {
+  const m: Machine = { tokens: 0, compacted: [], marks: [] }
+  machine(on, m)
+  await conduct($)
+  expect(m.marks).toEqual([[true, 'transcript']])
+})
+
+test('a resumed chat that ran the conduct skill compacts at its next turn end, the skill not run again', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [] }
+  machine(on, m)
+  // Stands for the engine, which has put the kept value back by `session.start`.
+  on('state.get', MARK, () => ({ value: { value: true, version: 1 } }))
+  await start($)
+  await turnEnds($)
+  await settle()
+  expect(m.compacted.length).toBe(1)
+})
+
+test('a resumed chat that never ran the conduct skill, a worker among them, compacts nothing and says nothing', async ($, on) => {
+  const m: Machine = { tokens: 900_000, compacted: [], failure: REFUSAL, marks: [] }
+  machine(on, m)
+  await start($)
+  await $.skill.prompt({ skill: 'work-ticket', text: 'Work a ticket' } as any)
+  await turnEnds($)
+  await settle()
+  expect(m.marks).toEqual([])
+  expect(m.compacted).toEqual([])
+  expect(await saysLong($)).toBe(false)
+})
+
+test('a call the app refuses is said in the band at that turn end, and goes once the chat is under the point', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL }
+  machine(on, m)
+  await conduct($)
+  expect(await saysLong($)).toBe(false)
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(true)
+  m.tokens = 40_000
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(false)
+})
+
+test('one failure of another kind says nothing, a second in a row does', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: 'a turn is running' }
+  machine(on, m)
+  await conduct($)
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(false)
+  // A turn's end under the point between two failures: not in a row.
+  m.tokens = 100_000
+  await turnEnds($)
+  await settle()
+  m.tokens = 410_000
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(false)
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(true)
+  expect(asksForCompact('a turn is running', 1)).toBe(false)
+  expect(asksForCompact(REFUSAL, 1)).toBe(true)
+})
+
+test('the line hides at a press, stays hidden past the point, and comes back only for a new stretch', async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL }
+  machine(on, m)
+  await conduct($)
+  await turnEnds($)
+  await settle()
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  await band.press({ key: 'hide-long-chat' })
+  await band.unmount()
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(false)
+  m.tokens = 40_000
+  await turnEnds($)
+  await settle()
+  m.tokens = 410_000
+  await turnEnds($)
+  await settle()
+  expect(await saysLong($)).toBe(true)
+})
+
+test("after the user's or Claude Code's own compaction the line goes at once, and the next turn end asks for no second one", async ($, on) => {
+  const m: Machine = { tokens: 410_000, compacted: [], failure: REFUSAL }
+  machine(on, m)
+  await conduct($)
+  await turnEnds($)
+  await settle()
+  expect(m.compacted.length).toBe(1)
+  // A sub-agent's compaction, and one only computed ahead, change nothing.
+  await $.session.compact({ trigger: 'auto', agentId: 'a-worker', messages: SHORT } as any)
+  await $.session.compact({ trigger: 'precompute', messages: SHORT } as any)
+  expect(await saysLong($)).toBe(true)
+  for (const trigger of ['manual', 'auto']) {
+    await $.session.compact({ trigger, messages: SHORT } as any)
+    expect(await saysLong($)).toBe(false)
+    // The size still reads as before the compaction.
+    await turnEnds($)
+    await settle()
+    expect(m.compacted.length).toBe(1)
+    expect(await saysLong($)).toBe(false)
+  }
 })
