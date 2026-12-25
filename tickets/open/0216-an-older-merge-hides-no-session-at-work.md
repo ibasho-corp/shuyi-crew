@@ -3,7 +3,7 @@ id: "0216"
 title: "A session at work on a branch whose earlier pull request merged is still told of overlaps, and its branch is still watched"
 type: bug
 change: fix
-milestone: "0.3.2"
+milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo

@@ -2,7 +2,7 @@
 id: "0218"
 title: "A landing loses nothing when two things fail at once: a claim's ref whose push was never acknowledged is deleted again until it is gone, and a step whose file can't be written still prints its launches past the prose limit"
 type: bug
-milestone: "0.3.2"
+milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
 status: todo
