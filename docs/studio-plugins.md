@@ -457,7 +457,19 @@ repository with a `shuyi-crew.ron`:
   looks first, and runs no cargo where `shuyi-crew` by then runs and
   isn't older, or doesn't answer (0191). The band
   says it runs, names rustup.rs where cargo is missing, and shows
-  cargo's last line where the install fails, with the press again. Once
+  cargo's last line where the install fails, with the press again. A
+  press answers at once and its work goes on (0223). On Windows, which
+  refuses to replace a running program's file but lets it be renamed, an
+  update has two steps (0223): it builds in full in a folder of its own,
+  `shuyi-studio` in cargo's root, then renames the old program to
+  `shuyi-crew.exe.studio-<time>` and has cargo install what it built, so
+  `shuyi-crew` is gone for a moment (0.3 s measured), and cargo's record names the new
+  version. A step that fails puts the old program back. One cut short is
+  mended by the next look, in any chat, which also removes a program set
+  aside once nothing runs it. A second chat's press waits for the first
+  one's (`shuyi-studio.lock` in cargo's root). Only the program cargo's
+  own record names is set aside; another `shuyi-crew` first on `PATH` is
+  left alone, and the band says so. Once
   it runs, however it got there, the studio starts with no restart.
   `/studio crew` shows the session's first and last look that didn't
   find it running, and the pane's last failed read (0197), each with its time and the system's own words. They
