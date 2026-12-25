@@ -40,12 +40,12 @@ wrote:
 
 > what does unread msgs mean like unread to the agent or unread to me
 
+A number reads as a notice for him, and it is the agents' own mail. So the
+map says that two workers talk, with no count and no "unread".
+
 On the bubbles that replaced the counts:
 
 > maybe u can hover over a worker w a bubble to see the lines again...
-
-A number reads as a notice for him, and it is the agents' own mail. So the
-map says that two workers talk, with no count and no "unread".
 
 Why, in `studio/hooks/map.ts`:
 

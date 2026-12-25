@@ -6,8 +6,9 @@
 // state in its pose; a piece that needs the user with no session at work is
 // an empty desk with its state's mark, and one that only waits is counted,
 // not drawn; two workers that talk each have one small speech bubble at
-// their own desk, and nothing is drawn between desks (0227). The legend of every emote
-// is drawn under it, as fixed-size items like the chips (`legendItems`).
+// their own desk, and nothing is drawn between desks until the pointer is on
+// one of them (0227, `talkLines`). The legend of every emote is drawn under
+// it, as fixed-size items like the chips (`legendItems`).
 
 import { COLOR, LEGEND, LEVELS, atWork, countStates, countedWords, groupName, runName, stateCount } from './model'
 import type { Group, Run, RunState, Snapshot } from './model'
