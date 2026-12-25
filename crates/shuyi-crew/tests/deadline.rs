@@ -528,14 +528,19 @@ fn a_journal_call_while_a_claims_push_stalls_succeeds_at_once() {
     );
     assert!(err.contains("its push to origin in flight"), "{err}");
 
-    // The push times out: the claim is refused, and nothing is held, pending or not.
+    // The push times out: the claim is refused, and holds nothing, pending
+    // or not. `b`'s commit claimed its path, never `rules`.
     let out = ended_within(claim, &["claim", "--staged"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(stderr(&out).contains("timed out after 8s"), "{out:?}");
     let claims = fs::read_to_string(store(&main).join("claims.ron")).unwrap_or_default();
-    assert!(!claims.contains("rules"), "{claims}");
+    assert!(!claims.contains("resource: \"rules\""), "{claims}");
+    assert!(!claims.contains("branch: \"a\""), "{claims}");
     assert!(!claims.contains("pending"), "{claims}");
-    assert_eq!(of_kind(&events(&main), "claim").len(), 0);
+    let journal = events(&main);
+    let made = of_kind(&journal, "claim");
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(made[0]["branch"], "b");
 }
 
 // Ticket 0024: a wait for the lock is bounded and names the holder (since

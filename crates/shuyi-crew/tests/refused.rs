@@ -59,6 +59,19 @@ fn guard(dir: &Path) -> String {
     String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
 }
 
+/// Gives `dir` the footprints of the runs' items, so no claim says one
+/// can't be read.
+fn footprints(dir: &Path) {
+    for item in ["0001", "0002", "0003", "0004"] {
+        let footprint = json!({
+            "schema": "shuyi-tickets/footprint/v1", "ticket": item,
+            "paths": [{"path": "x.txt", "planned": false, "reasons": []}],
+            "resources": [], "lift_words": [],
+        });
+        write(dir, &format!("fp/{item}.json"), &footprint.to_string());
+    }
+}
+
 /// `claim --share <resource> --with <item>` in `dir`.
 fn share(dir: &Path, resource: &str, item: &str) -> Output {
     let read = read_id(dir);
@@ -249,6 +262,7 @@ fn a_refusal_is_one_event_and_an_edge_until_its_holder_releases() {
     let b = worktree(&main, "b");
     ok(&a, &["journal", "start", "0001"]);
     ok(&b, &["journal", "start", "0002"]);
+    footprints(&b);
     wants(&a, &["x"]);
     assert!(ok(&a, &["claim", "--staged"]).contains("claimed  x"));
 
@@ -561,6 +575,8 @@ fn holder_and_writer(name: &str) -> (PathBuf, PathBuf, PathBuf) {
     let b = worktree(&main, "b");
     ok(&a, &["journal", "start", "0001"]);
     ok(&b, &["journal", "start", "0002"]);
+    footprints(&a);
+    footprints(&b);
     wants(&b, &["x"]);
     git(&b, &["commit", "--quiet", "-m", "x, before the claim"]);
     wants(&a, &["x"]);
@@ -611,7 +627,8 @@ fn a_branch_that_wrote_a_held_resource_commits_other_paths_and_it_and_waits_once
 #[test]
 fn a_shared_resource_refuses_neither_run_until_one_lets_go() {
     let (main, a, b) = holder_and_writer("shares");
-    wants(&b, &["x"]);
+    write(&b, "x.txt", "x, by b again\n");
+    git(&b, &["add", "x.txt"]);
     assert!(guard(&b).contains("this branch now waits"));
     assert_eq!(discovered(&main), ["0001 → 0002"]);
 
@@ -683,6 +700,8 @@ fn a_shared_resources_ref_is_the_sharers_and_the_others_once_it_lets_go() {
     let d = worktree(&one, "d");
     ok(&d, &["journal", "start", "0004"]);
     assert!(share(&one, "x", "0004").status.success());
+    footprints(&d);
+    footprints(&two);
     wants(&d, &["x"]);
     // One ref, and no warning that another clone took it.
     assert_eq!(guard(&d), "");

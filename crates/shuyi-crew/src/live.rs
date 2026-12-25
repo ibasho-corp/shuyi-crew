@@ -1091,7 +1091,8 @@ pub fn wanted_for(
 }
 
 /// Claims what a commit of `paths` writes for this worktree's branch:
-/// `claim --staged`'s work, which the commit hook runs in process (ticket 0044), `place` the
+/// `claim --staged`'s work, which the commit hook runs in process (ticket
+/// 0044), `place` the
 /// worktree as the hook read it.
 pub fn claim_paths(
     place: &git::Place,
@@ -1135,7 +1136,7 @@ fn claim_wanted(
 }
 
 /// [`claim_wanted`] for a commit, which no other run's claim refuses
-/// (ticket 0151): what one holds is a wait, its overlap recorded too.
+/// (ticket 0151): what one holds is a wait, its overlap recorded once.
 fn commit_wanted(
     root: &Path,
     commands: &Commands,
@@ -1145,7 +1146,8 @@ fn commit_wanted(
     wanted: &[claim::Wanted],
 ) -> Result<claim::Committed, claim::ClaimError> {
     let done = claim::claim_commit(store, root, writer, worktree, wanted)?;
-    for note in crate::work::synthesize(root, commands, &done.claimed.new, &done.waits) {
+    // A wait said before has its overlap already.
+    for note in crate::work::synthesize(root, commands, &done.claimed.new, &done.fresh) {
         eprintln!("shuyi-crew: {note}");
     }
     Ok(done)

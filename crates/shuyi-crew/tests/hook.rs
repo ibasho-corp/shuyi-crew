@@ -1766,7 +1766,7 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
 
     // A Crew project: `a` commits `rules.txt` through the commit hook,
     // which claims it; `b`'s edit of it is denied with the CLI's two
-    // texts, and `b`'s commit of it too.
+    // texts, and `b`'s commit of it waits (ticket 0151).
     let main = folder("plugin/repo");
     project(&main);
     let a = worktree(&main, "a");
@@ -1786,12 +1786,20 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
         if event != "PreToolUse" || matcher == "Agent|Task" {
             continue;
         }
-        if matcher == "Bash" || matcher == "PowerShell" {
+        let commits = matcher == "Bash" || matcher == "PowerShell";
+        if commits {
             fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
             git(&b, &["add", "rules.txt"]);
         }
         for input in input_for(&b, event, matcher) {
             let said = plugin_hook(&b, args, &input);
+            if commits {
+                assert!(
+                    waits_on(&b, "claude-code", &said, "own:rules.txt"),
+                    "{matcher}: {said}"
+                );
+                continue;
+            }
             assert!(is_deny("claude-code", &said), "{matcher}: {said}");
             let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
             let user = v["systemMessage"].as_str().unwrap_or_default();
