@@ -1,6 +1,6 @@
 ---
 id: "0227"
-title: "The map draws a room only while it has a desk, and a worker's unread messages are one small mark at its own desk, never lines and bubbles across the map"
+title: "The map draws a room only while it has a desk, and two workers that talk each have one small speech bubble at their own desk, never lines and bubbles across the map"
 type: bug
 change: feature
 milestone: "0.4.0"
@@ -12,7 +12,7 @@ nick_input: sign-off
 completed:
 ---
 
-# 0227 — No empty room, and mail at its own desk
+# 0227 — No empty room, and a talking worker's bubble at its own desk
 
 ## Context
 
@@ -30,6 +30,18 @@ Then, asked about the bubbles:
 
 > no, I mean, their placement is nonsensical, why are there more bubbles
 > than workers
+
+On the first preview, where a worker's desk had a mark with the count of
+its unread messages, he approved the rooms ("ok the rooms are fixed") and
+wrote:
+
+> idk, it would be better to adjust their placement and layout and styling
+> so they're less ridiculous
+
+> what does unread msgs mean like unread to the agent or unread to me
+
+A number reads as a notice for him, and it is the agents' own mail. So the
+map says that two workers talk, with no count and no "unread".
 
 Why, in `studio/hooks/map.ts`:
 
@@ -50,9 +62,8 @@ hold: their tests asked for a piece in the room, not for a desk.
 ## Nick input
 
 **Sign-off:** look at the studio pane while a course runs. Every room has
-someone or something at a desk; a worker with unread messages has one
-small bubble with a number at its own desk, and hovering the worker says
-with whom.
+someone or something at a desk; two workers that talk each have a small
+speech bubble beside their own head, and hovering one says with whom.
 
 ## Scope
 
@@ -64,22 +75,25 @@ with whom.
   anywhere the ring stands alone.
 - What a hidden room said stays: what waits in the legend and "Up next",
   what landed in the ring, every group in the map's alt text.
-- No line and no bubble between desks. A live worker with unread messages
-  has one mark with the count, inside its own desk's area, over neither
-  its state's mark nor another desk; its hover says with whom. No mark on
-  an empty desk or for a run without one.
-- The legend's item for the mark, only while one is drawn.
+- No line and no bubble between desks. Where both runs of a thread have a
+  live worker at a desk, each of the two has one speech bubble with three
+  dots, in the map's pixel art, its tail at the worker, clear of its
+  screen, its room's name and its state's mark, inside its own desk's
+  area. A thread to a run without a worker at a desk draws nothing. The
+  hover says "Talking with" and the others' short names. The bubble bobs
+  gently and moves nothing.
+- The legend's "talking to each other", only while a bubble is drawn.
+- No count of messages and no "unread" on the map or in its legend.
 
 **Out (do not do):**
-- Who wrote and the message's first words: the snapshot has neither
-  (0228).
+- What the messages say.
 - Any change to the CLI or its snapshot.
 
 ## Implementation steps
 
 1. `rooms` keeps the groups with a desk; the layout of a room without one
    goes.
-2. The mark is placed by `placeMap` with the worker, and drawn and
+2. The bubble is placed by `placeMap` with the worker, and drawn and
    explained from there; the threads' drawing and their room over the map
    go.
 
@@ -88,9 +102,11 @@ with whom.
 - [ ] No room without a desk, in any mix of states, and every group with a
       desk has its room.
 - [ ] With no desk anywhere the ring stands alone, centred.
-- [ ] At most one mark a worker, at its own desk, and never more marks
-      than workers drawn, with several pairs talking at once and one of
-      them to a run without a desk.
+- [ ] At most one bubble a worker, at its own desk, never more bubbles
+      than workers drawn and never one alone, with several pairs talking
+      at once and some of them to a run without a desk.
+- [ ] No count of messages and no "unread" on the map, its hovers or its
+      legend.
 - [ ] Nothing is drawn between two desks, and messages change neither the
       map's size nor a desk's place.
 - [ ] Nick signed off on the live pane.

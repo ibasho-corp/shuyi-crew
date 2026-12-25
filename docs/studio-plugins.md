@@ -109,7 +109,7 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group with a desk; pixel workers in each room, in their state's pose and colour; a small mark at the desk of a worker with unread messages (0227); under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on an empty desk drafts a question (0089, 0173); hovering a room or a worker says what it is |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group with a desk; pixel workers in each room, in their state's pose and colour; a speech bubble beside each of two workers that talk (0227); under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on an empty desk drafts a question (0089, 0173); hovering a room or a worker says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the map, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider, its track, four labelled, colour-coded stops and a knob on the level in force; with none set, on Director, marked as the default | `status` (3710's `direction`) | on the desktop, a drag of the knob, or a press anywhere on the bar, puts "Set the level to <the nearest stop>." in the chat (0099) |
@@ -211,16 +211,17 @@ a hold code: a test checks every string the pane draws.
 - **Fails open.** `register` hooks only `session.start`, which checks
   for `shuyi-crew.ron` and only then opens the rest. A hook that throws
   is skipped alone.
-- **A worker's unread messages are a mark at its own desk** (Nick,
-  2026-12-25; built by 0227, in place of the dashed threads across the
-  map). A live worker with unread messages between it and other runs has
-  one small bubble with their count over its screen, left of its head and
-  its state's mark; its hover says how many with whom. So there are never
-  more marks than workers. An empty desk and a piece with no desk have
-  none, and nothing is drawn between two desks. The snapshot counts a
-  pair's messages both ways, so both workers of a pair have a mark, and
-  the words never say who wrote (0228). The legend has the mark only
-  while one is drawn. The pane draws no thread button (Nick's review,
+- **Two workers that talk each have a speech bubble at their own desk**
+  (Nick, 2026-12-25; built by 0227, in place of the dashed threads across
+  the map). A pair of the snapshot's `threads` draws only while both runs
+  have a live worker at a desk: one small bubble with three dots beside
+  each one's head, over its screen and clear of its state's mark. So there
+  are never more bubbles than workers, and never one alone; a thread to an
+  empty desk or to a piece with no desk draws nothing, and nothing is
+  drawn between two desks. The hover says "Talking with" and the others'
+  short names, the legend "talking to each other" while a bubble is drawn.
+  No count and no "unread" is said: Nick read it as a notice for him, and
+  it is the agents' mail. The pane draws no thread button (Nick's review,
   2026-12-17).
 - **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
   0086). Each run in the snapshot carries `session`, the handle the

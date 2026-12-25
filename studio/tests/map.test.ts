@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mailOf, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect, talkOf } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
 import { FAILURE_WORDS, LEVELS, asideName, asideNames, asksAutoUpdate, capLine, cargoRoot, cloneDir, countStates, crewNeed, crewVersion, errorWords, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, ownsCrew, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
@@ -25,7 +25,7 @@ test('the map at the largest board stays under one Svg\'s limit', async () => {
     expect(legendItems(LARGEST).some(item => item.source.includes(`href="#${emote}"`))).toBe(true)
   }
   expect(legendItems(SKETCH).map(item => item.alt)).toEqual([
-    '3 at work', '1 needs you', '1 waiting', '1 snag', '3 landed', '4 queued', 'unread messages',
+    '3 at work', '1 needs you', '1 waiting', '1 snag', '3 landed', '4 queued', 'talking to each other',
   ])
 })
 
@@ -312,8 +312,8 @@ test('each button over the map is its hit area scaled, painted so none covers an
             ? cardLeft + b.hover.offset * PX_PER_COLUMN - (hit.x + hit.w) * kx
             : hit.x * kx - (farX - b.hover.offset * PX_PER_COLUMN)
         expect(gap).toBeGreaterThanOrEqual(PX_PER_COLUMN - 1e-6)
-        const mail = mailOf(board, b.run)
-        expect(b.hover.words).toBe(mail === null ? hoverWords(b.run) : `${hoverWords(b.run)} · ${mail.words}`)
+        const talk = talkOf(board, b.run)
+        expect(b.hover.words).toBe(talk === null ? hoverWords(b.run) : `${hoverWords(b.run)} · ${talk}`)
         // As wide as its words, or as the room the map leaves on its side.
         const start = b.hover.side === 'right' ? cardLeft + b.hover.offset * PX_PER_COLUMN : farX - b.hover.offset * PX_PER_COLUMN
         const room = Math.floor((b.hover.side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
@@ -762,13 +762,13 @@ const THREE_STATES: Snapshot = {
   threads: [],
 }
 
-test('the legend draws only the states some piece is in, and the unread mark only while one is drawn', async () => {
+test('the legend draws only the states some piece is in, and talking only while a bubble is drawn', async () => {
   const states = new Set(THREE_STATES.runs.map(run => run.state))
   expect(legendItems(THREE_STATES).length).toBe(states.size)
-  expect(legendItems(THREE_STATES).some(item => / 0 |^0 |unread/.test(item.alt))).toBe(false)
-  for (const [name, board] of MAIL_BOARDS) {
-    const marks = marksIn(mapSvg(board, USUAL)).length
-    expect([name, legendItems(board).some(item => item.alt === 'unread messages')]).toEqual([name, marks > 0])
+  expect(legendItems(THREE_STATES).some(item => / 0 |^0 |talking/.test(item.alt))).toBe(false)
+  for (const [name, board] of TALK_BOARDS) {
+    const bubbles = bubblesIn(mapSvg(board, USUAL)).length
+    expect([name, legendItems(board).some(item => item.alt === 'talking to each other')]).toEqual([name, bubbles > 0])
   }
   expect(legendItems(NO_COURSE)).toEqual([])
 })
@@ -981,7 +981,7 @@ test('the count of landed pieces with no crate never runs into an emote (0173)',
   }
 })
 
-// 0227: a room only with a desk, and at most one unread mark a worker, at its own desk.
+// 0227: a room only with a desk, and at most one speech bubble a worker, at its own desk, never alone.
 
 /** Every state a piece can be in, with a live worker and with none: `placeMap` gives some a desk. */
 const EVERY_KIND = (['working', 'needs-you', 'waiting', 'snag', 'landed', 'queued'] as const).flatMap(state =>
@@ -1026,42 +1026,50 @@ test('with no desk anywhere the ring stands alone in the middle of a short map, 
   expect(mapAlt(done)).toContain('Reports: 3 landed')
 })
 
-/** `board` with an unread thread between every two of its pieces, one to a run not on it, and one with nothing unread. */
+/** `board` with a thread between every two of its pieces, one to a run not on it, and one with nothing unread. */
 function everyoneTalks(board: Snapshot): Snapshot {
   const items = board.runs.map(r => r.item)
   const pairs = items.flatMap((a, i) => items.slice(i + 1).map(b => ({ runs: [a, b], unread: 1 })))
   return { ...board, threads: [...pairs, ...items.slice(0, 1).flatMap(a => [{ runs: [a, '9999'], unread: 2 }, { runs: [a, '9998'], unread: 0 }])] }
 }
 
-/** Boards with mail: each fixture that has some, and each fixture with everyone talking to everyone. */
-const MAIL_BOARDS: [string, Snapshot][] = EVERY_BOARD.filter(([, b]) => b.runs.length < 40).flatMap(([name, b]): [string, Snapshot][] => [...(b.threads.length > 0 ? [[name, b] as [string, Snapshot]] : []), [`${name}, all talking`, everyoneTalks(b)]])
+/** Boards with threads: each fixture that has some, and each fixture with everyone talking to everyone. */
+const TALK_BOARDS: [string, Snapshot][] = EVERY_BOARD.filter(([, b]) => b.runs.length < 40).flatMap(([name, b]): [string, Snapshot][] => [...(b.threads.length > 0 ? [[name, b] as [string, Snapshot]] : []), [`${name}, all talking`, everyoneTalks(b)]])
 
-/** Each unread mark drawn: its bubble's box, from its path, and its count. */
-function marksIn(source: string): { x: number; y: number; right: number; bottom: number; text: string }[] {
-  return [...drawing(source).matchAll(/<g class="shuyi-mail"><title>[^<]*<\/title><path d="([^"]+)"[^>]*\/><text[^>]*>([^<]*)<\/text><\/g>/g)].map(m => {
-    const at = /^M([\d.]+) ([\d.]+)H([\d.]+)V[\d.]+H[\d.]+L[\d.]+ ([\d.]+)V/.exec(m[1]!)!.slice(1).map(Number)
-    return { x: at[0]!, y: at[1]!, right: at[2]!, bottom: at[3]!, text: m[2]! }
+/** Each speech bubble drawn over a worker: its box and its words. */
+function bubblesIn(source: string): { box: Box; words: string }[] {
+  return [...drawing(source).matchAll(/<g class="shuyi-talk"><title>([^<]*)<\/title><use href="#chibi-em-talk" x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"\/><\/g>/g)].map(m => {
+    const [x, y, w, h] = m.slice(2).map(Number)
+    return { box: { x: x!, y: y!, w: w!, h: h! }, words: m[1]! }
   })
 }
 
 for (const width of [MAP_MIN, USUAL]) {
-  test(`at most one unread mark a worker, inside its own desk's area, never more marks than workers drawn, at ${width} px (0227's guard)`, () => {
+  test(`at most one speech bubble a worker, inside its own desk's area, never alone nor more than the workers drawn, at ${width} px (0227's guard)`, () => {
     let seen = 0
-    for (const [name, board] of MAIL_BOARDS) {
+    for (const [name, board] of TALK_BOARDS) {
       const source = mapSvg(board, width)
-      const placed = placeMap(board, width).rooms.flatMap(r => r.workers)
+      const rooms = placeMap(board, width).rooms
+      const placed = rooms.flatMap(r => r.workers)
       const people = placed.filter(w => !w.desk)
-      const marks = marksIn(source)
-      expect([name, source.match(/shuyi-mail/g)?.length ?? 0]).toEqual([name, marks.length])
-      expect([name, marks.length <= people.length]).toEqual([name, true])
-      // Each mark in the area of exactly one worker, and no two in one's.
-      const owners = marks.map(m => people.filter(w => within({ x: m.x, y: m.y, w: m.right - m.x, h: m.bottom - m.y }, w.hit)).map(w => w.item))
-      expect([name, owners.every(o => o.length === 1), new Set(owners.flat()).size]).toEqual([name, true, marks.length])
-      // Exactly the workers with something unread, each with its own count.
-      const unread = (item: string) => board.threads.filter(t => t.runs.includes(item)).reduce((sum, t) => sum + t.unread, 0)
-      expect([name, marks.map((m, i) => [owners[i]![0], m.text]).sort()]).toEqual([name, people.filter(w => unread(w.item) > 0).map(w => [w.item, pillText(unread(w.item))]).sort()])
-      for (const w of placed.filter(p => p.mail !== null && p.emote !== null)) expect([name, overlaps(w.mail!.box, w.emote!)]).toEqual([name, false])
-      seen += marks.length
+      const bubbles = bubblesIn(source)
+      // Every use of the sprite is one of these: none floats anywhere else.
+      expect([name, drawing(source).match(/#chibi-em-talk/g)?.length ?? 0]).toEqual([name, bubbles.length])
+      expect([name, bubbles.length <= people.length, bubbles.length !== 1]).toEqual([name, true, true])
+      // Each in the area of exactly one worker: the workers that talk with another worker drawn, and no other.
+      const owners = bubbles.map(b => people.filter(w => within(b.box, w.hit)).map(w => w.item))
+      const seated = new Set(people.map(w => w.item))
+      const talks = (item: string) => board.threads.some(t => t.unread > 0 && t.runs.includes(item) && t.runs.some(o => o !== item && seated.has(o)))
+      expect([name, owners.map(o => o.join()).sort()]).toEqual([name, [...seated].filter(talks).sort()])
+      for (const { workers, label } of rooms) {
+        for (const w of workers.filter(p => p.talk !== null)) {
+          const { box } = w.talk!
+          // Clear of its state's mark, of its room's name and of its screen, which starts 15 of 56 units down the body.
+          if (w.emote !== null) expect([name, overlaps(box, w.emote)]).toEqual([name, false])
+          expect([name, box.y >= label.bottom, box.y + box.h <= w.body.y + (15 * w.body.h) / 56]).toEqual([name, true, true])
+        }
+      }
+      seen += bubbles.length
     }
     expect(seen).toBeGreaterThan(50)
   })
@@ -1069,37 +1077,40 @@ for (const width of [MAP_MIN, USUAL]) {
 
 for (const width of [MAP_MIN, USUAL]) {
   test(`no thread is drawn across the map, and who talks moves nothing on it, at ${width} px (0227's guard)`, () => {
-    for (const [name, board] of MAIL_BOARDS) {
-      // The marks at the desks are all that mail adds to the drawing, its size included.
+    for (const [name, board] of TALK_BOARDS) {
+      // The bubbles at the desks are all that talking adds to the drawing, its size included.
       const source = mapSvg(board, width)
-      expect([name, source.replace(/<g class="shuyi-mail">.*?<\/g>/g, '') === mapSvg({ ...board, threads: [] }, width)]).toEqual([name, true])
+      expect([name, source.replace(/<g class="shuyi-talk">.*?<\/g>/g, '') === mapSvg({ ...board, threads: [] }, width)]).toEqual([name, true])
     }
   })
 }
 
-test('several pairs talking at once, one of them to a piece without a desk: one mark a worker, and its hover says with whom (0227)', () => {
-  // As on Nick's map of 2026-12-25: more pairs than workers, and one run not started.
-  const board: Snapshot = {
-    ...HELD_STARTED,
-    threads: [
-      { runs: ['1100', '1200'], unread: 3 },
-      { runs: ['1100', '1201'], unread: 1 },
-      { runs: ['1200', '1201'], unread: 1 },
-      { runs: ['1200', '1300'], unread: 2 },
-      { runs: ['1201', '1300'], unread: 4 },
-    ],
+test('several pairs talking at once, some with a piece without a desk: one bubble for each worker that talks with a worker, and its hover says with whom (0227)', () => {
+  // As on Nick's map of 2026-12-25: more pairs than workers, and one run not started (1201).
+  const threads = [['1100', '1200'], ['1100', '1201'], ['1200', '1201'], ['1200', '1300'], ['1201', '1300'], ['1100', '9999']].map(runs => ({ runs, unread: 3 }))
+  const board: Snapshot = { ...HELD_STARTED, threads }
+  expect(bubblesIn(mapSvg(board, USUAL)).map(b => b.words)).toEqual(['Talking with “Short reports”', 'Talking with “Landing piece 1”'])
+  const words = new Map(hitButtons(board, USUAL, Math.round(USUAL * mapAspect(board, USUAL))).map(b => [b.item, b.hover.words]))
+  expect(words.get('1100')).toBe('Landing piece 1 · at work · Talking with “Short reports”')
+  // An empty desk (1300) has no worker to talk.
+  expect(words.get('1300')).toBe('Release name: what to call the release · needs you')
+  // Only threads to pieces without a worker at a desk: no bubble, so none is alone.
+  const alone = { ...board, threads: threads.slice(1) }
+  expect(bubblesIn(mapSvg(alone, USUAL))).toEqual([])
+  expect(legendItems(alone).some(i => /talking/.test(i.alt))).toBe(false)
+  // Three workers that all talk, and a title as long as a sentence.
+  const three = { ...LONE_ROOM, threads: [['1100', '1200'], ['1100', '1300']].map(runs => ({ runs, unread: 1 })), runs: LONE_ROOM.runs.map(r => (r.item === '1200' ? { ...r, title: 'The watcher takes a branch whose item is done on main' } : r)) }
+  expect(talkOf(three, three.runs.find(r => r.item === '1100')!)).toBe('Talking with “The watcher takes a branch…” and “Release piece 1”')
+})
+
+test('no number of messages and no "unread" is said anywhere on the map or in its legend (0227)', () => {
+  for (const board of [SKETCH, everyoneTalks(SKETCH), everyoneTalks(HELD_STARTED), LARGEST]) {
+    const said = [...svgWords(mapSvg(board, USUAL)), mapAlt(board), ...legendItems(board).map(i => i.alt), ...hitButtons(board, USUAL, 400).map(b => b.hover.words)]
+    expect(said.filter(text => /unread|message/i.test(text))).toEqual([])
+    // A thread's count changes nothing drawn.
+    const more = { ...board, threads: board.threads.map(t => ({ ...t, unread: t.unread * 7 })) }
+    expect(mapSvg(more, USUAL) === mapSvg(board, USUAL)).toBe(true)
   }
-  const marks = marksIn(mapSvg(board, USUAL))
-  expect(marks.map(m => m.text)).toEqual(['4', '6'])
-  const words = hitButtons(board, USUAL, Math.round(USUAL * mapAspect(board, USUAL))).map(b => [b.item, b.hover.words])
-  expect(new Map(words as [string, string][]).get('1100')).toBe('Landing piece 1 · at work · 4 unread messages: 3 with “Short reports”, 1 with “Report totals”')
-  // An empty desk (1300) has no worker to read, so no mark and no words.
-  expect(new Map(words as [string, string][]).get('1300')).toBe('Release name: what to call the release · needs you')
-  // One pair, a run not on the board, and a title as long as a sentence.
-  const run = board.runs.find(r => r.item === '1100')!
-  expect(mailOf({ ...board, threads: [{ runs: ['1100', '9999'], unread: 1 }] }, run)).toEqual({ count: 1, words: '1 unread message with another worker' })
-  const long = { ...board, threads: [board.threads[0]!], runs: board.runs.map(r => (r.item === '1200' ? { ...r, title: 'The watcher takes a branch whose item is done on main' } : r)) }
-  expect(mailOf(long, run)?.words).toBe('3 unread messages with “The watcher takes a branch whose item…”')
 })
 
 test('the header\'s columns end where the map does, within a column, clear of the scrollbar (0173)', () => {

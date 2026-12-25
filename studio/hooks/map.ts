@@ -5,8 +5,8 @@
 // its name need (0173, 0227); pixel workers sit at desks in each room, each
 // state in its pose; a piece that needs the user with no session at work is
 // an empty desk with its state's mark, and one that only waits is counted,
-// not drawn; a worker with unread messages has one small mark at its own
-// desk, and nothing is drawn between desks (0227). The legend of every emote
+// not drawn; two workers that talk each have one small speech bubble at
+// their own desk, and nothing is drawn between desks (0227). The legend of every emote
 // is drawn under it, as fixed-size items like the chips (`legendItems`).
 
 import { COLOR, LEGEND, LEVELS, atWork, countStates, countedWords, groupName, runName, stateCount } from './model'
@@ -111,6 +111,7 @@ const TYPISTS = ['chibi-w1-type', 'chibi-w6-type', 'chibi-w2-type']
 
 /** The map's own animations, beside the sprites'. */
 const MAP_CSS =
+  '@keyframes tk{50%{transform:translateY(-.8px)}}.shuyi-talk{animation:tk 3s ease-in-out infinite}' +
   '@keyframes gl{50%{opacity:.08}}.gl{animation:gl 2.6s ease-in-out infinite}' +
   'text{font-family:system-ui,sans-serif}'
 
@@ -273,38 +274,37 @@ export function badgeWidth(r: Room): number {
   return pills.length === 0 ? 0 : -pills[0].box.x + PILL.before
 }
 
-/** A worker's unread messages (0227): how many, and with whom, in plain words. */
-export type Mail = { count: number; words: string }
+/** The most characters of another worker's name on a hover (0227): a title can be a whole sentence. */
+const SHORT_NAME = 32
 
-/** The most characters of another worker's name in `Mail`'s words: a title can be a whole sentence. */
-const MAIL_NAME = 40
-
-/** `name`, cut at a word with an ellipsis where it is over `MAIL_NAME` characters. */
+/** `name`, cut at a word with an ellipsis where it is over `SHORT_NAME` characters. */
 function shortName(name: string): string {
-  if (name.length <= MAIL_NAME) return name
-  const head = name.slice(0, MAIL_NAME)
+  if (name.length <= SHORT_NAME) return name
+  const head = name.slice(0, SHORT_NAME)
   const space = head.lastIndexOf(' ')
-  return `${head.slice(0, space > 0 ? space : MAIL_NAME).replace(/[\s,:;.]+$/, '')}…`
+  return `${head.slice(0, space > 0 ? space : SHORT_NAME).replace(/[\s,:;.]+$/, '')}…`
+}
+
+/** Whether a live worker sits at a desk on `run`. */
+function isSeated(run: Run): boolean {
+  return atDesk(run) && atWork(run)
 }
 
 /**
- * The unread messages of the live worker on `run`, or null for none, and
- * for a run with no worker at a desk (0227). The snapshot counts a pair's
- * messages both ways, so the words say "with", never who wrote.
+ * Whom the worker on `run` talks with, in plain words, or null for no one
+ * (0227): the other runs of its threads with a live worker at a desk, as
+ * `run` must have, so a bubble is never alone on the map. It says no count
+ * and nothing of unread: what the agents have to read is no notice to the user.
  */
-export function mailOf(snapshot: Snapshot, run: Run): Mail | null {
-  if (!atDesk(run) || !atWork(run)) return null
-  const pairs = snapshot.threads.flatMap(({ runs, unread }) => {
-    const other = runs.find(item => item !== run.item)
-    if (unread <= 0 || other === undefined || !runs.includes(run.item)) return []
-    const known = snapshot.runs.find(r => r.item === other)
-    return [{ unread, name: known === undefined ? 'another worker' : `“${shortName(runName(known))}”` }]
-  })
-  if (pairs.length === 0) return null
-  const count = pairs.reduce((sum, p) => sum + p.unread, 0)
-  const head = `${count} unread message${count === 1 ? '' : 's'}`
-  const words = pairs.length === 1 ? `${head} with ${pairs[0]!.name}` : `${head}: ${pairs.map(p => `${p.unread} with ${p.name}`).join(', ')}`
-  return { count, words }
+export function talkOf(snapshot: Snapshot, run: Run): string | null {
+  if (!isSeated(run)) return null
+  const names = snapshot.runs
+    .filter(other => other.item !== run.item && isSeated(other))
+    .filter(other => snapshot.threads.some(t => t.unread > 0 && t.runs.includes(run.item) && t.runs.includes(other.item)))
+    .map(other => `“${shortName(runName(other))}”`)
+  if (names.length === 0) return null
+  const last = names.pop()!
+  return `Talking with ${names.length === 0 ? last : `${names.join(', ')} and ${last}`}`
 }
 
 /**
@@ -314,10 +314,10 @@ export function mailOf(snapshot: Snapshot, run: Run): Mail | null {
  * wide from under the room's name to the room's floor. The drawing and
  * the pane's buttons both read it, so a click lands on the worker drawn.
  * `desk` is a piece with no session at work (0089): its body is an empty
- * desk, never a person, its state's mark over it. `mail` is a worker's
- * unread messages and where their mark is, null for none (0227).
+ * desk, never a person, its state's mark over it. `talk` is whom a
+ * worker talks with and where its bubble is, null for no one (0227).
  */
-export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; mail: (Mail & { box: Box }) | null; hit: Box; desk: boolean }
+export type PlacedWorker = { item: string; run: Run; slot: number; body: Box; emote: Box | null; talk: { words: string; box: Box } | null; hit: Box; desk: boolean }
 
 /**
  * One room as the map places it: its box, where its floor starts, its
@@ -448,17 +448,19 @@ const EMOTE: Partial<Record<RunState, [number, number, number]>> = {
 const DESK_MARK = 34
 
 /**
- * The unread mark (0227), in a worker's 68 units from its body's top left:
- * over its screen, left of its head and of every emote, inside its slot.
+ * A talking worker's speech bubble (0227), in a worker's 68 units from its
+ * body's top left: beside its head, the tail at the head, over its screen
+ * and left of every emote, inside its slot. Its sprite's 9 by 8 pixels are
+ * the worker's own size, 2 units each.
  */
-const MAIL = { x: 1, y: 0, w: 21, h: 15 }
+const TALK = { x: 5, y: -9, w: 18, h: 16 }
 
 /**
  * Places the worker in `slot` of a room at `box`: its desk in its row,
  * the rows sharing the room from under its name to its foot, each `rowH`
  * tall. Its hit area is its whole slot, so slots tile the room's rows.
  */
-function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desks, rowH: number, mail: Mail | null): PlacedWorker {
+function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desks, rowH: number, words: string | null): PlacedWorker {
   const ww = desks.ww
   const x = box.x + PAD + (slot % desks.perRow) * ww
   const top = label.bottom + Math.floor(slot / desks.perRow) * rowH
@@ -482,8 +484,8 @@ function placeWorker(run: Run, slot: number, box: Box, label: Label, desks: Desk
           h: anchor[2] * s,
         }
   const hit = { x, y: top, w: ww, h: rowH }
-  const note = mail === null ? null : { ...mail, box: { x: x + MAIL.x * s, y: body.y + MAIL.y * s, w: MAIL.w * s, h: MAIL.h * s } }
-  return { item: run.item, run, slot, body, emote, mail: note, hit, desk }
+  const talk = words === null ? null : { words, box: { x: x + TALK.x * s, y: body.y + TALK.y * s, w: TALK.w * s, h: TALK.h * s } }
+  return { item: run.item, run, slot, body, emote, talk, hit, desk }
 }
 
 /** The mark of `state` over a worker or an empty desk, at `e`. */
@@ -500,21 +502,11 @@ function mark(state: RunState, e: Box): string {
   }
 }
 
-/** A speech bubble `w` by `h` at (`x`, `y`) with `text` in it: a worker's unread mark, and, with no text, the legend's (0227). */
-function bubble({ x, y, w, h }: Box, text: string): string {
-  const k = h / MAIL.h
-  const foot = y + 12 * k
-  return (
-    `<path d="M${n(x + 2 * k)} ${n(y + k)}H${n(x + w - 2 * k)}V${n(foot)}H${n(x + 9 * k)}L${n(x + 5 * k)} ${n(y + h - k)}V${n(foot)}H${n(x + 2 * k)}Z" ` +
-    `fill="#F1EFE8" stroke="#2C2C2A" stroke-width="${n(1.6 * k)}" stroke-linejoin="round"/>` +
-    (text === '' ? '' : `<text x="${n(x + w / 2)}" y="${n(y + 9.8 * k)}" font-size="${n(9 * k)}" font-weight="700" fill="#2C2C2A" text-anchor="middle">${esc(text)}</text>`)
-  )
-}
-
-/** A worker's unread mark at its own desk, with its words on hover (0227); '' for none. */
-function mailMark({ mail }: PlacedWorker): string {
-  if (mail === null) return ''
-  return `<g class="shuyi-mail"><title>${esc(mail.words)}</title>${bubble(mail.box, pillText(mail.count))}</g>`
+/** A talking worker's bubble at its own desk, with its words on hover (0227); '' for none. */
+function talkMark({ talk }: PlacedWorker): string {
+  if (talk === null) return ''
+  const { x, y, w, h } = talk.box
+  return `<g class="shuyi-talk"><title>${esc(talk.words)}</title><use href="#chibi-em-talk" x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}"/></g>`
 }
 
 /** Each state's screen colour at a desk: its own, but waiting's darker amber. */
@@ -600,7 +592,7 @@ function placeRoom(snapshot: Snapshot, r: Room, box: Box, least: Least): PlacedR
   const desks = setDesks(r, w, least)
   const foot = y + h - 2
   const rowH = (foot - label.bottom) / desks.rows
-  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, desks, rowH, mailOf(snapshot, run)))
+  const workers = desk.map((run, slot) => placeWorker(run, slot, box, label, desks, rowH, talkOf(snapshot, run)))
   // The floor starts behind the first row's workers and runs to the room's foot.
   const floor = label.bottom + rowH - 32
   const { crateW, count, across } = deskCrates(r, w, desks, foot - label.bottom)
@@ -637,7 +629,7 @@ function room(placed: PlacedRoom): string {
       `<rect x="${n(b.x)}" y="${n(b.y)}" width="${n(b.w)}" height="${n(b.h)}" rx="${n(b.h / 2)}" fill="${pill.color}"/>` +
       `<text x="${n(b.x + b.w / 2)}" y="${n(b.y + 9)}" font-size="9" font-weight="600" fill="#FFFFFF" text-anchor="middle">${esc(pill.text)}</text></g>`
   }
-  for (const placedWorker of placed.workers) out += worker(placedWorker) + mailMark(placedWorker)
+  for (const placedWorker of placed.workers) out += worker(placedWorker) + talkMark(placedWorker)
   for (const crate of placed.crates) {
     const c = crate.box
     out += `<use href="#shuyi-landed" x="${n(c.x)}" y="${n(c.y)}" width="${n(c.w)}" height="${n(c.h)}"><title>${esc(runName(crate.run))}</title></use>`
@@ -978,13 +970,13 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
   return place.rooms
     .flatMap(r => r.workers.map(w => ({ ...w, box: r.box })))
     .sort((a, b) => b.box.y - a.box.y || b.box.x - a.box.x || b.hit.y - a.hit.y || b.hit.x - a.hit.x)
-    .map(({ item, run, hit, mail }) => {
+    .map(({ item, run, hit, talk }) => {
       const [across, down] = [percent(hit.x + hit.w, place.width), percent(hit.y + hit.h, place.height)]
       const card = {
         width: Math.max(1, Math.floor((across * mapWidth) / 100 - hit.x * kx)),
         height: Math.max(1, Math.floor((down * mapHeight) / 100 - hit.y * ky)),
       }
-      const words = mail === null ? hoverWords(run) : `${hoverWords(run)} · ${mail.words}`
+      const words = talk === null ? hoverWords(run) : `${hoverWords(run)} · ${talk.words}`
       // The card's border and padding, then the words on one line.
       const need = words.length + 4
       const left = (hit.x * kx) / PX_PER_COLUMN
@@ -1168,7 +1160,7 @@ function legendItem(mark: string, markWidth: number, count: string, countColor: 
 
 /**
  * The map's legend: every emote with how many pieces show it, then the
- * unread mark, each a fixed-size item (Nick's review: the legend keeps
+ * speech bubble, each a fixed-size item (Nick's review: the legend keeps
  * its size as the map grows), which the pane wraps by its width.
  */
 export function legendItems(snapshot: Snapshot): { source: string; width: number; alt: string }[] {
@@ -1177,8 +1169,8 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
     id === 'shuyi-landed'
       ? `${SYMBOLS.match(/<symbol id="chibi-crate"[^]*?<\/symbol>/)?.[0] ?? ''}${LANDED}`
       : (SYMBOLS.match(new RegExp(`<symbol id="${id}"[^]*?</symbol>`))?.[0] ?? '')
-  // Only the states some piece is in (0156), and the unread
-  // mark only while the map draws one (0227).
+  // Only the states some piece is in (0156), and the speech
+  // bubble only while the map draws one (0227).
   const items = LEGEND.filter(([state]) => counts[state] > 0).map(([state]) => {
     const words = countedWords(state, counts[state])
     const emote = EMOTES[state]
@@ -1189,8 +1181,9 @@ export function legendItems(snapshot: Snapshot): { source: string; width: number
     const markWidth = emote === undefined ? 10 : Math.ceil(emote[1] * 1.4)
     return legendItem(mark, markWidth, String(counts[state]), COLOR[state], words, emote === undefined ? '' : symbol(emote[0]))
   })
-  if (snapshot.runs.some(run => mailOf(snapshot, run) !== null)) {
-    items.push(legendItem(bubble({ x: 0, y: 2, w: MAIL.w, h: MAIL.h }, ''), MAIL.w, '', '', 'unread messages', ''))
+  if (snapshot.runs.some(run => talkOf(snapshot, run) !== null)) {
+    const bubble = `<use href="#chibi-em-talk" x="0" y="3" width="14" height="12.44"/>`
+    items.push(legendItem(bubble, 14, '', '', 'talking to each other', symbol('chibi-em-talk')))
   }
   return items
 }
