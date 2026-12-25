@@ -13,6 +13,7 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 use shuyi_crew::answers::{self, GraphV1};
 use shuyi_crew::secret;
+use shuyi_crew_plan::{InboxLine, Thread, ThreadRow};
 
 use crate::address::{self, MAIN, Predicted, Reader, number};
 use crate::charter;
@@ -500,10 +501,14 @@ impl<'a> Here<'a> {
             return p.clone();
         }
         let p = match crate::plan::footprint(self.root, &self.commands.footprint, item) {
-            Ok(fp) => Predicted {
-                paths: fp.paths.into_iter().map(|p| p.path).collect(),
-                resources: fp.resources.into_iter().map(|r| r.id).collect(),
-            },
+            Ok(fp) => {
+                let p = Predicted {
+                    paths: fp.paths.into_iter().map(|p| p.path).collect(),
+                    resources: fp.resources.into_iter().map(|r| r.id).collect(),
+                };
+                self.keep(item, &p);
+                p
+            }
             Err(e) => {
                 eprintln!("shuyi-crew: {item}'s footprint is read as empty: {e}");
                 Predicted::default()
@@ -513,6 +518,28 @@ impl<'a> Here<'a> {
             .borrow_mut()
             .insert(item.to_owned(), p.clone());
         p
+    }
+
+    /// Keeps `item`'s footprint for the pane, which runs no project
+    /// command ([`talks`]). One not written leaves the pane an older one.
+    fn keep(&self, item: &str, p: &Predicted) {
+        if kept_footprint(&self.store, item).as_ref() == Some(p) {
+            return;
+        }
+        let file = kept_file(&self.store, item);
+        let new = file.with_extension(format!("{}.new", std::process::id()));
+        let text = json!({ "item": item, "paths": p.paths, "resources": p.resources }).to_string();
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&new, text))
+            .and_then(|()| std::fs::rename(&new, &file));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&new);
+            eprintln!(
+                "shuyi-crew: warning: the pane's copy of {item}'s footprint isn't written: {e}"
+            );
+        }
     }
 
     /// The project's open items, when it names a `graph` command.
@@ -541,33 +568,7 @@ impl<'a> Here<'a> {
     /// The live runs: each branch with an open start (a sub-agent's as its
     /// parent's) or a claim, with its item.
     fn runs(&self, events: &[Event]) -> Result<Vec<Peer>, String> {
-        let mut runs: BTreeMap<String, Peer> = BTreeMap::new();
-        for s in open_starts(events) {
-            let (
-                Some(branch),
-                Kind::Start {
-                    item,
-                    parent,
-                    worktree,
-                    ..
-                },
-            ) = (&s.branch, &s.kind)
-            else {
-                continue;
-            };
-            if parent.is_some() {
-                continue;
-            }
-            runs.insert(
-                branch.clone(),
-                Peer {
-                    run: branch.clone(),
-                    item: Some(item.clone()),
-                    since: number(&s.id),
-                    worktree: Some(worktree.clone()),
-                },
-            );
-        }
+        let mut runs = started(events);
         let claims = self.store.lock()?.claims()?;
         for c in claims.claims {
             runs.entry(c.branch.clone()).or_insert(Peer {
@@ -625,11 +626,7 @@ impl<'a> Here<'a> {
     /// it that its read marks don't hold.
     fn unread<'e>(&self, events: &'e [Event], run: &Peer) -> Vec<(&'e Event, String)> {
         let predicted = self.predicted(run.item.as_deref());
-        let read = self.read_marks(&run.run);
-        address::addressed(events, &reader_of(run, &predicted))
-            .into_iter()
-            .filter(|(e, _)| !read.contains(&number(&e.id)))
-            .collect()
+        unread_of(&self.store, events, run, &predicted)
     }
 
     /// The piggyback (ticket 3730): `run`'s unread count and oldest ref.
@@ -642,37 +639,15 @@ impl<'a> Here<'a> {
         }))
     }
 
-    /// The read marks' file of `run`, under the store.
-    fn marks_file(&self, run: &str) -> PathBuf {
-        let digest = charter::digest(run);
-        let hex = digest.trim_start_matches("sha256:");
-        self.store
-            .dir()
-            .join("inbox")
-            .join(format!("{}.json", &hex[..hex.len().min(16)]))
-    }
-
-    fn read_marks(&self, run: &str) -> BTreeSet<u64> {
-        std::fs::read_to_string(self.marks_file(run))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| {
-                v["read"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(Value::as_u64).collect())
-            })
-            .unwrap_or_default()
-    }
-
     /// Marks `ids` read for `run`, under the store's lock.
     fn mark(&self, run: &str, ids: &[u64]) -> Result<(), String> {
         if ids.is_empty() {
             return Ok(());
         }
         let _lock = self.store.lock()?;
-        let mut read = self.read_marks(run);
+        let mut read = read_marks(&self.store, run);
         read.extend(ids);
-        let file = self.marks_file(run);
+        let file = marks_file(&self.store, run);
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -752,6 +727,160 @@ impl<'a> Here<'a> {
         }
         Ok(())
     }
+}
+
+/// The runs with an open start of their own (a sub-agent's is its
+/// parent's), by branch: from the journal alone.
+fn started(events: &[Event]) -> BTreeMap<String, Peer> {
+    let mut runs = BTreeMap::new();
+    for s in open_starts(events) {
+        let (
+            Some(branch),
+            Kind::Start {
+                item,
+                parent: None,
+                worktree,
+                ..
+            },
+        ) = (&s.branch, &s.kind)
+        else {
+            continue;
+        };
+        runs.insert(
+            branch.clone(),
+            Peer {
+                run: branch.clone(),
+                item: Some(item.clone()),
+                since: number(&s.id),
+                worktree: Some(worktree.clone()),
+            },
+        );
+    }
+    runs
+}
+
+/// `name`'s file name in the store's `inbox/`: any branch or id has one.
+fn file_name(name: &str) -> String {
+    let digest = charter::digest(name);
+    let hex = digest.trim_start_matches("sha256:");
+    format!("{}.json", &hex[..hex.len().min(16)])
+}
+
+/// The read marks' file of `run`, under the store.
+fn marks_file(store: &Store, run: &str) -> PathBuf {
+    store.dir().join("inbox").join(file_name(run))
+}
+
+fn read_marks(store: &Store, run: &str) -> BTreeSet<u64> {
+    std::fs::read_to_string(marks_file(store, run))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| {
+            v["read"]
+                .as_array()
+                .map(|a| a.iter().filter_map(Value::as_u64).collect())
+        })
+        .unwrap_or_default()
+}
+
+/// `run`'s unread events, oldest first, each with why: those reaching it,
+/// with the footprint `predicted`, that its read marks don't hold. What
+/// `inbox`, `status` and the pane all count (ticket 0167).
+fn unread_of<'e>(
+    store: &Store,
+    events: &'e [Event],
+    run: &Peer,
+    predicted: &Predicted,
+) -> Vec<(&'e Event, String)> {
+    let read = read_marks(store, &run.run);
+    address::addressed(events, &reader_of(run, predicted))
+        .into_iter()
+        .filter(|(e, _)| !read.contains(&number(&e.id)))
+        .collect()
+}
+
+/// The file of `item`'s kept footprint.
+fn kept_file(store: &Store, item: &str) -> PathBuf {
+    let dir = store.dir().join("inbox").join("footprints");
+    dir.join(file_name(item))
+}
+
+/// `item`'s footprint as a command last read it here, if one did.
+fn kept_footprint(store: &Store, item: &str) -> Option<Predicted> {
+    let text = std::fs::read_to_string(kept_file(store, item)).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let words = |v: &Value| -> Option<Vec<String>> {
+        v.as_array()?
+            .iter()
+            .map(|w| w.as_str().map(str::to_owned))
+            .collect()
+    };
+    Some(Predicted {
+        paths: words(&v["paths"])?,
+        resources: words(&v["resources"])?.into_iter().collect(),
+    })
+}
+
+/// The unread messages of the run of the worktree `root` (ticket 0167),
+/// as `inbox` counts them, for `status`; `None` when there is none.
+pub fn mail(
+    root: &Path,
+    commands: &Commands,
+    events: &[Event],
+) -> Result<Option<InboxLine>, String> {
+    let here = Here::open(root, commands)?;
+    let me = here.here(events, &here.runs(events)?)?;
+    let unread = here.unread(events, &me);
+    let Some((oldest, _)) = unread.first() else {
+        return Ok(None);
+    };
+    let threads = address::Threads::of(events);
+    let mut rows: BTreeMap<(u64, &str), u32> = BTreeMap::new();
+    for (e, _) in &unread {
+        let thread = number(threads.root_of(&e.id));
+        *rows
+            .entry((thread, address::other(e, &me.run)))
+            .or_default() += 1;
+    }
+    Ok(Some(InboxLine {
+        unread: u32::try_from(unread.len()).unwrap_or(u32::MAX),
+        oldest: format!("journal:{}", oldest.id),
+        threads: rows
+            .into_iter()
+            .map(|((thread, run), unread)| ThreadRow {
+                reference: format!("journal:E{thread}"),
+                run: run.to_owned(),
+                item: item_of(events, run).cloned(),
+                unread,
+            })
+            .collect(),
+    }))
+}
+
+/// Each pair of live runs with unread messages between them, by their
+/// items, for the pane (ticket 0167): from the store alone, each run's
+/// footprint as a command last read it. A message's writer reads each
+/// live run's to say whom it reaches, so one said is counted.
+pub fn talks(store: &Store, events: &[Event]) -> Vec<Thread> {
+    let runs = started(events);
+    let mut pairs: BTreeMap<[String; 2], u32> = BTreeMap::new();
+    for run in runs.values() {
+        let Some(mine) = &run.item else { continue };
+        let predicted = kept_footprint(store, mine).unwrap_or_default();
+        for (e, _) in unread_of(store, events, run, &predicted) {
+            let other = runs.get(address::other(e, &run.run));
+            let Some(theirs) = other.and_then(|o| o.item.as_ref()).filter(|i| *i != mine) else {
+                continue;
+            };
+            let mut pair = [mine.clone(), theirs.clone()];
+            pair.sort();
+            *pairs.entry(pair).or_default() += 1;
+        }
+    }
+    pairs
+        .into_iter()
+        .map(|(runs, unread)| Thread { runs, unread })
+        .collect()
 }
 
 /// A run's name for a line: its branch and item.

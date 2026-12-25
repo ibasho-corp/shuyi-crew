@@ -719,3 +719,78 @@ fn two_writers_saying_at_once_both_reach_each_other() {
     assert!(ok(&a, &["inbox"]).contains("intent by 0002"));
     assert!(ok(&b, &["inbox"]).contains("intent by 0001"));
 }
+
+/// `value`, checked against the schema `file`.
+fn checked(value: Value, file: &str) -> Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("schemas")
+        .join(file);
+    let schema = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+    let schema: Value = serde_json::from_str(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let validator = jsonschema::validator_for(&schema).unwrap_or_else(|e| panic!("{e}"));
+    let errors: Vec<String> = validator
+        .iter_errors(&value)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?} in {value}");
+    value
+}
+
+/// Ticket 0167: `status` names its run's unread count, the oldest ref and
+/// each thread with the other run, and the pane's snapshot each pair with
+/// its unread count both ways; both have none once the inbox is read.
+#[test]
+fn status_and_the_pane_show_the_unread_messages_until_they_are_read() {
+    let main = folder("unread/repo");
+    project(
+        &main,
+        &[
+            ("0001", &["a.rs"]),
+            ("0002", &["shared.rs"]),
+            ("0003", &["missed.rs"]),
+        ],
+    );
+    // The higher item says first: the pair is by its items all the same.
+    let b = run(&main, "t2", "0002");
+    let a = run(&main, "t1", "0001");
+    let c = run(&main, "t3", "0003");
+    let status = |dir: &Path| checked(ok_json(dir, &["status", "--json"]), "status.v1.json");
+    let threads = || {
+        let pane = ok_json(&main, &["status", "--pane", "--json"]);
+        checked(pane, "status-pane.v1.json")["threads"].clone()
+    };
+    assert!(status(&b).get("inbox").is_none());
+    assert_eq!(threads(), json!([]));
+
+    // Two unread events, in one thread, from a: the intent reaches b by its
+    // footprint alone, which the pane reads with no project command.
+    let intent = id_of(&a, &["say", "shared.rs", "--why", "w", "--json"]);
+    ok(&a, &["post", "--re", &intent, "--to", "t2", "half way"]);
+    let row = json!({"ref": format!("journal:{intent}"), "run": "t1", "item": "0001", "unread": 2});
+    assert_eq!(
+        status(&b)["inbox"],
+        json!({"unread": 2, "oldest": format!("journal:{intent}"), "threads": [row]})
+    );
+    let text = ok(&b, &["status"]);
+    for line in [
+        format!("inbox        2 unread from journal:{intent}: `shuyi-crew inbox`\n"),
+        format!("thread       journal:{intent} with 0001 on t1: 2 unread\n"),
+    ] {
+        assert!(text.contains(&line), "{line}{text}");
+    }
+    // The run that wrote them, and one they don't reach, have none.
+    assert!(status(&a).get("inbox").is_none());
+    assert!(status(&c).get("inbox").is_none());
+    assert_eq!(threads(), json!([{"runs": ["0001", "0002"], "unread": 2}]));
+
+    // Reading marks b's alone; its answer is then a's to read.
+    ok(&b, &["reply", &intent, "--kind", "ack", "--why", "w"]);
+    assert_eq!(threads(), json!([{"runs": ["0001", "0002"], "unread": 3}]));
+    ok(&b, &["inbox"]);
+    assert!(status(&b).get("inbox").is_none());
+    assert!(!ok(&b, &["status"]).contains("\ninbox "));
+    assert_eq!(status(&a)["inbox"]["threads"][0]["run"], "t2");
+    assert_eq!(threads(), json!([{"runs": ["0001", "0002"], "unread": 1}]));
+    ok(&a, &["inbox"]);
+    assert_eq!(threads(), json!([]));
+}

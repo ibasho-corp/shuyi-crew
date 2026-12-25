@@ -23,6 +23,7 @@ In this order:
 | `charter` | the charter's digest and its rules' ids ([`charter.md`](charter.md)); never a read id |
 | `cap` | the run's cap, and what bound it (ticket 0003): `shuyi-crew cap`; `bound` is `agents`, `machine` or `usage` (the usage window, ticket 0050). With a usage reading in force, `usage` (each window's percentage, reset and the reading's age) and `why`, the bound in plain words |
 | `prs` | for each open pull request of the course, whether it can be merged, as `shuyi-crew pr` says it (ticket 0185): read afresh by each call, side by side under one deadline, one not read in time `waiting`. Left out when there is none, or when the project names no `land.pr_ready`; `--pane` never has it |
+| `inbox` | the unread messages of the run of the worktree it runs in, as `shuyi-crew inbox` counts them ([`messages.md`](messages.md), ticket 0167): `unread`, the `oldest` ref, and each thread they are in: its `ref`, the other `run` (its branch, or `main`) with its `item`, and its `unread`. Left out when nothing is unread; `status` marks nothing read |
 | `running` | each live run: its item, its branch, the resources it holds |
 | `next_wave` | as `shuyi-crew plan`: the items to run, the speculative ones, and each held item with its why |
 | `blocked` | the held items whose why is a blocker not done |
@@ -53,13 +54,14 @@ their end, one row at a time, in this order:
 
 1. the charter's rule ids (`shuyi-crew charter` prints them all);
 2. the unworded items (`shuyi-crew plan` lists the held items);
-3. the blocked rows (`shuyi-crew plan` lists them);
-4. the held rows;
-5. the open problems (`shuyi-crew journal` has each);
-6. the failing checks (`shuyi-crew journal` has each landing step);
-7. the running rows' claims;
-8. the brief, to its first line, then to 160 bytes;
-9. the pull requests' lines (`shuyi-crew pr <item>` says each).
+3. the inbox's threads, never its count (`shuyi-crew inbox`);
+4. the blocked rows (`shuyi-crew plan` lists them);
+5. the held rows;
+6. the open problems (`shuyi-crew journal` has each);
+7. the failing checks (`shuyi-crew journal` has each landing step);
+8. the running rows' claims;
+9. the brief, to its first line, then to 160 bytes;
+10. the pull requests' lines (`shuyi-crew pr <item>` says each).
 
 `limits.cut` says, a line each, what was cut and where the whole is. The
 items to run and the running items are never cut: an answer that still
@@ -205,7 +207,7 @@ The answer, its schema
 | `goal` | the course's title in the user's words; `null` without a course or a title |
 | `level` | how much the user is asked (3710's `direction`): `null` until 3710 |
 | `runs` | each piece on the board (the course's items; none without a course, ticket 0110): its `item` (a key, never drawn), `title`, `group`, `state`, `reason`, `review`, `session` and `at_work` |
-| `threads` | each pair of runs that talk and its unread count (3730): `[]` until 3730 |
+| `threads` | each pair of live runs with unread messages between them (ticket 0167): `runs`, their two items in order, and `unread`, how many messages of one the other hasn't read, both ways; by the pairs' items, `[]` when nothing is unread. A run's footprint is the one a message command or `status` last read ([`messages.md`](messages.md#the-piggyback)) |
 | `questions` | the questions waiting for the user (3751's posted waiting items, 0039's blocking questions): 0 until they land |
 | `reviews` | `{waiting, batch}`: the pull requests held for the user's sign-off and the landed changes in the course's end review (0054): `{0, 0}` until 0054, and each run's `review` `null` |
 | `groups` | one per group the conductor named, in its order, `{name, ready, running, waiting, landed, line}`: the course's items in it queued in the last plan, with a worker at work, held in the last plan or their open run with no worker at work, and landed since the course's event; the items in no group count under `name: null`. `[]` without a course |

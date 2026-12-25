@@ -134,7 +134,7 @@
           }
         },
         "threads": {
-          "description": "Each pair of runs that talk, and its unread messages (3730's read marks): empty until 3730.",
+          "description": "Each pair of live runs with unread messages between them (tickets 3730, 0167): their items, in order, and how many messages of one the other hasn't read, both ways; a pair with none is left out.",
           "type": "array",
           "items": {
             "type": "object",

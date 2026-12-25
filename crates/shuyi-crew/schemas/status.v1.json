@@ -295,6 +295,31 @@
             }
           }
         },
+        "inbox": {
+          "description": "The unread messages of the run `status` runs in (ticket 0167), as `shuyi-crew inbox` reads them; left out when there is none.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unread", "oldest", "threads"],
+          "properties": {
+            "unread": { "type": "integer", "minimum": 1 },
+            "oldest": { "$ref": "#/$defs/ref" },
+            "threads": {
+              "description": "The threads they are in, each with the other run: its branch (`main` for the conductor) and its item.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ref", "run", "item", "unread"],
+                "properties": {
+                  "ref": { "$ref": "#/$defs/ref" },
+                  "run": { "type": "string" },
+                  "item": { "type": ["string", "null"] },
+                  "unread": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
         "running": {
           "type": "array",
           "items": {

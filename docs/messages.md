@@ -115,6 +115,14 @@ oldest ref (`inbox: 3 unread from E512: shuyi-crew inbox`, or `"inbox":
 there is mail. A session reads its inbox when there is mail, not at
 every step.
 
+`shuyi-crew status` says the same of its worktree's run, with each
+thread and the other run in it, and the pane's snapshot has each pair of
+live runs with its unread count ([`status.md`](status.md), ticket 0167).
+All three read the marks through one function. The pane runs no project
+command, so a command that reads an item's footprint for addressing
+keeps it in `inbox/footprints/` for the pane; a message's writer reads
+every live run's, so the pane counts each message said.
+
 ## The commit guard: a concern holds a commit
 
 Where a project's pre-commit hook runs `claim --staged`, it refuses a

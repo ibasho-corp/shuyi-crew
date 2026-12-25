@@ -1153,7 +1153,7 @@ fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     assert_eq!(snapshot["schema"], "shuyi-crew/status-pane/v1");
     assert_eq!(snapshot["goal"], "3D rendering");
     assert_eq!(snapshot["cap"]["cap"], 1);
-    // Not done yet: 3710's level, 3730's threads, 3751's and 0039's
+    // Not done yet: 3710's level, 3751's and 0039's
     // questions, 0054's reviews.
     assert_eq!(snapshot["level"], Value::Null);
     assert_eq!(snapshot["threads"], json!([]));

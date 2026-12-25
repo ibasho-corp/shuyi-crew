@@ -57,6 +57,35 @@ pub struct StatusInput {
     pub lines: Vec<ItemLine>,
     /// Whether each open pull request of the course can be merged.
     pub prs: Vec<PrRow>,
+    /// The unread messages of the worktree's run (ticket 0167), if any.
+    pub inbox: Option<InboxLine>,
+}
+
+/// The unread messages of the run `status` runs in (ticket 0167), as
+/// `shuyi-crew inbox` reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct InboxLine {
+    /// How many are unread.
+    pub unread: u32,
+    /// The oldest one, `journal:E<n>`.
+    pub oldest: String,
+    /// The threads they are in, by their root and then the other run, as
+    /// many as the budget keeps.
+    pub threads: Vec<ThreadRow>,
+}
+
+/// A thread with unread messages for the run, and the other run in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ThreadRow {
+    /// The event that started it, `journal:E<n>`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// The other run: its branch, or `main` for the conductor.
+    pub run: String,
+    /// The other run's item, if it has one.
+    pub item: Option<String>,
+    /// The unread messages of that run in it.
+    pub unread: u32,
 }
 
 /// Whether an open pull request can be merged (ticket 0185), as
@@ -202,6 +231,10 @@ pub struct Status {
     /// this answer (ticket 0185); left out when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<PrRow>,
+    /// The unread messages of the worktree's run (ticket 0167); left out
+    /// when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<InboxLine>,
     /// The runs in flight.
     pub running: Vec<RunningRow>,
     /// The next wave.
@@ -414,6 +447,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         },
         cap: input.cap.clone(),
         prs: input.prs.clone(),
+        inbox: input.inbox.clone(),
         running,
         next_wave,
         blocked,
@@ -541,6 +575,7 @@ fn next_action(
 enum Part {
     Rules,
     Unworded,
+    Threads,
     Blocked,
     Held,
     Problems,
@@ -550,9 +585,10 @@ enum Part {
     Prs,
 }
 
-const ORDER: [Part; 9] = [
+const ORDER: [Part; 10] = [
     Part::Rules,
     Part::Unworded,
+    Part::Threads,
     Part::Blocked,
     Part::Held,
     Part::Problems,
@@ -566,7 +602,8 @@ const ORDER: [Part; 9] = [
 const BRIEF_CUT: usize = 160;
 
 /// `status` kept to `budget` bytes as `measure` counts them: the charter's
-/// rule ids are cut first, then the unworded items, the blocked rows, the held rows, the
+/// rule ids are cut first, then the unworded items, the inbox's threads,
+/// the blocked rows, the held rows, the
 /// failing checks, the running rows' claims, the brief, and last the pull requests, each
 /// from its end, one at a time, until the answer fits. `limits.cut` says
 /// what was cut and where the whole is. When nothing more can be cut, the
@@ -582,10 +619,11 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
         status.problems.len(),
         status.unworded.len(),
         status.prs.len(),
+        status.inbox.as_ref().map_or(0, |i| i.threads.len()),
     );
-    let mut notes: [Option<String>; 9] = Default::default();
+    let mut notes: [Option<String>; 10] = Default::default();
     let mut claims_cut = 0_usize;
-    let note_all = |status: &mut Status, notes: &[Option<String>; 9]| {
+    let note_all = |status: &mut Status, notes: &[Option<String>; 10]| {
         status.limits.cut = notes.iter().flatten().cloned().collect();
     };
     for (slot, part) in ORDER.iter().enumerate() {
@@ -600,6 +638,13 @@ pub fn fit(mut status: Status, budget: usize, measure: impl Fn(&Status) -> usize
                 Part::Unworded => status.unworded.pop().map(|_| {
                     let (k, n) = (totals.5 - status.unworded.len(), totals.5);
                     format!("unworded: {k} of {n} ids cut; `shuyi-crew plan` lists the held items")
+                }),
+                Part::Threads => status.inbox.as_mut().and_then(|i| {
+                    i.threads.pop()?;
+                    let (k, n) = (totals.7 - i.threads.len(), totals.7);
+                    Some(format!(
+                        "inbox.threads: {k} of {n} cut; `shuyi-crew inbox` prints each message"
+                    ))
                 }),
                 Part::Blocked => status.blocked.pop().map(|_| {
                     let (k, n) = (totals.1 - status.blocked.len(), totals.1);
@@ -741,6 +786,31 @@ fn course_text(status: &Status, out: &mut String) {
     }
 }
 
+/// The pull requests' lines and the unread messages' (ticket 0167), onto
+/// `out`.
+fn mail_text(status: &Status, out: &mut String) {
+    for pr in &status.prs {
+        let _ = writeln!(out, "pr           {}", pr.line);
+    }
+    let Some(inbox) = &status.inbox else { return };
+    let _ = writeln!(
+        out,
+        "inbox        {} unread from {}: `shuyi-crew inbox`",
+        inbox.unread, inbox.oldest
+    );
+    for t in &inbox.threads {
+        let with = t
+            .item
+            .as_ref()
+            .map_or_else(|| t.run.clone(), |i| format!("{i} on {}", t.run));
+        let _ = writeln!(
+            out,
+            "thread       {} with {with}: {} unread",
+            t.reference, t.unread
+        );
+    }
+}
+
 /// `status` as text, its digest `digest` first. Deterministic: the same
 /// status and digest give the same bytes.
 pub fn text(status: &Status, digest: &str) -> String {
@@ -777,9 +847,7 @@ pub fn text(status: &Status, digest: &str) -> String {
             cap.cap, cap.sessions, cap.sessions_bound, cap.bound
         );
     }
-    for pr in &status.prs {
-        let _ = writeln!(out, "pr           {}", pr.line);
-    }
+    mail_text(status, &mut out);
     for r in &status.running {
         let _ = write!(
             out,
@@ -901,7 +969,48 @@ mod tests {
             groups: vec![],
             lines: vec![],
             prs: vec![],
+            inbox: None,
         }
+    }
+
+    /// Ticket 0167: the inbox is left out when nothing is unread, and its
+    /// threads are cut, never its count.
+    #[test]
+    fn the_inbox_names_its_threads_and_keeps_its_count_when_they_are_cut() {
+        let quiet = status(&input(0), BUDGET);
+        assert!(!text(&quiet, "sha256:0").contains("inbox"));
+        let mut i = input(0);
+        i.rules.clear();
+        i.inbox = Some(InboxLine {
+            unread: 40,
+            oldest: "journal:E4".to_owned(),
+            threads: (0..20)
+                .map(|n| ThreadRow {
+                    reference: format!("journal:E{}", 4 + n),
+                    run: if n == 0 { "main" } else { "t0003" }.to_owned(),
+                    item: (n > 0).then(|| "0003".to_owned()),
+                    unread: 2,
+                })
+                .collect(),
+        });
+        let whole = status(&i, BUDGET);
+        let t = text(&whole, "sha256:0");
+        assert!(t.contains("inbox        40 unread from journal:E4"), "{t}");
+        assert!(
+            t.contains("thread       journal:E4 with main: 2 unread"),
+            "{t}"
+        );
+        assert!(
+            t.contains("thread       journal:E5 with 0003 on t0003: 2 unread"),
+            "{t}"
+        );
+        let budget = bytes(&whole) - 100;
+        let cut = fit(whole, budget, bytes);
+        assert!(bytes(&cut) <= budget);
+        let inbox = cut.inbox.unwrap_or_default();
+        assert_eq!(inbox.unread, 40);
+        assert!(!inbox.threads.is_empty() && inbox.threads.len() < 20);
+        assert!(cut.limits.cut[0].starts_with("inbox.threads: "));
     }
 
     #[test]

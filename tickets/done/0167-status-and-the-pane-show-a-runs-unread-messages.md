@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["3730"]
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0167 — status and the pane show each run's unread messages and open threads
@@ -36,7 +36,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/address.rs`, `docs/status.md`, `docs/messages.md`, `crates/shuyi-crew/tests/work.rs`
+**Touches:** `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/address.rs`, `docs/status.md`, `docs/messages.md`, `crates/shuyi-crew/tests/work.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `changelog/0167.md`
 
 **In:**
 - `status` (text and `--json`) for the worktree's run: its unread
@@ -61,15 +61,43 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Two runs, one with two unread events from the other: `status` in
+- [x] Two runs, one with two unread events from the other: `status` in
       its worktree names the count, the oldest ref and the thread; after
       `inbox`, none.
-- [ ] The pane snapshot's `threads` holds the pair and its unread count,
+- [x] The pane snapshot's `threads` holds the pair and its unread count,
       and is empty when nothing is unread.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - Integration: the two runs above, in `crates/shuyi-crew/tests/work.rs`.
 
 ## Completion notes
+
+`status` has an `inbox` part for its worktree's run (the conductor's too):
+the unread count, the oldest ref and each thread with the other run. The
+pane's `threads` holds each pair of live runs with unread messages between
+them, counted both ways. `inbox`, `status` and the pane count through one
+function, `unread_of` in `work.rs`.
+
+Choices a reader wouldn't expect:
+
+- A thread is listed while a message in it is unread, never after: the
+  acceptance's "after `inbox`, none".
+- `inbox` is left out of the answer when nothing is unread, as `prs` is.
+  Its threads are cut for the budget after the unworded items, its count
+  never.
+- The pane runs no project command, and addressing needs each run's
+  footprint. So a command that reads one for addressing keeps it under the
+  store's `inbox/footprints/`, and the pane reads that copy.
+
+Coordinated: told 0097, 0151 and 0220 before the first edit; 3752 (its
+start in the journal has no session handle) unreachable.
+Coordinated: 0220 (`status.v1.json`, `status-pane.v1.json`: different
+lines, no shared piece, no order).
+Coordinated: 0151 (`address.rs`, `work.rs`: one match arm each of its own,
+no shared piece, no order).
+Coordinated: 0097 (`docs/status.md`: the lines on a run's `session` are
+its own, no shared piece, no order).
+
+Follow-ups: none
