@@ -314,8 +314,13 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      again on that new ref from its `Coordinated:` line.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
-   predate nextest and `ticket-lint`), and CI runs the same. Walk the
+   predate nextest and `ticket-lint`). `cargo xtask test-touched` runs
+   the tests your change touches, and CI the whole suite: run it all
+   yourself only for a change whose reach you can't tell. Walk the
    acceptance criteria and tick each box honestly.
+   **A stress run needs Nick's yes in chat**: many copies of a test at
+   once, or a busy loop beside one, runs at most 8 copies, and never
+   while his own work needs the machine.
    A check that fails on `main` too isn't this ticket's. Before you
    write, suggest or ask for anything about it, run `shuyi-crew fix who
    <check>`, `<check>` its name as CI prints it (ticket 0084; `announce`

@@ -6,10 +6,10 @@ change: fix
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0231 — A session runs the tests its change touches
@@ -90,17 +90,17 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A change to `crates/shuyi-crew/src/land.rs` chooses
+- [x] A change to `crates/shuyi-crew/src/land.rs` chooses
       `tests/land.rs` and the package's unit tests, and not
       `tests/course.rs`.
-- [ ] A change to `Cargo.lock` chooses every test.
-- [ ] A path the command doesn't know in a crate chooses that crate's
+- [x] A change to `Cargo.lock` chooses every test.
+- [x] A path the command doesn't know in a crate chooses that crate's
       every test, never none.
-- [ ] `ci.yml` still runs the whole suite on three systems (the existing
+- [x] `ci.yml` still runs the whole suite on three systems (the existing
       workflow test).
-- [ ] The stress rule's text is guarded by a test.
-- [ ] The notes have step 2's numbers.
-- [ ] The checks in `AGENTS.md` rule 9 pass, the whole suite once.
+- [x] The stress rule's text is guarded by a test.
+- [x] The notes have step 2's numbers.
+- [x] The checks in `AGENTS.md` rule 9 pass, the whole suite once.
 
 ## Tests required
 
@@ -109,4 +109,56 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`cargo xtask test-touched` chooses by name in `xtask/src/touched.rs`, and
+rule 9 and `work-ticket`'s step 4 name it before a push. The stress rule
+stands word for word in both, and `xtask/tests/skills.rs` keeps it.
+
+Tests each of the last ten merged pull requests would have run, of 1,354
+(their paths against this branch's tests):
+
+| Pull request | Tests | Why |
+|---|---|---|
+| 0224 | 591 | one source file and its tests |
+| 0236, a ticket | 79 | tickets alone |
+| 0233 | 1,354 | `Cargo.toml` |
+| 0229 to 0234, tickets | 79 | tickets alone |
+| 0147 | 696 | two packages' source |
+| 0167 | 1,166 | a schema or golden file of the crate: its every test |
+| 0223 | 176 | Shuyi Studio's files |
+| 0220 | 1,354 | `Cargo.lock` |
+| 0151 | 1,091 | a schema or golden file of the crate: its every test |
+| 0223 to 0225, tickets | 79 | tickets alone |
+
+That is 6,665 tests in place of 13,540, about half. This ticket's own
+change ran 175 before the last full run.
+
+Choices a reader wouldn't expect:
+- A file outside the packages runs `xtask`'s tests that read the
+  repository. A skill, a Studio file or a file of `docs/schemas/` also
+  runs the tests of `shuyi-crew` that read it: those are neither tickets
+  nor docs, and `xtask`'s tests alone would say little about them.
+  Some of these readers were added after the table was made, on
+  CodeRabbit's review: a Studio change now runs `xtask`'s unit tests too,
+  so 0223's count is higher by those.
+  `each_reader_of_a_file_outside_its_package_is_chosen_for_it` now fails
+  when a source or a test names such a file and the rules don't run it for
+  that file. It reads paths spelled out from the package's folder; one
+  put together at run time it can't see.
+- A path no rule knows outside a package runs everything.
+- `src/main.rs` and `src/lib.rs` run the unit tests alone, as no
+  `tests/main*.rs` or `tests/lib*.rs` exists.
+- The workflow test this ticket calls existing didn't check that CI runs
+  the whole suite on three systems, so `xtask/tests/touched.rs` does.
+- `docs/shuyi-crew-ron.md` is unchanged: what it says of
+  `commands.checks` still holds.
+
+The whole suite ran once: 1,355 passed. The machine was at 100% with
+other work, so no wall time here is a measure.
+
+Coordinated: told 0097 (`a4eaa5468ef34cbdc`) and 0234 (`a8dcec7bf5e06a3d1`) before the first edit
+Coordinated: 0097 (0231 lands first; 0097 writes its rows of `xtask/tests/skills.rs` beside these and lands second)
+Coordinated: 0234 (keeps `docs/shuyi-crew-ron.md`, which 0231 leaves alone)
+Coordinated: 3752 (its start in the journal has no session handle) unreachable
+Coordinated: 0158 only waits, not told
+
+Follow-ups: none
