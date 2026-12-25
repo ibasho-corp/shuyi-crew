@@ -515,6 +515,18 @@ claim refused because another run holds what it needs is worked around
 (commit the rest, a blocking `problem`, or wait); a run you think is
 abandoned is a question to the user, who runs `--force --why` themself.
 
+**A scope change the user types for a running item** (ticket 0158) goes to
+its worker through the journal, with the user's authority: `shuyi-crew
+scope amend <item> --words <text> --ack R<n>`, `<text>` the user's whole
+message or one whole paragraph of it, exactly as typed, then the
+`[shuyi-scope]` line it prints, to the worker by its handle, and nothing
+else. Which item it is for is your reading, which no check can prove: ask
+when two running items fit, and tell the user in one line which work took
+the change, so a wrong pick is seen. Never paraphrase it, and never ask for a change in your own words:
+the worker is right to refuse that. This chat is the only route: never
+send the user to a worker's session for it. Refused (exit 3), or for an
+item that isn't running, it is a ticket.
+
 **Questions** go by the engine's fixed level: the user gets product
 classes and the floor; you decide the technical ones.
 

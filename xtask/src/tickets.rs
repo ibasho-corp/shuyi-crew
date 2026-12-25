@@ -532,22 +532,97 @@ pub fn item(tickets: &Path, id: &str) -> Result<Answer<Value>, String> {
     })
 }
 
+/// Writes the user's `words` of the journaled scope change `event` into
+/// ticket `id`'s Scope (this repository's `context.amend`, ticket 0158):
+/// an `**Amended (E<n>):**` line and the words as a quote, so no line of
+/// theirs reads as a heading or a label, at the section's end. A ticket
+/// that has the line already is left as it is.
+pub fn amend(tickets: &Path, id: &str, event: &str, words: &str) -> Result<String, String> {
+    let all = read_all(tickets)?;
+    let ticket = all
+        .get(id)
+        .ok_or_else(|| format!("no ticket {id} in {}", tickets.display()))?;
+    let path = tickets.join(&ticket.name);
+    let given = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: can't be read: {e}", ticket.name))?;
+    let text = given.replace("\r\n", "\n");
+    let label = format!("**Amended ({event}):**");
+    let mut at = 0;
+    let mut end = None;
+    let mut inside = false;
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        if let Some(open) = fence {
+            if closes(line, open) {
+                fence = None;
+            }
+        } else if line.starts_with("## ") {
+            if inside {
+                end = Some(at);
+                break;
+            }
+            inside = line.trim_end() == "## Scope";
+        } else if inside && line.trim_end() == label {
+            return Ok(format!("{} has {event} already", ticket.name));
+        } else {
+            fence = fence_of(line);
+        }
+        at += line.len();
+    }
+    if !inside {
+        return Err(format!("{} has no `## Scope`", ticket.name));
+    }
+    let (scope, rest) = text.split_at(end.unwrap_or(text.len()));
+    let quote: Vec<String> = words
+        .trim()
+        .lines()
+        .map(|l| format!("> {l}").trim_end().to_owned())
+        .collect();
+    let mut out = format!("{}\n\n{label}\n\n{}\n", scope.trim_end(), quote.join("\n"));
+    if !rest.is_empty() {
+        out.push('\n');
+        out.push_str(rest);
+    }
+    if given.contains("\r\n") {
+        out = out.replace('\n', "\r\n");
+    }
+    std::fs::write(&path, out).map_err(|e| format!("{}: can't be written: {e}", ticket.name))?;
+    Ok(format!("{}: {event} is in its Scope", ticket.name))
+}
+
+/// The code fence `line` opens: its run of three or more backticks or
+/// tildes. One backtick later in the line makes it inline code.
+fn fence_of(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    ['`', '~'].into_iter().find_map(|mark| {
+        let rest = line.trim_start_matches(mark);
+        let run = &line[..line.len() - rest.len()];
+        (run.len() >= 3 && !(mark == '`' && rest.contains('`'))).then_some(run)
+    })
+}
+
+/// Whether `line` closes the fence `open`: nothing but its mark, at least
+/// as many times.
+fn closes(line: &str, open: &str) -> bool {
+    let line = line.trim();
+    line.starts_with(open) && line.trim_matches(|c| open.starts_with(c)).is_empty()
+}
+
 /// The `## ` sections of a ticket's body, in order, each its heading and
 /// its lines. A `## ` line inside a fenced code block is no heading.
 fn sections(body: &str) -> Vec<(&str, Vec<&str>)> {
     let mut found: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut fence: Option<&str> = None;
     for line in body.lines() {
-        let start = line.trim_start();
         if let Some(open) = fence {
-            if start.starts_with(open) {
+            if closes(line, open) {
                 fence = None;
             }
         } else if let Some(heading) = line.strip_prefix("## ") {
             found.push((heading.trim(), Vec::new()));
             continue;
         } else {
-            fence = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+            fence = fence_of(line);
         }
         if let Some((_, lines)) = found.last_mut() {
             lines.push(line);

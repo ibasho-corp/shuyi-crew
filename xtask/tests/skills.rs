@@ -44,7 +44,8 @@
 //!   Studio's answer box reads;
 //! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
 //!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
-//!   engine's profile say their host runs the checks.
+//!   engine's profile say their host runs the checks;
+//! - a stress run needs Nick's yes, and has a limit (ticket 0231).
 //!
 //! A sentence in a skill is not a guard (`AGENTS.md`, rule 14), so this
 //! test is: it fails, naming the file, the phrase and the ticket, when a
@@ -107,6 +108,14 @@ const OWN_PULL_REQUEST: &str = "a worker's pull request is its own session's, ti
 
 /// Why finished items never wait for another's pull request.
 const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
+
+/// Why the limit on a stress run is kept.
+const STRESS: &str = "Nick's stress-run rule, ticket 0231,";
+
+/// The stress-run rule, word for word in both texts.
+const STRESS_RUN: &str = "**A stress run needs Nick's yes in chat**: many copies of a test at \
+                          once, or a busy loop beside one, runs at most 8 copies, and never \
+                          while his own work needs the machine.";
 
 /// Each `(file, phrase, why)` the texts must carry. A phrase matches
 /// across line breaks: runs of whitespace compare as one space.
@@ -183,6 +192,8 @@ const PHRASES: &[(&str, &str, &str)] = &[
         "Tell each of the two runs that is at work",
         WAITING,
     ),
+    (AGENTS, STRESS_RUN, STRESS),
+    (WORK_TICKET, STRESS_RUN, STRESS),
     (AGENTS, VERSIONS, RELEASE_KINDS),
     (WRITE_TICKET, VERSIONS, RELEASE_KINDS),
     (CONDUCT, VERSIONS, RELEASE_KINDS),
@@ -663,6 +674,25 @@ fn a_rule_of_0211_removed_is_named_with_its_file_and_the_ticket() {
         let found = missing(file, &without, &[(phrase, why)]);
         assert_eq!(found.len(), 1, "{file}: {phrase}");
         for part in [*file, *phrase, "0211"] {
+            assert!(found[0].contains(part), "{part} not in {}", found[0]);
+        }
+    }
+}
+
+/// The stress-run rule, taken out of either text, is named with the file
+/// and the ticket.
+#[test]
+fn the_stress_rule_removed_is_named_with_its_file_and_0231() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES.iter().filter(|(_, _, w)| *w == STRESS).collect();
+    assert_eq!(kept.len(), 2);
+    for (file, phrase, why) in kept {
+        let text = fs::read_to_string(root.join(file))
+            .unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+        let without = squash(&text).replace(&squash(phrase), "");
+        let found = missing(file, &without, &[(phrase, why)]);
+        assert_eq!(found.len(), 1, "{file}");
+        for part in [*file, "0231"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
     }

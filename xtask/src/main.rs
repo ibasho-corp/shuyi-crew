@@ -57,6 +57,10 @@ usage:
   cargo xtask tickets item <NNNN> [--dir <tickets dir>]
       the ticket's text and acceptance boxes, as item v1 JSON: this
       repository's `context.item`
+  cargo xtask tickets amend <NNNN> <E<n>> [--dir <tickets dir>]
+      write the user's words on standard input into the ticket's Scope,
+      under an `**Amended (E<n>):**` line, once: this repository's
+      `context.amend` (ticket 0158)
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
@@ -139,6 +143,14 @@ usage:
       print its absolute path, one line; --run runs it with <args> instead
       and exits with its code. `shuyi-crew.ron`'s `crew` names this build,
       so the installed `shuyi-crew` hands each call to it (ticket 0115)
+  cargo xtask test-touched [--base <rev>]
+      run with nextest the tests this worktree's change touches, before a
+      push (ticket 0231): the change since its merge base with <rev>
+      (origin/main), uncommitted files too. The unit tests of each package
+      it touches, each changed tests/*.rs, and the tests/<name>*.rs of a
+      changed src/<name>; everything for Cargo.toml, Cargo.lock, the
+      toolchain, .config/ or .cargo/. It says what it chose and why; CI
+      runs them all
   cargo xtask nextest-git-config
       nextest's setup script (.config/nextest.toml), never run by hand:
       gives every test a GIT_CONFIG_GLOBAL file of their own that turns
@@ -187,6 +199,8 @@ fn main() -> ExitCode {
         },
         ["copies"] => copies(),
         ["changelog", "collect", version] => changelog_collect(version),
+        ["test-touched"] => test_touched("origin/main"),
+        ["test-touched", "--base", base] if !base.starts_with('-') => test_touched(base),
         ["nextest-git-config"] => match nextest_git_config() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -220,6 +234,26 @@ fn changelog_collect(version: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `test-touched` (ticket 0231): says what it chose, then runs it.
+fn test_touched(base: &str) -> ExitCode {
+    use xtask::touched::{changed, choose, packages};
+    let root = repository_root();
+    let run = || -> Result<ExitCode, String> {
+        let choice = choose(&changed(&root, base)?, &packages(&root)?);
+        for line in choice.lines() {
+            eprintln!("{line}");
+        }
+        let Some(args) = choice.nextest_args() else {
+            return Ok(ExitCode::SUCCESS);
+        };
+        xtask::crew::run(Path::new(&xtask::crew::cargo()), &args).map(ExitCode::from)
+    };
+    run().unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        ExitCode::FAILURE
+    })
 }
 
 /// The git configuration the tests run with, in place of the user's own.
@@ -571,6 +605,13 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["item", id] if is_id(id) => {
             tickets::item(&dir, id).map(|a| (vec![a.value.to_string()], a.warnings, true))
+        }
+        ["amend", id, event] if is_id(id) && event.starts_with('E') => {
+            let mut words = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut words)
+                .map_err(|e| format!("standard input can't be read: {e}"))
+                .and_then(|_| tickets::amend(&dir, id, event, &words))
+                .map(|said| (vec![said], Vec::new(), true))
         }
         ["resources"] => {
             let mut input = String::new();

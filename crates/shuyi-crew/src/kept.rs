@@ -6,18 +6,100 @@
 //! None of it is in the digest: a folder's size and a process's life are
 //! read from the machine, not from the journal.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use shuyi_crew::harness::Harnesses;
 use shuyi_crew::machine::disk_use;
+use shuyi_crew::process::key;
 
-use crate::store::{Event, Kind, Outcome, idle, open_starts, start_item};
+use crate::store::{Event, Kind, Outcome, Store, idle, open_starts, start_item};
 
 /// The most kept worktrees listed: the rest are counted.
 const MOST: usize = 6;
+
+/// The file of the store that keeps the worktrees' sizes.
+const SIZES: &str = "sizes.json";
+
+/// How long a size stands after it was read, in seconds.
+const SIZE_STANDS: u64 = 10 * 60;
+
+/// A worktree's size as it was last read.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Sized {
+    /// When, in seconds since the epoch.
+    at: u64,
+    /// The size, in the unit its reader asks for.
+    size: u64,
+    /// The size is a lower bound.
+    at_least: bool,
+}
+
+/// The worktrees' sizes read in the last ten minutes (ticket 0234): a walk
+/// of a worktree with its build output takes a second of CPU or two, and a
+/// conductor asks often. The file is no record: what can't be read of it is
+/// measured again, and of two writers the last one's stands.
+#[derive(Debug, Default)]
+pub struct Sizes {
+    /// The store's file, `None` to keep nothing past this call.
+    file: Option<PathBuf>,
+    now: u64,
+    rows: BTreeMap<String, Sized>,
+    read: bool,
+}
+
+impl Sizes {
+    /// Those `store` keeps that still stand at `now`, in seconds since the
+    /// epoch.
+    pub fn open(store: &Store, now: u64) -> Self {
+        let file = store.dir().join(SIZES);
+        let mut rows: BTreeMap<String, Sized> = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        // One of a later time is a clock's that was set back.
+        rows.retain(|_, r| r.at <= now && now - r.at < SIZE_STANDS);
+        Self {
+            file: Some(file),
+            now,
+            rows,
+            read: false,
+        }
+    }
+
+    /// The size kept as `row`, and whether it is a lower bound; `measure`d
+    /// when none is.
+    pub fn read(&mut self, row: String, measure: impl FnOnce() -> (u64, bool)) -> (u64, bool) {
+        if let Some(r) = self.rows.get(&row) {
+            return (r.size, r.at_least);
+        }
+        let (size, at_least) = measure();
+        let at = self.now;
+        self.rows.insert(row, Sized { at, size, at_least });
+        self.read = true;
+        (size, at_least)
+    }
+
+    /// Writes them, when one was measured: beside, then renamed over, so a
+    /// reader sees the old or the new. A write that fails only means the
+    /// next call measures again.
+    pub fn save(&self) {
+        let (true, Some(file)) = (self.read, &self.file) else {
+            return;
+        };
+        let new = file.with_extension(format!("{}.new", std::process::id()));
+        let written = serde_json::to_string(&self.rows)
+            .map_err(std::io::Error::other)
+            .and_then(|text| fs::write(&new, text))
+            .and_then(|()| fs::rename(&new, file));
+        if written.is_err() {
+            let _ = fs::remove_file(&new);
+        }
+    }
+}
 
 /// A worktree `step` made that no session works now: a failed, capped,
 /// held or problem-holding item's, kept until the user asks, or a landed
@@ -150,10 +232,44 @@ pub fn size(bytes: u64) -> String {
     format!("{bytes} B")
 }
 
+/// The detached steps of `events` still open at `now`.
+fn detached(events: &[Event], now: u64) -> Vec<DetachedRow> {
+    crate::detach::open(events)
+        .into_iter()
+        .map(|s| DetachedRow {
+            state: s.state(now).word(),
+            since: format!("journal:{}", s.start),
+            seconds: now.saturating_sub(s.at),
+            item: s.item,
+            call: s.call,
+            log: s.log,
+        })
+        .collect()
+}
+
 impl Extra {
     /// Read from the journal's `events`, the disk under `root` and the
-    /// matrix, at `now` seconds since the epoch.
-    pub fn read(root: &Path, events: &[Event], matrix: &Harnesses, now: u64) -> Self {
+    /// matrix, at `now` seconds since the epoch; a worktree's size as
+    /// `store` keeps it, for ten minutes ([`Sizes`]).
+    pub fn read(
+        root: &Path,
+        store: &Store,
+        events: &[Event],
+        matrix: &Harnesses,
+        now: u64,
+    ) -> Self {
+        Self::read_with(root, store, events, matrix, now, disk_use)
+    }
+
+    /// [`Self::read`], a worktree walked by `walk`.
+    fn read_with(
+        root: &Path,
+        store: &Store,
+        events: &[Event],
+        matrix: &Harnesses,
+        now: u64,
+        walk: impl Fn(&Path) -> (u64, bool),
+    ) -> Self {
         let open = open_starts(events);
         // The last start on each worktree `step` made says whose it is.
         let mut seen = BTreeSet::new();
@@ -189,11 +305,13 @@ impl Extra {
                 .unwrap_or_else(|_| root.to_string_lossy().into_owned())
                 .replace('\\', "/")
         };
+        let mut sizes = Sizes::open(store, now);
         let kept = kept
             .into_iter()
             .take(MOST)
             .map(|(item, worktree, why)| {
-                let (bytes, at_least) = disk_use(Path::new(&worktree));
+                let tree = Path::new(&worktree);
+                let (bytes, at_least) = sizes.read(format!("whole {}", key(tree)), || walk(tree));
                 let shown = worktree.replace('\\', "/");
                 KeptRow {
                     item,
@@ -207,17 +325,8 @@ impl Extra {
                 }
             })
             .collect();
-        let detached = crate::detach::open(events)
-            .into_iter()
-            .map(|s| DetachedRow {
-                state: s.state(now).word(),
-                since: format!("journal:{}", s.start),
-                seconds: now.saturating_sub(s.at),
-                item: s.item,
-                call: s.call,
-                log: s.log,
-            })
-            .collect();
+        sizes.save();
+        let detached = detached(events, now);
         let backstops = open
             .iter()
             .filter_map(|start| {
@@ -358,6 +467,48 @@ mod tests {
         fs::write(dir.join("a/b/y"), [0u8; 32]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(disk_use(&dir), (42, false));
         assert_eq!(disk_use(&dir.join("none")), (0, false));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The guard of ticket 0234 counts the walks, never the seconds: a
+    /// second read within ten minutes makes none, and one past them, or
+    /// with the file unreadable, walks again.
+    #[test]
+    fn a_kept_worktree_is_walked_once_in_ten_minutes() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-sizes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let tree = dir.join("tree");
+        fs::create_dir_all(&tree).unwrap_or_else(|e| panic!("{e}"));
+        shuyi_crew::git::text(&dir, &["init", "--quiet"]).unwrap_or_else(|e| panic!("{e}"));
+        let store = Store::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let events: Vec<Event> = [
+            serde_json::json!({"v": 1, "id": "E1", "at": 1, "branch": "t1", "kind": "start",
+                "item": "1", "worktree": tree, "harness": "claude-code"}),
+            serde_json::json!({"v": 1, "id": "E2", "at": 2, "branch": "t1", "kind": "finish",
+                "item": "1", "start": "E1", "outcome": "capped"}),
+        ]
+        .into_iter()
+        .map(|e| serde_json::from_value(e).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+        let matrix = shuyi_crew::harness::load().unwrap_or_else(|e| panic!("{e}"));
+        let walks = std::cell::Cell::new(0u32);
+        let read = |now| {
+            let extra = Extra::read_with(&dir, &store, &events, &matrix, now, |_| {
+                walks.set(walks.get() + 1);
+                (u64::from(walks.get()), true)
+            });
+            let k = extra.kept.first().unwrap_or_else(|| panic!("none kept"));
+            (k.bytes, k.at_least, walks.get())
+        };
+        assert_eq!(read(1_000), (1, true, 1));
+        assert_eq!(read(1_000), (1, true, 1));
+        assert_eq!(read(1_599), (1, true, 1));
+        assert_eq!(read(1_600), (2, true, 2));
+        // A clock set back.
+        assert_eq!(read(1_500), (3, true, 3));
+        fs::write(store.dir().join(SIZES), "{").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read(1_501), (4, true, 4));
+        assert_eq!(read(1_502), (4, true, 4));
         let _ = fs::remove_dir_all(&dir);
     }
 

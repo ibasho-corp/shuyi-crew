@@ -66,11 +66,18 @@ course with the `conduct` skill.
    engine.
 9. **Tests are the review.** Before pushing: `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, `cargo
-   nextest run --workspace`, `cargo test --workspace --doc`, `cargo deny
+   xtask test-touched`, `cargo test --workspace --doc`, `cargo deny
    check` and `cargo xtask ticket-lint`. cargo-nextest is the test
    runner (`cargo install cargo-nextest --locked`); it runs no doctests,
-   so `cargo test --doc` runs them. CI runs the same on every PR, and
-   builds the planner without `std`. Never weaken a gate to pass it.
+   so `cargo test --doc` runs them. `test-touched` runs the tests your
+   change touches and says which (ticket 0231); CI runs the whole suite
+   on every PR, on three systems, and builds the planner without `std`.
+   Run it all yourself (`cargo nextest run --workspace`, about half an
+   hour of CPU) only for a change whose reach you can't tell. Never
+   weaken a gate to pass it.
+   **A stress run needs Nick's yes in chat**: many copies of a test at
+   once, or a busy loop beside one, runs at most 8 copies, and never
+   while his own work needs the machine.
 10. **CodeRabbit reviews only big PRs, once.** It is on its free
     open-source plan, and no paid plan replaces it: never usage-based
     pricing for any tool, and a paid plan, if one ever comes up, is

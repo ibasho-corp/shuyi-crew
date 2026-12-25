@@ -5,10 +5,10 @@ type: bug
 milestone: "0.4.1"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0234 — `status` sizes worktrees without opening every file
@@ -81,17 +81,17 @@ None.
 
 ## Acceptance criteria
 
-- [ ] `status` in this repository, with four workers and their
+- [x] `status` in this repository, with four workers and their
       `target/` folders, spends at most 5 s of CPU of its own (23.8
       before), by the same reading as step 1's.
-- [ ] The sizes of the existing tests (`machine.rs`, `kept.rs`) come out
+- [x] The sizes of the existing tests (`machine.rs`, `kept.rs`) come out
       the same, a link inside the folder included.
-- [ ] The cap is the same with the walk skipped as with it, over the
+- [x] The cap is the same with the walk skipped as with it, over the
       cases of the tests in `cap.rs` and `plan.rs`.
-- [ ] A test counts the folders read, never the seconds, and fails when a
+- [x] A test counts the folders read, never the seconds, and fails when a
       second call within ten minutes walks again (or, without the kept
       size, when a skipped walk happens).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -99,4 +99,49 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+All three parts are in: the walk reads the listing's own metadata, a size
+stands for ten minutes in the store's `sizes.json`, and `plan`, `status`
+and `step` walk no running worker's worktree while the free disk alone
+fits more sessions than another resource can.
+
+Measured on 2026-12-25 on Nick's machine with other work running: the CPU
+of the `shuyi-crew` process alone, without its children, one `status
+--json` each. Each running or kept worker with a build had 85,000 to
+115,000 entries, and its folder was at or past the 10 GiB need.
+
+| | Runs at work + kept | Own CPU |
+|---|---|---|
+| before | 3 + 2 (one of them big) | 19.6 s |
+| the entry's metadata | the same | 5.4 s, twice |
+| and the cap's skip | the same | 2.3 s, 1.9 s |
+| and the kept size, nothing kept yet | 3 + 3 (two of them big) | 4.0 s |
+| the same, asked again | the same | 0.4 s |
+
+- **The kept size stays**, though the first two brought `status` under 5
+  s: a finished worker waits for its merge as a kept worktree, 1 to 2 s a
+  big one, so a night of finished work would pass 5 s on every call. A
+  first call with six big ones may still; the next ten minutes' don't.
+- **`shuyi-crew cap` still sizes the running workers** (1.8 s, then 0.2
+  s): its report prints what they hold of the disk, which an existing test
+  holds it to. The skip is for the callers that use the cap alone.
+- The two walks keep a row each for a worktree: the cap's size stops at
+  the need and leaves out the worktrees inside, the kept one's doesn't.
+- When the skip applies, the plan the pane reads keeps no size, so until
+  the next plan the pane's cap counts the free disk alone.
+- `tests/unattended.rs` expected a kept worktree's size to grow at the
+  next `status`. It now expects the same size within ten minutes, and the
+  grown one once the kept size is gone.
+- Windows gives a file's size as its folder lists it, which can lag for a
+  file still open for writing.
+
+Guard: `kept.rs`'s `a_kept_worktree_is_walked_once_in_ten_minutes` and
+`plan.rs`'s `no_worktree_is_walked_when_the_disk_cannot_bind_and_the_cap_is_the_same`
+and `four_more_start_beside_four_that_hold_three_of_the_four_they_need`
+count the walks, never the seconds.
+
+Coordinated: told 0097, 0224 and 0231; no overlap was answered.
+Coordinated: 3752 (its start in the journal has no session handle)
+unreachable.
+Coordinated: 0158 only waits, not told.
+
+Follow-ups: none

@@ -18,7 +18,8 @@
 //! its path or runs it (ticket 0064). `ticket` ([`ticket`]) starts,
 //! claims and archives a ticket with the exact git steps (ticket 0027).
 //! `copies` ([`copies`]) fails on a tracked file that is a copy of another
-//! (ticket 0085).
+//! (ticket 0085). `test-touched` ([`touched`]) runs the tests a change
+//! touches, before a push (ticket 0231).
 
 pub mod answer_schema;
 pub mod changelog;
@@ -29,3 +30,4 @@ pub mod marketplace;
 pub mod ticket;
 pub mod ticket_lint;
 pub mod tickets;
+pub mod touched;

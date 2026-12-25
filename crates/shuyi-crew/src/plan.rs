@@ -12,9 +12,9 @@ use std::process::ExitCode;
 
 use shuyi_crew::answers::{self, Conflicts, Footprint, GraphV1};
 use shuyi_crew::cap::{
-    Bound, Cap, Held, SessionNeed, building_sessions_beside, run_cap, with_usage,
+    Bound, Cap, Held, Resource, SessionNeed, building_sessions_beside, run_cap, with_usage,
 };
-use shuyi_crew::machine::{Machine, ThisMachine};
+use shuyi_crew::machine::{Machine, Measures, ThisMachine};
 use shuyi_crew::process::key;
 use shuyi_crew::wave::{self, LiveRun, PlanV1, Refused};
 use shuyi_crew_plan::{LastPlan, code_word};
@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::claim;
 use crate::config::Config;
 use crate::course::{self, Planning};
+use crate::kept::Sizes;
 use crate::land::Look;
 use crate::problem;
 use crate::run::ProjectCommand;
@@ -1013,18 +1014,67 @@ impl AtWork {
         }
     }
 
-    /// With each run's disk read by a walk of its worktree, up to `need`'s.
-    pub fn walked(mut self, machine: &impl Machine, root: &Path, need: SessionNeed) -> Self {
+    /// With each run's disk read by a walk of its worktree, up to `need`'s;
+    /// a size read less than ten minutes ago, as `store` keeps it, stands
+    /// ([`Sizes`]).
+    pub fn walked(
+        self,
+        machine: &impl Machine,
+        root: &Path,
+        need: SessionNeed,
+        store: &Store,
+    ) -> Self {
         if self.runs.is_empty() {
             return self;
         }
+        let mut sizes = Sizes::open(store, usage_cmd::now());
+        let read = self.measured(machine, root, need, &mut sizes);
+        sizes.save();
+        read
+    }
+
+    /// [`Self::walked`] for a caller that uses the cap alone, not what makes
+    /// it: nothing is walked when the disk can't bind the cap whatever the
+    /// runs hold ([`disk_cannot_bind`], ticket 0234).
+    fn walked_for_cap(
+        self,
+        machine: &impl Machine,
+        root: &Path,
+        need: SessionNeed,
+        store: &Store,
+    ) -> Self {
+        let spared = !self.runs.is_empty()
+            && machine
+                .measure(root)
+                .is_ok_and(|m| disk_cannot_bind(m, self.runs.len(), need));
+        if spared {
+            return self;
+        }
+        self.walked(machine, root, need, store)
+    }
+
+    /// [`Self::walked`] on the kept `sizes`.
+    fn measured(
+        mut self,
+        machine: &impl Machine,
+        root: &Path,
+        need: SessionNeed,
+        sizes: &mut Sizes,
+    ) -> Self {
         self.volume = machine.volume(root);
         self.disk = self
             .runs
             .iter()
             .zip(&self.trees)
             .map(|(start, tree)| {
-                let mib = machine.disk_held(root, tree, &self.trees, need.disk_mib);
+                // Its own row: this size stops at the need, and leaves out
+                // the worktrees inside.
+                let volume = self.volume.as_deref().unwrap_or_default();
+                let row = format!("cap {} {volume} {}", need.disk_mib, key(tree));
+                let (mib, _) = sizes.read(row, || {
+                    let mib = machine.disk_held(root, tree, &self.trees, need.disk_mib);
+                    (mib, false)
+                });
                 (start.clone(), mib)
             })
             .collect();
@@ -1067,6 +1117,22 @@ impl AtWork {
     }
 }
 
+/// Whether the free disk of `machine` alone fits more sessions at `need`
+/// each than another resource does, even if each of the `runs` at work held
+/// its whole need of that one. The disk they hold then changes no cap and
+/// no resource that binds it (ticket 0234).
+fn disk_cannot_bind(machine: Measures, runs: usize, need: SessionNeed) -> bool {
+    let most = Held {
+        memory_mib: u64::MAX,
+        disk_mib: 0,
+        commit_mib: u64::MAX,
+    };
+    let fit = building_sessions_beside(machine, &vec![most; runs], need);
+    fit.all()
+        .find(|s| s.resource == Resource::Disk)
+        .is_some_and(|disk| disk.fits > fit.sessions)
+}
+
 /// [`AtWork::of`] for a plan, the disk walked, or as kept.
 fn at_work(
     root: &Path,
@@ -1076,14 +1142,12 @@ fn at_work(
     walk: bool,
 ) -> Result<AtWork, String> {
     let runs = AtWork::of(root, events, awaiting);
+    let store = Store::open(root)?;
     Ok(if walk {
-        runs.walked(
-            &ThisMachine,
-            root,
-            config.session_need().unwrap_or_default(),
-        )
+        let need = config.session_need().unwrap_or_default();
+        runs.walked_for_cap(&ThisMachine, root, need, &store)
     } else {
-        runs.kept(&ThisMachine, root, &Store::open(root)?)
+        runs.kept(&ThisMachine, root, &store)
     })
 }
 
@@ -1472,8 +1536,7 @@ fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use shuyi_crew::cap::Resource;
-    use shuyi_crew::machine::{Measures, MemoryHeld};
+    use shuyi_crew::machine::MemoryHeld;
     use shuyi_crew_plan::{Course, ItemId, Running};
     use std::cell::Cell;
 
@@ -1486,16 +1549,18 @@ mod tests {
         walked: Cell<u32>,
         /// No process can be listed.
         blind: bool,
+        /// Other measures than those above.
+        free: Option<Measures>,
     }
 
     impl Machine for Fixed {
         fn measure(&self, _: &Path) -> std::io::Result<Measures> {
-            Ok(Measures {
+            Ok(self.free.unwrap_or(Measures {
                 cores: 64,
                 memory_mib: 21 * 1024,
                 disk_mib: 60 * 1024,
                 commit_mib: Some(34 * 1024),
-            })
+            }))
         }
 
         fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<MemoryHeld>> {
@@ -1620,12 +1685,17 @@ mod tests {
     /// takes no slot adds nothing.
     #[test]
     fn four_more_start_beside_four_that_hold_three_of_the_four_they_need() {
-        let (dir, _) = repo("example");
+        let (dir, store) = repo("example");
         let need = SessionNeed::DEFAULT;
         let events = four_at_work();
         let machine = Fixed::default();
-        let at_work = AtWork::of(&dir, &events, &["7".to_owned()]).walked(&machine, &dir, need);
+        let read =
+            || AtWork::of(&dir, &events, &["7".to_owned()]).walked(&machine, &dir, need, &store);
+        let at_work = read();
         assert_eq!(at_work.runs, ["E1", "E2", "E3", "E4"], "{at_work:?}");
+        assert_eq!(machine.walked.get(), 4);
+        // A second call soon after walks none again (ticket 0234).
+        assert_eq!(read().disk, at_work.disk);
         assert_eq!(machine.walked.get(), 4);
         let cap = measure_cap(&machine, &dir, need, None, None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1685,6 +1755,87 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(cap.cap, 5);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The cap is the same with the walk skipped as with it, on the figures
+    /// of the test above and of `tests/cap.rs`, at free disks on both
+    /// sides of where it starts to bind; and with disk to spare none is walked
+    /// (ticket 0234).
+    #[test]
+    fn no_worktree_is_walked_when_the_disk_cannot_bind_and_the_cap_is_the_same() {
+        let (dir, store) = repo("skip");
+        let events = four_at_work();
+        let at_work = || AtWork::of(&dir, &events, &["7".to_owned()]);
+        let example = (64, 21 * 1024, Some(34 * 1024), SessionNeed::DEFAULT);
+        let commits = SessionNeed {
+            commit_mib: Some(8 * 1024),
+            ..SessionNeed::DEFAULT
+        };
+        let read = SessionNeed {
+            memory_mib: 5888,
+            commit_mib: Some(12288),
+            ..SessionNeed::DEFAULT
+        };
+        let unset = SessionNeed {
+            commit_mib: None,
+            ..read
+        };
+        let cases = [
+            example,
+            (64, 21 * 1024, Some(34 * 1024), commits),
+            (24, 37098, Some(56885), read),
+            (24, 37098, Some(56885), unset),
+            (24, 37098, None, read),
+            (2, 37098, Some(0), read),
+        ];
+        let (mut skipped, mut walked) = (0, 0);
+        for (cores, memory_mib, commit_mib, need) in cases {
+            for disk in (0..=200).step_by(5).chain([512_000 / 1024]) {
+                for blind in [false, true] {
+                    let machine = Fixed {
+                        blind,
+                        free: Some(Measures {
+                            cores,
+                            memory_mib,
+                            disk_mib: disk * 1024,
+                            commit_mib,
+                        }),
+                        ..Fixed::default()
+                    };
+                    let cap = |at_work: &AtWork| {
+                        let cap = measure_cap(&machine, &dir, need, None, None, at_work)
+                            .unwrap_or_else(|e| panic!("{e}"));
+                        (cap.cap, cap.bound, cap.fit.sessions, cap.fit.bound)
+                    };
+                    let as_planned = cap(&at_work().walked_for_cap(&machine, &dir, need, &store));
+                    // The next machine's are its own.
+                    let _ = std::fs::remove_file(store.dir().join("sizes.json"));
+                    match machine.walked.replace(0) {
+                        0 => skipped += 1,
+                        _ => walked += 1,
+                    }
+                    let whole =
+                        cap(&at_work().measured(&machine, &dir, need, &mut Sizes::default()));
+                    assert_eq!(machine.walked.get(), 4);
+                    assert_eq!(as_planned, whole, "{disk} GiB free, {need:?}");
+                }
+            }
+            // The most sessions another resource fits is 32, at 10 GiB each.
+            let machine = Fixed {
+                free: Some(Measures {
+                    cores,
+                    memory_mib,
+                    disk_mib: 330 * 1024,
+                    commit_mib,
+                }),
+                ..Fixed::default()
+            };
+            let spared = at_work().walked_for_cap(&machine, &dir, need, &store);
+            assert_eq!(machine.walked.get(), 0, "{need:?}");
+            assert!(spared.disk.is_empty(), "{spared:?}");
+        }
+        assert!(skipped > 0 && walked > 0, "{skipped} {walked}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
