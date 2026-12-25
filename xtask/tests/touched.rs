@@ -1,0 +1,289 @@
+//! `cargo xtask test-touched` chooses the tests a change touches, and
+//! never none for a change it doesn't know (ticket 0231); CI still runs
+//! them all, on three systems.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use xtask::touched::{Choice, Package, READERS, changed, choose, packages};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// This repository's packages.
+fn ours() -> Vec<Package> {
+    packages(&root()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn chosen(paths: &[&str]) -> Choice {
+    let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+    choose(&paths, &ours())
+}
+
+/// The packages whose unit tests run, and the integration tests, each
+/// `package::test`.
+fn names(choice: &Choice) -> (Vec<String>, Vec<String>) {
+    let Choice::Some { units, tests, .. } = choice else {
+        panic!("every test: {choice:?}");
+    };
+    let tests = tests
+        .iter()
+        .flat_map(|(p, tests)| tests.iter().map(move |t| format!("{p}::{t}")))
+        .collect();
+    (units.iter().cloned().collect(), tests)
+}
+
+fn every_test_of(package: &str) -> Vec<String> {
+    let all: Vec<String> = ours()
+        .iter()
+        .filter(|p| p.name() == package)
+        .flat_map(|p| p.tests.iter().map(|t| format!("{package}::{t}")))
+        .collect();
+    assert!(all.len() > 2, "{package}: {all:?}");
+    all
+}
+
+#[test]
+fn a_source_file_runs_its_packages_unit_tests_and_the_tests_of_its_name() {
+    let choice = chosen(&["crates/shuyi-crew/src/land.rs"]);
+    let (units, tests) = names(&choice);
+    assert_eq!(units, ["shuyi-crew"]);
+    assert_eq!(tests, ["shuyi-crew::land"]);
+    let args = choice.nextest_args().unwrap_or_default();
+    assert_eq!(
+        args,
+        [
+            "nextest",
+            "run",
+            "--workspace",
+            "--lib",
+            "--bins",
+            "--test",
+            "land",
+            "-E",
+            "(package(=shuyi-crew) & (kind(lib) | kind(bin))) | binary_id(=shuyi-crew::land)",
+        ]
+    );
+    let lines = choice.lines().join("\n");
+    assert!(lines.contains("tests/land.rs"), "{lines}");
+    assert!(lines.contains("CI runs the rest"), "{lines}");
+}
+
+#[test]
+fn a_modules_folder_counts_as_the_module() {
+    let (units, tests) = names(&chosen(&["xtask/src/tickets/wait.rs"]));
+    assert_eq!(units, ["xtask"]);
+    assert_eq!(tests, ["xtask::tickets", "xtask::tickets_plan"]);
+}
+
+#[test]
+fn a_changed_test_runs_itself() {
+    let (units, tests) = names(&chosen(&["crates/shuyi-crew/tests/watch.rs"]));
+    assert_eq!(units, ["shuyi-crew"]);
+    assert_eq!(tests, ["shuyi-crew::watch"]);
+}
+
+#[test]
+fn what_can_reach_every_test_runs_every_test() {
+    for path in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/shuyi-crew/Cargo.toml",
+        "rust-toolchain.toml",
+        ".config/nextest.toml",
+        ".cargo/config.toml",
+        "a-folder-nobody-named/x.rs",
+    ] {
+        let choice = chosen(&["AGENTS.md", path]);
+        assert!(
+            matches!(&choice, Choice::Everything { path: p, .. } if p == path),
+            "{path}: {choice:?}"
+        );
+        assert_eq!(
+            choice.nextest_args().unwrap_or_default(),
+            ["nextest", "run", "--workspace"]
+        );
+    }
+}
+
+#[test]
+fn an_unknown_file_of_a_package_runs_its_every_test() {
+    for path in [
+        "crates/shuyi-crew/harnesses.ron",
+        "crates/shuyi-crew/schemas/step.v1.json",
+        "crates/shuyi-crew/src/announce_step.md",
+        "crates/shuyi-crew/tests/golden/context-0001.txt",
+        "crates/shuyi-crew/a-new-kind-of-file",
+    ] {
+        let (units, tests) = names(&chosen(&[path]));
+        assert_eq!(units, ["shuyi-crew"], "{path}");
+        assert_eq!(tests, every_test_of("shuyi-crew"), "{path}");
+    }
+}
+
+#[test]
+fn a_deleted_file_runs_what_is_left() {
+    // A deleted test: git names it, the folder no longer has it.
+    let choice = chosen(&["crates/shuyi-crew/tests/a_test_long_gone.rs"]);
+    let (units, tests) = names(&choice);
+    assert_eq!(units, ["shuyi-crew"]);
+    assert_eq!(tests, Vec::<String>::new());
+    let args = choice.nextest_args().unwrap_or_default().join(" ");
+    assert!(!args.contains("a_test_long_gone"), "{args}");
+    // A deleted source file: the test of its name still runs.
+    let packages = [Package {
+        dir: "crates/a".to_owned(),
+        tests: vec!["gone".to_owned(), "other".to_owned()],
+    }];
+    let (units, tests) = names(&choose(&["crates/a/src/gone.rs".to_owned()], &packages));
+    assert_eq!((units, tests), (vec!["a".into()], vec!["a::gone".into()]));
+}
+
+#[test]
+fn tickets_and_docs_run_only_xtasks_tests_that_read_them() {
+    let choice = chosen(&["tickets/open/0001-x.md", "docs/land.md", "AGENTS.md"]);
+    let (units, tests) = names(&choice);
+    assert_eq!(units, Vec::<String>::new());
+    let readers: Vec<String> = READERS.iter().map(|t| format!("xtask::{t}")).collect();
+    assert_eq!(tests, readers);
+    let args = choice.nextest_args().unwrap_or_default();
+    assert!(!args.contains(&"--lib".to_owned()), "{args:?}");
+}
+
+#[test]
+fn no_change_runs_no_test() {
+    let choice = chosen(&[]);
+    assert_eq!(choice.nextest_args(), None);
+    assert!(choice.lines()[0].contains("nothing changed"));
+}
+
+/// Every tracked file is known: one that isn't runs the whole suite, so a
+/// new folder at the root gets a rule on purpose. And each test a rule
+/// names exists, or cargo would refuse the run.
+#[test]
+fn every_tracked_file_is_known_and_every_chosen_test_exists() {
+    let packages = ours();
+    let every: Vec<String> = packages
+        .iter()
+        .flat_map(|p| p.tests.iter().map(|t| format!("{}::{t}", p.name())))
+        .collect();
+    let out = git(&root(), &["ls-files", "-z"]);
+    for path in out.split('\0').filter(|p| !p.is_empty()) {
+        match choose(&[path.to_owned()], &packages) {
+            Choice::Everything { why, .. } => {
+                assert_eq!(why, "it can reach every test", "{path}");
+            }
+            choice @ Choice::Some { .. } => {
+                assert!(choice.nextest_args().is_some(), "{path} runs no test");
+                for test in names(&choice).1 {
+                    assert!(every.contains(&test), "{path} chooses {test}, no test");
+                }
+            }
+        }
+    }
+}
+
+/// The choice names a package by its folder.
+#[test]
+fn each_package_is_named_as_its_folder() {
+    let packages = ours();
+    assert_eq!(packages.len(), 3, "{packages:?}");
+    for package in packages {
+        let path = root().join(&package.dir).join("Cargo.toml");
+        let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        let line = format!("name = \"{}\"", package.name());
+        assert!(text.lines().any(|l| l == line), "{}", path.display());
+    }
+}
+
+/// A test of xtask that reads a file above its own folder is one of
+/// [`READERS`], so a change of tickets and docs alone runs it.
+#[test]
+fn xtasks_tests_that_read_the_repository_are_all_named() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let above = [concat!("join(\"", ".."), concat!(".pare", "nt()")];
+    for package in ours().iter().filter(|p| p.name() == "xtask") {
+        for test in &package.tests {
+            let text = fs::read_to_string(tests.join(format!("{test}.rs")))
+                .unwrap_or_else(|e| panic!("{test}: {e}"));
+            // Reading above starts from this package's own folder.
+            let squashed: String = text.split_whitespace().collect();
+            let reads = squashed.split("CARGO_MANIFEST_DIR\")").skip(1).any(|rest| {
+                let start: String = rest.chars().take(20).collect();
+                above.iter().any(|a| start.contains(a))
+            });
+            assert!(
+                !reads || READERS.contains(&test.as_str()),
+                "tests/{test}.rs reads this repository's files: name it in READERS \
+                 (xtask/src/touched.rs)"
+            );
+        }
+    }
+}
+
+/// What a session no longer runs, CI does: the whole suite, on Windows,
+/// Linux and macOS.
+#[test]
+fn ci_runs_the_whole_suite_on_three_systems() {
+    let text = fs::read_to_string(root().join(".github/workflows/ci.yml"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let run = lines
+        .iter()
+        .position(|l| *l == "run: cargo nextest run --workspace --locked --profile ci")
+        .unwrap_or_else(|| panic!("ci.yml no longer runs the whole suite (ticket 0231)"));
+    let systems = lines[..run].iter().rev().find(|l| l.starts_with("os: "));
+    assert_eq!(
+        systems,
+        Some(&"os: [windows-latest, ubuntu-latest, macos-latest]")
+    );
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("git didn't run: {e}"));
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Commits, edits and new files count, a rename as both its paths, and
+/// what `main` did since the branch left it doesn't.
+#[test]
+fn the_change_is_everything_since_the_merge_base() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("touched-changed");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let write = |name: &str, text: &str| {
+        fs::write(dir.join(name), text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    for name in ["kept", "edited", "deleted", "old-name"] {
+        write(name, &format!("{name}\n"));
+    }
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "base"]);
+    git(&dir, &["switch", "--quiet", "-c", "work"]);
+    git(&dir, &["mv", "old-name", "new-name"]);
+    git(&dir, &["rm", "--quiet", "deleted"]);
+    git(&dir, &["commit", "--quiet", "-m", "work"]);
+    git(&dir, &["switch", "--quiet", "main"]);
+    write("mains-own", "x\n");
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "main moves on"]);
+    git(&dir, &["switch", "--quiet", "work"]);
+    write("edited", "again\n");
+    write("untracked", "x\n");
+    assert_eq!(
+        changed(&dir, "main"),
+        Ok(["deleted", "edited", "new-name", "old-name", "untracked"]
+            .map(str::to_owned)
+            .to_vec())
+    );
+    assert!(changed(&dir, "no-such-base").is_err());
+}
