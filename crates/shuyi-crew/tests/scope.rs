@@ -394,6 +394,41 @@ fn a_decline_names_one_of_three_reasons() {
     );
 }
 
+/// While `accept`'s project command writes the ticket, a decline is refused
+/// and changes nothing: the ticket and the journal never disagree.
+#[test]
+fn an_answer_waits_for_no_other_and_never_crosses_one() {
+    let f = Fixture::started("crossed");
+    f.typed(MAIN, PROMPT);
+    let event = f.amended();
+    // The command says it runs, then waits to be let go.
+    let slow = "!f() { : > ../running; while [ ! -e ../go ]; do sleep 0.1; done; }; f";
+    git(&f.main, &["config", "alias.amend-item", slow]);
+    std::thread::scope(|threads| {
+        let accept =
+            threads.spawn(|| crew(&f.worker, None, &["scope", "accept", "0001", &event], ""));
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while !f.root.join("running").exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let decline = [
+            "scope", "decline", "0001", &event, "--reason", "size", "--why", "big",
+        ];
+        let out = crew(&f.worker, None, &decline, "");
+        // Let go before any assert, so a failure leaves no command waiting.
+        fs::write(f.root.join("go"), "").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        assert!(
+            text(&out.stderr).contains("another call is answering"),
+            "{out:?}"
+        );
+        let out = accept.join().unwrap_or_else(|_| panic!("accept panicked"));
+        assert!(out.status.success(), "{out:?}");
+    });
+    assert_eq!(f.of_kind("scope-declined"), Vec::<Value>::new());
+    assert_eq!(f.scope()["amendments"][0]["state"], "accepted");
+}
+
 #[test]
 fn the_hooks_record_holds_no_text_of_a_prompt() {
     let f = Fixture::started("digests");

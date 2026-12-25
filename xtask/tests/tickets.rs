@@ -465,7 +465,7 @@ fn an_amendment_goes_into_the_scope_once_and_no_line_of_it_is_a_heading() {
         .find(|n| n.to_string_lossy().starts_with("0001-"))
         .unwrap_or_else(|| panic!("no 0001"));
     let text = "---\nid: \"0001\"\ntitle: A\nstatus: in-progress\n---\n\n## Context\n\nc\n\n\
-                ## Scope\n\n**Touches:** `a.rs`\n\n```text\n## not a heading\n```\n\n\
+                ## Scope\n\n**Touches:** `a.rs`\n\n```text\n~~~\n## not a heading\n**Amended (E7):**\n```\n\n\
                 ## Acceptance criteria\n\n- [ ] b\n";
     for crlf in [false, true] {
         let given = if crlf {

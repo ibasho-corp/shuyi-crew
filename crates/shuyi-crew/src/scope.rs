@@ -299,8 +299,9 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             reason,
             why,
         } => {
-            let writer = Writer::here(root);
+            let _answering = answering(&store, item)?;
             let lock = store.lock()?;
+            let writer = Writer::here(root);
             open_amendment(&lock.events()?, item, event, &writer)?;
             let kind = Kind::ScopeDeclined {
                 item: item.clone(),
@@ -339,10 +340,10 @@ fn show(store: &Store, item: &str, as_json: bool) -> Result<(), String> {
 
 /// Journals the user's `words` as an amendment of `item`, or refuses.
 fn amend(root: &Path, store: &Store, item: &str, words: &str) -> Result<(), String> {
-    let writer = Writer::here(root);
-    let branch = writer.read_branch()?;
     let session = conducting(store)?;
     let lock = store.lock()?;
+    let writer = Writer::here(root);
+    let branch = writer.read_branch()?;
     let events = lock.events()?;
     let open = open_starts(&events);
     if let Some(own) = open
@@ -432,8 +433,8 @@ fn accept(
     item: &str,
     event: &str,
 ) -> Result<(), String> {
-    let writer = Writer::here(root);
-    let words = open_amendment(&store.events()?, item, event, &writer)?;
+    let _answering = answering(store, item)?;
+    let words = open_amendment(&store.events()?, item, event, &Writer::here(root))?;
     // Outside the store's lock: a project's command may take its time. It
     // writes nothing the second time, so a call cut off here is run again.
     let amend = config.context.as_ref().and_then(|c| c.amend.as_deref());
@@ -444,6 +445,8 @@ fn accept(
         print!("{said}");
     }
     let lock = store.lock()?;
+    // Read again: the project's command or the wait may have moved `HEAD`.
+    let writer = Writer::here(root);
     open_amendment(&lock.events()?, item, event, &writer)?;
     let kind = Kind::ScopeAccepted {
         item: item.to_owned(),
@@ -463,6 +466,28 @@ fn accept(
         );
     }
     Ok(())
+}
+
+/// Holds `item`'s answers until dropped, or refuses while another call
+/// answers one: a decline can't pass an `accept` whose project's command is
+/// writing the ticket, nor can two of those write it at once.
+fn answering(store: &Store, item: &str) -> Result<std::fs::File, String> {
+    let name = hex(item.as_bytes());
+    let path = store.dir().join(format!("scope-{}.lock", &name[..16]));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(refusal::text(&format!(
+            "another call is answering an amendment of `{item}`.\n\
+             Answer them one after the other: run this again once that one ends."
+        ))),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("{}: can't lock: {e}", path.display())),
+    }
 }
 
 /// The words of `item`'s open amendment `event`, for the item's own run:
@@ -685,17 +710,16 @@ fn typed_part(prompt: &str) -> String {
     let mut out = String::new();
     let mut rest = prompt;
     loop {
-        let next = BLOCKS
-            .iter()
-            .filter_map(|tag| {
-                let open = format!("<{tag}");
-                rest.match_indices(&open)
-                    .find(|(at, _)| {
-                        rest[at + open.len()..].starts_with(|c: char| c == '>' || c.is_whitespace())
-                    })
-                    .map(|(at, _)| (at, *tag))
-            })
-            .min();
+        // One look at each `<`, so a long prompt takes no longer than its
+        // length: the hook has a few seconds.
+        let next = rest.match_indices('<').find_map(|(at, _)| {
+            let opens = |tag: &&&str| {
+                rest[at + 1..]
+                    .strip_prefix(**tag)
+                    .is_some_and(|r| r.starts_with(|c: char| c == '>' || c.is_whitespace()))
+            };
+            BLOCKS.iter().find(opens).map(|tag| (at, *tag))
+        });
         let Some((at, tag)) = next else {
             out.push_str(rest);
             return out;

@@ -62,6 +62,10 @@ The transcript's rows are Claude Code's own and not a documented contract.
 If their shape changes, `amend` refuses, and the change is a ticket, as it
 is on a harness with no such hook (Codex, Grok Build).
 
+Which running item the words are for is the conductor's reading: the check
+proves the user typed them, not whom they meant. The worker sees them as
+typed, and declines (`touches`) a change that isn't its item's.
+
 It guards against a relay, an injected instruction and a conductor that
 goes past what the user asked. It doesn't guard against a program that
 writes the store's or the harness's files on this machine: no check here
@@ -69,9 +73,10 @@ could.
 
 ## What is kept
 
-- `<git common dir>/shuyi-crew/prompts/<session>.jsonl`: per prompt sent
-  while an item runs, the time, the transcript's path and the digests. No
-  text of a prompt.
+- `<git common dir>/shuyi-crew/prompts/<name>.jsonl`, `<name>` the first
+  16 hex digits of the SHA-256 of the session's id: per prompt sent while
+  an item runs, the time, the transcript's path and the digests. No text
+  of a prompt.
 - `<git common dir>/shuyi-crew/conductor-session`: the id of the session
   that conducts.
 - The journal: only the words the conductor passed to `amend`, with the

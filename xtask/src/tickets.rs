@@ -547,23 +547,26 @@ pub fn amend(tickets: &Path, id: &str, event: &str, words: &str) -> Result<Strin
         .map_err(|e| format!("{}: can't be read: {e}", ticket.name))?;
     let text = given.replace("\r\n", "\n");
     let label = format!("**Amended ({event}):**");
-    if text.lines().any(|l| l == label) {
-        return Ok(format!("{} has {event} already", ticket.name));
-    }
     let mut at = 0;
     let mut end = None;
     let mut inside = false;
-    let mut fenced = false;
+    let mut fence: Option<&str> = None;
     for line in text.split_inclusive('\n') {
         let start = line.trim_start();
-        if start.starts_with("```") || start.starts_with("~~~") {
-            fenced = !fenced;
-        } else if !fenced && line.starts_with("## ") {
+        if let Some(open) = fence {
+            if start.starts_with(open) {
+                fence = None;
+            }
+        } else if line.starts_with("## ") {
             if inside {
                 end = Some(at);
                 break;
             }
             inside = line.trim_end() == "## Scope";
+        } else if inside && line.trim_end() == label {
+            return Ok(format!("{} has {event} already", ticket.name));
+        } else {
+            fence = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
         }
         at += line.len();
     }
