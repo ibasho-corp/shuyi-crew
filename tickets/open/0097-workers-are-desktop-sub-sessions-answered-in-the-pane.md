@@ -294,18 +294,33 @@ reserved for the app, so it isn't used.
 a `local_` id, `session.receive`, `$.prompt.fill` in the chat just shown)
 is only tested with the plugin's test kit.
 
-**Checks at this commit:** fmt, clippy, the ticket lint, the `skills` tests
-(12) and `shuyi-crew`'s unit and `wake` tests (199) pass, and `claude
-plugin test` passed (202) on a copy of these files. The full `cargo
-nextest run --workspace` on this tree was cut off at 383 of 1323 by a
-restart, with no failure up to there; the doc tests and `cargo deny`
-weren't reached. Run them all before the pull request.
+**Merged with 0223** (2026-12-25): its rule that every press answers at
+once holds for the answer box too (Send, Enter, Open its chat, Back), and
+its test over every button covers the three new ones. `claude plugin
+test studio` passes (233), as do fmt, clippy, `cargo deny`, the ticket
+lint, the doc tests and all 1331 tests of the workspace, in two parts:
+the first stopped at 356 on one of `hook.rs`, whose fetch timed out on a
+computer at 100% CPU; the second ran it and the other 975, all green.
 
-**Left:** the full gates; the live probe above, which Nick
-allowed but auto mode refuses; the recorded sign-off course with a failed
-check or a review on one item's pull request, and its event counts;
-Nick's sign-off; then the criteria, the completion notes and the pull
-request. Hands-off keeps sub-agents until 0226 (written here).
+**No third try of the probe** (Nick, through the conductor, 2026-12-24):
+his sign-off is the feature's first live test. It must show whether auto
+mode lets a conductor start its workers' chats at all; if it refuses
+them there, this ticket isn't finished.
+
+**The sign-off's scratch project** is `D:/shuyi-crew-demo-0097`, no
+remote: three tickets, one with a decision of Nick's, one whose first
+landing fails its check. It carries this branch's `studio/` as a project
+plugin (`.claude/skills/shuyi-studio`), so every worker's chat has the
+answer box's other half with nothing to load, and turns the installed
+one off there. Its `bin/` holds this branch's build. A dry run in a
+clone made the three starts and briefs; no chat was started.
+
+**Left:** Nick's sign-off there, with step 1's unknowns read from it; the
+recorded run of an item with a pull request whose check fails or that
+gets a review, with the event counts of both chats (the scratch project
+has no pull requests, so it needs a real item); then the criteria, the
+completion notes, `cargo xtask ticket done` and `gh pr ready`.
+Hands-off keeps sub-agents until 0226 (written here).
 
 Coordinated: told 0151, 0167 and 0220 before the first edit; 3752 had no
 session handle and was unreachable. No shared piece, so no landing order.
