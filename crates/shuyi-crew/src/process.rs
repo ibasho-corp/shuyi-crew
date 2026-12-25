@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::deadline::{Proc, Resident, descendants};
+use crate::deadline::{Bytes, Proc, Resident, descendants};
 
 /// When the process `pid` started, in seconds since the Unix epoch, if it
 /// runs.
@@ -75,15 +75,15 @@ fn tree_of(path: &str, trees: &[String]) -> Option<usize> {
     deepest
 }
 
-/// The resident memory, in bytes, of the processes of each of `trees`
+/// The memory of the processes of each of `trees`
 /// (worktrees, as [`key`] gives them), from `table`. A process is of the
 /// deepest one its folder or its program is in (its folder's, when neither
 /// is deeper), as worktrees may lie inside the main checkout; one in none
 /// is of its nearest ancestor's that is in one ([`descendants`]'s walk, so
 /// a reused id makes no ancestor); each is of one worktree at most. What
 /// can't be read counts nothing.
-pub(crate) fn held(table: &[Resident], trees: &[String]) -> Vec<u64> {
-    let mut held = vec![0u64; trees.len()];
+pub(crate) fn held(table: &[Resident], trees: &[String]) -> Vec<Bytes> {
+    let mut held = vec![Bytes::default(); trees.len()];
     let own: Vec<Option<usize>> = table
         .iter()
         .map(|r| {
@@ -95,7 +95,7 @@ pub(crate) fn held(table: &[Resident], trees: &[String]) -> Vec<u64> {
             }
         })
         .collect();
-    let memory: std::collections::HashMap<u32, u64> =
+    let memory: std::collections::HashMap<u32, Bytes> =
         table.iter().map(|r| (r.proc.pid, r.memory)).collect();
     // Each walk sees its own root and the processes in no worktree: it
     // stops at one with its own, so each is reached from its nearest.
@@ -109,11 +109,11 @@ pub(crate) fn held(table: &[Resident], trees: &[String]) -> Vec<u64> {
         let Some(tree) = *own else {
             continue;
         };
-        held[tree] = held[tree].saturating_add(r.memory);
+        held[tree] = held[tree].plus(r.memory);
         walked.push(r.proc);
         for pid in descendants(r.proc.pid, r.proc.pid, &walked) {
-            let bytes = memory.get(&pid).copied().unwrap_or(0);
-            held[tree] = held[tree].saturating_add(bytes);
+            let bytes = memory.get(&pid).copied().unwrap_or_default();
+            held[tree] = held[tree].plus(bytes);
         }
         walked.pop();
     }
@@ -121,7 +121,7 @@ pub(crate) fn held(table: &[Resident], trees: &[String]) -> Vec<u64> {
 }
 
 /// [`held`] of the processes that run now; `None` when none can be listed.
-pub fn held_now(trees: &[String]) -> Option<Vec<u64>> {
+pub fn held_now(trees: &[String]) -> Option<Vec<Bytes>> {
     let table = crate::deadline::resident_table();
     (!table.is_empty()).then(|| held(&table, trees))
 }
@@ -155,7 +155,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// A process of `memory` bytes in `folder`, its program elsewhere.
+    /// A process of `memory` bytes in `folder`, twice that committed, its
+    /// program elsewhere.
     fn at(pid: u32, parent: u32, started: u64, folder: Option<&str>, memory: u64) -> Resident {
         Resident {
             proc: Proc {
@@ -165,8 +166,19 @@ mod tests {
             },
             folder: folder.map(PathBuf::from),
             program: Some(PathBuf::from("/usr/bin/tool")),
-            memory,
+            memory: Bytes {
+                resident: memory,
+                committed: 2 * memory,
+            },
         }
+    }
+
+    /// [`super::held`]'s resident bytes, the committed ones checked beside
+    /// them: both are summed over the same processes.
+    fn held(table: &[Resident], trees: &[String]) -> Vec<u64> {
+        let held = super::held(table, trees);
+        assert!(held.iter().all(|b| b.committed == 2 * b.resident));
+        held.iter().map(|b| b.resident).collect()
     }
 
     fn keys(trees: &[&str]) -> Vec<String> {

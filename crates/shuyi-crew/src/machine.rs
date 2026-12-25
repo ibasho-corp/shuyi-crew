@@ -21,6 +21,18 @@ pub struct Measures {
     pub memory_mib: u64,
     /// Disk free on the worktrees' volume, in MiB.
     pub disk_mib: u64,
+    /// What can still be committed under Windows' commit limit, in MiB
+    /// (ticket 0220): `None` on another system, or when it can't be read.
+    pub commit_mib: Option<u64>,
+}
+
+/// The memory a worktree's processes hold, in whole MiB.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryHeld {
+    /// What is resident.
+    pub resident_mib: u64,
+    /// What is committed: 0 on another system than Windows.
+    pub commit_mib: u64,
 }
 
 /// Something that measures a machine.
@@ -29,10 +41,9 @@ pub trait Machine {
     /// `worktrees`.
     fn measure(&self, worktrees: &Path) -> io::Result<Measures>;
 
-    /// The resident memory, in MiB, of the processes of each of `trees`
-    /// (worktrees), a process counted for the deepest one alone; `None`
+    /// The memory of the processes of each of `trees` (worktrees), a process counted for the deepest one alone; `None`
     /// when no process can be listed.
-    fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<u64>>;
+    fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<MemoryHeld>>;
 
     /// The volume that holds `path`, by its mount point.
     fn volume(&self, path: &Path) -> Option<String>;
@@ -141,10 +152,11 @@ impl Machine for ThisMachine {
             cores,
             memory_mib,
             disk_mib,
+            commit_mib: commit_room(),
         })
     }
 
-    fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<u64>> {
+    fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<MemoryHeld>> {
         // One that is gone holds nothing, and its name is no other's.
         let keys: Vec<String> = trees
             .iter()
@@ -153,7 +165,11 @@ impl Machine for ThisMachine {
         // Up, as the free memory is rounded down: a worker that takes a part
         // of a MiB never lowers the sum.
         let held = held_now(&keys)?;
-        Some(held.into_iter().map(|b| b.div_ceil(MIB)).collect())
+        let held = held.into_iter().map(|b| MemoryHeld {
+            resident_mib: b.resident.div_ceil(MIB),
+            commit_mib: b.committed.div_ceil(MIB),
+        });
+        Some(held.collect())
     }
 
     fn volume(&self, path: &Path) -> Option<String> {
@@ -180,6 +196,25 @@ impl Machine for ThisMachine {
             .collect();
         disk_taken(&whole, &skip, most.saturating_mul(MIB)).div_ceil(MIB)
     }
+}
+
+/// What can still be committed under Windows' commit limit, in MiB, as
+/// `GetPerformanceInfo` counts it: `sysinfo` gives no figure for it while
+/// less is committed than the machine has memory.
+#[cfg(windows)]
+fn commit_room() -> Option<u64> {
+    let info = winsafe::GetPerformanceInfo().ok()?;
+    let pages = info.CommitLimit.saturating_sub(info.CommitTotal);
+    let bytes = u64::try_from(pages)
+        .ok()?
+        .saturating_mul(u64::try_from(info.PageSize).ok()?);
+    Some(bytes / MIB)
+}
+
+/// No other system's own limit is read (ticket 0220).
+#[cfg(not(windows))]
+fn commit_room() -> Option<u64> {
+    None
 }
 
 /// The one of `disks` that holds `path`.
@@ -209,6 +244,7 @@ mod tests {
             .measure(Path::new("."))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(m.cores >= 1, "{m:?}");
+        assert_eq!(m.commit_mib.is_some(), cfg!(windows), "{m:?}");
     }
 
     #[test]
