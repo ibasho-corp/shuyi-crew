@@ -822,7 +822,11 @@ teammate) on `origin`, read-only:
   each claim commit's `Branch:` line, and the heads of its open pull
   requests where `gh` can list them (`gh pr list --state open`; a pull
   request counts only when its head's repository is `origin`'s, since a
-  fork's branch isn't on `origin`);
+  fork's branch isn't on `origin`). A claim commit whose `Item:` the
+  project's `commands.done` names finds no run (ticket 0147: a branch
+  pushed with no pull request, whose item landed another way); an open
+  pull request still does. Without the command, or when it fails (a
+  note), each claim ref counts;
 - of those, the ones that are branches on `origin` (`git ls-remote`), are
   not `<main>`, have no pull request merged or closed at the tip `origin`
   has (`gh pr list --state closed`) and none open (ticket 0121: a claim
@@ -848,7 +852,8 @@ A pass whose reads and fetch all succeed writes `cleared`, with `why`
 run it no longer finds, when it knows the run is gone: its branch is no
 longer on `origin`, or it is but has no claim ref and no open pull
 request, every one read, or its pull request is merged or closed at its
-tip (ticket 0121). A pass that can't read the merged and closed pull
+tip (ticket 0121). A done item's claim ref counts as none here (ticket
+0147). A pass that can't read the merged and closed pull
 requests says so in a note, and takes none of their branches for
 finished. A pass that can't list `origin`'s refs, or
 fetch the claim refs or the branches, merges no other clone's run and

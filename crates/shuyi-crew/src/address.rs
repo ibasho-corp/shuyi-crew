@@ -118,6 +118,28 @@ pub fn sender(e: &Event) -> &str {
     }
 }
 
+/// The other run of `e`, which reaches `run` (ticket 0167): the other side
+/// of a pair event, the run a hand-over took the shared piece from, else
+/// its sender ([`MAIN`] when no branch wrote it).
+pub fn other<'e>(e: &'e Event, run: &str) -> &'e str {
+    let of_pair = |a: &'e str, b: &'e str| if a == run { b } else { a };
+    let other = match &e.kind {
+        Kind::Conflict { a, b, .. } | Kind::Cleared { a, b, .. } => of_pair(a, b),
+        Kind::Reply {
+            run: from,
+            with: Some(with),
+            ..
+        } => of_pair(from, with),
+        Kind::Choice {
+            run: to,
+            from: Some(from),
+            ..
+        } => of_pair(to, from),
+        _ => sender(e),
+    };
+    if other.is_empty() { MAIN } else { other }
+}
+
 /// The journal's threads and what each run said: built in one pass, in
 /// event order.
 #[derive(Debug, Default)]

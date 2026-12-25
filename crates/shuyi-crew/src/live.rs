@@ -993,7 +993,7 @@ fn watch_pass(
 ) -> Result<(Vec<crate::store::Event>, Vec<String>), String> {
     let base = base.map_or_else(|| report::target(config), str::to_owned);
     let (remote, mut notes) = if fetch {
-        fetch_all(root, &config.land.main)
+        fetch_all(root, config)
     } else {
         (None, Vec::new())
     };
@@ -1014,9 +1014,10 @@ fn watch_pass(
 /// `--fetch`: `origin`'s `main` ([`fetch_main`]), then other clones' runs
 /// ([`others::discover`], ticket 0020), found and fetched before the
 /// store's lock is taken, which is never held through a network call.
-fn fetch_all(root: &Path, main: &str) -> (Option<others::Remote>, Vec<String>) {
+fn fetch_all(root: &Path, config: &Config) -> (Option<others::Remote>, Vec<String>) {
+    let main = config.land.main.as_str();
     let mut notes: Vec<String> = fetch_main(root, main).into_iter().collect();
-    let (remote, more) = others::discover(root, main);
+    let (remote, more) = others::discover(root, main, config.commands.done.as_deref());
     notes.extend(more);
     (remote, notes)
 }

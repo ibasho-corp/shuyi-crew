@@ -283,33 +283,98 @@ fn ended(
     }
 }
 
+/// How long a stop looks for what its child still starts.
+const HOLDING: Duration = Duration::from_secs(10);
+
+/// What a stop sends each process as it finds it. Only Linux holds one
+/// first: on macOS a held process whose parent is then killed has the
+/// system hang up (`SIGHUP`) its whole process group, this process with it.
+const FOUND: sysinfo::Signal = if cfg!(target_os = "linux") {
+    sysinfo::Signal::Stop
+} else {
+    sysinfo::Signal::Kill
+};
+
 /// Stops `child` and every process it started, so none holds its pipes or
 /// a remote's connection after it: the processes whose parent chain leads
 /// to it, then the child itself, which is then reaped.
+///
+/// One look at the process table misses what is started just after it, and
+/// once its parent is killed nothing on Unix says whose it was (ticket
+/// 0224). So on Linux each process found is first held (`SIGSTOP`), which
+/// starts nothing more and is still a parent, and the table is read until
+/// two looks find no other. Elsewhere each is killed as it is found
+/// ([`FOUND`]). On Windows an ended process's id still names it as a
+/// parent; on macOS one started just as its parent is killed is missed
+/// (ticket 0237).
 pub fn stop(child: &mut Child) {
-    if let Ok(mut system) = sysinfo::System::new() {
-        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        let table: Vec<Proc> = system
-            .processes()
-            .iter()
-            .map(|(pid, p)| Proc {
-                pid: pid.as_u32(),
-                parent: p.parent().map(sysinfo::Pid::as_u32),
-                started: p.start_time(),
-            })
-            .collect();
-        // The deepest first, so none is left to start another.
-        for pid in descendants(child.id(), std::process::id(), &table)
-            .iter()
-            .rev()
-        {
-            if let Some(p) = system.process(sysinfo::Pid::from_u32(*pid)) {
-                p.kill();
-            }
+    let (root, me) = (child.id(), std::process::id());
+    let end = Instant::now() + HOLDING;
+    let mut known = Known::default();
+    let (mut held, mut quiet) = (0, 0);
+    while quiet < 2 && Instant::now() < end {
+        let table = process_table();
+        if held == 0 {
+            let Some(p) = table.iter().find(|p| p.pid == root) else {
+                break;
+            };
+            known.add(p);
         }
+        known.grow(me, &table);
+        if known.0.len() == held {
+            quiet += 1;
+        } else {
+            signal(&known.0[held..], FOUND);
+            held = known.0.len();
+            quiet = 0;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
+    signal(known.0.get(1..).unwrap_or_default(), sysinfo::Signal::Kill);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// The processes that run now; none when the table can't be read.
+fn process_table() -> Vec<Proc> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().without_tasks(),
+    );
+    system
+        .processes()
+        .iter()
+        .map(|(pid, p)| Proc {
+            pid: pid.as_u32(),
+            parent: p.parent().map(sysinfo::Pid::as_u32),
+            started: p.start_time(),
+        })
+        .collect()
+}
+
+/// Sends `signal` to each process of `procs`, its id and its start; one
+/// whose id another process has by now is left alone.
+fn signal(procs: &[(u32, u64)], signal: sysinfo::Signal) {
+    let Ok(mut system) = sysinfo::System::new() else {
+        return;
+    };
+    let pids: Vec<sysinfo::Pid> = procs
+        .iter()
+        .map(|(pid, _)| sysinfo::Pid::from_u32(*pid))
+        .collect();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
+    for (pid, started) in procs {
+        if let Some(now) = system.process(sysinfo::Pid::from_u32(*pid))
+            && now.start_time() == *started
+        {
+            now.kill_with(signal);
+        }
+    }
 }
 
 /// Set on a push that runs the project's hook, so everything the hook
@@ -418,7 +483,7 @@ fn marked(entry: &std::ffi::OsStr, mark: &str) -> bool {
         .is_some_and(|(name, marks)| name == PUSH_MARK && marks.split(':').any(|m| m == mark))
 }
 
-/// The processes known to come of a push, each with its start: an ended
+/// The processes known to come of a call, each with its start: an ended
 /// one's id still names it as a parent on Windows.
 #[derive(Default)]
 struct Known(Vec<(u32, u64)>);
@@ -635,20 +700,8 @@ fn kill_each(procs: &[Proc]) {
 /// left alone.
 #[cfg(not(windows))]
 fn kill_each(procs: &[Proc]) {
-    if let Ok(mut system) = sysinfo::System::new() {
-        let pids: Vec<sysinfo::Pid> = procs
-            .iter()
-            .map(|p| sysinfo::Pid::from_u32(p.pid))
-            .collect();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&pids), true);
-        for p in procs {
-            if let Some(now) = system.process(sysinfo::Pid::from_u32(p.pid))
-                && now.start_time() == p.started
-            {
-                now.kill();
-            }
-        }
-    }
+    let known: Vec<(u32, u64)> = procs.iter().map(|p| (p.pid, p.started)).collect();
+    signal(&known, sysinfo::Signal::Kill);
 }
 
 /// A push's process group, which a process keeps when its parent ends: it
@@ -1072,6 +1125,35 @@ mod tests {
                 .lines()
                 .any(|l| l.trim() == "sleep 87.25");
             assert!(!runs || e.contains("still run"), "left, and not said: {e}");
+        }
+    }
+
+    // Guard of ticket 0224: what a child starts while it is being stopped
+    // is stopped too. This one starts a process every few milliseconds, each
+    // of which would write a line a second later.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_child_starts_while_it_is_stopped_is_stopped_too() {
+        let dir = std::env::temp_dir().join(format!("shuyi-crew-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let line = "n=0; while [ $n -lt 900 ]; do n=$((n+1)); \
+                    (sleep 1; echo x >> late) & sleep 0.002; done; wait";
+        for _ in 0..5 {
+            let mut child = shell(line)
+                .current_dir(&dir)
+                .spawn()
+                .unwrap_or_else(|e| panic!("{e}"));
+            std::thread::sleep(Duration::from_millis(300));
+            stop(&mut child);
+            let lines = || {
+                std::fs::read_to_string(dir.join("late"))
+                    .unwrap_or_default()
+                    .len()
+            };
+            let stopped = lines();
+            std::thread::sleep(Duration::from_millis(2500));
+            assert_eq!(lines(), stopped, "a process outlived the stop");
         }
     }
 
