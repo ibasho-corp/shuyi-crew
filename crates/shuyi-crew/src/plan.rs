@@ -1056,9 +1056,10 @@ impl AtWork {
         self.runs
             .iter()
             .zip(memory)
-            .map(|(start, memory_mib)| Held {
-                memory_mib,
+            .map(|(start, memory)| Held {
+                memory_mib: memory.resident_mib,
                 disk_mib: self.disk.get(start).copied().unwrap_or(0),
+                commit_mib: memory.commit_mib,
             })
             .collect()
     }
@@ -1469,12 +1470,14 @@ fn refused(root: &Path, events: &[Event]) -> (Vec<Refused>, Vec<LiveRun>) {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
-    use shuyi_crew::machine::Measures;
+    use shuyi_crew::cap::Resource;
+    use shuyi_crew::machine::{Measures, MemoryHeld};
     use shuyi_crew_plan::{Course, ItemId, Running};
     use std::cell::Cell;
 
-    /// A machine of fixed figures: 21 GiB of memory free, and 3 GiB and
-    /// 5 GiB of disk held by each worktree of `/w`.
+    /// A machine of fixed figures: 21 GiB of memory free and 34 GiB under
+    /// the commit limit, and 3 GiB, 6 GiB committed and 5 GiB of disk held by
+    /// each worktree of `/w`.
     #[derive(Default)]
     struct Fixed {
         listed: Cell<u32>,
@@ -1489,12 +1492,17 @@ mod tests {
                 cores: 64,
                 memory_mib: 21 * 1024,
                 disk_mib: 60 * 1024,
+                commit_mib: Some(34 * 1024),
             })
         }
 
-        fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<u64>> {
+        fn memory_held(&self, trees: &[PathBuf]) -> Option<Vec<MemoryHeld>> {
             self.listed.set(self.listed.get() + 1);
-            (!self.blind).then(|| vec![3 * 1024; trees.len()])
+            let held = MemoryHeld {
+                resident_mib: 3 * 1024,
+                commit_mib: 6 * 1024,
+            };
+            (!self.blind).then(|| vec![held; trees.len()])
         }
 
         fn volume(&self, _: &Path) -> Option<String> {
@@ -1627,6 +1635,18 @@ mod tests {
         let limited = measure_cap(&machine, &dir, need, Some(5), None, &at_work)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(limited.cap, 5);
+        // 34 free under the commit limit and 4 times 6 held, at 8 a session
+        // (ticket 0220).
+        let commits = SessionNeed {
+            commit_mib: Some(8 * 1024),
+            ..need
+        };
+        let weighed = measure_cap(&machine, &dir, commits, None, None, &at_work)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (weighed.cap, weighed.bound),
+            (7, Bound::Machine(Resource::Commit))
+        );
 
         let live: Vec<LiveRun> = ["1", "2", "3", "4"]
             .map(|item| LiveRun {

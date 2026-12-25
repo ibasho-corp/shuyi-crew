@@ -799,8 +799,11 @@ fn cap(agents: Option<u32>, file: Option<&Path>) -> ExitCode {
         Ok(cap) => cap,
         Err(e) => return error(&e),
     };
+    let commit = need
+        .commit_mib
+        .map_or(String::new(), |mib| format!(", {mib} MiB committed"));
     println!(
-        "session:  {} cores, {} MiB memory, {} MiB disk ({whose})",
+        "session:  {} cores, {} MiB memory, {} MiB disk{commit} ({whose})",
         need.cores, need.memory_mib, need.disk_mib
     );
     print!("{}", cap_report(&cap));

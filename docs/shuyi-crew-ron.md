@@ -63,6 +63,9 @@ on standard error and exits 0, doing nothing, but those that need none:
         cores: u32,       // logical cores, default 2
         memory_mib: u64,  // memory, default 4096
         disk_mib: u64,    // disk for a worktree and its build, default 10240
+        // Committed memory, weighed against Windows' commit limit (ticket
+        // 0220); left out, or on another system, that limit isn't weighed.
+        commit_mib: Option<u64>,
     )>,
     // How `shuyi-crew land` lands an item (docs/land.md); left out, or
     // any field left out, is its default. `land` reads `to` and `main`
@@ -196,7 +199,8 @@ What the program checks when it reads the file:
   `session`, `ids` and `context` (and each of its commands)
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
-  memory_mib: 8192))`. So are `land`'s commands; `land` itself is written
+  memory_mib: 8192))`. So are
+  `session`'s `commit_mib` and `land`'s commands; `land` itself is written
   `(...)`: `land: (to: PullRequest, bless: Some("cargo xtask bless"))`,
   and so is `deadlines`: `deadlines: (network_git_secs: 120)`.
 - `land.main` is a branch name: letters, digits, `.`, `_`, `-` and `/`,
@@ -574,15 +578,16 @@ a course's items that aren't ready, each waiting for what it says;
 A run starts at most as many building sessions at once as the machine
 fits: its logical cores, its free memory and the free disk on the
 worktrees' volume, each divided by what `session` says one session needs
-(each at least 1), and the lowest of the three. The cap is automatic:
-the user names a goal, never a count. An agent count the user
+(each at least 1), and the lowest of them; on Windows, with
+`session.commit_mib`, the commit limit too ([below](#the-commit-limit)).
+The cap is automatic: the user names a goal, never a count. An agent count the user
 volunteers caps it again, and a course keeps it (`shuyi-crew cap --agents <n>` prints both and
 why, and whose need it used: the `shuyi-crew.ron` in the current
 folder's, or the default when there is no file or it sets no
 `session`).
 
-This repository's own `session.memory_mib` was measured once, phase by
-phase, alone and beside other workers:
+This repository's own `session.memory_mib` and `commit_mib` were measured
+once, phase by phase, alone and beside other workers:
 [`research/0187-worker-memory.md`](research/0187-worker-memory.md)
 (ticket 0187).
 
@@ -603,6 +608,8 @@ more adds only its need. What a run holds is:
   the deepest worktree's, so one in a worktree inside the main checkout
   is that worktree's alone, and its own folder wins over its parent's.
   One that can't be read counts nothing.
+- **committed memory:** the private bytes of the same processes, read on
+  Windows alone.
 - **disk:** its worktree's size, without the worktrees inside it, when it
   lies on the volume whose free disk is read. `plan`, `status`, `step`
   and `cap` walk it, up to the need; the pane, which walks nothing, reads
@@ -615,6 +622,27 @@ A run that takes no slot adds nothing: an idle one, one that only waits
 for its merge or the land lock, one that waits for the user's sign-off
 with its slot freed. With no run, or when no process can be listed, the
 cap is what is free alone.
+
+### The commit limit
+
+Windows refuses memory at its commit limit (the machine's memory and its
+page file) whatever is still free, and a build may commit far more than it
+holds. `session.commit_mib` says what one session commits at its peak
+(ticket 0220). Where it is set, on Windows, the room left under the limit
+is a fourth quotient, with what the running workers have committed added
+back as for memory, and the lowest still wins:
+
+```text
+building: 4 sessions fit at once
+  cores   24 / 2 a session = 12
+  memory  37098 MiB free / 5888 MiB a session = 6
+  disk    512000 MiB free / 10240 MiB a session = 50
+  commit  56885 MiB free / 12288 MiB a session = 4
+cap:      4: what the machine fits; commit binds
+```
+
+Without the field, or on Linux and macOS, whose own limits aren't read,
+the cap is as above.
 
 ### The usage window
 
