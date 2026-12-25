@@ -109,7 +109,7 @@ counts; the pane draws them.
 | Section | Reads | A button does |
 | --- | --- | --- |
 | Today's goal, with "automatic, up to N at once" | the course's title, which the conductor writes in the user's words and `course` records (3732), the cap | nothing |
-| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), and a click on an empty desk drafts a question (0089, 0173); hovering a room, a worker or a thread says what it is |
+| The studio map: today's goal at the hub, ringed by one segment per piece; a room per group on a spoke; pixel workers in each room, in their state's pose and colour; a thread where two sessions talk; under it, a legend of every emote at a fixed size | the store-only snapshot (`status --pane --json`): runs, states, the conductor's groups, unread threads | a click on a worker opens it, on the desktop (0086), one that needs the person and has a chat of its own opens its answer box in the map's place (0097), and a click on an empty desk drafts a question (0089, 0173); hovering a room, a worker or a thread says what it is |
 | Needs you: the question, both options playing in step, what the answer frees | `questions --json` (3751, which adds this card), each option's clip from the project's clip command (0047) | puts the person's answer in the chat as their own words; "Full size" opens the real video beside the chat |
 | Up next, by group: a bar as wide as the map, and a small chip per group with work to come, wrapping by the pane's width, never ticket titles | the snapshot's `groups`: the CLI's count of each group's ready, running, waiting and landed work, with the conductor's line ("Shadows · 3 next · after your answer") | nothing |
 | How much I ask you: a slider, its track, four labelled, colour-coded stops and a knob on the level in force; with none set, on Director, marked as the default | `status` (3710's `direction`) | on the desktop, a drag of the knob, or a press anywhere on the bar, puts "Set the level to <the nearest stop>." in the chat (0099) |
@@ -239,6 +239,29 @@ a hold code: a test checks every string the pane draws.
   come back, as the viewed worker takes the prompt's next Enter; VS
   Code draws the map as before, with no click. The landed crates and
   the queued pieces take no click.
+- **A needs-you worker is answered in the pane** (Nick's choice,
+  2026-12-18; built by 0097), where it is a session of the desktop app
+  (its handle starts with `local_`) and the app lists the tools that show
+  and read one. A press on its desk, or on the "needs you" pill, draws an
+  answer box in the map's place: the question, a field, *Send*, *Open its
+  chat* and *Back to the map*.
+  - **The question** is read from the worker's own chat (`list_events`),
+    by the words its brief has it open with. The conductor's chat gets
+    neither it nor the answer.
+  - **The words are the person's because the person sends them.** Claude
+    Code (2.1.355) has no call that submits to another session as its
+    user: `$.session.send` arrives framed as a peer's, and who a message
+    says it is from is no ground to trust it (its `session.receive`
+    types). So *Send* shows the worker's chat beside this one and hands
+    the words to this mod there, which takes the message before the model
+    reads it and puts them in that chat's message box, as a draft after
+    whatever is there. The person's Enter there sends them. The mod does
+    this only while that chat's own run waits for an answer; a message of
+    that shape at any other time goes on as a peer's.
+  - A *Send* that fails says why, and the words stay in the field; *Back*
+    keeps them too. The box goes when the piece no longer needs the
+    person.
+  - A helper's worker, and every worker on the terminal, opens as before.
 - **A desk only where a press does something** (Nick, 2026-12-22; built
   by 0173). A piece has a desk when a live worker is on it, in any state,
   or when it needs the user with none on it (`needs-you` or `snag`, an

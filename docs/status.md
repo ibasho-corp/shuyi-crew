@@ -218,8 +218,9 @@ item's open start: the one `journal start <item> --session <handle>` or
 and when ([`live-state.md`](live-state.md), the `work-ticket` skill's
 step 2):
 
-- **A conductor**, for each worker it launches: its sub-agent tool's own
-  id (in Claude Code the Agent tool's `agentId`, the `id`
+- **A conductor**, for each worker it launches: in the Claude desktop
+  app the `local_…` id of the linked session it started (ticket 0097),
+  else its sub-agent tool's own id (in Claude Code the Agent tool's `agentId`, the `id`
   `$.agent.list()` gives), with `--session`, in the worker's worktree,
   once it has launched it; again for each worker it relaunches on an
   idle run.

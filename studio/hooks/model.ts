@@ -167,6 +167,69 @@ export function hasSession(run: Run): boolean {
 }
 
 /**
+ * Whether `run`'s worker is a session of the desktop app (0097): the app's
+ * ids start with `local_`, a helper's never does. It stays the worker's
+ * while it waits, where a helper drops off the app's list as its turn ends.
+ */
+export function isDesktopSession(run: Run): boolean {
+  return hasSession(run) && run.session!.startsWith('local_')
+}
+
+/** What a worker's question opens with, in its own chat (0097; the worker's brief says so). */
+export const QUESTION_LEAD = 'Question for you:'
+
+/**
+ * What a worker that asked ends its turn on (0097; the brief says so): the
+ * app quotes a session's last message in the conductor's chat, which must
+ * hold no question.
+ */
+export const WAITING_LINE = "I'm waiting for your answer in this chat."
+
+/** Longer than this, a question is cut in the pane: its chat has the whole. */
+const QUESTION_MAX = 4000
+
+/**
+ * The question a worker's chat last asked (0097), from the transcript the
+ * app prints (`list_events`: blocks that open with `[assistant] ` or
+ * `[user] `, a tool call as `(called <tool>)`): its last message that
+ * opens with the lead, else its last one that isn't the waiting line; null
+ * with none. A session's id in it is never drawn.
+ */
+export function questionOf(transcript: string): string | null {
+  const blocks = transcript.split(/^(?=\[(?:assistant|user)\] )/m).filter(block => block.startsWith('[assistant] '))
+  const said = blocks
+    .map(block => block.slice('[assistant] '.length).trim())
+    .filter(text => text !== '' && text !== WAITING_LINE && !/^\(called [^)]*\)$/.test(text))
+  const asked = said.filter(text => text.startsWith(QUESTION_LEAD)).at(-1)
+  const text = (asked?.slice(QUESTION_LEAD.length) ?? said.at(-1) ?? '').trim().replace(/\blocal_[\w-]+/g, 'its chat')
+  if (text === '') return null
+  return text.length > QUESTION_MAX ? `${text.slice(0, QUESTION_MAX)}… (the rest is in its chat)` : text
+}
+
+const ANSWER_OPENS = '[shuyi-answer]'
+const ANSWER_CLOSES = '[/shuyi-answer]'
+
+/** The message that carries the person's words to the mod in a worker's own chat (0097). */
+export function answerMessage(words: string): string {
+  return `${ANSWER_OPENS}${words}${ANSWER_CLOSES}`
+}
+
+/** The words a message carries, whatever the app wrote round them; null for any other message. */
+export function answerIn(text: string): string | null {
+  const from = text.indexOf(ANSWER_OPENS)
+  const to = text.lastIndexOf(ANSWER_CLOSES)
+  if (from === -1 || to < from) return null
+  const words = text.slice(from + ANSWER_OPENS.length, to).trim()
+  return words === '' ? null : words
+}
+
+/** Whether this chat's own run waits for the person's answer (0097): only then are words put in its message box. */
+export function asksHere(snapshot: Snapshot | null): boolean {
+  if (snapshot?.me == null) return false
+  return snapshot.runs.some(run => run.item === snapshot.me && run.state === 'needs-you')
+}
+
+/**
  * Whether the piece `item` reads otherwise in `now` than in `before`
  * (0186): the line a press on it left then says nothing true any more.
  */

@@ -37,6 +37,11 @@
 //!   what matters elsewhere;
 //! - the course hears a merge by itself (ticket 0134): the watcher does a
 //!   landing's bookkeeping, and no text has the conductor type a part of it;
+//! - a worker's pull request is its own session's (ticket 0097): the
+//!   worker's brief binds it there with Auto-fix on and fixes its events
+//!   there, and no text has the conductor bind, monitor or fix one; the
+//!   question's opening words and the waiting line are the ones Shuyi
+//!   Studio's answer box reads;
 //! - finished items run their CI side by side (ticket 0211), in `AGENTS.md`
 //!   and the conduct skill, and this repository's `shuyi-crew.ron` and the
 //!   engine's profile say their host runs the checks.
@@ -52,6 +57,7 @@ const AGENTS: &str = "AGENTS.md";
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
 const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
 const JOURNAL_EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
+const WORKER_BRIEF: &str = "studio/skills/conduct/references/worker-brief.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
 /// The step `shuyi-crew announce --step` prints.
 const ANNOUNCE_STEP: &str = "crates/shuyi-crew/src/announce_step.md";
@@ -94,6 +100,10 @@ const HEARD: &str = "the merge the course hears by itself, ticket 0134,";
 
 /// Why the place of a changelog entry is kept.
 const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
+
+/// Why a phrase on whose session an item's pull request is bound to is
+/// kept, or forbidden.
+const OWN_PULL_REQUEST: &str = "a worker's pull request is its own session's, ticket 0097,";
 
 /// Why finished items never wait for another's pull request.
 const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
@@ -372,6 +382,33 @@ const PHRASES: &[(&str, &str, &str)] = &[
         HEARD,
     ),
     (
+        WORKER_BRIEF,
+        "after you open it, read its status; it must be bound to this session, yours, with \
+         Auto-fix on. Its CI and review events come to you, and you fix them here",
+        OWN_PULL_REQUEST,
+    ),
+    (
+        WORKER_BRIEF,
+        "Never bind it to another session, and never hand an event to the conductor: it gets \
+         your hand-back and nothing else.",
+        OWN_PULL_REQUEST,
+    ),
+    (
+        CONDUCT,
+        "you never fix an item's pull request",
+        OWN_PULL_REQUEST,
+    ),
+    (
+        CONDUCT,
+        "You call no pull-request binding or monitor tool for one.",
+        OWN_PULL_REQUEST,
+    ),
+    (
+        CONDUCT,
+        "An ended turn is never a finished item",
+        "the desktop app's wake, ticket 0097,",
+    ),
+    (
         WORK_TICKET,
         "A conductor's worker runs none and leaves its pull request to the course's watcher",
         HEARD,
@@ -410,6 +447,10 @@ const FORBIDDEN: &[(&str, &str, &str)] = &[
     (CONDUCT, "git worktree remove", HEARD),
     (CONDUCT, "git branch -d", HEARD),
     (CONDUCT, "gh pr view", HEARD),
+    (CONDUCT, "ccd_pr__bind_pr", OWN_PULL_REQUEST),
+    (CONDUCT, "ccd_pr__set_monitor", OWN_PULL_REQUEST),
+    (JOURNAL_EVENTS, "ccd_pr__bind_pr", OWN_PULL_REQUEST),
+    (JOURNAL_EVENTS, "ccd_pr__set_monitor", OWN_PULL_REQUEST),
     (JOURNAL_EVENTS, "Told of a merge, run", HEARD),
     (JOURNAL_EVENTS, "git worktree remove", HEARD),
     (JOURNAL_EVENTS, "git branch -d", HEARD),
@@ -466,6 +507,7 @@ fn the_skills_keep_the_rules_tickets_rest_on() {
         WORK_TICKET,
         CONDUCT,
         JOURNAL_EVENTS,
+        WORKER_BRIEF,
         WRITE_TICKET,
         ANNOUNCE_STEP,
     ] {
@@ -475,6 +517,30 @@ fn the_skills_keep_the_rules_tickets_rest_on() {
         failures.extend(forbidden(file, &text, &of(FORBIDDEN, file)));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The words a worker's question opens with, and the line it ends on, are
+/// one in the brief Shuyi Crew writes, in the page that says what it holds
+/// and in the mod that reads them (ticket 0097).
+#[test]
+fn the_question_and_the_waiting_line_are_the_ones_the_answer_box_reads() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for file in [
+        "crates/shuyi-crew/src/conduct.rs",
+        WORKER_BRIEF,
+        "studio/hooks/model.ts",
+    ] {
+        let text = squash(
+            &fs::read_to_string(root.join(file))
+                .unwrap_or_else(|e| panic!("{file} can't be read: {e}")),
+        );
+        for words in [
+            "Question for you:",
+            "I'm waiting for your answer in this chat.",
+        ] {
+            assert!(text.contains(words), "{file} no longer says \"{words}\"");
+        }
+    }
 }
 
 #[test]

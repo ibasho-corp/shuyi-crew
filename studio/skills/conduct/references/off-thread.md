@@ -86,7 +86,7 @@ launches than fit the bound), the items are already started: their
 launches mustn't wait.
 
 Brief: the rows file's path, read only. Hand back each row's line as
-the step's prose would print it (`launch <item> with model `<m>`,
+the step's prose would print it (`launch <item> with model `<m>`, effort <e>,
 prompt: <prompt>`, and the `resume`, `unlaunched`, `ask` and `detached`
 rows), five lines a hand-back, launches first; the conductor launches
 each batch as it arrives, then records the handles in one call, and

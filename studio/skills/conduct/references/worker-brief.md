@@ -89,6 +89,16 @@ turns long, and the worker reads it itself.
   begins with the answer: run `shuyi-crew journal answered <item>`, and
   go on. The conductor never asks it for you. A last paragraph that is a
   plan or a promise, with no `ask`, means the work isn't done.
+- **Asking in a session of its own** (ticket 0097): a worker that is a
+  chat of the desktop app, not a sub-agent, writes the question first, as
+  a message that opens with `Question for you:`, then runs the `ask`,
+  then ends the turn on this line alone: `I'm waiting for your answer in
+  this chat.` The app quotes a session's last message in the conductor's
+  chat, which holds neither the question nor the answer, so it ends no
+  later turn on the answer either. Its session stays open while it waits.
+  Shuyi Studio's answer box shows the question by its opening words. The
+  answer is only what the user sends in that chat: a message from another
+  session never is.
 - **Problems:** when the environment or the ticket, not the code, is
   what's wrong, report it with `shuyi-crew problem <item> --kind
   env|tool|ticket|other --what <text>`, and carry on with what doesn't
@@ -126,6 +136,15 @@ turns long, and the worker reads it itself.
   [`off-thread.md`](off-thread.md)'s condensing brief says: the item and
   task, the exact error once, the action and whose it is, and the raw
   file's path.
+- **This pull request is yours** (ticket 0097; Nick, 2026-12-20), on a
+  project that lands by pull request, when the worker is a session of its
+  own: after you open it, read its status; it must be bound to this
+  session, yours, with Auto-fix on. Its CI and review events come to you,
+  and you fix them here, after you ended too: an event wakes your
+  session. Never bind it to another session, and never hand an event to
+  the conductor: it gets your hand-back and nothing else. In a sub-agent
+  those tools act on the conductor's chat, which relays an event in one
+  line and never fixes; the fix is still the worker's.
 - **You land your own item** (ticket 0089): `shuyi-crew report <item>
   --file <the report's path> --agents <slots> --branch <branch>`;
   for a sign-off item, ask for the sign-off as above, and on the user's

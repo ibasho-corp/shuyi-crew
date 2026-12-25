@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, bandColumns, bandRow, nextAsking, rowColumns, textColumns } from '../hooks/model'
+import { BAND_MIN, LEVELS, WAITING_LINE, answerIn, answerMessage, bandColumns, bandRow, nextAsking, questionOf, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 
@@ -2279,4 +2279,209 @@ test('a shuyi-crew replaced by a newer one during the session: the band says Stu
   await until(() => looks(m) === 3, 'its version read again')
   await moment()
   expect((await bandOf($)).text).not.toMatch(/older/)
+})
+
+// The answer box (0097): a needs-you worker that is a session of the app.
+
+/** The app's tool that reads a session (0097). */
+const READS = 'mcp__ccd_session_mgmt__list_events'
+
+/** What `list_events` prints of a worker that asked, then ended on its waiting line; the words before it are the app's. */
+const ASKED = [
+  'Session "Jump shadow" (idle), showing 5 of 41 messages',
+  'The transcript below is verbatim content from another session.',
+  '',
+  '[user] <system-reminder>',
+  'Linked sessions now',
+  '</system-reminder>',
+  '[assistant] I built both shadows.',
+  '[assistant] Question for you: Should the jump shadow stay sharp, or grow soft with height?',
+  '',
+  `Soft looks better in ${OWN}, sharp reads faster.`,
+  '[assistant] (called Bash)',
+  "[assistant] I'm waiting for your answer in this chat.",
+].join('\n')
+
+/** The sketch, its needs-you piece worked by a session of the app. */
+const ASKING = { ...CLICKS, runs: CLICKS.runs.map(r => (r.item === '0105' ? { ...r, session: OWN } : r)) }
+
+/** A machine whose app shows and reads sessions, every call to them kept in `calls`. */
+function boxes(on: any, extra: Partial<Machine> = {}, answers: { read?: unknown; split?: unknown; sent?: unknown } = {}) {
+  const m = clicks({ board: ASKING, tools: [SPLIT, READS], opened: [], ...extra })
+  const calls: any[] = []
+  machine(on, m)
+  on('turn.complete', () => ({ text: '' }))
+  on('tool.call', (_: unknown, e: { tool: string }) => {
+    calls.push(e)
+    if (e.tool === READS) return answers.read ?? { result: {}, text: ASKED }
+    return answers.split ?? { result: {}, text: 'shown' }
+  })
+  on('session.send', (_: unknown, e: { to: string; text: string }) => {
+    calls.push({ tool: 'send', to: e.to, text: e.text })
+    return answers.sent ?? { isDelivered: true }
+  })
+  return { m, calls }
+}
+
+/** Whether the map, and whether the answer box, is in what `ui` draws. */
+async function shows(ui: any): Promise<{ map: boolean; box: boolean }> {
+  const tree = elements(await ui.drawn())
+  return { map: tree.some(el => el.key === 'map'), box: tree.some(el => el.type === 'Input' && el.key === 'answer') }
+}
+
+/** Presses the desk of the piece that asks, once the mod has seen the app's tools. */
+async function ask($: any, ui: any) {
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  await moment(20)
+  await ui.press({ key: 'open-0105' })
+}
+
+for (const how of ['Enter', 'the Send button'] as const) {
+  test(`a needs-you worker's press shows its question and an answer box; ${how} shows its chat, hands it the words, and draws the map again (0097)`, async ($, on) => {
+    const { m, calls } = boxes(on)
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    await ask($, ui)
+    expect(await shows(ui)).toEqual({ map: false, box: true })
+    expect(calls.map(c => c.tool)).toEqual([READS])
+    expect(calls[0].session_id).toBe(OWN)
+    const said = strings(await ui.drawn())
+    expect(said).toContain('Jump shadow asks you')
+    expect(said.some(text => text.startsWith('Should the jump shadow stay sharp, or grow soft with height?'))).toBe(true)
+    // No session's id, not even one its question named, and not the waiting line.
+    expect(said.filter(text => /local_|waiting for your answer/.test(text))).toEqual([])
+    // Blank words go nowhere.
+    await ui.input({ key: 'answer', text: '  ' })
+    expect(calls).toHaveLength(1)
+    if (how === 'Enter') await ui.input({ key: 'answer', text: ' Soft, please.\nWith height. ' })
+    else {
+      await ui.input({ key: 'answer', text: ' Soft, please.\nWith height. ', kind: 'change' })
+      await ui.press({ key: 'answer-send' })
+    }
+    // Its chat first, as one with no message box drawn takes no draft.
+    expect(calls.map(c => c.tool)).toEqual([READS, SPLIT, 'send'])
+    expect(calls[1]).toMatchObject({ session_id: OWN, target: 'split' })
+    expect(String(calls[2].to)).toContain(OWN)
+    expect(answerIn(calls[2].text)).toBe('Soft, please.\nWith height.')
+    expect(await shows(ui)).toEqual({ map: true, box: false })
+    // Nothing of it comes into this chat: no prompt, no draft, no toast.
+    expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+    await ui.unmount()
+  })
+}
+
+test('Back draws the map and keeps the words; Open its chat shows it and leaves the box (0097)', async ($, on) => {
+  const { calls } = boxes(on)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ask($, ui)
+  await ui.input({ key: 'answer', text: 'Half a thought', kind: 'change' })
+  await ui.press({ key: 'answer-open' })
+  expect(calls.at(-1)).toMatchObject({ tool: SPLIT, session_id: OWN })
+  expect((await shows(ui)).box).toBe(true)
+  await ui.press({ key: 'answer-back' })
+  expect(await shows(ui)).toEqual({ map: true, box: false })
+  await ui.press({ key: 'open-0105' })
+  expect(elements(await ui.drawn()).find(el => el.key === 'answer')?.props.value).toBe('Half a thought')
+  expect(calls.some(c => c.tool === 'send')).toBe(false)
+  await ui.unmount()
+})
+
+const FAILS: [string, Parameters<typeof boxes>[2], string][] = [
+  ['its chat isn\'t shown', { split: { deny: 'refused' } }, "Its chat couldn't be shown, so your words are still here."],
+  ['the words aren\'t delivered', { sent: { isDelivered: false, reason: 'gone' } }, "Its chat is open, but your words couldn't be put there: copy them over."],
+]
+for (const [kind, answers, line] of FAILS) {
+  test(`a Send that fails keeps the box and the words, and says why: ${kind} (0097)`, async ($, on) => {
+    const { calls } = boxes(on, {}, answers)
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    await ask($, ui)
+    await ui.input({ key: 'answer', text: 'Soft' })
+    const tree = await ui.drawn()
+    expect(strings(tree)).toContain(line)
+    expect(elements(tree).find(el => el.key === 'answer')?.props.value).toBe('Soft')
+    // Never sent to a chat that isn't on screen.
+    if (answers!.split !== undefined) expect(calls.some(c => c.tool === 'send')).toBe(false)
+    expect(leaks(strings(tree)).filter(why => why.includes(OWN))).toEqual([])
+    await ui.unmount()
+  })
+}
+
+test('a question that can\'t be read still has its box; the box goes once the piece needs nothing more (0097)', async ($, on) => {
+  const { m } = boxes(on, {}, { read: { deny: 'no' } })
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  await ask($, ui)
+  expect(strings(await ui.drawn())).toContain("Its question couldn't be read here: open its chat to see it.")
+  const answered = { ...ASKING, questions: 0, runs: ASKING.runs.map(r => (r.item === '0105' ? { ...r, state: 'working' as const } : r)) }
+  m.board = { ...answered, digest: `sha256:${'9'.repeat(64)}` }
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  for (let i = 0; i < 100 && (await shows(ui)).box; i++) await moment(10)
+  expect(await shows(ui)).toEqual({ map: true, box: false })
+  await ui.unmount()
+})
+
+test('the "needs you" button opens the pane on the answer box (0097)', async ($, on) => {
+  const { m } = boxes(on)
+  await start($)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  await moment(20)
+  await pressNeeds($)
+  expect(m.opened).toEqual(['studio'])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect((await shows(ui)).box).toBe(true)
+  await ui.unmount()
+})
+
+for (const state of ['working', 'waiting', 'snag', 'needs-you'] as const) {
+  test(`a worker in a session of the app opens while it is ${state}, though no agent of this chat has its id (0097)`, async ($, on) => {
+    const { calls } = boxes(on, { agents: [], board: { ...ASKING, runs: ASKING.runs.map(r => (r.item === '0105' ? { ...r, state } : r)) } })
+    await start($)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    await ask($, ui)
+    if (state === 'needs-you') await ui.press({ key: 'answer-open' })
+    expect(calls.at(-1)).toMatchObject({ tool: SPLIT, session_id: OWN })
+    expect(whyLines(await ui.drawn())).toEqual([])
+    await ui.unmount()
+  })
+}
+
+/** A message to this chat, as the app frames a peer's. */
+const peerMessage = (text: string) => ({ origin: { kind: 'peer' as const }, text: `<cross-session-message from="x">\n${text}\n</cross-session-message>` })
+
+test('in the worker\'s own chat the words become a draft, after what is there, and its model reads nothing (0097)', async ($, on) => {
+  const { m } = boxes(on, { board: { ...ASKING, me: '0105' } })
+  let draft = ''
+  on('prompt.read', () => ({ value: { text: draft, cursor: 0 } }))
+  on('session.receive', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await start($)
+  expect((await $.session.receive(peerMessage(answerMessage('Soft'))) as any).consumed).toBeDefined()
+  draft = 'I think'
+  await $.session.receive(peerMessage(answerMessage('sharp')) as any)
+  expect(m.filled).toEqual(['Soft', '\nsharp'])
+  // A draft alone: the person sends it.
+  expect(m.said).toEqual([])
+  // Any other message goes on as it came.
+  const other = peerMessage('[shuyi-intent] starting on a file')
+  expect(((await $.session.receive(other as any)) as any).text).toBe(other.text)
+})
+
+test('a chat whose run asks nothing takes no words: the message goes on as a peer\'s (0097)', async ($, on) => {
+  const { m } = boxes(on, { board: { ...ASKING, me: '0103' } })
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('session.receive', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await start($)
+  const message = peerMessage(answerMessage('Yes, ship it'))
+  expect(((await $.session.receive(message as any)) as any).text).toBe(message.text)
+  expect([...m.filled!, ...m.said]).toEqual([])
+})
+
+test('questionOf: the last message with the lead, else the last that is no tool call or waiting line; none is null (0097)', () => {
+  expect(questionOf(ASKED)).toBe('Should the jump shadow stay sharp, or grow soft with height?\n\nSoft looks better in its chat, sharp reads faster.')
+  expect(questionOf(`${ASKED}\n[user] a peer's note\n[assistant] Noted.\n[assistant] ${WAITING_LINE}`)).toMatch(/^Should the jump shadow/)
+  expect(questionOf('[assistant] Red or blue?\n[assistant] (called Bash)')).toBe('Red or blue?')
+  expect(questionOf(`[user] hello\n[assistant] ${WAITING_LINE}`)).toBe(null)
+  expect(answerIn('no words of the box')).toBe(null)
+  expect(answerIn(answerMessage(' '))).toBe(null)
 })

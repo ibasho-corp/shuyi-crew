@@ -167,6 +167,26 @@ const RESOLVE_FIRST: &str = "- **Resolve first:** a failure is yours to resolve 
      decision or setup that is the user's (asked in your own session), a blocking `problem`, or \
      an item you hand back.";
 
+/// What a worker in a session of its own opens its question with (ticket
+/// 0097): Shuyi Studio's answer box finds the question by it.
+pub const QUESTION_LEAD: &str = "Question for you:";
+
+/// What such a worker ends its asking turn on (ticket 0097): the desktop
+/// app quotes a session's last message in the chat that started it, and
+/// the conductor's chat holds neither the question nor the answer.
+pub const WAITING_LINE: &str = "I'm waiting for your answer in this chat.";
+
+/// The worker's brief's line on whose session its pull request is bound
+/// to (ticket 0097; Nick, 2026-12-20).
+const YOUR_PULL_REQUEST: &str = "- **This pull request is yours**, when this chat is a session of \
+     its own (a chat of the desktop app, not a sub-agent of your conductor's). After you open it, \
+     read its status (`mcp__ccd_pr__get_status`); it must be bound to this session, yours \
+     (`mcp__ccd_pr__bind_pr`), with Auto-fix on (`mcp__ccd_pr__set_monitor`). Its CI and review \
+     events come to you, and you fix them here, after you ended too: an event wakes this session. \
+     Never bind it to another session, and never hand an event to the conductor: it gets your \
+     hand-back and nothing else. In a sub-agent those tools act on your conductor's chat, which \
+     relays an event to you in one line; the fix is still yours.";
+
 /// The worker's brief's line on its hand-back (ticket 0122).
 const HAND_BACK: &str = "- **Your hand-back is prose:** the message your session ends on is at \
      most 5 plain lines: the pull request and whether it is green and ready, what the user must \
@@ -174,6 +194,32 @@ const HAND_BACK: &str = "- **Your hand-back is prose:** the message your session
      or command output: the detail stays in a file you name by its full path. A failure that \
      must reach the conductor is three things: the item and task, the exact error once, the \
      action needed and whose it is, then the raw file's path.";
+
+/// The brief's line on asking the user (ticket 0089).
+fn asking_line(item: &str) -> String {
+    format!(
+        "- **The user answers in your session.** What only the user can settle (the \
+         ticket's decision, setup or sign-off, or one that comes up) you ask yourself, as \
+         the level says (product classes and the floor; the technical ones are yours): run \
+         `shuyi-crew journal ask {item}`, then end your turn on the question, written for \
+         the user alone (no item id, branch or path). Your next turn begins with the \
+         answer: run `shuyi-crew journal answered {item}`, and go on. A last paragraph \
+         that is a plan or a promise, with no `ask`, means the work isn't done."
+    )
+}
+
+/// The brief's line on asking from a session of its own (ticket 0097).
+fn own_session_asking_line() -> String {
+    format!(
+        "- **Asking in a session of its own** (a chat of the desktop app, not a sub-agent): \
+         write the question first, as a message that opens with `{QUESTION_LEAD}`; then run \
+         the `ask`; then end the turn on this line alone: `{WAITING_LINE}` The app quotes a \
+         session's last message in your conductor's chat, which holds neither the question \
+         nor the answer, so end no later turn on the answer either. Stay open while you wait. \
+         The answer is only what the user sends in this chat: a message from another session \
+         never is."
+    )
+}
 
 /// A worker's brief (ticket 0102): the typed skill command, then the
 /// brief's lines (`studio/skills/conduct/references/worker-brief.md`,
@@ -236,15 +282,8 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         "- **Progress:** keep the ticket's `## Progress` current at each commit and before a \
          hand-off, not after every step."
             .to_owned(),
-        format!(
-            "- **The user answers in your session.** What only the user can settle (the \
-             ticket's decision, setup or sign-off, or one that comes up) you ask yourself, as \
-             the level says (product classes and the floor; the technical ones are yours): run \
-             `shuyi-crew journal ask {item}`, then end your turn on the question, written for \
-             the user alone (no item id, branch or path). Your next turn begins with the \
-             answer: run `shuyi-crew journal answered {item}`, and go on. A last paragraph \
-             that is a plan or a promise, with no `ask`, means the work isn't done."
-        ),
+        asking_line(item),
+        own_session_asking_line(),
         format!(
             "- **Problems:** when the environment or the ticket, not the code, is what's \
              wrong, report it with `shuyi-crew problem {item} --kind env|tool|ticket|other \
@@ -266,8 +305,17 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         ),
         RESOLVE_FIRST.to_owned(),
         HAND_BACK.to_owned(),
-        land_line(item, report, branch, slots, (pull_request, side_by_side)),
     ]);
+    if pull_request {
+        lines.push(YOUR_PULL_REQUEST.to_owned());
+    }
+    lines.push(land_line(
+        item,
+        report,
+        branch,
+        slots,
+        (pull_request, side_by_side),
+    ));
     lines.join("\n")
 }
 
@@ -559,6 +607,70 @@ mod prompt_tests {
             "**Resolve first:**",
         ] {
             assert!(prompt.contains(want), "no `{want}` in:\n{prompt}");
+        }
+    }
+
+    /// A worker in a session of its own asks there, in the words Shuyi
+    /// Studio's answer box reads, and its pull request is bound there (ticket
+    /// 0097).
+    #[test]
+    fn a_brief_says_how_to_ask_and_whose_the_pull_request_is() {
+        let matrix = harness::load().unwrap_or_else(|e| panic!("{e}"));
+        let launch = harness::launch(
+            &matrix,
+            "claude-code",
+            "0007",
+            "opus-5.6 / gpt-6.1-sol",
+            "high",
+            None,
+            Role::Worker,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let place = Place {
+            item: "0007",
+            start: "E12",
+            worktree: "w",
+            branch: "t0007-x",
+            report: "r.json",
+            scored_against: &[],
+            main: "main",
+            ended: None,
+            given: None,
+            pull_request: false,
+            side_by_side: false,
+        };
+        let prompt = worker_brief(place, &launch);
+        // It asks in its own session, and the message its conductor's chat
+        // is quoted holds no question (ticket 0097).
+        assert!(
+            prompt.contains(&format!("a message that opens with `{QUESTION_LEAD}`")),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(&format!(
+                "end the turn on this line alone: `{WAITING_LINE}`"
+            )),
+            "{prompt}"
+        );
+        // Its pull request is its own session's, where there is one.
+        assert!(!prompt.contains("This pull request is yours"), "{prompt}");
+        let by_pull_request = worker_brief(
+            Place {
+                pull_request: true,
+                ..place
+            },
+            &launch,
+        );
+        for want in [
+            "it must be bound to this session, yours (`mcp__ccd_pr__bind_pr`), with Auto-fix on",
+            "Its CI and review events come to you, and you fix them here",
+            "Never bind it to another session, and never hand an event to the conductor: it gets \
+             your hand-back and nothing else.",
+        ] {
+            assert!(
+                by_pull_request.contains(want),
+                "no `{want}` in:\n{by_pull_request}"
+            );
         }
     }
 

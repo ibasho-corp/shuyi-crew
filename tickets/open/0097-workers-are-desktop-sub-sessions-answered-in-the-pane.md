@@ -247,6 +247,57 @@ can be sub-sessions; then the sub-session, then the box that answers it.
 - Skills (`xtask/tests/skills.rs`): the brief's and the conduct skill's
   lines on whose session an item's pull request is bound to.
 
+## Progress
+
+Built and tested; what is left is the live part, which needs Nick.
+
+**Step 1, what the app does** (Claude Code 2.1.355; the desktop app's
+version wasn't read). The scratch-session probe was not run: Claude
+Code's auto mode refused the call that would have started it, and it was
+not tried another way. What is known without it:
+- *From the tools' descriptions, not run:* `effort` at or below the
+  starting chat's; a higher `model` is ignored; `set_session_effort` and
+  `set_session_model` usually ask nothing at or below the starting chat's
+  own and ask the user above it (auto mode may decide by itself).
+- *Seen, in the conductor's own transcript* (three sessions it started,
+  2026-12-21 to 2026-12-24, 2.1.354 and 2.1.355): `cwd` with
+  `use_worktree` false starts in that folder. The chat is woken for a
+  turn's end of each session, not once for all, and the wake quotes the
+  session's last message ("It reported ...") in nearly all of about 280
+  wakes. So a question a worker ends on would land in the conductor's
+  chat: the brief has it end on a fixed waiting line instead.
+- *Seen, in a linked session's transcript* (engine PR 1120): with its pull
+  request bound there and Auto-fix on, the `ci-monitor-event` came to
+  that session.
+- *Not known:* `cwd` in a worktree `step` made, whether the app asks to
+  trust that folder, a wake with one worker asking and one done.
+
+**How the words count as the user's.** 2.1.355 has no call that submits to
+another session as its user, and `session.receive` says a message's
+claimed plugin is no ground for a guard. So Send shows the worker's chat
+and this mod there puts the words in its message box as a draft; Nick's
+Enter sends them (the ticket's fallback). `open_session_in`'s `prompt` is
+reserved for the app, so it isn't used.
+
+**Not run live:** the hand-over between the two chats (`$.session.send` to
+a `local_` id, `session.receive`, `$.prompt.fill` in the chat just shown)
+is only tested with the plugin's test kit.
+
+**Checks at this commit:** fmt, clippy, the ticket lint, the `skills` tests
+(12) and `shuyi-crew`'s unit and `wake` tests (199) pass, and `claude
+plugin test` passed (202) on a copy of these files. The full `cargo
+nextest run --workspace` on this tree was cut off at 383 of 1323 by a
+restart, with no failure up to there; the doc tests and `cargo deny`
+weren't reached. Run them all before the pull request.
+
+**Left:** the full gates; the live probe above, only if Nick allows it; the recorded sign-off course with a failed
+check or a review on one item's pull request, and its event counts;
+Nick's sign-off; then the criteria, the completion notes and the pull
+request. Hands-off keeps sub-agents until 0226 (written here).
+
+Coordinated: told 0151, 0167 and 0220 before the first edit; 3752 had no
+session handle and was unreachable. No shared piece, so no landing order.
+
 ## Completion notes
 
 *(Filled in by the session that completes the ticket.)*

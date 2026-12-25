@@ -493,7 +493,7 @@ pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
 }
 
 /// The step's prose (ticket 0122): where its whole answer is, then a line
-/// for each launch (its model and its one-line prompt, to send as it is),
+/// for each launch (its model, its effort and its one-line prompt, to send as it is),
 /// each run to resume or launch again, and each other row; past the prose
 /// bound, a count per row and the file. No JSON, journal line or help.
 pub fn prose(answer: &StepV1, rows: &str) -> String {
@@ -524,18 +524,20 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     let mut lines = vec![format!("The step's whole answer is in `{rows}`.")];
     for r in &answer.launches {
         lines.push(format!(
-            "launch {}{} with model `{}`, prompt: {}",
+            "launch {}{} with model `{}`, effort {}, prompt: {}",
             r.item,
             if r.speculative { " (speculative)" } else { "" },
             r.model,
+            r.effort,
             r.prompt
         ));
     }
     for r in &answer.resume {
         lines.push(format!(
-            "resume {} once, with model `{}` (its last session: {}), prompt: {}",
+            "resume {} once, with model `{}`, effort {} (its last session: {}), prompt: {}",
             r.item,
             r.model,
+            r.effort,
             r.ended.as_deref().unwrap_or("ended"),
             r.prompt
         ));
@@ -547,8 +549,8 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
         });
         lines.push(format!(
             "unlaunched {}: launch it only if you hold no handle for it, with model `{}`, \
-             prompt: {}{before}",
-            r.item, r.model, r.prompt
+             effort {}, prompt: {}{before}",
+            r.item, r.model, r.effort, r.prompt
         ));
     }
     for a in &answer.ask {

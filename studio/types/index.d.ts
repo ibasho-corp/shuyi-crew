@@ -85,6 +85,14 @@ export type Refusal = { since: number; ticks: number }
 export type Unopened = { item: string; line: string }
 
 /**
+ * The answer box (0097), drawn in the map's place: the `item` it answers, a
+ * key never drawn; the worker's question, null where its chat couldn't be
+ * read; the words the field holds as it is drawn; and why the last Send
+ * put nothing in the worker's chat, null before one.
+ */
+export type Answering = { item: string; question: string | null; words: string; failure: string | null }
+
+/**
  * What a look for `shuyi-crew` found (0191): it runs, the system found no
  * such program, or it didn't answer (a timeout, a nonzero exit, any other
  * error). Only `missing` is called not installed.
@@ -160,6 +168,10 @@ declare module 'claude-code' {
       agents: Shaped<string[]>
       /** Whether the app lists `mcp__ccd_window__open_session_in`: the map then opens a worker of any handle (0096). */
       canSplit: boolean
+      /** Whether the app also lists the tool that reads a session (0097): a needs-you worker of its own chat then has an answer box. */
+      canRead: boolean
+      /** The answer box, while it is open in the map's place (0097). */
+      answering: Shaped<Answering | null>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
       /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */

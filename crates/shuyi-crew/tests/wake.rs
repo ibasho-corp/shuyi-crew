@@ -471,8 +471,9 @@ fn a_recorded_wake_turn_is_prose_under_two_kilobytes() {
     assert!(!prompt.contains('\n'), "{prompt}");
     assert!(
         woke.contains(&format!(
-            "launch 0002 with model `{}`, prompt: {prompt}",
-            row["model"].as_str().unwrap_or_default()
+            "launch 0002 with model `{}`, effort {}, prompt: {prompt}",
+            row["model"].as_str().unwrap_or_default(),
+            row["effort"].as_str().unwrap_or_default()
         )),
         "{woke}"
     );

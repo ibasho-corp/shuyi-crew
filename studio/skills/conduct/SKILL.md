@@ -1,6 +1,6 @@
 ---
 name: conduct
-description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item through the harness's own sub-agents, record each one's handle, read the journal, and stop when nothing is ready and nothing is running; each worker asks the user in its own session and lands its own item. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
+description: Conduct waves of ready tickets from one chat — plan, start one fresh worker per item, each a linked chat of its own in the Claude desktop app and a sub-agent elsewhere, record each one's handle, read the journal, and stop when nothing is ready and nothing is running; each worker asks the user in its own session and lands its own item. Use when the user names a goal ("let's work on 3D rendering today", "work on the ready tickets", "work the ready tickets in parallel") or asks to "conduct" or "run the waves". For one ticket, use `work-ticket`.
 ---
 
 # Conduct
@@ -83,6 +83,15 @@ the conducting, so it stays fast and its compactions are rare:
   prose too, its detail in a file it names. A CI or review event is its
   worker's: you never fix an item's pull request, and relay one line
   and the path only where the harness can't reach the worker.
+  **An item's pull request is never your session's** (ticket 0097; Nick,
+  2026-12-20): a worker in a session of its own has it bound there, with
+  Auto-fix on there. You call no pull-request binding or monitor tool for
+  one. If you find your own session bound to an item's (a sub-agent's
+  bind, or an old one), first tell the item's worker, where it is a
+  session of its own, to bind it to its own; once its status names that
+  session, dismiss it from yours (`mcp__ccd_pr__unbind_pr`), in that
+  order, so no event is lost between the two. Where the worker is a
+  sub-agent, leave the bind and relay each event in one line.
 - **Resolve first.** A failure is handled where it happens, by its
   worker or a fresh sub-agent; it reaches you only when you or the user
   must act, and then condensed (the off-thread page's condensing
@@ -132,8 +141,9 @@ the conducting, so it stays fast and its compactions are rare:
    while the course runs: they run the project's commands, which take a
    while.
 2. **Launch** each `launch` line of the step's prose (the end of the
-   watcher's output), side by side in one message, each sub-agent in the
-   background with the line's prompt as it is and its model (step 3).
+   watcher's output), side by side in one message, each worker with the line's
+   prompt as it is and its model: a linked session in the desktop app,
+   else a sub-agent in the background (step 3, *Which kind of worker*).
    The prompt is one line naming the file of the worker's brief, which
    the worker reads; the step's whole rows are in the file its first
    line names, never read into this chat: write nothing of your own into
@@ -278,14 +288,15 @@ degrades to the CLI's own check, never to no check.
    branch from the `main` it lands on, and journaled its start; the
    model and effort come from the project's `graph` (the ticket's
    `model:` and `effort:` lines). Its rows:
-   - **`launches`**: launch each through the harness's own sub-agent
-     tool, in the background, side by side, with its prompt as it is
+   - **`launches`**: launch each as its kind of worker (below), side by
+     side, with its prompt as it is
      (one line: `/work-ticket <item>` and the file of the worker's
      brief of [`references/worker-brief.md`](references/worker-brief.md),
      which the step wrote; the worker reads it and its own pack) and its
      `model`. Then record every
      handle in one call, `journal sessions --handle <item>=<handle>...`:
-     the sub-agent tool's own id for the worker (in
+     a linked session's `local_…` id, or the sub-agent tool's own id for
+     the worker (in
      Claude Code, the Agent tool's `agentId`, the `id` `$.agent.list()`
      gives), never a name of your own; the studio pane opens the worker
      you click by it.
@@ -365,6 +376,38 @@ degrades to the CLI's own check, never to no check.
    Where the harness can list its sessions, a live worker on an open
    start is reattached to first; where it can't, launch nothing for that
    item until the user says the old worker is gone.
+   **Which kind of worker** (ticket 0097). Where your chat lists
+   `mcp__ccd_session__start_session` (the Claude desktop app; the
+   matrix's row on linked sessions), a worker is a session of its own,
+   linked to yours, which the user opens and answers in. Everywhere else
+   (the terminal, Codex, Grok Build) it is a sub-agent in the background.
+   - **What the app can give, before you launch.** It starts a session at
+     your effort or below and at your model or a cheaper family's, and
+     ignores a higher model without an error. Read your own once a course
+     (`get_session` of `self`). A line above either runs as a sub-agent,
+     as before, and you tell the user once, at the course's start, which
+     model and effort this chat needs for every worker to have a chat of
+     its own.
+   - **Hands-off**, launch sub-agents: only their permission prompts are
+     denied, not left waiting, while nobody answers (0142).
+   - **Start it:** `initiation` "user_asked" (the course is the user's
+     ask), `context` "fresh", `prompt` the line's as it is, `background`
+     one plain sentence saying it is a worker of this course and its
+     brief is the file the prompt names, `title` the item's words with no
+     id, the line's `model` and effort, `cwd` the full path of
+     `.worktrees/<item>` in your checkout, `use_worktree` false (the step
+     made its worktree and branch; the app's own would be a second one).
+   - **Never at the wrong model or effort unseen.** After the start, read
+     `get_session` of the new session and compare its model, effort and
+     folder with the line's. Set what differs once (`set_session_model`,
+     `set_session_effort`); if it still differs, tell the user in one
+     line what runs at what. A folder that isn't the item's worktree is
+     a wrong start: stop that session, and launch a sub-agent instead.
+   - **The app wakes you when a turn of it ends**, with its last message
+     quoted. An ended turn is never a finished item: read `status --pane`.
+     A worker that asked ends its turn too and waits for the user: say
+     nothing, send it nothing, and never repeat a question or an answer
+     in this chat. The watcher still tells you of a finish and a merge.
    **One wave as a script.** Where the harness runs workflow scripts
    (`harnesses.ron`, waves as a script), a wave you wait on with the
    user there can be launched by [`scripts/wave.js`](scripts/wave.js),
