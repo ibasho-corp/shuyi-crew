@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect, talkOf } from '../hooks/map'
-import type { Box, MapPlace } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect, talkLines, talkOf, talkWays, PX_PER_ROW } from '../hooks/map'
+import type { Box, MapPlace, Point } from '../hooks/map'
 import { FAILURE_WORDS, LEVELS, asideName, asideNames, asksAutoUpdate, capLine, cargoRoot, cloneDir, countStates, crewNeed, crewVersion, errorWords, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, ownsCrew, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
 import { BETWEEN, CROWDED, CROWDED_DESKS, HELD, HELD_STARTED, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONE_ROOM, LONE_WIDE_ROOM, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
@@ -305,6 +305,16 @@ test('each button over the map is its hit area scaled, painted so none covers an
           const covers = h.x < hit.x + hit.w - 1e-9 && h.y < hit.y + hit.h - 1e-9
           expect(covers).toBe(false)
         }
+        // A talking worker's card is over it, on its room's name, and inside the map (0227).
+        if (talkOf(board, b.run) !== null) {
+          expect(b.hover.over!.bottom).toBe(b.card.height / PX_PER_ROW)
+          const from = farX - b.card.width + b.hover.over!.left * PX_PER_COLUMN
+          expect(from).toBeGreaterThanOrEqual(-1e-6)
+          expect(from + b.hover.width * PX_PER_COLUMN).toBeLessThanOrEqual(mapWidth + 1e-6)
+          expect(leaks([b.hover.words])).toEqual([])
+          return
+        }
+        expect(b.hover.over).toBe(null)
         // The hover card: one clear column past the card, the worker's words.
         const cardLeft = farX - b.card.width
         const gap =
@@ -312,8 +322,7 @@ test('each button over the map is its hit area scaled, painted so none covers an
             ? cardLeft + b.hover.offset * PX_PER_COLUMN - (hit.x + hit.w) * kx
             : hit.x * kx - (farX - b.hover.offset * PX_PER_COLUMN)
         expect(gap).toBeGreaterThanOrEqual(PX_PER_COLUMN - 1e-6)
-        const talk = talkOf(board, b.run)
-        expect(b.hover.words).toBe(talk === null ? hoverWords(b.run) : `${hoverWords(b.run)} · ${talk}`)
+        expect(b.hover.words).toBe(hoverWords(b.run))
         // As wide as its words, or as the room the map leaves on its side.
         const start = b.hover.side === 'right' ? cardLeft + b.hover.offset * PX_PER_COLUMN : farX - b.hover.offset * PX_PER_COLUMN
         const room = Math.floor((b.hover.side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
@@ -1081,6 +1090,8 @@ for (const width of [MAP_MIN, USUAL]) {
       // The bubbles at the desks are all that talking adds to the drawing, its size included.
       const source = mapSvg(board, width)
       expect([name, source.replace(/<g class="shuyi-talk">.*?<\/g>/g, '') === mapSvg({ ...board, threads: [] }, width)]).toEqual([name, true])
+      // The resting map has none of the lines a hover shows.
+      expect([name, /shuyi-line|#AFA9EC/.test(drawing(source))]).toEqual([name, false])
     }
   })
 }
@@ -1091,7 +1102,8 @@ test('several pairs talking at once, some with a piece without a desk: one bubbl
   const board: Snapshot = { ...HELD_STARTED, threads }
   expect(bubblesIn(mapSvg(board, USUAL)).map(b => b.words)).toEqual(['Talking with “Short reports”', 'Talking with “Landing piece 1”'])
   const words = new Map(hitButtons(board, USUAL, Math.round(USUAL * mapAspect(board, USUAL))).map(b => [b.item, b.hover.words]))
-  expect(words.get('1100')).toBe('Landing piece 1 · at work · Talking with “Short reports”')
+  // Its card is short, as its lines say with whom.
+  expect(words.get('1100')).toBe('Landing piece 1 · at work')
   // An empty desk (1300) has no worker to talk.
   expect(words.get('1300')).toBe('Release name: what to call the release · needs you')
   // Only threads to pieces without a worker at a desk: no bubble, so none is alone.
@@ -1102,6 +1114,51 @@ test('several pairs talking at once, some with a piece without a desk: one bubbl
   const three = { ...LONE_ROOM, threads: [['1100', '1200'], ['1100', '1300']].map(runs => ({ runs, unread: 1 })), runs: LONE_ROOM.runs.map(r => (r.item === '1200' ? { ...r, title: 'The watcher takes a branch whose item is done on main' } : r)) }
   expect(talkOf(three, three.runs.find(r => r.item === '1100')!)).toBe('Talking with “The watcher takes a branch…” and “Release piece 1”')
 })
+
+/** Whether the box `b` touches the stretch from `p` to `q`, which runs along one axis. */
+const crosses = (p: Point, q: Point, b: Box) =>
+  Math.min(p.x, q.x) < b.x + b.w - 0.1 && Math.max(p.x, q.x) > b.x + 0.1 && Math.min(p.y, q.y) < b.y + b.h - 0.1 && Math.max(p.y, q.y) > b.y + 0.1
+
+for (const width of [MAP_MIN, USUAL]) {
+  test(`a talking worker's lines are exactly its pairs, desk to desk, over no title, worker, mark, crate or ring, at ${width} px (0227's guard)`, () => {
+    let seen = 0
+    for (const [name, board] of TALK_BOARDS) {
+      const place = placeMap(board, width)
+      const workers = place.rooms.flatMap(r => r.workers)
+      const seats = new Map(workers.map(w => [w.item, w]))
+      const { lines, width: across, height: down } = talkLines(board, width)
+      // Only a worker with a bubble has lines.
+      expect([name, lines.map(l => l.item)]).toEqual([name, workers.filter(w => w.talk !== null).map(w => w.item)])
+      expect([name, across <= width, down <= Math.round((width * place.height) / WIDTH)]).toEqual([name, true, true])
+      const blocks = [
+        ...workers.flatMap(w => [w.body, ...(w.emote === null ? [] : [w.emote]), ...(w.talk === null ? [] : [w.talk.box])]),
+        ...place.rooms.flatMap(r => [...r.crates.map(c => c.box), ...r.badge.map(p => p.box)]),
+        ...place.rooms.map(r => ({ x: r.box.x + 7, y: r.box.y + 6, w: 16 + Math.max(...r.label.lines.map(nameTextWidth)), h: r.label.bottom - r.box.y - 6 })),
+      ]
+      // One worker with many partners is enough of a crowded board.
+      for (const w of workers.filter(o => o.talk !== null).slice(0, 3)) {
+        const ways = talkWays(board, place, w.item)
+        const pairs = board.threads.filter(t => t.unread > 0 && t.runs.includes(w.item)).map(t => t.runs.find(i => i !== w.item)!).filter(i => seats.get(i)?.desk === false)
+        expect([name, ways.map(t => t.to).sort()]).toEqual([name, [...new Set(pairs)].sort()])
+        expect([name, lines.find(l => l.item === w.item)!.source.match(/class="shuyi-line"/g)?.length]).toEqual([name, ways.length])
+        for (const { to, way } of ways) {
+          for (const [end, seat] of [[way[0]!, w], [way.at(-1)!, seats.get(to)!]] as const) {
+            expect([name, end.x > seat.hit.x && end.x < seat.hit.x + seat.hit.w, Math.abs(end.y - (seat.body.y + seat.body.h)) < 1e-6]).toEqual([name, true, true])
+          }
+          way.slice(1).forEach((q, i) => {
+            const p = way[i]!
+            const isAlong = Math.abs(p.x - q.x) < 1e-6 || Math.abs(p.y - q.y) < 1e-6
+            const near = Math.hypot(Math.max(Math.min(p.x, q.x) - WIDTH / 2, 0, WIDTH / 2 - Math.max(p.x, q.x)), Math.max(Math.min(p.y, q.y) - place.hubY, 0, place.hubY - Math.max(p.y, q.y)))
+            const hit = blocks.filter(b => crosses(p, q, b))
+            if (!isAlong || near < HUB_R || hit.length > 0) expect({ name, from: w.item, to, p, q, near, hit }).toBe(null)
+          })
+          seen++
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(50)
+  })
+}
 
 test('no number of messages and no "unread" is said anywhere on the map or in its legend (0227)', () => {
   for (const board of [SKETCH, everyoneTalks(SKETCH), everyoneTalks(HELD_STARTED), LARGEST]) {

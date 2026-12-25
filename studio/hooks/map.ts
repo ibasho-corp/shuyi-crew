@@ -291,17 +291,24 @@ function isSeated(run: Run): boolean {
 }
 
 /**
- * Whom the worker on `run` talks with, in plain words, or null for no one
- * (0227): the other runs of its threads with a live worker at a desk, as
- * `run` must have, so a bubble is never alone on the map. It says no count
- * and nothing of unread: what the agents have to read is no notice to the user.
+ * The runs the worker on `run` talks with (0227): the others of its threads
+ * with a live worker at a desk, as `run` must have, so a bubble is never
+ * alone on the map, and a line always has a desk at both ends.
  */
-export function talkOf(snapshot: Snapshot, run: Run): string | null {
-  if (!isSeated(run)) return null
-  const names = snapshot.runs
+function partnersOf(snapshot: Snapshot, run: Run): Run[] {
+  if (!isSeated(run)) return []
+  return snapshot.runs
     .filter(other => other.item !== run.item && isSeated(other))
     .filter(other => snapshot.threads.some(t => t.unread > 0 && t.runs.includes(run.item) && t.runs.includes(other.item)))
-    .map(other => `“${shortName(runName(other))}”`)
+}
+
+/**
+ * Whom the worker on `run` talks with, in plain words, or null for no one
+ * (0227). It says no count and nothing of unread: what the agents have to
+ * read is no notice to the user.
+ */
+export function talkOf(snapshot: Snapshot, run: Run): string | null {
+  const names = partnersOf(snapshot, run).map(other => `“${shortName(runName(other))}”`)
   if (names.length === 0) return null
   const last = names.pop()!
   return `Talking with ${names.length === 0 ? last : `${names.join(', ')} and ${last}`}`
@@ -902,6 +909,9 @@ export function hitMap(snapshot: Snapshot, mapWidth: number): { item: string; hi
 /** About how many CSS pixels one of the pane's columns is on the desktop (a ruler in the pane: 83 columns, about 630 pixels). */
 export const PX_PER_COLUMN = 7.5
 
+/** How many CSS pixels one of the pane's rows is on the desktop (measured, `docs/research/0081-clickable-map.md`). */
+export const PX_PER_ROW = 20
+
 /**
  * The map's width in CSS pixels for a pane body `bodyColumns` wide
  * (0119): the body's width less `RIGHT_MARGIN`, so every room, its border
@@ -927,8 +937,12 @@ export const HOVER_MIN = 12
 
 /** A worker's words on its hover card (0086): its map title's, and its state's legend words. */
 export function hoverWords(run: Run): string {
-  const state = LEGEND.find(([s]) => s === run.state)?.[1] ?? run.state
-  return `${workerWords(run)} · ${state}`
+  return `${workerWords(run)} · ${stateWords(run.state)}`
+}
+
+/** A state in the legend's words. */
+function stateWords(state: RunState): string {
+  return LEGEND.find(([s]) => s === state)?.[1] ?? state
 }
 
 /**
@@ -939,14 +953,16 @@ export function hoverWords(run: Run): string {
  * worker's slot; the card at that corner, in CSS pixels, back to the hit
  * area's near edges; and the hover card's side and its offset in columns
  * from the card, one clear column away, and its width in columns: the
- * words' or the room the map leaves on that side, whichever is less.
+ * words' or the room the map leaves on that side, whichever is less. A
+ * talking worker's card lies over it instead (`over`, 0227), on its room's
+ * name, short, as one beside it would cover its lines and whom they reach.
  */
 export type HitButton = {
   item: string
   run: Run
   span: { width: string; height: string }
   card: { width: number; height: number }
-  hover: { side: 'left' | 'right'; offset: number; width: number; words: string }
+  hover: { side: 'left' | 'right'; offset: number; width: number; words: string; over: { left: number; bottom: number } | null }
 }
 
 /** A share of the map in whole percent, rounded down (a Box takes `/^\d{1,3}%$/`). */
@@ -976,9 +992,20 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
         width: Math.max(1, Math.floor((across * mapWidth) / 100 - hit.x * kx)),
         height: Math.max(1, Math.floor((down * mapHeight) / 100 - hit.y * ky)),
       }
-      const words = talk === null ? hoverWords(run) : `${hoverWords(run)} · ${talk.words}`
+      const words = talk === null ? hoverWords(run) : `${shortName(runName(run))} · ${stateWords(run.state)}`
       // The card's border and padding, then the words on one line.
       const need = words.length + 4
+      if (talk !== null) {
+        const width = Math.max(HOVER_MIN, Math.min(need, Math.floor(columns)))
+        const left = Math.min(0, columns - width - ((across * mapWidth) / 100 - card.width) / PX_PER_COLUMN)
+        return {
+          item,
+          run,
+          span: { width: `${across}%`, height: `${down}%` },
+          card,
+          hover: { side: 'right', offset: 0, width, words, over: { left, bottom: card.height / PX_PER_ROW } },
+        }
+      }
       const left = (hit.x * kx) / PX_PER_COLUMN
       const right = columns - ((hit.x + hit.w) * kx) / PX_PER_COLUMN
       const side = right - 1 >= need || right >= left ? 'right' : 'left'
@@ -994,7 +1021,7 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
         run,
         span: { width: `${across}%`, height: `${down}%` },
         card,
-        hover: { side, offset, width, words },
+        hover: { side, offset, width, words, over: null },
       }
     })
 }
@@ -1008,6 +1035,166 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
 function hoverOffset(side: 'left' | 'right', hit: Box, kx: number, far: number, width: number): number {
   const reach = side === 'right' ? (hit.x + hit.w) * kx - (far - width) : far - hit.x * kx
   return Math.ceil(reach / PX_PER_COLUMN - 1e-9) + 1
+}
+
+/** A point on the map, in its own units. */
+export type Point = { x: number; y: number }
+
+/** The lines' colour, and the ring's round a partner's bubble (0227). */
+const TALK_LINE = '#AFA9EC'
+
+/** How far over a desk's slot's foot its lines run (0227): under the desks, over nothing. */
+const LANE = 2.5
+
+/** How far in from a room's left edge a line runs up or down it: beside its icon, its name and its desks. */
+const SIDE = 2
+
+/** The room a line keeps from the hub's ring. */
+const HUB_CLEAR = 5
+
+/**
+ * The way from the desk `a` to the desk `b`, as corners of a line that runs
+ * like a cable on the floor (0227): out under the desk, along the foot of
+ * its row, up or down a room at its left edge, between the rooms and round
+ * the ring. So it never crosses a title, a worker, a mark or a crate.
+ */
+function wayBetween(place: MapPlace, a: PlacedWorker, b: PlacedWorker): Point[] {
+  const roomOf = (w: PlacedWorker) => place.rooms.find(r => r.workers.includes(w))!
+  const [ra, rb] = [roomOf(a), roomOf(b)]
+  const middle = (w: PlacedWorker) => w.hit.x + w.hit.w / 2
+  const foot = (w: PlacedWorker) => w.body.y + w.body.h
+  const lane = (w: PlacedWorker) => w.hit.y + w.hit.h - LANE
+  const side = (r: PlacedRoom) => r.box.x + SIDE
+  const way: Point[] = [{ x: middle(a), y: foot(a) }, { x: middle(a), y: lane(a) }]
+  const end: Point[] = [{ x: middle(b), y: lane(b) }, { x: middle(b), y: foot(b) }]
+  if (ra === rb) {
+    if (a.hit.y !== b.hit.y) way.push({ x: side(ra), y: lane(a) }, { x: side(ra), y: lane(b) })
+    return [...way, ...end]
+  }
+  const tops = [...new Set(place.rooms.map(r => r.box.y))].sort((p, q) => p - q)
+  const rows = tops.map(top => place.rooms.filter(r => r.box.y === top))
+  const [ia, ib] = [tops.indexOf(ra.box.y), tops.indexOf(rb.box.y)]
+  const bottomOf = (i: number) => rows[i]![0]!.box.y + rows[i]![0]!.box.h
+  // The corridor under row `i`, as heights near it and near the next row:
+  // one line's, but round the ring's two sides.
+  const isHub = (i: number) => bottomOf(i) < place.hubY && tops[i + 1]! > place.hubY
+  const under = (i: number) => (isHub(i) ? bottomOf(i) + HUB_GAP / 2 : (bottomOf(i) + tops[i + 1]!) / 2)
+  const over = (i: number) => (isHub(i - 1) ? tops[i]! - HUB_GAP / 2 : under(i - 1))
+  // Leaving or entering a room at `y`: straight under a desk of its last
+  // row where `y` is below the room, else along its left edge.
+  const isStraight = (r: PlacedRoom, w: PlacedWorker, y: number) => y > r.box.y && r.workers.every(o => o.hit.y <= w.hit.y)
+  const door = (r: PlacedRoom, w: PlacedWorker, y: number) => (isStraight(r, w, y) ? middle(w) : side(r))
+  const isDown = ib > ia || (ib === ia && ia < rows.length - 1)
+  let at = { x: 0, y: isDown ? under(ia) : over(ia) }
+  at.x = door(ra, a, at.y)
+  if (at.x !== middle(a)) way.push({ x: at.x, y: lane(a) })
+  way.push(at)
+  const go = (x: number, y: number) => {
+    way.push({ x, y: at.y }, { x, y })
+    at = { x, y }
+  }
+  // Across the ring's gap: at the wanted side, but clear of the ring.
+  const round = (x: number) => {
+    const clear = HUB_R + HUB_CLEAR
+    return Math.abs(x - WIDTH / 2) >= clear ? x : WIDTH / 2 + (x + at.x < WIDTH ? -clear : clear)
+  }
+  const last = ib > ia ? over(ib) : ib < ia ? under(ib) : at.y
+  const enter = door(rb, b, last)
+  const step = ib > ia ? 1 : -1
+  for (let i = ia; i !== ib; i += step) {
+    // The gap between row `i` and the next, then that row, if it isn't `b`'s, by a room's left edge.
+    const far = step === 1 ? over(i + 1) : under(i - 1)
+    const through = i + step === ib ? enter : rows[i + step]!.map(side).reduce((p, q) => (Math.abs(q - at.x) < Math.abs(p - at.x) ? q : p))
+    if (Math.abs(far - at.y) > 1e-9) go(round(through), far)
+    if (i + step !== ib) go(through, step === 1 ? under(i + 1) : over(i - 1))
+  }
+  way.push({ x: enter, y: at.y })
+  if (enter !== middle(b)) way.push({ x: enter, y: lane(b) })
+  return [...way, ...end]
+}
+
+/** `way` without corners that turn nothing. */
+function corners(way: Point[]): Point[] {
+  const kept: Point[] = []
+  for (const p of way) {
+    const [q, r] = [kept.at(-1), kept.at(-2)]
+    if (q !== undefined && Math.abs(q.x - p.x) < 1e-6 && Math.abs(q.y - p.y) < 1e-6) continue
+    const isOn = (k: 'x' | 'y') => q !== undefined && r !== undefined && Math.abs(q[k] - p[k]) < 1e-6 && Math.abs(r[k] - q[k]) < 1e-6
+    if (isOn('x') || isOn('y')) kept.pop()
+    kept.push(p)
+  }
+  return kept
+}
+
+/** The lines of the worker on `item` (0227): one to each worker it talks with, from its desk to theirs. */
+export function talkWays(snapshot: Snapshot, place: MapPlace, item: string): { to: string; way: Point[] }[] {
+  const seats = new Map(place.rooms.flatMap(r => r.workers).map(w => [w.item, w]))
+  const from = seats.get(item)
+  if (from === undefined) return []
+  return partnersOf(snapshot, from.run).map(other => ({ to: other.item, way: corners(wayBetween(place, from, seats.get(other.item)!)) }))
+}
+
+/** A line's path, its corners rounded. */
+function wayPath(way: Point[]): string {
+  let d = `M${n(way[0]!.x)} ${n(way[0]!.y)}`
+  way.slice(1).forEach((p, i) => {
+    const next = way[i + 2]
+    if (next === undefined) {
+      d += `L${n(p.x)} ${n(p.y)}`
+      return
+    }
+    const before = way[i]!
+    const toward = (q: Point) => {
+      const far = Math.hypot(q.x - p.x, q.y - p.y)
+      const r = Math.min(3, far / 2) / far
+      return `${n(p.x + (q.x - p.x) * r)} ${n(p.y + (q.y - p.y) * r)}`
+    }
+    d += `L${toward(before)}Q${n(p.x)} ${n(p.y)} ${toward(next)}`
+  })
+  return d
+}
+
+/** What the pane shows while the pointer is on a talking worker (0227): its lines, as a drawing laid over the map. */
+export type TalkLines = { item: string; source: string; words: string }
+
+/**
+ * Every talking worker's lines over a map `mapWidth` CSS pixels wide, and
+ * the size of their drawings, from the map's top left to the farthest line,
+ * so what lies past it keeps its own hover. The map itself never has a line.
+ */
+export function talkLines(snapshot: Snapshot, mapWidth: number): { width: number; height: number; lines: TalkLines[] } {
+  const place = placeMap(snapshot, mapWidth)
+  const k = mapWidth / WIDTH
+  const drawn = place.rooms
+    .flatMap(r => r.workers)
+    .filter(w => w.talk !== null)
+    .map(w => ({ item: w.item, words: w.talk!.words, ways: talkWays(snapshot, place, w.item) }))
+  const all = drawn.flatMap(d => d.ways.flatMap(w => w.way))
+  const [width, height] = [Math.ceil(Math.max(0, ...all.map(p => p.x + 3)) * k), Math.ceil(Math.max(0, ...all.map(p => p.y + 2)) * k)]
+  const bubbles = new Map(place.rooms.flatMap(r => r.workers).map(w => [w.item, w.talk?.box]))
+  const lines = drawn.map(({ item, words, ways }) => {
+    const paths = ways.map(({ way }) => wayPath(way))
+    const ends = ways.flatMap(({ way }) => [way[0]!, way.at(-1)!])
+    const lit = ways.map(({ to }) => bubbles.get(to)!)
+    return {
+      item,
+      words,
+      source:
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n(width / k)} ${n(height / k)}" width="${width}" height="${height}"><g fill="none" stroke-linecap="round">` +
+        paths.map(d => `<path d="${d}" stroke="#2C2C2A" stroke-width="3"/>`).join('') +
+        paths.map(d => `<path class="shuyi-line" d="${d}" stroke="${TALK_LINE}" stroke-width="1.5"/>`).join('') +
+        lit.map(b => `<rect x="${n(b.x - 1.5)}" y="${n(b.y - 2)}" width="${n(b.w + 3)}" height="${n(b.h + 3)}" rx="2.5" stroke="${TALK_LINE}" stroke-width="1.5"/>`).join('') +
+        '</g>' +
+        ends.map(p => `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="1.8" fill="${TALK_LINE}" stroke="#2C2C2A" stroke-width=".8"/>`).join('') +
+        '</svg>',
+    }
+  })
+  return { width, height, lines }
+}
+
+/** A clear sheet that takes the pointer over the lines' drawings (0227), so they go as it leaves their worker. */
+export function sheetSvg(width: number, height: number): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"></svg>`
 }
 
 /** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */

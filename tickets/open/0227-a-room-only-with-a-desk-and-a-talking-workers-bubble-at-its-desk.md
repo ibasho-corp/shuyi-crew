@@ -40,6 +40,10 @@ wrote:
 
 > what does unread msgs mean like unread to the agent or unread to me
 
+On the bubbles that replaced the counts:
+
+> maybe u can hover over a worker w a bubble to see the lines again...
+
 A number reads as a notice for him, and it is the agents' own mail. So the
 map says that two workers talk, with no count and no "unread".
 
@@ -63,11 +67,12 @@ hold: their tests asked for a piece in the room, not for a desk.
 
 **Sign-off:** look at the studio pane while a course runs. Every room has
 someone or something at a desk; two workers that talk each have a small
-speech bubble beside their own head, and hovering one says with whom.
+speech bubble beside their own head, and hovering one shows lines to the
+workers it talks with, which go as the pointer leaves.
 
 ## Scope
 
-**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/tests/map.test.ts`, `studio/tests/fixtures.ts`, `docs/studio-plugins.md`, `studio/README.md`, `changelog/0227.md`
+**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/hooks/register.tsx`, `studio/tests/map.test.ts`, `studio/tests/pane.test.tsx`, `studio/tests/fixtures.ts`, `docs/studio-plugins.md`, `studio/README.md`, `changelog/0227.md`
 
 **In:**
 - A room only for a group with a desk (`atDesk`: a live worker, or a piece
@@ -75,13 +80,17 @@ speech bubble beside their own head, and hovering one says with whom.
   anywhere the ring stands alone.
 - What a hidden room said stays: what waits in the legend and "Up next",
   what landed in the ring, every group in the map's alt text.
-- No line and no bubble between desks. Where both runs of a thread have a
+- At rest, no line and no bubble between desks. Where both runs of a thread have a
   live worker at a desk, each of the two has one speech bubble with three
   dots, in the map's pixel art, its tail at the worker, clear of its
   screen, its room's name and its state's mark, inside its own desk's
   area. A thread to a run without a worker at a desk draws nothing. The
-  hover says "Talking with" and the others' short names. The bubble bobs
-  gently and moves nothing.
+  bubble bobs gently and moves nothing.
+- On the desktop, while the pointer is on a worker with a bubble, a line
+  from its desk to each worker it talks with and to no other, over no
+  title, worker, mark, crate or the ring, drawn by the app's own hover: no
+  hook, no poll and no call of Shuyi Crew. Its hover card is short and off
+  the lines.
 - The legend's "talking to each other", only while a bubble is drawn.
 - No count of messages and no "unread" on the map or in its legend.
 
@@ -105,9 +114,11 @@ speech bubble beside their own head, and hovering one says with whom.
 - [ ] At most one bubble a worker, at its own desk, never more bubbles
       than workers drawn and never one alone, with several pairs talking
       at once and some of them to a run without a desk.
+- [ ] A hovered worker's lines are exactly its pairs, a desk at both ends;
+      a worker without a bubble has none.
 - [ ] No count of messages and no "unread" on the map, its hovers or its
       legend.
-- [ ] Nothing is drawn between two desks, and messages change neither the
+- [ ] At rest nothing is drawn between two desks, and messages change neither the
       map's size nor a desk's place.
 - [ ] Nick signed off on the live pane.
 - [ ] The checks in `AGENTS.md` rule 9 pass.

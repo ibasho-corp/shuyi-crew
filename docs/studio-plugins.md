@@ -217,12 +217,23 @@ a hold code: a test checks every string the pane draws.
   have a live worker at a desk: one small bubble with three dots beside
   each one's head, over its screen and clear of its state's mark. So there
   are never more bubbles than workers, and never one alone; a thread to an
-  empty desk or to a piece with no desk draws nothing, and nothing is
-  drawn between two desks. The hover says "Talking with" and the others'
-  short names, the legend "talking to each other" while a bubble is drawn.
+  empty desk or to a piece with no desk draws nothing. The legend says
+  "talking to each other" while a bubble is drawn.
   No count and no "unread" is said: Nick read it as a notice for him, and
   it is the agents' mail. The pane draws no thread button (Nick's review,
   2026-12-17).
+- **A talking worker's lines show while the pointer is on it** (Nick,
+  2026-12-25; built by 0227, on the desktop only). At rest the map has no
+  line. On a worker with a bubble, one line runs from its desk to each
+  worker it talks with, and their bubbles get a ring. The way is the
+  floor: under the desks, up or down a room's left edge, between the rooms
+  and round the hub, so it crosses no title, worker, mark or crate, which
+  a test holds. Each worker's lines are a still `Svg` over the map, hidden,
+  in one hover group (`hover.scope`) with that worker's button, so the app
+  shows and hides them and no hook runs. A clear sheet between the lines
+  and the buttons takes the pointer, as a shown Box of the group would
+  keep it lit. That worker's hover card is one short line on its room's
+  name, not beside it, where it would hide the lines.
 - **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
   0086). Each run in the snapshot carries `session`, the handle the
   conductor recorded for its worker (the Agent tool's `agentId`), a key

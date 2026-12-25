@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
+import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap, talkLines } from '../hooks/map'
 import { BAND_MIN, LEVELS, bandColumns, bandRow, nextAsking, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
@@ -1753,7 +1753,10 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
   const tree = elements(await ui.drawn())
   const mapWidth = mapWidthFor(83)
   const place = placeMap(CLICKS, mapWidth)
-  for (const { item, hit } of hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)))) {
+  // A talking worker's card is over it, on its room's name (0227).
+  const talking = talkLines(CLICKS, mapWidth).lines.map(l => l.item)
+  expect(talking.length).toBe(2)
+  for (const { item, hit } of hitMap(CLICKS, mapWidth).filter(h => LISTED.includes(sessionOf(h.item)) && !talking.includes(h.item))) {
     const card = tree.find(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
     // Drawn hidden (the kit's tree carries no `hover`, which the surface applies).
     expect(card).not.toBe(undefined)
@@ -1779,6 +1782,34 @@ test('a worker\'s hover card is hidden, beside its button, outside the card, a c
     expect(gap).toBeGreaterThanOrEqual(7.5 - 1e-6)
   }
   await ui.unmount()
+})
+
+test('a talking worker\'s lines are drawn hidden, over the map and under every button, and only on the desktop (0227)', async ($, on) => {
+  const m = clicks()
+  machine(on, m)
+  await start($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 83 } } as any)
+  const tree = elements(await ui.drawn())
+  const { lines, width, height } = talkLines(CLICKS, mapWidthFor(83))
+  expect(lines.map(l => l.item).sort()).toEqual(['0103', '0104'])
+  const at = (key: string) => tree.findIndex(el => el.type === 'Svg' && el.path.includes(key))
+  const buttons = tree.flatMap((el, i) => (el.type === 'Svg' && el.path.some(k => k.startsWith('open-')) ? [i] : []))
+  for (const { item, source } of lines) {
+    // Hidden until the app shows it (the kit's tree carries no `hover`), at the map's top left.
+    const box = tree.find(el => el.key === `lines-${item}`)
+    expect(box?.props).toMatchObject({ position: 'absolute', top: 0, left: 0, display: 'none' })
+    expect(tree[at(`lines-${item}`)]?.props).toMatchObject({ source, width, height })
+    expect(tree[at(`lines-${item}`)]?.props.isInteractive).toBe(undefined)
+    expect(at(`lines-${item}`)).toBeLessThan(at('lines-sheet'))
+  }
+  // The sheet that takes the pointer lies over every line, and every button over the sheet.
+  expect(tree[at('lines-sheet')]?.props).toMatchObject({ width, height })
+  expect(at('lines-sheet')).toBeLessThan(Math.min(...buttons))
+  expect(tree.filter(el => el.key?.startsWith('lines-')).length).toBe(lines.length + 1)
+  await ui.unmount()
+  const code = await $.ui.mount({ ...PANE, surface: 'vscode' } as any)
+  expect(elements(await code.drawn()).some(el => el.path.some(k => k.startsWith('lines-')))).toBe(false)
+  await code.unmount()
 })
 
 test('on the terminal a press on a run\'s dot opens its worker, and a toast says how to come back', async ($, on) => {
