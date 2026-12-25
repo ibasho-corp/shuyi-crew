@@ -51,6 +51,7 @@ mod rehydrate;
 mod removal;
 mod report;
 mod run;
+mod scope;
 mod status;
 mod stderr;
 mod step;
@@ -108,7 +109,7 @@ usage:
                                   the newest that is (docs/releasing.md).
                                   Needs no shuyi-crew.ron; exit 0 whatever
                                   it finds, 1 only when GitHub can't answer
-{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{REPORT}{ANNOUNCE}{FIX}{PR}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
+{STATUS}{GAME}{CONTEXT}{CHARTER}{LIVE}{WORK}{LAND}{ID}{PROBLEM}{SCOPE}{REPORT}{ANNOUNCE}{FIX}{PR}{USAGE}{HARNESS}{COURSE}{STEP}{GROUPS}{HOOK}{STUDIO}{MCP}{STOPHOOK}  shuyi-crew --verbose <subcommand> ...
                                   as <subcommand>, the project's commands'
                                   standard error shown as they write it.
                                   Without it, a command's standard error is
@@ -174,6 +175,10 @@ const SUBCOMMANDS: &[&str] = &[
     "harness",
     "harness launch",
     "problem",
+    "scope",
+    "scope amend",
+    "scope accept",
+    "scope decline",
     "pr",
     "report",
     "announce",
@@ -233,6 +238,7 @@ fn help() -> String {
         .replace("{ID}", id::HELP)
         .replace("{HARNESS}", harness_cmd::HELP)
         .replace("{PROBLEM}", problem::HELP)
+        .replace("{SCOPE}", scope::HELP)
         .replace("{REPORT}", report::HELP)
         .replace("{ANNOUNCE}", announce_cmd::HELP)
         .replace("{FIX}", fix_cmd::HELP)
@@ -261,6 +267,7 @@ enum Subcommand {
     Land(land::Args),
     Id(id::Args),
     Problem(problem::Args),
+    Scope(scope::Args),
     Report(report::Args),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
@@ -306,6 +313,7 @@ fn main() -> ExitCode {
     let gated = charter::gated(&words)
         || course::gated(&words)
         || groups::gated(&words)
+        || scope::gated(&words)
         || (words.first() == Some(&"problem")
             && (words.contains(&"--blocking") || words.contains(&"--resolve")));
     let (words, gate) = if gated {
@@ -367,6 +375,7 @@ fn main() -> ExitCode {
         Subcommand::Land(args) => land::run(root, &config, args),
         Subcommand::Id(args) => id::run(root, &config, args),
         Subcommand::Problem(args) => problem::run(root, args),
+        Subcommand::Scope(args) => scope::run(root, &config, &args),
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
@@ -404,6 +413,7 @@ fn pass_gate(
     let call = match subcommand {
         Subcommand::Land(land::Args::Land { item, .. }) => format!("land {item}"),
         Subcommand::Problem(args) => format!("problem {}", args.item()),
+        Subcommand::Scope(args) => format!("scope amend {}", args.item()),
         Subcommand::Course(args) => args.call(),
         Subcommand::Groups(_) => "groups".to_owned(),
         Subcommand::Work(_) => "agree".to_owned(),
@@ -494,26 +504,7 @@ fn subcommand(words: &[&str], args: &[String]) -> Result<Subcommand, ExitCode> {
     let ids: &[String] = match &subcommand {
         Subcommand::Footprint(id) => std::slice::from_ref(id),
         Subcommand::Conflicts(ids) => ids,
-        Subcommand::Items
-        | Subcommand::Checks
-        | Subcommand::Plan(_)
-        | Subcommand::Status(_)
-        | Subcommand::Context(_)
-        | Subcommand::Charter(_)
-        | Subcommand::Live(_)
-        | Subcommand::Land(_)
-        | Subcommand::Id(_)
-        | Subcommand::Problem(_)
-        | Subcommand::Report(_)
-        | Subcommand::Announce(_)
-        | Subcommand::Fix(_)
-        | Subcommand::Pr(_)
-        | Subcommand::Usage(_)
-        | Subcommand::Course(_)
-        | Subcommand::Step(_)
-        | Subcommand::Groups(_)
-        | Subcommand::Game(_)
-        | Subcommand::Work(_) => &[],
+        _ => &[],
     };
     for id in ids {
         if let Err(e) = check_id(id) {
@@ -538,6 +529,7 @@ fn init(rest: &[&str]) -> ExitCode {
 fn no_credential(subcommand: &Subcommand) -> Result<(), String> {
     match subcommand {
         Subcommand::Problem(args) => args.no_credential(),
+        Subcommand::Scope(args) => args.no_credential(),
         Subcommand::Live(live) => live.no_credential(),
         Subcommand::Course(args) => args.no_credential(),
         Subcommand::Announce(args) => args.no_credential(),
@@ -568,6 +560,9 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
+    }
+    if let Some(parsed) = scope::parse(words) {
+        return Some(parsed.map(Subcommand::Scope));
     }
     if let Some(parsed) = usage_cmd::parse(words) {
         return Some(parsed.map(Subcommand::Usage));
@@ -629,6 +624,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Land(_)
         | Subcommand::Id(_)
         | Subcommand::Problem(_)
+        | Subcommand::Scope(_)
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
@@ -888,8 +884,9 @@ mod tests {
             })
             .collect();
         // problem, its resolve, journal finish, release --force, report,
-        // fix claim; say, reply, choice, agree and post (ticket 3730).
-        assert_eq!(writers.len(), 11, "{writers:#?}");
+        // fix claim; say, reply, choice, agree and post (ticket 3730);
+        // scope amend and decline (ticket 0158).
+        assert_eq!(writers.len(), 13, "{writers:#?}");
         for entry in writers {
             assert!(
                 entry.contains(shuyi_crew::secret::HELP_LINE),

@@ -770,6 +770,39 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<String>,
     },
+    /// The user changed `item`'s scope while it ran (ticket 0158): the
+    /// conductor journaled the user's own words, checked against what the
+    /// harness's hook recorded of its session. Open until a
+    /// `scope-accepted` or a `scope-declined` names it.
+    ScopeAmended {
+        /// The item.
+        item: String,
+        /// The user's words, as typed.
+        words: String,
+        /// The digest of the prompt that held them.
+        prompt: String,
+        /// The session the user typed it in.
+        session: String,
+    },
+    /// `item`'s worker took the amendment into its ticket (ticket 0158).
+    ScopeAccepted {
+        /// The item.
+        item: String,
+        /// The `scope-amended` event, `E<n>`.
+        amendment: String,
+    },
+    /// `item`'s worker declined the amendment, which becomes a ticket of
+    /// its own (ticket 0158).
+    ScopeDeclined {
+        /// The item.
+        item: String,
+        /// The `scope-amended` event, `E<n>`.
+        amendment: String,
+        /// `touches`, `size` or `green`.
+        reason: String,
+        /// Why, at most [`WHY_BYTES`] bytes.
+        why: String,
+    },
     /// A long call of `item` (`call`: `land`) was started detached (ticket
     /// 0142): the command returned once this was written, and the call
     /// runs on, its output in `log`. Open until a `detached-finish` names
@@ -3926,10 +3959,34 @@ mod tests {
         ]
     }
 
-    /// The kinds ticket 3708 added.
-    fn samples_3708() -> Vec<Kind> {
+    /// The user's scope change and its answers (ticket 0158).
+    fn samples_0158() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
+            Kind::ScopeAmended {
+                item: w(),
+                words: w(),
+                prompt: w(),
+                session: w(),
+            },
+            Kind::ScopeAccepted {
+                item: w(),
+                amendment: w(),
+            },
+            Kind::ScopeDeclined {
+                item: w(),
+                amendment: w(),
+                reason: w(),
+                why: w(),
+            },
+        ]
+    }
+
+    /// The kinds ticket 3708 added, and those after it.
+    fn samples_3708() -> Vec<Kind> {
+        let mut kinds = samples_0158();
+        let w = || "w".to_owned();
+        kinds.extend([
             Kind::Ask {
                 item: w(),
                 start: w(),
@@ -4013,7 +4070,8 @@ mod tests {
                 harnesses: w(),
                 reported: Box::default(),
             },
-        ]
+        ]);
+        kinds
     }
 
     /// Guard of ticket 0031: every kind, in an event, reads back as it

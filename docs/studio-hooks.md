@@ -27,6 +27,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `claude-code` | `PreCompact` | before a compaction | writes the handoff (`journal --handoff`) |
 | `claude-code`, `codex` | `SessionStart` | a session starts | on `source: "compact"`: journals the compaction and re-injects the handoff; any other source: nothing |
 | `claude-code` | `PermissionRequest` | a call is about to ask for permission | a conductor's worker's, while the mode is hands-off: denied, not left waiting (0142, *A worker's permission request*). No plugin registers it: it is in the allowlist proposal the user installs |
+| `claude-code` | `UserPromptSubmit` | a prompt is submitted: the user's, and also another session's message, a sub-agent's report, a scheduled task | while an item runs, records the prompt's digests and no text, for `scope amend` (0158, [`scope.md`](scope.md)); it prints nothing, and a failure is one line on standard error |
 | `claude-code` | `SubagentStart` | a sub-agent starts | binds the spawn it was let through as to its id |
 | `claude-code`, `codex` | `SubagentStop` | a sub-agent stops | its record goes |
 | `grok-build` | `preCompact` | before a compaction (it only observes) | writes the handoff and records the compaction for the conversation |

@@ -404,6 +404,8 @@ pub struct LaunchRow {
 /// Runs `step` or `journal sessions` in the conductor's checkout `root`,
 /// printing its answer.
 pub fn run(root: &Path, config: &Config, parsed: &Parsed) -> Result<ExitCode, String> {
+    // Only its session journals the user's scope change (ticket 0158).
+    crate::scope::note_conductor(&Store::open(root)?);
     match parsed {
         Parsed::Step(args) => {
             let (answer, _) = step(root, config, args)?;
