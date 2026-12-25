@@ -205,8 +205,12 @@ the whole tree for `-fA`), as git matches them (`git ls-files --others
 worktree is checked in that worktree, with its `shuyi-crew.ron`; one
 that names no Crew worktree is not checked, nor one whose folder is
 unknown. Every `git commit` of the command is checked, each in its own
-worktree (ticket 0139): the first refusal denies the whole command, with
-that claim's words, the claims made before it stand, and a commit passed
+worktree (ticket 0139). What another run holds refuses none (ticket
+0151): the commit goes ahead, and the hook adds context, once per
+resource and holder, that the branch can't land before that run does
+([`live-state.md`](live-state.md#a-claim-holds-a-landing-not-a-commit)).
+The first refusal, of a claim that made nothing (below), denies the whole
+command, the claims made before it stand, and a commit passed
 over, or whose check can't be made, never hides another's refusal. A
 second commit in one worktree makes no second claim: the first took every
 path the command could commit there. A `git add` counts only for the worktree it runs in, as git
@@ -217,9 +221,9 @@ commit's. During a merge, a path staged as the merged branch has it is
 left out ([`live-state.md`](live-state.md), ticket 0145). A `git merge
 --continue` commits that same index, so it is checked as a `git commit`
 is (ticket 0200); any other `git merge` claims nothing. The claim is
-made, as the commit would make it. A refusal denies the call, and so does a claim
-that made nothing (a push that timed out, a pending claim that never
-finished): `claim --staged` refuses the commit then too.
+made, as the commit would make it. A claim that made nothing (a push that
+timed out, a pending claim that never finished) denies the call: `claim
+--staged` refuses the commit then too.
 
 **On an edit.** The work of `claim --check` ([`live-state.md`](live-state.md),
 *A check that claims nothing*): it denies only what a claim would

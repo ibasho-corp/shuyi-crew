@@ -15,7 +15,7 @@ use trace::Trace;
 const REFUSED: Option<i32> = Some(3);
 
 /// A claim or release refusal's last line: the recovery.
-const WAIT: &str = "  3. or wait for that run to land, then commit again.";
+const WAIT: &str = "  4. or wait for that run to land, then try again.";
 
 /// The resource every write of these projects needs: `rules`, exclusive.
 const LISTING: &str = r#"{"resources":[{"id":"rules","exclusive":true,"paths":["rules.txt"]}]}"#;
@@ -158,6 +158,17 @@ fn two_worktrees_see_one_journal_and_one_set_of_claims() {
     assert!(!git(&a, &["status", "--porcelain", "--ignored"]).contains("shuyi-crew"));
 }
 
+/// `claim rules.txt` in `dir`, quoting a fresh read of the charter.
+fn claim_rules(dir: &Path) -> Output {
+    let charter = ok(dir, &["charter"]);
+    let read = charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {charter}"));
+    crew(dir, &["claim", "rules.txt", "--ack", read])
+}
+
 #[test]
 fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
     let main = folder("refused/repo");
@@ -171,7 +182,8 @@ fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
     assert!(ok(&a, &["claim", "--staged"]).contains("holds them already"));
 
     stage_rules(&b, "two, by b");
-    let out = crew(&b, &["claim", "--staged"]);
+    // A claim of named paths is refused; a commit's never is (0151).
+    let out = claim_rules(&b);
     assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let e = stderr(&out);
     assert!(
@@ -183,9 +195,10 @@ fn a_claim_on_what_another_branch_holds_exclusively_is_refused_naming_it() {
         "{e}"
     );
     for step in [
-        "1. commit what doesn't need it",
-        "2. if your item",
-        "3. or wait",
+        "1. go on with what doesn't need it",
+        "2. if the two edits can stand side by side",
+        "3. if your item",
+        "4. or wait",
     ] {
         assert!(e.contains(step), "{step}: {e}");
     }
@@ -340,7 +353,7 @@ fn an_exclusive_claim_is_a_ref_on_origin_so_another_clone_is_refused() {
     assert_eq!(refs.lines().count(), 1, "{refs}");
 
     stage_rules(&two, "two, by b");
-    let out = crew(&two, &["claim", "--staged"]);
+    let out = claim_rules(&two);
     assert_eq!(out.status.code(), REFUSED, "{out:?}");
     let e = stderr(&out);
     assert!(
@@ -371,7 +384,7 @@ fn offline_an_exclusive_claim_is_local_only_with_a_warning() {
     );
     let b = worktree(&main, "b");
     stage_rules(&b, "two, by b");
-    assert_eq!(crew(&b, &["claim", "--staged"]).status.code(), REFUSED);
+    assert_eq!(claim_rules(&b).status.code(), REFUSED);
 }
 
 #[test]
@@ -554,8 +567,8 @@ fn a_sub_agents_branch_commits_what_its_parent_holds_exclusively() {
 
     // Another run is still refused, whichever of the two holds it.
     stage_rules(&other, "two, by another");
-    let out = crew(&other, &["claim", "--staged"]);
-    assert!(!out.status.success(), "{out:?}");
+    let out = claim_rules(&other);
+    assert_eq!(out.status.code(), REFUSED, "{out:?}");
 
     // The child is no run of its own: one start takes a slot, and no claim
     // of its branch's name was written.
@@ -869,14 +882,15 @@ fn a_run_holding_rules(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 }
 
 /// Asserts the run on `a` is kept: no release, no `outcome-unknown`, and
-/// `a` still holds `rules`, so `b`'s claim of it is refused (every claim
-/// of these projects wants `rules`). Returns that claim's standard error.
+/// `a` still holds `rules`, so `b`'s commit of it waits (every claim of
+/// these projects wants `rules`). Returns that claim's standard error.
 fn a_is_kept(main: &Path, out: &Output) -> String {
     let journal = events(main);
     assert_eq!(of_kind(&journal, "release").len(), 0, "{journal:?}");
     assert_eq!(of_kind(&journal, "outcome-unknown").len(), 0, "{journal:?}");
-    assert_eq!(out.status.code(), REFUSED, "{out:?}");
+    assert!(out.status.success(), "a commit is never refused: {out:?}");
     let err = stderr(out);
+    assert!(err.contains("this branch now waits"), "{out:?}");
     assert!(err.contains("held exclusively by branch `a`"), "{out:?}");
     assert!(!err.contains("let go of"), "{out:?}");
     err
