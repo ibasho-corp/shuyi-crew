@@ -261,6 +261,112 @@ fn xtasks_tests_that_read_the_repository_are_all_named() {
     }
 }
 
+/// The string literals of `text`, one line each.
+fn literals(text: &str) -> Vec<&str> {
+    text.lines()
+        .flat_map(|line| line.split('"').skip(1).step_by(2))
+        .collect()
+}
+
+/// The files and folders of the repository outside its packages that a
+/// Rust source reads by name: each literal that climbs out of its package
+/// (`"../../docs/x"`), and, where it names the root itself (`"../.."`),
+/// each literal that is a path there.
+fn reads(text: &str, packages: &[Package]) -> Vec<String> {
+    let literals = literals(text);
+    // `.join("../..")` with a further `.join` names one path under the root.
+    let squashed: String = text.split_whitespace().collect();
+    let whole = squashed
+        .split("join(\"../..\")")
+        .skip(1)
+        .any(|rest| !rest.starts_with(".join("));
+    let mut found = Vec::new();
+    for literal in literals {
+        let path = literal.trim_start_matches("../");
+        if (path.len() == literal.len() && !whole)
+            || !path.starts_with(|c: char| c == '.' || c.is_ascii_alphanumeric())
+            || path.trim_matches('.').is_empty()
+        {
+            continue;
+        }
+        let at = root().join(path);
+        if packages.iter().any(|p| path.starts_with(&p.dir)) || !at.exists() {
+            continue;
+        }
+        found.push(if at.is_dir() {
+            format!("{}/any", path.trim_end_matches('/'))
+        } else {
+            path.to_owned()
+        });
+    }
+    found
+}
+
+/// Every Rust file under `dir`.
+fn sources(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(sources(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// A test that names a file outside its package runs when that file
+/// changes: a reader the table lacks fails here, not in silence. Tickets
+/// and prose alone run only `xtask`'s tests, on purpose (ticket 0231).
+#[test]
+fn each_reader_of_a_file_outside_its_package_is_chosen_for_it() {
+    let packages = ours();
+    let prose = |path: &str| {
+        path.starts_with("tickets/")
+            || (Path::new(path).extension().is_some_and(|e| e == "md") && !path.contains('/'))
+            || (path.starts_with("docs/")
+                && !path.starts_with("docs/schemas/")
+                && !path.starts_with("docs/profiles/"))
+    };
+    let mut seen = 0;
+    let mut missed = Vec::new();
+    for package in &packages {
+        let dir = root().join(&package.dir);
+        let units = sources(&dir.join("src")).into_iter().map(|f| (f, None));
+        let tests = package
+            .tests
+            .iter()
+            .map(|t| (dir.join(format!("tests/{t}.rs")), Some(t)));
+        for (file, test) in units.chain(tests) {
+            let text = fs::read_to_string(&file).unwrap_or_default();
+            for path in reads(&text, &packages) {
+                if package.name() != "xtask" && prose(&path) {
+                    continue;
+                }
+                seen += 1;
+                let runs = match (choose(&[path.clone()], &packages), test) {
+                    (Choice::Everything { .. }, _) => true,
+                    (Choice::Some { tests, .. }, Some(test)) => tests
+                        .get(package.name())
+                        .is_some_and(|tests| tests.contains(test)),
+                    (Choice::Some { units, .. }, None) => units.contains(package.name()),
+                };
+                if !runs {
+                    missed.push(format!("{} reads {path}", file.display()));
+                }
+            }
+        }
+    }
+    assert!(seen > 15, "only {seen} readers found");
+    assert!(
+        missed.is_empty(),
+        "a change of the file doesn't run its reader: name it in OUTSIDE \
+         (xtask/src/touched.rs)\n{}",
+        missed.join("\n")
+    );
+}
+
 /// What a session no longer runs, CI does: the whole suite, on Windows,
 /// Linux and macOS.
 #[test]

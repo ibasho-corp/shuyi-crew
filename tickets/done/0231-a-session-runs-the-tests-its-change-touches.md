@@ -140,6 +140,10 @@ Choices a reader wouldn't expect:
   Some of these readers were added after the table was made, on
   CodeRabbit's review: a Studio change now runs `xtask`'s unit tests too,
   so 0223's count is higher by those.
+  `each_reader_of_a_file_outside_its_package_is_chosen_for_it` now fails
+  when a source or a test names such a file and the rules don't run it for
+  that file. It reads paths spelled out from the package's folder; one
+  put together at run time it can't see.
 - A path no rule knows outside a package runs everything.
 - `src/main.rs` and `src/lib.rs` run the unit tests alone, as no
   `tests/main*.rs` or `tests/lib*.rs` exists.

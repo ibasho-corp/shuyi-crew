@@ -65,7 +65,7 @@ const OUTSIDE: &[Outside] = &[
     ("LICENSE-MIT", &[], &[]),
     ("README.md", &[], &[]),
     ("deny.toml", &[], &[]),
-    ("shuyi-crew.ron", &[], &[]),
+    ("shuyi-crew.ron", &[("shuyi-crew", "install_story")], &[]),
 ];
 
 /// The tests that read this repository's own skills.
