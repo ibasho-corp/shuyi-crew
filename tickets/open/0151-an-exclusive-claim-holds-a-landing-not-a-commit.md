@@ -90,33 +90,11 @@ None.
 - [x] After the holder shares it with that run, both commit and both
       land, the second after merging `main` (a test).
 - [x] A run that doesn't hold a resource can't share it (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - As in the criteria, with temp repositories and two worktrees.
-
-## Progress
-
-Done: the code, tests, docs, changelog and the completion notes below.
-The last full run (1326 tests) had 4 failures, each a test that expected
-the old refusal of a commit: one in `tests/deadline.rs`, one in
-`tests/hook.rs`, two in `tests/work.rs`. All four are changed since and
-pass on their own; doctests and `cargo deny check` passed in that run.
-
-Next, in order:
-
-1. The whole of rule 9 once more on this commit: no full run has passed
-   yet, and clippy has not run on the last test changes. Then tick the
-   last criterion.
-2. `cargo xtask ticket done 0151`, commit, then the claim's push:
-   `origin` has no branch of this ticket yet.
-3. The report, `shuyi-crew land`, the pull request, its checks. The PR
-   probably counts for one CodeRabbit review (rule 10): count its lines.
-
-Learned: a commit of a held resource now also claims its free `path:`, so
-two runs that both write it get a second overlap, on the path. Source
-files here are partly CRLF: an exact replace has to allow for it.
 
 ## Completion notes
 

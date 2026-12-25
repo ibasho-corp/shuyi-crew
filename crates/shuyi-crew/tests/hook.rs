@@ -215,6 +215,17 @@ fn waits_on(dir: &Path, harness: &str, said: &str, held: &str) -> bool {
         && said.contains(held)
 }
 
+/// The user's text of a deny asks nothing of them and names no path,
+/// resource, branch or journal ref.
+fn tells_the_user_plainly(said: &str) {
+    let v: Value = serde_json::from_str(said).unwrap_or(Value::Null);
+    let user = v["systemMessage"].as_str().unwrap_or_default();
+    assert!(user.ends_with("Nothing for you to do."), "{user}");
+    for leak in ["rules.txt", "own:", "`a`", "E1", "R1"] {
+        assert!(!user.contains(leak), "{leak} in {user}");
+    }
+}
+
 fn store(dir: &Path) -> PathBuf {
     PathBuf::from(git(
         dir,
@@ -1801,12 +1812,7 @@ fn each_plugin_hook_fed_its_input_denies_a_held_path_records_a_free_claim_and_sa
                 continue;
             }
             assert!(is_deny("claude-code", &said), "{matcher}: {said}");
-            let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
-            let user = v["systemMessage"].as_str().unwrap_or_default();
-            assert!(user.ends_with("Nothing for you to do."), "{user}");
-            for leak in ["rules.txt", "own:", "`a`", "E1", "R1"] {
-                assert!(!user.contains(leak), "{leak} in {user}");
-            }
+            tells_the_user_plainly(&said);
         }
     }
     // The Stop hook on a chat with no course says nothing.
