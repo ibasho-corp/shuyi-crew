@@ -324,8 +324,7 @@ clone made the three starts and briefs; no chat was started.
   respected. The app's own instructions to a chat name one exception: a
   `<side-sessions-event>` turn right after the user's own turn, or after
   another such turn, may start a step the user asked to have in its own
-  session. How a course launches is being researched outside this item;
-  nothing is built for it here yet.
+  session. The design that came of it is below.
 - *Studio missing.* Claude Code loads no skills-folder plugin whose name
   an installed one has, even one the project disables, so the demo's
   `shuyi-studio` never loaded. The second scratch project,
@@ -334,7 +333,69 @@ clone made the three starts and briefs; no chat was started.
   disabled, that copy loaded and `/studio` opened its pane. A folder not
   yet trusted loads none.
 
-**Left:** Nick's sign-off there, with step 1's unknowns read from it; the
+**The launch design, settled** (2026-12-25, through the conductor; none of
+it is built yet). A test in `D:/worker-chats-test` (its `RESULTS.md`),
+auto mode, user away: `user_asked` starts worked on three
+`<side-sessions-event>` turns in a row, one with two chats side by side,
+and were refused on the turn a finished background command began. Nick
+wants a real chat for every worker, no click per wave, and no choice by
+"needs me". To build here:
+1. The course is set and the first wave starts in the user's own turn, in
+   the foreground. The opening makes plain that the user asked for each
+   ticket in its own chat; if their words don't, ask once.
+2. Later waves start only on `<side-sessions-event>` turns, for items of
+   that course. Meanwhile the conductor's chat runs no background command,
+   watcher, Monitor or sub-agent, and sends itself no schedule. On each
+   event it asks Crew once for all that happened since: ends, merges, new
+   work.
+3. Each worker's own chat waits for its pull request's checks and merge;
+   its ending turn wakes the conductor.
+4. A refused start is said in one plain line that asks for one word from
+   the user, which restores the chain. Cards only if the user prefers
+   them, no sub-agent in a chat's place unless the user says so, and a
+   refusal is never worked around.
+5. A guard for 1 and 2: neither the skill nor Crew's step output tells a
+   chats course to wait with a background command.
+6. The waiting-line fault below, and the second scratch project updated:
+   two waves or more by themselves, one worker that needs Nick, Studio
+   working on arrival; proven as far as it can be without the app first.
+
+Where a harness has no chats, sub-agent courses keep the watcher.
+
+*Point 3's question is answered:* a chat with a background wait running
+counts as not working once its turn ends. In the conductor's transcript,
+280 of 299 `<side-sessions-event>` turns' notes came while the child had a
+background command unfinished (`gh event listen`, `gh run watch`, a
+`gh pr view` loop), of four children. So each ended turn of a waiting
+worker wakes the conductor, not only its last.
+
+*Read in the code, for whoever builds it:*
+- `watch --until-event --after E<n>` blocks when nothing is new, so the
+  call of point 2 needs a one-pass form: `live.rs`'s `watch` and `tell`
+  already do the pass, the host's reads (`hosted.rs`, `ready.rs`) and the
+  step; `hosted::pass` reads each state as it starts, so a merge is seen
+  with no listener. It must also keep the last handled event.
+- `stophook.rs`'s `unhandled` names `watch --until-event` in its action.
+- `conduct.rs`'s `land_line` ends a pull-request worker at green checks,
+  "never until its merge": point 3 changes that for a worker in a chat,
+  and its `--waits merge` finish with it.
+
+**The waiting-line fault, not fixed yet.** A worker waiting on its question
+got a peer's message and ended that turn on a summary quoting the
+question, which the app quoted into the conductor's chat. The brief
+(`own_session_asking_line` in `conduct.rs`, `worker-brief.md`) must have
+every turn end on the waiting line alone while it waits, with a guard.
+
+**Next, in order:** points 1 to 6; the follow-up ticket "a worker's chat
+takes its next ticket itself" (feature, 0.4.0, group "Workers as chats",
+blocked by this one, in this pull request; the conductor has its text);
+one full gate run, then the push. The branch is ahead of its pull request
+by the merge of `main` up to 0224 and progress notes only; no full run was
+made on it. 0231 lands before this one (both edit
+`xtask/tests/skills.rs`), and 0234 and 0158 may land any time: merge
+`main` first.
+
+**Left after that:** Nick's sign-off there, with step 1's unknowns read from it; the
 recorded run of an item with a pull request whose check fails or that
 gets a review, with the event counts of both chats (the scratch project
 has no pull requests, so it needs a real item); then the criteria, the
