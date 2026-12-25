@@ -554,8 +554,28 @@ pub(crate) struct Resident {
     pub(crate) folder: Option<PathBuf>,
     /// Its program's file, when it can be read.
     pub(crate) program: Option<PathBuf>,
-    /// Its resident memory, in bytes.
-    pub(crate) memory: u64,
+    /// Its memory.
+    pub(crate) memory: Bytes,
+}
+
+/// The memory of a process, or of several, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Bytes {
+    /// What is resident.
+    pub resident: u64,
+    /// What is committed: its private bytes on Windows, whose commit limit
+    /// they count against, and 0 elsewhere (ticket 0220).
+    pub committed: u64,
+}
+
+impl Bytes {
+    /// Both sums.
+    pub(crate) fn plus(self, other: Self) -> Self {
+        Self {
+            resident: self.resident.saturating_add(other.resident),
+            committed: self.committed.saturating_add(other.committed),
+        }
+    }
 }
 
 /// The processes that run now, each with its folder, its program and its
@@ -587,7 +607,11 @@ pub(crate) fn resident_table() -> Vec<Resident> {
             },
             folder: p.cwd().map(Path::to_path_buf),
             program: p.exe().map(Path::to_path_buf),
-            memory: p.memory(),
+            memory: Bytes {
+                resident: p.memory(),
+                // Elsewhere this is the address space, which no limit counts.
+                committed: if cfg!(windows) { p.virtual_memory() } else { 0 },
+            },
         })
         .collect()
 }
