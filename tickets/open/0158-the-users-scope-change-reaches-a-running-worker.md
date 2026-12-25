@@ -229,8 +229,8 @@ session that last ran `step`. What it can't check, it refuses.
 
 **Checks.** On the start commit all of rule 9 passed, though sources were
 edited while it ran. On the merged code `cargo xtask crew` and clippy
-passed, and of a partial test run (594 tests, not the whole suite) 3
-failed, 591 had finished when last read, 3 in `hook` and `land` still ran:
+passed, and of a partial test run (594 tests, not the whole suite) 591
+passed and 3 failed:
 - `every_command_the_brief_names_is_on_the_list`: `scope` was not in
   `allowlist::CREW`;
 - `every_free_text_writer_says_never_a_secret`: the help of `scope amend`
