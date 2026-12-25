@@ -49,7 +49,7 @@ export type Cap = {
   agents: number | null
   sessions: number
   bound: 'agents' | 'machine' | 'usage'
-  sessions_bound: 'cores' | 'memory' | 'disk'
+  sessions_bound: 'cores' | 'memory' | 'disk' | 'commit'
   why?: string
 }
 

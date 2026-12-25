@@ -72,6 +72,7 @@ pub fn resources_of(kind: &Kind) -> Vec<String> {
         | Kind::Claim { resources }
         | Kind::Release { resources, .. }
         | Kind::Refused { resources, .. }
+        | Kind::Share { resources, .. }
         | Kind::Overlap { resources, .. } => resources.clone(),
         Kind::Conflict { paths, .. } => paths.iter().map(|p| format!("path:{p}")).collect(),
         _ => Vec::new(),
@@ -268,6 +269,9 @@ fn why(e: &Event, threads: &Threads, reader: &Reader<'_>, said: &Said) -> Option
         Kind::Refused { holder_branch, .. } => {
             return (holder_branch == run)
                 .then(|| "it holds what the claim was refused".to_owned());
+        }
+        Kind::Share { with, .. } => {
+            return (with == run).then(|| "let in on what it shares".to_owned());
         }
         Kind::Reply {
             with: Some(with), ..

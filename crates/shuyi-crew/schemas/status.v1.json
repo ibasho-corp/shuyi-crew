@@ -256,7 +256,7 @@
                 "agents": { "type": ["integer", "null"], "minimum": 1 },
                 "sessions": { "type": "integer", "minimum": 0 },
                 "bound": { "enum": ["agents", "machine", "usage"] },
-                "sessions_bound": { "enum": ["cores", "memory", "disk"] },
+                "sessions_bound": { "enum": ["cores", "memory", "disk", "commit"] },
                 "usage": {
                   "description": "The harness's usage windows in force (ticket 0050): present only when a reading counts. Outside the digest, like the clock.",
                   "type": "array",

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use shuyi_crew::machine::{Machine, ThisMachine};
+use shuyi_crew::machine::{Machine, MemoryHeld, ThisMachine};
 
 /// A process waiting on its input in a worktree is that worktree's, and not
 /// the one's around it.
@@ -34,7 +34,7 @@ fn a_real_process_in_a_worktree_is_found_there_and_not_around_it() {
     let mut found = None;
     for _ in 0..50 {
         found = ThisMachine.memory_held(&trees);
-        if found.as_ref().is_some_and(|f| f[1] > 0) {
+        if found.as_ref().is_some_and(|f| f[1].resident_mib > 0) {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -43,6 +43,8 @@ fn a_real_process_in_a_worktree_is_found_there_and_not_around_it() {
     drop(child.stdin.take());
     let _ = child.wait();
     let found = found.unwrap_or_else(|| panic!("no process is listed"));
-    assert!(found[1] > 0, "{found:?}");
-    assert_eq!(found[0], 0, "{found:?}");
+    assert!(found[1].resident_mib > 0, "{found:?}");
+    // Only Windows has a commit limit to weigh it against (ticket 0220).
+    assert_eq!(found[1].commit_mib > 0, cfg!(windows), "{found:?}");
+    assert_eq!(found[0], MemoryHeld::default(), "{found:?}");
 }

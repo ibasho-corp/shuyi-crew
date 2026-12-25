@@ -585,8 +585,9 @@ fn a_conflict_reaches_its_two_runs() {
     assert!(!ok(&c, &["inbox"]).contains("conflict"));
 }
 
-/// Acceptance 16: a claim refused on an exclusive resource another run
-/// holds, outside a footprint, is an overlap for both runs, once.
+/// Acceptance 16: a commit of an exclusive resource another run holds,
+/// outside a footprint, is an overlap for both runs, once; and so is its
+/// path, which both write (ticket 0151: the commit is made).
 #[test]
 fn a_refused_exclusive_claim_is_one_overlap_for_both() {
     let main = folder("refused/repo");
@@ -599,14 +600,27 @@ fn a_refused_exclusive_claim_is_one_overlap_for_both() {
     let b = run(&main, "t2", "0002");
     assert!(commit(&a, "rules.txt", "a\n").status.success());
     for n in 0..2 {
-        let refused = commit(&b, "rules.txt", &format!("b{n}\n"));
-        assert!(!refused.status.success(), "{refused:?}");
-        git(&b, &["reset", "--quiet"]);
+        let waits = commit(&b, "rules.txt", &format!("b{n}\n"));
+        assert!(waits.status.success(), "{waits:?}");
     }
     let replies = of_kind(&main, "reply");
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    assert_eq!(ok(&a, &["inbox", "--pr-lines"]), "Overlap: 0002 on rules\n");
-    assert_eq!(ok(&b, &["inbox", "--pr-lines"]), "Overlap: 0001 on rules\n");
+    let on = |resource: &str| {
+        replies
+            .iter()
+            .filter(|r| r["resources"] == serde_json::json!([resource]))
+            .count()
+    };
+    assert_eq!(
+        (on("rules"), on("path:rules.txt"), replies.len()),
+        (1, 1, 2),
+        "{replies:?}"
+    );
+    for (run, other) in [(&a, "0002"), (&b, "0001")] {
+        assert_eq!(
+            ok(run, &["inbox", "--pr-lines"]),
+            format!("Overlap: {other} on path:rules.txt\nOverlap: {other} on rules\n")
+        );
+    }
     // A project's resource id needs no `:`: `--resource` names it, a reply's
     // `--on` matches it, and `journal --on` finds it.
     let said = id_of(&a, &["say", "--resource", "rules", "--why", "w", "--json"]);
@@ -660,8 +674,8 @@ fn a_refusal_from_another_clone_is_the_refused_runs_overlap_alone() {
     let a = run(&one, "t1", "0001");
     let b = run(&two, "t2", "0002");
     assert!(commit(&a, "rules.txt", "a\n").status.success());
-    let refused = commit(&b, "rules.txt", "b\n");
-    assert!(!refused.status.success(), "{refused:?}");
+    let waits = commit(&b, "rules.txt", "b\n");
+    assert!(waits.status.success(), "{waits:?}");
     assert_eq!(ok(&b, &["inbox", "--pr-lines"]), "Overlap: 0001 on rules\n");
     assert_eq!(of_kind(&one, "reply"), Vec::<Value>::new());
 }

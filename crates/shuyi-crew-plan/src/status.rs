@@ -203,7 +203,8 @@ pub struct CapLine {
     /// What bound the cap: `agents` (the user's count is the lower) or
     /// `machine`.
     pub bound: String,
-    /// What bound the machine's count: `cores`, `memory` or `disk`.
+    /// What bound the machine's count: `cores`, `memory`, `disk` or
+    /// `commit`.
     pub sessions_bound: String,
 }
 

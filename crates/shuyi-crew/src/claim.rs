@@ -18,8 +18,8 @@ use crate::git;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::store::{
-    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Store, Writer, landed_branches,
-    open_item, open_refusals, open_starts, parent_holder, start_item,
+    Claim, Event, Kind, Locked, Op, Pending, RefAt, SharedRef, Shares, Store, Writer,
+    landed_branches, open_item, open_refusals, open_starts, parent_holder, start_item,
 };
 use shuyi_crew::deadline;
 
@@ -491,9 +491,10 @@ fn capitalized(text: &str) -> String {
 /// run's claims.
 const NEXT_STEPS: &str = "\
 This is not a question for the user. Your next steps:
-  1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
-  2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
-  3. or wait for that run to land, then commit again.";
+  1. go on with what doesn't need it, and commit as you work: no commit is refused for another run's claim, only the landing waits for that run's;
+  2. if the two edits can stand side by side, agree on them with that run and ask it to share: it runs `shuyi-crew claim --share <resource> --with <your item> --ack R<n>`;
+  3. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
+  4. or wait for that run to land, then try again.";
 
 /// The agent's text of a claim refused on `held`: each line, then
 /// `notes` (the sweep's), `release --holder` only for a run the user says
@@ -521,6 +522,12 @@ pub enum ClaimError {
         held: Vec<Held>,
         /// The agent's text, a refusal.
         text: String,
+        /// Those of `held` no open `refused` event named before.
+        fresh: Vec<Held>,
+        /// What was journaled of it, a line a holder.
+        recorded: Vec<String>,
+        /// The call's warnings, which `text` holds too.
+        notes: Vec<String>,
     },
     /// Nothing was claimed, and whether the write may go on is unknown or
     /// no: a push that timed out, a pending claim that never finished, or a
@@ -673,6 +680,196 @@ pub fn claim(
     Ok(done)
 }
 
+/// What a commit's claim did ([`claim_commit`]).
+#[derive(Debug, Default)]
+pub struct Committed {
+    /// What it claimed, and its warnings.
+    pub claimed: Claimed,
+    /// What other runs hold of what it writes: the branch can't land
+    /// before they do.
+    pub waits: Vec<Held>,
+    /// Those of `waits` not said before: once per resource and holder.
+    pub fresh: Vec<Held>,
+    /// The agent's text of `fresh`; empty when there is none.
+    pub text: String,
+}
+
+/// Claims `wanted` for a commit of `branch`, which another run's claim
+/// never refuses (ticket 0151): what others hold is left out and journaled
+/// as a wait, once per resource and holder, and the rest is claimed. What
+/// holds then is the landing, whose own check refuses the branch while the
+/// other run holds it. An error only where [`claim`] can't say what it
+/// claimed.
+pub fn claim_commit(
+    store: &Store,
+    root: &Path,
+    writer: &Writer,
+    worktree: &str,
+    wanted: &[Wanted],
+) -> Result<Committed, ClaimError> {
+    let mut rest = wanted.to_vec();
+    let mut done = Committed::default();
+    let mut recorded = Vec::new();
+    while !rest.is_empty() {
+        match claim(store, root, writer, worktree, &rest) {
+            Ok(claimed) => {
+                done.claimed.new = claimed.new;
+                done.claimed.notes.extend(claimed.notes);
+                break;
+            }
+            Err(ClaimError::Refused {
+                held,
+                fresh,
+                recorded: lines,
+                notes,
+                ..
+            }) => {
+                // An older version's path claim ties to no resource named
+                // now, so nothing is claimed beside it.
+                if held
+                    .iter()
+                    .any(|h| matches!(h.how, How::OlderPathClaim { .. }))
+                {
+                    rest.clear();
+                }
+                // Each refusal names one of `rest` at least, so this ends.
+                rest.retain(|w| held.iter().all(|h| h.resource != w.resource));
+                done.waits.extend(held);
+                done.fresh.extend(fresh);
+                recorded.extend(lines);
+                done.claimed.notes.extend(notes);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if !done.fresh.is_empty() {
+        done.text = wait_text(&done.fresh, &recorded);
+    }
+    Ok(done)
+}
+
+/// The agent's text of a commit that goes ahead on what other runs hold
+/// (ticket 0151): each line, what was `recorded`, what the wait means, and
+/// the next steps.
+fn wait_text(held: &[Held], recorded: &[String]) -> String {
+    let lines: Vec<String> = held.iter().map(Held::line).collect();
+    let recorded: Vec<String> = recorded
+        .iter()
+        .map(|line| format!("Recorded: {line}."))
+        .collect();
+    format!(
+        "the commit goes ahead, and this branch now waits: it writes what another run holds, \
+         so it can't land before that run does:\n{}\n{}\n\
+         This is said once. Go on and commit as you work: only the landing waits.\n\
+         This is not a question for the user. Your next steps:\n  \
+         1. if the two edits can stand side by side, agree on them with that run and ask it to share: it runs `shuyi-crew claim --share <resource> --with <your item> --ack R<n>`, and neither waits for the other;\n  \
+         2. or, once that run has landed, merge main, then land.",
+        lines.join("\n"),
+        recorded.join("\n")
+    )
+}
+
+/// Lets the open run of `item` in on `resource`, which this branch's run
+/// holds (ticket 0151): both hold it from then on, and neither's claim
+/// refuses the other. Only a run of this clone can be let in: a claim's
+/// ref on `origin` names one holder. Its ref stays the sharer's; once that
+/// run lets go, the other's next claim pushes its own. Returns what it
+/// did, a line.
+pub fn share(
+    store: &Store,
+    root: &Path,
+    writer: &Writer,
+    resource: &str,
+    item: &str,
+) -> Result<(String, Vec<String>), String> {
+    let branch = writer.on_branch()?.to_owned();
+    let notes = sweep(store, root, writer)?;
+    let lock = store.lock()?;
+    let events = lock.events()?;
+    let holder = parent_holder(&events, &branch).map_or(branch, |(parent, _)| parent);
+    let mut claims = lock.claims()?;
+    let Some(mine) = claims
+        .claims
+        .iter()
+        .find(|c| c.branch == holder && c.resource == resource)
+        .cloned()
+    else {
+        return Err(refusal::text(&format!(
+            "`{holder}` doesn't hold {resource}, and only a run that holds a resource can \
+             share it: nothing is shared.\n\
+             Ask the run that holds it: `shuyi-crew claim --check <path>` names it."
+        )));
+    };
+    if mine.pending.is_some() {
+        return Err(refusal::text(&format!(
+            "{resource} is being claimed or released by `{holder}` now: nothing is shared.\n\
+             Try again once that is done."
+        )));
+    }
+    let open = open_starts(&events);
+    let peer = open.iter().rev().find_map(|s| match &s.kind {
+        Kind::Start {
+            item: i,
+            worktree,
+            parent: None,
+            ..
+        } if i == item => s.branch.clone().map(|b| (b, worktree.clone())),
+        _ => None,
+    });
+    let Some((with, worktree)) = peer else {
+        return Err(refusal::text(&format!(
+            "{item} has no open run in this clone: nothing is shared.\n\
+             Name the item of a run that is started here: `shuyi-crew status` lists them."
+        )));
+    };
+    if with == holder {
+        return Err(refusal::text(&format!(
+            "{item} is this branch's own item, which holds {resource} already: nothing is \
+             shared.\nName the item of the run to let in."
+        )));
+    }
+    let theirs = claims
+        .claims
+        .iter()
+        .position(|c| c.branch == with && c.resource == resource);
+    if theirs.is_some() && Shares::of(&events).both(resource, &holder, &with) {
+        return Ok((
+            format!("{resource} is shared with {item} (branch `{with}`) already"),
+            notes,
+        ));
+    }
+    let event = lock.append(
+        Kind::Share {
+            resources: vec![resource.to_owned()],
+            holder,
+            with: with.clone(),
+            with_item: item.to_owned(),
+        },
+        writer,
+    )?;
+    match theirs {
+        Some(at) => claims.claims[at].exclusive |= mine.exclusive,
+        None => claims.claims.push(Claim {
+            resource: resource.to_owned(),
+            exclusive: mine.exclusive,
+            branch: with.clone(),
+            worktree,
+            event: event.id.clone(),
+            shared: None,
+            pending: None,
+        }),
+    }
+    lock.write_claims(&claims)?;
+    Ok((
+        format!(
+            "shared {resource} with {item} (branch `{with}`, {}): both hold it, and the \
+             second to land merges main first",
+            event.id
+        ),
+        notes,
+    ))
+}
+
 /// The refusal of a claim another clone's ref refused, under `lock`: its
 /// `refused` event journaled, and the refs its rollback left on `origin`
 /// named (ticket 0016).
@@ -686,8 +883,14 @@ fn refused_on_origin(
 ) -> Result<ClaimError, String> {
     let held = vec![held];
     let journaled = journal_refusals(lock, writer, &lock.events()?, first.item.as_deref(), &held);
-    let text = refused(&held, &journaled, left, &first.holder, &done.notes);
-    Ok(ClaimError::Refused { held, text })
+    let text = refused(&held, &journaled.lines, left, &first.holder, &done.notes);
+    Ok(ClaimError::Refused {
+        held,
+        text,
+        fresh: journaled.fresh,
+        recorded: journaled.lines,
+        notes: done.notes.clone(),
+    })
 }
 
 /// What a claim's first step under the lock left to do.
@@ -746,7 +949,8 @@ fn first_phase(
     let mut claims = lock.claims()?;
     let_go_of_expansions(lock, root, writer, &mut claims, &holder, &mut done.notes)?;
 
-    let mut refusals = held_elsewhere(&claims.claims, wanted, &holder);
+    let shares = Shares::of(&events);
+    let mut refusals = held_elsewhere(&claims.claims, wanted, &holder, &shares);
     for h in &mut refusals {
         h.holder_item = h
             .branch
@@ -762,10 +966,13 @@ fn first_phase(
     }
     if !refusals.is_empty() {
         let journaled = journal_refusals(lock, writer, &events, item.as_deref(), &refusals);
-        let text = refused(&refusals, &journaled, &[], &holder, &done.notes);
+        let text = refused(&refusals, &journaled.lines, &[], &holder, &done.notes);
         return Err(ClaimError::Refused {
             held: refusals,
             text,
+            fresh: journaled.fresh,
+            recorded: journaled.lines,
+            notes: std::mem::take(&mut done.notes),
         });
     }
     if let Some(c) = claims.claims.iter().find(|c| {
@@ -835,7 +1042,9 @@ fn first_phase(
 /// The refs a claim of `new` for `holder` pushes: a ref made for each
 /// exclusive one, and each of the holder's held `claims` whose ref is
 /// local only; an exclusive claim taken while the clone had no `origin`
-/// gets its ref now. Each names `item`, the run's (ticket 0016).
+/// gets its ref now, unless a run it shares the resource with has one,
+/// which speaks for both (ticket 0151). Each names `item`, the run's
+/// (ticket 0016).
 #[expect(
     clippy::type_complexity,
     reason = "the two lists of `ToPush`, which this fills"
@@ -860,12 +1069,21 @@ fn refs_to_push(
             },
         ));
     }
+    let sharers: BTreeSet<String> = claims
+        .iter()
+        .filter(|c| c.branch != holder && c.shared.is_some())
+        .map(|c| c.resource.clone())
+        .collect();
     let mut again = Vec::new();
     for c in claims
         .iter_mut()
         .filter(|c| c.branch == holder && c.pending.is_none())
     {
-        if c.shared.is_none() && c.exclusive && !c.resource.starts_with(PATH) {
+        if c.shared.is_none()
+            && c.exclusive
+            && !c.resource.starts_with(PATH)
+            && !sharers.contains(&c.resource)
+        {
             let name = refs::name(&c.resource);
             let commit = refs::commit_for(root, &name, &c.resource, holder, item)?;
             c.shared = Some(SharedRef {
@@ -886,8 +1104,9 @@ fn refs_to_push(
 /// resource it holds exclusively, which only an older version could claim
 /// (the project's `resources` command may since name that resource
 /// otherwise, so no id here ties the two): until it lets go, no claim is
-/// taken.
-fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held> {
+/// taken. What `shares` says both hold is no hold of the other's (ticket
+/// 0151).
+fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str, shares: &Shares) -> Vec<Held> {
     let mut held: Vec<Held> = claims
         .iter()
         .filter(|c| c.branch != branch && c.exclusive && c.resource.starts_with(PATH))
@@ -907,7 +1126,10 @@ fn held_elsewhere(claims: &[Claim], wanted: &[Wanted], branch: &str) -> Vec<Held
         .collect();
     for w in wanted {
         for c in claims.iter().filter(|c| c.resource == w.resource) {
-            if c.branch != branch && (c.exclusive || w.exclusive) {
+            if c.branch != branch
+                && (c.exclusive || w.exclusive)
+                && !shares.both(&w.resource, branch, &c.branch)
+            {
                 let worktree = c.worktree.clone();
                 held.push(Held {
                     resource: w.resource.clone(),
@@ -1137,6 +1359,14 @@ struct Left {
     why: String,
 }
 
+/// What [`journal_refusals`] did.
+struct Journaled {
+    /// A line a holder.
+    lines: Vec<String>,
+    /// Each held resource no open event named before.
+    fresh: Vec<Held>,
+}
+
 /// The `refused` events of `held`, one per holder (ticket 0016), for each
 /// the line that names it: journaled now, or, when an open one of this
 /// writer's branch already names the holder and every resource (and, in
@@ -1148,16 +1378,19 @@ fn journal_refusals(
     events: &[Event],
     item: Option<&str>,
     held: &[Held],
-) -> Vec<String> {
+) -> Journaled {
     let mut holders: BTreeMap<&str, Vec<&Held>> = BTreeMap::new();
     let mut lines = Vec::new();
+    let mut said_now: Vec<Held> = Vec::new();
     for h in held {
-        match h.branch.as_deref() {
-            Some(b) => holders.entry(b).or_default().push(h),
-            None => lines.push(format!(
+        if let Some(b) = h.branch.as_deref() {
+            holders.entry(b).or_default().push(h);
+        } else {
+            said_now.push(h.clone());
+            lines.push(format!(
                 "not journaled: the holder of {} names no branch that can be read",
                 h.resource
-            )),
+            ));
         }
     }
     let open = open_refusals(events);
@@ -1187,6 +1420,7 @@ fn journal_refusals(
             lines.push(format!("already journaled as {}: {edge}", ids.join(", ")));
             continue;
         }
+        said_now.extend(fresh.iter().map(|h| (*h).clone()));
         let mut resources: Vec<String> = fresh.iter().map(|h| h.resource.clone()).collect();
         resources.dedup();
         let refs: Vec<RefAt> = fresh.iter().filter_map(|h| h.on_origin.clone()).collect();
@@ -1201,7 +1435,10 @@ fn journal_refusals(
             Err(e) => format!("not journaled ({e}): {edge}"),
         });
     }
-    lines
+    Journaled {
+        lines,
+        fresh: said_now,
+    }
 }
 
 /// What `plan` reads of a refusal by `holder`: the edge from its item to
@@ -1963,7 +2200,7 @@ pub fn check(
     claims.retain(|c| !c.pending.is_some_and(|p| p.op == Op::Claim && !p.alive()));
     let open = open_starts(&events);
     let mut held = Vec::new();
-    for mut h in held_elsewhere(&claims, wanted, &holder) {
+    for mut h in held_elsewhere(&claims, wanted, &holder, &Shares::of(&events)) {
         if let (Some(b), Some(worktree)) = (&h.branch, h.how.worktree()) {
             match gone(root, b, worktree) {
                 Ok(Some(_)) => continue,
@@ -2198,8 +2435,9 @@ pub fn land_refusal(held: &[Held]) -> String {
         "this branch changed what another run holds, so nothing lands:\n{}\n\
          `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.\n\
          This is not a question for the user. Your next steps:\n  \
-         1. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;\n  \
-         2. or wait for that run to land, then land again.",
+         1. if the two edits can stand side by side, agree on them with that run and ask it to share: it runs `shuyi-crew claim --share <resource> --with <your item> --ack R<n>`, then land again;\n  \
+         2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;\n  \
+         3. or wait for that run to land, merge main, then land again.",
         lines.join("\n")
     ))
 }
@@ -2381,13 +2619,14 @@ mod tests {
     }
 
     #[test]
-    fn the_refusal_gives_three_safe_steps_and_never_offers_force() {
+    fn the_refusal_gives_safe_steps_and_never_offers_force() {
         let text = refusal(&every_case(false), &["a note".to_owned()]);
         for step in [
             "This is not a question for the user",
-            "1. commit what doesn't need it",
-            "2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem",
-            "3. or wait for that run to land",
+            "1. go on with what doesn't need it, and commit as you work",
+            "ask it to share: it runs `shuyi-crew claim --share <resource> --with <your item>",
+            "3. if your item can't go on without it, report a blocking problem: `shuyi-crew problem",
+            "4. or wait for that run to land",
             "`shuyi-crew release --holder <branch>` is only for a run the user says is abandoned",
         ] {
             assert!(text.contains(step), "{step}: {text}");
@@ -2505,7 +2744,12 @@ mod tests {
             pending: None,
         };
         let wanted = wanted(&["other.txt".to_owned()], None).unwrap_or_else(|e| panic!("{e}"));
-        let lines = held_elsewhere(&[held("path:rules.txt", true)], &wanted, "new");
+        let lines = held_elsewhere(
+            &[held("path:rules.txt", true)],
+            &wanted,
+            "new",
+            &Shares::default(),
+        );
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(
             lines[0]
@@ -2515,11 +2759,21 @@ mod tests {
         // Its own branch, or a `path:` claim that isn't exclusive, refuses
         // nothing.
         assert_eq!(
-            held_elsewhere(&[held("path:rules.txt", true)], &wanted, "old"),
+            held_elsewhere(
+                &[held("path:rules.txt", true)],
+                &wanted,
+                "old",
+                &Shares::default()
+            ),
             Vec::<Held>::new()
         );
         assert_eq!(
-            held_elsewhere(&[held("path:rules.txt", false)], &wanted, "new"),
+            held_elsewhere(
+                &[held("path:rules.txt", false)],
+                &wanted,
+                "new",
+                &Shares::default()
+            ),
             Vec::<Held>::new()
         );
     }
@@ -2542,7 +2796,7 @@ mod tests {
             label: None,
         };
         let how = |c: bool, w: bool| {
-            held_elsewhere(&[held(c)], &[want(w)], "b")
+            held_elsewhere(&[held(c)], &[want(w)], "b", &Shares::default())
                 .into_iter()
                 .map(|h| h.how)
                 .collect::<Vec<How>>()
@@ -2573,7 +2827,7 @@ mod tests {
             ..held(exclusive)
         };
         let how = |c: Claim, w: bool| {
-            held_elsewhere(&[c], &[want(w)], "b")
+            held_elsewhere(&[c], &[want(w)], "b", &Shares::default())
                 .into_iter()
                 .map(|h| h.how)
                 .collect::<Vec<How>>()
@@ -2596,7 +2850,12 @@ mod tests {
         // Its own holder's pending claim refuses nothing: `claim` waits
         // for it instead.
         assert_eq!(
-            held_elsewhere(&[pending(Op::Claim, true)], &[want(true)], "a"),
+            held_elsewhere(
+                &[pending(Op::Claim, true)],
+                &[want(true)],
+                "a",
+                &Shares::default()
+            ),
             Vec::<Held>::new()
         );
     }

@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0151 — An exclusive claim holds a landing, not a commit
@@ -82,15 +82,15 @@ None.
 
 ## Acceptance criteria
 
-- [ ] On a branch that wrote an exclusive resource another run holds,
+- [x] On a branch that wrote an exclusive resource another run holds,
       a commit of other paths is made, and so is a commit of that
       resource, with the wait journaled once (tests).
-- [ ] `land` still refuses that branch while the other run holds the
+- [x] `land` still refuses that branch while the other run holds the
       resource unshared (a test).
-- [ ] After the holder shares it with that run, both commit and both
+- [x] After the holder shares it with that run, both commit and both
       land, the second after merging `main` (a test).
-- [ ] A run that doesn't hold a resource can't share it (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] A run that doesn't hold a resource can't share it (a test).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -98,11 +98,34 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Done: `claim --staged` and the commit's hook refuse no commit for another
+run's claim. They claim what is free, journal the rest as a `refused`
+event (as before, one a holder) and say the wait once, while that event
+is open. `land`'s check is unchanged but for sharing. `claim --share
+<resource> --with <item> --ack R<n>` lets another open run of the clone
+in, journaled as a new kind, `share`.
+
+- An agent's own `claim <path>` and the check before an edit are refused
+  as before, with new next steps: Scope names commits, and nothing is
+  written yet there that could be lost. A share lifts both.
+- Two things still refuse a commit: a claim that can't say what it
+  claimed (a push that timed out, 0024) and an unanswered concern (3730).
+- Who shares what is read from the journal, not from `claims.ron`: an
+  older build in another worktree rewrites that file and would drop a new
+  field, and a raised version would stop it.
+- A run in another clone can't be let in: a claim's ref on `origin` names
+  one holder. The ref stays the first holder's, and the other run's next
+  claim pushes its own once that one lets go.
+- With `--staged --json`, a commit that waits is `ok: true`, its `refused`
+  listing what it waits for.
+- Beyond `Touches:`: `live.rs` (the call), `address.rs` and `work.rs` (the
+  `share` reaches the inbox of the run let in), `tests/live.rs`,
+  `tests/deadline.rs`, `tests/land.rs`, `tests/work.rs`, `docs/land.md` and
+  `docs/studio-hooks.md`.
+
+Coordinated: told 0097, 0167 and 0220 before the first edit, and of the
+files beyond `Touches:`; 3752 had no session handle.
+Coordinated: 0167 (each adds its own lines to `address.rs` and `work.rs`;
+no shared piece, so no order).
+
+Follow-ups: none
