@@ -166,4 +166,4 @@ its own bound over `target/tmp`): `hosted-<hash> <test> --exact
 After those runs only the helper's test changed: its bound is a tenth of
 `HANG`, not 5 s (0070), and its last watcher ends by itself.
 
-Follow-ups: none
+Follow-ups: 0235 (the slow hook test races the stop of its push on a loaded machine)
