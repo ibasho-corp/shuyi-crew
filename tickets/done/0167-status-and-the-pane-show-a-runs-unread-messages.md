@@ -36,7 +36,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/address.rs`, `docs/status.md`, `docs/messages.md`, `crates/shuyi-crew/tests/work.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `changelog/0167.md`
+**Touches:** `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/address.rs`, `docs/status.md`, `docs/messages.md`, `crates/shuyi-crew/tests/work.rs`, `crates/shuyi-crew-plan/src/status.rs`, `crates/shuyi-crew-plan/src/pane.rs`, `crates/shuyi-crew-plan/src/lib.rs`, `crates/shuyi-crew/schemas/status.v1.json`, `crates/shuyi-crew/schemas/status-pane.v1.json`, `crates/shuyi-crew/src/kept.rs`, `crates/shuyi-crew/tests/status.rs`, `changelog/0167.md`
 
 **In:**
 - `status` (text and `--json`) for the worktree's run: its unread
@@ -90,6 +90,11 @@ Choices a reader wouldn't expect:
 - The pane runs no project command, and addressing needs each run's
   footprint. So a command that reads one for addressing keeps it under the
   store's `inbox/footprints/`, and the pane reads that copy.
+- `status` now reads its worktree's branch, one more git process. Its limit
+  of 3 (0196) stands: `kept.rs` asks for the root only when it has a kept
+  worktree to show.
+- What the watcher and the claims write to a run (a conflict, a refusal, a
+  first claim) counts as unread too, as in `inbox`.
 
 Coordinated: told 0097, 0151 and 0220 before the first edit; 3752 (its
 start in the journal has no session handle) unreachable.
