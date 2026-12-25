@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
-use shuyi_crew::answers::{self, GraphV1};
+use shuyi_crew::answers::{self, Footprint, GraphV1};
 use shuyi_crew::secret;
 use shuyi_crew_plan::{InboxLine, Thread, ThreadRow};
 
@@ -501,14 +501,7 @@ impl<'a> Here<'a> {
             return p.clone();
         }
         let p = match crate::plan::footprint(self.root, &self.commands.footprint, item) {
-            Ok(fp) => {
-                let p = Predicted {
-                    paths: fp.paths.into_iter().map(|p| p.path).collect(),
-                    resources: fp.resources.into_iter().map(|r| r.id).collect(),
-                };
-                self.keep(item, &p);
-                p
-            }
+            Ok(fp) => predicted_of(&fp),
             Err(e) => {
                 eprintln!("shuyi-crew: {item}'s footprint is read as empty: {e}");
                 Predicted::default()
@@ -518,28 +511,6 @@ impl<'a> Here<'a> {
             .borrow_mut()
             .insert(item.to_owned(), p.clone());
         p
-    }
-
-    /// Keeps `item`'s footprint for the pane, which runs no project
-    /// command ([`talks`]). One not written leaves the pane an older one.
-    fn keep(&self, item: &str, p: &Predicted) {
-        if kept_footprint(&self.store, item).as_ref() == Some(p) {
-            return;
-        }
-        let file = kept_file(&self.store, item);
-        let new = file.with_extension(format!("{}.new", std::process::id()));
-        let text = json!({ "item": item, "paths": p.paths, "resources": p.resources }).to_string();
-        let written = file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&new, text))
-            .and_then(|()| std::fs::rename(&new, &file));
-        if let Err(e) = written {
-            let _ = std::fs::remove_file(&new);
-            eprintln!(
-                "shuyi-crew: warning: the pane's copy of {item}'s footprint isn't written: {e}"
-            );
-        }
     }
 
     /// The project's open items, when it names a `graph` command.
@@ -799,6 +770,41 @@ fn unread_of<'e>(
         .collect()
 }
 
+/// What the footprint `fp` predicts, as addressing reads it.
+fn predicted_of(fp: &Footprint) -> Predicted {
+    Predicted {
+        paths: fp.paths.iter().map(|p| p.path.clone()).collect(),
+        resources: fp.resources.iter().map(|r| r.id.clone()).collect(),
+    }
+}
+
+/// Keeps `item`'s footprint `fp`, just read in `root`, for the pane, which
+/// runs no project command ([`talks`]). A copy that can't be written is a
+/// warning: the pane reads an older one.
+pub fn keep_footprint(root: &Path, item: &str, fp: &Footprint) {
+    let p = predicted_of(fp);
+    let write = || -> Result<(), String> {
+        let store = Store::open(root)?;
+        if kept_footprint(&store, item).as_ref() == Some(&p) {
+            return Ok(());
+        }
+        let file = kept_file(&store, item);
+        let new = file.with_extension(format!("{}.new", std::process::id()));
+        let text = json!({ "item": item, "paths": p.paths, "resources": p.resources }).to_string();
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&new, text))
+            .and_then(|()| std::fs::rename(&new, &file))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&new);
+                format!("{}: {e}", file.display())
+            })
+    };
+    if let Err(e) = write() {
+        eprintln!("shuyi-crew: warning: the pane's copy of {item}'s footprint isn't written: {e}");
+    }
+}
+
 /// The file of `item`'s kept footprint.
 fn kept_file(store: &Store, item: &str) -> PathBuf {
     let dir = store.dir().join("inbox").join("footprints");
@@ -859,8 +865,8 @@ pub fn mail(
 
 /// Each pair of live runs with unread messages between them, by their
 /// items, for the pane (ticket 0167): from the store alone, each run's
-/// footprint as a command last read it. A message's writer reads each
-/// live run's to say whom it reaches, so one said is counted.
+/// footprint as a command last read it: `plan` and `announce` before it
+/// starts, and each message's writer, to say whom it reaches.
 pub fn talks(store: &Store, events: &[Event]) -> Vec<Thread> {
     let runs = started(events);
     let mut pairs: BTreeMap<[String; 2], u32> = BTreeMap::new();

@@ -763,9 +763,12 @@ fn status_and_the_pane_show_the_unread_messages_until_they_are_read() {
     assert_eq!(threads(), json!([]));
 
     // Two unread events, in one thread, from a: the intent reaches b by its
-    // footprint alone, which the pane reads with no project command.
+    // footprint alone. The pane runs no project command: its copy is the
+    // one a's `say` kept.
+    forget_footprints(&main);
     let intent = id_of(&a, &["say", "shared.rs", "--why", "w", "--json"]);
     ok(&a, &["post", "--re", &intent, "--to", "t2", "half way"]);
+    assert_eq!(threads(), json!([{"runs": ["0001", "0002"], "unread": 2}]));
     let row = json!({"ref": format!("journal:{intent}"), "run": "t1", "item": "0001", "unread": 2});
     assert_eq!(
         status(&b)["inbox"],
@@ -793,4 +796,28 @@ fn status_and_the_pane_show_the_unread_messages_until_they_are_read() {
     assert_eq!(threads(), json!([{"runs": ["0001", "0002"], "unread": 1}]));
     ok(&a, &["inbox"]);
     assert_eq!(threads(), json!([]));
+}
+
+/// Removes the footprints kept for the pane.
+fn forget_footprints(main: &Path) {
+    let kept = main.join(".git/shuyi-crew/inbox/footprints");
+    fs::remove_dir_all(&kept).unwrap_or_else(|e| panic!("{}: {e}", kept.display()));
+}
+
+/// Ticket 0167: a first claim is on the pane once the run it reaches has
+/// announced itself, before that run reads or says anything: the claimer's
+/// hook reads its own footprint alone.
+#[test]
+fn a_first_claim_is_on_the_pane_of_a_run_that_only_announced() {
+    let main = folder("claimed/repo");
+    project(&main, &[("0001", &["a.rs"]), ("0002", &["shared.rs"])]);
+    let a = run(&main, "t1", "0001");
+    let b = run(&main, "t2", "0002");
+    ok(&b, &["announce", "0002", "--json"]);
+    assert!(commit(&a, "shared.rs", "two\n").status.success());
+    let pane = ok_json(&main, &["status", "--pane", "--json"]);
+    assert_eq!(
+        pane["threads"],
+        json!([{"runs": ["0001", "0002"], "unread": 1}])
+    );
 }

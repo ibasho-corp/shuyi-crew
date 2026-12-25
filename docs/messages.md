@@ -119,9 +119,12 @@ every step.
 thread and the other run in it, and the pane's snapshot has each pair of
 live runs with its unread count ([`status.md`](status.md), ticket 0167).
 All three read the marks through one function. The pane runs no project
-command, so a command that reads an item's footprint for addressing
-keeps it in `inbox/footprints/` for the pane; a message's writer reads
-every live run's, so the pane counts each message said.
+command, so every command that reads an item's footprint (`plan` and
+`announce` before a run starts, a message's writer for every live run)
+keeps a copy in `inbox/footprints/`, and the pane reads that. Where a
+footprint can't be read or its copy can't be written, the command warns,
+and the pane goes by the older copy, or by none: it may then miss what
+only the footprint addresses, which `inbox` and `status` still count.
 
 ## The commit guard: a concern holds a commit
 
