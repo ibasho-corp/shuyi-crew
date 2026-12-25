@@ -133,11 +133,13 @@ it at once: 12 processes outlived the stop. The race of the ticket's
 points 1 to 4 is real as well, and either gives CI's hang.
 
 **Done:**
-- `deadline::stop` holds each process it finds (`SIGSTOP`), so it starts
-  nothing more and still names its children's parent, and looks until two
-  looks find no other; then it kills them all. Windows has no such hold:
-  there each is killed as it is found, and an ended parent's id still
-  finds its children. Every caller gets it: a call past its deadline, a
+- On Linux `deadline::stop` holds each process it finds (`SIGSTOP`), so it
+  starts nothing more and still names its children's parent, and looks
+  until two looks find no other; then it kills them all. Windows has no
+  such hold: there each is killed as it is found, and an ended parent's id
+  still finds its children. On macOS the hold ended the caller by `SIGHUP`
+  in CI, so there each is killed as it is found too, and one started just
+  as its parent is killed is still missed (0237). Every caller gets it: a call past its deadline, a
   project command, a listener. It is here and not in `live.rs` or
   `hosted.rs`, as the Scope guessed, because the fault is in `stop`.
 - The test changes a verdict only after the look before it was read, runs
@@ -151,7 +153,7 @@ points 1 to 4 is real as well, and either gives CI's hang.
   starts, so nothing said after it can be found without its wake.
 
 Guard: `deadline.rs`'s `what_a_child_starts_while_it_is_stopped_is_stopped_too`
-(fails on the old `stop`), and `tests/hosted.rs`'s
+(Linux; fails on the old `stop`), and `tests/hosted.rs`'s
 `a_wait_for_listeners_that_cant_come_fails_at_once_and_says_what_it_saw`.
 
 **The runs under load** on Linux, copies side by side beside 48 busy
@@ -166,4 +168,5 @@ its own bound over `target/tmp`): `hosted-<hash> <test> --exact
 After those runs only the helper's test changed: its bound is a tenth of
 `HANG`, not 5 s (0070), and its last watcher ends by itself.
 
-Follow-ups: 0235 (the slow hook test races the stop of its push on a loaded machine)
+Follow-ups: 0235 (the slow hook test races the stop of its push on a loaded machine);
+0237 (the same miss of `stop`, still open on macOS)

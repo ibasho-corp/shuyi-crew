@@ -286,16 +286,27 @@ fn ended(
 /// How long a stop looks for what its child still starts.
 const HOLDING: Duration = Duration::from_secs(10);
 
+/// What a stop sends each process as it finds it. Only Linux holds one
+/// first: on macOS a held process whose parent is then killed has the
+/// system hang up (`SIGHUP`) its whole process group, this process with it.
+const FOUND: sysinfo::Signal = if cfg!(target_os = "linux") {
+    sysinfo::Signal::Stop
+} else {
+    sysinfo::Signal::Kill
+};
+
 /// Stops `child` and every process it started, so none holds its pipes or
 /// a remote's connection after it: the processes whose parent chain leads
 /// to it, then the child itself, which is then reaped.
 ///
 /// One look at the process table misses what is started just after it, and
 /// once its parent is killed nothing on Unix says whose it was (ticket
-/// 0224). So each process found is first held (`SIGSTOP`), which starts
-/// nothing more and is still a parent, and the table is read until two
-/// looks find no other. Windows has no such hold, and there an ended
-/// process's id still names it as a parent: each is killed as it is found.
+/// 0224). So on Linux each process found is first held (`SIGSTOP`), which
+/// starts nothing more and is still a parent, and the table is read until
+/// two looks find no other. Elsewhere each is killed as it is found
+/// ([`FOUND`]). On Windows an ended process's id still names it as a
+/// parent; on macOS one started just as its parent is killed is missed
+/// (ticket 0237).
 pub fn stop(child: &mut Child) {
     let (root, me) = (child.id(), std::process::id());
     let end = Instant::now() + HOLDING;
@@ -313,7 +324,7 @@ pub fn stop(child: &mut Child) {
         if known.0.len() == held {
             quiet += 1;
         } else {
-            signal(&known.0[held..], sysinfo::Signal::Stop);
+            signal(&known.0[held..], FOUND);
             held = known.0.len();
             quiet = 0;
         }
@@ -347,8 +358,7 @@ fn process_table() -> Vec<Proc> {
 }
 
 /// Sends `signal` to each process of `procs`, its id and its start; one
-/// whose id another process has by now is left alone. A signal the platform
-/// doesn't have kills.
+/// whose id another process has by now is left alone.
 fn signal(procs: &[(u32, u64)], signal: sysinfo::Signal) {
     let Ok(mut system) = sysinfo::System::new() else {
         return;
@@ -361,9 +371,8 @@ fn signal(procs: &[(u32, u64)], signal: sysinfo::Signal) {
     for (pid, started) in procs {
         if let Some(now) = system.process(sysinfo::Pid::from_u32(*pid))
             && now.start_time() == *started
-            && now.kill_with(signal).is_none()
         {
-            now.kill();
+            now.kill_with(signal);
         }
     }
 }
@@ -1122,7 +1131,7 @@ mod tests {
     // Guard of ticket 0224: what a child starts while it is being stopped
     // is stopped too. This one starts a process every few milliseconds, each
     // of which would write a line a second later.
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn what_a_child_starts_while_it_is_stopped_is_stopped_too() {
         let dir = std::env::temp_dir().join(format!("shuyi-crew-stop-{}", std::process::id()));
