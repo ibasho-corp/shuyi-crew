@@ -81,7 +81,7 @@ impl Fixture {
         let main = root.join("repo");
         fs::create_dir_all(main.join("tickets")).unwrap_or_else(|e| panic!("{e}"));
         let ron = "(\n    version: 1,\n    commands: (\n        items: \"echo 0001\",\n        \
-                   footprint: \"echo {\\\"paths\\\":[],\\\"resources\\\":[]} {id}\",\n        \
+                   footprint: \"git footprint-of {id}\",\n        \
                    conflicts: \"x {ids}\",\n        checks: [],\n    ),\n    \
                    context: Some((amend: Some(\"git amend-item {id} {event}\"))),\n    \
                    land: (to: LocalMain),\n)\n";
@@ -95,6 +95,10 @@ impl Fixture {
             ("commit.gpgsign", "false"),
             ("core.autocrlf", "false"),
             ("alias.amend-item", AMEND),
+            (
+                "alias.footprint-of",
+                "!f() { echo '{\"paths\":[],\"resources\":[]}'; }; f",
+            ),
         ] {
             git(&main, &["config", key, value]);
         }

@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 /// ([`crate::conduct::worker_brief`]), and `charter` and `status`, which
 /// its refusals and the hand-off after a compaction send it to. A test
 /// reads the brief and fails on one this list lacks.
-pub const CREW: [&str; 9] = [
-    "context", "announce", "journal", "problem", "report", "sign-off", "land", "status", "charter",
+pub const CREW: [&str; 10] = [
+    "context", "announce", "journal", "problem", "scope", "report", "sign-off", "land", "status",
+    "charter",
 ];
 
 /// Git on the worker's own branch: each acts on the branch its worktree

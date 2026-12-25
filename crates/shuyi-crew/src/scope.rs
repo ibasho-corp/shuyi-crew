@@ -46,15 +46,18 @@ pub const HELP: &str = "\
                                   user typed in this chat since <item>
                                   started; <text> is a whole prompt or a
                                   whole paragraph of it, as typed, else
-                                  refused (exit 3). Prints E<n> and the line
-                                  to send the worker (docs/scope.md)
+                                  refused (exit 3), and never a secret value
+                                  or a file's contents. Prints E<n> and the
+                                  line to send the worker (docs/scope.md)
   shuyi-crew scope accept <item> E<n>
                                   the worker's: write the words into the
                                   ticket's Scope here, by `context.amend`,
                                   and journal that the item takes them
   shuyi-crew scope decline <item> E<n> --reason touches|size|green --why <text>
                                   the worker's: journal that it doesn't, and
-                                  why; the change becomes a ticket of its own
+                                  why, never a secret value or a file's
+                                  contents; the change becomes a ticket of
+                                  its own
 ";
 
 /// Why a worker may decline an amendment.

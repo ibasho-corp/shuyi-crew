@@ -98,7 +98,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/scope.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/context.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/scope.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/hooks/claude-code.json`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/scope.md`, `docs/studio-hooks.md`
+**Touches:** `crates/shuyi-crew/src/scope.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/context.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/scope.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/hooks/claude-code.json`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/scope.md`, `docs/studio-hooks.md`, `crates/shuyi-crew/src/allowlist.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/usage.rs`, `crates/shuyi-crew/src/watch.rs`, `xtask/src/main.rs`, `xtask/src/tickets.rs`, `xtask/tests/tickets.rs`, `shuyi-crew.ron`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `changelog/0158.md`
 
 **In:**
 - The hook: `shuyi-crew hook claude-code UserPromptSubmit` records the
@@ -212,6 +212,62 @@ None.
 - The schema test for the three new events, and the brief's golden.
 
 **Estimated size:** about 500 lines of shipping code.
+
+## Progress
+
+**State.** The code, tests, docs, skill lines and changelog are written and
+committed; `origin/main` with 0220 and 0223 is merged in. The branch is
+claimed on origin at its start commit; the later commits are local.
+
+**What makes the words the user's** (`docs/scope.md`). The ticket's first
+fact is false (problem E4206): Claude Code runs `UserPromptSubmit` for
+another session's message, a sub-agent's report and a scheduled task too,
+and 2.1.353's input has no field telling them apart. The row in the
+transcript that input names does (`origin.kind`, `hostSaysNotTyped`), so
+`scope amend` checks the digest and that row, and that its caller is the
+session that last ran `step`. What it can't check, it refuses.
+
+**Checks.** On the start commit all of rule 9 passed, though sources were
+edited while it ran. On the merged code `cargo xtask crew` and clippy
+passed, and of a partial test run (594 tests, not the whole suite) 3
+failed, 591 had finished when last read, 3 in `hook` and `land` still ran:
+- `every_command_the_brief_names_is_on_the_list`: `scope` was not in
+  `allowlist::CREW`;
+- `every_free_text_writer_says_never_a_secret`: the help of `scope amend`
+  and `scope decline`;
+- `a_paragraph_the_user_typed_is_journaled_read_and_taken_into_the_ticket`:
+  the fixture's footprint command printed no valid JSON.
+
+Each has a fix in the last commit, **not compiled or tested**: Nick asked,
+through the conductor, that no build, test or stress run start until the
+conductor says to go on. A stress run needs Nick's yes, at most 8 copies.
+Timing failures from that hour are to be read with caution.
+
+**Next**, once the conductor says to go on:
+1. `cargo fmt --all`, `cargo xtask crew`, then all of rule 9.
+2. Check the acceptance criteria one by one and tick them; write the
+   completion notes and `Follow-ups:`, then `cargo xtask ticket done 0158`.
+3. Report, land, pull request and its checks, as the brief says.
+
+**Not verified:** a live prompt in the desktop app end to end; whether the
+hook fires for a prompt typed while a turn runs, and its row's shape (a
+mismatch only refuses); that `CLAUDE_CODE_SESSION_ID` is the hook's
+`session_id` (seen only to be the parent session's id). Auto mode refused
+reading the user's own transcripts to check: don't; use fixtures.
+
+**Coordination** (for the pull request's body):
+- Coordinated: told 0097 (`afc1f6d686cd048fa`), 0167
+  (`a5a666188a4c0eeee`), 0223 (`a9ed8b17d379b46af`) and 0224
+  (`a9d07057ae403e2cb`) before the first edit.
+- Coordinated: 3752 (its start in the journal has no session handle)
+  unreachable; the brief says to try it once more. It may hold
+  `journal-schema`, which stops a landing.
+- 0097 edits `harness.rs`, `conduct.rs`, the conduct skill,
+  `worker-brief.md` and `journal-events.md` too: no order, the second to
+  land merges `origin/main` and runs `xtask/tests/skills.rs`.
+- 0147 (`ab2ad917212faa7b9`) adds `commands.done` and `tickets done`
+  beside `context.amend` and `tickets amend`, in the same files: no order.
+- One inbox message was unread (`shuyi-crew inbox`).
 
 ## Completion notes
 
