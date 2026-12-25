@@ -393,7 +393,7 @@ fn item_is_the_tickets_text_and_each_acceptance_box() {
         answer.value,
         json!({
             "title": "Say \"hello\" twice",
-            "text": "## Context\n\nWhy.\n\n```text\n## Not a heading\n```\n\n\
+            "text": "## Context\n\nWhy.\n\n````text\n```\n## Not a heading\n````\n\n\
                      ## Scope\n\n**Touches:** `docs/live-state.md`\n\n\
                      ## Implementation steps\n\n1. Do it.\n\n\
                      ## Acceptance criteria\n\nA line of its own.\n\n\
@@ -465,7 +465,7 @@ fn an_amendment_goes_into_the_scope_once_and_no_line_of_it_is_a_heading() {
         .find(|n| n.to_string_lossy().starts_with("0001-"))
         .unwrap_or_else(|| panic!("no 0001"));
     let text = "---\nid: \"0001\"\ntitle: A\nstatus: in-progress\n---\n\n## Context\n\nc\n\n\
-                ## Scope\n\n**Touches:** `a.rs`\n\n```text\n~~~\n## not a heading\n**Amended (E7):**\n```\n\n\
+                ## Scope\n\n**Touches:** `a.rs`\n\n````text\n~~~\n```\n## not a heading\n**Amended (E7):**\n````\n\n\
                 ## Acceptance criteria\n\n- [ ] b\n";
     for crlf in [false, true] {
         let given = if crlf {

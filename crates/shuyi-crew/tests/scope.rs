@@ -429,6 +429,25 @@ fn an_answer_waits_for_no_other_and_never_crosses_one() {
     assert_eq!(f.scope()["amendments"][0]["state"], "accepted");
 }
 
+/// The branch is read again after the project's command: one that leaves
+/// the item's branch gets no acceptance journaled for it.
+#[test]
+fn a_command_that_leaves_the_items_branch_accepts_nothing() {
+    let f = Fixture::started("moved");
+    f.typed(MAIN, PROMPT);
+    let event = f.amended();
+    let leaves = "!f() { git switch --quiet -c elsewhere; }; f";
+    git(&f.main, &["config", "alias.amend-item", leaves]);
+    let out = crew(&f.worker, None, &["scope", "accept", "0001", &event], "");
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        text(&out.stderr).contains("no open start on this branch, `elsewhere`"),
+        "{out:?}"
+    );
+    assert_eq!(f.of_kind("scope-accepted"), Vec::<Value>::new());
+    assert_eq!(f.scope()["amendments"][0]["state"], "open");
+}
+
 #[test]
 fn the_hooks_record_holds_no_text_of_a_prompt() {
     let f = Fixture::started("digests");

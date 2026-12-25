@@ -701,18 +701,24 @@ fn digests(prompt: &str) -> (Option<String>, BTreeSet<String>) {
 /// the user only pasted, which may be anyone's words. A block that isn't
 /// closed takes the rest with it.
 fn typed_part(prompt: &str) -> String {
+    typed_part_counted(prompt).0
+}
+
+/// [`typed_part`], and how many `<` it looked at: each at most once, so a
+/// long prompt is read in the few seconds the hook has.
+fn typed_part_counted(prompt: &str) -> (String, usize) {
     const BLOCKS: [&str; 4] = [
         "system-reminder",
         "pasted_content",
         "ide_selection",
         "ide_opened_file",
     ];
+    let mut looked = 0;
     let mut out = String::new();
     let mut rest = prompt;
     loop {
-        // One look at each `<`, so a long prompt takes no longer than its
-        // length: the hook has a few seconds.
         let next = rest.match_indices('<').find_map(|(at, _)| {
+            looked += 1;
             let opens = |tag: &&&str| {
                 rest[at + 1..]
                     .strip_prefix(**tag)
@@ -722,14 +728,14 @@ fn typed_part(prompt: &str) -> String {
         });
         let Some((at, tag)) = next else {
             out.push_str(rest);
-            return out;
+            return (out, looked);
         };
         out.push_str(&rest[..at]);
         // A paragraph never runs across a block taken out.
         out.push_str("\n\n");
         let block = &rest[at + 1 + tag.len()..];
         let Some(end) = block.find('>') else {
-            return out;
+            return (out, looked);
         };
         let (attributes, body) = (&block[..end], &block[end + 1..]);
         // A paste's end carries its start's id, so pasted text can't close
@@ -743,7 +749,7 @@ fn typed_part(prompt: &str) -> String {
             body.find(&format!("</{tag}>"))
         };
         let Some(closed) = closed else {
-            return out;
+            return (out, looked);
         };
         rest = body[closed..].split_once('>').map_or("", |(_, r)| r);
     }
@@ -795,6 +801,18 @@ mod tests {
             "<pasted_content>\nx\n</pasted_content>\n\nadd f\n</pasted_content>",
             "add f"
         ));
+    }
+
+    /// Work, not time: a search of the rest for each kind of block, at each
+    /// block, looks at far more.
+    #[test]
+    fn a_prompt_of_many_blocks_is_read_in_one_pass() {
+        for blocks in [10, 1000] {
+            let mut prompt = "<system-reminder>x</system-reminder>\n".repeat(blocks);
+            prompt.push_str("make it blue");
+            let (typed, looked) = typed_part_counted(&prompt);
+            assert_eq!((typed.trim(), looked), ("make it blue", blocks));
+        }
     }
 
     #[test]

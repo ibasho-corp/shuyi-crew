@@ -552,9 +552,8 @@ pub fn amend(tickets: &Path, id: &str, event: &str, words: &str) -> Result<Strin
     let mut inside = false;
     let mut fence: Option<&str> = None;
     for line in text.split_inclusive('\n') {
-        let start = line.trim_start();
         if let Some(open) = fence {
-            if start.starts_with(open) {
+            if closes(line, open) {
                 fence = None;
             }
         } else if line.starts_with("## ") {
@@ -566,7 +565,7 @@ pub fn amend(tickets: &Path, id: &str, event: &str, words: &str) -> Result<Strin
         } else if inside && line.trim_end() == label {
             return Ok(format!("{} has {event} already", ticket.name));
         } else {
-            fence = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+            fence = fence_of(line);
         }
         at += line.len();
     }
@@ -591,22 +590,39 @@ pub fn amend(tickets: &Path, id: &str, event: &str, words: &str) -> Result<Strin
     Ok(format!("{}: {event} is in its Scope", ticket.name))
 }
 
+/// The code fence `line` opens: its run of three or more backticks or
+/// tildes. One backtick later in the line makes it inline code.
+fn fence_of(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    ['`', '~'].into_iter().find_map(|mark| {
+        let rest = line.trim_start_matches(mark);
+        let run = &line[..line.len() - rest.len()];
+        (run.len() >= 3 && !(mark == '`' && rest.contains('`'))).then_some(run)
+    })
+}
+
+/// Whether `line` closes the fence `open`: nothing but its mark, at least
+/// as many times.
+fn closes(line: &str, open: &str) -> bool {
+    let line = line.trim();
+    line.starts_with(open) && line.trim_matches(|c| open.starts_with(c)).is_empty()
+}
+
 /// The `## ` sections of a ticket's body, in order, each its heading and
 /// its lines. A `## ` line inside a fenced code block is no heading.
 fn sections(body: &str) -> Vec<(&str, Vec<&str>)> {
     let mut found: Vec<(&str, Vec<&str>)> = Vec::new();
     let mut fence: Option<&str> = None;
     for line in body.lines() {
-        let start = line.trim_start();
         if let Some(open) = fence {
-            if start.starts_with(open) {
+            if closes(line, open) {
                 fence = None;
             }
         } else if let Some(heading) = line.strip_prefix("## ") {
             found.push((heading.trim(), Vec::new()));
             continue;
         } else {
-            fence = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+            fence = fence_of(line);
         }
         if let Some((_, lines)) = found.last_mut() {
             lines.push(line);
