@@ -548,6 +548,9 @@ mod prompt_tests {
             // journal, and answers its course's runs.
             "before your first edit of the item's files: `shuyi-crew announce 0007 --json`",
             "Answer an `[shuyi-intent]` from a run of your course",
+            // Ticket 0158: the user's scope change comes by the journal.
+            "On a `[shuyi-scope]` line, run `shuyi-crew scope 0007`",
+            "typed in the conductor's chat, never here",
         ] {
             assert!(prompt.contains(want), "no `{want}` in:\n{prompt}");
         }

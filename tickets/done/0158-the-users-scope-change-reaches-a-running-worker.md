@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0158 — The user's scope change reaches a running worker
@@ -173,32 +173,32 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A fixture course with a started item: after the hook records a
+- [x] A fixture course with a started item: after the hook records a
       prompt, `scope amend` with one of its paragraphs writes
       `scope-amended` with those words; `scope <item>` shows it open;
       `scope accept` writes the `**Amended (E<n>):**` line into the
       ticket and journals `scope-accepted` (a test).
-- [ ] An unjournaled relay is refused: `scope amend` with words no
+- [x] An unjournaled relay is refused: `scope amend` with words no
       recorded prompt holds exits 3 and writes no event, and `scope
       <item>` for an item that only received a `[shuyi-scope]` line
       naming an event that doesn't exist prints no amendment (a test).
-- [ ] The same words recorded in another session than the conductor's,
+- [x] The same words recorded in another session than the conductor's,
       or before the item's start, are refused (a test).
-- [ ] `scope decline <item> E<n> --reason size --why <text>` journals
+- [x] `scope decline <item> E<n> --reason size --why <text>` journals
       `scope-declined` with the reason, and `scope <item>` shows it
       declined for size; a decline with no reason, or one outside the
       three, is refused (a test).
-- [ ] The hook exits 0 and writes nothing in a repository without a
+- [x] The hook exits 0 and writes nothing in a repository without a
       `shuyi-crew.ron`, and exits 0 on an input it cannot read (a test).
-- [ ] The hook's record holds digests and no prompt text (a test that
+- [x] The hook's record holds digests and no prompt text (a test that
       greps the store for the prompt's words).
-- [ ] The data line, the worker's brief and `context <item>` name the
+- [x] The data line, the worker's brief and `context <item>` name the
       amendment as the user's route, and the brief's golden shows it.
-- [ ] No line of the conduct skill, the worker's brief or `work-ticket`
+- [x] No line of the conduct skill, the worker's brief or `work-ticket`
       asks the user to open or speak to a worker's session for a scope
       change: the main chat is the only route (Nick's words above), and
       the conduct skill says so.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -213,69 +213,34 @@ None.
 
 **Estimated size:** about 500 lines of shipping code.
 
-## Progress
-
-**State.** The code, tests, docs, skill lines and changelog are written and
-committed; `origin/main` with 0220 and 0223 is merged in. The branch is
-claimed on origin at its start commit; the later commits are local.
-
-**What makes the words the user's** (`docs/scope.md`). The ticket's first
-fact is false (problem E4206): Claude Code runs `UserPromptSubmit` for
-another session's message, a sub-agent's report and a scheduled task too,
-and 2.1.353's input has no field telling them apart. The row in the
-transcript that input names does (`origin.kind`, `hostSaysNotTyped`), so
-`scope amend` checks the digest and that row, and that its caller is the
-session that last ran `step`. What it can't check, it refuses.
-
-**Checks.** On the start commit all of rule 9 passed, though sources were
-edited while it ran. On the merged code `cargo xtask crew` and clippy
-passed, and of a partial test run (594 tests, not the whole suite) 591
-passed and 3 failed:
-- `every_command_the_brief_names_is_on_the_list`: `scope` was not in
-  `allowlist::CREW`;
-- `every_free_text_writer_says_never_a_secret`: the help of `scope amend`
-  and `scope decline`;
-- `a_paragraph_the_user_typed_is_journaled_read_and_taken_into_the_ticket`:
-  the fixture's footprint command printed no valid JSON.
-
-Each has a fix in the last commit, **not compiled or tested**: Nick asked,
-through the conductor, that no build, test or stress run start until the
-conductor says to go on. A stress run needs Nick's yes, at most 8 copies.
-Timing failures from that hour are to be read with caution.
-
-**Next**, once the conductor says to go on:
-1. `cargo fmt --all`, `cargo xtask crew`, then all of rule 9.
-2. Check the acceptance criteria one by one and tick them; write the
-   completion notes and `Follow-ups:`, then `cargo xtask ticket done 0158`.
-3. Report, land, pull request and its checks, as the brief says.
-
-**Not verified:** a live prompt in the desktop app end to end; whether the
-hook fires for a prompt typed while a turn runs, and its row's shape (a
-mismatch only refuses); that `CLAUDE_CODE_SESSION_ID` is the hook's
-`session_id` (seen only to be the parent session's id). Auto mode refused
-reading the user's own transcripts to check: don't; use fixtures.
-
-**Coordination** (for the pull request's body):
-- Coordinated: told 0097 (`afc1f6d686cd048fa`), 0167
-  (`a5a666188a4c0eeee`), 0223 (`a9ed8b17d379b46af`) and 0224
-  (`a9d07057ae403e2cb`) before the first edit.
-- Coordinated: 3752 (its start in the journal has no session handle)
-  unreachable; the brief says to try it once more. It may hold
-  `journal-schema`, which stops a landing.
-- 0097 edits `harness.rs`, `conduct.rs`, the conduct skill,
-  `worker-brief.md` and `journal-events.md` too: no order, the second to
-  land merges `origin/main` and runs `xtask/tests/skills.rs`.
-- 0147 (`ab2ad917212faa7b9`) adds `commands.done` and `tickets done`
-  beside `context.amend` and `tickets amend`, in the same files: no order.
-- One inbox message was unread (`shuyi-crew inbox`).
-
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Built as Scope says; `docs/scope.md` has the commands and what proves the
+words are the user's.
+
+Choices a reader wouldn't expect:
+
+- **The hook alone proves nothing**, against the design's first fact.
+  Claude Code runs `UserPromptSubmit` for another session's message, a
+  sub-agent's report and a scheduled task too, and 2.1.353's input has no
+  field that tells them apart (problem E4206). The row in the transcript
+  that input names does (`origin.kind`), so `scope amend` checks the
+  digest and that row. A row it can't read, or of another shape, refuses.
+- **The conductor's session** is the one that last ran `step` or `journal
+  sessions`, noted in the store: `scope amend` refuses any other caller.
+- **Pasted text is not typed text**: a paragraph inside a paste, or one
+  the harness added, is refused.
+- **`context.amend`**, a new optional command of `shuyi-crew.ron`, writes
+  the words into the item, since Shuyi Crew parses no project's files;
+  here it is `cargo xtask tickets amend`. Without one, `scope accept`
+  prints the lines for the worker to write.
+- The brief has no golden file: its unit test in `conduct.rs` holds the
+  lines.
+
+Not verified, as only a live chat can show it: a prompt typed in the
+desktop app, end to end; one typed while a turn runs; and that
+`CLAUDE_CODE_SESSION_ID` is the hook's `session_id` there. A mismatch in
+any of them only makes `scope amend` refuse, and the change is a ticket,
+as before this one.
+
+Follow-ups: none
