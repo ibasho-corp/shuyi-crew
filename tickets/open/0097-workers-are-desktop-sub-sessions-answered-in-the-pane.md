@@ -307,13 +307,32 @@ his sign-off is the feature's first live test. It must show whether auto
 mode lets a conductor start its workers' chats at all; if it refuses
 them there, this ticket isn't finished.
 
-**The sign-off's scratch project** is `D:/shuyi-crew-demo-0097`, no
+**The sign-off's first scratch project** is `D:/shuyi-crew-demo-0097`, no
 remote: three tickets, one with a decision of Nick's, one whose first
 landing fails its check. It carries this branch's `studio/` as a project
 plugin (`.claude/skills/shuyi-studio`), so every worker's chat has the
 answer box's other half with nothing to load, and turns the installed
 one off there. Its `bin/` holds this branch's build. A dry run in a
 clone made the three starts and briefs; no chat was started.
+
+**Nick's first try** (2026-12-25, Claude Code 2.1.358):
+- *Starts refused.* The conduct skill sets the course in the background,
+  so its exit opened the turn that launched, and the app answered each
+  `start_session`: "Start sessions only on the user's own words to you
+  here; this turn runs an automated event, another session's message, or
+  the task another session gave you." It is the app's rule, and is
+  respected. The app's own instructions to a chat name one exception: a
+  `<side-sessions-event>` turn right after the user's own turn, or after
+  another such turn, may start a step the user asked to have in its own
+  session. How a course launches is being researched outside this item;
+  nothing is built for it here yet.
+- *Studio missing.* Claude Code loads no skills-folder plugin whose name
+  an installed one has, even one the project disables, so the demo's
+  `shuyi-studio` never loaded. The second scratch project,
+  `D:/shuyi-crew-demo-0097-2`, names its copy `shuyi-studio-demo`. In a
+  real session of 2.1.358, in a trusted folder with the installed one
+  disabled, that copy loaded and `/studio` opened its pane. A folder not
+  yet trusted loads none.
 
 **Left:** Nick's sign-off there, with step 1's unknowns read from it; the
 recorded run of an item with a pull request whose check fails or that
