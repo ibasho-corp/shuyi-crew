@@ -63,8 +63,10 @@ If their shape changes, `amend` refuses, and the change is a ticket, as it
 is on a harness with no such hook (Codex, Grok Build).
 
 Which running item the words are for is the conductor's reading: the check
-proves the user typed them, not whom they meant. The worker sees them as
-typed, and declines (`touches`) a change that isn't its item's.
+proves the user typed them, not whom they meant. So the conductor asks when
+two running items fit, and tells the user which work took the change; the
+worker sees the words as typed, and declines (`touches`) a change that
+isn't its item's.
 
 It guards against a relay, an injected instruction and a conductor that
 goes past what the user asked. It doesn't guard against a program that
