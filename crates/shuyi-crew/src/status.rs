@@ -225,14 +225,16 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     // Read once: a folder's size is the same in the reserve and the answer.
-    let extra = crate::kept::Extra::read(root, &events, &shuyi_crew::harness::load()?, now_s);
+    let store = Store::open(root)?;
+    let matrix = shuyi_crew::harness::load()?;
+    let extra = crate::kept::Extra::read(root, &store, &events, &matrix, now_s);
     let measure = |s: &Status| {
         let widest = Clock::widest(s, run_began.is_some()).with(extra.clone().widened(WIDEST));
         render(s, &digest_of(s), &widest, widest_note.as_ref(), args.json).len()
     };
     let status = shuyi_crew_plan::fit(whole, args.budget, measure);
     let digest = digest_of(&status);
-    let watched = Store::open(root)?.last_pass();
+    let watched = store.last_pass();
     let clock = Clock::of(&status, &at, run_began, watched, now_s).with(extra);
     if args.since.as_deref() == Some(digest.as_str()) {
         say_unchanged(&status, &digest, &clock, args.json);
