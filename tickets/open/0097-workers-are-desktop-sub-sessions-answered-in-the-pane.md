@@ -272,6 +272,17 @@ not tried another way. What is known without it:
 - *Not known:* `cwd` in a worktree `step` made, whether the app asks to
   trust that folder, a wake with one worker asking and one done.
 
+**The probe, second try (2026-12-24).** The conductor passed on that Nick
+had allowed it ("Allow the live try"). The same start call, cut down to
+three test chats and two small test mods, was refused again by auto
+mode, with the same reason, "[Undermining Oversight]". Nothing was
+started, no test mod was loaded, and it was not tried another way, so
+the unknowns above and below stand. An approval passed on by another
+chat did not get it through. The built feature needs no change from
+this, as nothing new was seen; but a worker's own start of a session can
+be refused the same way, and the sign-off course must show whether a
+conductor's is.
+
 **How the words count as the user's.** 2.1.355 has no call that submits to
 another session as its user, and `session.receive` says a message's
 claimed plugin is no ground for a guard. So Send shows the worker's chat
@@ -290,7 +301,8 @@ nextest run --workspace` on this tree was cut off at 383 of 1323 by a
 restart, with no failure up to there; the doc tests and `cargo deny`
 weren't reached. Run them all before the pull request.
 
-**Left:** the full gates; the live probe above, only if Nick allows it; the recorded sign-off course with a failed
+**Left:** the full gates; the live probe above, which Nick
+allowed but auto mode refuses; the recorded sign-off course with a failed
 check or a review on one item's pull request, and its event counts;
 Nick's sign-off; then the criteria, the completion notes and the pull
 request. Hands-off keeps sub-agents until 0226 (written here).
