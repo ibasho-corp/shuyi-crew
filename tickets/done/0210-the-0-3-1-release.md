@@ -7,10 +7,10 @@ milestone: "0.3.1"
 release: "0.3.1"
 model: sonnet-5.6 / gpt-6.1-terra
 effort: medium
-status: todo
+status: done
 blocked_by: ["0134", "0138", "0154", "0173", "0179", "0185", "0188", "0197", "0198", "0200", "0201", "0206", "0207", "0211", "0213", "0214", "0215"]
 nick_input: setup
-completed:
+completed: 2026-12-25
 ---
 
 # 0210 — Release 0.3.1
@@ -92,16 +92,16 @@ exists.
 
 ## Acceptance criteria
 
-- [ ] Both crates are on crates.io at `0.3.1`, and `cargo install
+- [x] Both crates are on crates.io at `0.3.1`, and `cargo install
       shuyi-crew --version 0.3.1 --locked` installs a `shuyi-crew` whose
       `--version` prints `0.3.1`.
-- [ ] `CHANGELOG.md` has a `0.3.1` section naming its tickets, none of
+- [x] `CHANGELOG.md` has a `0.3.1` section naming its tickets, none of
       them a feature.
-- [ ] `ci.yml` and `engine-profile.yml` passed on the released commit.
-- [ ] The tag `v0.3.1` and its GitHub release exist, and the release's
+- [x] `ci.yml` and `engine-profile.yml` passed on the released commit.
+- [x] The tag `v0.3.1` and its GitHub release exist, and the release's
       `notify-dependents.yml` run passed.
-- [ ] The marketplace names Studio at `v0.3.1`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The marketplace names Studio at `v0.3.1`.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -115,8 +115,38 @@ exists.
   `shuyi-crew-plan` 26 files, 355.4 KiB (87.8 KiB compressed);
   `shuyi-crew` 126 files, 3.4 MiB (859.4 KiB compressed). Both verified
   and stopped at "aborting upload due to dry run".
-- Left: steps 2 to 5, after the version PR merges.
+- Steps 2 to 5 done: the completion notes.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+Done in two PRs, `[0210] Release 0.3.1: the versions and the changelog`
+(#190) and the pointer's.
+
+- **#190** set both crates, `shuyi-crew`'s requirement on the planner and
+  Studio's three plugin manifests to `0.3.1`, and collected the
+  changelog's `0.3.1` section.
+- **Dry runs:** step 1's note, under *Progress*.
+- **Green on the released commit, `83ef67441a`** (#190's merge):
+  `ci.yml` (run 51674124628) and `engine-profile.yml` run by hand (run
+  51674272687).
+- **Publish:** both crates from `83ef67441a` on 2026-12-25 UTC
+  (`shuyi-crew-plan` 02:12, `shuyi-crew` 02:13); both packages'
+  `.cargo_vcs_info.json` name that commit. `cargo install shuyi-crew
+  --version 0.3.1 --locked` into a scratch root installed a program whose
+  `--version` printed `shuyi-crew 0.3.1`.
+- **Tag and release:** the annotated tag `v0.3.1` is on `83ef67441a`, and
+  the GitHub release *0.3.1: merges heard by themselves, and a studio
+  that says when it is out of date* carries the changelog's section. Its
+  `notify-dependents.yml` run (51707739914) passed and started
+  `crew-watch.yml` in `ibasho-corp/shuyi-engine` with that commit.
+- **No feature in the section:** each ticket it names is a `fix` by its
+  `change` or its `type`, but 0135. That one is `type: feature` with no
+  `change`, as it landed before 0164 added the field, so it would read as
+  a feature. What it shipped is wording in Studio's `conduct` skill,
+  which 0164's rule calls a fix.
+- **The pointer's PR** names Studio at `v0.3.1`. Run on it here: fmt,
+  `cargo nextest run -p xtask`, the marketplace's test in
+  `crates/shuyi-crew/tests/hook.rs` and the ticket lint. The rest of rule
+  9 is its CI's: the PR changes no Rust.
+
+Follow-ups: none
