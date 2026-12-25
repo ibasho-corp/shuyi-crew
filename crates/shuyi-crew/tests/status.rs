@@ -1153,10 +1153,14 @@ fn the_pane_reads_the_store_alone_and_runs_no_project_command() {
     assert_eq!(snapshot["schema"], "shuyi-crew/status-pane/v1");
     assert_eq!(snapshot["goal"], "3D rendering");
     assert_eq!(snapshot["cap"]["cap"], 1);
-    // Not done yet: 3710's level, 3730's threads, 3751's and 0039's
+    // Not done yet: 3710's level, 3751's and 0039's
     // questions, 0054's reviews.
     assert_eq!(snapshot["level"], Value::Null);
-    assert_eq!(snapshot["threads"], json!([]));
+    // 0004's refused claim, which 0001 holds and hasn't read (0167).
+    assert_eq!(
+        snapshot["threads"],
+        json!([{"runs": ["0001", "0004"], "unread": 1}])
+    );
     assert_eq!(snapshot["questions"], 0);
     assert_eq!(snapshot["reviews"], json!({"waiting": 0, "batch": 0}));
     // The asking worker's start and its `ask` came after the plan.

@@ -181,9 +181,14 @@ impl Extra {
         }
         kept.reverse();
         let kept_more = kept.len().saturating_sub(MOST);
-        let top = shuyi_crew::git::toplevel(root)
-            .unwrap_or_else(|_| root.to_string_lossy().into_owned())
-            .replace('\\', "/");
+        // Git is asked only when a row is shown under it (ticket 0196).
+        let top = if kept.is_empty() {
+            String::new()
+        } else {
+            shuyi_crew::git::toplevel(root)
+                .unwrap_or_else(|_| root.to_string_lossy().into_owned())
+                .replace('\\', "/")
+        };
         let kept = kept
             .into_iter()
             .take(MOST)

@@ -17,8 +17,8 @@ use serde::Serialize;
 use serde_json::Value;
 use shuyi_crew::cap::{Bound, Cap};
 use shuyi_crew_plan::{
-    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, ItemLine, PaneInput, PaneItem, PrRow,
-    ProblemIn, RunningIn, Signals, Status, StatusInput,
+    BUDGET, CapLine, CheckIn, CourseLine, GroupLine, InboxLine, ItemLine, PaneInput, PaneItem,
+    PrRow, ProblemIn, RunningIn, Signals, Status, StatusInput,
 };
 
 use crate::charter;
@@ -214,6 +214,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         groups: Vec::new(),
         lines: Vec::new(),
         prs: pr_rows(root, config, &events),
+        inbox: inbox_line(root, config, &events),
     };
     let input = with_groups(input, &events);
 
@@ -278,6 +279,15 @@ fn pr_rows(root: &Path, config: &Config, events: &[Event]) -> Vec<PrRow> {
             line: l.line,
         })
         .collect()
+}
+
+/// The unread messages of this worktree's run (ticket 0167). A read that
+/// fails is a warning: the rest of the answer stands.
+fn inbox_line(root: &Path, config: &Config, events: &[Event]) -> Option<InboxLine> {
+    crate::work::mail(root, &config.commands, events).unwrap_or_else(|e| {
+        eprintln!("shuyi-crew: warning: the run's unread messages are left out: {e}");
+        None
+    })
 }
 
 /// The open problems, as the planner's status takes them.
@@ -1057,6 +1067,7 @@ pub fn pane_snapshot(root: &Path, cap: Option<CapLine>) -> Result<shuyi_crew_pla
         ids,
         branches,
         me,
+        threads: crate::work::talks(&store, &events),
     };
     Ok(shuyi_crew_plan::pane(&input))
 }
