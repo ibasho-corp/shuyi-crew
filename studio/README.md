@@ -2,7 +2,7 @@
 
 Shuyi Studio makes Claude Code the one pane for Shuyi Crew's work: a pane
 docked beside the chat that draws the studio map (today's goal, a room
-per group, a pixel worker per piece in its state), what comes up next,
+per group at work, a pixel worker at each desk in its state), what comes up next,
 and how much Claude asks you; a one-line band above the prompt; and the
 hooks that check Shuyi Crew's claims before an edit or a commit. Its
 design is [`docs/studio-plugins.md`](../docs/studio-plugins.md). In

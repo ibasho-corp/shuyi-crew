@@ -193,22 +193,23 @@ export const CROWDED_DESKS: Snapshot = {
 
 /**
  * Nick's review of 0119: four groups with long names, as long as the
- * course "Finish 0.3.0" had, one of them 40 characters, two workers.
+ * course "Finish 0.3.0" had, one of them 40 characters, each with a desk.
  */
 export const LONG_NAMES: Snapshot = {
   ...SKETCH,
   runs: [
     run('0601', 'working', 'Conductor and its recorded run', 'Recorded run'),
     run('0602', 'needs-you', 'Studio in Codex and Grok Build', 'Codex pane', 'which pane to draw first'),
-    run('0603', 'queued', 'The studio pane fits its width and wraps', null),
+    run('0603', 'working', 'The studio pane fits its width and wraps', 'Pane width'),
     run('0604', 'landed', 'Teammates get released versions', 'Release channel'),
+    run('0605', 'snag', 'Teammates get released versions', 'Release check'),
   ],
   threads: [],
   groups: [
     { name: 'Conductor and its recorded run', ready: 0, running: 1, waiting: 0, landed: 0, line: null },
     { name: 'Studio in Codex and Grok Build', ready: 0, running: 1, waiting: 0, landed: 0, line: null },
-    { name: 'The studio pane fits its width and wraps', ready: 1, running: 0, waiting: 0, landed: 0, line: null },
-    { name: 'Teammates get released versions', ready: 0, running: 0, waiting: 0, landed: 1, line: null },
+    { name: 'The studio pane fits its width and wraps', ready: 0, running: 1, waiting: 0, landed: 0, line: null },
+    { name: 'Teammates get released versions', ready: 0, running: 1, waiting: 0, landed: 1, line: null },
   ],
 }
 

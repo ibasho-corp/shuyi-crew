@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
+import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mailOf, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
 import { FAILURE_WORDS, LEVELS, asideName, asideNames, asksAutoUpdate, capLine, cargoRoot, cloneDir, countStates, crewNeed, crewVersion, errorWords, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, ownsCrew, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
@@ -20,12 +20,12 @@ const FULL_ROOMS = [...ROOM_ALONE, ...ROOM_BESIDE, SCREENSHOT, LANDED_ROOMS, LAN
 test('the map at the largest board stays under one Svg\'s limit', async () => {
   const source = mapSvg(LARGEST, USUAL)
   expect(source.length).toBeLessThan(SVG_LIMIT)
-  for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'shuyi-landed', 'chibi-em-talk']) {
+  for (const emote of ['chibi-em-needs', 'chibi-em-wait', 'chibi-em-snag', 'shuyi-landed']) {
     expect(source.includes(`href="#${emote}"`)).toBe(true)
     expect(legendItems(LARGEST).some(item => item.source.includes(`href="#${emote}"`))).toBe(true)
   }
   expect(legendItems(SKETCH).map(item => item.alt)).toEqual([
-    '3 at work', '1 needs you', '1 waiting', '1 snag', '3 landed', '4 queued', 'talking',
+    '3 at work', '1 needs you', '1 waiting', '1 snag', '3 landed', '4 queued', 'unread messages',
   ])
 })
 
@@ -45,15 +45,13 @@ test('after a refused edit only the `me` run at work waits, amber; a needs-you o
   }
 })
 
-test('the map draws one ring segment per piece, a room per group, a thread per pair', async () => {
+test('the map draws one ring segment per piece, a room per group with a desk', async () => {
   const source = mapSvg(SKETCH, USUAL)
   expect(source.match(/stroke-width="6" stroke-dasharray/g)?.length).toBe(SKETCH.runs.length)
   for (const name of ['Lighting', 'Shadows', 'Materials', 'Tests']) {
     expect(source.includes(`>${name}</text>`)).toBe(true)
   }
-  expect(source.match(/class="th"/g)?.length).toBe(1)
   expect(svgWords(source)).toContain('3/13')
-  expect(mapSvg(NO_GOAL, USUAL).match(/class="th"/g)).toBe(null)
 })
 
 test('no word the drawings show leaks an id, a branch, a path or a hold code', async () => {
@@ -133,7 +131,7 @@ test('up next: a chip only for a group with work to come, and a bar that stretch
   expect(chip.width).toBeLessThan(240)
 })
 
-test('an emote sits over its worker, under its room\'s name; the talk bubble over its arc', async () => {
+test('an emote sits over its worker, under its room\'s name', async () => {
   const source = mapSvg(SKETCH, USUAL)
   // The Tests room: its name's row, then its one worker's snag cloud above the worker.
   const room = /<text x="([\d.]+)" y="([\d.]+)"[^>]*>Tests<\/text>/.exec(source)
@@ -148,12 +146,6 @@ test('an emote sits over its worker, under its room\'s name; the talk bubble ove
   expect(cloudY + cloudH).toBeLessThanOrEqual(workerY + 1)
   expect(cloudX).toBeGreaterThan(workerX)
   expect(cloudX + cloudW).toBeLessThan(workerX + workerW)
-  // The talk bubble's foot is above the arc's highest point.
-  const arc = /<path class="th" d="M[\d.]+ ([\d.]+) C[\d.]+ ([\d.]+) [\d.]+ [\d.]+ [\d.]+ ([\d.]+)"/.exec(source)
-  const bubble = /href="#chibi-em-talk" x="[\d.]+" y="([\d.-]+)" width="18" height="16"/.exec(source)
-  const [y1, top, y2] = [Number(arc![1]), Number(arc![2]), Number(arc![3])]
-  expect(Number(bubble![1]) + 16).toBeLessThanOrEqual((y1 + y2 + 6 * top) / 8)
-  expect(Number(bubble![1])).toBeGreaterThanOrEqual(0)
 })
 
 /** A number as the drawing rounds it. */
@@ -171,7 +163,7 @@ function bodiesIn(source: string): number[][] {
   return [...found].map(m => m.slice(1, 5).map(Number))
 }
 
-/** Each emote over a worker, in the order `mapSvg` draws them (the talk bubble is a thread's). */
+/** Each emote over a worker, in the order `mapSvg` draws them. */
 function emotesIn(source: string): number[][] {
   const found = source.matchAll(
     /href="#chibi-em-(?:needs|snag)" x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"|translate\(([\d.-]+) ([\d.-]+)\)"><use class="chibi-turn" href="#chibi-em-wait" width="([\d.-]+)" height="([\d.-]+)"/g,
@@ -320,7 +312,8 @@ test('each button over the map is its hit area scaled, painted so none covers an
             ? cardLeft + b.hover.offset * PX_PER_COLUMN - (hit.x + hit.w) * kx
             : hit.x * kx - (farX - b.hover.offset * PX_PER_COLUMN)
         expect(gap).toBeGreaterThanOrEqual(PX_PER_COLUMN - 1e-6)
-        expect(b.hover.words).toBe(hoverWords(b.run))
+        const mail = mailOf(board, b.run)
+        expect(b.hover.words).toBe(mail === null ? hoverWords(b.run) : `${hoverWords(b.run)} · ${mail.words}`)
         // As wide as its words, or as the room the map leaves on its side.
         const start = b.hover.side === 'right' ? cardLeft + b.hover.offset * PX_PER_COLUMN : farX - b.hover.offset * PX_PER_COLUMN
         const room = Math.floor((b.hover.side === 'right' ? mapWidth - start : start) / PX_PER_COLUMN)
@@ -473,8 +466,8 @@ test('a room\'s long name wraps inside its room and is drawn whole, its room gro
       expect(source).toContain(`y="${Math.round((box.y + 16 + 13 * i) * 100) / 100}" font-size="11" font-weight="500"`)
       expect(svgWords(source)).toContain(line)
     })
-    // The lines above the room's desks, or its line of counts (0173), and the room as tall as its row's longest name needs.
-    expect(label.bottom).toBeLessThanOrEqual(box.y + box.h - (workers.length > 0 ? 34 : 18))
+    // The lines above the room's desks, and the room as tall as its row's longest name needs.
+    expect(label.bottom).toBeLessThanOrEqual(box.y + box.h - 34)
     for (const w of workers) expect(w.hit.y).toBeGreaterThanOrEqual(label.bottom)
   }
   expect(long!.label.lines.length).toBeGreaterThan(1)
@@ -629,11 +622,7 @@ test('a landed mark gives way: never bigger than the smallest worker in its room
         expect(room.crates.length + room.more).toBe(landed)
         expect(room.more).toBeGreaterThanOrEqual(0)
         if (room.more > 0) expect(svgWords(source)).toContain(`+${room.more} landed`)
-        // The smallest worker body in the room; with none, a worker at the least size.
-        const least = (MIN_DESK * place.width) / mapWidth
-        const smallest = room.workers.length > 0
-          ? { w: Math.min(...room.workers.map(w => w.body.w)), h: Math.min(...room.workers.map(w => w.body.h)) }
-          : { w: least, h: (least * 56) / 68 }
+        const smallest = { w: Math.min(...room.workers.map(w => w.body.w)), h: Math.min(...room.workers.map(w => w.body.h)) }
         for (const [i, crate] of room.crates.entries()) {
           expect(crate.box.w).toBeLessThanOrEqual(smallest.w + 1e-9)
           expect(crate.box.h).toBeLessThanOrEqual(smallest.h + 1e-9)
@@ -773,32 +762,29 @@ const THREE_STATES: Snapshot = {
   threads: [],
 }
 
-test('the legend draws only the states some piece is in, and talking only with a thread drawn', async () => {
+test('the legend draws only the states some piece is in, and the unread mark only while one is drawn', async () => {
   const states = new Set(THREE_STATES.runs.map(run => run.state))
   expect(legendItems(THREE_STATES).length).toBe(states.size)
-  expect(legendItems(THREE_STATES).some(item => / 0 |^0 |talking/.test(item.alt))).toBe(false)
-  expect(legendItems(SKETCH).at(-1)?.alt).toBe('talking')
-  // A thread whose runs are not on the board is not drawn, so no "talking".
-  const stale = { ...THREE_STATES, threads: [{ runs: ['9998', '9999'], unread: 0 }] }
-  expect(legendItems(stale).some(item => item.alt === 'talking')).toBe(false)
-  expect(mapSvg(SKETCH, USUAL).match(/class="th"/g)?.length).toBe(1)
+  expect(legendItems(THREE_STATES).some(item => / 0 |^0 |unread/.test(item.alt))).toBe(false)
+  for (const [name, board] of MAIL_BOARDS) {
+    const marks = marksIn(mapSvg(board, USUAL)).length
+    expect([name, legendItems(board).some(item => item.alt === 'unread messages')]).toEqual([name, marks > 0])
+  }
   expect(legendItems(NO_COURSE)).toEqual([])
 })
 
 test('a group with no piece on the map draws no room, and the rooms keep their colours', async () => {
-  const empty = { ...SKETCH, groups: [...SKETCH.groups, { ...SKETCH.groups[0]!, name: 'Smoother courses', line: null }] }
+  const empty = { ...SKETCH, groups: [{ ...SKETCH.groups[0]!, name: 'Smoother courses', line: null }, ...SKETCH.groups] }
   expect(mapSvg(empty, USUAL)).not.toContain('>Smoother courses</text>')
-  expect(placeMap(empty, USUAL).rooms.map(r => r.room.index)).toEqual(placeMap(SKETCH, USUAL).rooms.map(r => r.room.index))
-  expect(placeMap(NO_COURSE, USUAL).rooms.length).toBe(1)
+  expect(placeMap(empty, USUAL).rooms.map(r => r.room.index)).toEqual([1, 2, 3, 4])
 })
 
-test('the map draws no spoke between the hub and a room, and still the talking thread', async () => {
+test('the map draws no spoke between the hub and a room', async () => {
   for (const board of [SKETCH, LARGEST, ...FULL_ROOMS]) {
     for (const width of WIDTHS) {
       expect(mapSvg(board, width)).not.toContain('<line')
     }
   }
-  expect(mapSvg(SKETCH, USUAL)).toContain('stroke-dasharray="4 4"')
 })
 
 test('a long room name beside its badge wraps to at most two lines at 606 px, and never runs under the badge at 240 (0161)', async () => {
@@ -928,83 +914,25 @@ test('a worker that waits keeps its desk, a person at it (0173)', () => {
   }
 })
 
-test('a room with no desk is its name and its counts, small, and what waits is counted under the map and in Up next (0173)', () => {
+test('a room goes with its last desk and comes back with it, and the other rooms keep their order (0227)', () => {
   expect(legendItems(HELD).map(i => i.alt)).toContain('6 waiting')
   expect(chips(HELD).map(({ group }) => chipWords(group))).toEqual(['Landing · 2 next', 'Reports · 3 next', 'Release · 1 next'])
-  for (const width of HELD_AT) {
-    const reports = placeMap(HELD, width).rooms[1]!
-    expect(reports.label.lines).toEqual(['Reports'])
-    expect(reports.counts).toEqual(['3 waiting'])
-    expect(reports.workers).toEqual([])
-    expect(reports.need).toBeLessThan(48)
-    expect(svgWords(mapSvg(HELD, width))).toContain('3 waiting')
-    // A room with a desk says nothing of what waits.
-    for (const i of [0, 2]) expect(placeMap(HELD, width).rooms[i]!.counts).toEqual([])
-    // A row of only such rooms, one of them with a queued piece too.
-    const idle = {
-      ...HELD,
-      runs: HELD.runs.filter(r => r.state === 'waiting').map(r => (r.item === '1202' ? { ...r, state: 'queued' as const } : r)),
-    }
-    const place = placeMap(idle, width)
-    expect(place.rooms.map(r => r.counts)).toEqual([['2 waiting'], ['2 waiting, 1 queued'], ['1 waiting']])
-    for (const room of place.rooms) expect(room.box.h).toBeLessThan(48)
-    // Landed pieces: their crates say them, whole or counted, and no line does.
-    for (const count of [1, 3, 9]) {
-      const landed = Array.from({ length: count }, (_, i) => ({ ...HELD.runs[0]!, item: `19${i}`, state: 'landed' as const, group: 'Reports' }))
-      const beside = placeMap({ ...idle, runs: [...idle.runs, ...landed] }, width).rooms[1]!
-      expect(beside.counts).toEqual(['2 waiting, 1 queued'])
-      expect(beside.crates.length + beside.more).toBe(count)
-      const words = beside.box.x + 8 + (nameTextWidth(beside.counts[0]!) * 10) / 11
-      for (const c of beside.crates) {
-        expect(within(c.box, beside.box)).toBe(true)
-        expect(c.box.x).toBeGreaterThanOrEqual(words)
-      }
-      const only = placeMap({ ...idle, runs: [...idle.runs.filter(r => r.group !== 'Reports'), ...landed] }, width).rooms.find(r => r.room.name === 'Reports')!
-      expect(only.counts).toEqual([])
-      expect(only.crates.length).toBeGreaterThan(0)
-    }
-  }
-  expect(placeMap(NO_COURSE, USUAL).rooms[0]!.counts).toEqual([])
-})
-
-test('counts too long for a crowded row wrap inside their room, and are never clipped (0173)', () => {
-  const names = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel']
-  const held = HELD.runs.find(r => r.item === '1200')!
-  const runs = names.flatMap((group, g) => [
-    ...Array.from({ length: 12 }, (_, i) => ({ ...held, item: `${g}-${i}`, group, state: i < 11 ? ('waiting' as const) : ('queued' as const) })),
-    { ...held, item: `${g}-landed`, group, state: 'landed' as const },
-  ])
-  const board: Snapshot = { ...HELD, runs, groups: names.map(name => ({ ...HELD.groups[0]!, name })) }
-  for (const width of HELD_AT) {
-    const place = placeMap(board, width)
-    expect(place.rooms.some(r => r.counts.length > 1)).toBe(true)
-    for (const r of place.rooms) {
-      expect(r.counts.join(' ')).toBe('11 waiting, 1 queued')
-      for (const line of r.counts) expect(8 + (nameTextWidth(line) * 10) / 11).toBeLessThanOrEqual(r.box.w)
-      expect(r.label.bottom + 13 * r.counts.length).toBeLessThanOrEqual(r.box.y + r.box.h)
-      expect(r.crates.length + r.more).toBe(1)
-      if (r.more > 0) expect(r.moreAt.y).toBeGreaterThan(r.label.bottom + 13 * r.counts.length)
-      expect(r.moreAt.y).toBeLessThanOrEqual(r.box.y + r.box.h)
-    }
-  }
-})
-
-test('a worker starting or ending moves no room to another place or row (0173)', () => {
+  expect(mapAlt(HELD)).toContain('Reports: 3 waiting')
   for (const width of HELD_AT) {
     const names = (board: Snapshot) => rowsOfRooms(placeMap(board, width)).map(row => row.map(r => r.room.name))
-    expect(names(HELD)).toEqual([['Landing', 'Reports'], ['Release']])
-    expect(names(HELD_STARTED)).toEqual(names(HELD))
+    expect(names(HELD)).toEqual([['Landing'], ['Release']])
+    expect(names(HELD_STARTED)).toEqual([['Landing', 'Reports'], ['Release']])
   }
 })
 
 test('a room is no wider and no taller than it needs, its row centred on the hub, its desks no smaller than before (0173)', () => {
   // Each desk's width before 0173, room by room, at each of the three widths.
-  const before = new Map([[LONE_ROOM, [68, 68, 68]], [LONE_WIDE_ROOM, [63.7, 68, 68]], [HELD, [51.6, 0, 68]], [HELD_STARTED, [51.6, 51.6, 68]]])
+  const before = new Map([[LONE_ROOM, [68, 68, 68]], [LONE_WIDE_ROOM, [63.7, 68, 68]], [HELD, [68, 68]], [HELD_STARTED, [51.6, 51.6, 68]]])
   for (const width of HELD_AT) {
     for (const board of NEEDED) {
       const place = placeMap(board, width)
       const rows = rowsOfRooms(place)
-      expect(rows.map(row => row.length)).toEqual([2, 1])
+      expect(rows.map(row => row.length)).toEqual([place.rooms.length - 1, 1])
       expect(rows[0]![0]!.box.y).toBeLessThan(place.hubY)
       expect(rows[1]![0]!.box.y).toBeGreaterThan(place.hubY)
       place.rooms.forEach((r, i) => {
@@ -1015,16 +943,12 @@ test('a room is no wider and no taller than it needs, its row centred on the hub
     }
     for (const [name, board] of EVERY_BOARD) {
       const place = placeMap(board, width)
-      const crate = (MIN_DESK * WIDTH) / width
       for (const r of place.rooms) {
         const landed = r.crates.length + r.more
-        const desks = r.workers.length === 0 ? 0 : 8 + 68 * r.workers.length + 21 * Math.min(4, landed)
+        const desks = 8 + 68 * r.workers.length + 21 * Math.min(4, landed)
         const badge = r.badge.length === 0 ? 0 : r.box.x + r.box.w - 6 - r.badge[0]!.box.x + 3
         const title = 23 + 6 + badge + nameTextWidth(r.room.name)
-        const said = r.counts.join(' ')
-        const beside = Math.max(Math.min(4, landed) * (Math.min(20, crate) + 1), landed > 4 ? 60 : 0)
-        const counts = r.workers.length > 0 ? 0 : 8 + (nameTextWidth(said) * 10) / 11 + 6 + beside + 4
-        expect([name, r.box.w <= Math.max(64, desks, title, counts) + 1.1]).toEqual([name, true])
+        expect([name, r.box.w <= Math.max(64, desks, title) + 1.1]).toEqual([name, true])
       }
       for (const row of rowsOfRooms(place)) {
         // As tall as its tallest room needs, and in the middle of the map.
@@ -1046,7 +970,7 @@ test('the count of landed pieces with no crate never runs into an emote (0173)',
   for (const desks of [1, 2, 3, 4, 7]) {
     const runs = [...mk('Landing', 'needs-you', desks), ...mk('Landing', 'landed', 12), ...mk('Reports', 'needs-you', desks), ...mk('Reports', 'landed', 12), ...mk('Release', 'landed', 1)]
     for (const width of HELD_AT) {
-      for (const r of placeMap({ ...HELD, runs }, width).rooms.filter(r => r.workers.length > 0)) {
+      for (const r of placeMap({ ...HELD, runs }, width).rooms) {
         expect(r.more).toBeGreaterThan(0)
         const left = r.moreAt.x - (nameTextWidth(`+${r.more} landed`) * 9) / 11
         for (const w of r.workers) {
@@ -1057,25 +981,125 @@ test('the count of landed pieces with no crate never runs into an emote (0173)',
   }
 })
 
-test('the room over the top rooms is there only while a thread from one of them is drawn, and holds it whole (0173)', () => {
-  const joined = (...items: [string, string]): Snapshot => ({ ...LONE_ROOM, threads: [{ runs: items, unread: 0 }] })
-  for (const width of HELD_AT) {
-    const top = (board: Snapshot) => Math.min(...placeMap(board, width).rooms.map(r => r.box.y))
-    for (const board of [...NEEDED, joined('1300', '1300'), joined('1100', '9999')]) expect(top(board)).toBe(1)
-    // Two top rooms, a top and a lower one, and one room with itself.
-    for (const board of [joined('1100', '1200'), joined('1100', '1300'), joined('1300', '1200'), joined('1200', '1201'), SKETCH]) {
-      expect(top(board)).toBeGreaterThan(1)
-      const source = mapSvg(board, width)
-      const [x1, y1, , c1, x2, c2, , y2] = /class="th" d="M([\d.-]+) ([\d.-]+) C([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+)"/.exec(source)!.slice(1).map(Number) as number[]
-      const { height } = placeMap(board, width)
-      const arc = Array.from({ length: 21 }, (_, i) => i / 20).map(t => (1 - t) ** 3 * y1! + 3 * (1 - t) ** 2 * t * c1! + 3 * (1 - t) * t ** 2 * c2! + t ** 3 * y2!)
-      expect(Math.min(...arc)).toBeGreaterThanOrEqual(1)
-      expect(Math.max(...arc)).toBeLessThanOrEqual(height)
-      for (const x of [x1!, x2!]) expect(x > 0 && x < WIDTH).toBe(true)
-      const [bx, by] = /href="#chibi-em-talk" x="([\d.-]+)" y="([\d.-]+)"/.exec(source)!.slice(1).map(Number) as number[]
-      expect(within({ x: bx!, y: by!, w: 18, h: 16 }, { x: 0, y: 0, w: WIDTH, h: height })).toBe(true)
+// 0227: a room only with a desk, and at most one unread mark a worker, at its own desk.
+
+/** Every state a piece can be in, with a live worker and with none: `placeMap` gives some a desk. */
+const EVERY_KIND = (['working', 'needs-you', 'waiting', 'snag', 'landed', 'queued'] as const).flatMap(state =>
+  [true, false].map(at_work => ({ state, at_work: at_work && state !== 'landed' && state !== 'queued' })),
+)
+
+/** Each kind alone in its room, beside a room of all the others, and with no other room. */
+const MIXES: [string, Snapshot][] = EVERY_KIND.flatMap((kind, i) => {
+  const runs = EVERY_KIND.map((k, j) => ({ ...SKETCH.runs[0]!, item: `40${10 + j}`, title: `Mix ${j}`, group: i === j ? 'Lighting' : 'Shadows', ...k }))
+  const groups = ['Lighting', 'Shadows', 'Materials'].map(name => ({ ...SKETCH.groups[0]!, name, line: null }))
+  const name = `${kind.state}, ${kind.at_work ? 'a worker' : 'no worker'}`
+  return [runs, runs.filter(r => r.group === 'Lighting')].map((of): [string, Snapshot] => [`${name}, ${of.length} pieces`, { ...SKETCH, runs: of, threads: [], groups }])
+})
+
+/** The groups that must have a room, told from the snapshot alone. */
+const groupsWithDesk = (board: Snapshot) =>
+  new Set(board.runs.filter(r => r.state !== 'landed' && r.state !== 'queued' && (r.at_work !== false || r.state === 'needs-you' || r.state === 'snag')).map(r => r.group ?? 'Other'))
+
+test('no room without a desk, in any mix of states, and every group with one has its room (0227\'s guard)', () => {
+  for (const [name, board] of [...EVERY_BOARD, ...MIXES]) {
+    const { rooms } = placeMap(board, USUAL)
+    expect([name, rooms.filter(r => r.workers.length === 0).map(r => r.room.name)]).toEqual([name, []])
+    expect([name, rooms.map(r => r.room.name).sort()]).toEqual([name, [...groupsWithDesk(board)].sort()])
+  }
+})
+
+test('with no desk anywhere the ring stands alone in the middle of a short map, and every count is still said (0227)', () => {
+  const idle = (board: Snapshot) => ({ ...board, runs: board.runs.map(r => (r.state === 'landed' || r.state === 'queued' ? r : { ...r, state: 'waiting' as const, at_work: false })) })
+  const done = { ...HELD, runs: HELD.runs.map(r => ({ ...r, state: 'landed' as const, at_work: false })) }
+  for (const board of [NO_COURSE, idle(HELD), idle(LARGEST), done]) {
+    for (const width of HELD_AT) {
+      const place = placeMap(board, width)
+      expect(place.rooms).toEqual([])
+      expect(Math.abs(place.hubY - place.height / 2)).toBeLessThanOrEqual(1)
+      expect(place.hubY - HUB_R).toBeGreaterThanOrEqual(5)
+      expect(place.height).toBeLessThan(90)
+      expect(mapSvg(board, width)).toContain(`cy="${place.hubY}" r="${HUB_R}"`)
+      expect(hitButtons(board, width, Math.round(width * mapAspect(board, width)))).toEqual([])
     }
   }
+  expect(legendItems(idle(HELD)).map(i => i.alt)).toEqual(['9 waiting'])
+  expect(mapAlt(done)).toContain('Reports: 3 landed')
+})
+
+/** `board` with an unread thread between every two of its pieces, one to a run not on it, and one with nothing unread. */
+function everyoneTalks(board: Snapshot): Snapshot {
+  const items = board.runs.map(r => r.item)
+  const pairs = items.flatMap((a, i) => items.slice(i + 1).map(b => ({ runs: [a, b], unread: 1 })))
+  return { ...board, threads: [...pairs, ...items.slice(0, 1).flatMap(a => [{ runs: [a, '9999'], unread: 2 }, { runs: [a, '9998'], unread: 0 }])] }
+}
+
+/** Boards with mail: each fixture that has some, and each fixture with everyone talking to everyone. */
+const MAIL_BOARDS: [string, Snapshot][] = EVERY_BOARD.filter(([, b]) => b.runs.length < 40).flatMap(([name, b]): [string, Snapshot][] => [...(b.threads.length > 0 ? [[name, b] as [string, Snapshot]] : []), [`${name}, all talking`, everyoneTalks(b)]])
+
+/** Each unread mark drawn: its bubble's box, from its path, and its count. */
+function marksIn(source: string): { x: number; y: number; right: number; bottom: number; text: string }[] {
+  return [...drawing(source).matchAll(/<g class="shuyi-mail"><title>[^<]*<\/title><path d="([^"]+)"[^>]*\/><text[^>]*>([^<]*)<\/text><\/g>/g)].map(m => {
+    const at = /^M([\d.]+) ([\d.]+)H([\d.]+)V[\d.]+H[\d.]+L[\d.]+ ([\d.]+)V/.exec(m[1]!)!.slice(1).map(Number)
+    return { x: at[0]!, y: at[1]!, right: at[2]!, bottom: at[3]!, text: m[2]! }
+  })
+}
+
+for (const width of [MAP_MIN, USUAL]) {
+  test(`at most one unread mark a worker, inside its own desk's area, never more marks than workers drawn, at ${width} px (0227's guard)`, () => {
+    let seen = 0
+    for (const [name, board] of MAIL_BOARDS) {
+      const source = mapSvg(board, width)
+      const placed = placeMap(board, width).rooms.flatMap(r => r.workers)
+      const people = placed.filter(w => !w.desk)
+      const marks = marksIn(source)
+      expect([name, source.match(/shuyi-mail/g)?.length ?? 0]).toEqual([name, marks.length])
+      expect([name, marks.length <= people.length]).toEqual([name, true])
+      // Each mark in the area of exactly one worker, and no two in one's.
+      const owners = marks.map(m => people.filter(w => within({ x: m.x, y: m.y, w: m.right - m.x, h: m.bottom - m.y }, w.hit)).map(w => w.item))
+      expect([name, owners.every(o => o.length === 1), new Set(owners.flat()).size]).toEqual([name, true, marks.length])
+      // Exactly the workers with something unread, each with its own count.
+      const unread = (item: string) => board.threads.filter(t => t.runs.includes(item)).reduce((sum, t) => sum + t.unread, 0)
+      expect([name, marks.map((m, i) => [owners[i]![0], m.text]).sort()]).toEqual([name, people.filter(w => unread(w.item) > 0).map(w => [w.item, pillText(unread(w.item))]).sort()])
+      for (const w of placed.filter(p => p.mail !== null && p.emote !== null)) expect([name, overlaps(w.mail!.box, w.emote!)]).toEqual([name, false])
+      seen += marks.length
+    }
+    expect(seen).toBeGreaterThan(50)
+  })
+}
+
+for (const width of [MAP_MIN, USUAL]) {
+  test(`no thread is drawn across the map, and who talks moves nothing on it, at ${width} px (0227's guard)`, () => {
+    for (const [name, board] of MAIL_BOARDS) {
+      // The marks at the desks are all that mail adds to the drawing, its size included.
+      const source = mapSvg(board, width)
+      expect([name, source.replace(/<g class="shuyi-mail">.*?<\/g>/g, '') === mapSvg({ ...board, threads: [] }, width)]).toEqual([name, true])
+    }
+  })
+}
+
+test('several pairs talking at once, one of them to a piece without a desk: one mark a worker, and its hover says with whom (0227)', () => {
+  // As on Nick's map of 2026-12-25: more pairs than workers, and one run not started.
+  const board: Snapshot = {
+    ...HELD_STARTED,
+    threads: [
+      { runs: ['1100', '1200'], unread: 3 },
+      { runs: ['1100', '1201'], unread: 1 },
+      { runs: ['1200', '1201'], unread: 1 },
+      { runs: ['1200', '1300'], unread: 2 },
+      { runs: ['1201', '1300'], unread: 4 },
+    ],
+  }
+  const marks = marksIn(mapSvg(board, USUAL))
+  expect(marks.map(m => m.text)).toEqual(['4', '6'])
+  const words = hitButtons(board, USUAL, Math.round(USUAL * mapAspect(board, USUAL))).map(b => [b.item, b.hover.words])
+  expect(new Map(words as [string, string][]).get('1100')).toBe('Landing piece 1 · at work · 4 unread messages: 3 with “Short reports”, 1 with “Report totals”')
+  // An empty desk (1300) has no worker to read, so no mark and no words.
+  expect(new Map(words as [string, string][]).get('1300')).toBe('Release name: what to call the release · needs you')
+  // One pair, a run not on the board, and a title as long as a sentence.
+  const run = board.runs.find(r => r.item === '1100')!
+  expect(mailOf({ ...board, threads: [{ runs: ['1100', '9999'], unread: 1 }] }, run)).toEqual({ count: 1, words: '1 unread message with another worker' })
+  const long = { ...board, threads: [board.threads[0]!], runs: board.runs.map(r => (r.item === '1200' ? { ...r, title: 'The watcher takes a branch whose item is done on main' } : r)) }
+  expect(mailOf(long, run)?.words).toBe('3 unread messages with “The watcher takes a branch whose item…”')
 })
 
 test('the header\'s columns end where the map does, within a column, clear of the scrollbar (0173)', () => {
