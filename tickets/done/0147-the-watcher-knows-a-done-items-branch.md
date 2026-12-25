@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0147 — The watcher knows a done item's branch
@@ -50,13 +50,36 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A claim ref's branch whose item the command names done is no live
+- [x] A claim ref's branch whose item the command names done is no live
       run under `--fetch` (a test).
-- [ ] Without the command, nothing changes (a test).
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] Without the command, nothing changes (a test).
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
 - As in the criteria, with temp repositories.
 
 ## Completion notes
+
+Done: `commands.done`, optional, names the items done on the main branch,
+one a line. `watch --fetch` asks it once a pass, only when a claim ref on
+`origin` names an item, and a claim ref whose item it names finds no run.
+Here it is `cargo xtask tickets done`: `tickets/done/` on `origin/main`,
+as the pass has just fetched it.
+
+- A done item's branch with an open pull request is still a run: the pull
+  request is work whatever the item.
+- When the open pull requests can't be read, such a branch is merged with
+  no run, but a pair already in conflict with it isn't cleared, as for any
+  branch still on `origin` (0020).
+- A command that fails is a note, and every claim ref counts as before.
+- Beyond `Touches:`: `live.rs` (passes the command on), `xtask/src/main.rs`
+  (the subcommand and its usage), and the tests in `tests/watch.rs` and
+  `xtask/tests/tickets.rs`.
+
+Coordinated: told 0097, 0158, 0167 and 0224 before the first edit; 3752
+had no session handle.
+Coordinated: 0158 (it adds `context.amend` and `tickets amend` beside
+`commands.done` and `tickets done`; no shared piece, so no order).
+
+Follow-ups: none
