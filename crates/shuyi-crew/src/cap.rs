@@ -5,9 +5,11 @@
 //! The two limits are counted apart. An agent is any session of the run,
 //! read-only ones included; a building session is a worker with its own
 //! worktree and `target/`, running the project's build, and the machine
-//! bounds those by its cores, its free memory and its free disk. The
-//! arithmetic is in integers only, so the numbers handed to the planner
-//! (`shuyi-crew-plan`, which takes no float) are plain `u32`s.
+//! bounds those by its cores, its free memory, its free disk and, where a
+//! project says what a session commits, the room under Windows' commit
+//! limit (ticket 0220). The arithmetic is in integers only, so the numbers
+//! handed to the planner (`shuyi-crew-plan`, which takes no float) are plain
+//! `u32`s.
 
 use crate::machine::Measures;
 
@@ -21,6 +23,9 @@ pub struct SessionNeed {
     pub memory_mib: u64,
     /// Disk for its worktree and `target/`, in MiB, at least 1.
     pub disk_mib: u64,
+    /// Committed memory, in MiB, at least 1 (ticket 0220); `None` when the
+    /// project doesn't say, and the commit limit then bounds nothing.
+    pub commit_mib: Option<u64>,
 }
 
 impl SessionNeed {
@@ -30,15 +35,22 @@ impl SessionNeed {
         cores: 2,
         memory_mib: 4 * 1024,
         disk_mib: 10 * 1024,
+        commit_mib: None,
     };
 
     /// The need, or an error naming the field that is 0 (a session that
     /// needs none of a resource would make that resource unbounded).
-    pub fn new(cores: u32, memory_mib: u64, disk_mib: u64) -> Result<Self, ZeroNeed> {
+    pub fn new(
+        cores: u32,
+        memory_mib: u64,
+        disk_mib: u64,
+        commit_mib: Option<u64>,
+    ) -> Result<Self, ZeroNeed> {
         for (field, value) in [
             ("cores", u64::from(cores)),
             ("memory_mib", memory_mib),
             ("disk_mib", disk_mib),
+            ("commit_mib", commit_mib.unwrap_or(1)),
         ] {
             if value == 0 {
                 return Err(ZeroNeed { field });
@@ -48,6 +60,7 @@ impl SessionNeed {
             cores,
             memory_mib,
             disk_mib,
+            commit_mib,
         })
     }
 }
@@ -85,6 +98,8 @@ pub enum Resource {
     Memory,
     /// Free disk on the worktrees' volume.
     Disk,
+    /// The room under Windows' commit limit (ticket 0220).
+    Commit,
 }
 
 impl Resource {
@@ -94,6 +109,15 @@ impl Resource {
             Self::Cores => "cores",
             Self::Memory => "memory",
             Self::Disk => "disk",
+            Self::Commit => "commit",
+        }
+    }
+
+    /// The resource in plain words, for a reader of no table.
+    fn words(self) -> &'static str {
+        match self {
+            Self::Commit => "room for committed memory",
+            _ => self.name(),
         }
     }
 }
@@ -121,10 +145,20 @@ pub struct Share {
 pub struct Fit {
     /// Each resource's share, cores, memory, disk in that order.
     pub shares: [Share; 3],
+    /// The commit limit's share, when the need says what a session commits
+    /// and the system has such a limit (ticket 0220).
+    pub commit: Option<Share>,
     /// The lowest share's count: the sessions that fit.
     pub sessions: u32,
     /// The resource that gives that count (the first, on a tie).
     pub bound: Resource,
+}
+
+impl Fit {
+    /// Every share, the commit limit's last when there is one.
+    pub fn all(&self) -> impl Iterator<Item = &Share> {
+        self.shares.iter().chain(&self.commit)
+    }
 }
 
 /// What a run that takes a slot holds of the machine already (ticket 0188).
@@ -134,6 +168,9 @@ pub struct Held {
     pub memory_mib: u64,
     /// Its worktree's size, in MiB.
     pub disk_mib: u64,
+    /// The committed memory of its processes, in MiB: 0 where the system
+    /// has no commit limit.
+    pub commit_mib: u64,
 }
 
 /// How many building sessions `machine` fits at `need` each, with none
@@ -183,13 +220,22 @@ pub fn building_sessions_beside(machine: Measures, held: &[Held], need: SessionN
             need.disk_mib,
         ),
     ];
+    let commit = machine
+        .commit_mib
+        .zip(need.commit_mib)
+        .map(|(room, needs)| {
+            let held = back(|h| h.commit_mib, needs);
+            share(Resource::Commit, room, held, needs)
+        });
     let lowest = shares
         .iter()
+        .chain(&commit)
         .min_by_key(|s| s.fits)
         .copied()
         .unwrap_or(shares[0]);
     Fit {
         shares,
+        commit,
         sessions: lowest.fits,
         bound: lowest.resource,
     }
@@ -431,10 +477,10 @@ pub fn why(cap: &Cap) -> Option<String> {
         Bound::Machine(r) if cap.cap == 0 => {
             format!(
                 "the machine can't build one session; its {} is short",
-                r.name()
+                r.words()
             )
         }
-        Bound::Machine(r) => format!("what this machine fits; its {} binds", r.name()),
+        Bound::Machine(r) => format!("what this machine fits; its {} binds", r.words()),
         Bound::Agents => "the count you gave".to_owned(),
     })
 }
@@ -522,10 +568,11 @@ mod tests {
             cores: 64,
             memory_mib: 21 * 1024,
             disk_mib: 1024 * 1024,
+            commit_mib: None,
         };
         let memory = |gib: u64| Held {
             memory_mib: gib * 1024,
-            disk_mib: 0,
+            ..Held::default()
         };
         let fit = building_sessions_beside(free, &[memory(3); 4], NEED);
         assert_eq!((fit.sessions, fit.bound), (8, Resource::Memory));
@@ -547,6 +594,7 @@ mod tests {
         let huge = Held {
             memory_mib: u64::MAX,
             disk_mib: u64::MAX,
+            commit_mib: u64::MAX,
         };
         let need = SessionNeed {
             memory_mib: u64::MAX,
@@ -570,30 +618,34 @@ mod tests {
                         let held = Held {
                             memory_mib: taken,
                             disk_mib: taken,
+                            commit_mib: taken,
                         };
                         building_sessions_beside(
                             Measures {
                                 cores: 1000,
                                 memory_mib: 30 + free - all,
                                 disk_mib: 30 + free - all,
+                                commit_mib: Some(30 + free - all),
                             },
                             &vec![held; workers],
                             SessionNeed {
                                 cores: 1,
                                 memory_mib: need,
                                 disk_mib: need,
+                                commit_mib: Some(need),
                             },
                         )
                     };
+                    let fits = |fit: &Fit| fit.all().map(|s| s.fits).collect::<Vec<_>>();
                     let before = fit(0);
+                    assert_eq!(fits(&before).len(), 4);
                     for taken in 1..=need {
                         let after = fit(taken);
-                        for at in [1, 2] {
-                            assert_eq!(
-                                after.shares[at].fits, before.shares[at].fits,
-                                "need {need}, free {free}, {workers} hold {taken}"
-                            );
-                        }
+                        assert_eq!(
+                            fits(&after),
+                            fits(&before),
+                            "need {need}, free {free}, {workers} hold {taken}"
+                        );
                         assert_eq!(after.sessions, before.sessions);
                     }
                 }
@@ -607,6 +659,7 @@ mod tests {
         cores: 16,
         memory_mib: 64 * 1024,
         disk_mib: 200 * 1024,
+        commit_mib: None,
     };
 
     const NEED: SessionNeed = SessionNeed::DEFAULT;
@@ -726,6 +779,7 @@ mod tests {
             cores: 2,
             memory_mib: 4096,
             disk_mib: 10240,
+            commit_mib: None,
         };
         let fit = building_sessions(one, NEED);
         assert_eq!(fit.sessions, 1);
@@ -740,25 +794,29 @@ mod tests {
             cores: u32::MAX,
             memory_mib: u64::MAX,
             disk_mib: u64::MAX,
+            commit_mib: Some(u64::MAX),
         };
-        let need = SessionNeed::new(1, 1, 1).unwrap_or_else(|e| panic!("{e}"));
+        let need = SessionNeed::new(1, 1, 1, Some(1)).unwrap_or_else(|e| panic!("{e}"));
         let fit = building_sessions(m, need);
         assert_eq!(fit.sessions, u32::MAX);
     }
 
     #[test]
     fn a_need_of_zero_is_refused_by_name() {
-        let e = SessionNeed::new(2, 0, 1)
+        let e = SessionNeed::new(2, 0, 1, None)
             .err()
             .map_or_else(String::new, |e| e.to_string());
         assert!(e.contains("session.memory_mib"), "{e}");
         assert_eq!(
-            SessionNeed::new(1, 1, 0),
+            SessionNeed::new(1, 1, 0, None),
             Err(ZeroNeed { field: "disk_mib" })
         );
-        assert!(SessionNeed::new(0, 1, 1).is_err());
-        assert!(SessionNeed::new(1, 1, 0).is_err());
-        assert_eq!(SessionNeed::new(2, 4096, 10240), Ok(SessionNeed::DEFAULT));
+        assert!(SessionNeed::new(0, 1, 1, None).is_err());
+        assert!(SessionNeed::new(1, 1, 0, None).is_err());
+        assert_eq!(
+            SessionNeed::new(2, 4096, 10240, None),
+            Ok(SessionNeed::DEFAULT)
+        );
     }
 
     #[test]

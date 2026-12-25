@@ -33,7 +33,11 @@
 //   one exception is a press the person makes (0115): where shuyi-crew
 //   isn't installed, or is older than this plugin, the band's one press
 //   runs `cargo install shuyi-crew` at this plugin's version, cargo's own
-//   fetch from crates.io.
+//   fetch from crates.io. On Windows, which refuses to replace a running
+//   program's file, it builds first and then sets the old program aside
+//   for the moment the install takes (0223).
+// - Every press answers at once or within a moment (0223): the band's crew
+//   row starts its work (`startPress`), any other goes through `answer`.
 
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
@@ -65,23 +69,31 @@ import {
 } from './map'
 import {
   AUTO_UPDATE_WHERE,
+  BUILD_DIR,
   COLOR,
+  CREW_FILE,
   EDIT_TOOLS,
   LEVELS,
+  LOCK_FILE,
   REFUSED,
   NO_PIECE_ASKS,
   SCHEMA,
   arrival,
+  asideName,
+  asideNames,
   asksAutoUpdate,
   asksWords,
   atWork,
   bandColumns,
   bandRow,
+  buildArgv,
   capLine,
+  cargoRoot,
   cloneDir,
   crewNeed,
   crewVersion,
   emptyDeskDraft,
+  errorWords,
   failedLooksText,
   groupCounts,
   groupName,
@@ -99,7 +111,9 @@ import {
   needsYou,
   nextAsking,
   oldLine,
+  ownsCrew,
   parseSnapshot,
+  placeArgv,
   readFailureText,
   readingTime,
   runFailure,
@@ -126,6 +140,13 @@ const REFUSAL_TICKS = 12
 
 /** The longest `cargo install shuyi-crew` is waited for: the most `$.process.run` waits. */
 const INSTALL_MS = 600000
+
+/** How often a chat that updates `shuyi-crew` says it still does (0223), and how long after the last time it counts as gone. */
+const LOCK_BEAT_MS = 20000
+const LOCK_STALE_MS = 120000
+
+/** How often a chat waiting for another's update looks whether it is over (0223). */
+const LOCK_POLL_MS = 3000
 
 /** How often the mod looks for `shuyi-crew` again while it is missing, silent or older than this plugin (0191). */
 const LOOK_EVERY_MS = 30000
@@ -246,10 +267,11 @@ async function askCrew($: any, root: string): Promise<Answer> {
 /** The look under way, with what it writes; null between looks. */
 let looking: Promise<Answer> | null = null
 
-/** Looks for `shuyi-crew` and settles the answer (0191), after any look under way: they never overlap. */
+/** Looks for `shuyi-crew` and settles the answer (0191), after any look under way: they never overlap. An update cut short is mended first (0223). */
 async function look($: any, root: string, plugin: string | null): Promise<Answer> {
   while (looking !== null) await looking.catch(() => {})
   const mine = (async () => {
+    await mend($, root)
     const answer = await askCrew($, root)
     if (answer.crew !== 'runs') await keepReason($, answer)
     await settle($, root, plugin, answer)
@@ -357,16 +379,35 @@ function startRefreshing($: any): void {
 /** Whether a press on the band's crew row is under way, its install with it: no other press or slow look starts then. */
 let isPressed = false
 
-/** The press "Look again" (0191): one look now, and never an install. */
-async function lookNow($: any, root: string, plugin: string | null): Promise<void> {
+/**
+ * Starts the work of a press on the band's crew row and returns (0223): a
+ * press whose handler waits past ten seconds is reported as failed. The
+ * band and the toasts say how the work goes; `say` says an error in it.
+ */
+function startPress($: any, work: () => Promise<void>, say: (why: string) => unknown): void {
   if (isPressed) return
   isPressed = true
-  try {
-    const answer = await look($, root, plugin)
-    if (answer.crew === 'runs') sayHere($, answer.version, plugin)
-  } finally {
-    isPressed = false
-  }
+  void work()
+    .catch(err => say(errorWords(err)))
+    .catch(err => $.ui.toast(`Shuyi Studio couldn't finish that press: ${errorWords(err)}`))
+    .finally(() => {
+      isPressed = false
+    })
+}
+
+/**
+ * Runs any other press's work and answers once it is done, or after a
+ * moment while it goes on (0223). An error in it is said in a toast.
+ */
+async function answer($: any, work: () => Promise<unknown>): Promise<void> {
+  const done = work().catch(err => $.ui.toast(`That press didn't work: ${errorWords(err)}`))
+  await Promise.race([done, $.clock.sleep(PRESS_WAIT_MS)])
+}
+
+/** The press "Look again" (0191): one look now, and never an install. */
+async function lookNow($: any, root: string, plugin: string | null): Promise<void> {
+  const answer = await look($, root, plugin)
+  if (answer.crew === 'runs') sayHere($, answer.version, plugin)
 }
 
 /** Says Shuyi Crew was found with nothing installed, unless it is still too old. */
@@ -375,63 +416,249 @@ function sayHere($: any, version: string | null, plugin: string | null): void {
   $.ui.toast(`Shuyi Crew ${version ?? ''} is already here: the studio is on.`.replace('  ', ' '))
 }
 
+/** Cargo's root on Windows (0223); null on any other system, which lets a running program's file be replaced. */
+async function windowsCargo($: any, cwd: string): Promise<string | null> {
+  if ((await $.env.get('OS')) !== 'Windows_NT') return null
+  return cargoRoot(await $.env.get('CARGO_INSTALL_ROOT'), await $.env.get('CARGO_HOME'), await $.env.get('USERPROFILE'), cwd)
+}
+
+/** What cargo's bin folder holds of Shuyi Crew's: whether the program is there, and the names set aside, the newest first. */
+async function crewFiles($: any, cargo: string): Promise<{ isThere: boolean; aside: string[] }> {
+  let names: string[] = []
+  try {
+    names = ((await $.fs.list(`${cargo}/bin`)) as { name: string }[]).map(entry => entry.name)
+  } catch {
+    // No such folder: nothing is installed.
+  }
+  return { isThere: names.includes(CREW_FILE), aside: asideNames(names) }
+}
+
+/** One chat's hold on the update (0223). */
+type Lock = { isMine: () => Promise<boolean>; release: () => Promise<void> }
+
 /**
- * The band's one press (0115): looks first (0191), as a Crew that runs and
+ * Takes the update for this chat (0223), or null while another chat of
+ * this computer has it: a file in cargo's root, written again every 20 s.
+ * One not written for two minutes is a chat that ended, and is taken over.
+ */
+async function lockUpdate($: any, cargo: string): Promise<Lock | null> {
+  const path = `${cargo}/${LOCK_FILE}`
+  const words = 'Shuyi Studio is updating shuyi-crew.\n'
+  let version = 0
+  try {
+    const held = await $.fs.stat(path)
+    if (Math.abs((await $.clock.now()) - held.mtimeMs) < LOCK_STALE_MS) return null
+    version = held.version ?? 0
+  } catch {
+    // None there.
+  }
+  const taken = await $.fs.write(path, words, { ifVersion: version })
+  if (!taken.isSet) return null
+  version = taken.version
+  let isHeld = true
+  let beating: Promise<void> = Promise.resolve()
+  const beatOnce = () => {
+    beating = beating.then(async () => {
+      if (!isHeld) return
+      try {
+        const again = await $.fs.write(path, words, { ifVersion: version })
+        isHeld = again.isSet
+        version = again.version
+      } catch {
+        // Not written: the next time.
+      }
+    })
+    return beating
+  }
+  const timer = $.clock.every(LOCK_BEAT_MS, beatOnce)
+  return {
+    isMine: async () => {
+      await beatOnce()
+      return isHeld
+    },
+    release: async () => {
+      timer.cancel()
+      await beating
+      try {
+        if (isHeld) await $.fs.remove(path, { ifVersion: version })
+      } catch {
+        // Left: it counts as gone after two minutes.
+      }
+    },
+  }
+}
+
+/**
+ * Puts right what an update cut short left (0223), its lock held: with no
+ * program in place, the newest one set aside goes back; any other set
+ * aside is removed, but for one Windows refuses, as something still runs it.
+ */
+async function putRight($: any, cargo: string): Promise<void> {
+  let { isThere, aside } = await crewFiles($, cargo)
+  for (const name of aside) {
+    try {
+      if (isThere) await $.fs.remove(`${cargo}/bin/${name}`)
+      else {
+        await $.fs.rename(`${cargo}/bin/${name}`, `${cargo}/bin/${CREW_FILE}`)
+        isThere = true
+      }
+    } catch {
+      // Refused: the next look tries again.
+    }
+  }
+}
+
+/** Mends an update cut short (0223), before each look; one under way, in this chat or another, is left alone. */
+async function mend($: any, root: string): Promise<void> {
+  try {
+    const cargo = await windowsCargo($, root)
+    if (cargo === null || (await crewFiles($, cargo)).aside.length === 0) return
+    const lock = await lockUpdate($, cargo)
+    if (lock === null) return
+    try {
+      await putRight($, cargo)
+    } finally {
+      await lock.release()
+    }
+  } catch {
+    // Not mended: the look goes on, and the next one tries again.
+  }
+}
+
+/** Runs one cargo command to its end: null when it went well, else why not, in the band's words. */
+async function runCargo($: any, cwd: string, argv: string[]): Promise<string | null> {
+  try {
+    const ran = await $.process.run(argv, { cwd, timeoutMs: INSTALL_MS })
+    return ran.exitCode === 0 ? null : lastLine(ran.stderr) || `cargo exited ${ran.exitCode}`
+  } catch (err) {
+    return `cargo didn't run: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
+/** Whether the program in cargo's bin folder is there and cargo's own record names it as `shuyi-crew`'s (0223). */
+async function isCargos($: any, cwd: string, cargo: string): Promise<boolean> {
+  if (!(await crewFiles($, cargo)).isThere) return false
+  try {
+    const ran = await $.process.run(['cargo', 'install', '--list'], { cwd, timeoutMs: READ_MS })
+    return ran.exitCode === 0 && ownsCrew(ran.stdout)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The install on Windows, its lock held (0223). Windows refuses to replace
+ * a running program's file but lets it be renamed, so an update builds in
+ * full first, then sets the old program aside and has cargo install what
+ * was built: only for that moment is there no `shuyi-crew`. A step that
+ * fails puts the old one back. A failed build is kept for the next press.
+ */
+async function replaceCrew($: any, cwd: string, cargo: string, version: string | null, lock: Lock): Promise<string | null> {
+  if (!(await isCargos($, cwd, cargo))) return runCargo($, cwd, installArgv(version))
+  const unbuilt = await runCargo($, cwd, buildArgv(version, cargo))
+  if (unbuilt !== null) return unbuilt
+  if (!(await lock.isMine())) return 'another chat took the update over'
+  const file = `${cargo}/bin/${CREW_FILE}`
+  const aside = `${cargo}/bin/${asideName(await $.clock.now())}`
+  try {
+    await $.fs.rename(file, aside)
+  } catch (err) {
+    return `the old version couldn't be set aside: ${errorWords(err)}`
+  }
+  const unplaced = await runCargo($, cwd, placeArgv(version, cargo))
+  if (unplaced !== null) {
+    try {
+      await $.fs.rename(aside, file)
+    } catch {
+      if (!(await crewFiles($, cargo)).isThere) return `${unplaced} (the old version isn't back yet: the next look tries again)`
+    }
+    return unplaced
+  }
+  try {
+    // A bare name under `cwd`, so no path is ever quoted for `cmd`.
+    await $.process.run(['cmd', '/d', '/c', 'rmdir', '/s', '/q', BUILD_DIR], { cwd: cargo, timeoutMs: 60000 })
+  } catch {
+    // Left: the next update builds in it, and removes it.
+  }
+  return null
+}
+
+/** `replaceCrew` for one chat at a time (0223): another chat's update is waited for, and this one runs only if it is still needed. */
+async function installOnWindows($: any, cwd: string, cargo: string, version: string | null): Promise<string | null> {
+  let lock = await lockUpdate($, cargo)
+  const hasWaited = lock === null
+  if (hasWaited) await update($, install, () => ({ state: 'running', line: 'another chat is installing it, and this one waits for it' }))
+  while (lock === null) {
+    await $.clock.sleep(LOCK_POLL_MS)
+    lock = await lockUpdate($, cargo)
+  }
+  try {
+    await putRight($, cargo)
+    if (hasWaited) {
+      const now = await askCrew($, cwd)
+      if (now.crew === 'runs' && crewNeed('runs', now.version, version) === null) return null
+      await update($, install, () => BUILDING)
+    }
+    return await replaceCrew($, cwd, cargo, version, lock)
+  } finally {
+    await lock.release()
+  }
+}
+
+/** What the band says while cargo builds. */
+const BUILDING: Install = { state: 'running', line: 'cargo is building it, which takes a few minutes' }
+
+/**
+ * The work of the band's one press (0115): looks first (0191), as a Crew that runs and
  * isn't older is never installed over, nor one that didn't answer; else
  * installs `shuyi-crew` at this plugin's version with cargo, the band
  * saying it runs. Once it runs, the studio starts as if it always had; where cargo is missing,
  * or the install fails, the band says why and offers the press again.
  */
 async function installCrew($: any, root: string, version: string | null): Promise<void> {
-  if (isPressed) return
-  isPressed = true
-  try {
-    const here = await look($, root, version)
-    if (here.crew === 'silent') {
-      await update($, install, () => ({ state: 'no-answer', line: here.plain }))
-      return
-    }
-    if (here.crew === 'runs' && crewNeed('runs', here.version, version) === null) {
-      sayHere($, here.version, version)
-      return
-    }
-    try {
-      const cargo = await $.process.run(['cargo', '--version'], { cwd: root, timeoutMs: 10000 })
-      if (cargo.exitCode !== 0) throw new Error('cargo failed')
-    } catch {
-      await update($, install, () => ({ state: 'no-cargo', line: '' }))
-      return
-    }
-    await update($, install, () => ({ state: 'running', line: 'cargo is building it, which takes a few minutes' }))
-    let failure: string | null = null
-    try {
-      const ran = await $.process.run(installArgv(version), { cwd: root, timeoutMs: INSTALL_MS })
-      if (ran.exitCode !== 0) failure = lastLine(ran.stderr) || `cargo exited ${ran.exitCode}`
-    } catch (err) {
-      failure = `cargo didn't run: ${err instanceof Error ? err.message : String(err)}`
-    }
-    if (failure !== null) {
-      const line = failure
-      await update($, install, () => ({ state: 'failed', line }))
-      return
-    }
-    const now = await look($, root, version)
-    if (now.crew !== 'runs') {
-      const said: Install =
-        now.crew === 'silent'
-          ? { state: 'no-answer', line: now.plain }
-          : {
-              state: 'failed',
-              line: "cargo installed it, but this app can't start it: add Cargo's bin folder to PATH and restart the app",
-            }
-      await update($, install, () => said)
-      return
-    }
-    await update($, install, () => null)
-    $.ui.toast(`Shuyi Crew ${now.version ?? ''} is installed: the studio is on.`.replace('  ', ' '))
-  } finally {
-    isPressed = false
+  const here = await look($, root, version)
+  if (here.crew === 'silent') {
+    await update($, install, () => ({ state: 'no-answer', line: here.plain }))
+    return
   }
+  if (here.crew === 'runs' && crewNeed('runs', here.version, version) === null) {
+    sayHere($, here.version, version)
+    return
+  }
+  try {
+    const cargo = await $.process.run(['cargo', '--version'], { cwd: root, timeoutMs: 10000 })
+    if (cargo.exitCode !== 0) throw new Error('cargo failed')
+  } catch {
+    await update($, install, () => ({ state: 'no-cargo', line: '' }))
+    return
+  }
+  await update($, install, () => BUILDING)
+  const cargo = await windowsCargo($, root)
+  const failure = cargo === null ? await runCargo($, root, installArgv(version)) : await installOnWindows($, root, cargo, version)
+  if (failure !== null) {
+    await update($, install, () => ({ state: 'failed', line: failure }))
+    return
+  }
+  const now = await look($, root, version)
+  if (now.crew !== 'runs') {
+    const said: Install =
+      now.crew === 'silent'
+        ? { state: 'no-answer', line: now.plain }
+        : {
+            state: 'failed',
+            line: "cargo installed it, but this app can't start it: add Cargo's bin folder to PATH and restart the app",
+          }
+    await update($, install, () => said)
+    return
+  }
+  if (crewNeed('runs', now.version, version) !== null) {
+    // Another file of the name comes first on PATH (0223): it isn't cargo's, so it isn't touched.
+    const line = `cargo installed it, but this app starts another shuyi-crew, ${now.version}: put Cargo's bin folder first on PATH and restart the app`
+    await update($, install, () => ({ state: 'failed', line }))
+    return
+  }
+  await update($, install, () => null)
+  $.ui.toast(`Shuyi Crew ${now.version ?? ''} is installed: the studio is on.`.replace('  ', ' '))
 }
 
 let lastUsage = ''
@@ -817,8 +1044,8 @@ let lastPress = 0
 /**
  * Puts the person's words in the chat, and does nothing else (0103). The
  * submit is made in the press, so `consent` counts it as the person's act,
- * and the press answers once the words are in or after a moment, as the
- * knob's drop does: a submit waits for the conversation to be idle, which a
+ * and the press answers once the words are in or after a moment (`answer`),
+ * as the knob's drop does: a submit waits for the conversation to be idle, which a
  * turn under way holds past a hook's time. Every press made during a turn
  * comes in, in order, so the latest decides; one that repeats the latest
  * press still waiting adds nothing. A waiting submit can't be taken back,
@@ -839,7 +1066,7 @@ async function say($: any, text: string, pressed: string): Promise<void> {
       if (waitingWords?.seq === seq) waitingWords = null
     }
   })()
-  await Promise.race([sent, $.clock.sleep(PRESS_WAIT_MS)])
+  await sent
 }
 
 /**
@@ -853,7 +1080,7 @@ function stopButtons(ui: { Box: any; Text: any; Button: any }, $: any, level: st
   return (
     <Box flexDirection="row" columnGap={2}>
       {LEVELS.map((stop, i) => (
-        <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => say($, `Set the level to ${stop.label}.`, stop.label)}>
+        <Button key={`level-${stop.word}`} plain label={stop.label} onPress={() => answer($, () => say($, `Set the level to ${stop.label}.`, stop.label))}>
           <Text color={i === index ? stop.color : 'text-secondary'} bold={i === index}>
             {stop.label}
           </Text>
@@ -903,7 +1130,7 @@ function choose($: any, text: string): Promise<void> {
 /** How long the knob's drop waits on its words before it answers, in milliseconds: under a hook's time. */
 const DROP_WAIT_MS = 2000
 
-/** How long a press waits on its words before it answers, in milliseconds: under a hook's time (0103). */
+/** How long a press waits on its work before it answers, in milliseconds: under a hook's time (0103, 0223). */
 const PRESS_WAIT_MS = DROP_WAIT_MS
 
 /**
@@ -1091,7 +1318,18 @@ export const register: Register = on => {
     const need = crewNeed(state.crew, state.crewVersion, state.pluginVersion)
     const target = state.pluginVersion
     const installing: Install | null = await read($, install)
-    const onInstall = () => installCrew($, state.root, target)
+    const onInstall = () =>
+      startPress(
+        $,
+        () => installCrew($, state.root, target),
+        line => update($, install, () => ({ state: 'failed', line })),
+      )
+    const onLook = () =>
+      startPress(
+        $,
+        () => lookNow($, state.root, target),
+        why => $.ui.toast(`The look for Shuyi Crew failed: ${why}`),
+      )
     const isHidden: boolean = await read($, isNoticeHidden)
     const isSilent = installing?.state !== 'running' && (need === 'look' || installing?.state === 'no-answer')
     const silence = isSilent ? ((await read($, failedLooks))?.last.plain ?? installing?.line) : undefined
@@ -1112,9 +1350,9 @@ export const register: Register = on => {
               Shuyi Crew didn't answer{silence === undefined ? '' : ` (${silence})`}
               {state.crew === 'runs' ? '' : ', so the studio is empty for now'}. It is looking again by itself.{' '}
             </Text>
-            <Button key="look" plain label="Look again" onPress={() => lookNow($, state.root, target)} />
+            <Button key="look" plain label="Look again" onPress={onLook} />
             <Text> </Text>
-            <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
+            <Button key="hide" plain label="Hide" onPress={() => answer($, () => update($, isNoticeHidden, () => true))} />
           </Box>
         )
       ) : installing?.state === 'no-cargo' ? (
@@ -1136,7 +1374,7 @@ export const register: Register = on => {
           </Text>
           <Button key="install" plain label={`Install Shuyi Crew${target === null ? '' : ` ${target}`}`} onPress={onInstall} />
           <Text> </Text>
-          <Button key="hide" plain label="Hide" onPress={() => update($, isNoticeHidden, () => true)} />
+          <Button key="hide" plain label="Hide" onPress={() => answer($, () => update($, isNoticeHidden, () => true))} />
         </Box>
       ) : need === 'update' ? (
         <Box key="crew" flexDirection="row">
@@ -1149,7 +1387,7 @@ export const register: Register = on => {
       (await read($, longChat)) === 'said' && (await read($, isConductor)) ? (
         <Box key="long-chat" flexDirection="row">
           <Text color={COLOR.waiting}>{LONG_CHAT_LINE} </Text>
-          <Button key="hide-long-chat" plain label="Hide" onPress={() => update($, longChat, () => 'hidden' as const)} />
+          <Button key="hide-long-chat" plain label="Hide" onPress={() => answer($, () => update($, longChat, () => 'hidden' as const))} />
         </Box>
       ) : null
     if (state.crew !== 'runs') {
@@ -1160,7 +1398,7 @@ export const register: Register = on => {
     const askRow = (await read($, asksUpdates)) ? (
       <Box key="updates" flexDirection="row">
         <Text dimColor>Keep Shuyi Studio up to date by itself: {AUTO_UPDATE_WHERE}. </Text>
-        <Button key="auto-update" plain label="Done" onPress={() => answerUpdates($)} />
+        <Button key="auto-update" plain label="Done" onPress={() => answer($, () => answerUpdates($))} />
       </Box>
     ) : null
     const now: Snapshot | null = await read($, snapshot)
@@ -1195,7 +1433,7 @@ export const register: Register = on => {
       <Box key="dots" flexDirection="row">
         {row.map((part, i) =>
           part.kind === 'pill' ? (
-            <Button key="needs" plain label={asksWords(asks)} onPress={() => pressNeeds($, now, e.surface, canOpen)}>
+            <Button key="needs" plain label={asksWords(asks)} onPress={() => answer($, () => pressNeeds($, now, e.surface, canOpen))}>
               <Text color={COLOR['needs-you']}>{part.text}</Text>
             </Button>
           ) : (
@@ -1277,7 +1515,7 @@ export const register: Register = on => {
           <Box flexDirection="row">
             {bandRow(now, bandColumns(e.props.bodyColumns, undefined), false).map((part, i) =>
               part.kind === 'dot' && atDesk(part.run) ? (
-                <Button key={`open-${part.run.item}`} plain label={runName(part.run)} onPress={() => press($, part.run, 'terminal', canOpen)}>
+                <Button key={`open-${part.run.item}`} plain label={runName(part.run)} onPress={() => answer($, () => press($, part.run, 'terminal', canOpen))}>
                   <Text color={COLOR[part.run.state]} {...(part.run.item === why?.item ? { bold: true, inverse: true } : {})}>
                     {part.text}
                   </Text>
@@ -1333,7 +1571,7 @@ export const register: Register = on => {
                 alignItems="flex-end"
               >
                 <Box key={`worker-${b.item}`}>
-                  <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => press($, b.run, 'desktop', canOpen)}>
+                  <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => answer($, () => press($, b.run, 'desktop', canOpen))}>
                     <Svg source={cardSvg(b.card.width, b.card.height)} alt={runName(b.run)} width={b.card.width} height={b.card.height} />
                   </Button>
                   <Box

@@ -721,7 +721,8 @@ impl Call<'_> {
     /// A `shell` command: each `git commit` in it, and each `git merge
     /// --continue` (ticket 0200), claims, in process, every path its
     /// worktree would commit, and the first refusal denies the command
-    /// (ticket 0139). The claims made before it stand.
+    /// (ticket 0139). The claims made before it stand. What another run
+    /// holds refuses none: each new wait is context (ticket 0151).
     fn shell_in(&self, command: &str, shell: Shell) -> Result<Answer, String> {
         let calls = git_calls_in(command, shell);
         // The worktrees claimed for: a claim takes every path the whole
@@ -730,6 +731,7 @@ impl Call<'_> {
         // A commit whose check can't be made never hides another's refusal,
         // as in [`Call::edit`].
         let mut failed = None;
+        let mut waits: Vec<String> = Vec::new();
         // A push serves nothing yet (3719's).
         for commit in calls.iter().filter(|c| c.commits()) {
             let checked = self.commit_place(commit).and_then(|found| match found {
@@ -743,13 +745,22 @@ impl Call<'_> {
             });
             match checked {
                 Ok(Answer::Nothing) => {}
+                Ok(Answer::Context { agent, .. }) => waits.push(agent),
                 Ok(answer) => return Ok(answer),
                 Err(e) => {
                     failed.get_or_insert(e);
                 }
             }
         }
-        failed.map_or(Ok(Answer::Nothing), Err)
+        match failed {
+            // A wait is said once, so it is never lost to a failed check.
+            _ if !waits.is_empty() => Ok(Answer::Context {
+                agent: waits.join("\n"),
+                user: None,
+            }),
+            Some(e) => Err(e),
+            None => Ok(Answer::Nothing),
+        }
     }
 
     /// The worktree `commit` runs in, the one its `cd` and `-C` name, else
@@ -786,7 +797,8 @@ impl Call<'_> {
     }
 
     /// Claims every path a commit in `place` would take, with what the
-    /// `git add`s among `calls` stage there; a refusal denies.
+    /// `git add`s among `calls` stage there. A path another run holds is a
+    /// wait, said once as context; a claim that made nothing denies.
     fn claim_commit(
         &self,
         place: &git::Place,
@@ -843,8 +855,12 @@ impl Call<'_> {
         }
         let store = Store::open(root)?;
         match live::claim_paths(place, commands, &store, &paths) {
-            Ok(_) => Ok(Answer::Nothing),
-            Err(claim::ClaimError::Refused { held, text }) => Ok(Answer::Deny {
+            Ok(done) if done.text.is_empty() => Ok(Answer::Nothing),
+            Ok(done) => Ok(Answer::Context {
+                agent: done.text,
+                user: None,
+            }),
+            Err(claim::ClaimError::Refused { held, text, .. }) => Ok(Answer::Deny {
                 user: held
                     .first()
                     .map_or_else(String::new, |h| h.user_text(None, None)),

@@ -284,7 +284,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// `args`, and when they are a state-changing call (`land <item>`), a
+/// `args`, and when they are a state-changing call (`land <item>`, `claim
+/// --share`), a
 /// fresh read id of `dir`'s worker: `charter` run first (ticket 3705).
 fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
     let mut all: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
@@ -292,7 +293,8 @@ fn acked(dir: &Path, args: &[&str]) -> Vec<String> {
         && args.len() > 1
         && !args.contains(&"--break")
         && !args.contains(&"--detached"))
-        || args.first() == Some(&"sign-off");
+        || args.first() == Some(&"sign-off")
+        || args.starts_with(&["claim", "--share"]);
     if gated {
         let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
             .arg("charter")
@@ -3294,6 +3296,71 @@ fn with_every_hook_off_land_refuses_a_branch_over_a_held_path_and_lands_a_free_o
         "{out:?}"
     );
     assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+}
+
+// Ticket 0151: a claim holds the landing, and a share lets both land.
+#[test]
+fn a_run_waits_to_land_on_what_another_holds_until_it_is_shared_then_both_land() {
+    let main = folder("claims-shared/repo");
+    claims_project(&main);
+    fs::write(main.join("rules.txt"), "one\n2\n3\n4\n5\nend\n").unwrap_or_else(|e| panic!("{e}"));
+    // `report` reads the item's footprint: a command that prints one.
+    let print = if cfg!(windows) {
+        "type {id}.json"
+    } else {
+        "cat {id}.json"
+    };
+    let ron = read(&main, "shuyi-crew.ron").replacen("\"x {id}\"", &format!("{print:?}"), 1);
+    fs::write(main.join("shuyi-crew.ron"), ron).unwrap_or_else(|e| panic!("{e}"));
+    for item in ["0001", "0002"] {
+        fs::write(
+            main.join(format!("{item}.json")),
+            r#"{"paths":[{"path":"rules.txt","planned":false,"reasons":[]}],"resources":[]}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "--quiet", "-m", "longer rules"]);
+    git(&main, &["push", "--quiet", "origin", "main"]);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    ok(&a, &["journal", "start", "0001"]);
+    ok(&b, &["journal", "start", "0002"]);
+    // Each adds its own line; `a` claims it first.
+    fs::write(a.join("rules.txt"), "by a\none\n2\n3\n4\n5\nend\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    git(&a, &["add", "rules.txt"]);
+    ok(&a, &["claim", "--staged"]);
+    git(&a, &["commit", "--quiet", "-m", "a's"]);
+    fs::write(b.join("rules.txt"), "one\n2\n3\n4\n5\nend\nby b\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    git(&b, &["add", "rules.txt"]);
+    let out = crew(&b, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stderr(&out).contains("this branch now waits"), "{out:?}");
+    git(&b, &["commit", "--quiet", "-m", "b's"]);
+
+    for (dir, item) in [(&a, "0001"), (&b, "0002")] {
+        let file = work_report(dir, item);
+        ok(dir, &["report", item, "--file", &file.to_string_lossy()]);
+    }
+    let on_main = git(&main, &["rev-parse", "main"]);
+    let out = crew(&b, &["land", "0002"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(
+        stderr(&out).contains("own:rules.txt (rules.txt) is held exclusively by branch `a`"),
+        "{out:?}"
+    );
+    assert_eq!(git(&main, &["rev-parse", "main"]), on_main);
+
+    ok(&a, &["claim", "--share", "own:rules.txt", "--with", "0002"]);
+    // `a`'s landing isn't refused for `b`'s hold.
+    landed(&a, "0001");
+    git(&b, &["merge", "--quiet", "--no-edit", "main"]);
+    landed(&b, "0002");
+    let rules = git(&main, &["show", "main:rules.txt"]);
+    assert!(rules.starts_with("by a"), "{rules}");
+    assert!(rules.ends_with("by b"), "{rules}");
 }
 
 // ---- Detached landings and calls cut off (ticket 0142) -------------------

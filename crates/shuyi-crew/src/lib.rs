@@ -36,7 +36,7 @@ pub fn cap_report(cap: &Cap) -> String {
         None => writeln!(out, "agents:   no count given (--agents <n>)"),
     };
     let _ = writeln!(out, "building: {} sessions fit at once", fit.sessions);
-    for s in &fit.shares {
+    for s in fit.all() {
         let (has, unit) = if s.resource == cap::Resource::Cores {
             ("", "")
         } else {
@@ -123,6 +123,7 @@ mod tests {
         cores: 16,
         memory_mib: 64 * 1024,
         disk_mib: 25 * 1024,
+        commit_mib: None,
     };
 
     #[test]
@@ -141,7 +142,7 @@ mod tests {
     fn the_report_says_what_the_running_workers_hold_beside_what_is_free() {
         let held = cap::Held {
             memory_mib: 1024,
-            disk_mib: 0,
+            ..cap::Held::default()
         };
         let fit = cap::building_sessions_beside(M, &[held], SessionNeed::DEFAULT);
         let r = cap_report(&run_cap(None, fit));

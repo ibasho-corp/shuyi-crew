@@ -96,7 +96,8 @@ Each line is a JSON object, its schema
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
-  `release`, `refused` (below, ticket 0016), `rework`, `conflict`, `cleared`,
+  `release`, `refused` (below, ticket 0016), `share` (below, ticket
+  0151), `rework`, `conflict`, `cleared`,
   `overlap` and `overlap-cleared` (the watcher's, ticket 0126), and `land-lock`,
   `land-queued`, `land-released` (ticket 0031), `land-step`, `floor`
   and `push-main`, a landing's
@@ -363,6 +364,7 @@ watcher sees two runs on one resource before either commits
 shuyi-crew claim --staged       claim what the staged paths write
 shuyi-crew claim <path>... --ack R<n>   the same, for these paths
 shuyi-crew claim --check <path>... [--json]   whether a claim would be granted, claiming nothing
+shuyi-crew claim --share <resource> --with <item> --ack R<n>   let <item>'s run in on what this run holds
 shuyi-crew release              let go of this branch's claims
 shuyi-crew release --holder <branch>   let go of <branch>'s, on origin too, once it is gone
 shuyi-crew release --holder <branch> --force --why <reason>   the user's: free a run they say is abandoned
@@ -400,9 +402,67 @@ claim is refused, exit 3, naming it, and a run's next claim lets go of
 one an older version stored, unless a worktree of the clone or the
 run's history has a file so named.
 
+### A claim holds a landing, not a commit
+
+No commit is refused for another run's claim (ticket 0151): work left
+uncommitted because another run holds a resource is work one wrong git
+command loses. `claim --staged`, and the commit's hook, claim what is
+free and make the rest a **wait**: exit 0, the commit made, one
+`refused` event a holder (below). What it means is said once per
+resource and holder, never again while that event is open: the branch
+can't land before the holder does, unless the holder shares.
+
+```text
+shuyi-crew: the commit goes ahead, and this branch now waits: it writes what another run holds, so it can't land before that run does:
+  rules (rules.txt) is held exclusively by branch `a` (worktree D:/w/a), a live run: its branch and its worktree exist
+Recorded: journaled E9: `plan` has the edge 0001 → 0002: 0002 waits for 0001 (branch `a`).
+This is said once. Go on and commit as you work: only the landing waits.
+This is not a question for the user. Your next steps:
+  1. if the two edits can stand side by side, agree on them with that run and ask it to share: it runs `shuyi-crew claim --share <resource> --with <your item> --ack R<n>`, and neither waits for the other;
+  2. or, once that run has landed, merge main, then land.
+```
+
+What holds is the landing: `land`'s own check ([`land.md`](land.md))
+refuses the branch while the other run holds the resource. A wait claims
+nothing of the held resource, so it never holds up its holder. Beside an
+exclusive `path:` claim of an older version, the commit is made and
+nothing is claimed. A claim that can't say what it claimed (a push that
+timed out, a pending claim that never finished) still refuses the commit,
+as does an unanswered concern ([`messages.md`](messages.md)). An agent's
+own `claim <path>...`, and the check before an edit, are refused as
+below: nothing is written yet that could be lost.
+
+### Sharing a resource
+
+Two runs that agreed their edits (each adds its own entry to one table)
+needn't wait for each other. The run that holds the resource lets the
+other in, by its item: `claim --share <resource> --with <item>`. It is an
+agent's choice, so it quotes `--ack`, and it journals a `share` event
+(`resources`, `holder`, `with`, `with_item`), which reaches the other
+run's inbox. From then on both hold the resource: neither's claim, commit
+or landing is refused for the other's, a third run's still is, and the
+other run's open `refused` on it is closed. The second to land merges
+`main` first, as for any overlap. Each may let another run in: all of a
+resource's sharers are one group. A run leaves it when it lets go of the
+resource (its `release`, its landing), and the others hold on.
+
+- Only a run that holds the resource can share it, with another item
+  whose run is open in this clone; anything else is refused, exit 3,
+  naming why, and nothing changes. A run in another clone can't be let
+  in: a claim's ref on `origin` names one holder.
+- That ref stays the one the first holder pushed; once that run lets go
+  of it, the other's next claim pushes its own. Between the two, another
+  clone may take the resource, and the other run then waits for it.
+- Who shares what is read from the journal, never from `claims.ron`, so
+  an older build that rewrites that file loses no share. Such a build,
+  in another worktree of the clone, knows none: there, the other run's
+  claim still refuses.
+
+### A refused claim
+
 A claim is **refused**, exit 3, claiming nothing, when another run
 holds a resource it needs and either that run's claim or this write is
-exclusive. The error names each resource, its paths and its holder's
+exclusive, unless the two share it. The error names each resource, its paths and its holder's
 branch and worktree, says whether the holder is live (its branch and
 worktree exist), a run in this clone whose liveness git can't read
 (ticket 0013), or in another clone, whose liveness can't be read here,
@@ -415,16 +475,17 @@ shuyi-crew: refused: this write needs what another run holds:
 Recorded: journaled E9: `plan` has the edge 0001 → 0002: 0002 waits for 0001 (branch `a`).
 `shuyi-crew release --holder <branch>` is only for a run the user says is abandoned.
 This is not a question for the user. Your next steps:
-  1. commit what doesn't need it: unstage those paths (`git restore --staged <path>`) and commit the rest;
-  2. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
-  3. or wait for that run to land, then commit again.
+  1. go on with what doesn't need it, and commit as you work: no commit is refused for another run's claim, only the landing waits for that run's;
+  2. if the two edits can stand side by side, agree on them with that run and ask it to share: it runs `shuyi-crew claim --share <resource> --with <your item> --ack R<n>`;
+  3. if your item can't go on without it, report a blocking problem: `shuyi-crew problem <item> --kind other --what <text> --blocking --ack R<n>`;
+  4. or wait for that run to land, then try again.
 ```
 
 The line reads `held by branch `a` …; this write needs it exclusively`
 when only this write is exclusive, and `held exclusively by branch `a`
 in another clone (<ref> on origin): its liveness can't be read here`
-for a ref another clone pushed. The refusal the pre-commit hook shows
-never names `--force`.
+for a ref another clone pushed. Neither the refusal nor the wait the
+pre-commit hook shows names `--force`.
 
 Each case also has a text for the user (`claim::Held::user_text`), one
 calm sentence with no id, branch, path or hold code in it: "Shadows is
@@ -435,7 +496,7 @@ command's JSON.
 
 ### A refusal is recorded
 
-A refused claim journals, under the same lock and claiming nothing, one
+A refused claim, and a commit's wait, journals, under the same lock, one
 **`refused`** event per blocking holder (ticket 0016): `resources`,
 `holder_branch`, and `holder_item`, the item of the holder's open start.
 Refused on `x` held by `a` and on `y` held by `c`, a claim writes two.
@@ -448,13 +509,15 @@ The event's `branch` is the refused one.
   ref and the commit it pointed at (`refs`). With neither (a ref an
   older version wrote, a run with no start) `holder_item` is absent.
 - An event is **open** until its holder releases (a `release` of
-  `holder_branch`), or the holder's open start of the time closes
+  `holder_branch`), or every resource of it is shared with the refused
+  run (ticket 0151), or the holder's open start of the time closes
   (landed, abandoned, or let go by the sweep), or, for a holder in
   another clone, until none of its `refs` points at its commit on
   `origin` (when `origin` can't be read, it stays open).
 - A refusal on a holder and resources an open event of the same branch
   already names (and, for another clone, the same ref at the same
-  commit) writes nothing: the refusal names that event.
+  commit) writes nothing: the refusal names that event, and a commit's
+  wait says nothing.
 - `plan` reads each open one as a **discovered edge** from the holder's
   item to the refused run's (the item of the open start of the event's
   branch): the holder's goes first, the refused one waits, code
@@ -501,8 +564,8 @@ It prints what it freed, `released 3 claims of `a`; deleted 1 ref on
 origin`, or, when nothing, `` `a` holds no claim here or on origin; the
 holders are `b`, `c` ``, exit 0 either way.
 
-`claim <path>...` changes state at an agent's choice, so it quotes a
-fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
+`claim <path>...` and `claim --share` change state at an agent's choice,
+so each quotes a fresh read id of the charter, `--ack R<n>` ([`charter.md`](charter.md)).
 `claim --staged` takes no `--ack`: it is the guard before every commit,
 not an agent's choice (ADR-0187 §4). What runs it before a commit is a
 hook of Shuyi Studio's plugin, `shuyi-crew hook`, which does its work
@@ -546,7 +609,9 @@ error, which prints no JSON), 3 when unknown. With `--json`:
 get (above), or why the check can't be made; `user` is one calm line with
 no id, branch, path or hold code, empty when the claim would be granted.
 `claim --staged --json` answers in the same shape (`last_fetch_secs`
-null), its exit codes a claim's.
+null), its exit codes a claim's. A commit that waits is `ok`, exit 0, its
+`refused` naming what it waits for and `agent` the wait's text when it is
+new.
 
 `claims.ron` (version 1 while no claim is pending, which a build from
 before ticket 0059 reads too; version 2 while one is, its `pending:
