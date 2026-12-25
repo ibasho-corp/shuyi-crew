@@ -20,6 +20,7 @@
     { "$ref": "#/$defs/claim" },
     { "$ref": "#/$defs/release" },
     { "$ref": "#/$defs/refused" },
+    { "$ref": "#/$defs/share" },
     { "$ref": "#/$defs/rework" },
     { "$ref": "#/$defs/conflict" },
     { "$ref": "#/$defs/cleared" },
@@ -193,7 +194,7 @@
       }
     },
     "refused": {
-      "description": "A claim of the event's branch was refused, claiming nothing, because `holder_branch` holds `resources` exclusively (ticket 0016): one event per blocking holder, none again for a pair and resource while one is open. Open until a `release` of the holder, or the close of the holder's open start, or, for a holder in another clone, until none of `refs` points at its commit on origin. `plan` reads an open one as a discovered edge from `holder_item` to the refused run's item; with no `holder_item`, it holds that item naming `holder_branch`, with no edge.",
+      "description": "A claim of the event's branch was refused `resources`, because `holder_branch` holds them exclusively (ticket 0016); before a commit, the commit is made and the branch can't land before the holder does (ticket 0151): one event per blocking holder, none again for a pair and resource while one is open. Open until a `release` of the holder, a `share` of them all with the event's run, or the close of the holder's open start, or, for a holder in another clone, until none of `refs` points at its commit on origin. `plan` reads an open one as a discovered edge from `holder_item` to the refused run's item; with no `holder_item`, it holds that item naming `holder_branch`, with no edge.",
       "required": ["kind", "resources", "holder_branch"],
       "properties": {
         "kind": { "const": "refused" },
@@ -210,6 +211,17 @@
             "additionalProperties": false
           }
         }
+      }
+    },
+    "share": {
+      "description": "`holder` let the run on the branch `with` in on `resources`, which it holds (`claim --share`, ticket 0151): both hold them, and neither's claim refuses the other's commit or landing, until a `release` of either's. It closes an open `refused` of `with` once every resource of it is shared.",
+      "required": ["kind", "resources", "holder", "with", "with_item"],
+      "properties": {
+        "kind": { "const": "share" },
+        "resources": { "type": "array", "items": { "type": "string" } },
+        "holder": { "type": "string" },
+        "with": { "type": "string" },
+        "with_item": { "type": "string", "description": "The item of `with`'s open start." }
       }
     },
     "rework": {

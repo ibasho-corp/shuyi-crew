@@ -40,7 +40,9 @@ auto-update on, with `shuyi-crew init studio`, which writes the lines
 into its `.claude/settings.json` (`init game` writes them for a new
 game; [the lines](../docs/studio-plugins.md#for-every-teammate)). When
 the plugin is newer than `shuyi-crew`,
-the band offers *Update Shuyi Crew*, one press again.
+the band offers *Update Shuyi Crew*, one press again. It works while
+other chats use `shuyi-crew`, on Windows too, and an update that fails
+leaves the old version running.
 
 Before `shuyi-crew` is installed, every hook does nothing and exits 0,
 and the band says the checks before an edit and a commit are off. `shuyi-crew

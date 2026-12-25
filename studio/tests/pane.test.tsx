@@ -4,6 +4,7 @@ import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLID
 import { BAND_MIN, LEVELS, WAITING_LINE, answerIn, answerMessage, bandColumns, bandRow, nextAsking, questionOf, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
+import { register } from '../hooks/register'
 
 const ROOT = 'D:/game'
 
@@ -96,6 +97,114 @@ type Machine = {
   /** Every command the mod registered, and every pane it opened (0108). */
   commands?: string[]
   opened?: string[]
+  /** Where given, the machine is Windows, with this in cargo's root (0223); any other system when left out. */
+  windows?: Windows
+  /** Whether every call that can be slow is left open for good, from when it is set (0223). */
+  isStuck?: boolean
+}
+
+/** Cargo's root on a Windows machine (0223). */
+type Windows = {
+  /** The files in its bin folder, each with the version in it. */
+  bin: Record<string, string>
+  /** The version of the program something still runs: its file can be renamed, never removed or replaced. */
+  running?: string
+  /** Whether cargo's record names the program as `shuyi-crew`'s; true when left out. */
+  isCargos?: boolean
+  /** Whether cargo's build is there for the install to take. */
+  isBuilt?: boolean
+  /** The step that fails, until the test clears it. */
+  fails?: 'build' | 'aside' | 'place' | 'back'
+  /** The file that says a chat is updating, when one is. */
+  lock?: { version: number; mtimeMs: number }
+  /** What the update did, in order, each with whether a `shuyi-crew.exe` was there as it began. */
+  steps: string[]
+}
+
+/** Never comes back while the machine is stuck (0223). */
+async function stuck(m: Machine): Promise<void> {
+  if (m.isStuck === true) await new Promise<void>(() => {})
+}
+
+const CREW = 'shuyi-crew.exe'
+const CARGO = 'D:/cargo'
+
+/** The name in cargo's bin folder that `path` ends in, or null. */
+function binName(path: string): string | null {
+  return path.replace(/\\/g, '/').match(/\/cargo\/bin\/([^/]+)$/)?.[1] ?? null
+}
+
+/** What `cargo install` does on a Windows machine: to the installed program only as Windows lets it. */
+function cargoOnWindows(m: Machine, w: Windows, args: string[]) {
+  const done = { value: { exitCode: 0, stdout: '', stderr: '  Installed package\n' } }
+  const failed = (line: string) => ({ value: { exitCode: 101, stdout: '', stderr: `error: failed\n\nCaused by:\n  ${line}\n` } })
+  const version = args[args.indexOf('--version') + 1]!
+  const there = w.bin[CREW] !== undefined
+  if (args.includes('--list')) {
+    const owner = w.isCargos === false ? 'my-crew v9.0.0' : 'shuyi-crew v0.1.0'
+    return { value: { exitCode: 0, stdout: `ripgrep v14.0.0:\n    rg.exe\n${owner}:\n${there ? `    ${CREW}\n` : ''}shuyi-crew v0.1.5:\n`, stderr: '' } }
+  }
+  if (args.includes('--root')) {
+    w.steps.push(`build, ${there ? 'there' : 'gone'}`)
+    if (w.fails === 'build') return failed('linker `cc` not found')
+    w.isBuilt = true
+    return done
+  }
+  w.steps.push(`install, ${there ? 'there' : 'gone'}`)
+  if (args.includes('--offline') && w.isBuilt !== true) return failed('nothing is built')
+  if (w.fails === 'place' || w.fails === 'back') return failed('the disk is full')
+  // The report of 2026-12-24: cargo can't replace a program that runs.
+  if (there && w.bin[CREW] === w.running) return failed('Access is denied. (os error 5)')
+  w.bin[CREW] = version
+  return done
+}
+
+/** The file calls the mod makes in cargo's root (0223). */
+function cargoFiles(on: any, m: Machine) {
+  const w = () => m.windows
+  on('env.get', async (_: unknown, e: { name: string }) => {
+    await stuck(m)
+    const env: Record<string, string> = w() === undefined ? {} : { OS: 'Windows_NT', CARGO_HOME: CARGO, USERPROFILE: 'C:/Users/n' }
+    return { value: env[e.name] }
+  })
+  on('fs.list', async (_: unknown, e: { path?: string }) => {
+    await stuck(m)
+    const names = Object.keys(w()?.bin ?? {})
+    if (w() === undefined || !String(e.path).replace(/\\/g, '/').endsWith('/cargo/bin')) return { deny: 'ENOENT' }
+    return { value: names.map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }
+  })
+  on('fs.rename', async (_: unknown, e: { from: string; to: string }) => {
+    await stuck(m)
+    const at = w()!
+    const [from, to] = [binName(e.from)!, binName(e.to)!]
+    const isAside = from === CREW
+    at.steps.push(isAside ? 'set aside' : 'put back')
+    if (at.fails === (isAside ? 'aside' : 'back')) return { deny: 'EPERM' }
+    if (at.bin[from] === undefined) return { deny: 'ENOENT' }
+    at.bin[to] = at.bin[from]!
+    delete at.bin[from]
+    return { value: undefined }
+  })
+  on('fs.remove', async (_: unknown, e: { path: string; ifVersion?: number }) => {
+    await stuck(m)
+    const at = w()!
+    const name = binName(e.path)
+    if (name === null) {
+      const isDeleted = at.lock?.version === e.ifVersion
+      if (isDeleted) at.lock = undefined
+      return { value: { isDeleted, version: at.lock?.version ?? 0 } }
+    }
+    if (at.bin[name] === at.running) return { deny: 'EPERM' }
+    delete at.bin[name]
+    return { value: undefined }
+  })
+  on('fs.write', async (_: unknown, e: { path: string; ifVersion?: number }) => {
+    await stuck(m)
+    const at = w()!
+    const isSet = (at.lock?.version ?? 0) === e.ifVersion
+    if (isSet) at.lock = { version: e.ifVersion! + 1, mtimeMs: m.now ?? NOW }
+    return { value: { isSet, version: at.lock?.version ?? 0 } }
+  })
 }
 
 /** The game's clone: its git folder. */
@@ -121,12 +230,14 @@ function checkoutOf(m: Machine, path: string): string | undefined {
 /** Stands for the engine and the machine beneath the mod. */
 function machine(on: any, m: Machine) {
   machineNow = m
+  cargoFiles(on, m)
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('command.register', (_: unknown, e: { name?: string }) => {
     m.commands?.push(String(e.name))
     return { value: { command: 'studio' } }
   })
-  on('ui.open', (_: unknown, e: { id?: string }) => {
+  on('ui.open', async (_: unknown, e: { id?: string }) => {
+    await stuck(m)
     m.opened?.push(String(e.id))
     return { value: { isPlaced: true } }
   })
@@ -137,25 +248,33 @@ function machine(on: any, m: Machine) {
   on('agent.list', () => ({
     value: (m.agents ?? []).map(id => ({ id, description: 'a worker', isTeammate: false, isRunning: true })),
   }))
-  on('ui.view', (_: unknown, e: { agentId?: string }) => {
+  on('ui.view', async (_: unknown, e: { agentId?: string }) => {
+    await stuck(m)
     m.views?.push(e.agentId)
     if (m.isViewDenied === true) return { value: { deny: 'the app had no Button pressed in it' } }
     // As Claude Code answers an id no agent holds (`UiViewResult`, 0096).
     if (e.agentId !== undefined && !(m.agents ?? []).includes(e.agentId)) return { value: { deny: 'no agent holds the id' } }
     return { value: {} }
   })
-  on('tool.list', () => ({ value: (m.tools ?? []).map(name => ({ name, description: 'a tool', isMcp: true })) }))
-  on('prompt.fill', (_: unknown, e: { text: string }) => {
+  on('tool.list', async () => {
+    await stuck(m)
+    return { value: (m.tools ?? []).map(name => ({ name, description: 'a tool', isMcp: true })) }
+  })
+  on('prompt.fill', async (_: unknown, e: { text: string }) => {
+    await stuck(m)
     m.filled?.push(e.text)
     return { isFilled: true }
   })
   on('clock.every', (_: unknown, e: { ms: number }) => {
+    // How often an update says it goes on (0223).
+    if (e.ms === 20000) return new Promise(() => {})
     if (e.ms !== LOOK_EVERY_MS) return new Promise(ended => (m.beats ??= []).push(() => ended({ value: {} })))
     return new Promise(ended => (m.periods ??= []).push(() => ended({ value: {} })))
   })
   on('clock.now', async () => {
+    await stuck(m)
     await isHeld(m, 'clock.now')
-    return { value: m.now ?? Date.UTC(2026, 11, 23) }
+    return { value: m.now ?? NOW }
   })
   on('session.cwd', () => ({ value: m.cwd ?? ROOT }))
   // The kit's own bottom keeps `$.state`: these two only hold a call.
@@ -169,7 +288,15 @@ function machine(on: any, m: Machine) {
       return next(e)
     })
   }
-  on('clock.sleep', () => ({ value: undefined }))
+  on('clock.sleep', async (_: unknown, e: { ms: number }) => {
+    // A chat waiting for another's update (0223) waits a moment here.
+    if (e.ms === 3000) await moment(10)
+    return { value: undefined }
+  })
+  on('store.set', async (_: unknown, e: unknown, next: (e: unknown) => unknown) => {
+    await stuck(m)
+    return next(e)
+  })
   on('session.usage', async () => {
     await isHeld(m, 'session.usage')
     return { value: m.usage ?? {} }
@@ -187,6 +314,7 @@ function machine(on: any, m: Machine) {
     return new Promise(ended => turn.push(() => ended({ value: '' })))
   })
   on('fs.stat', async (_: unknown, e: { path: string }) => {
+    await stuck(m)
     await isHeld(m, 'fs.stat')
     // The engine resolves the path for this system (on Linux, `D:/game` is a
     // relative folder), so the stub matches its end.
@@ -194,14 +322,19 @@ function machine(on: any, m: Machine) {
     if (m.hasRon !== false && path.endsWith('/shuyi-crew.ron') && checkoutOf(m, path.slice(0, -'/shuyi-crew.ron'.length)) !== undefined) {
       return { value: { kind: 'file', size: 10, mtimeMs: 0, isLink: false } }
     }
+    if (path.endsWith('/cargo/shuyi-studio.lock') && m.windows?.lock !== undefined) {
+      return { value: { kind: 'file', size: 1, isLink: false, ...m.windows.lock } }
+    }
     throw new Error('fs.stat failed: ENOENT')
   })
-  on('prompt.submit', (_: unknown, e: { text: string; origin?: { asUser?: boolean } }) => {
+  on('prompt.submit', async (_: unknown, e: { text: string; origin?: { asUser?: boolean } }) => {
+    await stuck(m)
     m.said.push({ text: e.text, asUser: e.origin?.asUser })
     return { text: e.text }
   })
   on('process.run', async (_: unknown, e: { argv: string[]; init?: { cwd?: string } }) => {
     m.ran.push([...e.argv])
+    await stuck(m)
     const [cmd, ...args] = e.argv
     if (cmd === 'git') {
       const at = checkoutOf(m, String(e.init?.cwd).replace(/[\\/]src$/, ''))
@@ -213,6 +346,11 @@ function machine(on: any, m: Machine) {
       if (m.cargo === 'missing') throw new Error("failed to start: ENOENT: Command 'cargo' not found")
       // `cargo install` (0115): installs shuyi-crew at the version asked,
       // or fails with cargo's last line.
+      if (args[0] === 'install' && m.windows !== undefined) {
+        const building = m.building
+        if (building !== undefined && !args.includes('--list')) await new Promise<void>(r => building.push(r))
+        return cargoOnWindows(m, m.windows, args)
+      }
       if (args[0] === 'install') {
         if (m.cargo === 'fails') {
           return { value: { exitCode: 101, stdout: '', stderr: '   Compiling shuyi-crew v0.2.0\nerror: linker `cc` not found\n' } }
@@ -231,8 +369,8 @@ function machine(on: any, m: Machine) {
     if (args[0] === '--version' && m.silence === 'timeout') return { deny: 'aborted: still running after 5000ms' }
     if (args[0] === '--version' && m.silence === 'exit') return { value: { exitCode: 3, stdout: '', stderr: 'the store is locked\n' } }
     // A stub that throws is skipped, its words with it: a deny rejects the call with them.
-    if (m.canRun === false) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
-    if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? '0.2.0'}\n`, stderr: '' } }
+    if (m.canRun === false || (m.windows !== undefined && m.crewVersion === undefined && m.windows.bin[CREW] === undefined)) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
+    if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? m.windows?.bin[CREW] ?? '0.2.0'}\n`, stderr: '' } }
     if (args[0] === 'usage') await isHeld(m, 'usage record')
     if (args[0] === 'status') {
       m.readIn?.push(String(e.init?.cwd).replace(/\\/g, '/'))
@@ -248,6 +386,9 @@ function machine(on: any, m: Machine) {
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   })
 }
+
+/** The machine's time where the test gives none. */
+const NOW = Date.UTC(2026, 11, 23)
 
 /** The period of the mod's slow look for shuyi-crew (0191), as `register.tsx` has it. */
 const LOOK_EVERY_MS = 30000
@@ -771,8 +912,8 @@ async function bandOf($: any): Promise<{ text: string; labels: string[] }> {
 }
 
 /** Presses the band's button `key`. */
-async function pressBand($: any, key: string) {
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+async function pressBand($: any, key: string, surface = 'desktop') {
+  const ui = await $.ui.mount({ ...BAND, surface } as any)
   await ui.press({ key })
   await ui.unmount()
 }
@@ -969,6 +1110,168 @@ test('looks never overlap, and none runs during an install (0191)', async ($, on
   for (const end of m.periods!.splice(0)) end()
   await moment()
   expect(looks(m)).toBe(before + 1)
+})
+
+/** A Windows machine with the program at 0.1.0, older than the plugin, and running the whole time (0223). */
+function onWindows(more: Partial<Windows> = {}, m: Partial<Machine> = {}): Machine & { windows: Windows } {
+  return {
+    cargo: 'installs',
+    board: NO_COURSE,
+    ran: [],
+    said: [],
+    toasts: [],
+    ...m,
+    windows: { bin: { [CREW]: '0.1.0', 'rg.exe': '14', 'shuyi-crew.old.exe': '0.0.9' }, running: '0.1.0', steps: [], ...more },
+  }
+}
+
+/** The names in cargo's bin folder but the two no update touches. */
+const crewBin = (m: { windows: Windows }) => {
+  const { 'rg.exe': rg, 'shuyi-crew.old.exe': old, ...rest } = m.windows.bin
+  expect([rg, old]).toEqual(['14', '0.0.9'])
+  return rest
+}
+
+/** Waits until the band matches `what`. */
+async function untilBand($: any, what: RegExp): Promise<{ text: string; labels: string[] }> {
+  let band = await bandOf($)
+  for (let i = 0; i < 100 && !what.test(band.text); i++) {
+    await moment(10)
+    band = await bandOf($)
+  }
+  expect(band.text).toMatch(what)
+  return band
+}
+
+const ASIDE = `${CREW}.studio-${NOW}`
+
+test('on Windows one press updates a shuyi-crew that runs: the build first, the old one aside only for the install (0223)', async ($, on) => {
+  const m = onWindows()
+  machine(on, m)
+  await start($)
+  await pressBand($, 'install')
+  await until(() => m.toasts!.some(t => /Shuyi Crew 0\.2\.0 is installed/.test(t)), 'the toast')
+  expect(m.windows.steps).toEqual(['build, there', 'set aside', 'install, gone'])
+  // What still runs is left where it is; the lock and the build are gone.
+  expect(crewBin(m)).toEqual({ [CREW]: '0.2.0', [ASIDE]: '0.1.0' })
+  expect(m.windows.lock).toBe(undefined)
+  const argv = (what: string) => m.ran.find(a => a.includes(what))
+  expect(argv('--root')).toEqual(['cargo', 'install', 'shuyi-crew', '--version', '0.2.0', '--locked', '--force', '--target-dir', `${CARGO}/shuyi-studio/target`, '--root', `${CARGO}/shuyi-studio/build`])
+  expect(argv('--offline')).toEqual(['cargo', 'install', 'shuyi-crew', '--version', '0.2.0', '--locked', '--offline', '--target-dir', `${CARGO}/shuyi-studio/target`])
+  expect(argv('rmdir')).toEqual(['cmd', '/d', '/c', 'rmdir', '/s', '/q', 'shuyi-studio'])
+  expect((await bandOf($)).text).not.toMatch(/older|install/)
+})
+
+for (const [fails, why, steps] of [
+  ['build', /didn't install: linker `cc` not found/, ['build, there']],
+  ['aside', /didn't install: the old version couldn't be set aside: .*EPERM/, ['build, there', 'set aside']],
+  ['place', /didn't install: the disk is full/, ['build, there', 'set aside', 'install, gone', 'put back']],
+] as const) {
+  test(`on Windows an update whose step fails (${fails}) leaves the old program under its name, says why, and the next press works (0223)`, async ($, on) => {
+    const m = onWindows({ fails })
+    machine(on, m)
+    await start($)
+    await pressBand($, 'install')
+    const band = await untilBand($, why)
+    expect(band.labels).toEqual(['Try again'])
+    expect(m.windows.steps).toEqual([...steps])
+    expect(crewBin(m)).toEqual({ [CREW]: '0.1.0' })
+    expect(m.windows.lock).toBe(undefined)
+    m.windows.fails = undefined
+    await pressBand($, 'install')
+    await until(() => m.toasts!.some(t => /0\.2\.0 is installed/.test(t)), 'the toast')
+    expect(m.windows.bin[CREW]).toBe('0.2.0')
+  })
+}
+
+test('on Windows an old program that can\'t be put back at once is said, and a later look puts it back (0223)', async ($, on) => {
+  const m = onWindows({ fails: 'back' })
+  machine(on, m)
+  await start($)
+  await pressBand($, 'install')
+  await untilBand($, /the disk is full \(the old version isn't back yet: the next look tries again\)/)
+  expect(crewBin(m)).toEqual({ [ASIDE]: '0.1.0' })
+  m.windows.fails = undefined
+  await tickLook(m)
+  await until(() => m.windows.bin[CREW] === '0.1.0', 'the old program is back')
+  expect(crewBin(m)).toEqual({ [CREW]: '0.1.0' })
+})
+
+test('a start that finds a program set aside and none in place puts the newest back, before it looks (0223)', async ($, on) => {
+  const m = onWindows({ bin: { 'rg.exe': '14', 'shuyi-crew.old.exe': '0.0.9', [`${CREW}.studio-9`]: '0.1.0', [`${CREW}.studio-10`]: '0.2.0' }, running: undefined })
+  machine(on, m)
+  await start($)
+  expect(crewBin(m)).toEqual({ [CREW]: '0.2.0' })
+  expect(m.windows.lock).toBe(undefined)
+  expect((await bandOf($)).text).not.toMatch(/installed|older/)
+})
+
+for (const running of [undefined, '0.1.0']) {
+  test(`a start that finds both removes the one set aside${running === undefined ? '' : ', and goes on where that is refused'} (0223)`, async ($, on) => {
+    const m = onWindows({ bin: { 'rg.exe': '14', 'shuyi-crew.old.exe': '0.0.9', [CREW]: '0.2.0', [ASIDE]: '0.1.0' }, running })
+    machine(on, m)
+    await start($)
+    expect(crewBin(m)).toEqual(running === undefined ? { [CREW]: '0.2.0' } : { [CREW]: '0.2.0', [ASIDE]: '0.1.0' })
+    expect((await bandOf($)).text).not.toMatch(/installed|older|answer/)
+  })
+}
+
+test('a look leaves another chat\'s update alone while it goes on, and mends it once that chat is gone (0223)', async ($, on) => {
+  const m = onWindows({ bin: { 'rg.exe': '14', 'shuyi-crew.old.exe': '0.0.9', [ASIDE]: '0.2.0' }, lock: { version: 7, mtimeMs: NOW - 30000 } })
+  machine(on, m)
+  await $.session.start({ cwd: `${ROOT}/src`, surface: 'desktop', isInteractive: true })
+  expect(crewBin(m)).toEqual({ [ASIDE]: '0.2.0' })
+  expect(m.windows.lock?.version).toBe(7)
+  m.now = NOW + 120000
+  await tickLook(m)
+  await until(() => m.windows.bin[CREW] === '0.2.0', 'the program is back')
+  await until(() => m.windows.lock === undefined, 'the lock is let go')
+})
+
+test('a press while another chat updates waits and says so, and builds nothing once that one is done (0223)', async ($, on) => {
+  const m = onWindows({ lock: { version: 7, mtimeMs: NOW } })
+  machine(on, m)
+  await start($)
+  const pressed = pressBand($, 'install', 'vscode')
+  await untilBand($, /another chat is installing it, and this one waits for it/)
+  expect(m.windows.steps).toEqual([])
+  m.windows.bin[CREW] = '0.2.0'
+  m.windows.lock = undefined
+  await pressed
+  await until(() => m.toasts!.some(t => /0\.2\.0 is installed/.test(t)), 'the toast')
+  expect(m.windows.steps).toEqual([])
+})
+
+test('a press that waited for another chat\'s update does it itself where that chat ended before it was done (0223)', async ($, on) => {
+  const m = onWindows({ lock: { version: 7, mtimeMs: NOW } })
+  machine(on, m)
+  await start($)
+  const pressed = pressBand($, 'install', 'vscode')
+  await untilBand($, /another chat is installing it/)
+  m.now = NOW + 120000
+  await pressed
+  await until(() => m.toasts!.some(t => /0\.2\.0 is installed/.test(t)), 'the toast')
+  expect(m.windows.steps).toEqual(['build, there', 'set aside', 'install, gone'])
+})
+
+test('on Windows a program cargo\'s record doesn\'t name as shuyi-crew\'s is never set aside (0223)', async ($, on) => {
+  const m = onWindows({ isCargos: false })
+  machine(on, m)
+  await start($)
+  await pressBand($, 'install')
+  await untilBand($, /didn't install: Access is denied/)
+  expect(m.windows.steps).toEqual(['install, there'])
+  expect(crewBin(m)).toEqual({ [CREW]: '0.1.0' })
+})
+
+test('where PATH starts another shuyi-crew than cargo\'s, an update says so and calls nothing done (0223)', async ($, on) => {
+  const m = onWindows({}, { crewVersion: '0.1.0' })
+  machine(on, m)
+  await start($)
+  await pressBand($, 'install')
+  await untilBand($, /this app starts another shuyi-crew, 0\.1\.0: put Cargo's bin folder first on PATH/)
+  expect(m.windows.bin[CREW]).toBe('0.2.0')
+  expect(m.toasts).toEqual([])
 })
 
 test('with no level set, Director shows as the default; a press on a stop puts the person\'s words in the chat and runs nothing', async ($, on) => {
@@ -2484,4 +2787,89 @@ test('questionOf: the last message with the lead, else the last that is no tool 
   expect(questionOf(`[user] hello\n[assistant] ${WAITING_LINE}`)).toBe(null)
   expect(answerIn('no words of the box')).toBe(null)
   expect(answerIn(answerMessage(' '))).toBe(null)
+})
+
+/**
+ * Every place `register.tsx` draws a Button, by its key as the source has it
+ * (a template's up to its first value), and how many: the hooks' own from
+ * `register`'s text, with the stops' row, which is drawn by a function of its own.
+ */
+function buttonSites(): Record<string, number> {
+  const source = register.toString()
+  const sites: Record<string, number> = { 'level-': 1 }
+  // Each is `h(Button, { key: "install", …`, however it was compiled.
+  const drawn = [...source.matchAll(/\bButton,\s*\{\s*key:\s*["'`]([a-z-]+)/g)]
+  for (const [, key] of drawn) sites[key!] = (sites[key!] ?? 0) + 1
+  // One written another way would be missed: every Button drawn is matched.
+  expect(drawn.length).toBe([...source.matchAll(/\(\s*Button\b/g)].length)
+  return sites
+}
+
+/** The answer box open on the piece that asks, with words in it (0097). */
+const BOX = { answering: { shape: 'answering-1', value: { item: '0105', question: 'Sharp or soft?', words: 'Soft', failure: null } } }
+const boxed = () => clicks({ board: ASKING, tools: [SPLIT, READS] })
+
+/** Each place a Button is drawn, and how a test comes to it (0223). A new Button needs its line here. */
+const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: string; m: () => Machine; state?: Record<string, unknown>; before?: ($: any, m: Machine) => Promise<void> }[] = [
+  { site: 'install', key: 'install', on: 'band', m: () => ({ canRun: false, ran: [], said: [] }) },
+  { site: 'install', key: 'install', on: 'band', m: () => onWindows() },
+  {
+    site: 'install',
+    key: 'install',
+    on: 'band',
+    m: () => ({ canRun: false, cargo: 'missing', ran: [], said: [] }),
+    before: async $ => {
+      await pressBand($, 'install')
+      await untilBand($, /rustup/)
+    },
+  },
+  {
+    site: 'install',
+    key: 'install',
+    on: 'band',
+    m: () => ({ canRun: false, cargo: 'fails', ran: [], said: [] }),
+    before: async $ => {
+      await pressBand($, 'install')
+      await untilBand($, /didn't install/)
+    },
+  },
+  { site: 'look', key: 'look', on: 'band', m: () => ({ silence: 'timeout', ran: [], said: [] }) },
+  { site: 'hide', key: 'hide', on: 'band', m: () => ({ silence: 'timeout', ran: [], said: [] }) },
+  { site: 'hide', key: 'hide', on: 'band', m: () => ({ canRun: false, ran: [], said: [] }) },
+  { site: 'hide-long-chat', key: 'hide-long-chat', on: 'band', m: () => ({ ran: [], said: [] }), state: { longChat: { shape: 'longChat-1', value: 'said' }, isConductor: true } },
+  { site: 'auto-update', key: 'auto-update', on: 'band', m: () => ({ ran: [], said: [] }), state: { asksAutoUpdate: true } },
+  { site: 'needs', key: 'needs', on: 'band', m: () => clicks() },
+  { site: 'open-', key: 'open-0103', on: 'pane', surface: 'desktop', m: () => clicks() },
+  { site: 'open-', key: 'open-0103', on: 'pane', surface: 'terminal', m: () => clicks() },
+  { site: 'answer-send', key: 'answer-send', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
+  { site: 'answer-open', key: 'answer-open', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
+  { site: 'answer-back', key: 'answer-back', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
+  { site: 'level-', key: 'level-designer', on: 'pane', surface: 'terminal', m: () => ({ board: NO_GOAL, ran: [], said: [] }) },
+]
+
+test('every Button Studio draws has its press below (0223)', async () => {
+  const covered: Record<string, number> = {}
+  for (const { site } of PRESSES) covered[site] = (covered[site] ?? 0) + 1
+  expect(covered).toEqual(buttonSites())
+})
+
+PRESSES.forEach(({ key, on: where, surface = 'desktop', m: make, state, before }, i) => {
+  test(`a press on ${key} (${i + 1}) answers while every call that can be slow is held for good (0223)`, { plugins: [TURN as any] }, async ($, on) => {
+    const m = { ...make(), answered: [] as string[] }
+    machine(on, m)
+    // Set once started: `start` waits for the map, which the answer box takes the place of (0097).
+    let isStarted = false
+    ;(on as any)('state.get', (_: unknown, e: { key: string }, next: (e: unknown) => unknown) =>
+      isStarted && state !== undefined && e.key in state ? { value: { value: state[e.key], version: 1 } } : next(e),
+    )
+    on('tool.call', () => new Promise(() => {}))
+    await start($)
+    isStarted = true
+    if (before !== undefined) await before($, m)
+    const ui = await $.ui.mount({ ...(where === 'band' ? BAND : PANE), surface } as any)
+    m.answered.length = 0
+    m.isStuck = true
+    void ui.press({ key }).catch(() => {})
+    await until(() => m.answered.length === 1, `the press on ${key} answered`)
+  })
 })

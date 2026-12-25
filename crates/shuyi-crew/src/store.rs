@@ -177,9 +177,11 @@ pub enum Kind {
         /// Why: `released`, or why the holder is taken as gone.
         why: String,
     },
-    /// A claim of the event's branch was refused, claiming nothing, because
-    /// `holder_branch` holds `resources` exclusively (ticket 0016): one
-    /// event per blocking holder. Open until the holder releases or its
+    /// A claim of the event's branch was refused `resources`, because
+    /// `holder_branch` holds them exclusively (ticket 0016): one event per
+    /// blocking holder. A commit's is a wait: the commit is made, and the
+    /// branch can't land before the holder does (ticket 0151). Open until
+    /// the holder releases, shares them all with the event's run or its
     /// run's start closes, or, for a holder in another clone, until none of
     /// `refs` points at its commit on `origin`. `plan` reads an open one as
     /// a discovered edge from `holder_item` to the refused run's item.
@@ -196,6 +198,19 @@ pub enum Kind {
         /// refused, each with the commit it pointed at.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         refs: Vec<RefAt>,
+    },
+    /// `holder` let the run on `with` in on `resources`, which it holds
+    /// (ticket 0151): both hold them, and neither's claim refuses the
+    /// other's commit or landing, until either lets go ([`Shares`]).
+    Share {
+        /// The resources shared.
+        resources: Vec<String>,
+        /// The branch that held them.
+        holder: String,
+        /// The branch let in.
+        with: String,
+        /// The item of its open start.
+        with_item: String,
     },
     /// `item` is redone because of `caused_by`, another item or a
     /// decision, not a defect of its own.
@@ -2908,8 +2923,58 @@ pub fn open_item<'e>(open: &[&'e Event], branch: &str) -> Option<&'e String> {
         .and_then(|s| start_item(s))
 }
 
+/// Who shares which resource now (ticket 0151), read from the journal: the
+/// runs its `share` events let in, less each that let go of it since.
+#[derive(Debug, Default)]
+pub struct Shares {
+    /// Each shared resource's holders, one group.
+    groups: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Shares {
+    /// The shares in force after `events`.
+    pub fn of(events: &[Event]) -> Self {
+        let mut groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for e in events {
+            match &e.kind {
+                Kind::Share {
+                    resources,
+                    holder,
+                    with,
+                    ..
+                } => {
+                    for r in resources {
+                        let group = groups.entry(r.clone()).or_default();
+                        group.insert(holder.clone());
+                        group.insert(with.clone());
+                    }
+                }
+                Kind::Release {
+                    holder, resources, ..
+                } => {
+                    for r in resources {
+                        if let Some(group) = groups.get_mut(r) {
+                            group.remove(holder);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self { groups }
+    }
+
+    /// Whether the runs on `a` and `b` share `resource`.
+    pub fn both(&self, resource: &str, a: &str, b: &str) -> bool {
+        self.groups
+            .get(resource)
+            .is_some_and(|g| g.contains(a) && g.contains(b))
+    }
+}
+
 /// The `refused` events still open by the journal (ticket 0016): no
-/// `release` of their holder came after, and the holder's run, if it had
+/// `release` of their holder came after, the refused run wasn't let in on
+/// every resource since (ticket 0151), and the holder's run, if it had
 /// an open start when refused, has it open still (a landed or abandoned
 /// run, or one the sweep let go, closes it). A holder in another clone's
 /// is also closed when its refs are gone from `origin`, which only the
@@ -2921,9 +2986,27 @@ pub fn open_refusals(events: &[Event]) -> Vec<&Event> {
         .collect();
     let mut open = Vec::new();
     for (i, e) in events.iter().enumerate() {
-        let Kind::Refused { holder_branch, .. } = &e.kind else {
+        let Kind::Refused {
+            holder_branch,
+            resources,
+            ..
+        } = &e.kind
+        else {
             continue;
         };
+        // A sub-agent's branch claims as its parent, which is let in.
+        let me = e.branch.as_deref().map(|b| {
+            parent_holder(&events[..i], b).map_or_else(|| b.to_owned(), |(parent, _)| parent)
+        });
+        let let_in = |r: &String| {
+            events[i + 1..].iter().any(|later| {
+                matches!(&later.kind, Kind::Share { resources, with, .. }
+                    if resources.contains(r) && Some(with) == me.as_ref())
+            })
+        };
+        if !resources.is_empty() && resources.iter().all(let_in) {
+            continue;
+        }
         let released = events[i + 1..].iter().any(
             |later| matches!(&later.kind, Kind::Release { holder, .. } if holder == holder_branch),
         );
@@ -3613,10 +3696,17 @@ mod tests {
     }
 
     /// One event of each kind, its optional fields left out.
-    /// The kinds of a pair of runs that overlap (ticket 0126).
-    fn overlap_samples() -> [Kind; 2] {
+    /// The kinds of a pair of runs: an overlap's (ticket 0126), and a share
+    /// (ticket 0151).
+    fn overlap_samples() -> [Kind; 3] {
         let w = || "w".to_owned();
         [
+            Kind::Share {
+                resources: vec![],
+                holder: w(),
+                with: w(),
+                with_item: w(),
+            },
             Kind::Overlap {
                 a: w(),
                 b: w(),
@@ -4080,6 +4170,55 @@ mod tests {
             &here("a"),
         ));
         assert_eq!(open(&lock), Vec::<String>::new());
+        drop(lock);
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    // Ticket 0151: a refusal is over once each resource of it is shared
+    // with the refused run, and a share once one of the two lets go.
+    #[test]
+    fn a_share_of_every_refused_resource_closes_the_refusal_until_a_release() {
+        let store = temp("shares");
+        let lock = store.lock().unwrap_or_else(|e| panic!("{e}"));
+        let write = |kind: Kind, branch: &str| {
+            lock.append(kind, &here(branch))
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let share = |resource: &str, with: &str| Kind::Share {
+            resources: vec![resource.to_owned()],
+            holder: "a".to_owned(),
+            with: with.to_owned(),
+            with_item: "2".to_owned(),
+        };
+        let events = || lock.events().unwrap_or_else(|e| panic!("{e}"));
+        write(
+            Kind::Refused {
+                resources: vec!["x".to_owned(), "y".to_owned()],
+                holder_branch: "a".to_owned(),
+                holder_item: None,
+                refs: vec![],
+            },
+            "b",
+        );
+        write(share("x", "b"), "a");
+        write(share("y", "c"), "a");
+        assert_eq!(open_refusals(&events()).len(), 1, "`y` is `c`'s");
+        write(share("y", "b"), "a");
+        assert_eq!(open_refusals(&events()).len(), 0);
+        let shares = Shares::of(&events());
+        assert!(shares.both("y", "b", "c") && shares.both("x", "b", "a"));
+        assert!(!shares.both("x", "a", "c"));
+        write(
+            Kind::Release {
+                holder: "b".to_owned(),
+                resources: vec!["x".to_owned(), "y".to_owned()],
+                why: "released".to_owned(),
+            },
+            "b",
+        );
+        let shares = Shares::of(&events());
+        assert!(!shares.both("x", "a", "b") && !shares.both("y", "a", "b"));
+        assert!(shares.both("y", "a", "c"));
         drop(lock);
         let _ = fs::remove_dir_all(&store.dir);
     }

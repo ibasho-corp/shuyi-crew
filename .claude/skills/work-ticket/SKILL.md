@@ -256,8 +256,15 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    answers. The next turn starts with his answer: `shuyi-crew journal
    answered <NNNN>`, and go on. A conductor never asks it for you, and
    you don't end the session (no `journal finish`) while you wait.
-   A commit refused because another run holds a resource it needs:
-   follow the refusal's next steps. Never pass `--force` to `shuyi-crew
+   **A resource another run holds** (ticket 0151) stops no commit: the
+   hook says once that your branch can't land before that run does. Go
+   on committing. Where the two edits can stand side by side (each adds
+   its own kind to one schema), agree on them with that run and ask it
+   to share: `shuyi-crew claim --share <resource> --with <your item>
+   --ack R<n>`, which only the run that holds it can call; then neither
+   waits, and the second to land merges `origin/main` first. Asked for
+   one, share only an edit you agreed. Without a share, once that run
+   has landed, merge `origin/main`, then land. Never pass `--force` to `shuyi-crew
    release`: it is the user's, for a run they say is abandoned.
    A part of the ticket may split off into a new ticket under
    `tickets/README.md`'s *Splitting* rule; you choose the cut.

@@ -521,6 +521,70 @@ export function installArgv(version: string | null): string[] {
     : ['cargo', 'install', 'shuyi-crew', '--version', version, '--locked']
 }
 
+/** The program cargo installs on Windows, the only system the names below are used on (0223). */
+export const CREW_FILE = 'shuyi-crew.exe'
+
+/** Studio's own folder in cargo's root, for an update's build (0223): made by it, and removed once the update is in. */
+export const BUILD_DIR = 'shuyi-studio'
+
+/** The file in cargo's root that says a chat is updating `shuyi-crew` (0223). */
+export const LOCK_FILE = 'shuyi-studio.lock'
+
+/** The name an update sets the installed program aside under, in its own folder (0223): `stamp` is when. */
+export function asideName(stamp: number): string {
+  return `${CREW_FILE}.studio-${stamp}`
+}
+
+/** The names among `names` that Studio set a program aside under (0223), the newest first; no other is matched. */
+export function asideNames(names: string[]): string[] {
+  const stampOf = (name: string) => Number(name.slice(asideName(0).length - 1))
+  return names.filter(name => /^shuyi-crew\.exe\.studio-\d+$/.test(name)).sort((a, b) => stampOf(b) - stampOf(a))
+}
+
+/**
+ * The folder cargo installs in, slashes forward (0223): `CARGO_INSTALL_ROOT`,
+ * else `CARGO_HOME`, else `.cargo` in the person's folder; one that isn't
+ * absolute is under `cwd`, as cargo reads it. Null where none is known.
+ */
+export function cargoRoot(installRoot: string | undefined, cargoHome: string | undefined, home: string | undefined, cwd: string): string | null {
+  const named = installRoot || cargoHome || (home ? `${home}/.cargo` : '')
+  if (named === '') return null
+  const root = /^([A-Za-z]:)?[\\/]/.test(named) ? named : `${cwd}/${named}`
+  return root.replace(/\\/g, '/').replace(/\/+$/, '')
+}
+
+/** Whether `cargo install --list` says its package `shuyi-crew` owns the program (0223): any other's is never set aside. */
+export function ownsCrew(list: string): boolean {
+  let isCrew = false
+  for (const line of list.split(/\r\n|\r|\n/)) {
+    if (/^\S/.test(line)) isCrew = line.startsWith('shuyi-crew v')
+    else if (isCrew && line.trim() === CREW_FILE) return true
+  }
+  return false
+}
+
+/**
+ * An update's build on Windows (0223): the whole of `installArgv`'s work,
+ * its result in Studio's own folder under cargo's root `root`, so the
+ * installed program isn't touched. `--force`, as one left there from
+ * before would else count as built.
+ */
+export function buildArgv(version: string | null, root: string): string[] {
+  const own = `${root}/${BUILD_DIR}`
+  return [...installArgv(version), '--force', '--target-dir', `${own}/target`, '--root', `${own}/build`]
+}
+
+/** The install after `buildArgv` (0223): from what it built and fetched, so it takes a moment and no network. */
+export function placeArgv(version: string | null, root: string): string[] {
+  return [...installArgv(version), '--offline', '--target-dir', `${root}/${BUILD_DIR}/target`]
+}
+
+/** An error's words for the band (0223): a file call's reason alone, without its path. */
+export function errorWords(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err)
+  return text.match(/^.*\$\.fs\.\w+\(.*\) failed: (.+)$/s)?.[1] ?? text
+}
+
 /** The last line of `text` with anything on it, trimmed; '' for none. */
 export function lastLine(text: string): string {
   const lines = text

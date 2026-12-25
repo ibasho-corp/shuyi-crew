@@ -237,12 +237,16 @@ pub struct Session {
     /// Disk for a worktree and its build, in MiB, at least 1.
     #[serde(default = "default_disk_mib")]
     pub disk_mib: u64,
+    /// Committed memory, in MiB, at least 1: weighed against Windows'
+    /// commit limit, when set (ticket 0220).
+    #[serde(default)]
+    pub commit_mib: Option<u64>,
 }
 
 impl Session {
     /// The need it says, or which field is 0.
     fn need(self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
-        SessionNeed::new(self.cores, self.memory_mib, self.disk_mib)
+        SessionNeed::new(self.cores, self.memory_mib, self.disk_mib, self.commit_mib)
     }
 }
 
@@ -910,13 +914,17 @@ mod tests {
             parse(GOOD).unwrap_or_else(|e| panic!("{e}")).session_need(),
             None
         );
-        let need = |c, m, d| SessionNeed::new(c, m, d).ok();
+        let need = |c, m, d| SessionNeed::new(c, m, d, None).ok();
         for (session, expected) in [
             (
                 "Some((cores: 4, memory_mib: 8192, disk_mib: 20480))",
                 need(4, 8192, 20480),
             ),
             ("Some((memory_mib: 1))", need(2, 1, 10 * 1024)),
+            (
+                "Some((commit_mib: Some(12288)))",
+                SessionNeed::new(2, 4096, 10 * 1024, Some(12288)).ok(),
+            ),
             ("Some(())", Some(SessionNeed::DEFAULT)),
             ("None", None),
         ] {
@@ -927,8 +935,13 @@ mod tests {
 
     #[test]
     fn a_zero_in_session_is_refused_by_name() {
-        for field in ["cores", "memory_mib", "disk_mib"] {
-            let text = with_session(&format!("Some(({field}: 0))"));
+        for (field, zero) in [
+            ("cores", "0"),
+            ("memory_mib", "0"),
+            ("disk_mib", "0"),
+            ("commit_mib", "Some(0)"),
+        ] {
+            let text = with_session(&format!("Some(({field}: {zero}))"));
             assert_names(&text, &format!("session.{field}"));
             assert!(error(&text).ends_with("is 0; a session needs at least 1"));
         }
