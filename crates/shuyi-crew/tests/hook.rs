@@ -192,6 +192,29 @@ fn hold_all(a: &Path) {
     assert!(stdout(&out).contains("claimed  own:rules.txt"), "{out:?}");
 }
 
+/// Whether `said` lets the commit go ahead and says the branch now waits
+/// for the run that holds `held` (ticket 0151). It is said once, so the
+/// wait is then taken out of `dir`'s journal, for the next command to say
+/// it again.
+fn waits_on(dir: &Path, harness: &str, said: &str, held: &str) -> bool {
+    let journal = store(dir).join("journal.jsonl");
+    let text = fs::read_to_string(&journal).unwrap_or_default();
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.contains(r#""kind":"refused""#))
+        .collect();
+    assert_eq!(
+        text.lines().count(),
+        kept.len() + 1,
+        "one wait journaled: {said}: {text}"
+    );
+    fs::write(&journal, kept.join("\n") + "\n").unwrap_or_else(|e| panic!("{e}"));
+    !is_deny(harness, said)
+        && !is_grok_deny(said)
+        && said.contains("the commit goes ahead, and this branch now waits")
+        && said.contains(held)
+}
+
 fn store(dir: &Path) -> PathBuf {
     PathBuf::from(git(
         dir,
@@ -346,7 +369,7 @@ fn a_hook_finds_the_root_of_the_worktree_its_cwd_names() {
 }
 
 #[test]
-fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
+fn every_commit_over_a_held_path_goes_ahead_and_waits_and_what_isnt_a_commit_says_nothing() {
     let main = folder("commit/repo");
     project(&main);
     let a = worktree(&main, "a");
@@ -361,13 +384,19 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
             "tool_input": {"command": command},
         })
     };
-    let denied = |command: &str| {
+    let waits = |command: &str| {
         let said = hook(&b, "claude-code", "PreToolUse", &bash(command));
-        assert!(is_deny("claude-code", &said), "{command}: {said}");
+        assert!(
+            waits_on(&b, "claude-code", &said, "own:"),
+            "{command}: {said}"
+        );
         // Grok Build's shell hook, the same command.
         let grok = json!({"conversation_id": "s", "cwd": b.to_string_lossy(), "command": command});
         let said = hook(&b, "grok-build", "beforeShellExecution", &grok);
-        assert!(is_deny("grok-build", &said), "{command}: {said}");
+        assert!(
+            waits_on(&b, "grok-build", &said, "own:"),
+            "{command}: {said}"
+        );
     };
     // What isn't a commit, before anything is changed.
     for command in ["git status", "echo git commit", "git push origin b"] {
@@ -380,14 +409,14 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
     // A staged held path.
     fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
     git(&b, &["add", "rules.txt"]);
-    denied("git commit -m x");
+    waits("git commit -m x");
     // A modified tracked one, not staged: `git commit -a`.
     git(&b, &["restore", "--staged", "rules.txt"]);
-    denied("git commit -a -m x");
+    waits("git commit -a -m x");
     git(&b, &["checkout", "--", "rules.txt"]);
     // An untracked one the command adds first.
     fs::write(b.join("new.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
-    denied("git add new.rs && git commit -m x");
+    waits("git add new.rs && git commit -m x");
     fs::remove_file(b.join("new.rs")).unwrap_or_else(|e| panic!("{e}"));
     // An ignored one a forced add stages.
     fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
@@ -396,20 +425,20 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
         "",
         "ignored.rs is ignored"
     );
-    denied("git add -f ignored.rs && git commit -m x");
+    waits("git add -f ignored.rs && git commit -m x");
     fs::remove_file(b.join("ignored.rs")).unwrap_or_else(|e| panic!("{e}"));
     // A forced add of an ignored folder, whose held file the status
     // doesn't list.
     fs::create_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
     fs::write(b.join("gen/held.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
-    denied("git add -f gen && git commit -m x");
+    waits("git add -f gen && git commit -m x");
     // A forced glob, quoted as a shell passes it to git.
-    denied("git add -f 'gen/*' && git commit -m x");
+    waits("git add -f 'gen/*' && git commit -m x");
     fs::remove_dir_all(b.join("gen")).unwrap_or_else(|e| panic!("{e}"));
     // A forced add of the whole tree, from its root.
     fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
-    denied("git add -f . && git commit -m x");
-    denied("git add -fA && git commit -m x");
+    waits("git add -f . && git commit -m x");
+    waits("git add -fA && git commit -m x");
     fs::remove_file(b.join("ignored.rs")).unwrap_or_else(|e| panic!("{e}"));
     // A commit whose `-C` names `b`, from `a`, whose own claims refuse
     // nothing: `b`'s status is what is checked.
@@ -422,7 +451,10 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
         "tool_input": {"command": format!("git -C {} commit -m x", b.to_string_lossy().replace('\\', "/"))},
     });
     let said = hook(&a, "claude-code", "PreToolUse", &from_a);
-    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(
+        waits_on(&b, "claude-code", &said, "own:rules.txt"),
+        "{said}"
+    );
     git(&b, &["restore", "--staged", "rules.txt"]);
     git(&b, &["checkout", "--", "rules.txt"]);
     // A commit of a free path claims it and passes.
@@ -439,10 +471,10 @@ fn every_commit_over_a_held_path_is_denied_and_what_isnt_a_commit_passes() {
 }
 
 /// A commit through Claude Code's `PowerShell` tool is read with
-/// PowerShell's quoting, claimed when free and denied when held, as one
+/// PowerShell's quoting, claimed when free and a wait when held, as one
 /// through `Bash` is (ticket 0105).
 #[test]
-fn a_commit_through_the_powershell_tool_is_claimed_or_denied_as_through_bash() {
+fn a_commit_through_the_powershell_tool_is_claimed_or_waits_as_through_bash() {
     let main = folder("powershell/repo");
     project(&main);
     let a = worktree(&main, "a");
@@ -471,8 +503,8 @@ fn a_commit_through_the_powershell_tool_is_claimed_or_denied_as_through_bash() {
         claims.contains("branch: \"a\""),
         "for `a`'s branch: {claims}"
     );
-    // `b`'s commit of the same path, through PowerShell, is denied with
-    // the CLI's two texts.
+    // `b`'s commit of the same path, through PowerShell, waits, with no
+    // line for the user.
     fs::write(b.join("new.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
     let said = hook(
         &b,
@@ -483,14 +515,8 @@ fn a_commit_through_the_powershell_tool_is_claimed_or_denied_as_through_bash() {
             &format!("git add .{sep}new.rs; git commit -m \"b's `\"new`\"\""),
         ),
     );
-    assert!(is_deny("claude-code", &said), "{said}");
-    let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
-    assert!(
-        v["systemMessage"]
-            .as_str()
-            .is_some_and(|s| s.ends_with("Nothing for you to do.")),
-        "{said}"
-    );
+    assert!(waits_on(&b, "claude-code", &said, "own:new.rs"), "{said}");
+    assert!(!said.contains("systemMessage"), "{said}");
     // What isn't a commit passes.
     for command in ["git status", "Write-Output 'git commit'"] {
         assert_eq!(
@@ -923,7 +949,7 @@ fn every_commit_of_a_command_is_checked_in_its_own_worktree() {
     assert!(claimed("b", "free.txt"));
     assert!(claimed("c", "sub/keep.txt"));
 
-    // The second on a path `a` holds: denied, the first's claim standing.
+    // The second on a path `a` holds: a wait, the first's claim standing.
     fs::write(b.join("first.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
     fs::write(c.join("rules.txt"), "one, by c\n").unwrap_or_else(|e| panic!("{e}"));
     // The first in the main checkout, or passed over: its folder unknown,
@@ -946,9 +972,8 @@ fn every_commit_of_a_command_is_checked_in_its_own_worktree() {
         };
         for harness in harnesses {
             let said = said(harness, &command);
-            assert!(is_deny(harness, &said), "{harness} {command}: {said}");
             assert!(
-                said.contains("own:rules.txt"),
+                waits_on(&main, harness, &said, "own:rules.txt"),
                 "{harness} {command}: {said}"
             );
         }
@@ -974,8 +999,10 @@ fn an_absolute_c_after_an_unread_cd_is_checked_in_its_worktree() {
         format!("cd -; git -C {abs} add rules.txt; git -C {abs} commit -m x"),
     ] {
         let said = said(&command);
-        assert!(is_deny("claude-code", &said), "{command}: {said}");
-        assert!(said.contains("own:rules.txt"), "{command}: {said}");
+        assert!(
+            waits_on(&main, "claude-code", &said, "own:rules.txt"),
+            "{command}: {said}"
+        );
     }
     // A relative one is taken from the unknown folder: passed over.
     assert_eq!(said("cd - && true; git -C ../repo-c commit -am x"), "");
@@ -986,8 +1013,10 @@ fn an_absolute_c_after_an_unread_cd_is_checked_in_its_worktree() {
     let said = said(&format!(
         "cd -; git -C {abs} add -f ignored.rs; git -C {abs} commit -m x"
     ));
-    assert!(is_deny("claude-code", &said), "{said}");
-    assert!(said.contains("own:ignored.rs"), "{said}");
+    assert!(
+        waits_on(&main, "claude-code", &said, "own:ignored.rs"),
+        "{said}"
+    );
 }
 
 // Guard of ticket 0213: Git Bash's `/d/repo` was read as `D:/d/repo`, no
@@ -1006,18 +1035,20 @@ fn a_commit_in_a_folder_written_as_git_bash_does_is_checked_there() {
         .split_once(":/")
         .unwrap_or_else(|| panic!("no drive: {abs}"));
     let bash = format!("/{}/{rest}", drive.to_ascii_lowercase());
-    let denied = |command: &str, held: &str| {
+    let waits = |command: &str, held: &str| {
         let said = hook(&main, "claude-code", "PreToolUse", &bash_in(&main, command));
-        assert!(is_deny("claude-code", &said), "{command}: {said}");
-        assert!(said.contains(held), "{command}: {said}");
+        assert!(
+            waits_on(&main, "claude-code", &said, held),
+            "{command}: {said}"
+        );
     };
-    denied(&format!("git -C {bash} commit -am x"), "own:rules.txt");
-    denied(&format!("cd {bash} && git commit -am x"), "own:rules.txt");
+    waits(&format!("git -C {bash} commit -am x"), "own:rules.txt");
+    waits(&format!("cd {bash} && git commit -am x"), "own:rules.txt");
 
     // An ignored file `a` holds, which only the `git add` names.
     git(&c, &["checkout", "--quiet", "--", "rules.txt"]);
     fs::write(c.join("ignored.rs"), "// c\n").unwrap_or_else(|e| panic!("{e}"));
-    denied(
+    waits(
         &format!("cd {bash} && git add -f {bash}/ignored.rs && git commit -m x"),
         "own:ignored.rs",
     );
@@ -1161,7 +1192,8 @@ fn the_staged_claims_json_has_the_checks_shape() {
     fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
     git(&b, &["add", "rules.txt"]);
     let out = crew(&b, &["claim", "--staged", "--json"]);
-    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    // The commit is made, and what it waits for is listed (ticket 0151).
+    assert!(out.status.success(), "{out:?}");
     let v: Value = serde_json::from_str(&stdout(&out)).unwrap_or_else(|e| panic!("{e}: {out:?}"));
     for key in [
         "ok",
@@ -1173,6 +1205,7 @@ fn the_staged_claims_json_has_the_checks_shape() {
     ] {
         assert!(v.get(key).is_some(), "{key}: {v}");
     }
+    assert_eq!(v["ok"], true);
     assert_eq!(v["refused"][0]["holder"], "a");
 }
 
@@ -1895,11 +1928,11 @@ fn codex_patch(path: &str) -> String {
 }
 
 /// Ticket 0048: Codex's own input, claimed and unclaimed, through `hook
-/// codex PreToolUse`: a held path's patch and commit are denied with the
-/// CLI's words, a free one's say nothing, and without a `shuyi-crew.ron`
+/// codex PreToolUse`: a held path's patch is denied with the CLI's words
+/// and its commit waits (ticket 0151), a free one's say nothing, and without a `shuyi-crew.ron`
 /// every one prints nothing; each exits 0 (`hook` checks).
 #[test]
-fn codexs_patch_and_commit_are_denied_on_a_held_path_and_pass_on_a_free_one() {
+fn codexs_patch_is_denied_and_its_commit_waits_on_a_held_path_and_both_pass_on_a_free_one() {
     let main = folder("codex/repo");
     project(&main);
     let a = worktree(&main, "a");
@@ -1920,8 +1953,7 @@ fn codexs_patch_and_commit_are_denied_on_a_held_path_and_pass_on_a_free_one() {
     git(&b, &["add", "rules.txt"]);
     let commit = codex_input(&b, "Bash", "git commit -m x");
     let said = hook(&b, "codex", "PreToolUse", &commit);
-    assert!(is_deny("codex", &said), "{said}");
-    assert!(said.contains("own:rules.txt"), "{said}");
+    assert!(waits_on(&b, "codex", &said, "own:rules.txt"), "{said}");
     git(&b, &["restore", "--staged", "rules.txt"]);
     git(&b, &["checkout", "--", "rules.txt"]);
     fs::write(b.join("free.txt"), "free, by b\n").unwrap_or_else(|e| panic!("{e}"));
@@ -2402,7 +2434,7 @@ fn grok_tui_input(cwd: &Path, tool: &str, tool_input: &Value) -> Value {
 }
 
 #[test]
-fn grok_builds_claim_hooks_refuse_a_held_write_and_commit_and_pass_the_rest() {
+fn grok_builds_claim_hooks_refuse_a_held_write_and_pass_the_rest_a_held_commit_a_wait() {
     let main = folder("grok/repo");
     project(&main);
     let a = worktree(&main, "a");
@@ -2456,7 +2488,7 @@ fn grok_builds_claim_hooks_refuse_a_held_write_and_commit_and_pass_the_rest() {
     )));
     let tui = grok_tui_input(&b, "Write", &json!({"file_path": "free.txt"}));
     assert_eq!(hook_env(&b, "grok-build", "preToolUse", &tui, &env), "");
-    // A commit staging the held path: refused.
+    // A commit staging the held path: it waits.
     fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
     git(&b, &["add", "rules.txt"]);
     let said = hook_env(
@@ -2466,8 +2498,7 @@ fn grok_builds_claim_hooks_refuse_a_held_write_and_commit_and_pass_the_rest() {
         &shell("git commit -m x"),
         &[],
     );
-    assert!(is_grok_deny(&said), "{said}");
-    assert!(said.contains("own:rules.txt"), "{said}");
+    assert!(waits_on(&b, "grok-build", &said, "own:rules.txt"), "{said}");
     // The same in a repository without a `shuyi-crew.ron`: nothing at all.
     let plain = folder("grok/plain");
     git(&plain, &["init", "--quiet"]);
@@ -2897,25 +2928,36 @@ fn a_path_staged_with_the_merged_content_and_another_mode_is_claimed() {
 }
 
 #[test]
-fn a_merge_still_refuses_the_branchs_own_change_to_a_held_path() {
+fn a_merge_still_waits_on_the_branchs_own_change_to_a_held_path() {
     let (_, b) = stopped_merge("held");
     resolve(&b, "free, by both\n");
     // Changed on top of what the merge staged: `git commit -a` takes it.
     fs::write(b.join("rules.txt"), "one, by b\n").unwrap_or_else(|e| panic!("{e}"));
     let said = said_to(&b, "git commit -a --no-edit");
-    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(
+        waits_on(&b, "claude-code", &said, "own:rules.txt"),
+        "{said}"
+    );
     // Staged.
     git(&b, &["add", "rules.txt"]);
     let said = said_to(&b, "git commit --no-edit");
-    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(
+        waits_on(&b, "claude-code", &said, "own:rules.txt"),
+        "{said}"
+    );
     let out = crew(&b, &["claim", "--staged"]);
-    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        waits_on(&b, "claude-code", &said, "own:rules.txt"),
+        "{said}"
+    );
 }
 
 /// `git merge --continue` commits the index as `git commit` does; an
 /// abort and a merge of a branch claim nothing (ticket 0200).
 #[test]
-fn a_merge_continued_over_a_held_path_is_denied_and_an_abort_claims_nothing() {
+fn a_merge_continued_over_a_held_path_waits_and_an_abort_claims_nothing() {
     let main = folder("merge-continue-held/repo");
     project(&main);
     let a = worktree(&main, "a");
@@ -2942,10 +2984,17 @@ fn a_merge_continued_over_a_held_path_is_denied_and_an_abort_claims_nothing() {
         "git add rules.txt && GIT_EDITOR=true git merge --continue",
     ] {
         let said = said_to(&b, command);
-        assert!(is_deny("claude-code", &said), "{command}: {said}");
+        assert!(
+            waits_on(&b, "claude-code", &said, "own:rules.txt"),
+            "{command}: {said}"
+        );
     }
     let own = journaled_of_b(&main);
-    assert!(own.iter().all(|e| e["kind"] != "claim"), "{own:#?}");
+    assert!(
+        own.iter()
+            .all(|e| !e["resources"].to_string().contains("own:rules.txt")),
+        "what `a` holds is never `b`'s: {own:#?}"
+    );
 }
 
 #[test]
@@ -2954,7 +3003,10 @@ fn a_path_the_command_adds_during_a_merge_is_still_checked() {
     resolve(&b, "free, by both\n");
     fs::write(b.join("ignored.rs"), "// b\n").unwrap_or_else(|e| panic!("{e}"));
     let said = said_to(&b, "git add -f ignored.rs && git commit --no-edit");
-    assert!(is_deny("claude-code", &said), "{said}");
+    assert!(
+        waits_on(&b, "claude-code", &said, "own:ignored.rs"),
+        "{said}"
+    );
     assert_eq!(said_to(&b, "git commit --no-edit"), "");
 }
 

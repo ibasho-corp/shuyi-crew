@@ -1148,6 +1148,17 @@ fn inbox_line(inbox: &Value) -> String {
     }
 }
 
+/// What the inbox says of a `kind` with no line of its own, by `who`: a
+/// `share` names what it shares.
+fn other_line(kind: &Kind, who: &str) -> String {
+    let on = address::resources_of(kind);
+    if on.is_empty() {
+        format!("{} by {who}", kind_word(kind))
+    } else {
+        format!("{} by {who} on {}", kind_word(kind), on.join(", "))
+    }
+}
+
 /// One inbox line of `e`, in thread `root`: its ref first.
 fn line(here: &Here<'_>, events: &[Event], e: &Event, root: &str) -> String {
     let by = |b: &Option<String>| label(events, b.as_deref().unwrap_or(MAIN));
@@ -1248,7 +1259,7 @@ fn line(here: &Here<'_>, events: &[Event], e: &Event, root: &str) -> String {
             by(&e.branch),
             on(resources)
         ),
-        other => format!("{head} {} by {}", kind_word(other), by(&e.branch)),
+        other => format!("{head} {}", other_line(other, &by(&e.branch))),
     }
 }
 

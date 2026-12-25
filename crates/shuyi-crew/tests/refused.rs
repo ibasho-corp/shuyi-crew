@@ -40,9 +40,36 @@ fn ok(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
 }
 
-/// The refusal of a claim of what is staged in `dir`: its standard error.
-fn refused(dir: &Path) -> String {
+/// A fresh read id of the charter.
+fn read_id(dir: &Path) -> String {
+    let charter = ok(dir, &["charter"]);
+    charter
+        .lines()
+        .find_map(|l| l.strip_prefix("read     "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no read id: {charter}"))
+        .to_owned()
+}
+
+/// What the commit guard says in `dir`, on standard error: no commit is
+/// refused for another run's claim (ticket 0151).
+fn guard(dir: &Path) -> String {
     let out = crew(dir, &["claim", "--staged"]);
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
+}
+
+/// `claim --share <resource> --with <item>` in `dir`.
+fn share(dir: &Path, resource: &str, item: &str) -> Output {
+    let read = read_id(dir);
+    let args = ["claim", "--share", resource, "--with", item, "--ack", &read];
+    crew(dir, &args)
+}
+
+/// The refusal of an agent's claim of `x.txt` in `dir` (and of all its
+/// `res.json` lists): its standard error.
+fn refused(dir: &Path) -> String {
+    let out = crew(dir, &["claim", "x.txt", "--ack", &read_id(dir)]);
     // A refusal exits 3 (ticket 0029).
     assert_eq!(out.status.code(), Some(3), "{out:?}");
     String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
@@ -226,7 +253,7 @@ fn a_refusal_is_one_event_and_an_edge_until_its_holder_releases() {
     assert!(ok(&a, &["claim", "--staged"]).contains("claimed  x"));
 
     wants(&b, &["x"]);
-    let e = refused(&b);
+    let e = guard(&b);
     assert!(
         e.contains("x (x.txt) is held exclusively by branch `a`"),
         "{e}"
@@ -242,7 +269,13 @@ fn a_refusal_is_one_event_and_an_edge_until_its_holder_releases() {
     assert_eq!(refusals[0]["holder_branch"], "a");
     assert_eq!(refusals[0]["holder_item"], "0001");
     assert_eq!(refusals[0]["resources"], json!(["x"]));
-    assert_eq!(of_kind(&journal, "claim").len(), 1, "it claimed nothing");
+    let claims = of_kind(&journal, "claim");
+    assert_eq!(claims.len(), 2, "{claims:?}");
+    assert_eq!(
+        claims[1]["resources"],
+        json!(["path:x.txt"]),
+        "all but what `a` holds"
+    );
     // From the holder's item to the refused run's: 0002 waits.
     assert_eq!(discovered(&main), ["0001 → 0002"]);
     let plan = plan_json(&main);
@@ -255,7 +288,9 @@ fn a_refusal_is_one_event_and_an_edge_until_its_holder_releases() {
         "its why names the resource and its holder"
     );
 
-    // Again: no new event, and the refusal names the one there.
+    // Again: no new event, and nothing said. A claim of its own is
+    // refused, and names the event there.
+    assert_eq!(guard(&b), "");
     let e = refused(&b);
     assert!(e.contains("Recorded: already journaled as E4: "), "{e}");
     assert_eq!(of_kind(&events(&main), "refused").len(), 1);
@@ -512,4 +547,159 @@ fn a_ref_the_rollback_left_outlives_its_run_until_the_users_release() {
         &["release", "--holder", "b", "--force", "--why", "b is over"],
     );
     assert!(!claim_refs(&one).contains(&x));
+}
+
+// ---- A claim holds a landing, not a commit (ticket 0151) ------------------
+
+/// `a` (0001) holds `x`, and `b` (0002) has a commit that wrote it, made
+/// with no guard, as one made before `a`'s claim. Returns the main
+/// checkout, `a` and `b`.
+fn holder_and_writer(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let main = folder(&format!("{name}/repo"));
+    project(&main);
+    let a = worktree(&main, "a");
+    let b = worktree(&main, "b");
+    ok(&a, &["journal", "start", "0001"]);
+    ok(&b, &["journal", "start", "0002"]);
+    wants(&b, &["x"]);
+    git(&b, &["commit", "--quiet", "-m", "x, before the claim"]);
+    wants(&a, &["x"]);
+    ok(&a, &["claim", "--staged"]);
+    (main, a, b)
+}
+
+#[test]
+fn a_branch_that_wrote_a_held_resource_commits_other_paths_and_it_and_waits_once() {
+    let (main, _a, b) = holder_and_writer("commits");
+    // Another path, `res.json` naming no resource for it: made, unsaid.
+    write(&b, "res.json", &json!({"resources": []}).to_string());
+    write(&b, "y.txt", "y, by b\n");
+    git(&b, &["add", "y.txt"]);
+    assert_eq!(guard(&b), "");
+    git(&b, &["commit", "--quiet", "-m", "y"]);
+    assert_eq!(of_kind(&events(&main), "refused").len(), 0);
+
+    // The held resource itself, with a free one: made, the free one
+    // claimed, the wait said and journaled.
+    wants(&b, &["x", "y"]);
+    write(&b, "x.txt", "x, by b again\n");
+    git(&b, &["add", "x.txt"]);
+    let said = guard(&b);
+    assert!(said.contains("this branch now waits"), "{said}");
+    assert!(
+        said.contains("it can't land before that run does"),
+        "{said}"
+    );
+    assert!(said.contains("claim --share <resource>"), "{said}");
+    assert!(!said.contains("--force"), "{said}");
+    git(&b, &["commit", "--quiet", "-m", "x and y"]);
+    let claims = fs::read_to_string(main.join(".git/shuyi-crew/claims.ron"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(claims.matches("resource: \"x\"").count(), 1, "{claims}");
+    assert!(claims.contains("resource: \"y\""), "{claims}");
+
+    // Once per resource and holder.
+    write(&b, "x.txt", "x, by b, a third time\n");
+    git(&b, &["add", "x.txt"]);
+    assert_eq!(guard(&b), "");
+    let refusals = of_kind(&events(&main), "refused");
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0]["resources"], json!(["x"]));
+    assert_eq!(refusals[0]["branch"], "b");
+}
+
+#[test]
+fn a_shared_resource_refuses_neither_run_until_one_lets_go() {
+    let (main, a, b) = holder_and_writer("shares");
+    wants(&b, &["x"]);
+    assert!(guard(&b).contains("this branch now waits"));
+    assert_eq!(discovered(&main), ["0001 → 0002"]);
+
+    let out = share(&a, "x", "0002");
+    assert!(out.status.success(), "{out:?}");
+    let shares = of_kind(&events(&main), "share");
+    assert_eq!(shares.len(), 1);
+    assert_eq!(shares[0]["resources"], json!(["x"]));
+    assert_eq!(shares[0]["holder"], "a");
+    assert_eq!(shares[0]["with"], "b");
+    assert_eq!(shares[0]["with_item"], "0002");
+    // The wait is over, `b` hears of it, and a second share says nothing
+    // new.
+    assert_eq!(discovered(&main), Vec::<String>::new());
+    let inbox = ok(&b, &["inbox"]);
+    assert!(inbox.contains("share by 0001"), "{inbox}");
+    assert!(inbox.contains("on x"), "{inbox}");
+    let out = share(&a, "x", "0002");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(of_kind(&events(&main), "share").len(), 1);
+
+    // Both hold it: neither's claim or check is refused, a third run's is.
+    for dir in [&a, &b] {
+        assert_eq!(guard(dir), "");
+        ok(dir, &["claim", "x.txt", "--ack", &read_id(dir)]);
+        ok(dir, &["claim", "--check", "x.txt"]);
+    }
+    let c = worktree(&main, "c");
+    ok(&c, &["journal", "start", "0003"]);
+    wants(&c, &["x"]);
+    let e = refused(&c);
+    assert!(e.contains("held exclusively by branch `a`"), "{e}");
+    assert!(e.contains("held exclusively by branch `b`"), "{e}");
+
+    // `a` lets go: `b` still holds it, against `a` too.
+    ok(&a, &["release"]);
+    let e = refused(&a);
+    assert!(e.contains("held exclusively by branch `b`"), "{e}");
+    assert_eq!(guard(&b), "");
+}
+
+#[test]
+fn only_a_holder_shares_and_only_with_another_open_run() {
+    let (main, a, b) = holder_and_writer("no-share");
+    let refused = |dir: &Path, resource: &str, item: &str, why: &str| {
+        let out = share(dir, resource, item);
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        let e = String::from_utf8_lossy(&out.stderr);
+        assert!(e.contains(why), "{e}");
+    };
+    refused(&b, "x", "0001", "`b` doesn't hold x");
+    refused(&a, "y", "0002", "`a` doesn't hold y");
+    refused(&a, "x", "0007", "0007 has no open run in this clone");
+    refused(&a, "x", "0001", "this branch's own item");
+    assert_eq!(of_kind(&events(&main), "share").len(), 0);
+    // It is an agent's choice, so it quotes a read id.
+    let out = crew(&a, &["claim", "--share", "x", "--with", "0002"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(of_kind(&events(&main), "share").len(), 0);
+}
+
+#[test]
+fn a_shared_resources_ref_is_the_sharers_and_the_others_once_it_lets_go() {
+    let root = folder("share-origin");
+    let (_, one, two) = clones(&root);
+    ok(&one, &["journal", "start", "0001"]);
+    wants(&one, &["x"]);
+    ok(&one, &["claim", "--staged"]);
+    let d = worktree(&one, "d");
+    ok(&d, &["journal", "start", "0004"]);
+    assert!(share(&one, "x", "0004").status.success());
+    wants(&d, &["x"]);
+    // One ref, and no warning that another clone took it.
+    assert_eq!(guard(&d), "");
+    assert_eq!(claim_refs(&one).len(), 1);
+    ok(&one, &["release"]);
+    assert_eq!(claim_refs(&one).len(), 0);
+    assert_eq!(guard(&d), "");
+    assert_eq!(claim_refs(&one).len(), 1);
+    // Another clone's run waits for it, and is said so once.
+    ok(&two, &["journal", "start", "0002"]);
+    wants(&two, &["x", "y"]);
+    let said = guard(&two);
+    assert!(
+        said.contains("held exclusively by branch `d` in another clone"),
+        "{said}"
+    );
+    assert_eq!(guard(&two), "");
+    assert_eq!(of_kind(&events(&two), "refused").len(), 1);
+    assert_eq!(claim_refs(&two).len(), 2, "`y` is its own");
 }

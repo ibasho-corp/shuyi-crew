@@ -516,11 +516,11 @@ fn a_journal_call_while_a_claims_push_stalls_succeeds_at_once() {
     let out = crew_within(&b, &["journal", "rework", "0001", "--caused-by", "0002"]);
     assert!(out.status.success(), "{out:?}");
 
-    // The pending claim holds: `b`'s claim of `rules` is refused, naming it.
+    // The pending claim holds: `b`'s commit of `rules` waits, naming it.
     stage_rules(&b, "two, by b");
     let out = crew_within(&b, &["claim", "--staged"]);
-    // A refusal (ticket 0029).
-    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    // No commit is refused for it (ticket 0151).
+    assert!(out.status.success(), "{out:?}");
     let err = stderr(&out);
     assert!(
         err.contains("rules (rules.txt) is being claimed by branch `a`"),
@@ -684,21 +684,24 @@ fn two_claims_of_one_resource_started_together_hold_it_once_over_20_runs() {
             ("a", &a, ended_within(one, &["claim", "--staged"])),
             ("b", &b, ended_within(two, &["claim", "--staged"])),
         ];
-        let won: Vec<_> = outs.iter().filter(|(_, _, o)| o.status.success()).collect();
+        // The loser's commit is made too, and says it waits (ticket 0151),
+        // once: its later runs find that wait journaled, until its holder
+        // releases.
+        let holds = |o: &Output| String::from_utf8_lossy(&o.stdout).contains("claimed  rules");
+        assert!(
+            outs.iter().all(|(_, _, o)| o.status.success()),
+            "run {run}: {outs:?}"
+        );
+        let won: Vec<_> = outs.iter().filter(|(_, _, o)| holds(o)).collect();
         assert_eq!(won.len(), 1, "run {run}: one claim holds: {outs:?}");
         let (winner, dir, _) = won[0];
         let (_, _, lost) = outs
             .iter()
-            .find(|(_, _, o)| !o.status.success())
-            .unwrap_or_else(|| panic!("run {run}: no claim was refused"));
-        assert_eq!(
-            lost.status.code(),
-            Some(3),
-            "run {run}: a refusal: {lost:?}"
-        );
+            .find(|(_, _, o)| !holds(o))
+            .unwrap_or_else(|| panic!("run {run}: both claims held"));
         let err = stderr(lost);
         assert!(
-            err.contains("refused: this write needs what another run holds")
+            err.contains("this branch now waits")
                 && (err.contains(&format!(
                     "rules (rules.txt) is being claimed by branch `{winner}`"
                 )) || err.contains(&format!(

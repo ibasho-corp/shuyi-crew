@@ -128,8 +128,12 @@ script that commits, a write inside `Bash` that no edit hook sees).
    a claim another clone made after this clone's last fetch is seen.
 3. A path whose resource another live run holds in a way a claim would
    be refused refuses the landing, exit 3, in the claim's agent text: each
-   held resource, its holder, and the next steps (a blocking problem, or
-   waiting for that run to land, then landing again). It never names
+   held resource, its holder, and the next steps (asking that run to share
+   it, a blocking problem, or waiting for that run to land, then merging
+   `main` and landing again). It is the one place a claim holds a run's
+   work: no commit is refused for one (ticket 0151), and a resource the
+   two runs share refuses neither
+   ([`live-state.md`](live-state.md#sharing-a-resource)). It never names
    `--force`. Nothing lands: `main` and `origin` are unchanged.
 4. When the claim refs can't be fetched, nothing lands either, rather than
    land on stale refs: an error, exit 1 (a call that timed out is an

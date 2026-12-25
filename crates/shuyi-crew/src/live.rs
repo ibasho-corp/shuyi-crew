@@ -82,8 +82,19 @@ pub const HELP: &str = "\
   shuyi-crew claim --staged [--json]
                                   the same for the staged paths, with no
                                   --ack: the pre-commit hook's, run before
-                                  every commit, never an agent's to call;
+                                  every commit, never an agent's to call; it
+                                  refuses no commit for another run's claim
+                                  but records, and says once, that this
+                                  branch can't land before that run;
                                   --json: as `claim --check --json`
+  shuyi-crew claim --share <resource> --with <item>
+                                  let <item>'s run in on <resource>, which
+                                  this run holds, once you two agreed your
+                                  edits: both hold it, and neither's commit
+                                  or landing waits for the other; an agent's
+                                  choice, so it quotes --ack; refused (exit
+                                  3) when this run doesn't hold it, or
+                                  <item> has no open run in this clone
   shuyi-crew claim --check <path>... [--json]
                                   whether a claim of these paths would be
                                   granted, claiming nothing: no --ack, no
@@ -161,6 +172,14 @@ pub enum Live {
         paths: Vec<String>,
         /// Answer in JSON.
         json: bool,
+    },
+    /// Let another item's run in on a resource this run holds (ticket
+    /// 0151).
+    Share {
+        /// The resource's id.
+        resource: String,
+        /// The item whose run is let in.
+        item: String,
     },
     /// Let go of a holder's claims.
     Release {
@@ -477,6 +496,16 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
                 .to_owned(),
         ),
         ["claim", "--check", rest @ ..] => check_flags(rest),
+        ["claim", "--share", resource, "--with", item] if !resource.trim().is_empty() => id(item)
+            .map(|item| Live::Share {
+                resource: (*resource).to_owned(),
+                item,
+            }),
+        ["claim", "--share", ..] => Err(
+            "`claim --share` takes one resource's id, then `--with <item>`, the item of the \
+             run to let in"
+                .to_owned(),
+        ),
         ["claim", paths @ ..] if let Some(flag) = paths.iter().find(|p| p.starts_with("--")) => {
             Err(format!(
                 "`claim` takes `--staged` or paths, not `{flag}`: a path that starts with \
@@ -491,7 +520,7 @@ pub fn parse(words: &[&str]) -> Option<Result<Live, String>> {
                 paths: Some(paths),
                 json: false,
             }),
-        ["claim", ..] => Err("`claim` takes `--staged`, `--check` or paths".to_owned()),
+        ["claim", ..] => Err("`claim` takes `--staged`, `--check`, `--share` or paths".to_owned()),
         ["release", flags @ ..] => release_flags(flags),
         ["watch", flags @ ..] => watch_flags(flags),
         _ => return None,
@@ -807,6 +836,14 @@ pub fn run(root: &Path, config: &Config, live: Live) -> Result<ExitCode, String>
             print!("{}", crate::rehydrate::handoff(root, &worker, None)?);
         }
         Live::Claim { paths, json } => return claim(root, commands, &store, paths, json),
+        Live::Share { resource, item } => {
+            let writer = Writer::here(root);
+            let (said, notes) = claim::share(&store, root, &writer, &resource, &item)?;
+            for note in notes {
+                eprintln!("shuyi-crew: {note}");
+            }
+            println!("{said}");
+        }
         Live::Check { paths, json } => return check(root, commands, &store, &paths, json),
         Live::Release { holder, force } => {
             release(root, &store, &Writer::here(root), holder, force.as_deref())?;
@@ -1053,22 +1090,22 @@ pub fn wanted_for(
         .map_err(|e| format!("{} printed {e}", name.unwrap_or_default()))
 }
 
-/// Claims what `paths` write for this worktree's branch: `claim`'s work,
-/// which the commit hook runs in process (ticket 0044), `place` the
+/// Claims what a commit of `paths` writes for this worktree's branch:
+/// `claim --staged`'s work, which the commit hook runs in process (ticket 0044), `place` the
 /// worktree as the hook read it.
 pub fn claim_paths(
     place: &git::Place,
     commands: &Commands,
     store: &Store,
     paths: &[String],
-) -> Result<claim::Claimed, claim::ClaimError> {
+) -> Result<claim::Committed, claim::ClaimError> {
     let root = &place.root;
     let wanted = wanted_for(root, commands, paths)?;
     // Asked again, never `place`'s: the hook has run `git status` since,
     // which runs a configured `core.fsmonitor` command (ticket 0196).
     let writer = Writer::here(root);
     let worktree = root.to_string_lossy();
-    claim_wanted(root, commands, store, &writer, &worktree, &wanted)
+    commit_wanted(root, commands, store, &writer, &worktree, &wanted)
 }
 
 /// Claims `wanted` for the branch of `worktree`, its root as git gives it,
@@ -1095,6 +1132,23 @@ fn claim_wanted(
         eprintln!("shuyi-crew: {note}");
     }
     claimed
+}
+
+/// [`claim_wanted`] for a commit, which no other run's claim refuses
+/// (ticket 0151): what one holds is a wait, its overlap recorded too.
+fn commit_wanted(
+    root: &Path,
+    commands: &Commands,
+    store: &Store,
+    writer: &Writer,
+    worktree: &str,
+    wanted: &[claim::Wanted],
+) -> Result<claim::Committed, claim::ClaimError> {
+    let done = claim::claim_commit(store, root, writer, worktree, wanted)?;
+    for note in crate::work::synthesize(root, commands, &done.claimed.new, &done.waits) {
+        eprintln!("shuyi-crew: {note}");
+    }
+    Ok(done)
 }
 
 /// Checks, claiming nothing, what `paths` write for this worktree's
@@ -1159,9 +1213,19 @@ fn claim(
     }
     let writer = Writer::here(root);
     let worktree = git::toplevel(root)?;
-    let done = match claim_wanted(root, commands, store, &writer, &worktree, &wanted) {
-        Ok(done) => done,
-        Err(claim::ClaimError::Refused { held, text }) if json => {
+    let claimed = if staged {
+        commit_wanted(root, commands, store, &writer, &worktree, &wanted)
+    } else {
+        claim_wanted(root, commands, store, &writer, &worktree, &wanted).map(|claimed| {
+            claim::Committed {
+                claimed,
+                ..claim::Committed::default()
+            }
+        })
+    };
+    let (done, waits, text) = match claimed {
+        Ok(done) => (done.claimed, done.waits, done.text),
+        Err(claim::ClaimError::Refused { held, text, .. }) if json => {
             let user = held
                 .first()
                 .map_or_else(String::new, |h| h.user_text(None, None));
@@ -1187,15 +1251,25 @@ fn claim(
         eprintln!("shuyi-crew: {note}");
     }
     if json {
-        let said = if done.new.is_empty() {
+        let said = if !text.is_empty() {
+            text
+        } else if !done.new.is_empty() {
+            format!("claimed {}", done.new.join(", "))
+        } else if waits.is_empty() {
             "this branch holds them already".to_owned()
         } else {
-            format!("claimed {}", done.new.join(", "))
+            "nothing new claimed; this branch waits, as said before".to_owned()
         };
-        println!("{}", claim::check_json(true, &[], false, None, &said, ""));
+        println!(
+            "{}",
+            claim::check_json(true, &waits, false, None, &said, "")
+        );
         return Ok(ExitCode::SUCCESS);
     }
-    if done.new.is_empty() {
+    if !text.is_empty() {
+        eprintln!("shuyi-crew: {text}");
+    }
+    if done.new.is_empty() && waits.is_empty() {
         println!("this branch holds them already");
     }
     for resource in done.new {
