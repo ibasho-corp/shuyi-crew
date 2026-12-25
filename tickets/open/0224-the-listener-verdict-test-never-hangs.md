@@ -70,7 +70,8 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/tests/hosted.rs`
+**Touches:** `crates/shuyi-crew/tests/hosted.rs`,
+`crates/shuyi-crew/src/deadline.rs`, `changelog/0224.md`
 
 **In:**
 - The test changes a verdict, and wakes a listener, only once the first
@@ -103,14 +104,14 @@ A suggested plan; the first step comes first, as it decides the rest.
 
 ## Acceptance criteria
 
-- [ ] With the first verdict read delayed or hurried (the test's own
+- [x] With the first verdict read delayed or hurried (the test's own
       stand-in command can wait on a file), the test passes either way.
-- [ ] A wait for a listener count that is already passed, or whose watcher
+- [x] A wait for a listener count that is already passed, or whose watcher
       ended, fails within a few seconds and names the count and the
       watcher's output (a test of the helper).
-- [ ] The test passes 200 runs in a row under load on Linux; the command
+- [x] The test passes 200 runs in a row under load on Linux; the command
       and the result are noted below.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -120,11 +121,50 @@ A suggested plan; the first step comes first, as it decides the rest.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each already written and each item starting with its
-id, or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+**Step 1 found a fault in the program too.** The old test, with waits
+that say what they saw, ran under load on Linux (Ubuntu in WSL, 24 cores,
+64 copies at a time beside 48 busy loops): 3 of its first 375 runs failed,
+each with one listener line too many and none with a wake left. The
+journal of each shows the first look written before `ready` was said, so
+it was the ticket's second way: `deadline::stop` read the process table
+once, and the listener's `wait.sh` that git started just after that look
+outlived the watcher and wrote its line late. A test of `stop` alone shows
+it at once: 12 processes outlived the stop. The race of the ticket's
+points 1 to 4 is real as well, and either gives CI's hang.
+
+**Done:**
+- `deadline::stop` holds each process it finds (`SIGSTOP`), so it starts
+  nothing more and still names its children's parent, and looks until two
+  looks find no other; then it kills them all. Windows has no such hold:
+  there each is killed as it is found, and an ended parent's id still
+  finds its children. Every caller gets it: a call past its deadline, a
+  project command, a listener. It is here and not in `live.rs` or
+  `hosted.rs`, as the Scope guessed, because the fault is in `stop`.
+- The test changes a verdict only after the look before it was read, runs
+  with the first look late and not, and has the second listener up before
+  its watcher ends.
+- `Course::until_listeners` waits for an exact count and fails at once,
+  with the count and the watchers' output, when it is passed or a watcher
+  ended. Every listener wait of the file uses it.
+- The file's other tests that wake a listener don't have the race: they
+  name no `land.pr_ready`, and the state is read before the listener
+  starts, so nothing said after it can be found without its wake.
+- A test's watcher is stopped with its listeners, which held the test's
+  own output open on Windows (nextest called the test leaky).
+
+Guard: `deadline.rs`'s `what_a_child_starts_while_it_is_stopped_is_stopped_too`
+(fails on the old `stop`), and `tests/hosted.rs`'s
+`a_wait_for_listeners_that_cant_come_fails_at_once_and_says_what_it_saw`.
+
+**The runs under load** on Linux, copies side by side beside 48 busy
+loops, each copy in its own mount namespace (`unshare -rm`, a folder of
+its own bound over `target/tmp`): `hosted-<hash> <test> --exact
+--test-threads=1`.
+- The new test: 200 of 200 (32 at a time, 255 s).
+- The helper's test: 200 of 200 (32 at a time, 479 s).
+- The old test with the new `stop`: 600 of 600 (64 at a time, 817 s),
+  against 3 failures in 375 with the old one.
+
+After those runs only how a test's own watcher is dropped changed.
+
+Follow-ups: none
