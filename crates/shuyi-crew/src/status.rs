@@ -457,6 +457,9 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::LandReleased { item, .. }
         | Kind::LandStep { item, .. }
         | Kind::Denied { item, .. }
+        | Kind::ScopeAmended { item, .. }
+        | Kind::ScopeAccepted { item, .. }
+        | Kind::ScopeDeclined { item, .. }
         | Kind::DetachedStart { item, .. }
         | Kind::DetachedFinish { item, .. } => Some(item),
         _ => None,

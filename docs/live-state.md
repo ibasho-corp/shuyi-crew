@@ -114,7 +114,9 @@ Each line is a JSON object, its schema
   0089: its run reads needs-you on the pane from an `ask` until an
   `answered`, a `session` or a `finish` of its start), and `denied`, a
   conductor's worker's call denied while nobody answers a prompt
-  ([`studio-hooks.md`](studio-hooks.md)), and `detached-start` and
+  ([`studio-hooks.md`](studio-hooks.md)), and `scope-amended`,
+  `scope-accepted` and `scope-declined`, the user's scope change to a
+  running item ([`scope.md`](scope.md), ticket 0158), and `detached-start` and
   `detached-finish`, a landing started with `land --detach`
   ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
   `agree` and `note`, what runs say to each other while they work

@@ -37,6 +37,9 @@
     // docs/context.md).
     context: Some((
         item: Some("cargo xtask tickets item {id}"),
+        // The user's journaled scope change goes into the ticket's Scope
+        // (ticket 0158, docs/scope.md).
+        amend: Some("cargo xtask tickets amend {id} {event}"),
     )),
     land: (
         to: PullRequest,

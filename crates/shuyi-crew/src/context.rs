@@ -378,6 +378,14 @@ fn read_item(root: &Path, item: &str, config: &Config) -> Result<Read, String> {
     if !scored.is_empty() {
         read.text = format!("{}\n\n{scored}", read.text.trim_end_matches('\n'));
     }
+    // The user's scope change its worker hasn't answered (ticket 0158).
+    let amended = match Store::open(root) {
+        Ok(store) => crate::scope::open_block(&store.events()?, item),
+        Err(_) => String::new(),
+    };
+    if !amended.is_empty() {
+        read.text = format!("{}\n\n{amended}", read.text.trim_end_matches('\n'));
+    }
     Ok(read)
 }
 

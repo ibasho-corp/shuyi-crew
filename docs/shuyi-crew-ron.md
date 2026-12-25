@@ -142,6 +142,8 @@ on standard error and exits 0, doing nothing, but those that need none:
     // `{paths}`, each double-quoted; `{id}` is the item.
     context: Option<(
         item: Option<String>,       // the item and its acceptance, as JSON; has `{id}`
+        amend: Option<String>,      // writes the user's words, on its standard input,
+                                    // into the item's scope; has `{event}` (docs/scope.md)
         decisions: Option<String>,  // the decisions governing its paths, as text
         outlines: Option<String>,   // its files' outlines (items, line ranges), as text
         docs: Option<String>,       // the docs hits at the pinned revision, as text
@@ -178,7 +180,8 @@ What the program checks when it reads the file:
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
   given, has `{block}`, `land.pr_state`, `land.pr_ready` and
   `land.pr_wait`, when given, `{branch}`, `land.landed`, when given,
-  `{item}`, and `context.item`, when given, `{id}`.
+  `{item}`, and `context.item`, when given, `{id}`, `context.amend`
+  `{event}`.
 - `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
@@ -791,6 +794,9 @@ ticket lint, and CI the rest.
   top of its Scope: the files, folders and globs it expects to change),
   each path mapped through the resources below. A ticket without the
   line has an empty footprint, with a warning, and `plan`'s note.
+- `tickets amend <id> <event>` is `context.amend` (ticket 0158): the
+  words on its standard input, quoted under an `**Amended (E<n>):**` line
+  at the end of the ticket's Scope, once per event.
 - `tickets item <id>` is `context.item` (ticket 0150): the ticket in the
   worktree it runs in as item v1
   ([`schemas/item.v1.json`](schemas/item.v1.json)), its Context, Scope,

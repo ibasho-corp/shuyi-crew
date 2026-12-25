@@ -57,6 +57,10 @@ usage:
   cargo xtask tickets item <NNNN> [--dir <tickets dir>]
       the ticket's text and acceptance boxes, as item v1 JSON: this
       repository's `context.item`
+  cargo xtask tickets amend <NNNN> <E<n>> [--dir <tickets dir>]
+      write the user's words on standard input into the ticket's Scope,
+      under an `**Amended (E<n>):**` line, once: this repository's
+      `context.amend` (ticket 0158)
   cargo xtask tickets resources
       which exclusive resources the paths on standard input (one a line)
       write, as JSON: this repository's `resources`
@@ -565,6 +569,13 @@ fn tickets(rest: &[&str]) -> Option<ExitCode> {
             .map(|a| (vec![a.value.to_string()], a.warnings, true)),
         ["item", id] if is_id(id) => {
             tickets::item(&dir, id).map(|a| (vec![a.value.to_string()], a.warnings, true))
+        }
+        ["amend", id, event] if is_id(id) && event.starts_with('E') => {
+            let mut words = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut words)
+                .map_err(|e| format!("standard input can't be read: {e}"))
+                .and_then(|_| tickets::amend(&dir, id, event, &words))
+                .map(|said| (vec![said], Vec::new(), true))
         }
         ["resources"] => {
             let mut input = String::new();
