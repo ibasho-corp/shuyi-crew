@@ -876,10 +876,17 @@ fn status_lists_the_kept_worktrees_and_a_landed_one_with_changes_is_not_removed(
         "{rows:?}"
     );
     assert_eq!(rows[0]["worktree"], ".worktrees/0001");
-    // The digest doesn't move with a folder's size.
+    // A size stands for ten minutes (ticket 0234); once it is gone, the
+    // folder is walked again, and the digest doesn't move with its size.
     write(&one, "more.txt", &"m".repeat(9_000));
-    let later = ok(&dir, &["status", "--json"]);
-    let later: Value = serde_json::from_str(&later).unwrap_or_else(|e| panic!("{e}: {later}"));
+    let read = || {
+        let text = ok(&dir, &["status", "--json"]);
+        serde_json::from_str::<Value>(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let soon = read();
+    assert_eq!(soon["clock"]["kept"][0]["bytes"], rows[0]["bytes"]);
+    fs::remove_file(dir.join(".git/shuyi-crew/sizes.json")).unwrap_or_else(|e| panic!("{e}"));
+    let later = read();
     assert_eq!(later["digest"], value["digest"]);
     assert!(later["clock"]["kept"][0]["bytes"].as_u64() > rows[0]["bytes"].as_u64());
 

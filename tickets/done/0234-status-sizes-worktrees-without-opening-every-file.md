@@ -128,6 +128,9 @@ of the `shuyi-crew` process alone, without its children, one `status
   the need and leaves out the worktrees inside, the kept one's doesn't.
 - When the skip applies, the plan the pane reads keeps no size, so until
   the next plan the pane's cap counts the free disk alone.
+- `tests/unattended.rs` expected a kept worktree's size to grow at the
+  next `status`. It now expects the same size within ten minutes, and the
+  grown one once the kept size is gone.
 - Windows gives a file's size as its folder lists it, which can lag for a
   file still open for writing.
 
