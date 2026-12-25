@@ -47,6 +47,11 @@ On the bubbles that replaced the counts:
 
 > maybe u can hover over a worker w a bubble to see the lines again...
 
+On the first build of those lines, one drawing in a hover group
+(`hover.scope`), which the app never showed:
+
+> dont see lines
+
 Why, in `studio/hooks/map.ts`:
 
 - **Empty rooms.** 0156 hid only a group with no piece at all, and 0173
@@ -89,8 +94,10 @@ workers it talks with, which go as the pointer leaves.
 - On the desktop, while the pointer is on a worker with a bubble, a line
   from its desk to each worker it talks with and to no other, over no
   title, worker, mark, crate or the ring, drawn by the app's own hover: no
-  hook, no poll and no call of Shuyi Crew. Its hover card is short and off
-  the lines.
+  hook, no poll and no call of Shuyi Crew. In place of its hover card it has
+  one short line on the front of its desk, off the lines.
+- Six room colours and icons where there were four, so the fifth and the
+  sixth group don't repeat the first two.
 - The legend's "talking to each other", only while a bubble is drawn.
 - No count of messages and no "unread" on the map or in its legend.
 

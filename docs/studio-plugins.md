@@ -228,12 +228,15 @@ a hold code: a test checks every string the pane draws.
   worker it talks with, and their bubbles get a ring. The way is the
   floor: under the desks, up or down a room's left edge, between the rooms
   and round the hub, so it crosses no title, worker, mark or crate, which
-  a test holds. Each worker's lines are a still `Svg` over the map, hidden,
-  in one hover group (`hover.scope`) with that worker's button, so the app
-  shows and hides them and no hook runs. A clear sheet between the lines
-  and the buttons takes the pointer, as a shown Box of the group would
-  keep it lit. That worker's hover card is one short line on its room's
-  name, not beside it, where it would hide the lines.
+  a test holds. They are thin bars, each a still `Svg` in a hidden Box of
+  the worker's own keyed Box, shown by the same means as a hover card, so no
+  hook runs. A first build hid one drawing the size of the map in a hover
+  group (`hover.scope`), and the app never showed it (Nick, 2026-12-25;
+  the cause isn't known). Such a hidden Box takes no `key`, as it would then
+  wait for a pointer on itself. The bars are thin because a shown Box takes
+  the pointer over all it spans. A talking worker has a label, one line
+  17 px high on the front of its desk, in place of the card beside it, which
+  would hide the lines.
 - **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
   0086). Each run in the snapshot carries `session`, the handle the
   conductor recorded for its worker (the Agent tool's `agentId`), a key

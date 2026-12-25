@@ -7,7 +7,7 @@
 // an empty desk with its state's mark, and one that only waits is counted,
 // not drawn; two workers that talk each have one small speech bubble at
 // their own desk, and nothing is drawn between desks until the pointer is on
-// one of them (0227, `talkLines`). The legend of every emote is drawn under
+// one of them (0227, `talkHover`). The legend of every emote is drawn under
 // it, as fixed-size items like the chips (`legendItems`).
 
 import { COLOR, LEGEND, LEVELS, atWork, countStates, countedWords, groupName, runName, stateCount } from './model'
@@ -89,9 +89,16 @@ const ROOMS = [
   { wall: '#26215C', floor: '#3C3489', edge: '#7F77DD', text: '#EEEDFE', chip: '#EEEDFE', ink: '#26215C', icon: 'chibi-ic-shadows' },
   { wall: '#04342C', floor: '#085041', edge: '#1D9E75', text: '#E1F5EE', chip: '#E1F5EE', ink: '#04342C', icon: 'chibi-ic-materials' },
   { wall: '#173404', floor: '#27500A', edge: '#639922', text: '#EAF3DE', chip: '#EAF3DE', ink: '#173404', icon: 'chibi-ic-tests' },
+  { wall: '#4B1528', floor: '#72243E', edge: '#D4537E', text: '#FBEAF0', chip: '#FBEAF0', ink: '#4B1528', icon: 'shuyi-ic-heart' },
+  { wall: '#042C53', floor: '#0C447C', edge: '#378ADD', text: '#E6F1FB', chip: '#E6F1FB', ink: '#042C53', icon: 'shuyi-ic-drop' },
 ]
 
-/** The room style of the `index`th room. */
+/** The icons of the rooms past the sketch's four, drawn for 0227. */
+const ICONS =
+  '<symbol id="shuyi-ic-heart" viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#2C2C2A" d="M1 1h3v1h-3zM8 1h3v1h-3zM0 2h1v1h-1zM4 2h1v1h-1zM7 2h1v1h-1zM11 2h1v1h-1zM0 3h1v1h-1zM5 3h2v1h-2zM11 3h1v1h-1zM0 4h1v1h-1zM11 4h1v1h-1zM0 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM11 6h1v1h-1zM1 7h1v1h-1zM10 7h1v1h-1zM2 8h1v1h-1zM9 8h1v1h-1zM3 9h1v1h-1zM8 9h1v1h-1zM4 10h1v1h-1zM7 10h1v1h-1zM5 11h2v1h-2z"/><path fill="#D4537E" d="M1 2h3v1h-3zM8 2h3v1h-3zM1 3h1v1h-1zM3 3h2v1h-2zM7 3h4v1h-4zM1 4h1v1h-1zM3 4h8v1h-8zM1 5h8v1h-8zM1 6h8v1h-8zM2 7h6v1h-6zM3 8h4v1h-4zM4 9h2v1h-2z"/><path fill="#F4C0D1" d="M2 3h1v1h-1zM2 4h1v1h-1z"/><path fill="#993556" d="M9 5h2v1h-2zM9 6h2v1h-2zM8 7h2v1h-2zM7 8h2v1h-2zM6 9h2v1h-2zM5 10h2v1h-2z"/></symbol>' +
+  '<symbol id="shuyi-ic-drop" viewBox="0 0 12 12" shape-rendering="crispEdges"><path fill="#2C2C2A" d="M5 0h2v1h-2zM5 1h2v1h-2zM4 2h1v1h-1zM7 2h1v1h-1zM4 3h1v1h-1zM7 3h1v1h-1zM3 4h1v1h-1zM8 4h1v1h-1zM2 5h1v1h-1zM9 5h1v1h-1zM2 6h1v1h-1zM9 6h1v1h-1zM1 7h1v1h-1zM10 7h1v1h-1zM1 8h1v1h-1zM10 8h1v1h-1zM1 9h1v1h-1zM10 9h1v1h-1zM2 10h1v1h-1zM9 10h1v1h-1zM3 11h6v1h-6z"/><path fill="#378ADD" d="M5 2h2v1h-2zM5 3h2v1h-2zM4 4h4v1h-4zM3 5h1v1h-1zM5 5h4v1h-4zM3 6h1v1h-1zM5 6h4v1h-4zM2 7h1v1h-1zM4 7h4v1h-4zM2 8h1v1h-1zM4 8h4v1h-4zM2 9h5v1h-5zM3 10h2v1h-2z"/><path fill="#B5D4F4" d="M4 5h1v1h-1zM4 6h1v1h-1zM3 7h1v1h-1zM3 8h1v1h-1z"/><path fill="#185FA5" d="M8 7h2v1h-2zM8 8h2v1h-2zM7 9h3v1h-3zM5 10h4v1h-4z"/></symbol>'
+
+/** The room style of the `index`th room; past the sixth they begin again. */
 export function roomStyle(index: number) {
   return ROOMS[index % ROOMS.length]!
 }
@@ -278,12 +285,12 @@ export function badgeWidth(r: Room): number {
 /** The most characters of another worker's name on a hover (0227): a title can be a whole sentence. */
 const SHORT_NAME = 32
 
-/** `name`, cut at a word with an ellipsis where it is over `SHORT_NAME` characters. */
-function shortName(name: string): string {
-  if (name.length <= SHORT_NAME) return name
-  const head = name.slice(0, SHORT_NAME)
+/** `name`, cut at a word with an ellipsis where it is over `most` characters. */
+function shortName(name: string, most = SHORT_NAME): string {
+  if (name.length <= most) return name
+  const head = name.slice(0, most)
   const space = head.lastIndexOf(' ')
-  return `${head.slice(0, space > 0 ? space : SHORT_NAME).replace(/[\s,:;.]+$/, '')}…`
+  return `${head.slice(0, space > 0 ? space : most).replace(/[\s,:;.]+$/, '')}…`
 }
 
 /** Whether a live worker sits at a desk on `run`. */
@@ -955,15 +962,16 @@ function stateWords(state: RunState): string {
  * area's near edges; and the hover card's side and its offset in columns
  * from the card, one clear column away, and its width in columns: the
  * words' or the room the map leaves on that side, whichever is less. A
- * talking worker's card lies over it instead (`over`, 0227), on its room's
- * name, short, as one beside it would cover its lines and whom they reach.
+ * talking worker has its lines and a label instead (`talk`, 0227), as a
+ * card beside it would cover the lines and whom they reach.
  */
 export type HitButton = {
   item: string
   run: Run
   span: { width: string; height: string }
   card: { width: number; height: number }
-  hover: { side: 'left' | 'right'; offset: number; width: number; words: string; over: { left: number; bottom: number } | null }
+  hover: { side: 'left' | 'right'; offset: number; width: number; words: string } | null
+  talk: TalkHover | null
 }
 
 /** A share of the map in whole percent, rounded down (a Box takes `/^\d{1,3}%$/`). */
@@ -993,20 +1001,14 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
         width: Math.max(1, Math.floor((across * mapWidth) / 100 - hit.x * kx)),
         height: Math.max(1, Math.floor((down * mapHeight) / 100 - hit.y * ky)),
       }
-      const words = talk === null ? hoverWords(run) : `${shortName(runName(run))} · ${stateWords(run.state)}`
+      if (talk !== null) {
+        const corner = { x: (across * mapWidth) / 100 - card.width, y: (down * mapHeight) / 100 - card.height }
+        const worker = place.rooms.flatMap(r => r.workers).find(w => w.item === item)!
+        return { item, run, span: { width: `${across}%`, height: `${down}%` }, card, hover: null, talk: talkHover(snapshot, place, worker, mapWidth, corner) }
+      }
+      const words = hoverWords(run)
       // The card's border and padding, then the words on one line.
       const need = words.length + 4
-      if (talk !== null) {
-        const width = Math.max(HOVER_MIN, Math.min(need, Math.floor(columns)))
-        const left = Math.min(0, columns - width - ((across * mapWidth) / 100 - card.width) / PX_PER_COLUMN)
-        return {
-          item,
-          run,
-          span: { width: `${across}%`, height: `${down}%` },
-          card,
-          hover: { side: 'right', offset: 0, width, words, over: { left, bottom: card.height / PX_PER_ROW } },
-        }
-      }
       const left = (hit.x * kx) / PX_PER_COLUMN
       const right = columns - ((hit.x + hit.w) * kx) / PX_PER_COLUMN
       const side = right - 1 >= need || right >= left ? 'right' : 'left'
@@ -1022,7 +1024,8 @@ export function hitButtons(snapshot: Snapshot, mapWidth: number, mapHeight: numb
         run,
         span: { width: `${across}%`, height: `${down}%` },
         card,
-        hover: { side, offset, width, words, over: null },
+        hover: { side, offset, width, words },
+        talk: null,
       }
     })
 }
@@ -1042,7 +1045,10 @@ function hoverOffset(side: 'left' | 'right', hit: Box, kx: number, far: number, 
 export type Point = { x: number; y: number }
 
 /** The lines' colour, and the ring's round a partner's bubble (0227). */
-const TALK_LINE = '#AFA9EC'
+export const TALK_LINE = '#AFA9EC'
+
+/** The height of a talking worker's label, in CSS pixels. */
+const LABEL_HEIGHT = 17
 
 /** How far over a desk's slot's foot its lines run (0227): under the desks, over nothing. */
 const LANE = 2.5
@@ -1135,67 +1141,53 @@ export function talkWays(snapshot: Snapshot, place: MapPlace, item: string): { t
   return partnersOf(snapshot, from.run).map(other => ({ to: other.item, way: corners(wayBetween(place, from, seats.get(other.item)!)) }))
 }
 
-/** A line's path, its corners rounded. */
-function wayPath(way: Point[]): string {
-  let d = `M${n(way[0]!.x)} ${n(way[0]!.y)}`
-  way.slice(1).forEach((p, i) => {
-    const next = way[i + 2]
-    if (next === undefined) {
-      d += `L${n(p.x)} ${n(p.y)}`
-      return
-    }
-    const before = way[i]!
-    const toward = (q: Point) => {
-      const far = Math.hypot(q.x - p.x, q.y - p.y)
-      const r = Math.min(3, far / 2) / far
-      return `${n(p.x + (q.x - p.x) * r)} ${n(p.y + (q.y - p.y) * r)}`
-    }
-    d += `L${toward(before)}Q${n(p.x)} ${n(p.y)} ${toward(next)}`
-  })
-  return d
-}
+/** A still drawing laid over the map: its corner from a Box's top left in cells, its size in CSS pixels. */
+export type Piece = { left: number; top: number; width: number; height: number; source: string }
 
-/** What the pane shows while the pointer is on a talking worker (0227): its lines, as a drawing laid over the map. */
-export type TalkLines = { item: string; source: string; words: string }
+/** What the pane shows while the pointer is on a talking worker (0227): its name on its desk's front, and its lines. */
+export type TalkHover = { label: Piece & { words: string }; lines: Piece[] }
 
 /**
- * Every talking worker's lines over a map `mapWidth` CSS pixels wide, and
- * the size of their drawings, from the map's top left to the farthest line,
- * so what lies past it keeps its own hover. The map itself never has a line.
+ * A talking worker's lines and label (0227), placed from its button's top
+ * left (`from`, in CSS pixels). A line is thin bars, one for each stretch,
+ * a square at each end and four bars round the partner's bubble: a Box
+ * takes the pointer over all it spans, so a drawing the size of the map
+ * would hold the hover on. Placed from the worker, a cell that is a little
+ * off its measure moves a bar by a pixel or two, never off its way.
  */
-export function talkLines(snapshot: Snapshot, mapWidth: number): { width: number; height: number; lines: TalkLines[] } {
-  const place = placeMap(snapshot, mapWidth)
-  const k = mapWidth / WIDTH
-  const drawn = place.rooms
-    .flatMap(r => r.workers)
-    .filter(w => w.talk !== null)
-    .map(w => ({ item: w.item, words: w.talk!.words, ways: talkWays(snapshot, place, w.item) }))
-  const all = drawn.flatMap(d => d.ways.flatMap(w => w.way))
-  const [width, height] = [Math.ceil(Math.max(0, ...all.map(p => p.x + 3)) * k), Math.ceil(Math.max(0, ...all.map(p => p.y + 2)) * k)]
+function talkHover(snapshot: Snapshot, place: MapPlace, worker: PlacedWorker, mapWidth: number, from: Point): TalkHover {
+  const k = mapWidth / place.width
+  const thick = Math.max(2, Math.round(1.3 * k))
+  const at = (x: number, y: number) => ({ left: (x - from.x) / CELL_PX, top: (y - from.y) / PX_PER_ROW })
+  const bar = (p: Point, q: Point, t: number): Piece => {
+    const [x, y] = [Math.round(Math.min(p.x, q.x) * k - t / 2), Math.round(Math.min(p.y, q.y) * k - t / 2)]
+    const [width, height] = [Math.round(Math.abs(p.x - q.x) * k) + t, Math.round(Math.abs(p.y - q.y) * k) + t]
+    const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${TALK_LINE}"/></svg>`
+    return { ...at(x, y), width, height, source }
+  }
+  const run = (way: Point[]) => way.slice(1).map((q, i) => bar(way[i]!, q, thick))
   const bubbles = new Map(place.rooms.flatMap(r => r.workers).map(w => [w.item, w.talk?.box]))
-  const lines = drawn.map(({ item, words, ways }) => {
-    const paths = ways.map(({ way }) => wayPath(way))
-    const ends = ways.flatMap(({ way }) => [way[0]!, way.at(-1)!])
-    const lit = ways.map(({ to }) => bubbles.get(to)!)
-    return {
-      item,
-      words,
-      source:
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n(width / k)} ${n(height / k)}" width="${width}" height="${height}"><g fill="none" stroke-linecap="round">` +
-        paths.map(d => `<path d="${d}" stroke="#2C2C2A" stroke-width="3"/>`).join('') +
-        paths.map(d => `<path class="shuyi-line" d="${d}" stroke="${TALK_LINE}" stroke-width="1.5"/>`).join('') +
-        lit.map(b => `<rect x="${n(b.x - 1.5)}" y="${n(b.y - 2)}" width="${n(b.w + 3)}" height="${n(b.h + 3)}" rx="2.5" stroke="${TALK_LINE}" stroke-width="1.5"/>`).join('') +
-        '</g>' +
-        ends.map(p => `<circle cx="${n(p.x)}" cy="${n(p.y)}" r="1.8" fill="${TALK_LINE}" stroke="#2C2C2A" stroke-width=".8"/>`).join('') +
-        '</svg>',
-    }
+  const lines = talkWays(snapshot, place, worker.item).flatMap(({ to, way }) => {
+    const b = bubbles.get(to)!
+    const [l, t, r, d] = [b.x - 1.5, b.y - 2, b.x + b.w + 1.5, b.y + b.h + 1]
+    const ring = [{ x: l, y: t }, { x: r, y: t }, { x: r, y: d }, { x: l, y: d }, { x: l, y: t }]
+    return [...run(way), ...[way[0]!, way.at(-1)!].map(p => bar(p, p, 3 * thick)), ...run(ring)]
   })
-  return { width, height, lines }
-}
-
-/** A clear sheet that takes the pointer over the lines' drawings (0227), so they go as it leaves their worker. */
-export function sheetSvg(width: number, height: number): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"></svg>`
+  // One line of words, short enough for the map, on the front of its own desk.
+  const said = (most: number) => `${shortName(runName(worker.run), most)} · ${stateWords(worker.run.state)}`
+  const long = (text: string) => Math.round([...text].reduce((sum, c) => sum + charWidth(c), 0))
+  let most = SHORT_NAME
+  while (most > 8 && long(said(most)) + 12 > mapWidth) most -= 2
+  const words = said(most)
+  const width = Math.min(Math.floor(mapWidth), long(words) + 12)
+  const middle = (worker.hit.x + worker.hit.w / 2) * k
+  const x = Math.round(Math.max(0, Math.min(mapWidth - width, middle - width / 2)))
+  const y = Math.round((worker.body.y + worker.body.h) * k - 1.5 * thick - LABEL_HEIGHT)
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${LABEL_HEIGHT}" width="${width}" height="${LABEL_HEIGHT}">` +
+    `<rect x=".5" y=".5" width="${width - 1}" height="${LABEL_HEIGHT - 1}" rx="4" fill="#2C2C2A" stroke="${COLOR[worker.run.state]}"/>` +
+    `<text x="6" y="12" font-size="11" font-family="system-ui,sans-serif" fill="#F1EFE8" textLength="${width - 12}" lengthAdjust="spacingAndGlyphs">${esc(words)}</text></svg>`
+  return { label: { ...at(x, y), width, height: LABEL_HEIGHT, source, words }, lines }
 }
 
 /** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */
@@ -1227,7 +1219,7 @@ export function mapSvg(snapshot: Snapshot, mapWidth: number, marked: string | nu
     // Its own size, which the pane scales to the `width` the mod gives it,
     // the height following (the size probes, 2026-12-17).
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${n(height)}" width="${WIDTH}" height="${n(height)}">` +
-    `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${LANDED}</defs>` +
+    `<style>${SPRITE_CSS}${MAP_CSS}</style><defs>${SYMBOLS}${ICONS}${LANDED}</defs>` +
     placed.map(room).join('') +
     hub(snapshot, cx, hubY) +
     ring(placed, marked) +
@@ -1313,7 +1305,7 @@ export function chipSvg(group: Group, index: number): { source: string; width: n
   const words = chipWords(group)
   const textWidth = Math.round([...words].reduce((sum, c) => sum + charWidth(c), 0))
   const width = 21 + textWidth + 7
-  const symbol = SYMBOLS.match(new RegExp(`<symbol id="${style.icon}"[^]*?</symbol>`))?.[0] ?? ''
+  const symbol = `${SYMBOLS}${ICONS}`.match(new RegExp(`<symbol id="${style.icon}"[^]*?</symbol>`))?.[0] ?? ''
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${CHIP_HEIGHT}" width="${width}" height="${CHIP_HEIGHT}">` +
     `<defs>${symbol}</defs><rect width="${width}" height="${CHIP_HEIGHT}" rx="7" fill="${style.chip}"/>` +

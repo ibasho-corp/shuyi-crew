@@ -60,8 +60,6 @@ import {
   mapAlt,
   mapAspect,
   mapSvg,
-  sheetSvg,
-  talkLines,
   mapWidthFor,
   knobProps,
   nextBarSvg,
@@ -1554,27 +1552,12 @@ export const register: Register = on => {
     // On the desktop only, an invisible button over each desk (0086,
     // 0186): VS Code would draw a card as its label over the map.
     const buttons = e.surface === 'desktop' ? hitButtons(now, mapWidth, mapHeight) : []
-    // A talking worker's lines, shown by the app itself while the pointer is
-    // on that worker (0227): both join one hover group, and no hook runs.
-    const talk = buttons.length > 0 ? talkLines(now, mapWidth) : { width: 0, height: 0, lines: [] }
-    const groupOf = (item: string) => (talk.lines.some(l => l.item === item) ? { hover: { scope: `talk-${item}` } } : {})
     return (
       <Box flexDirection="column" gap={1}>
         {head}
         <Box flexDirection="column">
           <Box key="map" alignSelf="flex-start" flexDirection="column">
             <Svg source={mapSvg(now, mapWidth, why?.item ?? null)} alt={mapAlt(now)} isInteractive width={mapWidth} height={mapHeight} />
-            {talk.lines.map(l => (
-              <Box key={`lines-${l.item}`} position="absolute" top={0} left={0} display="none" hover={{ display: 'flex', scope: `talk-${l.item}` }}>
-                <Svg source={l.source} alt={l.words} width={talk.width} height={talk.height} />
-              </Box>
-            ))}
-            {/* Over the lines and in no group: the pointer off the worker is on this, so they go. */}
-            {talk.lines.length > 0 && (
-              <Box key="lines-sheet" position="absolute" top={0} left={0}>
-                <Svg source={sheetSvg(talk.width, talk.height)} alt="" width={talk.width} height={talk.height} />
-              </Box>
-            )}
             {buttons.map(b => (
               <Box
                 key={`hit-${b.item}`}
@@ -1587,13 +1570,15 @@ export const register: Register = on => {
                 justifyContent="flex-end"
                 alignItems="flex-end"
               >
-                <Box key={`worker-${b.item}`} {...groupOf(b.item)}>
+                <Box key={`worker-${b.item}`}>
                   <Button key={`open-${b.item}`} plain label={runName(b.run)} onPress={() => answer($, () => press($, b.run, 'desktop', canOpen))}>
                     <Svg source={cardSvg(b.card.width, b.card.height)} alt={runName(b.run)} width={b.card.width} height={b.card.height} />
                   </Button>
+                  {b.hover !== null && (
                   <Box
                     position="absolute"
-                    {...(b.hover.over ?? { top: 0, ...(b.hover.side === 'right' ? { left: b.hover.offset } : { right: b.hover.offset }) })}
+                    top={0}
+                    {...(b.hover.side === 'right' ? { left: b.hover.offset } : { right: b.hover.offset })}
                     width={b.hover.width}
                     display="none"
                     hover={{ display: 'flex' }}
@@ -1606,6 +1591,15 @@ export const register: Register = on => {
                       {b.hover.words}
                     </Text>
                   </Box>
+                  )}
+                  {/* A talking worker's lines, then its label (0227), each shown as the card is, by the keyed Box
+                      round it: a hidden Box with a `key` of its own would wait for a pointer on itself. */}
+                  {b.talk !== null &&
+                    [...b.talk.lines, b.talk.label].map(piece => (
+                      <Box position="absolute" top={piece.top} left={piece.left} display="none" hover={{ display: 'flex' }}>
+                        <Svg source={piece.source} alt={piece === b.talk!.label ? b.talk!.label.words : ''} width={piece.width} height={piece.height} />
+                      </Box>
+                    ))}
                 </Box>
               </Box>
             ))}
