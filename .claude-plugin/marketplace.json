@@ -9,7 +9,7 @@
         "source": "git-subdir",
         "url": "https://github.com/ibasho-corp/shuyi-crew.git",
         "path": "studio",
-        "ref": "v0.3.0"
+        "ref": "v0.3.1"
       },
       "description": "Shuyi Crew's pane beside the chat, and the hooks that hold its claims before an edit or a commit."
     }
