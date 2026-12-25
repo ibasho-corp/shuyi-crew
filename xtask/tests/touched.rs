@@ -152,6 +152,44 @@ fn tickets_and_docs_run_only_xtasks_tests_that_read_them() {
     assert!(!args.contains(&"--lib".to_owned()), "{args:?}");
 }
 
+/// A skill, a schema and a profile run the tests of the other packages that
+/// read them, their unit tests too.
+#[test]
+fn a_file_another_package_reads_runs_that_packages_readers() {
+    let (units, tests) = names(&chosen(&[".claude/skills/write-ticket/SKILL.md"]));
+    assert_eq!(units, Vec::<String>::new());
+    for test in ["shuyi-crew::conduct", "shuyi-crew::install_story"] {
+        assert!(tests.contains(&test.to_owned()), "{test}: {tests:?}");
+    }
+    let (units, tests) = names(&chosen(&["docs/schemas/plan.v1.json"]));
+    assert_eq!(units, ["shuyi-crew"]);
+    assert!(tests.contains(&"shuyi-crew::plan".to_owned()), "{tests:?}");
+    let (units, _) = names(&chosen(&["docs/profiles/shuyi-engine.ron"]));
+    assert_eq!(units, ["shuyi-crew"]);
+}
+
+/// `tests/<name>/main.rs` is a test too, as cargo has it.
+#[test]
+fn a_test_in_a_folder_of_its_own_is_among_its_packages() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("touched-packages");
+    let _ = fs::remove_dir_all(&root);
+    for file in [
+        "xtask/Cargo.toml",
+        "crates/a/Cargo.toml",
+        "crates/a/tests/one.rs",
+        "crates/a/tests/two/main.rs",
+        "crates/a/tests/golden/x.txt",
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap_or(&root)).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&path, "").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let found = packages(&root).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found[0].tests, ["one", "two"]);
+    let choice = choose(&["crates/a/tests/two/main.rs".to_owned()], &found);
+    assert_eq!(names(&choice).1, ["a::one", "a::two"]);
+}
+
 #[test]
 fn no_change_runs_no_test() {
     let choice = chosen(&[]);
@@ -271,6 +309,8 @@ fn the_change_is_everything_since_the_merge_base() {
     git(&dir, &["switch", "--quiet", "-c", "work"]);
     git(&dir, &["mv", "old-name", "new-name"]);
     git(&dir, &["rm", "--quiet", "deleted"]);
+    write("undone", "x\n");
+    git(&dir, &["add", "undone"]);
     git(&dir, &["commit", "--quiet", "-m", "work"]);
     git(&dir, &["switch", "--quiet", "main"]);
     write("mains-own", "x\n");
@@ -279,11 +319,20 @@ fn the_change_is_everything_since_the_merge_base() {
     git(&dir, &["switch", "--quiet", "work"]);
     write("edited", "again\n");
     write("untracked", "x\n");
+    // Committed, then gone from the worktree: the push still takes it.
+    fs::remove_file(dir.join("undone")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         changed(&dir, "main"),
-        Ok(["deleted", "edited", "new-name", "old-name", "untracked"]
-            .map(str::to_owned)
-            .to_vec())
+        Ok([
+            "deleted",
+            "edited",
+            "new-name",
+            "old-name",
+            "undone",
+            "untracked"
+        ]
+        .map(str::to_owned)
+        .to_vec())
     );
     assert!(changed(&dir, "no-such-base").is_err());
 }

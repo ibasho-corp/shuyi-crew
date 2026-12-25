@@ -137,6 +137,9 @@ Choices a reader wouldn't expect:
   repository. A skill, a Studio file or a file of `docs/schemas/` also
   runs the tests of `shuyi-crew` that read it: those are neither tickets
   nor docs, and `xtask`'s tests alone would say little about them.
+  Some of these readers were added after the table was made, on
+  CodeRabbit's review: a Studio change now runs `xtask`'s unit tests too,
+  so 0223's count is higher by those.
 - A path no rule knows outside a package runs everything.
 - `src/main.rs` and `src/lib.rs` run the unit tests alone, as no
   `tests/main*.rs` or `tests/lib*.rs` exists.

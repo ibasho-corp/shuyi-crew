@@ -23,7 +23,8 @@ use std::process::Command;
 pub struct Package {
     /// Its folder, from the root, with `/`: `crates/shuyi-crew`.
     pub dir: String,
-    /// Its integration tests: `land` for `tests/land.rs`.
+    /// Its integration tests: `land` for `tests/land.rs` or
+    /// `tests/land/main.rs`.
     pub tests: Vec<String>,
 }
 
@@ -36,27 +37,40 @@ impl Package {
 }
 
 /// Files outside the packages: a prefix (a folder, ending in `/`) or a whole
-/// path, and the tests of other packages than `xtask` that read them, a
-/// package and a test each. `xtask`'s own are [`READERS`], for each of them.
-const OUTSIDE: &[(&str, &[(&str, &str)])] = &[
-    ("tickets/", &[]),
-    ("changelog/", &[]),
-    ("docs/schemas/", SCHEMA_READERS),
-    ("docs/", &[]),
-    (".claude/", &[("shuyi-crew", "conduct")]),
-    (".claude-plugin/", STUDIO_READERS),
-    ("studio/", STUDIO_READERS),
-    (".github/", &[]),
-    (".gitignore", &[]),
-    ("AGENTS.md", &[]),
-    ("CHANGELOG.md", &[]),
-    ("CLAUDE.md", &[]),
-    ("LICENSE-APACHE", &[]),
-    ("LICENSE-MIT", &[]),
-    ("README.md", &[]),
-    ("deny.toml", &[]),
-    ("shuyi-crew.ron", &[]),
+/// path; the tests of other packages than `xtask` that read them, a package
+/// and a test each; and the packages whose unit tests do. `xtask`'s own
+/// integration tests are [`READERS`], for each of them.
+type Outside = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static [&'static str],
+);
+
+/// The first that fits a path is its rule.
+const OUTSIDE: &[Outside] = &[
+    ("tickets/", &[], &[]),
+    ("changelog/", &[], &[]),
+    ("docs/schemas/", SCHEMA_READERS, &["shuyi-crew"]),
+    ("docs/profiles/", &[], &["shuyi-crew"]),
+    ("docs/", &[], &[]),
+    (".claude/", SKILL_READERS, &[]),
+    (".claude-plugin/", STUDIO_READERS, &["xtask"]),
+    ("studio/", STUDIO_READERS, &["xtask"]),
+    (".github/", &[], &[]),
+    (".gitignore", &[], &[]),
+    ("AGENTS.md", &[], &[]),
+    ("CHANGELOG.md", &[], &[]),
+    ("CLAUDE.md", &[], &[]),
+    ("LICENSE-APACHE", &[], &[]),
+    ("LICENSE-MIT", &[], &[]),
+    ("README.md", &[], &[]),
+    ("deny.toml", &[], &[]),
+    ("shuyi-crew.ron", &[], &[]),
 ];
+
+/// The tests that read this repository's own skills.
+const SKILL_READERS: &[(&str, &str)] =
+    &[("shuyi-crew", "conduct"), ("shuyi-crew", "install_story")];
 
 /// The tests that check an answer against a schema of `docs/schemas/`.
 const SCHEMA_READERS: &[(&str, &str)] = &[
@@ -151,11 +165,12 @@ pub fn choose(paths: &[String], packages: &[Package]) -> Choice {
             }
             said
         } else {
-            let Some((_, others)) = OUTSIDE.iter().find(|(known, _)| {
+            let Some((_, others, own)) = OUTSIDE.iter().find(|(known, _, _)| {
                 *known == path || (known.ends_with('/') && path.starts_with(known))
             }) else {
                 return everything(path, "no rule here knows it");
             };
+            units.extend(own.iter().map(|package| (*package).to_owned()));
             let readers = READERS.iter().map(|test| ("xtask", *test));
             for (package, test) in readers.chain(others.iter().copied()) {
                 tests
@@ -170,6 +185,7 @@ pub fn choose(paths: &[String], packages: &[Package]) -> Choice {
                         .iter()
                         .map(|(package, test)| format!("{package}'s tests/{test}.rs")),
                 )
+                .chain(own.iter().map(|package| format!("{package}'s unit tests")))
                 .collect();
             named.join(", ")
         };
@@ -292,7 +308,10 @@ pub fn packages(root: &Path) -> Result<Vec<Package>, String> {
             };
             let tests = files
                 .iter()
-                .filter_map(|f| f.strip_suffix(".rs"))
+                .filter_map(|f| {
+                    f.strip_suffix(".rs")
+                        .or_else(|| folder.join(f).join("main.rs").is_file().then_some(f))
+                })
                 .map(str::to_owned)
                 .collect();
             Ok(Package { dir, tests })
@@ -319,7 +338,8 @@ fn names(dir: &Path) -> Result<Vec<String>, String> {
 
 /// The paths changed in the worktree at `root` since its merge base with
 /// `base`: committed, uncommitted and untracked. A rename is both its
-/// paths.
+/// paths, and a commit counts even where the worktree undoes it, as a push
+/// takes the commit.
 ///
 /// # Errors
 ///
@@ -329,6 +349,14 @@ pub fn changed(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let mut paths = BTreeSet::new();
     for args in [
         &["diff", "--name-only", "--no-renames", "-z", from.trim()][..],
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            from.trim(),
+            "HEAD",
+        ][..],
         &["ls-files", "--others", "--exclude-standard", "-z"][..],
     ] {
         let out = git(root, args)?;
