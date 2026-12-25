@@ -52,6 +52,11 @@ On the first build of those lines, one drawing in a hover group
 
 > dont see lines
 
+On the second, whose lines the app shrank to the worker's own desk, with a
+label shrunk too small to read:
+
+> hovering looks terrible
+
 Why, in `studio/hooks/map.ts`:
 
 - **Empty rooms.** 0156 hid only a group with no piece at all, and 0173
@@ -95,7 +100,7 @@ workers it talks with, which go as the pointer leaves.
   from its desk to each worker it talks with and to no other, over no
   title, worker, mark, crate or the ring, drawn by the app's own hover: no
   hook, no poll and no call of Shuyi Crew. In place of its hover card it has
-  one short line on the front of its desk, off the lines.
+  a small card with its name and state, over nothing that is drawn.
 - Six room colours and icons where there were four, so the fifth and the
   sixth group don't repeat the first two.
 - The legend's "talking to each other", only while a bubble is drawn.

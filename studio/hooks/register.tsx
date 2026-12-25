@@ -55,7 +55,9 @@ import {
   chipWords,
   chips,
   columnsFor,
+  gapSvg,
   hitButtons,
+  hoverStrip,
   legendItems,
   mapAlt,
   mapAspect,
@@ -1592,11 +1594,11 @@ export const register: Register = on => {
                     </Text>
                   </Box>
                   )}
-                  {/* A talking worker's lines, then its label (0227), each shown as the card is, by the keyed Box
+                  {/* A talking worker's lines, then its card (0227), each shown as the card is, by the keyed Box
                       round it: a hidden Box with a `key` of its own would wait for a pointer on itself. */}
                   {b.talk !== null &&
                     [...b.talk.lines, b.talk.label].map(piece => (
-                      <Box position="absolute" top={piece.top} left={piece.left} display="none" hover={{ display: 'flex' }}>
+                      <Box position="absolute" top={piece.top} left={piece.left} width={piece.columns} display="none" hover={{ display: 'flex' }}>
                         <Svg source={piece.source} alt={piece === b.talk!.label ? b.talk!.label.words : ''} width={piece.width} height={piece.height} />
                       </Box>
                     ))}
@@ -1604,6 +1606,7 @@ export const register: Register = on => {
               </Box>
             ))}
           </Box>
+          {hoverStrip(buttons) > 0 && <Svg source={gapSvg(hoverStrip(buttons))} alt="" width={1} height={hoverStrip(buttons)} />}
           {whyLine}
           {/* Only the states some piece is in; no row with nothing to draw (0156). */}
           {legendItems(now).length > 0 && (

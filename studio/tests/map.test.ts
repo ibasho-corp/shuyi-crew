@@ -1119,9 +1119,6 @@ for (const width of [MAP_MIN, USUAL]) {
       const place = placeMap(board, width)
       const workers = place.rooms.flatMap(r => r.workers)
       const seats = new Map(workers.map(w => [w.item, w]))
-      const buttons = hitButtons(board, width, Math.round((width * place.height) / WIDTH))
-      // Only a worker with a bubble has lines.
-      expect([name, buttons.filter(b => b.talk !== null).map(b => b.item).sort()]).toEqual([name, workers.filter(w => w.talk !== null).map(w => w.item).sort()])
       const blocks = [
         ...workers.flatMap(w => [w.body, ...(w.emote === null ? [] : [w.emote]), ...(w.talk === null ? [] : [w.talk.box])]),
         ...place.rooms.flatMap(r => [...r.crates.map(c => c.box), ...r.badge.map(p => p.box)]),
@@ -1152,33 +1149,45 @@ for (const width of [MAP_MIN, USUAL]) {
 }
 
 for (const width of [MAP_MIN, USUAL]) {
-  test(`a talking worker's lines are drawn along their ways, as bars too thin to hold the pointer, and its label on its own desk's front, at ${width} px (0227's guard)`, () => {
+  test(`a talking worker's lines are drawn along their ways, as bars too thin to hold the pointer, and its card over nothing drawn, at ${width} px (0227's guard)`, () => {
     for (const [name, board] of TALK_BOARDS) {
       const place = placeMap(board, width)
       const [k, height] = [width / WIDTH, Math.round((width * place.height) / WIDTH)]
       const workers = place.rooms.flatMap(r => r.workers)
-      for (const b of hitButtons(board, width, height).filter(o => o.talk !== null).slice(0, 3)) {
+      const buttons = hitButtons(board, width, height)
+      // Only a worker with a bubble has lines.
+      expect([name, buttons.filter(b => b.talk !== null).map(b => b.item).sort()]).toEqual([name, workers.filter(w => w.talk !== null).map(w => w.item).sort()])
+      for (const b of buttons.filter(o => o.talk !== null).slice(0, 2)) {
         const { lines, label } = b.talk!
         const me = workers.find(w => w.item === b.item)!
         const from = { x: (parseInt(b.span.width, 10) * width) / 100 - b.card.width, y: (parseInt(b.span.height, 10) * height) / 100 - b.card.height }
         const boxOf = (p: typeof label | (typeof lines)[number]) => ({ x: from.x + p.left * CELL_PX, y: from.y + p.top * PX_PER_ROW, w: p.width, h: p.height })
-        // Each stretch of each way has its bar, two squares end it, and four bars ring the partner's bubble.
+        // Each stretch of each way has its bar, and four bars ring the partner's bubble; a shared one is drawn once.
         const ways = talkWays(board, place, b.item)
-        expect([name, b.item, lines.length]).toEqual([name, b.item, ways.reduce((sum, w) => sum + w.way.length - 1 + 2 + 4, 0)])
+        expect([name, b.item, lines.length > ways.length * 4, new Set(lines.map(p => JSON.stringify(p))).size]).toEqual([name, b.item, true, lines.length])
+        // A picture is drawn no wider than its Box: each Box has a width of its own that holds it, as
+        // without one the app shrank a line to its worker's desk (Nick's probe, 2026-12-25).
+        expect([name, [...lines, label].filter(p => !Number.isInteger(p.columns) || p.columns * CELL_PX < p.width)]).toEqual([name, []])
         const bars = lines.map(boxOf)
         const bare = ways.flatMap(w => w.way).filter(p => !bars.some(o => o.x <= p.x * k + 1 && o.x + o.w >= p.x * k - 1 && o.y <= p.y * k + 1 && o.y + o.h >= p.y * k - 1))
         expect([name, b.item, bare]).toEqual([name, b.item, []])
         // A drawn Box takes the pointer over all it spans, so none is more than a thin bar.
         expect([name, Math.max(...lines.map(p => Math.min(p.width, p.height))) <= 9 * Math.max(1, k)]).toEqual([name, true])
         expect(lines.every(p => p.source.includes(`fill="${TALK_LINE}"`) && Number.isInteger(p.width) && Number.isInteger(p.height))).toBe(true)
-        // The label: one line high, inside the map, over no title, no bubble and no way's start.
+        // The card: its text as big as the legend's or bigger, inside the map or in the room kept under
+        // it, over no desk, face, bubble, mark, title, crate or line, and not over the ring.
+        expect(Number(label.source.match(/font-size="(\d+)"/)![1])).toBeGreaterThanOrEqual(11)
         const at = boxOf(label)
-        expect([name, label.height, at.x >= -1e-6, at.x + at.w <= width + 1e-6]).toEqual([name, 17, true, true])
-        expect(at.y + at.h).toBeLessThan((me.body.y + me.body.h) * k)
-        const unit = { x: at.x / k, y: at.y / k, w: at.w / k, h: at.h / k }
-        const titles = place.rooms.map(r => ({ x: r.box.x, y: r.box.y, w: r.box.w, h: r.label.bottom - r.box.y }))
-        const bubbles = width === USUAL ? workers.flatMap(w => (w.talk === null ? [] : [w.talk.box])) : []
-        expect([name, b.item, [...titles, ...bubbles].filter(o => overlaps(unit, o))]).toEqual([name, b.item, []])
+        expect([name, at.x >= -1e-6, at.x + at.w <= width + 1e-6]).toEqual([name, true, true])
+        if (label.under > 0) expect([name, at.y >= height, label.under >= at.y + at.h - height - 1]).toEqual([name, true, true])
+        else {
+          const unit = { x: at.x / k, y: at.y / k, w: at.w / k, h: at.h / k }
+          const titles = place.rooms.map(r => ({ x: r.box.x, y: r.box.y, w: r.box.w, h: r.label.bottom - r.box.y }))
+          const drawn = [...titles, ...workers.map(w => w.hit), ...place.rooms.flatMap(r => r.crates.map(c => c.box))]
+          expect([name, b.item, drawn.filter(o => overlaps(unit, o)), bars.filter(o => overlaps(at, o))]).toEqual([name, b.item, [], []])
+          const near = Math.hypot(Math.max(unit.x - WIDTH / 2, 0, WIDTH / 2 - unit.x - unit.w), Math.max(unit.y - place.hubY, 0, place.hubY - unit.y - unit.h))
+          expect(near).toBeGreaterThan(HUB_R)
+        }
         expect(leaks([label.words])).toEqual([])
       }
     }

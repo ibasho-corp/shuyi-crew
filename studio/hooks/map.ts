@@ -962,7 +962,7 @@ function stateWords(state: RunState): string {
  * area's near edges; and the hover card's side and its offset in columns
  * from the card, one clear column away, and its width in columns: the
  * words' or the room the map leaves on that side, whichever is less. A
- * talking worker has its lines and a label instead (`talk`, 0227), as a
+ * talking worker has its lines and a small card instead (`talk`, 0227), as a
  * card beside it would cover the lines and whom they reach.
  */
 export type HitButton = {
@@ -1046,9 +1046,6 @@ export type Point = { x: number; y: number }
 
 /** The lines' colour, and the ring's round a partner's bubble (0227). */
 export const TALK_LINE = '#AFA9EC'
-
-/** The height of a talking worker's label, in CSS pixels. */
-const LABEL_HEIGHT = 17
 
 /** How far over a desk's slot's foot its lines run (0227): under the desks, over nothing. */
 const LANE = 2.5
@@ -1138,56 +1135,163 @@ export function talkWays(snapshot: Snapshot, place: MapPlace, item: string): { t
   const seats = new Map(place.rooms.flatMap(r => r.workers).map(w => [w.item, w]))
   const from = seats.get(item)
   if (from === undefined) return []
-  return partnersOf(snapshot, from.run).map(other => ({ to: other.item, way: corners(wayBetween(place, from, seats.get(other.item)!)) }))
+  const ways = partnersOf(snapshot, from.run).map(other => ({ to: other.item, way: corners(wayBetween(place, from, seats.get(other.item)!)) }))
+  // A line straight down out of the room takes the ones along the same row
+  // of desks with it, so two never run side by side there.
+  const room = place.rooms.find(r => r.workers.includes(from))!
+  const under = ways.map(({ way }) => way[1]!).find(p => p.y > room.box.y + room.box.h && Math.abs(p.x - ways[0]!.way[0]!.x) < 1e-6)?.y
+  return ways.map(({ to, way }) => {
+    const other = seats.get(to)!
+    if (under === undefined || !room.workers.includes(other) || other.hit.y !== from.hit.y) return { to, way }
+    const [a, b] = [way[0]!, way.at(-1)!]
+    return { to, way: [a, { x: a.x, y: under }, { x: b.x, y: under }, b] }
+  })
 }
 
-/** A still drawing laid over the map: its corner from a Box's top left in cells, its size in CSS pixels. */
-export type Piece = { left: number; top: number; width: number; height: number; source: string }
+/**
+ * A still drawing laid over the map: its corner from a Box's top left in
+ * cells, its size in CSS pixels, and its Box's width in columns. The app
+ * draws a picture no wider than its Box, and gives an absolute Box with no
+ * width only what its parent has right of `left`: without `columns` a line
+ * shrinks to its worker's own desk, and one past it is gone (0227).
+ */
+export type Piece = { left: number; top: number; columns: number; width: number; height: number; source: string }
 
-/** What the pane shows while the pointer is on a talking worker (0227): its name on its desk's front, and its lines. */
-export type TalkHover = { label: Piece & { words: string }; lines: Piece[] }
+/** What the pane shows while the pointer is on a talking worker (0227): its lines, and a card with its name, `under` pixels below the map where no place on it is free. */
+export type TalkHover = { lines: Piece[]; label: Piece & { words: string; under: number } }
+
+/** A talking worker's card (0227): text as big as the pane's, in CSS pixels. */
+const CARD = { font: 12, line: 17, padX: 9, padY: 6, gap: 6, widths: [200, 160, 130], far: 170 }
+
+/** One box of words, each line in its colour. */
+function cardOf(lines: { text: string; color: string }[], edge: string): { source: string; width: number; height: number } {
+  const long = (text: string) => Math.ceil(cardText(text))
+  const width = Math.max(...lines.map(l => long(l.text))) + 2 * CARD.padX
+  const height = lines.length * CARD.line + 2 * CARD.padY
+  const texts = lines.map((l, i) => `<text x="${CARD.padX}" y="${CARD.padY + i * CARD.line + 13}" fill="${l.color}" textLength="${long(l.text)}" lengthAdjust="spacing">${esc(l.text)}</text>`)
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    `<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="6" fill="#2C2C2A" stroke="${edge}"/>` +
+    `<g font-size="${CARD.font}" font-family="system-ui,sans-serif">${texts.join('')}</g></svg>`
+  return { source, width, height }
+}
+
+/** About how wide `text` draws on a card. */
+function cardText(text: string): number {
+  return ([...text].reduce((sum, c) => sum + charWidth(c), 0) * CARD.font) / 11
+}
 
 /**
- * A talking worker's lines and label (0227), placed from its button's top
+ * Where on the map a card `w` by `h` CSS pixels is over nothing that is
+ * drawn, nearest to `me`, or null where that is nowhere near: beside the
+ * ring, or on a wall with no desk. It touches no `block` and no room's edge.
+ */
+function freePlace(place: MapPlace, k: number, me: Box, blocks: Box[], w: number, h: number): Point | null {
+  const [right, down] = [place.width * k - w, place.height * k - h]
+  const rooms = place.rooms.map(r => grown(r.box, k, 0))
+  const isFree = (x: number, y: number) => {
+    const near = Math.hypot(Math.max(x - (WIDTH / 2) * k, 0, (WIDTH / 2) * k - x - w), Math.max(y - place.hubY * k, 0, place.hubY * k - y - h))
+    if (near < HUB_R * k + CARD.gap) return false
+    const touches = (b: Box, g: number) => x < b.x + b.w + g && b.x < x + w + g && y < b.y + b.h + g && b.y < y + h + g
+    if (blocks.some(b => touches(b, 0))) return false
+    return rooms.every(b => !touches(b, 4) || (x >= b.x + 4 && x + w <= b.x + b.w - 4 && y >= b.y + 4 && y + h <= b.y + b.h - 4))
+  }
+  // Only the places near enough, and only those nearer than the best so far are looked at.
+  const step = 6
+  const first = (edge: number) => Math.max(0, Math.ceil(edge / step) * step)
+  let best: { far: number; at: Point } | null = null
+  for (let y = first(me.y - h - CARD.far); y <= Math.min(down, me.y + me.h + CARD.far); y += step) {
+    const above = Math.max(y - me.y - me.h, 0, me.y - y - h)
+    if (above >= (best?.far ?? Infinity)) continue
+    for (let x = first(me.x - w - CARD.far); x <= Math.min(right, me.x + me.w + CARD.far); x += step) {
+      const gap = Math.hypot(Math.max(x - me.x - me.w, 0, me.x - x - w), above)
+      const far = gap + Math.abs(x + w / 2 - me.x - me.w / 2) / 4
+      if (gap <= CARD.far && far < (best?.far ?? Infinity) && isFree(x, y)) best = { far, at: { x, y } }
+    }
+  }
+  return best?.at ?? null
+}
+
+/** A box of the map in CSS pixels, `by` wider on each side. */
+function grown(b: Box, k: number, by: number): Box {
+  return { x: b.x * k - by, y: b.y * k - by, w: b.w * k + 2 * by, h: b.h * k + 2 * by }
+}
+
+/**
+ * A talking worker's lines and card (0227), placed from its button's top
  * left (`from`, in CSS pixels). A line is thin bars, one for each stretch,
- * a square at each end and four bars round the partner's bubble: a Box
- * takes the pointer over all it spans, so a drawing the size of the map
- * would hold the hover on. Placed from the worker, a cell that is a little
- * off its measure moves a bar by a pixel or two, never off its way.
+ * from the underside of one desk's top to the other's, and four bars round
+ * the partner's bubble: a Box takes the pointer over all it spans, so a
+ * drawing the size of the map would hold the hover on.
  */
 function talkHover(snapshot: Snapshot, place: MapPlace, worker: PlacedWorker, mapWidth: number, from: Point): TalkHover {
   const k = mapWidth / place.width
-  const thick = Math.max(2, Math.round(1.3 * k))
-  const at = (x: number, y: number) => ({ left: (x - from.x) / CELL_PX, top: (y - from.y) / PX_PER_ROW })
-  const bar = (p: Point, q: Point, t: number): Piece => {
-    const [x, y] = [Math.round(Math.min(p.x, q.x) * k - t / 2), Math.round(Math.min(p.y, q.y) * k - t / 2)]
-    const [width, height] = [Math.round(Math.abs(p.x - q.x) * k) + t, Math.round(Math.abs(p.y - q.y) * k) + t]
-    const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${TALK_LINE}"/></svg>`
-    return { ...at(x, y), width, height, source }
-  }
-  const run = (way: Point[]) => way.slice(1).map((q, i) => bar(way[i]!, q, thick))
-  const bubbles = new Map(place.rooms.flatMap(r => r.workers).map(w => [w.item, w.talk?.box]))
-  const lines = talkWays(snapshot, place, worker.item).flatMap(({ to, way }) => {
-    const b = bubbles.get(to)!
-    const [l, t, r, d] = [b.x - 1.5, b.y - 2, b.x + b.w + 1.5, b.y + b.h + 1]
-    const ring = [{ x: l, y: t }, { x: r, y: t }, { x: r, y: d }, { x: l, y: d }, { x: l, y: t }]
-    return [...run(way), ...[way[0]!, way.at(-1)!].map(p => bar(p, p, 3 * thick)), ...run(ring)]
+  const thick = Math.max(2, Math.round(1.2 * k))
+  const pieceAt = (x: number, y: number, size: { width: number; height: number; source: string }): Piece => ({
+    left: (x - from.x) / CELL_PX,
+    top: (y - from.y) / PX_PER_ROW,
+    columns: Math.ceil(size.width / CELL_PX),
+    ...size,
   })
-  // One line of words, short enough for the map, on the front of its own desk.
-  const said = (most: number) => `${shortName(runName(worker.run), most)} · ${stateWords(worker.run.state)}`
-  const long = (text: string) => Math.round([...text].reduce((sum, c) => sum + charWidth(c), 0))
-  let most = SHORT_NAME
-  while (most > 8 && long(said(most)) + 12 > mapWidth) most -= 2
-  const words = said(most)
-  const width = Math.min(Math.floor(mapWidth), long(words) + 12)
-  const middle = (worker.hit.x + worker.hit.w / 2) * k
-  const x = Math.round(Math.max(0, Math.min(mapWidth - width, middle - width / 2)))
-  const y = Math.round((worker.body.y + worker.body.h) * k - 1.5 * thick - LABEL_HEIGHT)
-  const source =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${LABEL_HEIGHT}" width="${width}" height="${LABEL_HEIGHT}">` +
-    `<rect x=".5" y=".5" width="${width - 1}" height="${LABEL_HEIGHT - 1}" rx="4" fill="#2C2C2A" stroke="${COLOR[worker.run.state]}"/>` +
-    `<text x="6" y="12" font-size="11" font-family="system-ui,sans-serif" fill="#F1EFE8" textLength="${width - 12}" lengthAdjust="spacingAndGlyphs">${esc(words)}</text></svg>`
-  return { label: { ...at(x, y), width, height: LABEL_HEIGHT, source, words }, lines }
+  const bar = (p: Point, q: Point): Box => {
+    const [x, y] = [Math.round(Math.min(p.x, q.x) * k - thick / 2), Math.round(Math.min(p.y, q.y) * k - thick / 2)]
+    return { x, y, w: Math.round(Math.abs(p.x - q.x) * k) + thick, h: Math.round(Math.abs(p.y - q.y) * k) + thick }
+  }
+  const workers = place.rooms.flatMap(r => r.workers)
+  const seats = new Map(workers.map(w => [w.item, w]))
+  // A desk's legs are 5 of its 34 pixels' width tall: a line ends under its top.
+  const upTo = (w: PlacedWorker, p: Point) => ({ x: p.x, y: p.y - (5 * w.body.w) / 34 })
+  const bars = talkWays(snapshot, place, worker.item).flatMap(({ to, way }) => {
+    const other = seats.get(to)!
+    const line = [upTo(worker, way[0]!), ...way.slice(1, -1), upTo(other, way.at(-1)!)]
+    const b = other.talk!.box
+    const [l, u, r, d] = [b.x - 1.5, b.y - 2, b.x + b.w + 1.5, b.y + b.h + 1]
+    const ring = [{ x: l, y: u }, { x: r, y: u }, { x: r, y: d }, { x: l, y: d }, { x: l, y: u }]
+    return [...line.slice(1).map((q, i) => bar(line[i]!, q)), ...ring.slice(1).map((q, i) => bar(ring[i]!, q))]
+  })
+  // Two lines that share a stretch draw it once.
+  const once = [...new Map(bars.map(b => [`${b.x} ${b.y} ${b.w} ${b.h}`, b])).values()]
+  const lines = once.map(b =>
+    pieceAt(b.x, b.y, { width: b.w, height: b.h, source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${b.w} ${b.h}" width="${b.w}" height="${b.h}"><rect width="${b.w}" height="${b.h}" fill="${TALK_LINE}"/></svg>` }),
+  )
+  const blocks = [
+    ...once.map(b => grown(b, 1, CARD.gap)),
+    ...workers.map(w => grown(w.hit, k, 2)),
+    ...place.rooms.flatMap(r => [
+      { x: r.box.x * k, y: r.box.y * k, w: r.box.w * k, h: (r.label.bottom - r.box.y) * k },
+      ...r.crates.map(c => grown(c.box, k, 4)),
+      ...(r.more > 0 ? [grown({ x: r.moreAt.x - moreWidth(r.more), y: r.moreAt.y - MORE.h, w: moreWidth(r.more), h: MORE.h + 4 }, k, 4)] : []),
+    ]),
+  ]
+  const color = COLOR[worker.run.state]
+  const me = grown(worker.hit, k, 0)
+  const cards = CARD.widths.map(most => {
+    let name = SHORT_NAME
+    while (name > 8 && cardText(shortName(runName(worker.run), name)) + 2 * CARD.padX > Math.min(most, mapWidth)) name--
+    const texts = [
+      { text: shortName(runName(worker.run), name), color: '#F1EFE8' },
+      { text: stateWords(worker.run.state), color },
+    ]
+    return { ...cardOf(texts, color), words: texts.map(t => t.text).join(' · ') }
+  })
+  for (const card of cards) {
+    const at = freePlace(place, k, me, blocks, card.width, card.height)
+    if (at !== null) return { lines, label: { ...pieceAt(at.x, at.y, card), words: card.words, under: 0 } }
+  }
+  // No free place near it: under the map, in the room the pane keeps there.
+  const card = cards[0]!
+  const x = Math.max(0, Math.min(mapWidth - card.width, me.x + me.w / 2 - card.width / 2))
+  return { lines, label: { ...pieceAt(Math.round(x), Math.round(place.height * k) + 4, card), words: card.words, under: card.height + 4 } }
+}
+
+/** The room to keep under the map for the cards no place on it is free for (0227), in CSS pixels. */
+export function hoverStrip(buttons: HitButton[]): number {
+  return Math.max(0, ...buttons.map(b => b.talk?.label.under ?? 0))
+}
+
+/** A clear drawing `height` CSS pixels tall: room that is kept. */
+export function gapSvg(height: number): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 ${height}" width="1" height="${height}"></svg>`
 }
 
 /** The near-invisible card a worker's button holds (0081): one still rect at 0.01 opacity, which takes the press over its whole box. */

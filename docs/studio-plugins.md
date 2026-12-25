@@ -229,14 +229,17 @@ a hold code: a test checks every string the pane draws.
   floor: under the desks, up or down a room's left edge, between the rooms
   and round the hub, so it crosses no title, worker, mark or crate, which
   a test holds. They are thin bars, each a still `Svg` in a hidden Box of
-  the worker's own keyed Box, shown by the same means as a hover card, so no
-  hook runs. A first build hid one drawing the size of the map in a hover
-  group (`hover.scope`), and the app never showed it (Nick, 2026-12-25;
-  the cause isn't known). Such a hidden Box takes no `key`, as it would then
-  wait for a pointer on itself. The bars are thin because a shown Box takes
-  the pointer over all it spans. A talking worker has a label, one line
-  17 px high on the front of its desk, in place of the card beside it, which
-  would hide the lines.
+  the worker's own keyed Box, shown as a hover card is, so no hook runs.
+  Three things Nick's probe of 2026-12-25 showed: hidden Boxes of a hover
+  group (`hover.scope`) never appear in the app; a hidden Box in the
+  worker's own does; and a picture is drawn no wider than its Box, which
+  without a `width` gets only what its parent leaves it, so each bar's Box
+  has its own `width` in columns, or it shrinks to the worker's desk. Such
+  a Box takes no `key`, as it would then wait for a pointer on itself. The
+  bars are thin because a shown Box takes the pointer over all it spans.
+  A talking worker has a small card with its name and state, at the nearest
+  place over nothing drawn, often beside the ring; where there is none, in
+  room the pane keeps under the map.
 - **A click on a worker opens it** (Nick's choice, 2026-12-17; built by
   0086). Each run in the snapshot carries `session`, the handle the
   conductor recorded for its worker (the Agent tool's `agentId`), a key

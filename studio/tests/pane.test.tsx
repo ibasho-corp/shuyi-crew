@@ -1796,7 +1796,7 @@ test('a talking worker\'s lines and label hang hidden on its own keyed Box, as a
   for (const { item, talk } of talking) {
     const hidden = tree.filter(el => el.props.display === 'none' && el.path.at(-1) === `worker-${item}`)
     const pieces = [...talk!.lines, talk!.label]
-    expect(hidden.map(el => [el.props.position, el.props.left, el.props.top])).toEqual(pieces.map(p => ['absolute', p.left, p.top]))
+    expect(hidden.map(el => [el.props.position, el.props.left, el.props.top, el.props.width])).toEqual(pieces.map(p => ['absolute', p.left, p.top, p.columns]))
     expect(hidden.map(el => elements(el.children).find(c => c.type === 'Svg')?.props.source)).toEqual(pieces.map(p => p.source))
   }
   // A Box with a key is its own hover scope: hidden, no pointer is ever on it.
