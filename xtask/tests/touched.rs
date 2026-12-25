@@ -333,19 +333,19 @@ fn each_reader_of_a_file_outside_its_package_is_chosen_for_it() {
     let mut missed = Vec::new();
     for package in &packages {
         let dir = root().join(&package.dir);
-        let units = sources(&dir.join("src")).into_iter().map(|f| (f, None));
-        let tests = package
+        let in_src = sources(&dir.join("src")).into_iter().map(|f| (f, None));
+        let in_tests = package
             .tests
             .iter()
             .map(|t| (dir.join(format!("tests/{t}.rs")), Some(t)));
-        for (file, test) in units.chain(tests) {
-            let text = fs::read_to_string(&file).unwrap_or_default();
-            for path in reads(&text, &packages) {
+        for (file, test) in in_src.chain(in_tests) {
+            let source = fs::read_to_string(&file).unwrap_or_default();
+            for path in reads(&source, &packages) {
                 if package.name() != "xtask" && prose(&path) {
                     continue;
                 }
                 seen += 1;
-                let runs = match (choose(&[path.clone()], &packages), test) {
+                let runs = match (choose(std::slice::from_ref(&path), &packages), test) {
                     (Choice::Everything { .. }, _) => true,
                     (Choice::Some { tests, .. }, Some(test)) => tests
                         .get(package.name())
