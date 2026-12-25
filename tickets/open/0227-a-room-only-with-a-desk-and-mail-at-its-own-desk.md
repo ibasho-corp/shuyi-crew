@@ -1,0 +1,106 @@
+---
+id: "0227"
+title: "The map draws a room only while it has a desk, and a worker's unread messages are one small mark at its own desk, never lines and bubbles across the map"
+type: bug
+change: feature
+milestone: "0.4.0"
+model: opus-5.6 / gpt-6.1-sol
+effort: medium
+status: todo
+blocked_by: []
+nick_input: sign-off
+completed:
+---
+
+# 0227 — No empty room, and mail at its own desk
+
+## Context
+
+**It holds 0.4.0, so it says `change: feature`** (`tickets/README.md`,
+*Releases*): the lines and bubbles come with 0167, which is unreleased, so
+0.4.0 would be the first release to show them.
+
+Nick, 2026-12-25, on the live pane of the course "Release 0.4.0" (four
+workers, 19 pieces in four groups):
+
+> the speech bubbles are not helpful as is and why are empty rooms still
+> showing
+
+Then, asked about the bubbles:
+
+> no, I mean, their placement is nonsensical, why are there more bubbles
+> than workers
+
+Why, in `studio/hooks/map.ts`:
+
+- **Empty rooms.** 0156 hid only a group with no piece at all, and 0173
+  took the desks of pieces that only wait, but kept their room as a name
+  and a line of counts, stretched to its row's height. "Hands-free
+  merging" (5 waiting) and "Keeping track" (4 waiting, 1 landed) were big
+  empty boxes.
+- **Bubbles.** The map draws a dashed line and a bubble per pair of runs
+  with unread messages, between their rooms. Until 0167 the CLI sent no
+  pair, so nobody had seen it with real ones: that night six pairs among
+  four workers and a run not started (3752). The bubbles sat between
+  rooms, over titles and each other, at no one's desk.
+
+It repairs what 0156, 0173 and 0167 left. 0156's and 0173's fixes didn't
+hold: their tests asked for a piece in the room, not for a desk.
+
+## Nick input
+
+**Sign-off:** look at the studio pane while a course runs. Every room has
+someone or something at a desk; a worker with unread messages has one
+small bubble with a number at its own desk, and hovering the worker says
+with whom.
+
+## Scope
+
+**Touches:** `studio/hooks/map.ts`, `studio/hooks/model.ts`, `studio/tests/map.test.ts`, `studio/tests/fixtures.ts`, `docs/studio-plugins.md`, `studio/README.md`, `changelog/0227.md`
+
+**In:**
+- A room only for a group with a desk (`atDesk`: a live worker, or a piece
+  that needs the user). The other rooms take the space. With no desk
+  anywhere the ring stands alone.
+- What a hidden room said stays: what waits in the legend and "Up next",
+  what landed in the ring, every group in the map's alt text.
+- No line and no bubble between desks. A live worker with unread messages
+  has one mark with the count, inside its own desk's area, over neither
+  its state's mark nor another desk; its hover says with whom. No mark on
+  an empty desk or for a run without one.
+- The legend's item for the mark, only while one is drawn.
+
+**Out (do not do):**
+- Who wrote and the message's first words: the snapshot has neither
+  (0228).
+- Any change to the CLI or its snapshot.
+
+## Implementation steps
+
+1. `rooms` keeps the groups with a desk; the layout of a room without one
+   goes.
+2. The mark is placed by `placeMap` with the worker, and drawn and
+   explained from there; the threads' drawing and their room over the map
+   go.
+
+## Acceptance criteria
+
+- [ ] No room without a desk, in any mix of states, and every group with a
+      desk has its room.
+- [ ] With no desk anywhere the ring stands alone, centred.
+- [ ] At most one mark a worker, at its own desk, and never more marks
+      than workers drawn, with several pairs talking at once and one of
+      them to a run without a desk.
+- [ ] Nothing is drawn between two desks, and messages change neither the
+      map's size nor a desk's place.
+- [ ] Nick signed off on the live pane.
+- [ ] The checks in `AGENTS.md` rule 9 pass.
+
+## Tests required
+
+- In `studio/tests/map.test.ts`: each criterion above but the last two,
+  over every fixture board and at the narrowest and the usual width.
+
+## Completion notes
+
+*(Filled in by the session that completes the ticket.)*
