@@ -24,6 +24,7 @@ tracks and `cargo clean` doesn't touch:
 | `reports/<branch>.json` | the report the worker on `<branch>` wrote for `shuyi-crew report`, which reads it there without `--file`; its brief names the path (ticket 0137). Lost without harm once `report` has journaled it |
 | `clone-id` | this clone's id, written once at its first use: a landing's attempt is `<clone>-<folder>`, so two clones' attempts never share a name (ticket 0031) |
 | `stderr/<run>/<field>.log` | what a project command wrote to standard error, each call under a `== <line>` header, `<run>` one call of `shuyi-crew` ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#standard-error)) |
+| `sizes.json` | the worktrees' sizes read in the last ten minutes, by worktree and by what asked, each with when: `status`, `plan`, `step` and `cap` walk none again before (ticket 0234) |
 | `usage-window.json` | the harness's last usage-window reading, written whole by `shuyi-crew usage record`, read by the cap ([`shuyi-crew-ron.md`](shuyi-crew-ron.md#the-usage-window)) |
 
 A file here can be lost without harm to the repository: the journal is

@@ -776,7 +776,7 @@ fn cap_here(
             let awaiting = plan::kept_awaiting(&store, &events);
             (
                 course::limit(&events, agents),
-                plan::AtWork::of(root, &events, &awaiting).walked(&ThisMachine, root, need),
+                plan::AtWork::of(root, &events, &awaiting).walked(&ThisMachine, root, need, &store),
             )
         }
     };

@@ -617,7 +617,11 @@ more adds only its need. What a run holds is:
   what the last plan kept for the same volume. On Unix a sparse file
   counts what is allocated to it and a file with several links counts
   once; on Windows a file counts its length, so linked build output may
-  count twice, never past the need.
+  count twice, never past the need. A size stands for ten minutes, kept
+  in the store's `sizes.json`. `plan`, `status` and `step` walk none
+  while the free disk alone fits more sessions than another resource
+  does, whatever the workers hold of that one: what they hold of the disk
+  then changes no cap (ticket 0234).
 
 A run that takes no slot adds nothing: an idle one, one that only waits
 for its merge or the land lock, one that waits for the user's sign-off
