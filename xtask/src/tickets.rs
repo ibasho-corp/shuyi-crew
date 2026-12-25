@@ -8,6 +8,8 @@
 //!   [`RESOURCES`].
 //! - [`item`]: a ticket's text and its acceptance boxes, as `item` v1
 //!   (ticket 0150), for `shuyi-crew context`.
+//! - [`done`]: the tickets done on `origin/main`, for `shuyi-crew watch
+//!   --fetch` (ticket 0147).
 //! - [`resources`]: which of [`RESOURCES`] some paths write.
 //! - [`sessions`]: which ticket each of the harness's sessions works, and
 //!   whether it is done, for `shuyi-crew announce` (ticket 0066).
@@ -95,6 +97,28 @@ pub struct Answer<T> {
     pub value: T,
     /// What it couldn't read or check, one line each.
     pub warnings: Vec<String>,
+}
+
+/// The tickets in `tickets/done/` on `origin/main`, as last fetched, by id:
+/// never the worktree's, where a branch has moved its own already.
+///
+/// # Errors
+///
+/// `git` failed: why.
+pub fn done(root: &Path, runner: &dyn sessions::Runner) -> Result<Vec<String>, String> {
+    let args = [
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "origin/main",
+        "--",
+        "tickets/done",
+    ];
+    let tree = wait::git(runner, root, &args)?;
+    Ok(sessions::Tickets::from_tree(&tree)
+        .done
+        .into_iter()
+        .collect())
 }
 
 /// The tickets of `tickets/open/` and `tickets/done/`, by id.

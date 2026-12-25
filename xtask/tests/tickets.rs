@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde_json::json;
+use xtask::tickets::sessions::System;
 use xtask::tickets::{
     EngineDone, NONE_READY, RESOURCES, amend, footprint, graph, item, overlap, overlaps, ready,
     resources, touches,
@@ -489,4 +490,49 @@ fn an_amendment_goes_into_the_scope_once_and_no_line_of_it_is_a_heading() {
         );
     }
     assert!(amend(&dir, "0099", "E7", "x").is_err());
+}
+
+#[test]
+fn done_is_the_tickets_done_on_origin_main_never_the_worktrees() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tickets-done");
+    let _ = std::fs::remove_dir_all(&dir);
+    for folder in ["open", "done"] {
+        std::fs::create_dir_all(dir.join("tickets").join(folder)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    let write = |path: &str| {
+        std::fs::write(dir.join(path), "x\n").unwrap_or_else(|e| panic!("{path}: {e}"));
+    };
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    // No `origin/main`: an error, never "none is done".
+    assert!(xtask::tickets::done(&dir, &System).is_err());
+
+    write("tickets/done/0001-a.md");
+    write("tickets/done/0003-c.md");
+    write("tickets/open/0002-b.md");
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "start"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    // A branch that archives its own ticket: not on `origin/main` yet.
+    git(&["mv", "tickets/open/0002-b.md", "tickets/done/0002-b.md"]);
+    git(&["commit", "--quiet", "-m", "archive"]);
+    assert_eq!(
+        xtask::tickets::done(&dir, &System),
+        Ok(vec!["0001".to_owned(), "0003".to_owned()])
+    );
+}
+
+#[test]
+fn the_ron_file_names_the_done_command() {
+    let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ron.contains("done: Some(\"cargo xtask tickets done\")"));
 }

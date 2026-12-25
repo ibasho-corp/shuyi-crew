@@ -454,6 +454,11 @@ pub struct Commands {
     /// session its journal's open start names (`docs/announce.md`).
     #[serde(default)]
     pub sessions: Option<String>,
+    /// The items done on the main branch, one a line, its id first (ticket
+    /// 0147). `watch --fetch` takes a claim ref whose item it names for no
+    /// live run; without it, only a pull request says a claim's run ended.
+    #[serde(default)]
+    pub done: Option<String>,
 }
 
 impl Context {
@@ -703,6 +708,9 @@ fn check(config: &Config) -> Result<(), (String, String)> {
     if let Some(sessions) = &c.sessions {
         fields.push(("commands.sessions".to_owned(), sessions, None));
     }
+    if let Some(done) = &c.done {
+        fields.push(("commands.done".to_owned(), done, None));
+    }
     for (i, check) in c.checks.iter().enumerate() {
         let mut field = "commands.checks".to_owned();
         let _ = write!(field, "[{i}]");
@@ -878,6 +886,7 @@ mod tests {
                     brief: None,
                     graph: None,
                     sessions: None,
+                    done: None,
                 },
                 session: None,
                 land: Land::default(),
@@ -1095,6 +1104,22 @@ mod tests {
             ),
             "commands.sessions",
         );
+    }
+
+    /// `commands.done` (ticket 0147) is additive in version 1 too.
+    #[test]
+    fn the_done_command_is_read_may_be_left_out_and_isnt_blank() {
+        let done = |value: &str| {
+            with(
+                "        checks:",
+                &format!("        done: {value},\n        checks:"),
+            )
+        };
+        let config = parse(GOOD).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.commands.done, None);
+        let config = parse(&done("Some(\"list done\")")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.commands.done.as_deref(), Some("list done"));
+        assert_names(&done("Some(\" \")"), "commands.done");
     }
 
     #[test]

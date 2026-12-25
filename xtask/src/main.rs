@@ -68,6 +68,10 @@ usage:
       which ticket each session on standard input works, and whether it is
       done (shuyi-crew/sessions/v1 in, session-items/v1 out): this
       repository's `sessions`, which `shuyi-crew announce` asks
+  cargo xtask tickets done
+      the tickets in tickets/done/ on origin/main, as last fetched, an id
+      a line: this repository's `done`, which `shuyi-crew watch --fetch`
+      asks
   cargo xtask tickets conflicts <NNNN>...
       an answer with no pair: plan judges every pair by its footprints
   cargo xtask tickets overlaps <NNNN> <in-flight NNNN>... [--dir <tickets dir>]
@@ -163,6 +167,7 @@ fn main() -> ExitCode {
             None => usage(&args),
         },
         ["tickets", "sessions"] => sessions(),
+        ["tickets", "done"] => hosted(xtask::tickets::done),
         ["tickets", "wait-landed", rest @ ..] => wait_landed(rest, &args),
         ["tickets", "watch-own", rest @ ..] => watch_own(rest, &args),
         ["tickets", "pr-ready", branch] => pr_ready(branch),
@@ -490,7 +495,8 @@ fn pr_ready(branch: &str) -> ExitCode {
     }
 }
 
-/// `cargo xtask tickets pr-state`, `pr-wait` and `landed` (ticket 0134):
+/// `cargo xtask tickets pr-state`, `pr-wait` and `landed` (ticket 0134),
+/// and `done` (ticket 0147):
 /// what `run` says of this repository, a line each.
 fn hosted(
     run: impl FnOnce(&Path, &dyn xtask::tickets::sessions::Runner) -> Result<Vec<String>, String>,

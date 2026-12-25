@@ -56,6 +56,10 @@ on standard error and exits 0, doing nothing, but those that need none:
         // standard input (`sessions` v1). `announce` tells a session only
         // when its item is open (ticket 0066, docs/announce.md).
         sessions: Option<String>,
+        // The items done on the main branch, one a line, its id first.
+        // `watch --fetch` takes a claim ref on `origin` whose item it
+        // names for no live run (ticket 0147, docs/live-state.md).
+        done: Option<String>,
     ),
     // What one building session needs; the default when absent. A
     // field left out is its default.
@@ -195,7 +199,7 @@ What the program checks when it reads the file:
 - No `read_id_uses`, at any level: a read id's uses are an eval arm's
   setting, never a project's ([`charter.md`](charter.md)).
 - `items_none`, `doubts`, `new_id`, `resources`, `charter`, `brief`,
-  `graph`, `sessions`,
+  `graph`, `sessions`, `done`,
   `session`, `ids` and `context` (and each of its commands)
   (and its `open`, and a kind's `below`) are written `Some(...)` or
   `None`, or left out: `session: Some((cores: 4,
@@ -238,7 +242,7 @@ line (ticket 0018).
 | `shuyi-crew footprint <id>` | `footprint`, `{id}` the id | JSON | the JSON, pretty |
 | `shuyi-crew conflicts <id>...` | `conflicts`, `{ids}` the ids | JSON | the JSON, pretty |
 | `shuyi-crew claim --staged`, `claim <path>... --ack R<n>` | `charter` (for `--ack`), then `resources`, the paths on its standard input, one a line | JSON: `{"resources": [{"id": "rules", "exclusive": true, "paths": ["rules.txt"], "label": "the rules table", "regenerated": false}]}`; `exclusive`, `paths`, `label` and `regenerated` may be left out (`false`, none, none, `false`); `label` is the resource's plain name in the user's text of a refusal; `regenerated` (v1.1, ticket 0019; an answer without it reads unchanged) says `land` rewrites the resource (`land.regenerate`), so the watcher marks a conflict in it mechanical, and `land.mechanical` prints its paths | `claimed  <resource>` for each new claim, or the refusal; [`live-state.md`](live-state.md) |
-| `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input | the same JSON | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
+| `shuyi-crew watch [--base <ref>] [--fetch] ...` | `resources`, the paths both sides of a conflicting pair changed on its standard input; with `--fetch`, `done`, when a claim ref on `origin` names an item | `resources`: the same JSON; `done`: each line's first word, a done item's id, and no output is none done | the `conflict` and `cleared` events it journals; [`live-state.md`](live-state.md), *The watcher* |
 | `shuyi-crew plan [--agents <n>] [--usage <file>] [--json]` | `items`, then `footprint` for each item, then `conflicts` once for all of them (not with fewer than two); on a course without `--fill`, for the course's items and the running ones only | the footprint and conflicts JSON, v1 (below) | the items to run, the speculative ones, then each held item with its why; `--json`, the plan as JSON; `nothing is ready` when no item is; `nothing to start: N running (ids)` when every ready item is already running (`--json` prints its empty plan as before) |
 | `shuyi-crew land <item> --ack R<n>` | `charter` (for `--ack`), the target's `resources` on the branch's changed paths (its claim check, ticket 0044), then, as the target's `shuyi-crew.ron` names them (`origin/<main>`'s or `<main>`'s, never the item's), `land.renumber`, `land.regenerate`, `land.bless`, then `land.checks` or each of `commands.checks` (with `land.host_checks`, `land.checks` alone), each named one in turn; `land.mechanical` on a rebase's conflicts, the paths on its standard input | exit codes, and `mechanical`'s lines; each one's output is kept. While a pushed lock holds it, `land.pr_state` too, `{branch}` the lock's branch: one word, `open`, `merged` or `closed` | the steps as they run; `landed <item> on main at <commit>`, or `pushed <item> ...`; while another landing holds the lock (never with `land.host_checks`), exit 3, queued, and what frees it; [`land.md`](land.md) |
 | `shuyi-crew id new <kind> [--count <n>] [--dry-run]` | `ids.of` (the paths of `main`, its history, the checkout and the open changes on its standard input), `ids.open`; or `new_id` instead, when named | `of`: `<kind> <number> <path>` lines; `open`: JSON ([`ids.md`](ids.md)) | the next ids, one a line, each reserved for this branch; [`ids.md`](ids.md) |
@@ -709,7 +713,7 @@ timed out after 600s: `commands.items` (`cargo xtask tickets ready`)
 |---|---|
 | A network git call: every `push`, `fetch` and `ls-remote` Shuyi Crew runs (a claim's ref, a release, `land`'s fetches, `id`'s reservations), but the next row's | `network_git_secs` |
 | A push that runs the project's pre-push hook: `land`'s and `push-main`'s, in a clone where git finds one (`core.hooksPath` counts). With no such hook they are the row above's, as is every push with `--no-verify` (ticket 0198) | `push_secs` |
-| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
+| A project command that answers a question: `items`, `footprint`, `conflicts`, `resources`, `new_id`, `charter`, `brief`, `sessions`, `done`, `ids.*`, `context.*`, `land.mechanical`, `land.pr_ready` (all of a course's at once, one deadline) | `command_secs` |
 | A project command that builds: each of `checks`, and `land.renumber`, `land.regenerate`, `land.bless` and `land.checks` | `checks_secs` |
 | The wait for the store's lock ([`live-state.md`](live-state.md)) | `lock_wait_secs` |
 
@@ -859,6 +863,9 @@ ticket lint, and CI the rest.
   an id in its title; done when it is in `tickets/done/` on
   `origin/main` or its pull requests are all merged or closed
   ([`announce.md`](announce.md)).
+- `tickets done` is the id of each ticket in `tickets/done/` on
+  `origin/main`, as last fetched (ticket 0147), which `watch --fetch` has
+  just done. A branch that archived its own ticket isn't done by that.
 
 ### Its own build: `crew`
 

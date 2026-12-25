@@ -16,6 +16,9 @@
         // needs of Nick (`nick_input`), whether it is parked (ticket 0075).
         graph: Some("cargo xtask tickets graph"),
         sessions: Some("cargo xtask tickets sessions"),
+        // The tickets done on `origin/main`: a claim ref one of them left
+        // on origin is no live run for `watch --fetch` (ticket 0147).
+        done: Some("cargo xtask tickets done"),
         // `AGENTS.md` rule 9.
         checks: [
             "cargo fmt --all --check",
