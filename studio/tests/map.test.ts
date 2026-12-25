@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { HOVER_MIN, HUB_R, MAP_MIN, MIN_DESK, PX_PER_COLUMN, RIGHT_MARGIN, SLIDER_HEIGHT, SVG_LIMIT, WIDTH, afterRefusal, atDesk, cardSvg, columnsFor, chipSvg, chipWords, chips, hitButtons, hitMap, hoverWords, legendItems, mapAlt, mapSvg, mapWidthFor, nameLines, pillText, nameTextWidth, nameWidth, nextBarSvg, placeMap, knobProps, sliderLayout, sliderSvg, mapAspect } from '../hooks/map'
 import type { Box, MapPlace } from '../hooks/map'
-import { FAILURE_WORDS, LEVELS, asksAutoUpdate, capLine, cloneDir, countStates, crewNeed, crewVersion, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
+import { FAILURE_WORDS, LEVELS, asideName, asideNames, asksAutoUpdate, capLine, cargoRoot, cloneDir, countStates, crewNeed, crewVersion, errorWords, failedLooksText, installArgv, isOlder, lastLine, levelInForce, levelIndex, levelLine, lookExit, lookFailure, mainCheckout, oldLine, ownsCrew, parseSnapshot, readFailureText, readingTime, runFailure } from '../hooks/model'
 import type { Snapshot } from '../types'
 import { BETWEEN, CROWDED, CROWDED_DESKS, HELD, HELD_STARTED, LANDED_ONLY, LANDED_ROOMS, LARGEST, LEAKY, LONE_ROOM, LONE_WIDE_ROOM, LONG_NAMES, MINE, NO_COURSE, NO_GOAL, ROOM_ALONE, ROOM_BESIDE, SCREENSHOT, SKETCH, withSessions } from './fixtures'
 import * as fixtures from './fixtures'
@@ -408,6 +408,23 @@ test('the band offers an install where shuyi-crew is missing, a look where it di
   expect(installArgv(null)).toEqual(['cargo', 'install', 'shuyi-crew', '--locked'])
   expect(lastLine('   Compiling a\r\n  Compiling b  \n\n')).toBe('Compiling b')
   expect(lastLine('\n')).toBe('')
+})
+
+test('an update on Windows: cargo\'s folder, its record, and the names set aside (0223)', async () => {
+  expect(cargoRoot('E:\\tools\\', 'D:\\cargo', 'C:\\Users\\n', 'D:/game')).toBe('E:/tools')
+  expect(cargoRoot(undefined, 'D:\\cargo', 'C:\\Users\\n', 'D:/game')).toBe('D:/cargo')
+  expect(cargoRoot('', '', 'C:\\Users\\n', 'D:/game')).toBe('C:/Users/n/.cargo')
+  expect(cargoRoot('tools', undefined, undefined, 'D:/game')).toBe('D:/game/tools')
+  expect(cargoRoot(undefined, undefined, undefined, 'D:/game')).toBe(null)
+  // The record a refused update leaves (2026-12-24): 0.3.1 with no program, and 0.3.0 its owner still.
+  expect(ownsCrew('shuyi-crew v0.3.0:\r\n    shuyi-crew.exe\r\nshuyi-crew v0.3.1:\r\n')).toBe(true)
+  expect(ownsCrew('shuyi-crew v0.3.1:\nripgrep v14.0.0:\n    rg.exe\n')).toBe(false)
+  expect(ownsCrew('my-crew v1.0.0 (D:\\my-crew):\n    shuyi-crew.exe\n')).toBe(false)
+  const mine = [asideName(9), asideName(1798170554085)]
+  expect(asideNames(['shuyi-crew.exe', 'shuyi-crew.old.exe', 'shuyi-crew.0.3.0.exe', 'shuyi-crew.exe.studio-', 'shuyi-crew.exe.studio-1.bak', ...mine])).toEqual([mine[1]!, mine[0]!])
+  // As the engine words it (Claude Code 2.1.353).
+  expect(errorWords(new Error('shuyi-studio: $.fs.rename(C:\\Users\\n (x)\\.cargo\\bin\\shuyi-crew.exe) failed: EPERM'))).toBe('EPERM')
+  expect(errorWords('no luck')).toBe('no luck')
 })
 
 test('the auto-update ask is for a copy a marketplace installed, once, and never where the settings turn it on (0115)', async () => {
