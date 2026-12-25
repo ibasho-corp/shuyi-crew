@@ -166,10 +166,8 @@ fn text(path: &Path) -> String {
 
 impl Drop for Watcher {
     fn drop(&mut self) {
-        // With its listeners, which would hold this test's own output.
-        if self.at_work() {
-            shuyi_crew::deadline::stop(&mut self.child);
-        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -1021,12 +1019,15 @@ fn a_wait_for_listeners_that_cant_come_fails_at_once_and_says_what_it_saw() {
     let c = Course::new("no-wait", 1, "1", &land);
     c.work("0001");
     c.hand_back("0001");
-    let key = ["config", "--file", "prs.cfg", "ready.t0001-x", "ready"];
-    git(&c.dir, &key);
+    let says = |what: &str| {
+        let key = ["config", "--file", "prs.cfg", "ready.t0001-x", what];
+        git(&c.dir, &key);
+    };
+    says("ready");
     let fails = |count: usize, watcher: &mut Watcher| {
         let began = Instant::now();
         let why = c.listened("0001", count, from_mut(watcher));
-        assert!(began.elapsed() < Duration::from_secs(5), "{why:?}");
+        assert!(began.elapsed() < HANG / 10, "{why:?}");
         why.err().unwrap_or_else(|| panic!("the count came"))
     };
     // It ends at its first look, held until its one listener is up.
@@ -1048,6 +1049,10 @@ fn a_wait_for_listeners_that_cant_come_fails_at_once_and_says_what_it_saw() {
     let why = fails(1, &mut works);
     let saw = "2 listeners started for 0001, not 1: a watcher at work";
     assert!(why.contains(saw), "{why}");
+    // It ends by itself, so no listener is left holding this test's output.
+    says("pending checks");
+    c.wake("0001");
+    works.ended();
 }
 
 /// The branch goes only when its tip is out: one with a commit never pushed

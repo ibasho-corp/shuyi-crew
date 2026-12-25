@@ -149,8 +149,6 @@ points 1 to 4 is real as well, and either gives CI's hang.
 - The file's other tests that wake a listener don't have the race: they
   name no `land.pr_ready`, and the state is read before the listener
   starts, so nothing said after it can be found without its wake.
-- A test's watcher is stopped with its listeners, which held the test's
-  own output open on Windows (nextest called the test leaky).
 
 Guard: `deadline.rs`'s `what_a_child_starts_while_it_is_stopped_is_stopped_too`
 (fails on the old `stop`), and `tests/hosted.rs`'s
@@ -165,6 +163,7 @@ its own bound over `target/tmp`): `hosted-<hash> <test> --exact
 - The old test with the new `stop`: 600 of 600 (64 at a time, 817 s),
   against 3 failures in 375 with the old one.
 
-After those runs only how a test's own watcher is dropped changed.
+After those runs only the helper's test changed: its bound is a tenth of
+`HANG`, not 5 s (0070), and its last watcher ends by itself.
 
 Follow-ups: none
