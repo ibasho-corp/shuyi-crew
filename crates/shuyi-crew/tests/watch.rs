@@ -840,6 +840,131 @@ fn a_remote_run_still_on_origin_without_its_claim_ref_isnt_cleared_while_prs_are
     );
 }
 
+// ---- A claim ref whose item is done (ticket 0147) -------------------------
+
+/// Gives the clone `dir`'s `shuyi-crew.ron` the command `done`.
+fn names_done(dir: &Path, done: &str) {
+    let ron = ron("PullRequest", "main");
+    let with = ron.replacen(
+        "        checks:",
+        &format!("        done: Some({done:?}),\n        checks:"),
+        1,
+    );
+    assert_ne!(with, ron);
+    write(dir, "shuyi-crew.ron", &with);
+}
+
+/// A stand-in `gh` in `root` that lists `open` as the open pull requests
+/// and no other.
+fn stand_in_gh(root: &Path, open: &Value) -> PathBuf {
+    write(root, "open.json", &open.to_string());
+    let list = root.join("open.json");
+    let list = list.display();
+    let (name, text) = if cfg!(windows) {
+        (
+            "gh.cmd",
+            format!("@echo off\r\nif \"%~4\"==\"open\" (type \"{list}\") else (echo [])\r\n"),
+        )
+    } else {
+        (
+            "gh.sh",
+            format!("#!/bin/sh\nif [ \"$4\" = open ]; then cat '{list}'; else echo '[]'; fi\n"),
+        )
+    };
+    write(root, name, &text);
+    let path = root.join(name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    path
+}
+
+/// `watch --once --fetch` in `dir`, the pull requests read by `gh`.
+fn watch_with_gh(dir: &Path, gh: &Path) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["watch", "--once", "--fetch"])
+        .current_dir(dir)
+        .env(FIXTURE, "1")
+        .env("SHUYI_CREW_GH", gh)
+        .output()
+        .unwrap_or_else(|e| panic!("shuyi-crew didn't run: {e}"));
+    assert!(out.status.success(), "watch: {out:?}");
+    fetched(&out);
+    out
+}
+
+#[test]
+fn a_claim_refs_branch_whose_item_is_done_is_no_live_run() {
+    let (origin, one, _, _) = other_clones_run("others/done");
+    names_done(&one, "echo 0002");
+    let out = watch(&one, &["--fetch"]);
+    fetched(&out);
+    assert!(conflicts(&one).is_empty(), "{:#?}", events(&one));
+    // Only read: the claim ref and the branch stay on `origin`.
+    assert_ne!(claim_refs(&origin), "");
+    git(&origin, &["rev-parse", "--verify", "refs/heads/b"]);
+}
+
+#[test]
+fn a_pair_with_a_run_whose_item_is_done_since_is_cleared() {
+    let (_, one, _, _) = other_clones_run("others/done-since");
+    let gh = stand_in_gh(&one.join(".."), &json!([]));
+    // Without the command, the claim ref alone makes it a live run.
+    watch_with_gh(&one, &gh);
+    last_conflict(&one, "a", "origin/b");
+
+    names_done(&one, "echo 0002");
+    watch_with_gh(&one, &gh);
+    let last = events(&one).pop().unwrap_or_default();
+    assert_eq!(last["kind"], "cleared", "{last}");
+    assert_eq!(last["b"], "origin/b");
+    assert_eq!(last["why"], "remote run gone");
+}
+
+#[test]
+fn a_done_items_branch_with_an_open_pull_request_is_a_live_run() {
+    let (origin, one, _, _) = other_clones_run("others/done-open");
+    let root = one.join("..");
+    let folder = |path: &Path| {
+        path.file_stem()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    let owner = origin.parent().map_or_else(String::new, folder);
+    let gh = stand_in_gh(
+        &root,
+        &json!([{
+            "number": 7, "url": "#7", "state": "OPEN", "headRefName": "b",
+            "headRepository": {"name": folder(&origin)},
+            "headRepositoryOwner": {"login": owner},
+        }]),
+    );
+    names_done(&one, "echo 0002");
+    watch_with_gh(&one, &gh);
+    assert_eq!(last_conflict(&one, "a", "origin/b")["pr"], "#7");
+}
+
+#[test]
+fn a_done_command_that_names_another_item_or_fails_leaves_the_run() {
+    for (name, done, note) in [
+        ("others/done-other", "echo 0009", false),
+        ("others/done-fails", "exit 3", true),
+    ] {
+        let (_, one, _, _) = other_clones_run(name);
+        names_done(&one, done);
+        let out = watch(&one, &["--fetch"]);
+        last_conflict(&one, "a", "origin/b");
+        assert_eq!(
+            stderr(&out).contains("though its item may be done"),
+            note,
+            "{}",
+            stderr(&out)
+        );
+    }
+}
+
 #[test]
 fn an_unreachable_remote_clears_nothing_and_says_the_fetch_failed() {
     let (_, one, _, b) = other_clones_run("others/unreachable");

@@ -6,6 +6,8 @@
 //! its branch) or by its open pull request, where `gh` can list them.
 //! A branch whose pull request is merged or closed, at the tip `origin`
 //! still has, is no run (ticket 0121), even with a claim ref left behind.
+//! Nor is a claim ref whose item the project's `commands.done` names
+//! (ticket 0147).
 //! Nothing is pushed, and nothing is written but those remote-tracking
 //! branches: the journal and messaging stay per clone.
 
@@ -15,6 +17,7 @@ use std::process::{Command, Stdio};
 
 use crate::git;
 use crate::refs::{self, REMOTE};
+use crate::run::ProjectCommand;
 use shuyi_crew::deadline;
 use shuyi_crew::ids::repo_of;
 
@@ -82,7 +85,11 @@ struct Pr {
 /// then merges no other clone's run and clears none. Open pull requests
 /// that can't be read are a note too, and the claim refs' branches are
 /// still found.
-pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
+///
+/// `done` is the project's `commands.done` line (ticket 0147): a claim ref
+/// whose item it names finds no run. The branch's open pull request still
+/// does, as it is work whatever its item.
+pub fn discover(root: &Path, main: &str, done: Option<&str>) -> (Option<Remote>, Vec<String>) {
     let mut notes = Vec::new();
     // A clone without `origin` has said so in `--fetch`'s own note.
     if !git::has_remote(root, REMOTE).unwrap_or(false) {
@@ -116,14 +123,28 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
             notes.push(unread(format!("the claim refs weren't fetched: {e}")));
             return (None, notes);
         }
+        let mut claimed = Vec::new();
         for (name, commit) in &claims {
             match refs::claim_here(root, commit) {
-                Some((branch, _)) => {
-                    runs.entry(branch).or_default();
-                }
+                Some(claim) => claimed.push(claim),
                 None => notes.push(format!(
                     "the claim ref {name} names no branch: its run isn't watched"
                 )),
+            }
+        }
+        // Asked only when a claim names an item it could answer for.
+        let done = done
+            .filter(|_| claimed.iter().any(|(_, item)| item.is_some()))
+            .map_or_else(|| Ok(BTreeSet::new()), |line| done_items(root, line))
+            .unwrap_or_else(|e| {
+                notes.push(format!(
+                    "{e}: a claim ref's branch is watched though its item may be done"
+                ));
+                BTreeSet::new()
+            });
+        for (branch, item) in claimed {
+            if !item.is_some_and(|item| done.contains(&item)) {
+                runs.entry(branch).or_default();
             }
         }
     }
@@ -188,6 +209,17 @@ pub fn discover(root: &Path, main: &str) -> (Option<Remote>, Vec<String>) {
         }),
         notes,
     )
+}
+
+/// The items the project's `commands.done`, `line`, names: the first word
+/// of each line it prints. None printed is none done.
+fn done_items(root: &Path, line: &str) -> Result<BTreeSet<String>, String> {
+    let printed = ProjectCommand::new("commands.done", line, &[]).output(root)?;
+    Ok(printed
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .map(str::to_owned)
+        .collect())
 }
 
 /// The branches whose pull request in `closed` (merged or closed) has the
