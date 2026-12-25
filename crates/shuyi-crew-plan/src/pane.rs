@@ -397,6 +397,8 @@ pub struct PaneInput {
     /// The item of the open run on the branch of the worktree the command
     /// runs in (ticket 0080), if one is.
     pub me: Option<String>,
+    /// The pairs of live runs with unread messages (ticket 0167).
+    pub threads: Vec<Thread>,
 }
 
 /// One run on the board.
@@ -426,13 +428,13 @@ pub struct PaneRun {
     pub at_work: bool,
 }
 
-/// Two runs that talk, and the unread messages between them (3730's):
-/// none until 3730.
+/// Two runs that talk, and the unread messages between them (tickets
+/// 3730, 0167): a pair with none is no thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Thread {
-    /// The two runs' items.
+    /// The two runs' items, in order.
     pub runs: [String; 2],
-    /// The unread messages.
+    /// The messages of one that the other hasn't read, both ways.
     pub unread: u32,
 }
 
@@ -456,7 +458,7 @@ pub struct Pane {
     pub level: Option<String>,
     /// The board's runs.
     pub runs: Vec<PaneRun>,
-    /// The threads (3730's).
+    /// The threads, by their pairs' items.
     pub threads: Vec<Thread>,
     /// The questions waiting for the user (3751's, 0039's).
     pub questions: u32,
@@ -537,7 +539,7 @@ pub fn pane(input: &PaneInput) -> Pane {
         goal: plain(input.goal.as_deref()),
         level: None,
         runs,
-        threads: Vec::new(),
+        threads: input.threads.clone(),
         questions: 0,
         reviews: Reviews::default(),
         groups,

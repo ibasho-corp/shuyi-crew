@@ -130,7 +130,7 @@ pub use score::{
     overlap as paths_overlap, pair, score,
 };
 pub use status::{
-    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, ItemLine, Limits,
-    PrRow, ProblemIn, ProblemRow, RunningIn, RunningRow, Status, StatusInput, Wave, WaveRow,
-    code_word, fit, status, text as status_text,
+    BUDGET, CapLine, Charter, CheckIn, CheckRow, CourseLine, GroupLine, HeldRow, InboxLine,
+    ItemLine, Limits, PrRow, ProblemIn, ProblemRow, RunningIn, RunningRow, Status, StatusInput,
+    ThreadRow, Wave, WaveRow, code_word, fit, status, text as status_text,
 };

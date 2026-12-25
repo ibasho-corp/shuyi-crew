@@ -872,16 +872,18 @@ fn conflicts_of(root: &Path, template: &str, ids: &[String]) -> Result<Conflicts
 
 /// `id`'s footprint, read with the project's `footprint` command `template`
 /// in `root`: an error naming the command when it fails or its answer
-/// isn't footprint v1.
+/// isn't footprint v1. Every one read is kept for the pane (ticket 0167).
 pub(crate) fn footprint(root: &Path, template: &str, id: &str) -> Result<Footprint, String> {
     let command = ProjectCommand::new("commands.footprint", template, &[("{id}", id)]);
-    answers::read(&command.json(root)?).map_err(|e| {
+    let read = answers::read(&command.json(root)?).map_err(|e| {
         format!(
             "{} printed a footprint of {id} that isn't footprint v1 \
              (docs/shuyi-crew-ron.md): {e}",
             command.name()
         )
-    })
+    })?;
+    crate::work::keep_footprint(root, id, &read);
+    Ok(read)
 }
 
 /// A warning for each live run whose branch or worktree is gone, read
