@@ -493,22 +493,18 @@ pack and guides were dropped, as Shuyi Crew has none of them, and its
 
 ## Progress
 
-Everything in Scope that stays here is built, archived and pushed as pull
-request #213 at `ad2b3a3d`; its report is journaled and `land` pushed it.
-The commit that adds this section is local only, so CI goes on for
-`ad2b3a3d`.
+Pull request #213 is green at `ad2b3a3d` and waits for Nick's merge. The
+commits that touch this section are local only; delete the section before
+any later push.
 
-Next, for the session that takes it over:
-
-1. `gh pr checks 213 --watch`. A failure on macOS of
-   `two_watchers_write_one_landing_and_release_once` alone is 0240's:
-   rerun only that job. Fix any other on the branch and land again.
-2. 0130 (#212) conflicts in `crates/shuyi-crew/src/main.rs`: whichever
-   merges second takes `origin/main`.
-3. With the checks green and no push left, one `@coderabbitai review` on
-   #213 (1,562 changed lines of source); its comments get one round.
-4. `shuyi-crew journal finish 3752 ended-unfinished --waits merge`, and
-   the hand-back. Nick merges.
+- The one `@coderabbitai review` was posted; CodeRabbit had said its
+  review limit was reached, and no review came. Don't ask again.
+- If 0130 (#212) or 0131 (#211) merges first: merge `origin/main`,
+  resolve, run rule 9's checks, push.
+- 0131's early return in `land()` (`merge::settled`) writes no `landed`
+  itself. Read, not run: it fetches `main`, so the next call that looks
+  (`landed::sweep`) finds the item done and writes the event. Once both
+  are on one branch, check it with a test there.
 
 ## Completion notes
 
