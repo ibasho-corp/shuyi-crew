@@ -95,6 +95,11 @@ Each line is a JSON object, its schema
 ```
 
 - `id` is `E<n>`, one more than the line before: unique and rising.
+- A start in a course of chats (`course --chats`, ticket 0097) names no
+  worktree, and a branch no git has, `shuyi-crew-awaits-a-chat/<item>`. Its
+  chat's `journal start <item>`, run in the worktree the app made, writes
+  an `adopted` event; every reader then takes the start as made in that
+  worktree, on that branch.
 - `at` is seconds since the Unix epoch; `branch` and `head` are the
   branch and the commit the writer's worktree was at.
 - `kind` is one of `start`, `finish`, `outcome-unknown`, `claim`,
@@ -1032,6 +1037,36 @@ happened while none ran, and `--after` prints a report that was journaled
 and never read. One with no line (the first look, or a merge with no
 other pull request open) wakes nobody. `step` and `status` say every line
 again at each call, but for the step a watcher runs after such an event.
+
+### One look: `watch --now`
+
+`shuyi-crew watch --now [--after E<n>] [--fetch] [--prose]` (ticket 0097)
+is for a conductor with no watcher, whose workers are chats of the
+desktop app ([`course.md`](course.md), *Where workers are chats of their
+own*). It makes one pass (the branches, the host's `land.pr_state` for
+each run, the open pull requests' verdicts), keeps no listener, and
+prints what `--until-event` prints: every event the conduct skill acts on
+since the last one handled, then the step's answer. It keeps that last
+event itself (`handled`), up to the first one it didn't print, so a call
+needs no number; `--after E<n>` prints them again.
+
+With nothing new it is one line and starts nothing. A step still runs
+then when it may have something to do: a start with no handle (a launch
+the app refused), a run to offer again, a course nobody is at work on, or
+a project by pull request that names no `land.pr_state`.
+
+A step that fails leaves the events unhandled, so the next call says them
+again and tries it again. A pull request the host calls merged, whose merge
+can't be proven yet, is looked at four times more, 5 s apart, as nothing
+else would look again.
+
+It waits for no event, but after a merge it gives the host the same time
+to settle the other pull requests as the watcher does (90 s, at most 300).
+
+`shuyi-crew pr <item> --wait` is the worker's half: it blocks until the
+item's pull request merged or closed, by `land.pr_state` and
+`land.pr_wait`, prints which, and journals nothing. The next look does
+the landing, on proof.
 
 ### A merge heard by the watcher
 

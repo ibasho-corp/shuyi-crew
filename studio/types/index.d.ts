@@ -160,6 +160,8 @@ declare module 'claude-code' {
       agents: Shaped<string[]>
       /** Whether the app lists `mcp__ccd_window__open_session_in`: the map then opens a worker of any handle (0096). */
       canSplit: boolean
+      /** In a worker's own chat: the peers' messages kept while it waits for the person, for its next turn (0097). */
+      heldPeers: Shaped<string[]>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
       /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */

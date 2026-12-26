@@ -185,7 +185,8 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-/// Why `start`'s worktree is kept, `None` when a session works it now.
+/// Why `start`'s worktree is kept, `None` when a session works it now, or
+/// when it landed from a folder the app made, which is the app's to remove.
 fn why_kept(events: &[Event], start: &Event, open: &[&Event]) -> Option<String> {
     let item = start_item(start)?;
     let end = events.iter().rev().find_map(|e| match &e.kind {
@@ -198,6 +199,13 @@ fn why_kept(events: &[Event], start: &Event, open: &[&Event]) -> Option<String> 
     });
     if !open.iter().any(|s| s.id == start.id) {
         return Some(match end {
+            // The app's own folder: the app removes it with its chat (0097).
+            Some((_, outcome))
+                if Outcome::read(outcome) == Outcome::Landed
+                    && crate::adopt::is_the_apps(events, &start.id) =>
+            {
+                return None;
+            }
             Some((id, outcome)) if Outcome::read(outcome) == Outcome::Landed => {
                 format!("{id} landed, and git didn't remove it: `step`'s `kept` says why")
             }

@@ -524,16 +524,20 @@ impl Course {
     }
 
     fn watch_with(&self, every: &str, after: &str, flags: &[&str]) -> Watcher {
+        let args = ["watch", "--until-event", "--every", every, "--after", after];
+        self.at_work(&self.dir, &[&args, flags].concat())
+    }
+
+    /// `args` at work in `dir`, as a background command is.
+    fn at_work(&self, dir: &Path, args: &[&str]) -> Watcher {
         static WATCHERS: AtomicUsize = AtomicUsize::new(0);
         let n = WATCHERS.fetch_add(1, Ordering::Relaxed);
         let file = |what: &str| self.dir.with_file_name(format!("watcher-{n}.{what}"));
         let (out, err) = (file("out"), file("err"));
         let to = |path: &Path| fs::File::create(path).unwrap_or_else(|e| panic!("{e}"));
-        let args = ["watch", "--until-event", "--every", every, "--after", after];
         let child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
             .args(args)
-            .args(flags)
-            .current_dir(&self.dir)
+            .current_dir(dir)
             .env("SHUYI_CREW_GH", self.dir.join(GH))
             .stdout(to(&out))
             .stderr(to(&err))
@@ -634,6 +638,66 @@ fn a_merge_on_the_host_is_a_whole_landing_with_no_command_typed() {
         assert_eq!(again["launches"], json!([]), "{again}");
     }
     assert_eq!(c.told(), ["0001"]);
+}
+
+/// A course whose workers are chats of their own has no watcher (ticket
+/// 0097): the worker's own chat waits for the merge, and its ended turn
+/// brings the conductor to `watch --now`, which does the landing whole.
+#[test]
+fn a_chat_waits_for_its_merge_and_the_conductors_next_look_lands_it() {
+    let land = format!("{}, landed: Some({LANDED:?})", hears());
+    let c = Course::new("chat-merge", 2, "1", &land);
+    c.ok(&["journal", "sessions", "--handle", "0001=local_a"]);
+    c.work("0001");
+    let now = || c.ok(&["watch", "--now", "--prose"]);
+    let quiet = now();
+    assert!(quiet.starts_with("Nothing new since E"), "{quiet}");
+    assert_eq!(c.listeners("0001"), 0, "one look keeps no listener");
+    // Green, and only the merge to come: its slot is free at once.
+    c.hand_back("0001");
+    let handed = now();
+    assert!(handed.contains("launch 0002 with model"), "{handed}");
+    c.ok(&["journal", "sessions", "--handle", "0002=local_b"]);
+    let mut waiting = c.at_work(&c.dir, &["pr", "0001", "--wait"]);
+    c.until_listeners("0001", 1, from_mut(&mut waiting));
+    let events = c.events().len();
+    c.merge("0001");
+    let (out, err) = waiting.ended();
+    assert_eq!(out.trim(), "merged", "{err}");
+    assert_eq!(c.events().len(), events, "the wait journals nothing");
+    let told = now();
+    c.let_go("0001");
+    assert!(told.contains("0001 landed: pull request"), "{told}");
+    assert!(!c.worktree("0001").exists(), "{told}");
+    assert_eq!(c.told(), ["0001"]);
+    let quiet = now();
+    assert_eq!(quiet.lines().count(), 1, "{quiet}");
+    // One the user closes says so too, and one never opened is an error.
+    c.pr("0002", "closed");
+    let out = c.crew_in(&c.dir, &["pr", "0002", "--wait"]);
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    assert_eq!(said, "closed without merging", "{out:?}");
+    c.pr("0002", "none");
+    let out = c.crew_in(&c.dir, &["pr", "0002", "--wait"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+/// The host may say `merged` before its merge can be proven. Where the
+/// workers are chats nothing looks again by itself, so the one look goes on
+/// a little (ticket 0097).
+#[test]
+fn one_look_waits_a_little_for_a_merges_proof() {
+    let c = Course::new("chat-proof", 1, "1", &hears());
+    c.ok(&["journal", "sessions", "--handle", "0001=local_a"]);
+    c.work("0001");
+    c.hand_back("0001");
+    c.ok(&["watch", "--now", "--prose"]);
+    c.pr("0001", "merged");
+    let looking = c.at_work(&c.dir, &["watch", "--now", "--prose"]);
+    std::thread::sleep(Duration::from_secs(2));
+    c.merge("0001");
+    let (out, err) = looking.ended();
+    assert!(out.contains("0001 landed: pull request"), "{out}\n{err}");
 }
 
 /// Journal problem E2797: the host tells of the merge and still answers

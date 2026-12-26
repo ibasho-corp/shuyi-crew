@@ -7,6 +7,10 @@ in a sub-agent started for it, and comes back as a short prose
 hand-back. The rule is "off unless listed": a job the skill's *On the
 thread* list doesn't name runs here, however small it looks.
 
+**In a course of chats** (the desktop app, ticket 0097) no sub-agent is
+started: [`chats.md`](chats.md), *What the other pages send off the
+thread*, says where each job goes.
+
 **How to start one.** Claude Code: the Agent tool, in the background,
 with the brief below as its prompt; its hand-back is a wake turn of its
 own. Codex and Grok Build: their own sub-agent, or a new session where
@@ -86,7 +90,7 @@ launches than fit the bound), the items are already started: their
 launches mustn't wait.
 
 Brief: the rows file's path, read only. Hand back each row's line as
-the step's prose would print it (`launch <item> with model `<m>`,
+the step's prose would print it (`launch <item> with model `<m>`, effort <e>,
 prompt: <prompt>`, and the `resume`, `unlaunched`, `ask` and `detached`
 rows), five lines a hand-back, launches first; the conductor launches
 each batch as it arrives, then records the handles in one call, and

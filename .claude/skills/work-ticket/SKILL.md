@@ -251,7 +251,10 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    ticket's `nick_input` (a decision, a setup, a sign-off) or a product
    question that comes up, never a technical one. Where there is a
    journal, run `shuyi-crew journal ask <NNNN>`, then end the turn on the
-   question, in Nick's words (no id, branch or path): the studio map
+   question, in Nick's words (no id, branch or path). In a chat of the
+   desktop app, show it in the app's card (`mcp__ccd_turn__wrap_up`, a
+   button for each answer), the last thing in the chat until he answers,
+   as your brief says. The studio map
    draws this run needs-you and a click opens this session, where he
    answers. The next turn starts with his answer: `shuyi-crew journal
    answered <NNNN>`, and go on. A conductor never asks it for you, and
@@ -390,8 +393,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    question to Nick doesn't end: it waits for his answer (step 3).
 
    **Under a conductor** (ticket 0089), the worker lands its own item
-   and stays until its pull request's checks are green (never until the
-   merge, and never journaling it `landed`: this repository lands by
+   and stays until its pull request's checks are green (until the merge
+   only in a chat of its own, as its brief says, ticket 0097; never journaling it `landed`: this repository lands by
    pull request, ticket 0175) or hands it back, as its brief says
    (its report written to the file of the store the brief names, never in
    the worktree, `shuyi-crew report`, then `shuyi-crew land`): a landing whose checks

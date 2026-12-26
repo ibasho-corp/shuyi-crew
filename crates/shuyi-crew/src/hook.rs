@@ -407,11 +407,14 @@ pub fn run(harness: Harness, event: Event, input: Result<Vec<u8>, String>, here:
         | Event::SubagentStop => lifecycle(harness, event, &place, &session, &input),
         Event::Stop => stophook::wakes_on_background_exit(harness.word()).and_then(|wakes| {
             // A harness that wakes the session on a background exit holds
-            // no turn: the conductor's watcher wakes it (ticket 0098).
-            if wakes {
-                return Ok(Answer::Nothing);
-            }
+            // no turn: the conductor's watcher wakes it (ticket 0098), but a
+            // chat waiting on its question ends on its line (ticket 0097).
             let active = input["stop_hook_active"].as_bool().unwrap_or(false);
+            if wakes {
+                let said = input["last_assistant_message"].as_str();
+                return stophook::waiting_line(&root, said.filter(|_| !active))
+                    .map(|line| line.map_or(Answer::Nothing, Answer::Continue));
+            }
             stophook::answer_in(&root, &session, active)
                 .map(|next| next.map_or(Answer::Nothing, Answer::Continue))
         }),

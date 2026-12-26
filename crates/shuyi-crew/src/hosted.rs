@@ -45,6 +45,9 @@ const FRESH: Duration = Duration::from_secs(90);
 /// Between two reads in that time.
 const AGAIN: Duration = Duration::from_secs(5);
 
+/// The looks more that `watch --now` gives a merge's proof.
+const PROOFS: u32 = 4;
+
 /// How often a wait looks at its listeners.
 const TICK: Duration = Duration::from_millis(200);
 
@@ -58,7 +61,7 @@ const SOON: Duration = Duration::from_secs(2);
 
 /// A run whose pull request is listened for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Heard {
+pub struct Heard {
     item: String,
     /// Its last start.
     start: String,
@@ -157,6 +160,7 @@ impl Listener {
     /// Starts it unless it runs, or is given up on.
     fn listen(&mut self, root: &Path, line: &str, branch: &str, timed: bool) {
         if self.child.is_some()
+            || !plain_branch(branch)
             || self.failed >= FAILURES
             || (!timed && (self.failed > 0 || self.soon >= FAILURES))
         {
@@ -238,16 +242,49 @@ impl Hosted {
         store: &Store,
         timed: bool,
     ) -> Result<(), String> {
+        let runs = self.look(root, config, store)?;
+        self.listen(root, config, &runs, timed);
+        Ok(())
+    }
+
+    /// [`Self::look`], again a few times while a pull request the host calls
+    /// merged isn't proven to be: where the workers are chats, nothing looks
+    /// again by itself, as the worker that heard the merge has ended.
+    pub fn look_until_proven(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+    ) -> Result<(), String> {
+        self.look(root, config, store)?;
+        for _ in 0..PROOFS {
+            if self.fresh.is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(AGAIN);
+            self.look(root, config, store)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::pass`] with no listener kept: the one look of `watch --now`
+    /// (ticket 0097), which waits for nothing. Returns the runs it read.
+    pub fn look(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        store: &Store,
+    ) -> Result<Vec<Heard>, String> {
         if config.land.to != Target::PullRequest {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let Some(template) = &config.land.pr_state else {
             self.say(
-                "shuyi-crew.ron names no `land.pr_state`: this watcher listens for no merge, \
-                 which is seen only by the next `land`, `step` or `status`"
+                "shuyi-crew.ron names no `land.pr_state`: no merge is listened for here, \
+                 and one is seen only by the next `land`, `step` or `status`"
                     .to_owned(),
             );
-            return Ok(());
+            return Ok(Vec::new());
         };
         let events = store.events()?;
         let runs = runs(root, &events);
@@ -287,8 +324,7 @@ impl Hosted {
         if !merges.is_empty() {
             self.landed(root, config, store, &merges)?;
         }
-        self.listen(root, config, &runs, timed);
-        Ok(())
+        Ok(runs)
     }
 
     /// Journals that `run`'s pull request closed, where it is its own: the
@@ -354,12 +390,21 @@ impl Hosted {
     /// A listener beside each of `runs` whose pull request is open, and
     /// none beside any other.
     fn listen(&mut self, root: &Path, config: &Config, runs: &[Heard], timed: bool) {
+        self.listen_to(root, config, runs.iter().map(|r| r.branch.as_str()), timed);
+    }
+
+    /// [`Self::listen`] for `branches`.
+    fn listen_to<'b>(
+        &mut self,
+        root: &Path,
+        config: &Config,
+        branches: impl Iterator<Item = &'b str>,
+        timed: bool,
+    ) {
         let Some(line) = &config.land.pr_wait else {
             return;
         };
-        let open: BTreeSet<&str> = runs
-            .iter()
-            .map(|run| run.branch.as_str())
+        let open: BTreeSet<&str> = branches
             .filter(|b| self.last.get(*b) == Some(&PrState::Open))
             .collect();
         self.listeners.retain(|b, _| open.contains(b.as_str()));
@@ -426,6 +471,50 @@ impl Hosted {
             );
         }
         changed
+    }
+}
+
+/// How often [`until_ended`] reads the state with nothing heard.
+const EVERY: Duration = Duration::from_secs(60);
+
+/// Blocks until the pull request of `branch` merged or closed, and says
+/// which (`pr <item> --wait`, ticket 0097): a worker in a chat of its own
+/// waits so for its merge, in its own background, and its chat's ending
+/// turn wakes the conductor. It journals nothing: that is the conductor's
+/// next look, on proof.
+pub fn until_ended(root: &Path, config: &Config, branch: &str) -> Result<String, String> {
+    let template = match &config.land.pr_state {
+        Some(t) if config.land.to == Target::PullRequest => t,
+        _ => {
+            return Err(
+                "shuyi-crew.ron names no `land.pr_state`, so nothing here can wait for a merge: \
+                 end without waiting, and the course's next `step` or `status` sees it"
+                    .to_owned(),
+            );
+        }
+    };
+    if !plain_branch(branch) {
+        return Err(format!("`{branch}` can't be given to `land.pr_state`"));
+    }
+    let mut hosted = Hosted::default();
+    let mut timed = true;
+    loop {
+        match state(root, template, branch, limit()) {
+            PrState::Merged => return Ok("merged".to_owned()),
+            PrState::Closed => return Ok("closed without merging".to_owned()),
+            PrState::Missing => {
+                return Err(format!(
+                    "`{branch}` has no pull request: open it, then wait again"
+                ));
+            }
+            PrState::Unknown(why) => {
+                hosted.say(format!("{branch}'s pull request wasn't read: {why}"));
+            }
+            PrState::Open => {}
+        }
+        hosted.last.insert(branch.to_owned(), PrState::Open);
+        hosted.listen_to(root, config, std::iter::once(branch), timed);
+        timed = !hosted.wait(root, config, Instant::now() + EVERY);
     }
 }
 
@@ -514,4 +603,19 @@ pub fn settle(
         Err(e) => notes.push(format!("the land lock wasn't looked at: {e}")),
     }
     Ok(notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A branch a shell reads as more than one word never reaches
+    /// `land.pr_wait`, whoever asks for it.
+    #[test]
+    fn a_branch_that_isnt_plain_is_given_to_no_command() {
+        let mut listener = Listener::default();
+        listener.listen(Path::new("."), "exit 0", "x;exit", true);
+        assert!(listener.child.is_none());
+        assert_eq!(listener.failed, 0);
+    }
 }

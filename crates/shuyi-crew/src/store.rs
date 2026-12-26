@@ -551,6 +551,10 @@ pub enum Kind {
         /// `--harness`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         harness: Option<String>,
+        /// Its workers are chats of their own (`course --chats`, ticket
+        /// 0097).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chats: bool,
     },
     /// Items the user added to the course in force (ticket 0120), each
     /// with every open item it waits on that the course didn't hold, and
@@ -650,6 +654,15 @@ pub enum Kind {
         item: String,
         /// The `start` event of the run.
         start: String,
+    },
+    /// The chat that works the open start `start` recorded where it does
+    /// (ticket 0097): `worktree`, a folder the app made, on the event's
+    /// branch. Read in the start's place from then on.
+    Adopted {
+        /// The `start` event of the run.
+        start: String,
+        /// The worktree's root.
+        worktree: String,
     },
     /// The user answered the question the worker of `start` asked (ticket
     /// 0089): its run is at work again.
@@ -1818,7 +1831,7 @@ impl Store {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        whole_lines(&bytes)
+        let mut events = whole_lines(&bytes)
             .enumerate()
             .map(|(i, line)| {
                 let event: Event = serde_json::from_slice(line)
@@ -1835,7 +1848,9 @@ impl Store {
                 }
                 Ok(event)
             })
-            .collect()
+            .collect::<Result<Vec<Event>, String>>()?;
+        crate::adopt::settle(&mut events);
+        Ok(events)
     }
 
     /// Every whole line of the journal as it was written, for `journal`:
@@ -3933,6 +3948,7 @@ mod tests {
                 worktree: None,
                 agents: None,
                 harness: None,
+                chats: false,
             },
             Kind::CourseEnded {},
             Kind::CourseAdded {
@@ -4018,6 +4034,10 @@ mod tests {
             Kind::Ask {
                 item: w(),
                 start: w(),
+            },
+            Kind::Adopted {
+                start: w(),
+                worktree: w(),
             },
             Kind::Answered {
                 item: w(),
@@ -4136,6 +4156,12 @@ mod tests {
         let w = || "w".to_owned();
         let samples = samples();
         assert_eq!(kinds.len(), samples.len(), "one $defs entry per kind");
+        let one_of = schema["oneOf"].as_array().map_or(&[][..], Vec::as_slice);
+        for name in kinds.keys() {
+            let to = format!("#/$defs/{name}");
+            let there = one_of.iter().any(|r| r["$ref"] == to.as_str());
+            assert!(there, "the root `oneOf` lacks `{name}`");
+        }
         for kind in samples {
             let value = serde_json::to_value(&kind).unwrap_or_else(|e| panic!("{e}"));
             let name = value["kind"].as_str().unwrap_or_else(|| panic!("no kind"));

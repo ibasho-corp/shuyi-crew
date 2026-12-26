@@ -82,8 +82,10 @@ import {
   asideName,
   asideNames,
   asksAutoUpdate,
+  asksHere,
   asksWords,
   atWork,
+  canMeet,
   bandColumns,
   bandRow,
   buildArgv,
@@ -100,6 +102,7 @@ import {
   hasChanged,
   hasPieces,
   hasSession,
+  heldWords,
   installArgv,
   isOlder,
   lastLine,
@@ -111,8 +114,10 @@ import {
   needsYou,
   nextAsking,
   oldLine,
+  ownFiles,
   ownsCrew,
   parseSnapshot,
+  peerNote,
   placeArgv,
   readFailureText,
   readingTime,
@@ -182,6 +187,7 @@ const refusal = atom({ plugin: 'shuyi-studio', key: 'refusal' } as const, null, 
 const unopened = atom({ plugin: 'shuyi-studio', key: 'unopened' } as const, null, { shape: 'unopened-1' })
 const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { shape: 'agents-1' })
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
+const heldPeers = atom({ plugin: 'shuyi-studio', key: 'heldPeers' } as const, [], { shape: 'heldPeers-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
 const isConductor = atom({ plugin: 'shuyi-studio', key: 'isConductor' } as const, false)
@@ -970,6 +976,43 @@ async function open($: any, run: Run, surface: string): Promise<string | null> {
   return line
 }
 
+/** This run's own files, once Crew said them, by its `item`: read once, as they are its footprint. */
+let mineFiles: { item: string; files: string[] } | null = null
+
+/** This run's own files (0097); null where Crew names none. */
+async function filesHere($: any, item: string): Promise<string[] | null> {
+  if (mineFiles?.item === item) return mineFiles.files
+  if (active === null) return null
+  try {
+    const ran = await $.process.run(['shuyi-crew', 'announce', item, '--json'], { cwd: active.root, timeoutMs: FILES_MS })
+    const files = ran.exitCode === 0 ? ownFiles(ran.stdout) : null
+    if (files !== null) mineFiles = { item, files }
+    return files
+  } catch {
+    return null
+  }
+}
+
+/** The longest a peer's message waits for this run's files: under a hook's time. */
+const FILES_MS = 6000
+
+/**
+ * Whether a peer's message can wait for this chat's next turn (0097): its
+ * run waits for the person, and the message says only that a peer landed or
+ * started on files that aren't this run's. In doubt it goes on, and wakes
+ * the chat as before.
+ */
+async function canHold($: any, text: string): Promise<boolean> {
+  const note = peerNote(text)
+  if (note === null || note.files === null) return false
+  if (!asksHere(await read($, snapshot))) await refresh($, true)
+  const now: Snapshot | null = await read($, snapshot)
+  if (!asksHere(now) || now?.me == null) return false
+  if (note.files.length === 0) return true
+  const ours = await filesHere($, now.me)
+  return ours !== null && !canMeet(note.files, ours)
+}
+
 /** Leaves the line under the map that says why the press on `run` opened nothing (0186), and with it the ring round its desk (0208); the line. */
 async function sayWhy($: any, run: Run): Promise<string> {
   const line = whyClosed(run)
@@ -1444,6 +1487,26 @@ export const register: Register = on => {
     )
     return notes.length === 0 ? dots : <Box flexDirection="column">{[dots, ...notes]}</Box>
   })
+
+  // A peer's message to a worker's chat that waits for the person (0097):
+  // one that asks nothing of it is kept for its next turn, so it takes no
+  // turn and the question stays the last thing in the chat.
+  on('session.receive', async ($, e, next) => {
+    if (active?.crew !== 'runs' || e.agentId !== undefined || e.origin?.kind !== 'peer') return next(e)
+    if (!(await canHold($, e.text))) return next(e)
+    await update($, heldPeers, (held: string[]) => [...held, e.text])
+    return { consumed: 'kept for the next turn, as this chat waits for its user' }
+  }).catch(($, e, next) => next(e))
+
+  // A prompt entered (0097): the messages kept go beside it.
+  on('prompt.submit', async ($, e, next) => {
+    // A command may never reach the model.
+    const held: string[] = active === null || e.command !== undefined ? [] : await read($, heldPeers)
+    if (held.length === 0) return next(e)
+    const done = await next({ ...e, context: [...(e.context ?? []), heldWords(held)] })
+    if (done.drop === undefined) await update($, heldPeers, (all: string[]) => all.slice(held.length))
+    return done
+  }).catch(($, e, next) => next(e))
 
   // The desktop knob's drop (0099): the stop it lands on, as the region
   // posts it. Plain data from code, so checked; a stop that isn't one, or

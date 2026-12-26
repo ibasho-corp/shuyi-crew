@@ -121,6 +121,8 @@ clock        backstop 0003: 412 of 500 tool calls
 - `kept`: the worktree of a start `step` made that no session works in
   now, and that still exists: an item that failed, was capped, is held
   by a blocking problem, or landed with a worktree git wouldn't remove.
+  One the app made for a chat is the app's to remove, so it isn't listed
+  once it landed (0097).
   Its disk use is counted (up to 200,000 entries; past that the size
   reads `at least`) and stands for ten minutes, kept in the store's
   `sizes.json` (0234), at most 6 rows, then a count of the
@@ -221,8 +223,9 @@ item's open start: the one `journal start <item> --session <handle>` or
 and when ([`live-state.md`](live-state.md), the `work-ticket` skill's
 step 2):
 
-- **A conductor**, for each worker it launches: its sub-agent tool's own
-  id (in Claude Code the Agent tool's `agentId`, the `id`
+- **A conductor**, for each worker it launches: in the Claude desktop
+  app the `local_…` id of the linked session it started (ticket 0097),
+  else its sub-agent tool's own id (in Claude Code the Agent tool's `agentId`, the `id`
   `$.agent.list()` gives), with `--session`, in the worker's worktree,
   once it has launched it; again for each worker it relaunches on an
   idle run.

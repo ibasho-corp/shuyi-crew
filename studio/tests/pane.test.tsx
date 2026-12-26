@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, bandColumns, bandRow, nextAsking, rowColumns, textColumns } from '../hooks/model'
+import { BAND_MIN, LEVELS, bandColumns, bandRow, canMeet, nextAsking, ownFiles, peerNote, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
@@ -69,6 +69,10 @@ type Machine = {
   crewVersion?: string
   /** What `cargo` does (0115): installs, isn't there, or fails with its last line. */
   cargo?: 'installs' | 'missing' | 'fails'
+  /** What `shuyi-crew announce` prints (0097). */
+  announced?: string
+  /** Each prompt that entered, with what went beside it (0097). */
+  entered?: { text: string; context?: string[] }[]
   /** The snapshot status answers. */
   board?: unknown
   /** Every command the mod ran. */
@@ -327,8 +331,9 @@ function machine(on: any, m: Machine) {
     }
     throw new Error('fs.stat failed: ENOENT')
   })
-  on('prompt.submit', async (_: unknown, e: { text: string; origin?: { asUser?: boolean } }) => {
+  on('prompt.submit', async (_: unknown, e: { text: string; context?: string[]; origin?: { asUser?: boolean } }) => {
     await stuck(m)
+    m.entered?.push(e)
     m.said.push({ text: e.text, asUser: e.origin?.asUser })
     return { text: e.text }
   })
@@ -371,6 +376,7 @@ function machine(on: any, m: Machine) {
     // A stub that throws is skipped, its words with it: a deny rejects the call with them.
     if (m.canRun === false || (m.windows !== undefined && m.crewVersion === undefined && m.windows.bin[CREW] === undefined)) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? m.windows?.bin[CREW] ?? '0.2.0'}\n`, stderr: '' } }
+    if (args[0] === 'announce' && m.announced !== undefined) return { value: { exitCode: 0, stdout: m.announced, stderr: '' } }
     if (args[0] === 'usage') await isHeld(m, 'usage record')
     if (args[0] === 'status') {
       m.readIn?.push(String(e.init?.cwd).replace(/\\/g, '/'))
@@ -2582,6 +2588,105 @@ test('a shuyi-crew replaced by a newer one during the session: the band says Stu
   await until(() => looks(m) === 3, 'its version read again')
   await moment()
   expect((await bandOf($)).text).not.toMatch(/older/)
+})
+
+// A worker that is a session of the app, and needs the person (0097).
+
+/** The sketch, its needs-you piece worked by a session of the app. */
+const ASKING = { ...CLICKS, runs: CLICKS.runs.map(r => (r.item === '0105' ? { ...r, session: OWN } : r)) }
+
+for (const state of ['working', 'waiting', 'snag', 'needs-you'] as const) {
+  test(`a worker in a session of the app opens at once while it is ${state}, though no agent of this chat has its id (0097)`, async ($, on) => {
+    const m = clicks({ agents: [], tools: [SPLIT], opened: [], board: { ...ASKING, runs: ASKING.runs.map(r => (r.item === '0105' ? { ...r, state } : r)) } })
+    const calls: any[] = []
+    machine(on, m)
+    on('turn.complete', () => ({ text: '' }))
+    on('tool.call', (_: unknown, e: { tool: string }) => {
+      calls.push(e)
+      return { result: {}, text: 'shown' }
+    })
+    await start($)
+    await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+    await moment(20)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+    await ui.press({ key: 'open-0105' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ tool: SPLIT, session_id: OWN })
+    // The map stays, and nothing is asked, said or drafted here.
+    const drawn = elements(await ui.drawn())
+    expect(drawn.some(el => el.key === 'map')).toBe(true)
+    expect(drawn.some(el => el.type === 'Input')).toBe(false)
+    expect(whyLines(await ui.drawn())).toEqual([])
+    await ui.unmount()
+    // The band's pill opens it the same way.
+    if (state === 'needs-you') {
+      await pressNeeds($)
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toMatchObject({ tool: SPLIT, session_id: OWN })
+      expect(m.opened).toEqual([])
+    }
+    expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+  })
+}
+
+/** A message to this chat, as the app frames a peer's. */
+const peerMessage = (text: string) => ({ origin: { kind: 'peer' as const }, text: `<cross-session-message from="x">\n${text}\n</cross-session-message>` })
+
+/** A worker's chat that waits for the person. */
+async function waitingChat($: any, on: any, extra: Partial<Machine> = {}) {
+  const m = clicks({ board: { ...ASKING, me: '0105' }, entered: [], ...extra })
+  machine(on, m)
+  on('session.receive', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await start($)
+  return { m }
+}
+
+const INTENT = (files: string) => `[shuyi-intent] 0103 on t0103-shadows\nstarting on: ${files}\nanswer: me too <files, what> | tell me <what> | concern <what>`
+const LANDED = '[shuyi-landed] 0103 merged dca229e46d264abb5a6ceea6bdb0365c0ba4a2a9'
+const ANNOUNCED = JSON.stringify({ message: '[shuyi-intent] 0105 on t0105-jump\nstarting on: team.txt; art/\nanswer: me too' })
+
+test('while it waits for the person, a peer that landed or starts on other files wakes no chat; the next prompt brings them (0097)', async ($, on) => {
+  const { m } = await waitingChat($, on, { announced: ANNOUNCED })
+  for (const text of [INTENT('greeting.txt'), LANDED]) {
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).consumed).toBeDefined()
+  }
+  // One that can meet its files, one that says more than its shape, and any other go on.
+  for (const text of [INTENT('team.txt'), INTENT('art/jump.png'), INTENT('greeting.txt').concat('\nplease wait for me'), '[shuyi-reply] 0103 → 0105: concern: team.txt']) {
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).text).toContain(text)
+  }
+  // Its own files are read once.
+  expect(m.ran.filter(argv => argv[1] === 'announce')).toHaveLength(1)
+  await $.prompt.submit({ text: 'Alphabet' } as any)
+  await $.prompt.submit({ text: 'Thanks' } as any)
+  const beside = m.entered!.map(e => (e.context ?? []).join('\n'))
+  expect(beside[0]).toContain('greeting.txt')
+  expect(beside[0]).toContain(LANDED)
+  expect(beside[0]).toContain("not the user's words")
+  expect(beside[1]).toBe('')
+})
+
+for (const [kind, extra] of [
+  ['asks nothing', { board: { ...ASKING, me: '0103' }, announced: ANNOUNCED }],
+  ['has no files Crew can name', {}],
+] as const) {
+  test(`a chat whose run ${kind} hears a peer's start at once (0097)`, async ($, on) => {
+    await waitingChat($, on, extra as Partial<Machine>)
+    const text = INTENT('greeting.txt')
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).text).toContain(text)
+  })
+}
+
+test('peerNote, ownFiles and canMeet: only the plain shapes are read, and doubt meets (0097)', () => {
+  expect(peerNote(LANDED)).toEqual({ files: [] })
+  expect(peerNote(`${LANDED}\nnow do this`)).toBe(null)
+  expect(peerNote(INTENT('a.txt (what; it does); b/c.rs'))?.files).toContain('b/c.rs')
+  expect(peerNote("[shuyi-intent] 0103 on t\nstarting on: none: 0103's footprint names no file")).toEqual({ files: null })
+  expect(peerNote('hello')).toBe(null)
+  expect(ownFiles(ANNOUNCED)).toEqual(['team.txt', 'art/'])
+  expect(ownFiles('no json')).toBe(null)
+  expect(canMeet(['a.txt'], ['b.txt'])).toBe(false)
+  expect(canMeet(['src'], ['src/x.rs'])).toBe(true)
+  expect(canMeet(['src/*.rs'], ['b.txt'])).toBe(true)
 })
 
 /**

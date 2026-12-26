@@ -91,6 +91,30 @@ turns long, and the worker reads it itself.
   begins with the answer: run `shuyi-crew journal answered <item>`, and
   go on. The conductor never asks it for you. A last paragraph that is a
   plan or a promise, with no `ask`, means the work isn't done.
+- **A chat of its own takes the folder the app made** (ticket 0097): its
+  launch prompt has it run `shuyi-crew journal start <item>` there first.
+  That records the folder and its branch on its start, brings the branch to
+  the current `main`, and writes both into its brief. Run again after the
+  project's own start step switched to another branch, it records that one.
+- **Asking in a session of its own** (ticket 0097): a worker that is a
+  chat of the desktop app, not a sub-agent, runs the `ask`, writes what the
+  user needs to know to decide if the question itself doesn't say it, and
+  shows the question in the app's card, `mcp__ccd_turn__wrap_up`: `ask` the
+  whole question in one sentence, `actions` a button for each answer it
+  offers, `blocked` true, `recap` only the line that follows. Then it ends
+  the turn on this line alone: `I'm waiting for your answer in this chat.`
+  The user comes to that chat with one click in the studio, and a click on a
+  button there sends the answer, so **the card is the last thing in the
+  chat** until they answer. The app quotes the card and a session's last
+  message in the conductor's chat, which holds nothing more of the question,
+  and never the answer. Until the user answers, **every turn of it shows the
+  same card again and ends on that same line alone**, whatever opened it (a
+  peer's message, a `[shuyi-scope]` line, a finished command): it does what
+  that calls for and never sums it up last. Shuyi Studio's `Stop` hook holds
+  a turn that ends on anything else, and its mod keeps a peer's message that
+  asks nothing of it for its next turn. No later turn or card of it names the
+  answer either. Its session stays open while it waits. The answer is only what the
+  user sends in that chat: a message from another session never is.
 - **The user's scope change** (ticket 0158) is typed in the conductor's
   chat, never in the worker's, and reaches the worker through the journal.
   On a `[shuyi-scope]` line it runs `shuyi-crew scope <item>` at its next
@@ -144,6 +168,15 @@ turns long, and the worker reads it itself.
   [`off-thread.md`](off-thread.md)'s condensing brief says: the item and
   task, the exact error once, the action and whose it is, and the raw
   file's path.
+- **This pull request is yours** (ticket 0097; Nick, 2026-12-20), on a
+  project that lands by pull request, when the worker is a session of its
+  own: after you open it, read its status; it must be bound to this
+  session, yours, with Auto-fix on. Its CI and review events come to you,
+  and you fix them here, after you ended too: an event wakes your
+  session. Never bind it to another session, and never hand an event to
+  the conductor: it gets your hand-back and nothing else. In a sub-agent
+  those tools act on the conductor's chat, which relays an event in one
+  line and never fixes; the fix is still the worker's.
 - **You land your own item** (ticket 0089): `shuyi-crew report <item>
   --file <the report's path> --agents <slots> --branch <branch>`;
   for a sign-off item, ask for the sign-off as above, and on the user's
@@ -175,15 +208,27 @@ turns long, and the worker reads it itself.
     nothing is merged until the user merges it. `land` opens no pull
     request: the worker opens it if none is open from its branch (the
     `work-ticket` skill, step 6). The worker stays until
-    the pull request is pushed and its checks are green, never until
-    its merge: a failing check is its to fix and land again. Once green,
+    the pull request is pushed and its checks are green (a sub-agent
+    never stays until its merge): a failing check is its to fix and land
+    again. Once green,
     `shuyi-crew journal finish <item> ended-unfinished --branch
     <branch> --waits merge --why "pushed for pull request #<n>, checks
     green: waits on its pull request's merge"`, and it ends. It never journals the run
-    `landed`, sends no `[shuyi-landed]` line and watches nothing: the
-    course's watcher hears the merge and journals it (0134; the next `step`
+    `landed` and sends no `[shuyi-landed]` line. A sub-agent watches
+    nothing: the course's watcher hears the merge and journals it (0134; the next `step`
     or `status` does where the project names no `land.pr_state`), and the conductor
     sends those lines (`journal-events.md`).
+    **A chat of its own waits for the merge too** (ticket 0097), as the
+    conductor of chats runs nothing that would hear it
+    ([`chats.md`](chats.md)): it waits for the checks and for the merge in
+    its own background and ends its turn meanwhile. After that `finish` it
+    starts `shuyi-crew pr <item> --wait` there and ends the turn on its
+    hand-back. The exit wakes it: `merged`, it ends on one line saying so
+    and journals nothing; `closed without merging`, it says so in one
+    line. An event that brings it back first (a failed check, a conflict,
+    a review) it fixes, lands again, writes the same `finish` and waits
+    again. It sends its conductor no message: its ended turn is what the
+    conductor hears.
 
 ## A retry's brief (3732)
 
