@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: todo
+status: done
 blocked_by: ["0185", "0211"]
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 0212 — A merge sends a waiting item round again only where its checks depend on it
@@ -114,27 +114,27 @@ None.
 
 ## Acceptance criteria
 
-- [ ] Of three green pull requests, one merges; one of the others
+- [x] Of three green pull requests, one merges; one of the others
       changed a file it changed (a clean merge), the last shares none:
       the one that shares a file is `needs a fix: take in the base`, naming the file, and
       offered by `step`; the last is `ready` with 0185's note, and no
       command is run for it.
-- [ ] A merge that changed a `rerun_on` path sends each waiting item
+- [x] A merge that changed a `rerun_on` path sends each waiting item
       round again; an empty list, none by that rule.
-- [ ] A conflict is offered the same way.
-- [ ] After the item's `land`, its verdict no longer names that merge.
-- [ ] A commit that isn't there gives `waiting`, never `ready`.
-- [ ] `check` refuses `rerun_on` without `host_checks`.
-- [ ] Two `land`s started together never run the project's commands at
+- [x] A conflict is offered the same way.
+- [x] After the item's `land`, its verdict no longer names that merge.
+- [x] A commit that isn't there gives `waiting`, never `ready`.
+- [x] `check` refuses `rerun_on` without `host_checks`.
+- [x] Two `land`s started together never run the project's commands at
       the same time with one slot, and do with two; both push. A killed
       holder frees its slot.
-- [ ] A `land` past `--wait` for a slot exits 3, changes nothing and
+- [x] A `land` past `--wait` for a slot exits 3, changes nothing and
       names `--detach`; a detached one waits and pushes.
-- [ ] Without `host_checks`, a queued `land` by pull request names the
+- [x] Without `host_checks`, a queued `land` by pull request names the
       field, and nothing else of the queue changes.
-- [ ] `xtask/tests/skills.rs` fails, naming the file and 0212, when the
+- [x] `xtask/tests/skills.rs` fails, naming the file and 0212, when the
       conduct skill's sentence is taken out.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -146,7 +146,35 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect, notes for Nick, and always a
-`Follow-ups:` line naming the tickets it leaves or saying `Follow-ups:
-none`.)*
+**Done.** `rerun.rs` is the test on paths; `ready.rs` asks it of each
+`ready` where items land side by side; `step` offers the run, its line the
+reason in `ended` and in the worker's brief; `land` has the slot.
+
+**Choices a reader wouldn't expect:**
+
+- **`land` run again leaves a green branch as pushed.** It took `main` in
+  each time `main` had moved, which restarted the checks this ticket keeps
+  (0131's worker saw it). Now it does only when the pull request isn't
+  `ready`, or in any doubt: a commit not pushed, a check still running or
+  failed, a draft, a conflict, no answer. `land.merge` asks the same
+  question right before it merges, and holds with exit 3 when a merge came
+  between.
+- **A conflict is git's answer**, a merge in memory, not a word read out of
+  the project's reason: a `needs a fix` for a failed check isn't offered.
+- **The commits are fetched by their ids when they aren't here**, moving no
+  ref; `waiting` is for when that fails too.
+- **The line of a pull request has one new optional field, `again`**, in
+  the journal's `pull-requests` event and in `step`'s answer.
+- **A slot is held a step at a time**, so the ids guard and the fetches
+  between two steps hold none; `--wait` bounds all of a landing's waits for
+  one together.
+- `plan` alone doesn't ask the host about pull requests, so it still lists
+  such a run as waiting; `step` offers it.
+
+**For a session at work when this merges:** `main`'s `shuyi-crew.ron` has a
+field an older build doesn't know, so its `land` refuses it until the
+branch has merged `origin/main` and run `cargo xtask crew`.
+
+**Notes for Nick:** none.
+
+Follow-ups: none

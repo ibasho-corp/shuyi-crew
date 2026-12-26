@@ -613,7 +613,8 @@
               "pr": { "type": "string", "description": "`#<n>`, when the host listed it." },
               "verdict": { "enum": ["ready", "waiting", "needs a fix"] },
               "line": { "type": "string", "maxLength": 300, "description": "As `shuyi-crew pr` prints it." },
-              "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." }
+              "settling": { "type": "boolean", "description": "It waits only for the host to work out whether it merges; its settled answer is one more event." },
+              "again": { "type": "boolean", "description": "It needs the base taken in and its checks run again, for a conflict or a merge its checks depend on (ticket 0212)." }
             }
           }
         }

@@ -205,6 +205,20 @@ pub fn wave(
     usage: Option<&Path>,
     over: Option<&BTreeSet<String>>,
 ) -> Result<Planned, String> {
+    wave_again(root, config, agents, usage, over, &BTreeMap::new())
+}
+
+/// [`wave`], offering the runs whose start is in `again` too, each with why, where items
+/// land side by side: their pull request needs the base taken in (ticket
+/// 0212). Each is in `over` as well, since it waits no longer.
+pub fn wave_again(
+    root: &Path,
+    config: &Config,
+    agents: Option<u32>,
+    usage: Option<&Path>,
+    over: Option<&BTreeSet<String>>,
+    again: &BTreeMap<String, String>,
+) -> Result<Planned, String> {
     let none_over = BTreeSet::new();
     let ended = over.unwrap_or(&none_over);
     let commands = &config.commands;
@@ -266,7 +280,7 @@ pub fn wave(
     };
     let held = sources.held();
     let (turns, beside) = if config.land.side_by_side() {
-        let queue = waiting::left_to_land(&events, &held);
+        let queue = waiting::left_to_land(&events, &held, again);
         let mut runs = live.clone();
         runs.extend(left_runs(root, &queue)?);
         let (turns, mut runs) = sources.turns(queue.clone(), runs, usize::MAX);

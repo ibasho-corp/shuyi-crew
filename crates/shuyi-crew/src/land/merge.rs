@@ -41,6 +41,9 @@ enum Hold {
     Waits(String),
     /// Its checks have not ended: `land` runs again then (exit 3).
     Pending(String),
+    /// Its checks depend on what merged since: `land` run again takes the
+    /// base in, and they run again (exit 3, ticket 0212).
+    Behind(String),
     /// Another landing merges: the refusal's text, its `land-queued`
     /// written (exit 3).
     Queued(String),
@@ -219,6 +222,13 @@ impl Lander<'_> {
                     "{item} is pushed, and not merged yet: {why}\nrun `shuyi-crew land {item}` again when its pull request's checks have ended"
                 )));
             }
+            Some(Hold::Behind(why)) => {
+                self.merge_held(&why);
+                self.unlock("merge held");
+                return Err(refusal::text(&format!(
+                    "{item} is pushed, and not merged: {why}\nrun `shuyi-crew land {item}` again: it takes the base in, and its checks run again"
+                )));
+            }
             None => {}
         }
         match self.merge_now(&line) {
@@ -276,7 +286,10 @@ impl Lander<'_> {
             );
         }
         let head = self.at.clone().unwrap_or_default();
-        if changes_config(self.root, &self.onto, &head)? {
+        // From where it left `main`: it may be as pushed, on an older one
+        // (ticket 0212).
+        let fork = self.known.merge_base(self.root, &self.onto, &head)?;
+        if changes_config(self.root, &fork, &head)? {
             return waits(format!(
                 "it changes `{}`, which says what every landing runs: the user merges it",
                 config::FILE
@@ -307,6 +320,7 @@ impl Lander<'_> {
         match ready::now(self.root, &self.config, &self.branch) {
             Ready::Yes => {}
             Ready::Pending(why) => return Ok(Some(Hold::Pending(why))),
+            Ready::Behind(why) => return Ok(Some(Hold::Behind(why))),
             Ready::No(why) => return waits(why),
         }
         // What was found ready is what this landing pushed and judged,

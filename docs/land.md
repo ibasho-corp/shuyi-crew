@@ -52,7 +52,22 @@ open:
   again: exit 0 too, and its last line says so;
 - it never reads `refs/shuyi-crew/land` but to let go of a record its
   own item left there, from before the project landed so
-  (`land-released`, `side by side`).
+  (`land-released`, `side by side`);
+- **run again after `<main>` moved, it leaves a green branch as pushed**
+  (ticket 0212): when `origin` has the branch as it is and its pull
+  request is `ready` by `land.pr_ready` and by *What merged since*
+  ([`shuyi-crew-ron.md`](shuyi-crew-ron.md)), a push would only run the
+  same checks again. In any doubt `<main>` comes in: a commit not pushed
+  yet, a check that failed or still runs, a conflict, a draft, a file both
+  changed, or no answer;
+- **the work on this machine takes a slot** (ticket 0212): the project's
+  steps, `land.checks`, and a push that runs a pre-push hook. A clone has
+  `land.local_at_once` of them, 1 by default, each a file the system
+  locks (`land-slot-<n>.lock` in the store), so a landing that dies frees
+  its own. Fetches, merges and the guard of reserved ids take none. With
+  every slot taken, `land` waits, saying whose they are, for `--wait` in
+  all (480 s by default here); past it the branch is put back and it exits
+  3, its last line naming `land --detach`, which waits until its turn.
 
 Nobody is queued: a run that ended `--waits lock` (an older session's) is
 offered by `step`, `plan`, `status` and `course` as one to resume, all of
@@ -533,8 +548,10 @@ queues this one, exit 3, or for `--wait` at most.
 
 **No other order.** `land` waits on no other pull request. An agreed order
 is a draft, which it never merges. Side by side, a `land` run again after
-`main` moved takes `main` in and pushes, so the host checks it again;
-ticket 0212 is to spare that where the checks don't depend on it.
+`main` moved merges a green pull request as it is, unless its checks
+depend on what merged (*Side by side*). Then nothing is merged: it takes
+`main` in and pushes, and the host checks it again. A merge that comes
+between the push and the question holds it the same way, exit 3.
 
 A project without `land.merge` runs none of this.
 

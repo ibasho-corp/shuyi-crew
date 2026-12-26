@@ -83,7 +83,7 @@ fn limit(args: &[&str], has_hook: impl FnOnce() -> bool) -> Limit {
 /// Whether a push from `dir` runs a pre-push hook, by git's own answer:
 /// `git hook list`, or, for a git without it, the file where git says its
 /// hooks are (`core.hooksPath` counts). When git can't say, it may.
-fn pre_push_hook(dir: &Path) -> bool {
+pub fn pre_push_hook(dir: &Path) -> bool {
     match run(dir, &["hook", "list", "pre-push"]).map(|o| o.status.code()) {
         Ok(Some(0)) => return true,
         Ok(Some(1)) => return false,
