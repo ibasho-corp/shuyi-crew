@@ -416,6 +416,11 @@ fn queued(dir: &Path, item: &str, flags: &[&str]) -> String {
     // Without `--wait`, it never waits: a `land` that waits for the lock
     // says so, and its refusal names its `--wait`. Read from what it says,
     // not a clock, which a loaded machine's slow git fails (ticket 0070).
+    // On a pull request, it names the field that ends the queue (0212).
+    let by_pull_request = read(dir, "shuyi-crew.ron").contains("to: PullRequest");
+    if err.contains("the land lock is held by") {
+        assert_eq!(err.contains("`land.host_checks: true`"), by_pull_request);
+    }
     if !flags.contains(&"--wait") {
         assert!(!err.contains("waiting for the land lock"), "{err}");
         assert!(!err.contains("its `--wait`"), "{err}");
@@ -4508,4 +4513,186 @@ fn a_merge_side_by_side_waits_for_another_that_holds_the_lock() {
     assert!(stderr(&out).contains("0001 is queued"), "{out:?}");
     assert_eq!(host.merges(), 0);
     assert_eq!(land_commit(&one).as_deref(), Some(lock.as_str()));
+}
+
+// ---- After a merge, and the slot for local work (ticket 0212) --------------
+
+/// `main` moves on `origin` by a commit named `subject` that writes `file`,
+/// with the branch's own text when it has one, so git merges the two, as a
+/// merge there moves it; `clone` stays on its branch.
+fn main_moves(clone: &Path, file: &str, subject: &str) {
+    let branch = git(clone, &["branch", "--show-current"]);
+    let text = fs::read_to_string(clone.join(file)).unwrap_or_else(|_| "a\n".to_owned());
+    git(clone, &["fetch", "--quiet", "origin"]);
+    git(clone, &["switch", "--quiet", "--detach", "origin/main"]);
+    let path = clone.join(file);
+    let folder = path.parent().unwrap_or(clone);
+    fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+    commit_file(clone, file, &text);
+    git(
+        clone,
+        &["commit", "--quiet", "--amend", "--message", subject],
+    );
+    git(
+        clone,
+        &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
+    );
+    git(clone, &["switch", "--quiet", &branch]);
+}
+
+/// Guard of ticket 0212: `land` run again on a green pull request after
+/// `main` moved leaves it as pushed, its checks kept, where they depend on
+/// nothing that changed; it takes `main` in, for new checks, in any doubt.
+#[test]
+fn a_green_pull_request_is_pushed_again_only_where_its_checks_depend_on_the_merge() {
+    let (one, host) = merging("rerun/again", SIDE_BY_SIDE, false);
+    let pushed = || {
+        let out = crew(&one, &["land", "0001"]);
+        assert!(out.status.success(), "{out:?}");
+        git(&one, &["fetch", "--quiet", "origin"]);
+        let head = git(&one, &["rev-parse", "origin/a"]);
+        assert_eq!(head, git(&one, &["rev-parse", "HEAD"]));
+        (head, stderr(&out))
+    };
+    let (first, _) = pushed();
+    main_moves(&one, "apart.txt", "apart (#7)");
+    let (head, said) = pushed();
+    assert_eq!(head, first, "{said}");
+    assert!(said.contains("it stays as pushed"), "{said}");
+
+    // Its checks still run, failed, or can't be read: `main` comes in.
+    for (n, says) in ["pending x", "not-ready x", "sure"].into_iter().enumerate() {
+        host.set("ready", says);
+        let before = git(&one, &["rev-parse", "HEAD"]);
+        main_moves(&one, &format!("apart-{n}.txt"), "apart");
+        let (head, said) = pushed();
+        assert_ne!(head, before, "{says}: {said}");
+        assert!(descends(&one, "origin/main", &head), "{says}");
+    }
+
+    // A file both changed, though git merges it.
+    host.set("ready", "ready");
+    let before = git(&one, &["rev-parse", "HEAD"]);
+    main_moves(&one, "notes/a", "theirs (#8)");
+    let (head, said) = pushed();
+    assert_ne!(head, before, "{said}");
+    assert!(descends(&one, "origin/main", &head));
+}
+
+/// A merge between `land`'s push and its own merge that changed a file the
+/// item changed: it isn't merged on those checks, and `land` run again
+/// takes it in and merges.
+#[test]
+fn land_never_merges_on_checks_a_merge_made_too_old() {
+    let (one, host) = merging("rerun/behind", SIDE_BY_SIDE, true);
+    let dir = host.0.to_string_lossy().replace('\\', "/");
+    let script = format!(
+        "if [ ! -e '{dir}/once' ]; then\n\
+         touch '{dir}/once'\n\
+         new=$(git commit-tree \"$1^{{tree}}\" -p origin/main -m 'theirs (#9)') &&\n\
+         git push --quiet --no-verify origin \"$new:refs/heads/main\"\n\
+         fi\n\
+         cat '{dir}/ready'\n"
+    );
+    fs::write(host.0.join("ready.sh"), script).unwrap_or_else(|e| panic!("{e}"));
+    let why = "take in the base: #9 changed notes/a, which its checks depend on";
+    let out = merge_held(&one, &host, "0001", 3, why);
+    let last = "run `shuyi-crew land 0001` again: it takes the base in, and its checks run again";
+    assert!(stderr(&out).trim_end().ends_with(last), "{out:?}");
+    assert_eq!(land_commit(&one), None);
+    ok(&one, &["land", "0001"]);
+    assert_eq!(host.merges(), 1);
+}
+
+/// A clone whose landings run `land.checks` alone, `slots` at once, with
+/// item 0001 on its branch `a`, and a worktree of it with 0002 on `b`.
+fn two_in_one_clone(name: &str, slots: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let to = format!(
+        "{SIDE_BY_SIDE}{slots}, checks: Some({:?})",
+        step("checks", "")
+    );
+    let (origin, one, _two) = clones_to(name, &to, None);
+    let kept: Vec<String> = read(&one, "shuyi-crew.ron")
+        .lines()
+        .filter(|l| !l.contains("renumber: ") && !l.contains("bless: "))
+        .map(str::to_owned)
+        .collect();
+    commit_file(&one, "shuyi-crew.ron", &(kept.join("\n") + "\n"));
+    git(&one, &["push", "--quiet", "origin", "main"]);
+    let b = worktree(&one, "b");
+    commit_file(&b, "b.txt", "b\n");
+    git(&one, &["switch", "--quiet", "-c", "a"]);
+    commit_file(&one, "a.txt", "a\n");
+    (origin, one, b)
+}
+
+/// Waits until `item` has the first slot of `clone`: its checks run.
+fn has_slot(clone: &Path, item: &str) {
+    let holder = clone.join(".git/shuyi-crew/land-slot-1.holder");
+    let end = Instant::now() + Duration::from_secs(120);
+    while !fs::read_to_string(&holder).is_ok_and(|t| t.contains(item)) {
+        assert!(Instant::now() < end, "{item} got no slot");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn landings_of_one_clone_run_its_commands_one_at_a_time() {
+    let (origin, one, b) = two_in_one_clone("slot/one", "");
+    let go = one.with_file_name("go");
+    let first = spawn(&one, &["land", "0001"], Some(&go));
+    has_slot(&one, "0001");
+
+    // Past its wait it is queued, and the branch is as it was.
+    let before = git(&b, &["rev-parse", "HEAD"]);
+    let out = crew(&b, &["land", "0002", "--wait", "1"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = stderr(&out);
+    assert!(err.contains("0002 is queued at checks"), "{err}");
+    assert!(err.contains("0001 (`a`)"), "{err}");
+    let last = err.trim_end().lines().last().unwrap_or_default();
+    assert!(last.contains("`shuyi-crew land 0002 --detach`"), "{err}");
+    assert_eq!(git(&b, &["rev-parse", "HEAD"]), before);
+    assert_eq!(git(&b, &["status", "--porcelain"]), "");
+    assert_eq!(git(&origin, &["branch", "--list", "b"]), "");
+
+    // Detached, it waits for its turn, and pushes.
+    let said = ok(&b, &["land", "0002", "--every", "1", "--detach"]);
+    assert!(said.starts_with("detached E"), "{said}");
+    wait_for(&one, |e| {
+        is(e, "land-step", "0002", "step", "rebase") && e["ok"] == true
+    });
+    assert_eq!(of_kind(&one, "detached-finish", "0002").len(), 0);
+    fs::write(&go, "").unwrap_or_else(|e| panic!("{e}"));
+    let out = finish(first);
+    assert!(out.status.success(), "{out:?}");
+    wait_for(&one, |e| e["kind"] == "detached-finish");
+    let finished = of_kind(&one, "detached-finish", "0002");
+    assert_eq!(finished[0]["code"], 0, "{finished:#?}");
+    for name in ["a", "b"] {
+        assert_ne!(git(&origin, &["branch", "--list", name]), "", "{name}");
+    }
+}
+
+#[test]
+fn two_slots_let_two_landings_work_and_a_killed_one_frees_its_own() {
+    let (origin, one, b) = two_in_one_clone("slot/two", ", local_at_once: 2");
+    let never = one.with_file_name("never");
+    let first = spawn(&one, &["land", "0001"], Some(&never));
+    has_slot(&one, "0001");
+    ok(&b, &["land", "0002", "--wait", "1"]);
+    assert_ne!(git(&origin, &["branch", "--list", "b"]), "");
+    fs::write(&never, "").unwrap_or_else(|e| panic!("{e}"));
+    assert!(finish(first).status.success());
+
+    let (origin, one, b) = two_in_one_clone("slot/killed", "");
+    let never = one.with_file_name("never");
+    let mut first = spawn(&one, &["land", "0001"], Some(&never));
+    has_slot(&one, "0001");
+    first.kill().unwrap_or_else(|e| panic!("{e}"));
+    first.wait().unwrap_or_else(|e| panic!("{e}"));
+    ok(&b, &["land", "0002", "--wait", "1"]);
+    assert_ne!(git(&origin, &["branch", "--list", "b"]), "");
+    // The step it left behind ends too.
+    fs::write(&never, "").unwrap_or_else(|e| panic!("{e}"));
 }

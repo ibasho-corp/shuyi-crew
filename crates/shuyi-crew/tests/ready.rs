@@ -487,3 +487,84 @@ fn valid(command: &str, answer: &Value) {
         .collect();
     assert!(errors.is_empty(), "{errors:#?}\n{answer}");
 }
+
+/// The item's branch pushed with `file`, as its pull request's head.
+fn push_item(p: &Project, item: &str, file: &str) {
+    let at = worktree(&p.dir, item);
+    write(&at, file, "mine\n");
+    git(&at, &["add", "."]);
+    git(&at, &["commit", "--quiet", "-m", item]);
+    git(&at, &["push", "--quiet", "origin", &branch(item)]);
+}
+
+/// The base changes `file` on `origin`, by a squash of `subject`.
+fn merge_on_base(p: &Project, file: &str, subject: &str) {
+    write(&p.dir, file, "mine\n");
+    git(&p.dir, &["add", file]);
+    git(&p.dir, &["commit", "--quiet", "-m", subject]);
+    git(&p.dir, &["push", "--quiet", "origin", "main"]);
+}
+
+/// Ticket 0212: of two green pull requests, a merge sends round again the
+/// one it shares a file with, and leaves the other its old checks, its line
+/// the project's word for word; a path of `land.rerun_on` sends both.
+#[test]
+fn a_merge_sends_round_again_only_what_its_checks_depend_on() {
+    let note = "no conflict; its checks ran before #170 merged and did not run again";
+    let start = |name: &str, more: &str| {
+        let land = format!("host_checks: true, {more}pr_ready: Some({FROM_FILE:?})");
+        let p = project(name, &land);
+        for (item, file) in [("0001", "shared"), ("0002", "own")] {
+            push_item(&p, item, file);
+            p.hand_back(item);
+            p.says(item, &format!("ready {note}"));
+        }
+        p
+    };
+    let ready = |n: &str| format!("{n}: ready, {note}");
+    let p = start("rerun", "rerun_on: [\"lock\", \"ci/*\"], ");
+    assert_eq!(p.pr("0001"), ready("0001 #159"));
+    merge_on_base(&p, "shared", "Theirs (#170)");
+    let again = "needs a fix: take in the base: #170 changed shared, which its checks depend on";
+    assert_eq!(p.pr("0001"), format!("0001 #159: {again}"));
+    assert_eq!(p.pr("0002"), ready("0002 #161"));
+
+    // Taken in, it no longer names that merge.
+    let at = worktree(&p.dir, "0001");
+    git(&at, &["merge", "--quiet", "--no-edit", "main"]);
+    git(&at, &["push", "--quiet", "origin", &branch("0001")]);
+    assert_eq!(p.pr("0001"), ready("0001 #159"));
+
+    merge_on_base(&p, "lock", "Bump (#171)");
+    for (item, n) in RUNS {
+        let want = format!(
+            "{item} #{n}: needs a fix: take in the base: #171 changed lock, which its checks depend on"
+        );
+        assert_eq!(p.pr(item), want);
+    }
+    // One that isn't ready keeps the project's own words.
+    p.says("0002", "pending 2 checks run");
+    assert_eq!(p.pr("0002"), "0002 #161: waiting: 2 checks run");
+
+    // No list, no such rule.
+    let p = start("rerun-no-list", "");
+    merge_on_base(&p, "lock", "Bump (#171)");
+    assert_eq!(p.pr("0001"), ready("0001 #159"));
+}
+
+/// Ticket 0212: a branch or a base that can't be read is never `ready`.
+#[test]
+fn what_merged_that_cant_be_read_waits() {
+    let land = format!("host_checks: true, pr_ready: Some({FROM_FILE:?})");
+    let p = project("rerun-unread", &land);
+    p.hand_back("0001");
+    let said = p.pr("0001");
+    assert!(
+        said.starts_with("0001 #159: waiting: whether its checks depend on what merged since"),
+        "{said}"
+    );
+    assert!(
+        said.contains("origin has no `refs/heads/t0001-x`"),
+        "{said}"
+    );
+}

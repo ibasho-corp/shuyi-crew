@@ -114,6 +114,9 @@ const CHAIN: &str = "the app starts the next chats only on its own notice, ticke
 /// Why finished items never wait for another's pull request.
 const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
 
+/// Why a merge sends no item round again but on its own line.
+const ROUND_AGAIN: &str = "a merge restarts only the checks that depend on it, ticket 0212,";
+
 /// Why the limit on a stress run is kept.
 const STRESS: &str = "Nick's stress-run rule, ticket 0231,";
 
@@ -134,6 +137,12 @@ const PHRASES: &[(&str, &str, &str)] = &[
         CONDUCT,
         "Finished items run their CI side by side: never hold a finished item back for another's          pull request",
         SIDE_BY_SIDE,
+    ),
+    (
+        CONDUCT,
+        "**A merge sends an item round again only on its line `needs a fix: take in the base`, \
+         or a conflict, never by your own reading of what merged** (ticket 0212)",
+        ROUND_AGAIN,
     ),
     (
         ANNOUNCE_STEP,
@@ -752,6 +761,27 @@ fn a_rule_of_0211_removed_is_named_with_its_file_and_the_ticket() {
         for part in [*file, *phrase, "0211"] {
             assert!(found[0].contains(part), "{part} not in {}", found[0]);
         }
+    }
+}
+
+/// Ticket 0212's sentence, taken out of the conduct skill, is named with
+/// the file and the ticket.
+#[test]
+fn the_round_again_rule_removed_is_named_with_its_file_and_0212() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let kept: Vec<_> = PHRASES
+        .iter()
+        .filter(|(_, _, w)| *w == ROUND_AGAIN)
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let (file, phrase, why) = kept[0];
+    let text =
+        fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file} can't be read: {e}"));
+    let without = squash(&text).replace(&squash(phrase), "");
+    let found = missing(file, &without, &[(phrase, why)]);
+    assert_eq!(found.len(), 1, "{file}");
+    for part in [*file, "0212"] {
+        assert!(found[0].contains(part), "{part} not in {}", found[0]);
     }
 }
 

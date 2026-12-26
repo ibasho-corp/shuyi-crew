@@ -352,8 +352,9 @@ degrades to the CLI's own check, never to no check.
      session `ended`: resume it once, as the journal-event table says,
      and its row is the launch into its open start. A finished run whose
      turn at the land lock came (every one queued for it at once, with
-     `land.host_checks`), or whose pull request closed unmerged,
-     is one too (ticket 0195). **Record the handle after a message as
+     `land.host_checks`), whose pull request closed unmerged, or needs the
+     base taken in (`ended` is then its line, ticket 0212), is one too
+     (ticket 0195). **Record the handle after a message as
      after a launch** (ticket 0186): a message resumes the ended worker
      under its own id, and nothing journals it, so give the same
      `--handle <item>=<handle>` again in the handles' call; without it
@@ -463,6 +464,10 @@ degrades to the CLI's own check, never to no check.
    as it is reported and only the merge keeps an order; without that
    field, `land`'s own queue lands them one at a time, and you add no
    other wait.
+   **A merge sends an item round again only on its line `needs a fix: take
+   in the base`, or a conflict, never by your own reading of what merged**
+   (ticket 0212). The step offers that run under `resume`; every other
+   item keeps its checks, and nothing runs for it.
    **A landing longer than a call** (ticket 0142): where the harness
    ends a long call and doesn't say when a background one exits
    (`harnesses.ron`, the longest foreground call and the notice on a
