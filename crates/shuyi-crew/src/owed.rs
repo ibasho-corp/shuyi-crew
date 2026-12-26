@@ -234,11 +234,23 @@ fn is_due(events: &[Event], at: usize, due: &str, over: bool) -> bool {
     let since = &events[at + 1..];
     match due {
         "next-message" => true,
-        "course-end" => over || since.iter().any(|e| matches!(e.kind, Kind::CourseEnded {})),
+        "course-end" => over || (at + 1..events.len()).any(|i| ends_a_course(events, i)),
         "after-compaction" => since.iter().any(|e| compacts(e, &events[at])),
         _ => due.strip_prefix("after:").is_some_and(|item| {
             has_landed(&events[..at], item) || since.iter().any(|e| lands(e, item))
         }),
+    }
+}
+
+/// Whether the event at `at` shows that a course came to its end: the user
+/// ended it, or set another once each of its items had landed. A course set
+/// again while one of them hasn't is the same work with another goal.
+fn ends_a_course(events: &[Event], at: usize) -> bool {
+    match events[at].kind {
+        Kind::CourseEnded {} => true,
+        Kind::Course { .. } => crate::course::now(&events[..at])
+            .is_some_and(|c| c.items.iter().all(|i| has_landed(&events[..at], i))),
+        _ => false,
     }
 }
 
@@ -271,7 +283,10 @@ pub fn comes_due_at(events: &[Event], event: &Event) -> bool {
     let Some(at) = events.iter().position(|e| e.id == event.id) else {
         return false;
     };
-    !open_starts(events).iter().any(|s| compacts(event, s))
+    // As it was then: a worker that has landed since was one all the same.
+    !open_starts(&events[..at])
+        .iter()
+        .any(|s| compacts(event, s))
         && open(events).any(|(i, owed)| {
             i < at
                 && matches!(&owed.kind, Kind::Owed { due, .. } if due == "after-compaction")
@@ -457,6 +472,29 @@ mod tests {
         }
     }
 
+    /// Once a course's items have landed its end has come, and a new course
+    /// doesn't take that back; the same course set again isn't its end.
+    #[test]
+    fn a_new_course_after_the_end_keeps_the_line_due() {
+        let course = |item: &str| -> Kind {
+            serde_json::from_value(serde_json::json!({
+                "kind": "course", "goal": item, "items": [item], "fill": false,
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let end = || owed("course-end");
+        let landed = finish("0001", "landed");
+        assert_eq!(
+            due(vec![course("0001"), end(), landed, course("0002")], false),
+            [true]
+        );
+        assert_eq!(
+            due(vec![course("0001"), end(), course("0001")], false),
+            [false]
+        );
+        assert_eq!(due(vec![end(), course("0001")], false), [false]);
+    }
+
     #[test]
     fn the_due_ones_come_first() {
         let events = journal(vec![owed("course-end"), owed("next-message")]);
@@ -493,6 +531,16 @@ mod tests {
         assert_eq!(
             wakes(vec![owed("after-compaction"), compacted("main"), kept]),
             none
+        );
+        assert_eq!(
+            wakes(vec![
+                start("0001"),
+                owed("after-compaction"),
+                compacted("main"),
+                finish("0001", "landed")
+            ]),
+            none,
+            "nor is it once the worker has landed"
         );
         assert_eq!(
             wakes(vec![

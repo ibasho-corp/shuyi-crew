@@ -537,6 +537,9 @@ pub fn rows_file(store: &Store, answer: &StepV1) -> Result<String, String> {
     ))
 }
 
+/// The room the count of what is owed always has in the step's prose.
+const OWED_COUNT_BYTES: usize = 120;
+
 /// The step's prose (ticket 0122): where its whole answer is, then a line
 /// for each launch (its model, its effort and its one-line prompt, to send as it is),
 /// each run to resume or launch again, and each other row; past the prose
@@ -554,17 +557,21 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             crate::prose::short(&items.join(", "), 1000)
         )]
     });
-    // What is owed is never lost in the rows' count (ticket 0136).
+    let mut lines = [rows_prose(answer, rows), landed, prs].concat();
+    // What is owed (ticket 0136) takes the room they leave, or is a count.
+    let used: usize = lines.iter().map(|l| l.len() + 1).sum();
+    let left = crate::prose::limit()
+        .saturating_sub(used)
+        .max(OWED_COUNT_BYTES);
     let owed = answer.owed.iter().map(crate::owed::line).collect();
-    let owed = crate::prose::bounded(owed, || {
+    lines.extend(crate::prose::bounded_in(owed, left, || {
         vec![format!(
-            "{} promises are due: `shuyi-crew status` has each",
-            answer.owed.len()
+            "{} promises are open, {} of them due: `shuyi-crew status` has each",
+            answer.owed.len(),
+            answer.owed.iter().filter(|o| o.is_due).count()
         )]
-    });
-    [rows_prose(answer, rows), landed, prs, owed]
-        .concat()
-        .join("\n")
+    }));
+    lines.join("\n")
 }
 
 /// [`prose`]'s lines but the landings', the pull requests' and what is
@@ -933,23 +940,19 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     if !args.answered {
         answer.prs = crate::ready::lines(root, config, &events);
     }
-    still_open(&mut answer, config, &planned.plan, &events);
+    still_open(&mut answer, config, &planned, &events);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
 }
 
-/// Adds what is still open to `answer`: the detached steps, and what is
-/// owed and due (ticket 0136), or all of it once nothing is left to run.
-fn still_open(
-    answer: &mut StepV1,
-    config: &Config,
-    plan: &shuyi_crew_plan::Plan,
-    events: &[Event],
-) {
+/// Adds what is still open to `answer`: the detached steps among `events`,
+/// and what is owed and due (ticket 0136), or all of it once nothing is left
+/// to run, read from the journal `planned` was made of.
+fn still_open(answer: &mut StepV1, config: &Config, planned: &plan::Planned, events: &[Event]) {
     answer.detached = detached(events, &config.land);
-    let over = crate::owed::nothing_left(plan, events);
-    answer.owed = crate::owed::rows(events, over);
+    let over = crate::owed::nothing_left(&planned.plan, &planned.events);
+    answer.owed = crate::owed::rows(&planned.events, over);
     answer.owed.retain(|o| over || o.is_due);
 }
 
@@ -2205,5 +2208,36 @@ mod tests {
         assert_eq!(parse(&["step"]), Some(Ok(Parsed::Step(Args::default()))));
         assert!(parse(&["plan"]).is_none());
         assert!(parse(&["journal", "start", "0001"]).is_none());
+    }
+
+    /// Ticket 0136: what is owed takes the room the other lines leave; past
+    /// it, one line counts it, and says how much of it is due.
+    #[test]
+    fn what_is_owed_shares_the_proses_bound_and_is_counted_past_it() {
+        let owed = |n: usize| StepV1 {
+            schema: SCHEMA,
+            owed: (0..n)
+                .map(|i| shuyi_crew_plan::OwedRow {
+                    id: format!("E{}", i + 1),
+                    what: "x".repeat(270),
+                    to: "user".to_owned(),
+                    due: "after-compaction".to_owned(),
+                    is_due: i == 0,
+                })
+                .collect(),
+            ..StepV1::default()
+        };
+        let rows = "/tmp/project/.git/shuyi-crew/steps/E4-1.json";
+        let few = prose(&owed(2), rows);
+        assert_eq!(few.matches("owe --kept E").count(), 2, "{few}");
+        for n in 3..8 {
+            let said = prose(&owed(n), rows);
+            assert!(said.len() <= crate::prose::limit(), "{n}: {}", said.len());
+        }
+        let many = prose(&owed(7), rows);
+        assert!(
+            many.contains("7 promises are open, 1 of them due"),
+            "{many}"
+        );
     }
 }

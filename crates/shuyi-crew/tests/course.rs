@@ -2779,7 +2779,7 @@ fn a_promise_for_after_a_compaction_is_said_from_then_until_it_is_kept() {
 fn promises_for_a_landing_and_for_the_end_come_due_there() {
     let dir = folder("owed-end");
     project(&dir, &launchable(), &["0001"]);
-    acked(&dir, &["course", "0001"]);
+    acked(&dir, &["course", "0001,0002"]);
     // Known by the course alone: nothing of it is journaled yet.
     let landed = owe(&dir, "say what it changed", "after:0001");
     let end = owe(&dir, "sum up the day", "course-end");
@@ -2796,7 +2796,6 @@ fn promises_for_a_landing_and_for_the_end_come_due_there() {
         &["journal", "finish", "0001", "landed"],
     );
     ready_now(&dir, &["0002"]);
-    acked(&dir, &["course", "0001,0002"]);
     let next = step(&dir, &["--agents", "1"]);
     assert_eq!(items_of(&next["launches"]), ["0002"], "{next}");
     assert_eq!(owed_in(&next), [(landed.clone(), true)], "{next}");
