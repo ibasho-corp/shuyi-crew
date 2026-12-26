@@ -524,4 +524,5 @@ Split: the hooks that point a session at a pending wake, and the trial of
 two live sessions, are 3731's, which builds these hooks; naming the
 landing that broke a run's checks is 0242.
 
-Follow-ups: 3731 (the hooks and the trial), 0242
+Follow-ups: 3731 (the hooks and the trial), 0242, 0243 (a claim of
+`2>/dev/null`, seen here)
