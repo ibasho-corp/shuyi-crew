@@ -350,24 +350,22 @@ fn children_cpu() -> Option<Duration> {
 fn wait(child: &mut std::process::Child) -> std::io::Result<ExitStatus> {
     use nix::sys::signal::{Signal, kill};
     use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
-    let Ok(mut signals) =
-        signal_hook::iterator::Signals::new([SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM])
-    else {
-        return child.wait();
-    };
-    // It may have ended before the handlers were there.
-    if let Some(status) = child.try_wait()? {
-        return Ok(status);
-    }
-    for signal in signals.forever() {
-        if signal == SIGCHLD {
-            if let Some(status) = child.try_wait()? {
-                return Ok(status);
+    let handled = [SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM];
+    if let Ok(mut signals) = signal_hook::iterator::Signals::new(handled) {
+        // It may have ended before the handlers were there.
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        for signal in signals.forever() {
+            if signal == SIGCHLD {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+            } else if !(matches!(signal, SIGINT | SIGQUIT) && in_foreground())
+                && let (Ok(signal), Ok(pid)) = (Signal::try_from(signal), i32::try_from(child.id()))
+            {
+                let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
             }
-        } else if !(matches!(signal, SIGINT | SIGQUIT) && in_foreground())
-            && let (Ok(signal), Ok(pid)) = (Signal::try_from(signal), i32::try_from(child.id()))
-        {
-            let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
         }
     }
     child.wait()

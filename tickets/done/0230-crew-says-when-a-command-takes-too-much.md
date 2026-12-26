@@ -39,7 +39,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/share.rs`, `crates/shuyi-crew/src/effort.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/tests/share.rs`, `crates/shuyi-crew/Cargo.toml`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `Cargo.lock`, `changelog/0230.md`
+**Touches:** `crates/shuyi-crew/src/share.rs`, `crates/shuyi-crew/src/effort.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/deadline.rs`, `crates/shuyi-crew/tests/share.rs`, `crates/shuyi-crew/Cargo.toml`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `Cargo.lock`, `changelog/0230.md`
 
 **In:**
 - **After each command under `run`, one row** in a file of the store's
