@@ -34,8 +34,9 @@ use crate::plan;
 use crate::report;
 use crate::run::check_id;
 use crate::store::{
-    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Writer,
-    claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
+    Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Waits,
+    Writer, claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
+    waits,
 };
 use crate::waiting::Waiting;
 
@@ -427,7 +428,8 @@ pub struct LaunchRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<Chat>,
     /// For a run to resume, how its last session ended (`E<n> <outcome>:
-    /// <why>`).
+    /// <why>`), or, for one whose pull request needs the base taken in,
+    /// that pull request's line (ticket 0212).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<String>,
     /// What to do before sending `prompt`, on an `unlaunched` row: its
@@ -828,9 +830,14 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
     let since = args
         .since
         .unwrap_or(store.events()?.last().map_or(0, landing::number));
-    let (landings, over) = finish_landings(root, config, &store, since, &mut answer)?;
+    let (landings, mut over) = finish_landings(root, config, &store, since, &mut answer)?;
 
-    let planned = plan::wave(root, config, args.agents, None, Some(&over))?;
+    // Read before the plan: a run whose pull request needs the base taken
+    // in has work again (ticket 0212).
+    let again = pull_requests(root, config, &store.events()?, args.answered, &mut answer);
+    over.extend(again.keys().cloned());
+
+    let planned = plan::wave_again(root, config, args.agents, None, Some(&over), &again)?;
     answer.notes.extend(planned.notes.iter().cloned());
     answer.waiting.clone_from(&planned.waiting);
     plan::write_pane(root, &planned);
@@ -842,6 +849,7 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         matrix: &matrix,
         harness: &name,
         listing: listing.as_ref(),
+        again: &again,
     };
     let admitted = planned
         .plan
@@ -915,13 +923,45 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
             )),
         }
     }
-    if !args.answered {
-        answer.prs = crate::ready::lines(root, config, &events);
-    }
     answer.detached = detached(&events, &config.land);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))
+}
+
+/// The line of each open pull request, in `answer` unless the caller said
+/// them (`answered`): the runs that wait for their merge and need the base
+/// taken in, each start with its line. Read all the same where items land
+/// side by side, as those are offered again.
+fn pull_requests(
+    root: &Path,
+    config: &Config,
+    events: &[Event],
+    answered: bool,
+    answer: &mut StepV1,
+) -> BTreeMap<String, String> {
+    let merging: Vec<&Event> = open_starts(events)
+        .into_iter()
+        .filter(|s| waits(events, s) == Some(Waits::Merge))
+        .collect();
+    if answered && (merging.is_empty() || !config.land.side_by_side()) {
+        return BTreeMap::new();
+    }
+    let prs = crate::ready::lines(root, config, events);
+    let again = prs
+        .iter()
+        .filter(|pr| pr.again)
+        .filter_map(|pr| {
+            let start = merging
+                .iter()
+                .find(|s| s.branch.as_deref() == Some(pr.branch.as_str()))?;
+            Some((start.id.clone(), pr.line.clone()))
+        })
+        .collect();
+    if !answered {
+        answer.prs = prs;
+    }
+    again
 }
 
 /// What `step` does of each landing before it plans, so the plan sees
@@ -1664,6 +1704,9 @@ struct Starter<'a> {
     matrix: &'a Harnesses,
     harness: &'a str,
     listing: Option<&'a GraphV1>,
+    /// The starts whose pull request needs the base taken in, each with its
+    /// line: why their runs are resumed (ticket 0212).
+    again: &'a BTreeMap<String, String>,
 }
 
 impl Starter<'_> {
@@ -1684,7 +1727,10 @@ impl Starter<'_> {
             .filter(|s| start_item(s).map(String::as_str) == Some(item))
             .find(|s| turn.is_none_or(|turn| s.id == turn))
         {
-            let ended = last_end(&events, start);
+            let ended = match self.again.get(&start.id) {
+                Some(line) => Some(format!("{line}; `shuyi-crew land {item}` takes it in")),
+                None => last_end(&events, start),
+            };
             return self
                 .row_of(start, speculative, ended)
                 .map(|row| Started::Resume(Box::new(row)));

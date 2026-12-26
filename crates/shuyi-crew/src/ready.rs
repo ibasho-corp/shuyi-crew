@@ -28,6 +28,7 @@ use crate::config::Config;
 use crate::fix_cmd::plain_branch;
 use crate::others::{self, Ended, Host};
 use crate::prose::short;
+use crate::rerun;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
     Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, paused, start_item, waits,
@@ -82,6 +83,8 @@ struct Verdict {
     why: String,
     /// It waits on nothing but the host working out the merge.
     settling: bool,
+    /// It needs the base taken in ([`PrLine::again`]).
+    again: bool,
 }
 
 impl Verdict {
@@ -90,6 +93,7 @@ impl Verdict {
             word: WAITING,
             why: why.into(),
             settling: false,
+            again: false,
         }
     }
 }
@@ -235,8 +239,35 @@ fn verdict(root: &Path, config: &Config, run: &Run, end: Instant) -> Verdict {
         return Verdict::waiting("shuyi-crew.ron names no `land.pr_ready` to ask");
     };
     match asked(root, "land.pr_ready", template, &run.branch, end) {
-        Ok(out) => answer(&out),
+        Ok(out) => on_the_base(root, config, &run.branch, answer(&out)),
         Err(e) => Verdict::waiting(e),
+    }
+}
+
+/// The project's `verdict` of `branch`, against what merged since its checks
+/// ran (ticket 0212), where items land side by side: a `ready` whose checks
+/// depend on it needs the base taken in, and one it can't be told of waits.
+/// A fix that is a conflict is marked as one, for `step` to offer.
+fn on_the_base(root: &Path, config: &Config, branch: &str, verdict: Verdict) -> Verdict {
+    if !config.land.side_by_side() || verdict.word == WAITING {
+        return verdict;
+    }
+    let tips = rerun::tips(root, &config.land, branch);
+    if verdict.word == FIX {
+        let again = tips.is_ok_and(|tips| rerun::conflicts(root, &tips));
+        return Verdict { again, ..verdict };
+    }
+    match tips.and_then(|tips| rerun::needed(root, &config.land, &tips)) {
+        Ok(None) => verdict,
+        Ok(Some(why)) => Verdict {
+            word: FIX,
+            why,
+            settling: false,
+            again: true,
+        },
+        Err(why) => Verdict::waiting(format!(
+            "whether its checks depend on what merged since can't be told: {why}"
+        )),
     }
 }
 
@@ -247,6 +278,9 @@ pub(crate) enum Ready {
     Yes,
     /// Its checks, or the host, have not ended: why.
     Pending(String),
+    /// Its checks depend on what merged since: the base has to be taken in
+    /// (ticket 0212).
+    Behind(String),
     /// It can't, or no answer that says so could be read: why.
     No(String),
 }
@@ -260,8 +294,13 @@ pub(crate) fn now(root: &Path, config: &Config, branch: &str) -> Ready {
     match asked(root, "land.pr_ready", template, branch, deadline_from_now()) {
         Ok(out) => {
             let pending = out.split_whitespace().next() == Some("pending");
-            match answer(&out) {
+            let said = answer(&out);
+            let green = said.word == READY;
+            match on_the_base(root, config, branch, said) {
                 Verdict { word: READY, .. } => Ready::Yes,
+                Verdict {
+                    why, again: true, ..
+                } if green => Ready::Behind(why),
                 Verdict { why, .. } if pending => Ready::Pending(why),
                 Verdict { why, .. } => Ready::No(why),
             }
@@ -317,17 +356,20 @@ fn answer(out: &str) -> Verdict {
             word: READY,
             why: why.to_owned(),
             settling: false,
+            again: false,
         },
         "pending" if lines.next() == Some("settling") => Verdict {
             word: WAITING,
             why: UNSETTLED.to_owned(),
             settling: true,
+            again: false,
         },
         "pending" => Verdict::waiting(or("`land.pr_ready` doesn't say on what")),
         "not-ready" => Verdict {
             word: FIX,
             why: or("`land.pr_ready` doesn't say which"),
             settling: false,
+            again: false,
         },
         _ => Verdict::waiting(format!(
             "`land.pr_ready` printed `{}`, not `ready`, `pending` or `not-ready`",
@@ -356,6 +398,7 @@ fn line(run: &Run, verdict: &Verdict) -> PrLine {
         // `short` adds a three-byte ellipsis past its bound.
         line: short(&text, LINE_BYTES - 3),
         settling: verdict.settling,
+        again: verdict.again,
     }
 }
 

@@ -38,6 +38,7 @@ use crate::course;
 use crate::git;
 use crate::patch;
 use crate::process;
+use crate::ready::{self, Ready};
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::report::WORK_REPORT;
@@ -61,6 +62,10 @@ pub const HELP: &str = "\
                                   lock, it returns at once, exit 3, queued,
                                   saying what frees it; --wait waits at most
                                   that long, looking every <seconds> (10).
+                                  With `land.host_checks`, `land.local_at_once`
+                                  landings of a clone run project commands at
+                                  once: the next waits, 480 s by default, a
+                                  detached one until its turn
                                   --detach, on a harness that ends a long
                                   call and doesn't say when a background
                                   one exits: return once the landing's
@@ -88,6 +93,10 @@ const PUSH_MAIN: &str = "push-main";
 
 /// How many of a failed step's last lines its error repeats.
 const TAIL: usize = 40;
+
+/// How long a landing waits for a slot for its local work with no `--wait`
+/// (ticket 0212): less than the longest foreground call of a harness.
+const SLOT_WAIT: Duration = Duration::from_secs(480);
 
 /// Set by Ctrl-C: the landing stops at its next step and lets go of the
 /// lock, as a failure does.
@@ -344,6 +353,11 @@ fn land(
         guarded: None,
         at: None,
         known: target.known,
+        every,
+        // A detached landing waits until its turn.
+        slot_wait: std::env::var_os(crate::detach::START)
+            .is_none()
+            .then(|| wait.unwrap_or(SLOT_WAIT)),
     };
     let mut lander = lander.run(&steps, every, wait)?;
     println!("{}", lander.done());
@@ -981,6 +995,8 @@ struct Failure {
     output: Option<String>,
     /// A push whose outcome isn't known: the branch is kept as pushed.
     uncertain: bool,
+    /// Nothing failed: every slot for local work was taken for too long.
+    queued: bool,
 }
 
 impl Failure {
@@ -989,6 +1005,7 @@ impl Failure {
             why: why.into(),
             output: None,
             uncertain: false,
+            queued: false,
         }
     }
 }
@@ -1069,6 +1086,11 @@ struct Lander<'a> {
     at: Option<String>,
     /// What git said of full commit ids in this landing.
     known: Known,
+    /// Between two looks at a lock or a slot another landing has.
+    every: Duration,
+    /// How much longer it may wait for a slot, all its waits together;
+    /// `None` for as long as it takes ([`Self::slot`]).
+    slot_wait: Option<Duration>,
 }
 
 impl Lander<'_> {
@@ -1097,7 +1119,12 @@ impl Lander<'_> {
             };
             if let Err(failure) = done {
                 let releases = releases_on_failure(steps, i, self.adopted.is_some());
-                return Err(self.fail(step, &failure, releases));
+                let said = self.fail(step, &failure, releases);
+                return Err(if failure.queued {
+                    refusal::text(&said)
+                } else {
+                    said
+                });
             }
         }
         Ok(self)
@@ -1321,6 +1348,9 @@ impl Lander<'_> {
             }
             HoldState::Unknown => "later".to_owned(),
         };
+        if self.config.land.to == Target::PullRequest && !self.config.land.host_checks {
+            line("if the host runs the project's checks on each pull request, `land.host_checks: true` in `shuyi-crew.ron` lets finished items run their CI side by side, none queued behind another".to_owned());
+        }
         if self.config.land.to == Target::PullRequest && holding.state != HoldState::Unknown {
             line(format!(
                 "its merge is seen here only after a fetch shows it on {origin}'s `{main}`: the next `land` fetches before it looks"
@@ -1625,7 +1655,14 @@ impl Lander<'_> {
             )));
         }
         self.fork = self.known.merge_base(self.root, &self.before, &self.onto)?;
+        let stays = self.fork != self.onto && fetch && self.stays_as_pushed();
         let mut taken = if self.fork == self.onto {
+            Vec::new()
+        } else if stays {
+            eprintln!(
+                "shuyi-crew: {onto} moved, and nothing the checks of {} depend on changed: it stays as pushed, and its checks count",
+                self.branch
+            );
             Vec::new()
         } else if let Some(tip) = self.pushed_tip(fetch) {
             // A pushed branch is never rewritten: `main` comes in by a
@@ -1651,14 +1688,15 @@ impl Lander<'_> {
         };
         taken.sort();
         taken.dedup();
-        // What is published has `onto` and the branch's pushed tip: read
-        // from the commit, never assumed from a git command's exit.
+        // What is published has `onto` (but for a branch left as pushed)
+        // and the branch's pushed tip: read from the commit, never assumed
+        // from a git command's exit.
         let head = git::head(self.root)?;
         let has = |commit: &str| {
             head.as_deref()
                 .is_some_and(|head| is_ancestor(self.root, commit, head))
         };
-        if !has(&self.onto) || !self.remote_branch.as_deref().is_none_or(has) {
+        if !(stays || has(&self.onto)) || !self.remote_branch.as_deref().is_none_or(has) {
             return Err(Failure::new(format!(
                 "git said {} took {onto} in, but its commit ({}) lacks {onto} or the branch's pushed commit: nothing is published",
                 self.branch,
@@ -1667,6 +1705,87 @@ impl Lander<'_> {
         }
         self.step_event(Journaled::Rebase, true, None, None, head, taken)?;
         Ok(())
+    }
+
+    /// Whether the branch is left as `origin` has it though `main` moved
+    /// (ticket 0212): side by side, when its pull request is ready as it
+    /// is, its checks green and depending on nothing that merged since. A
+    /// push would only run them all again. In any doubt `main` comes in: a
+    /// commit not pushed yet, a check that failed or still runs, a
+    /// conflict, a draft, or an answer that can't be read.
+    fn stays_as_pushed(&self) -> bool {
+        self.config.land.side_by_side()
+            && self.remote_branch.as_deref() == Some(self.before.as_str())
+            && matches!(
+                ready::now(self.root, &self.config, &self.branch),
+                Ready::Yes
+            )
+    }
+
+    /// A slot for work the landing does on this machine, side by side: the
+    /// project's commands, and a push that runs its hook (ticket 0212).
+    /// `None` where the land lock already lets one landing at a time work.
+    /// While others have every slot it waits, saying whose they are, and
+    /// past its time it is queued.
+    fn slot(&mut self) -> Result<Option<LandLock>, Failure> {
+        if !self.config.land.side_by_side() {
+            return Ok(None);
+        }
+        let me = LandHolder {
+            item: self.item.to_owned(),
+            branch: self.branch.clone(),
+            attempt: Some(self.attempt.clone()),
+        };
+        let slots = self.config.land.local_at_once;
+        let began = Instant::now();
+        let mut said = false;
+        loop {
+            let holders = match self.store.try_slot(slots, &me)? {
+                Ok(slot) => {
+                    if said {
+                        // The step's time is its own, not the wait's.
+                        self.mark.set(Instant::now());
+                        self.slot_wait = self
+                            .slot_wait
+                            .map(|left| left.saturating_sub(began.elapsed()));
+                    }
+                    return Ok(Some(slot));
+                }
+                Err(holders) => holders,
+            };
+            let whose = if holders.is_empty() {
+                "another landing".to_owned()
+            } else {
+                let each: Vec<String> = holders
+                    .iter()
+                    .map(|h| format!("{} (`{}`)", h.item, h.branch))
+                    .collect();
+                each.join(", ")
+            };
+            let left = self
+                .slot_wait
+                .map(|wait| wait.saturating_sub(began.elapsed()));
+            if left.is_some_and(|left| left.is_zero()) {
+                return Err(Failure {
+                    queued: true,
+                    ..Failure::new(format!(
+                        "this clone runs the project's commands for {slots} landing(s) at once \
+                         (`land.local_at_once`), and {whose} did for as long as it waited"
+                    ))
+                });
+            }
+            if !said {
+                said = true;
+                eprintln!(
+                    "shuyi-crew: waiting to run the project's commands, which {whose} does now{}",
+                    left.map_or_else(String::new, |left| format!(
+                        ", for at most {}s",
+                        left.as_secs()
+                    ))
+                );
+            }
+            sleep(left.map_or(self.every, |left| left.min(self.every)))?;
+        }
     }
 
     /// The item's branch's commit on `origin` that a rebase on `onto`
@@ -1847,6 +1966,7 @@ impl Lander<'_> {
                         .to_owned(),
                     output: Some(errors),
                     uncertain: false,
+                    queued: false,
                 })
             }
         }
@@ -1870,6 +1990,7 @@ impl Lander<'_> {
                 why,
                 output,
                 uncertain: false,
+                queued: false,
             })
         };
         let Some((checked, guarded)) = &self.guarded else {
@@ -1923,6 +2044,7 @@ impl Lander<'_> {
         };
         let log = self.logs.join(format!("{name}.log"));
         fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
+        let slot = self.slot()?;
         let mut code = None;
         for (field, line) in &lines {
             // Made as it starts: its share is read then (ticket 0229).
@@ -1936,9 +2058,11 @@ impl Lander<'_> {
                     why: format!("{} {}", command.name(), exited(ran.status)),
                     output: Some(String::from_utf8_lossy(&ran.all).into_owned()),
                     uncertain: false,
+                    queued: false,
                 });
             }
         }
+        drop(slot);
         let commit = if command.commits() {
             self.commit(name)?
         } else {
@@ -2076,6 +2200,7 @@ impl Lander<'_> {
             ),
             output: None,
             uncertain: true,
+            queued: false,
         })
     }
 
@@ -2088,6 +2213,12 @@ impl Lander<'_> {
         let head = self.ids_publish()?;
         self.already = self.remote_branch.as_deref() == Some(head.as_str());
         if !self.already {
+            // A hook builds and tests as the project's commands do.
+            let _slot = if git::pre_push_hook(self.root) {
+                self.slot()?
+            } else {
+                None
+            };
             eprintln!("shuyi-crew: pushing {}", self.branch);
             let branch = format!("refs/heads/{}", self.branch);
             let old = self.remote_branch.as_deref();
@@ -2233,7 +2364,11 @@ impl Lander<'_> {
             Step::Merge { .. } => "merge",
             Step::Release(_) => "release",
         };
-        let mut out = format!("landing {} failed at {name}: {}", self.item, failure.why);
+        let mut out = if failure.queued {
+            format!("{} is queued at {name}: {}", self.item, failure.why)
+        } else {
+            format!("landing {} failed at {name}: {}", self.item, failure.why)
+        };
         if let Some(output) = &failure.output {
             let lines: Vec<&str> = output.lines().collect();
             let from = lines.len().saturating_sub(TAIL);
@@ -2277,10 +2412,21 @@ impl Lander<'_> {
         }
         let why = if STOPPED.load(Ordering::SeqCst) {
             format!("stopped at {name}")
+        } else if failure.queued {
+            format!("queued at {name}")
         } else {
             format!("failed at {name}")
         };
-        out.push_str(&self.let_go(releases, &why));
+        let let_go = self.let_go(releases, &why);
+        if failure.queued {
+            let _ = write!(
+                out,
+                "\nrun `shuyi-crew land {} --detach`, which waits until its turn",
+                self.item
+            );
+        } else {
+            out.push_str(&let_go);
+        }
         out
     }
 

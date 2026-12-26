@@ -7,7 +7,7 @@
 //! items land side by side (ticket 0211) nobody waits for it: each such run
 //! has work again, its `land` ([`left_to_land`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -210,13 +210,24 @@ fn finished_at(events: &[Event], start: &Event) -> Option<usize> {
         .rposition(|e| matches!(&e.kind, Kind::Finish { start: Some(f), .. } if *f == start.id))
 }
 
-/// The runs that ended waiting for the lock, on a project whose items land
-/// side by side (ticket 0211), where nobody waits for it: each is offered
-/// again, all at once, the first queued first, less an item of `held`.
-pub fn left_to_land(events: &[Event], held: &BTreeSet<String>) -> Vec<Turn> {
+/// The runs with their `land` left to run, on a project whose items land
+/// side by side: those that ended waiting for the lock (ticket 0211), where
+/// nobody waits for it, and those whose start is in `again`, whose pull
+/// request needs the base taken in (ticket 0212). Each is offered again,
+/// all at once, the first queued first, less an item of `held`.
+pub fn left_to_land(
+    events: &[Event],
+    held: &BTreeSet<String>,
+    again: &BTreeMap<String, String>,
+) -> Vec<Turn> {
     let mut queue: Vec<(usize, Turn)> = open_starts(events)
         .into_iter()
-        .filter(|s| waits(events, s) == Some(Waits::Lock) && paused(events, s).is_none())
+        .filter(|s| match waits(events, s) {
+            Some(Waits::Lock) => true,
+            Some(Waits::Merge) => again.contains_key(&s.id),
+            None => false,
+        })
+        .filter(|s| paused(events, s).is_none())
         .filter_map(|s| {
             let (Kind::Start { parent: None, .. }, Some(branch), Some(item)) =
                 (&s.kind, &s.branch, start_item(s))

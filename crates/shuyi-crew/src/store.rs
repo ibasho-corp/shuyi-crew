@@ -985,6 +985,10 @@ pub struct PrLine {
     /// It waits only for the host to work out whether it merges.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settling: bool,
+    /// It needs the base taken in and its checks run again: a conflict, or
+    /// a merge its checks depend on (ticket 0212). `step` offers its run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// A course's group (ticket 3732): a name the conductor wrote in the
@@ -1741,6 +1745,28 @@ impl Store {
         let dir = self.dir.join("land").join(&holder.item);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         try_file_lock(&dir.join(LANDER_LOCK), &dir.join(LANDER_HOLDER), holder)
+    }
+
+    /// Takes one of this clone's `slots` for a landing's local work (ticket
+    /// 0212), `Err` naming who has them. The system lets go of it when its
+    /// process ends, a crash too.
+    pub fn try_slot(
+        &self,
+        slots: u32,
+        holder: &LandHolder,
+    ) -> Result<Result<LandLock, Vec<LandHolder>>, String> {
+        let mut holders = Vec::new();
+        for n in 1..=slots {
+            let record = self.dir.join(format!("land-slot-{n}.holder"));
+            let lock = self.dir.join(format!("land-slot-{n}.lock"));
+            if let Some(slot) = try_file_lock(&lock, &record, holder)? {
+                return Ok(Ok(slot));
+            }
+            holders.extend(LandHolder::read(
+                &fs::read_to_string(record).unwrap_or_default(),
+            ));
+        }
+        Ok(Err(holders))
     }
 
     /// Who runs a lander of `item` in this clone, as it wrote it; `None`
