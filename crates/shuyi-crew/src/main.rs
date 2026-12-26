@@ -182,7 +182,6 @@ const SUBCOMMANDS: &[&str] = &[
     "scope accept",
     "scope decline",
     "pr",
-    "pr --wait",
     "report",
     "announce",
     "announce --step",

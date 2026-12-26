@@ -426,13 +426,17 @@ chain of starts; `chats.md` says to wait it out in the same turn.
    (feature, 0.4.0, group "Workers as chats", blocked by this one, in this
    pull request; the conductor has its text, in `0097-settled.md`), its id
    from `cargo xtask next-id`, and this ticket's `Follow-ups:`.
-2. The second scratch project, `D:/shuyi-crew-demo-0097-2`: a new build in
-   `bin/`; a fresh copy of `studio/` as the plugin `shuyi-studio-demo`; the
-   rules in its `CLAUDE.md` rewritten to `chats.md`; enough tickets, or few
-   enough at once, for two waves or more, one that needs Nick. Try it in
-   a clone first.
-3. 0229 lands before this one (agreed; it edits `main.rs`, `conduct.rs`
-   and `worker-brief.md`): merge `main` after it. 0232 waits for this one.
+2. Done (2026-12-25): the second scratch project has this branch's build
+   and plugin, the rules of `chats.md` and six tickets in three waves (D02
+   asks Nick, D03's first landing fails its check). In a clone, with the
+   workers' part done by hand, `watch --now` offered each next wave while
+   D02 waited, and all six landed. No chat was started. The app asks Nick
+   to trust that folder first; it isn't trusted yet. Green on this code
+   too: `hosted`, `hook`, the unit tests, clippy, `claude plugin test
+   studio` (233).
+3. 0229: neither waits for the other. The first one ready lands first and
+   the other merges `main` (it edits `main.rs`, `conduct.rs` and
+   `worker-brief.md`). 0232 waits for this one.
 4. The gates of `AGENTS.md` rule 9 once, then the push to the draft pull
    request.
 
