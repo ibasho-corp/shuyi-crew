@@ -270,15 +270,21 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
                     crew.build
                 );
             }
-            Some(
-                match Command::new(&build).args(args).env(GUARD, "1").status() {
-                    Ok(status) => share::exit_as(status),
-                    Err(e) => {
-                        eprintln!("shuyi-crew: {} didn't run: {e}", build.display());
-                        ExitCode::from(1)
-                    }
-                },
-            )
+            // The build stops with the call that a caller stops (0229).
+            #[cfg(windows)]
+            let leash = (words.first() == Some(&"run")).then(share::Leash::new);
+            let ran = Command::new(&build).args(args).env(GUARD, "1").status();
+            #[cfg(windows)]
+            if let Some(leash) = leash {
+                leash.release();
+            }
+            Some(match ran {
+                Ok(status) => share::exit_as(status),
+                Err(e) => {
+                    eprintln!("shuyi-crew: {} didn't run: {e}", build.display());
+                    ExitCode::from(1)
+                }
+            })
         }
     }
 }

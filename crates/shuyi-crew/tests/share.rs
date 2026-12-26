@@ -274,6 +274,41 @@ fn an_exit_code_past_a_byte_is_kept() {
     assert_eq!(out.status.code(), Some(-1_073_741_819), "{out:?}");
 }
 
+/// Stopping `run` alone stops what it started, and what that started: a
+/// build never goes on after the call that a caller stopped.
+#[cfg(windows)]
+#[test]
+fn what_run_started_ends_with_it() {
+    use std::time::{Duration, Instant};
+    let dir = folder("stopped");
+    write(
+        &dir.join("long.ps1"),
+        "$PID | Set-Content pid.tmp\nMove-Item pid.tmp pid\nStart-Sleep 60\n",
+    );
+    let line = "powershell -NoProfile -ExecutionPolicy Bypass -File long.ps1";
+    let mut call = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["run", "--", "cmd", "/D", "/C", line])
+        .current_dir(&dir)
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = Instant::now() + Duration::from_secs(50);
+    while !dir.join("pid").is_file() {
+        assert!(Instant::now() < end, "the command never started");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text = fs::read_to_string(dir.join("pid")).unwrap_or_else(|e| panic!("{e}"));
+    let pid: u32 = text.trim().parse().unwrap_or_else(|e| panic!("{e}"));
+    let runs = || shuyi_crew::process::started(pid).is_some();
+    assert!(runs(), "{pid} isn't there to be stopped");
+    call.kill().unwrap_or_else(|e| panic!("{e}"));
+    let _ = call.wait();
+    let end = Instant::now() + Duration::from_secs(10);
+    while runs() {
+        assert!(Instant::now() < end, "{pid} runs on after its `run`");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A tool that is a script, as npm's are, is found by its bare name.
 #[cfg(windows)]
 #[test]

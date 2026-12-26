@@ -1898,33 +1898,25 @@ impl Lander<'_> {
         }
         let name = command.name();
         let step = Journaled::from(command);
-        let lines: Vec<ProjectCommand> = match self.config.land.line(command) {
-            Some(line) => vec![ProjectCommand::new(
-                &format!("land.{name}"),
-                line,
-                &self.placeholders(),
-            )],
+        let lines: Vec<(String, String)> = match self.config.land.line(command) {
+            Some(line) => vec![(format!("land.{name}"), line.to_owned())],
             None => self
                 .config
                 .commands
                 .checks
                 .iter()
                 .enumerate()
-                .map(|(i, line)| {
-                    ProjectCommand::new(
-                        &format!("commands.checks[{i}]"),
-                        line,
-                        &self.placeholders(),
-                    )
-                })
+                .map(|(i, line)| (format!("commands.checks[{i}]"), line.clone()))
                 .collect(),
         };
         let log = self.logs.join(format!("{name}.log"));
         fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
         let mut code = None;
-        for command in &lines {
+        for (field, line) in &lines {
+            // Made as it starts: its share is read then (ticket 0229).
+            let command = ProjectCommand::new(field, line, &self.placeholders());
             eprintln!("shuyi-crew: {name}: {}", command.line);
-            let ran = capture(self.root, command, None, Some(&log), None)?;
+            let ran = capture(self.root, &command, None, Some(&log), None)?;
             code = ran.status.code();
             if !ran.status.success() {
                 self.step_event(step, false, code, Some(&log), None, Vec::new())?;

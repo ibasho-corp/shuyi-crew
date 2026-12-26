@@ -225,7 +225,38 @@ fn attempt() -> String {
 /// Runs `command` to its end, this process's streams its own.
 #[cfg(windows)]
 fn run(mut command: Command) -> std::io::Result<ExitStatus> {
-    command.status()
+    let leash = Leash::new();
+    let ran = command.status();
+    leash.release();
+    ran
+}
+
+/// Ends all that this process started when this process is stopped, as
+/// Windows alone doesn't: a build must not go on once the `run` a caller
+/// stopped is gone.
+#[cfg(windows)]
+pub struct Leash(Option<win32job::Job>);
+
+#[cfg(windows)]
+impl Leash {
+    /// Puts this process, and what it starts from now on, in a job Windows
+    /// ends with it. Where that can't be done, nothing is held.
+    pub fn new() -> Self {
+        let mut limits = win32job::ExtendedLimitInfo::new();
+        limits.limit_kill_on_job_close();
+        let job = win32job::Job::create_with_limit_info(&limits).ok();
+        Self(job.filter(|job| job.assign_current_process().is_ok()))
+    }
+
+    /// Lets go once the command has ended: what it left running on purpose
+    /// stays.
+    pub fn release(self) {
+        if let Some(job) = self.0 {
+            let _ = job.set_extended_limit_info(&win32job::ExtendedLimitInfo::new());
+            // Never closed here: a job that kept its limit would end us.
+            let _ = job.into_handle();
+        }
+    }
 }
 
 /// Becomes `command`, so a signal and an exit are its own; it returns only

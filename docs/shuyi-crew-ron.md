@@ -730,7 +730,9 @@ builds don't each claim every core:
 
 `shuyi-crew run -- <command>` takes a program and its arguments, not a
 shell line: for one, `shuyi-crew run -- sh -c '<line>'`. It has no
-deadline. The command may rebuild the `shuyi-crew` it runs from: on
+deadline: whoever calls it stops it, and on Windows all it started ends
+with it, however it is stopped (elsewhere `run` becomes the command). The
+command may rebuild the `shuyi-crew` it runs from: on
 Windows `run` first makes the hard link `land` makes
 ([`land.md`](land.md), *The program it runs from*). The project is the one of the folder it is called in, or of a
 folder above; a `shuyi-crew.ron` that doesn't read is an error, and the

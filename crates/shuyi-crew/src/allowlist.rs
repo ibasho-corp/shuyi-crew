@@ -107,7 +107,16 @@ pub fn proposed(checks: &[String], build: Option<&str>) -> Vec<Rule> {
         {
             // As it is, and on the session's share (ticket 0229): `run`
             // starts any command, so it is never allowed on its own.
-            for words in [line.to_owned(), format!("shuyi-crew run -- {line}")] {
+            let words = line.to_owned();
+            rules.push(Rule { words, open: false });
+            // `run` takes a program, so a line that starts by setting a
+            // variable, which only a shell reads, has no such form.
+            let sets = line
+                .split_whitespace()
+                .next()
+                .is_some_and(|w| w.contains('='));
+            if !sets {
+                let words = format!("shuyi-crew run -- {line}");
                 rules.push(Rule { words, open: false });
             }
         }
@@ -368,6 +377,13 @@ mod tests {
             other["commands"].as_array().map(Vec::len),
             Some(rules.len())
         );
+    }
+
+    #[test]
+    fn a_check_that_sets_a_variable_has_no_rule_run_could_not_start() {
+        let rules = proposed(&["RUSTFLAGS=-Dwarnings cargo check".to_owned()], None);
+        assert!(covers(&rules, "RUSTFLAGS=-Dwarnings cargo check"));
+        assert!(!rules.iter().any(|r| r.words.starts_with("shuyi-crew run")));
     }
 
     #[test]

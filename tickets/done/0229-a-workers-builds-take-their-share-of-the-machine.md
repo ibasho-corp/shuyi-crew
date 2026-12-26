@@ -147,7 +147,14 @@ What a reader wouldn't expect:
   allow every call.
 - On Windows `run` makes the hard link `land` makes (0209), so a command
   may rebuild the `shuyi-crew` it runs from.
-- `run` has no deadline, and 0024's guard names its one wait.
+- `run` has no deadline, and 0024's guard names its one wait. On Windows
+  it and all it started are one job object (the new, permissive
+  dependency `win32job`), so a build ends with the `run` that is stopped,
+  also when only that process is; elsewhere `run` becomes the command.
+- A `shuyi-crew` built before this refuses a `shuyi-crew.ron` that names
+  `jobs_env`, as for each earlier new field (0147, 0220): a worktree that
+  is open when this lands merges `origin/main` and runs `cargo xtask crew`
+  before its next `land`.
 - Touched beyond **Touches:** `cap.rs`, `plan.rs`, `handoff.rs` (exit
   codes past 255), `hosted.rs`, `ready.rs`, `allowlist.rs`, `deadline.rs`,
   `docs/land.md` and `docs/studio-hooks.md`, a few lines each.
