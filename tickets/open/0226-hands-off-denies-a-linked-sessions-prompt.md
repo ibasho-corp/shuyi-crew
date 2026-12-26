@@ -24,6 +24,9 @@ its own: its hooks carry no `agent_id`, so the hook leaves its prompt to
 the harness, where it would wait for an answer nobody gives. Until this
 lands, 0097's conduct skill launches sub-agents while hands-off.
 
+**Ready on landing:** 0097's pull request writes this ticket and
+finishes its only blocker.
+
 ## Nick input
 
 None.
