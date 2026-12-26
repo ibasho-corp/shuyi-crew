@@ -333,8 +333,8 @@ clone made the three starts and briefs; no chat was started.
   disabled, that copy loaded and `/studio` opened its pane. A folder not
   yet trusted loads none.
 
-**The launch design, settled** (2026-12-25, through the conductor; none of
-it is built yet). A test in `D:/worker-chats-test` (its `RESULTS.md`),
+**The launch design, settled** (2026-12-25, through the conductor; points
+1 to 5 and the waiting line are built, see *Built since*). A test in `D:/worker-chats-test` (its `RESULTS.md`),
 auto mode, user away: `user_asked` starts worked on three
 `<side-sessions-event>` turns in a row, one with two chats side by side,
 and were refused on the turn a finished background command began. Nick
@@ -380,20 +380,61 @@ worker wakes the conductor, not only its last.
   "never until its merge": point 3 changes that for a worker in a chat,
   and its `--waits merge` finish with it.
 
-**The waiting-line fault, not fixed yet.** A worker waiting on its question
+**The waiting-line fault, fixed since.** A worker waiting on its question
 got a peer's message and ended that turn on a summary quoting the
 question, which the app quoted into the conductor's chat. The brief
 (`own_session_asking_line` in `conduct.rs`, `worker-brief.md`) must have
 every turn end on the waiting line alone while it waits, with a guard.
 
-**Next, in order:** points 1 to 6; the follow-up ticket "a worker's chat
-takes its next ticket itself" (feature, 0.4.0, group "Workers as chats",
-blocked by this one, in this pull request; the conductor has its text);
-one full gate run, then the push. The branch is ahead of its pull request
-by the merge of `main` up to 0224 and progress notes only; no full run was
-made on it. 0231 lands before this one (both edit
-`xtask/tests/skills.rs`), and 0234 and 0158 may land any time: merge
-`main` first.
+**Built since** (2026-12-25; committed here, not pushed):
+- `main` merged up to 0158, 0234 and 0231.
+- `shuyi-crew watch --now [--after E<n>] [--fetch] [--prose]` (`now.rs`):
+  one pass, everything since the last event handled, then the step. It
+  keeps that event itself. With nothing new it prints one line, and it
+  skips the step unless one may be due, as `plan` takes about 9 s here.
+- `watch --until-event` is refused (exit 3) while a chat the conductor
+  started (a `local_` handle) works an item of the course. No flag says
+  "a course of chats": Crew tells by those handles.
+- `shuyi-crew pr <item> --wait` blocks until the pull request merged or
+  closed, and journals nothing. The brief (`chat_waits_line`) has a
+  worker's own chat run it in its background; a sub-agent still leaves at
+  green checks.
+- The `Stop` hook holds, once a turn, a worker's chat with an open question
+  that ends on anything but the waiting line; the brief says the same.
+- The skill's page for such a course, `references/chats.md`, named first
+  in `SKILL.md`, `course.md` and `off-thread.md`; the docs, the changelog
+  and the `work-ticket` skill's line on the merge.
+- Guards: `tests/wake.rs` (two waves by `watch --now`, a refused launch
+  offered again, no "background", "watcher", "sub-agent" or
+  "--until-event" in what Crew prints to such a course, the held turn),
+  `tests/hosted.rs` (`a_chat_waits_for_its_merge_...`),
+  `tests/conduct.rs`, `xtask/tests/skills.rs`.
+
+*Run, all green:* `fmt`; the test files `conduct`, `wake`, `course` and
+`skills`; two of `hosted`'s tests. *Not run on this code:* the rest of
+`hosted` (the note for a project with no `land.pr_state` was reworded, so
+`a_project_without_the_commands_is_told_once_and_listens_for_nothing` may
+pin the old words), `hook`, clippy, the doc tests, `cargo deny`,
+`cargo xtask test-touched`, `claude plugin test studio`.
+
+*Learned:* a foreground command is moved to the background after 180 s
+here, whatever timeout it was given, and its exit would then break the
+chain of starts; `chats.md` says to wait it out in the same turn.
+
+**Next, in order:**
+1. The follow-up ticket "a worker's chat takes its next ticket itself"
+   (feature, 0.4.0, group "Workers as chats", blocked by this one, in this
+   pull request; the conductor has its text, in `0097-settled.md`), its id
+   from `cargo xtask next-id`, and this ticket's `Follow-ups:`.
+2. The second scratch project, `D:/shuyi-crew-demo-0097-2`: a new build in
+   `bin/`; a fresh copy of `studio/` as the plugin `shuyi-studio-demo`; the
+   rules in its `CLAUDE.md` rewritten to `chats.md`; enough tickets, or few
+   enough at once, for two waves or more, one that needs Nick. Try it in
+   a clone first.
+3. 0229 lands before this one (agreed; it edits `main.rs`, `conduct.rs`
+   and `worker-brief.md`): merge `main` after it. 0232 waits for this one.
+4. The gates of `AGENTS.md` rule 9 once, then the push to the draft pull
+   request.
 
 **Left after that:** Nick's sign-off there, with step 1's unknowns read from it; the
 recorded run of an item with a pull request whose check fails or that
