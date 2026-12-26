@@ -262,7 +262,8 @@ a hold code: a test checks every string the pane draws.
     25 s, reading the box before each try, so the words never land twice,
     and logs each refusal's cause (`no_composer`, `dialog`, `unanswered`)
     in the debug log, never the words. Then the band there shows the words
-    with *Send this answer*: a press in the chat itself, with `consent`,
+    and that cause (the desktop app keeps no debug log) with *Send this
+    answer*: a press in the chat itself, with `consent`,
     starts a turn that counts as the person's. The pane keeps the words too,
     until the worker goes on.
   - **Why a press in the pane isn't the answer by itself.** It would have to

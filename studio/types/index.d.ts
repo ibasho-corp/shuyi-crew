@@ -174,8 +174,8 @@ declare module 'claude-code' {
       canRead: boolean
       /** The answer box, while it is open in the map's place (0097). */
       answering: Shaped<Answering | null>
-      /** In a worker's own chat: the person's answer its message box didn't take, until it is sent (0097). */
-      unplaced: Shaped<string | null>
+      /** In a worker's own chat: the person's answer its message box didn't take, and the app's reason, until it is sent (0097). */
+      unplaced: Shaped<{ words: string; why: string } | null>
       /** In a worker's own chat: the peers' messages kept while it waits for the person, for its next turn (0097). */
       heldPeers: Shaped<string[]>
       /** Whether the person hid the band's notice. */

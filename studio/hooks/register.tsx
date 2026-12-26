@@ -208,7 +208,7 @@ const agents = atom({ plugin: 'shuyi-studio', key: 'agents' } as const, [], { sh
 const canSplit = atom({ plugin: 'shuyi-studio', key: 'canSplit' } as const, false)
 const canRead = atom({ plugin: 'shuyi-studio', key: 'canRead' } as const, false)
 const answering = atom({ plugin: 'shuyi-studio', key: 'answering' } as const, null, { shape: 'answering-3' })
-const unplaced = atom({ plugin: 'shuyi-studio', key: 'unplaced' } as const, null, { shape: 'unplaced-1' })
+const unplaced = atom({ plugin: 'shuyi-studio', key: 'unplaced' } as const, null, { shape: 'unplaced-2' })
 const heldPeers = atom({ plugin: 'shuyi-studio', key: 'heldPeers' } as const, [], { shape: 'heldPeers-1' })
 const isNoticeHidden = atom({ plugin: 'shuyi-studio', key: 'isNoticeHidden' } as const, false)
 const isKnobDown = atom({ plugin: 'shuyi-studio', key: 'isKnobDown' } as const, false)
@@ -1138,7 +1138,8 @@ async function place($: any, words: string): Promise<void> {
     if (holdsWords(text, words, was)) return placed($)
   }
   $.ui.log(`Shuyi Studio: the answer couldn't be put in the message box: ${refusal}`, { to: 'debug' })
-  await update($, unplaced, () => words)
+  const why = refusal
+  await update($, unplaced, () => ({ words, why }))
 }
 
 /** Says that the answer waits in the message box. */
@@ -1652,12 +1653,14 @@ export const register: Register = on => {
       </Box>
     ) : null
     // In a worker's own chat, the answer its message box didn't take (0097).
-    const kept: string | null = asksHere(now) ? await read($, unplaced) : null
+    const kept: { words: string; why: string } | null = asksHere(now) ? await read($, unplaced) : null
     const keptRow =
       kept === null ? null : (
         <Box key="unplaced" flexDirection="column">
-          <Text color={COLOR['needs-you']} wrap="wrap">{`Your answer couldn't be put in the message box: ${kept}`}</Text>
-          <Button key="send-unplaced" label="Send this answer" onPress={() => answer($, () => sendUnplaced($, kept))} />
+          <Text color={COLOR['needs-you']} wrap="wrap">{`Your answer couldn't be put in the message box: ${kept.words}`}</Text>
+          {/* The debug log, which names it too, is off in the desktop app. */}
+          <Text dimColor wrap="wrap">{`The app's reason: ${kept.why}`}</Text>
+          <Button key="send-unplaced" label="Send this answer" onPress={() => answer($, () => sendUnplaced($, kept.words))} />
         </Box>
       )
     const notes = [keptRow, longRow, crewRow, staleRow, askRow].filter((row): row is NonNullable<typeof row> => row != null)
@@ -1705,7 +1708,7 @@ export const register: Register = on => {
     if (!asksHere(await read($, snapshot))) await refresh($, true)
     if (!asksHere(await read($, snapshot))) return next(e)
     // Its tries outlast a hook's time, so they go on after it.
-    void place($, words).catch(() => update($, unplaced, () => words))
+    void place($, words).catch(err => update($, unplaced, () => ({ words, why: errorWords(err) })))
     return { consumed: 'goes into the message box as a draft' }
   }).catch(($, e, next) => next(e))
 

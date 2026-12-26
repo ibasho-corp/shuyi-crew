@@ -2859,7 +2859,10 @@ for (const refusal of ['no_composer', 'dialog', 'unanswered', undefined]) {
   test(`a message box that never takes the answer (${refusal ?? 'no cause'}): the band keeps it, and its button sends it as the person's (0097)`, async ($, on) => {
     const { m, box } = await waitingChat($, on, Array.from({ length: 20 }, () => ({ isFilled: false, ...(refusal === undefined ? {} : { refusal }) })))
     await $.session.receive(peerMessage(answerMessage('Captain first')) as any)
-    expect((await untilBand($, /Captain first/)).text).toContain("Your answer couldn't be put in the message box: Captain first")
+    const { text } = await untilBand($, /Captain first/)
+    expect(text).toContain("Your answer couldn't be put in the message box: Captain first")
+    // The cause is on screen, as the desktop app keeps no debug log.
+    expect(text).toContain(`The app's reason: ${refusal ?? 'unknown'}`)
     expect(m.filled!.length).toBeGreaterThan(4)
     expect(box.text).toBe('')
     // Nothing went to the model before the press.
@@ -3023,7 +3026,7 @@ const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: strin
   { site: 'answer-choice-', key: 'answer-choice-0', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'answer-open', key: 'answer-open', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'answer-back', key: 'answer-back', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
-  { site: 'send-unplaced', key: 'send-unplaced', on: 'band', m: () => clicks({ board: { ...ASKING, me: '0105' } }), state: { unplaced: { shape: 'unplaced-1', value: 'Soft' } } },
+  { site: 'send-unplaced', key: 'send-unplaced', on: 'band', m: () => clicks({ board: { ...ASKING, me: '0105' } }), state: { unplaced: { shape: 'unplaced-2', value: { words: 'Soft', why: 'dialog' } } } },
   { site: 'level-', key: 'level-designer', on: 'pane', surface: 'terminal', m: () => ({ board: NO_GOAL, ran: [], said: [] }) },
 ]
 
