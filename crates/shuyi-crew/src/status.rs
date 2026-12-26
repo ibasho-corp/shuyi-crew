@@ -470,6 +470,10 @@ fn item_of(event: &Event) -> Option<&String> {
         | Kind::LandQueued { item, .. }
         | Kind::LandReleased { item, .. }
         | Kind::LandStep { item, .. }
+        | Kind::MergeHeld { item, .. }
+        | Kind::MergeDone { item, .. }
+        | Kind::MergeRefused { item, .. }
+        | Kind::MergeUnknown { item, .. }
         | Kind::Denied { item, .. }
         | Kind::ScopeAmended { item, .. }
         | Kind::ScopeAccepted { item, .. }

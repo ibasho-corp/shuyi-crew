@@ -524,6 +524,7 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
                 given: None,
                 pull_request,
                 side_by_side,
+                merges: false,
             },
             &launch,
         ))
@@ -677,6 +678,7 @@ fn no_worker_is_told_to_leave_an_uncommitted_file_in_its_worktree() {
                     given: None,
                     pull_request,
                     side_by_side: false,
+                    merges: false,
                 },
                 &launch,
             );

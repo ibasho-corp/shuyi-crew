@@ -338,7 +338,8 @@ pub enum Kind {
         /// 0031.
         attempt: Option<String>,
         /// Why: `failed at <step>`, `stopped at <step>`, `closed`,
-        /// `holder-gone` or `broken`.
+        /// `holder-gone` or `broken`; `merge held`, `merge refused` or `merge unknown`, the lock
+        /// a merge took side by side (ticket 0131).
         why: String,
     },
     /// A step of `item`'s landing ran: `rebase`, a project command
@@ -362,6 +363,48 @@ pub enum Kind {
         /// event written before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ms: Option<u64>,
+    },
+    /// `land` didn't merge `item`'s pushed pull request (ticket 0131), in a
+    /// project whose `land.merge` has it merge: it waits, for what `why`
+    /// says.
+    MergeHeld {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// What it waits for.
+        why: String,
+    },
+    /// `land` merged `item`'s pull request with the project's `land.merge`,
+    /// and `land.pr_state` says so (ticket 0131).
+    MergeDone {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// The commit on `main` that has it; `null` when git shows none.
+        commit: Option<String>,
+    },
+    /// The project's `land.merge` ran, and whether it merged `item`'s pull
+    /// request couldn't be read (ticket 0131): the next `land` of the item
+    /// reads it again, and writes the `merge-done` of one that merged.
+    MergeUnknown {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// How the command ended, and why its state can't be read.
+        why: String,
+    },
+    /// The project's `land.merge` failed, or returned with the pull request
+    /// not merged (ticket 0131).
+    MergeRefused {
+        /// The item.
+        item: String,
+        /// The pull request's branch.
+        item_branch: String,
+        /// What the command, or the look after it, said.
+        why: String,
     },
     /// The user's answer to a floor question (`push-main`): the floor is
     /// what leaves the machine.
@@ -3953,6 +3996,33 @@ mod tests {
         ]
     }
 
+    /// The kinds of a merge `land` makes (ticket 0131).
+    fn merge_samples() -> [Kind; 4] {
+        let w = || "w".to_owned();
+        [
+            Kind::MergeHeld {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+            Kind::MergeDone {
+                item: w(),
+                item_branch: w(),
+                commit: None,
+            },
+            Kind::MergeUnknown {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+            Kind::MergeRefused {
+                item: w(),
+                item_branch: w(),
+                why: w(),
+            },
+        ]
+    }
+
     fn samples() -> Vec<Kind> {
         let w = || "w".to_owned();
         vec![
@@ -4051,7 +4121,7 @@ mod tests {
         .into_iter()
         .chain(samples_3708())
         .chain(samples_3732())
-        .chain(overlap_samples())
+        .chain(overlap_samples().into_iter().chain(merge_samples()))
         .chain(samples_3730())
         .collect()
     }

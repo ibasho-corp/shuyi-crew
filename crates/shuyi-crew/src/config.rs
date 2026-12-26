@@ -319,7 +319,8 @@ pub struct Land {
     #[serde(default)]
     pub mechanical: Option<String>,
     /// The state of the pull request of the branch `{branch}`: it prints
-    /// `open`, `merged` or `closed` (any case). A lander that sees a
+    /// `open`, `draft` (open, not to be merged yet), `merged` or `closed`
+    /// (any case). A lander that sees a
     /// pushed lock runs it; without it, only `origin` is read.
     #[serde(default)]
     pub pr_state: Option<String>,
@@ -329,6 +330,14 @@ pub struct Land {
     /// answer for the course's open pull requests.
     #[serde(default)]
     pub pr_ready: Option<String>,
+    /// Merges the pull request of the branch `{branch}` (of `{item}`, at
+    /// the commit `{head}`) now,
+    /// or fails: naming it has `land` merge a pull request it finds open
+    /// and ready (ticket 0131). Never one that leaves a merge for the host
+    /// to make later. Only by pull request, with [`Self::pr_state`] and
+    /// [`Self::pr_ready`].
+    #[serde(default)]
+    pub merge: Option<String>,
     /// Waits until the pull request of the branch `{branch}` changes, or
     /// for a time of its own, then exits (ticket 0134): the watcher runs it
     /// beside each open pull request, and its exit says only to look at
@@ -359,6 +368,7 @@ impl Default for Land {
             mechanical: None,
             pr_state: None,
             pr_ready: None,
+            merge: None,
             pr_wait: None,
             landed: None,
             host_checks: false,
@@ -398,6 +408,7 @@ impl Land {
         [
             ("pr_state", &self.pr_state, "{branch}"),
             ("pr_ready", &self.pr_ready, "{branch}"),
+            ("merge", &self.merge, "{branch}"),
             ("pr_wait", &self.pr_wait, "{branch}"),
             ("landed", &self.landed, "{item}"),
         ]
@@ -676,6 +687,24 @@ fn check_land(land: &Land) -> Result<(), (String, String)> {
         };
         if let Some(why) = why {
             return Err(("land.pr_wait".to_owned(), why.to_owned()));
+        }
+    }
+    if let Some(merge) = &land.merge {
+        let why = if land.to != Target::PullRequest {
+            Some("merges a pull request, and `land.to` is LocalMain")
+        } else if land.pr_state.is_none() {
+            Some("needs `land.pr_state`, to know that the pull request is open and not a draft")
+        } else if land.pr_ready.is_none() {
+            Some("needs `land.pr_ready`, to know that the pull request is green")
+        } else if !merge.contains("{head}") {
+            Some(
+                "has no `{head}`, the commit `land` checked: the command must merge that one or fail",
+            )
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Err(("land.merge".to_owned(), why.to_owned()));
         }
     }
     if land.host_checks && land.to != Target::PullRequest {
@@ -1219,6 +1248,24 @@ mod tests {
         }
         assert_names(&with_land("(landed: Some(\"x\"))"), "land.landed");
         assert_names(&with_land("(host_checks: true)"), "land.host_checks");
+        // The merge needs a pull request, its branch, its state and whether
+        // it is green (ticket 0131).
+        let state = "pr_state: Some(\"s {branch}\")";
+        let ready = "pr_ready: Some(\"r {branch}\")";
+        let merge = "merge: Some(\"m {branch} {head}\")";
+        for land in [
+            format!("(to: LocalMain, {state}, {ready}, {merge})"),
+            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{head}}\"))"),
+            format!("(to: PullRequest, {state}, {ready}, merge: Some(\"m {{branch}}\"))"),
+            format!("(to: PullRequest, {ready}, {merge})"),
+            format!("(to: PullRequest, {state}, {merge})"),
+        ] {
+            assert_names(&with_land(&land), "land.merge");
+        }
+        let land = format!("(to: PullRequest, {state}, {ready}, {merge})");
+        let config = parse(&with_land(&land)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.land.merge.as_deref(), Some("m {branch} {head}"));
+        assert_eq!(Land::default().merge, None);
         assert_names(
             &with_land("(to: LocalMain, host_checks: true)"),
             "land.host_checks",

@@ -103,7 +103,8 @@ on standard error and exits 0, doing nothing, but those that need none:
         // mechanical conflicts are the ones a landing resolves.
         mechanical: Option<String>,
         // The state of the pull request of the branch `{branch}`, one
-        // word: `open`, `merged` or `closed`, any case. A lander that sees
+        // word: `open`, `draft`, `merged` or `closed`, any case. A draft
+        // is open to everything but `merge`. A lander that sees
         // a pushed land lock runs it; without it, only origin is read
         // (docs/land.md, *The stale-lock rule*). Only by pull request.
         pr_state: Option<String>,
@@ -112,6 +113,12 @@ on standard error and exits 0, doing nothing, but those that need none:
         // the watcher, `step` and `status` answer for the course's open
         // pull requests; left out, `shuyi-crew pr` never says `ready`.
         pr_ready: Option<String>,
+        // Merges the pull request of the branch `{branch}` (`{item}`'s, at
+        // the commit `{head}`) now, or fails: named, `land` merges it once it is ready
+        // (*Having `land` merge*, below; ticket 0131). Left out, the
+        // default, the user merges. Only by pull request, and with
+        // `pr_state` and `pr_ready`.
+        merge: Option<String>,
         // Blocks until something about the pull request of the branch
         // `{branch}` changes, or a time of its own runs out, then exits
         // (*Hearing a merge*, below; ticket 0134). Only by pull request,
@@ -191,11 +198,12 @@ What the program checks when it reads the file:
 - `version` is `1`; no other field than these, at any level.
 - Every command is a string that isn't blank; `checks` may be `[]`.
 - `footprint` has `{id}`, `conflicts` has `{ids}`; `new_id`, when
-  given, has `{block}`, `land.pr_state`, `land.pr_ready` and
+  given, has `{block}`, `land.pr_state`, `land.pr_ready`, `land.merge` and
   `land.pr_wait`, when given, `{branch}`, `land.landed`, when given,
   `{item}`, and `context.item`, when given, `{id}`, `context.amend`
   `{event}`.
-- `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`.
+- `land.pr_wait` goes with `to: PullRequest` and `land.pr_state`;
+  `land.merge` with those two and `land.pr_ready`, and it has `{head}` too.
 - `items_none`, when given, isn't blank.
 - `ids`, when given, has at least one kind; each kind's `name` is
   letters, digits, `_` and `-`, and given once; `digits` is 1 to 9; `from`
@@ -317,12 +325,40 @@ in memory, and a conflict there is a fix while a clean merge is
 `settling`. Checks from before the base last moved count, with a note that
 says so.
 
+### Having `land` merge
+
+`land.merge` (ticket 0131) is the project's opt-in, off by default: it is
+the user's standing yes to one action, `land` merging the pull request of
+an item it pushed. For a project on GitHub:
+
+```ron
+merge: Some("gh pr merge {branch} --squash --match-head-commit {head}"),
+```
+
+`{head}`, which the command must have, is the commit `land` pushed and
+judged. The command must merge that commit or fail, even when somebody
+pushes to the branch at that moment: on GitHub, `--match-head-commit`.
+
+The command merges now, or fails. It must not arm a merge for later, such
+as GitHub's `--auto`: `land` decides when, and reads `land.pr_state` again
+after it, whatever its exit. A command that exits 0 with the pull request
+still open failed; one that fails with it merged merged it.
+It runs under `command_secs`.
+
+`land` merges on two answers, both the project's: `land.pr_state` says
+`open`, never `draft`, and `land.pr_ready` says `ready`. It asks right
+after its push, so `pr_ready` must answer `pending` while the host has not
+started the checks of the newest commit; "no check failed" isn't enough.
+What `land` never merges, and what it says and journals, is in
+[`land.md`](land.md#merging-a-green-pull-request). `land` reads the opt-in
+from the `main` it lands on, never from the item's branch.
+
 ### Hearing a merge
 
 With `land.pr_state` named, `watch --until-event` hears a pull request of
 the course merge or close by itself (ticket 0134;
 [`live-state.md`](live-state.md#a-merge-heard-by-the-watcher)). Its answer
-is one word, `open`, `merged`, `closed` or `none`. `land.pr_wait` makes it
+is one word, `open`, `draft` (read as open), `merged`, `closed` or `none`. `land.pr_wait` makes it
 at once: the watcher keeps one running beside each open pull request, and
 its exit 0 says only "look now", whatever it heard and even when its own
 time ran out. Its output isn't read. A failure 3 times in a row leaves that
