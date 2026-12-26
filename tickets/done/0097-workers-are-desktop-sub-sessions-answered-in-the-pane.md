@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: in-progress
+status: done
 blocked_by: []
 nick_input: sign-off
-completed:
+completed: 2026-12-26
 ---
 
 # 0097 — Workers are desktop chats, answered in their own chat
@@ -239,7 +239,7 @@ can be sub-sessions; then the sub-session, then how it is answered.
 - [x] Where a harness offers no sessions, workers are helpers as before.
 - [x] No session id appears in anything the pane draws or says.
 - [x] Nick signs off.
-- [ ] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
+- [x] The checks in `AGENTS.md` rule 9 pass, and `claude plugin test
       studio`.
 
 **Moved to 0238, not done here:** the recorded run of a course of chats
@@ -549,27 +549,6 @@ it in the first two.
 it (`wake`, `status`, `live`, `skills`). *Not run:* the rest of rule 9. *Not
 seen live:* a worker showing its card again on a later turn.
 
-**Next, in order:**
-1. This ticket's text: the title, Nick input, Scope, steps, criteria and
-   tests still promise the answer box. Amend them to the design now, with
-   his words above as the reason. The criterion that the conductor's chat
-   holds no question can't hold as written: the app quotes the card. Say so.
-2. The recorded run with a real pull request can't come before the merge:
-   move it, by name, to 0238 (its step 1 needs a live course of chats, and
-   its *Tests required* names recorded runs): the pull request, the count of
-   `ci-monitor-event`s in both chats, and how they were read. Don't tick it
-   here; say in the completion notes that it moved.
-3. Read once more `changelog/0097.md` (one line there needs a rewrap),
-   `chats.md` and `journal-events.md` for words of the old panel.
-4. Merge `main` if it moved (0230, #210, may land first and shares
-   `main.rs`), `cargo xtask crew`, every gate of `AGENTS.md` rule 9, with
-   `hosted`, `hook`, `live`, `unattended` and `claude plugin test studio`.
-5. Completion notes, `cargo xtask ticket done 0097`, one push, #200's title
-   and description without answering in the pane, `gh pr ready`, green on
-   all three systems, then `@coderabbitai review` once. No merge.
-6. 0232 (#207) waits for this one and edits `register.tsx` and
-   `pane.test.tsx` too.
-
 Hands-off keeps sub-agents until 0226 (written here).
 
 Coordinated: told 0151, 0167 and 0220 before the first edit; 3752 had no
@@ -577,7 +556,50 @@ session handle and was unreachable. No shared piece, so no landing order.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+In the Claude desktop app a course's workers are chats of their own,
+linked to the conductor's, and a click on one that needs Nick opens its
+chat, where the app's card has a button for each answer. The answer box
+this ticket first asked for was built, tried and taken out on his word;
+the design and his words are in *Context* and *Progress*.
+
+What a reader wouldn't expect:
+- `course --chats` makes no worktree: the app makes each chat's, the
+  chat's first `journal start <item>` records it (an `adopted` event), and
+  the app, not Crew, removes it.
+- Such a course has no watcher. The conductor makes one call,
+  `shuyi-crew watch --now`, on each of the app's notices, and
+  `watch --until-event` is refused beside chats. Each worker's chat waits
+  for its own merge with `shuyi-crew pr <item> --wait`.
+- **The question can be read in the conductor's chat.** The app's notice
+  there can quote the card. The brief keeps the rest out: a waiting chat
+  ends every turn on a fixed line, and the `Stop` hook holds one that
+  doesn't.
+
+**Step 1's answers** (Claude Code 2.1.355 to 2.1.358; the desktop app's own
+version was never read):
+- *Effort above the conductor's, a higher model:* not tested. The tools'
+  descriptions say effort is at or below the starting chat's and a higher
+  model is ignored. So the skill compares each started chat with its
+  ticket and tells the user of a difference.
+- *`cwd` in a worktree `step` made:* works in the user's own turn, refused
+  on the app's own notice for a folder not opened in the app before.
+  `use_worktree` with a `branch_name` works on both.
+- *The wake:* one for each turn a chat ends, not one for all; it quotes
+  the chat's last message and can quote its card. On it the conductor can
+  start chats; on a finished background command it is refused.
+- *Whether `set_session_effort` and `set_session_model` ask each time:*
+  not tested. Their descriptions say usually not at or below the starting
+  chat's own, and that they ask above it.
+- *The session's id:* the `local_...` id `start_session` returns.
+
+**Not seen live:** a worker showing its card again on a later turn; a
+click that opens the chat with the panel gone (Nick's tries had the panel;
+the plugin's tests cover the click); a chat of an item with a given
+branch (`course --branch`); a `resume` of a run whose chat is gone.
+
+**Moved to 0238:** the recorded run with a real pull request, and the
+count of its `ci-monitor-event`s in the worker's and the conductor's
+chats.
 
 Follow-ups: 0226 (hands-off with workers as chats), 0238 (a worker's chat
-takes its next ticket itself)
+takes its next ticket itself, and the recorded run moved from here)
