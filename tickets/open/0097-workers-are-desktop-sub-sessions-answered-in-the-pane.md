@@ -421,21 +421,86 @@ pin the old words), `hook`, clippy, the doc tests, `cargo deny`,
 here, whatever timeout it was given, and its exit would then break the
 chain of starts; `chats.md` says to wait it out in the same turn.
 
+**Nick's second try** (2026-12-25, `D:/shuyi-crew-demo-0097-2`): the first
+wave ran and D01, D02 and D03 landed. What it showed:
+- *Wave 2 refused.* On its own notice the app starts a chat only in a
+  folder opened in the app before ("... hasn't been opened in the desktop
+  app yet"). A test in `D:/worker-chats-test` then passed: with
+  `use_worktree` true, a `branch_name` and no `cwd`, the app started four
+  chats of three groups, three of them on its own notices, each in
+  `.claude/worktrees/` on a branch it named (`claude/group-1-73fb42`).
+  `source_branch` was not in that test; nothing here uses it.
+- *The answer panel* had no question, only the waiting line, and two send
+  buttons. The worker had asked through the app's own card, so its
+  transcript never held the question.
+- *Worktrees D01 to D03 stayed*, by design: `step` keeps one a process
+  runs in, and each still-open chat's own `claude.exe` ran there.
+- *Frictions:* guessed commands, 42 KB of help on a wrong flag, a step
+  answer of five rows past the bound.
+
+**Built after it** (2026-12-25; committed, not pushed):
+- `journal ask <item> --question <text> [--choice <answer>]...` keeps the
+  question in the journal, `journal question <item>` prints it, and the
+  `Stop` hook holds a chat's turn whose open ask has no question. The
+  panel shows it whole, a button for each choice and a box for another
+  answer, whose own Send is the only one. A click still ends with Enter in
+  the worker's chat: no call submits to another session as its user.
+- `course --chats`: `step` makes no worktree. The start waits on a branch
+  no git has (`shuyi-crew-awaits-a-chat/<item>`), and its launch line
+  gives `use_worktree` true, a `branch_name` and no `cwd`. The chat's
+  first call, `shuyi-crew journal start <item>` (`adopt.rs`), records its
+  folder and branch in an `adopted` event, moves a branch with no commit
+  of its own to the current `main`, wherever the app cut it from, fills in
+  the brief and prints where the brief is. `Store::events` reads the start
+  as made there, so every reader goes by that branch. Refused in the main
+  checkout, the conductor's worktree and a folder another run works.
+- The app owns that folder and branch: Crew removes neither after the
+  landing; the app does when the user archives the chat.
+- A wrong flag prints one line. Five launches, or five rows of mixed
+  kinds, of a course of chats fit in the prose's bound.
+- `chats.md`, `worker-brief.md`, the docs, the event schema, the changelog.
+- Guards: `tests/wake.rs` (`a_chat_takes_the_worktree_the_app_made_for_it`:
+  no launch has a `cwd`; one cut behind `main`, one from a conductor's
+  branch), `xtask/tests/skills.rs` (the page passes no `cwd`), `step.rs`
+  (the bound), `tests/status.rs`, `studio/tests/pane.test.tsx`.
+
+*Run, green, on the code as committed last:* `fmt`, clippy over the
+workspace, the ticket lint, the unit tests with `wake` and `conduct` (323).
+*Green before the last shortening of the launch prompt:* `status`,
+`course`, `skills`. *Green before `--chats` was built:* `claude plugin test
+studio` (236; `studio/hooks` hasn't changed since). *Not run on this code:*
+`hosted`, `hook`, `live`, `unattended`, the doc tests, `cargo deny`,
+`cargo xtask test-touched`.
+
+*Not tested at all:* a chat of an item with a given branch (`course
+--branch`), which `adopt.rs` switches to; a `resume` of a run whose chat
+is gone (`chats.md` says to tell the user); a real chat's start with the
+new launch line.
+
+**The second scratch project now** (its commit "Third try: ..."): six
+tickets open again, D02's question says any answer is fine, `CLAUDE.md`
+passes `--chats` and gives `watch --now` no `--agents`. Its old journal is
+kept as `.git/shuyi-crew-first-try`, the old build as `bin/first-try.exe`.
+D04's and D05's old worktrees, never launched, are removed; D01 to D03's
+stay, as open chats may sit in them. **Its `bin/shuyi-crew.exe` and its
+plugin copy are older than the last change here** (the shorter launch
+prompt, the brief's path printed by `journal start`): with that build,
+three launches at once don't fit in the step's prose. A dry run in a clone
+with that build, the app's worktrees made by hand, landed all six in three
+waves while D02 waited, and removed no folder.
+
 **Next, in order:**
-1. Done: the follow-up ticket is 0238.
-2. Done (2026-12-25): the second scratch project has this branch's build
-   and plugin, the rules of `chats.md` and six tickets in three waves (D02
-   asks Nick, D03's first landing fails its check). In a clone, with the
-   workers' part done by hand, `watch --now` offered each next wave while
-   D02 waited, and all six landed. No chat was started. The app asks Nick
-   to trust that folder first; it isn't trusted yet. Green on this code
-   too: `hosted`, `hook`, the unit tests, clippy, `claude plugin test
-   studio` (233).
-3. 0229: neither waits for the other. The first one ready lands first and
-   the other merges `main` (it edits `main.rs`, `conduct.rs` and
-   `worker-brief.md`). 0232 waits for this one.
-4. The gates of `AGENTS.md` rule 9 once, then the push to the draft pull
-   request.
+1. `cargo xtask crew`, copy the build to the scratch project's `bin/`,
+   copy `studio/` again (the skill pages), commit there, and dry-run it in
+   a clone: the first step must print its three launch lines. The clone
+   lacks the old local branches `tD01-...` to `tD05-...`, which the project
+   still has: check they don't get in the way.
+2. Merge `main` if it moved; the gates of `AGENTS.md` rule 9 once; one push
+   to the draft pull request, #200, and its description brought up to date.
+   It stays a draft until Nick has signed off.
+3. Hand back with the shortest steps for Nick and what the panel looks like.
+4. 0229: neither waits for the other; the second to land merges `main`.
+   0232 waits for this one.
 
 **Left after that:** Nick's sign-off there, with step 1's unknowns read from it; the
 recorded run of an item with a pull request whose check fails or that

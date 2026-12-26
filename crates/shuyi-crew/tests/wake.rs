@@ -707,7 +707,7 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
     }
     assert_eq!(rows["launches"].as_array().map_or(0, Vec::len), 2, "{rows}");
     for line in said.lines().filter(|l| l.starts_with("launch ")) {
-        assert!(line.contains("no cwd"), "{line}");
+        assert!(said.contains("use_worktree true and no cwd"), "{said}");
         assert!(line.contains("journal start 000"), "{line}");
         assert!(!line.contains("chats-adopt/.worktrees"), "{line}");
     }

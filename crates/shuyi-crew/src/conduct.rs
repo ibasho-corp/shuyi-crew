@@ -162,12 +162,12 @@ pub fn worker_prompt(item: &str, brief: &str) -> String {
 
 /// The launch prompt of a worker in a chat of its own (ticket 0097): the
 /// app makes its folder, so it says first which one it is in, and Crew
-/// writes that into its brief.
-pub fn chat_prompt(item: &str, brief: &str) -> String {
+/// writes that into its brief and names the file. It holds no path, so a
+/// wave of launches fits in the prose's bound.
+pub fn chat_prompt(item: &str) -> String {
     format!(
         "/work-ticket {item}: first run `shuyi-crew journal start {item}` in the folder you are \
-         in: it makes that folder and its branch this item's. Then read your brief, from your \
-         conductor, the file `{brief}`, whole before anything else, and follow it."
+         in, then follow the brief it names."
     )
 }
 

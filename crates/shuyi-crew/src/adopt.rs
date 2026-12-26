@@ -149,15 +149,15 @@ pub fn take(
     if let Some(folder) = report.parent() {
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
+    let brief = store.dir().join("briefs").join(format!("{id}.md"));
     if first {
-        fill(
-            &store.dir().join("briefs").join(format!("{id}.md")),
-            &folder,
-            &branch,
-            &report,
-        )?;
+        fill(&brief, &folder, &branch, &report)?;
     }
-    eprintln!("shuyi-crew: `{item}` ({id}) is worked here, on branch `{branch}`");
+    println!(
+        "`{item}` ({id}) is worked here, on branch `{branch}`. Your brief is the file `{}`: read \
+         it whole before anything else, and follow it.",
+        brief.to_string_lossy().replace('\\', "/")
+    );
     Ok(Some(event))
 }
 

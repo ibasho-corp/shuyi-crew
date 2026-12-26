@@ -383,7 +383,7 @@ impl Chat {
             }
         };
         let name = if branch.contains(item) { branch } else { item };
-        let slug: String = name.chars().map(word).take(40).collect();
+        let slug: String = name.chars().map(word).take(32).collect();
         Self {
             use_worktree: true,
             branch_name: slug.trim_matches('-').to_owned(),
@@ -392,10 +392,7 @@ impl Chat {
 
     /// The prose's words for it.
     fn words(&self) -> String {
-        format!(
-            " in a chat (use_worktree {}, branch_name `{}`, no cwd)",
-            self.use_worktree, self.branch_name
-        )
+        format!(" in a chat, branch_name `{}`,", self.branch_name)
     }
 }
 
@@ -565,6 +562,14 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
         )];
     }
     let mut lines = vec![format!("The step's whole answer is in `{rows}`.")];
+    if answer
+        .launches
+        .iter()
+        .chain(&answer.unlaunched)
+        .any(|r| r.chat.is_some())
+    {
+        lines.push("Each launch in a chat takes use_worktree true and no cwd.".to_owned());
+    }
     for r in &answer.launches {
         lines.push(format!(
             "launch {}{}{} with model `{}`, effort {}, prompt: {}",
@@ -1912,7 +1917,7 @@ fn row(
     fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
     let brief = path.to_string_lossy().replace('\\', "/");
     let prompt = if awaits {
-        conduct::chat_prompt(item, &brief)
+        conduct::chat_prompt(item)
     } else {
         worker_prompt(item, &brief)
     };
@@ -2012,7 +2017,7 @@ mod tests {
                 model_word: "opus-5.6".to_owned(),
                 effort: "low",
                 slots: 1,
-                prompt: shuyi_crew::conduct::chat_prompt(item, &brief),
+                prompt: shuyi_crew::conduct::chat_prompt(item),
                 brief,
                 chat: Some(Chat::of(
                     item,
@@ -2030,6 +2035,14 @@ mod tests {
             branch: None,
             why: format!("{RUNS_IN_IT}84224 runs in it"),
         };
+        // A wave of five launches is there whole too.
+        let wave = StepV1 {
+            launches: ["0101", "0102", "0103", "0104", "0105"].map(row).to_vec(),
+            ..StepV1::default()
+        };
+        let said = prose(&wave, &format!("{root}/.git/shuyi-crew/steps/E1234-1.json"));
+        assert!(said.len() <= crate::prose::PROSE_BYTES, "{}", said.len());
+        assert_eq!(said.matches("launch 010").count(), 5, "{said}");
         let answer = StepV1 {
             unlaunched: vec![row("0101"), row("0102")],
             kept: vec![kept("0103"), kept("0104"), kept("0105")],
