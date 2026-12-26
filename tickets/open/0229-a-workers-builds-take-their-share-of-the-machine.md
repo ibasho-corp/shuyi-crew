@@ -100,18 +100,18 @@ None.
 
 ## Acceptance criteria
 
-- [ ] With four runs at work on 24 cores, a command under `shuyi-crew run`
+- [x] With four runs at work on 24 cores, a command under `shuyi-crew run`
       sees 6 in each variable of `session.jobs_env` and in `{jobs}`; with
       none, 24.
-- [ ] A child of a child of the command has the lower priority, on
+- [x] A child of a child of the command has the lower priority, on
       Windows and on Linux.
-- [ ] The exit code and both output streams are the command's own.
-- [ ] `checks` and `land`'s building steps go through the same code; a
+- [x] The exit code and both output streams are the command's own.
+- [x] `checks` and `land`'s building steps go through the same code; a
       test fails when one doesn't.
-- [ ] Without a journal, or outside a project, `run` still runs the
+- [x] Without a journal, or outside a project, `run` still runs the
       command, on all the cores.
-- [ ] The notes give step 2's result.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The notes give step 2's result.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -121,4 +121,38 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket.)*
+`shuyi-crew run -- <command>`, `checks` and `land`'s building steps take
+one share, read in `share.rs` as the command starts. A `ProjectCommand`
+reads it by its field and is the only thing that starts a project's
+command, so no caller can leave it out.
+
+**Step 2's result: `BelowNormal` stays, here too.** The same 77 tests with
+time windows (`deadline`, `watch`, `hosted`, `wake`), 6 threads, one after
+the other on Nick's machine on 2026-12-25, while the other workers built
+(load 97 to 100% before the first, 65 to 97% before the second): all
+passed at both priorities, in 95 s below normal and 96 s at normal. One
+run each, and no build of its own ran beside them: auto mode refused the
+script that would have started one, so the load was the other workers'
+and wasn't the same for both. It shows no failure, not that none can
+happen; `session.priority: Normal` is the way back.
+
+What a reader wouldn't expect:
+
+- `jobs_per_session` itself now gives at least 2 (or the cores, if
+  fewer), so `cap`'s `jobs:` line says the same number a build gets.
+- `land` takes `jobs_env` and `priority` from the file of the main it
+  lands on, as it does its deadlines.
+- `harness allowlist` proposes `shuyi-crew run --` only before one of the
+  project's checks: `run` starts any program, so an open rule for it would
+  allow every call.
+- On Windows `run` makes the hard link `land` makes (0209), so a command
+  may rebuild the `shuyi-crew` it runs from.
+- `run` has no deadline, and 0024's guard names its one wait.
+- Touched beyond **Touches:** `cap.rs`, `plan.rs`, `handoff.rs` (exit
+  codes past 255), `hosted.rs`, `ready.rs`, `allowlist.rs`, `deadline.rs`,
+  `docs/land.md` and `docs/studio-hooks.md`, a few lines each.
+
+Coordinated: 0097 (no shared piece; either lands first, the other merges
+main). Told 0168 and 0232; 3752 had no session handle.
+
+Follow-ups: none
