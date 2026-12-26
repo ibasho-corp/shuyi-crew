@@ -7,6 +7,10 @@ in a sub-agent started for it, and comes back as a short prose
 hand-back. The rule is "off unless listed": a job the skill's *On the
 thread* list doesn't name runs here, however small it looks.
 
+**In a course of chats** (the desktop app, ticket 0097) no sub-agent is
+started: [`chats.md`](chats.md), *What the other pages send off the
+thread*, says where each job goes.
+
 **How to start one.** Claude Code: the Agent tool, in the background,
 with the brief below as its prompt; its hand-back is a wake turn of its
 own. Codex and Grok Build: their own sub-agent, or a new session where

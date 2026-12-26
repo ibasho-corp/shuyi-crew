@@ -20,7 +20,7 @@ floor before a `git push`) and 0050's (Codex's usage window).
 | `<harness>` | `<event>` | When | What it does |
 | --- | --- | --- | --- |
 | `claude-code`, `codex` | `PreToolUse` | before a tool | `Bash` (and Claude Code's `PowerShell`, 0105): the commit's claim; `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (and Codex's `apply_patch`): the edit's check |
-| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098) |
+| `claude-code`, `codex` | `Stop` | the conductor's turn ends | 3732's stop hook ([`course.md`](course.md)); on a harness whose `NotifiesOnBackgroundExit` row is `Known` (Claude Code) it continues no turn, as the watcher's exit wakes the conductor (0098), but one: a worker's own chat with an open question that ends a turn on anything but its waiting line (0097) |
 | `grok-build` | `preToolUse` | before a tool | `Write`: the edit's check; `Shell`: the commit's claim |
 | `grok-build` | `beforeShellExecution` | before a shell command | the commit's claim |
 | `claude-code`, `codex` | `PreToolUse` on `Agent`/`Task` (Codex: `spawn_agent`) | before a sub-agent is spawned | the sub-agent ceiling (0042, *Compaction and the ceiling*) |

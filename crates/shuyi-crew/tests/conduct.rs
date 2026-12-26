@@ -47,6 +47,7 @@ fn each_reference_file_the_skill_names_exists_and_it_states_its_stop_condition()
         })
         .collect();
     for want in [
+        "references/chats.md",
         "references/journal-events.md",
         "references/worker-brief.md",
         "references/course.md",

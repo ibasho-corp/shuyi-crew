@@ -19,6 +19,18 @@ landing there. This chat asks no item's question and handles no
 landing failure; it starts a fresh worker only where no session is at
 work on an item.
 
+**Which kind of course** (ticket 0097), read before you set one. Where
+your chat lists `mcp__ccd_session__start_session` (the Claude desktop
+app), every worker is a chat of its own, and
+[`references/chats.md`](references/chats.md) is your loop: read it first,
+and it wins over every line of this page on the watcher, a background
+command or a sub-agent. There you set the course and start its first wave
+in the user's own turn, and each later wave on the app's notice that a
+chat ended a turn, with one call, `shuyi-crew watch --now --prose`; a
+finished background command would keep the app from starting the next
+chats. Everywhere else, and hands-off, a worker is a sub-agent, and this
+page holds as written.
+
 **Only your own runs** (ticket 0214): you message, hold, resume and
 report on only the runs and sessions you started or your course holds.
 Another chat of the user's, on this or another project, is left alone,
@@ -142,8 +154,7 @@ the conducting, so it stays fast and its compactions are rare:
    while.
 2. **Launch** each `launch` line of the step's prose (the end of the
    watcher's output), side by side in one message, each worker with the line's
-   prompt as it is and its model: a linked session in the desktop app,
-   else a sub-agent in the background (step 3, *Which kind of worker*).
+   prompt as it is and its model, as a sub-agent in the background.
    The prompt is one line naming the file of the worker's brief, which
    the worker reads; the step's whole rows are in the file its first
    line names, never read into this chat: write nothing of your own into
@@ -376,38 +387,13 @@ degrades to the CLI's own check, never to no check.
    Where the harness can list its sessions, a live worker on an open
    start is reattached to first; where it can't, launch nothing for that
    item until the user says the old worker is gone.
-   **Which kind of worker** (ticket 0097). Where your chat lists
-   `mcp__ccd_session__start_session` (the Claude desktop app; the
-   matrix's row on linked sessions), a worker is a session of its own,
-   linked to yours, which the user opens and answers in. Everywhere else
-   (the terminal, Codex, Grok Build) it is a sub-agent in the background.
-   - **What the app can give, before you launch.** It starts a session at
-     your effort or below and at your model or a cheaper family's, and
-     ignores a higher model without an error. Read your own once a course
-     (`get_session` of `self`). A line above either runs as a sub-agent,
-     as before, and you tell the user once, at the course's start, which
-     model and effort this chat needs for every worker to have a chat of
-     its own.
-   - **Hands-off**, launch sub-agents: only their permission prompts are
-     denied, not left waiting, while nobody answers (0142).
-   - **Start it:** `initiation` "user_asked" (the course is the user's
-     ask), `context` "fresh", `prompt` the line's as it is, `background`
-     one plain sentence saying it is a worker of this course and its
-     brief is the file the prompt names, `title` the item's words with no
-     id, the line's `model` and effort, `cwd` the full path of
-     `.worktrees/<item>` in your checkout, `use_worktree` false (the step
-     made its worktree and branch; the app's own would be a second one).
-   - **Never at the wrong model or effort unseen.** After the start, read
-     `get_session` of the new session and compare its model, effort and
-     folder with the line's. Set what differs once (`set_session_model`,
-     `set_session_effort`); if it still differs, tell the user in one
-     line what runs at what. A folder that isn't the item's worktree is
-     a wrong start: stop that session, and launch a sub-agent instead.
-   - **The app wakes you when a turn of it ends**, with its last message
-     quoted. An ended turn is never a finished item: read `status --pane`.
-     A worker that asked ends its turn too and waits for the user: say
-     nothing, send it nothing, and never repeat a question or an answer
-     in this chat. The watcher still tells you of a finish and a merge.
+   **Which kind of worker** (ticket 0097): a sub-agent in the background,
+   but in the desktop app, where [`references/chats.md`](references/chats.md)
+   says how a chat is started, at which model and effort, and what a
+   refused start asks for. Hands-off, launch sub-agents there too: only
+   their permission prompts are denied, not left waiting, while nobody
+   answers (0142). An ended turn is never a finished item, of either kind:
+   what the journal says is.
    **One wave as a script.** Where the harness runs workflow scripts
    (`harnesses.ron`, waves as a script), a wave you wait on with the
    user there can be launched by [`scripts/wave.js`](scripts/wave.js),

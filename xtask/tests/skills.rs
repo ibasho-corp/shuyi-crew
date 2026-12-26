@@ -58,6 +58,7 @@ const AGENTS: &str = "AGENTS.md";
 const WORK_TICKET: &str = ".claude/skills/work-ticket/SKILL.md";
 const CONDUCT: &str = "studio/skills/conduct/SKILL.md";
 const JOURNAL_EVENTS: &str = "studio/skills/conduct/references/journal-events.md";
+const CHATS: &str = "studio/skills/conduct/references/chats.md";
 const WORKER_BRIEF: &str = "studio/skills/conduct/references/worker-brief.md";
 const WRITE_TICKET: &str = ".claude/skills/write-ticket/SKILL.md";
 /// The step `shuyi-crew announce --step` prints.
@@ -105,6 +106,9 @@ const CHANGELOG_ENTRY: &str = "the changelog entry's own file, ticket 0206,";
 /// Why a phrase on whose session an item's pull request is bound to is
 /// kept, or forbidden.
 const OWN_PULL_REQUEST: &str = "a worker's pull request is its own session's, ticket 0097,";
+
+/// Why a course of chats never waits with a background command.
+const CHAIN: &str = "the app starts the next chats only on its own notice, ticket 0097,";
 
 /// Why finished items never wait for another's pull request.
 const SIDE_BY_SIDE: &str = "Nick's side-by-side rule, ticket 0211,";
@@ -415,6 +419,42 @@ const PHRASES: &[(&str, &str, &str)] = &[
         OWN_PULL_REQUEST,
     ),
     (
+        CHATS,
+        "run no background command, no watcher, no Monitor, and send yourself no schedule",
+        CHAIN,
+    ),
+    (
+        CHATS,
+        "start no sub-agent: its end is a turn of its own",
+        CHAIN,
+    ),
+    (CHATS, "every command runs in the foreground", CHAIN),
+    (
+        CHATS,
+        "**One call: `shuyi-crew watch --now --prose`**",
+        CHAIN,
+    ),
+    (
+        CHATS,
+        "Respect the app's rule, and never work around it",
+        "a refused start, ticket 0097,",
+    ),
+    (
+        CHATS,
+        "It never stalls the course in silence, and it is never worked around",
+        "a refused start, ticket 0097,",
+    ),
+    (
+        CHATS,
+        "A worker's chat waits for its own checks and its own merge",
+        CHAIN,
+    ),
+    (
+        WORKER_BRIEF,
+        "every turn of it ends on that same line alone",
+        "the waiting line, ticket 0097,",
+    ),
+    (
         CONDUCT,
         "An ended turn is never a finished item",
         "the desktop app's wake, ticket 0097,",
@@ -462,6 +502,10 @@ const FORBIDDEN: &[(&str, &str, &str)] = &[
     (CONDUCT, "ccd_pr__set_monitor", OWN_PULL_REQUEST),
     (JOURNAL_EVENTS, "ccd_pr__bind_pr", OWN_PULL_REQUEST),
     (JOURNAL_EVENTS, "ccd_pr__set_monitor", OWN_PULL_REQUEST),
+    (CHATS, "--until-event", CHAIN),
+    (CHATS, "in the background", CHAIN),
+    (CHATS, "in your background", CHAIN),
+    (CHATS, "run_in_background", CHAIN),
     (JOURNAL_EVENTS, "Told of a merge, run", HEARD),
     (JOURNAL_EVENTS, "git worktree remove", HEARD),
     (JOURNAL_EVENTS, "git branch -d", HEARD),
@@ -519,6 +563,7 @@ fn the_skills_keep_the_rules_tickets_rest_on() {
         CONDUCT,
         JOURNAL_EVENTS,
         WORKER_BRIEF,
+        CHATS,
         WRITE_TICKET,
         ANNOUNCE_STEP,
     ] {
@@ -528,6 +573,29 @@ fn the_skills_keep_the_rules_tickets_rest_on() {
         failures.extend(forbidden(file, &text, &of(FORBIDDEN, file)));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The conduct skill sends a course of chats to its own page before it
+/// says anything of a watcher or a background command, and so do the pages
+/// that name them (ticket 0097).
+#[test]
+fn a_course_of_chats_is_sent_to_its_own_page_first() {
+    let page = "chats.md";
+    for file in [
+        CONDUCT,
+        "studio/skills/conduct/references/course.md",
+        "studio/skills/conduct/references/off-thread.md",
+    ] {
+        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
+        let text = fs::read_to_string(&at).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let sent = text
+            .find(page)
+            .unwrap_or_else(|| panic!("{file} never names {page}"));
+        for word in ["--until-event", "in the background", "the watcher in"] {
+            let first = text.find(word).unwrap_or(text.len());
+            assert!(sent < first, "{file}: `{word}` comes before {page}");
+        }
+    }
 }
 
 /// The words a worker's question opens with, and the line it ends on, are

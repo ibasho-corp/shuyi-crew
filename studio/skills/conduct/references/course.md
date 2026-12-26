@@ -8,6 +8,10 @@ ready, asking the user only what their level says to
 The data line of [`worker-brief.md`](worker-brief.md) goes in every
 brief a course writes.
 
+**Where workers are chats of their own** (the desktop app, ticket 0097),
+[`chats.md`](chats.md) says how a course is set, runs and grows: nothing
+below that says background, watcher or sub-agent holds there.
+
 ## Setting it
 
 - **You pick its tickets.** A goal the user says ("let's work on 3D

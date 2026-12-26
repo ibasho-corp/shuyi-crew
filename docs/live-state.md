@@ -1030,6 +1030,31 @@ and never read. One with no line (the first look, or a merge with no
 other pull request open) wakes nobody. `step` and `status` say every line
 again at each call, but for the step a watcher runs after such an event.
 
+### One look: `watch --now`
+
+`shuyi-crew watch --now [--after E<n>] [--fetch] [--prose]` (ticket 0097)
+is for a conductor with no watcher, whose workers are chats of the
+desktop app ([`course.md`](course.md), *Where workers are chats of their
+own*). It makes one pass (the branches, the host's `land.pr_state` for
+each run, the open pull requests' verdicts), keeps no listener, and
+prints what `--until-event` prints: every event the conduct skill acts on
+since the last one handled, then the step's answer. It keeps that last
+event itself (`handled`), up to the first one it didn't print, so a call
+needs no number; `--after E<n>` prints them again.
+
+With nothing new it is one line and starts nothing. A step still runs
+then when it may have something to do: a start with no handle (a launch
+the app refused), a run to offer again, a course nobody is at work on, or
+a project by pull request that names no `land.pr_state`.
+
+It waits for no event, but after a merge it gives the host the same time
+to settle the other pull requests as the watcher does (90 s, at most 300).
+
+`shuyi-crew pr <item> --wait` is the worker's half: it blocks until the
+item's pull request merged or closed, by `land.pr_state` and
+`land.pr_wait`, prints which, and journals nothing. The next look does
+the landing, on proof.
+
 ### A merge heard by the watcher
 
 Where the project names `land.pr_state` (ticket 0134;
