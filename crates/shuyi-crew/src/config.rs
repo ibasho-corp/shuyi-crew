@@ -224,13 +224,13 @@ impl Config {
     /// The project's need for one building session, if it sets one. A
     /// [`parse`]d file's is never refused.
     pub fn session_need(&self) -> Option<SessionNeed> {
-        self.session.and_then(|s| s.need().ok())
+        self.session.as_ref().and_then(|s| s.need().ok())
     }
 }
 
 /// `session`: what one building session needs. A field left out is
 /// [`SessionNeed::DEFAULT`]'s.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
     /// Logical cores, at least 1.
@@ -246,11 +246,29 @@ pub struct Session {
     /// commit limit, when set (ticket 0220).
     #[serde(default)]
     pub commit_mib: Option<u64>,
+    /// The environment variables a command that builds hears its share of
+    /// the cores in (ticket 0229); one already set stays.
+    #[serde(default)]
+    pub jobs_env: Vec<String>,
+    /// The priority of a command that builds.
+    #[serde(default)]
+    pub priority: Priority,
+}
+
+/// `session.priority`: how a command that builds, and all it starts, is
+/// weighed against the person's own programs.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum Priority {
+    /// Left at the priority of the `shuyi-crew` that starts it.
+    Normal,
+    /// Windows' below-normal class; elsewhere `nice -n 5`.
+    #[default]
+    BelowNormal,
 }
 
 impl Session {
     /// The need it says, or which field is 0.
-    fn need(self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
+    fn need(&self) -> Result<SessionNeed, shuyi_crew::cap::ZeroNeed> {
         SessionNeed::new(self.cores, self.memory_mib, self.disk_mib, self.commit_mib)
     }
 }
@@ -592,13 +610,27 @@ fn check_crew(config: &Config) -> Result<(), (String, String)> {
 
 /// `session` and `deadlines`: each amount at least 1.
 fn check_amounts(config: &Config) -> Result<(), (String, String)> {
-    if let Some(session) = config.session
-        && let Err(zero) = session.need()
-    {
-        return Err((
-            format!("session.{}", zero.field),
-            shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
-        ));
+    if let Some(session) = &config.session {
+        if let Err(zero) = session.need() {
+            return Err((
+                format!("session.{}", zero.field),
+                shuyi_crew::cap::ZeroNeed::WHY.to_owned(),
+            ));
+        }
+        let named = |n: &String| {
+            !n.starts_with(|c: char| c.is_ascii_digit())
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if let Some(i) = session.jobs_env.iter().position(|n| !named(n)) {
+            return Err((
+                format!("session.jobs_env[{i}]"),
+                format!(
+                    "`{}` names no environment variable: letters, digits and `_`, no digit first",
+                    session.jobs_env[i]
+                ),
+            ));
+        }
     }
     let d = config.deadlines;
     for (field, secs) in [
@@ -960,6 +992,25 @@ mod tests {
             assert_names(&text, &format!("session.{field}"));
             assert!(error(&text).ends_with("is 0; a session needs at least 1"));
         }
+    }
+
+    #[test]
+    fn a_sessions_share_is_read_and_a_bad_variable_is_refused() {
+        let read = |session: &str| {
+            let config = parse(&with_session(session)).unwrap_or_else(|e| panic!("{e}"));
+            let session = config.session.unwrap_or_else(|| panic!("no session"));
+            (session.jobs_env, session.priority)
+        };
+        assert_eq!(read("Some(())"), (Vec::new(), Priority::BelowNormal));
+        assert_eq!(
+            read("Some((jobs_env: [\"A_1\", \"B\"], priority: Normal))"),
+            (vec!["A_1".to_owned(), "B".to_owned()], Priority::Normal)
+        );
+        for bad in ["", "A B", "A=1", "1A"] {
+            let text = with_session(&format!("Some((jobs_env: [\"OK\", {bad:?}]))"));
+            assert_names(&text, "session.jobs_env[1]");
+        }
+        assert_names(&with_session("Some((priority: Low))"), "session.priority");
     }
 
     #[test]

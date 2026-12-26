@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use shuyi_crew::answers::HumanV1;
-use shuyi_crew::cap::{jobs_per_session, with_jobs};
+use shuyi_crew::cap::with_jobs;
 use shuyi_crew_plan::{
     Command, Freed, Lock, LockHeld, LockVerdict, PrState, Step, Target, busy, land_steps,
     releases_on_failure, verdict,
@@ -41,7 +41,8 @@ use crate::process;
 use crate::refs::{self, NotCreated};
 use crate::refusal;
 use crate::report::WORK_REPORT;
-use crate::run::{self, ProjectCommand, check_id};
+use crate::run::{ProjectCommand, check_id};
+use crate::share::Share;
 use crate::store::{Kind, LandHeld, LandHolder, LandLock, Store, Writer, open_starts, start_item};
 
 /// The help lines of these subcommands.
@@ -291,6 +292,7 @@ fn land(
     .map_err(|_| "this branch has no commit yet".to_owned())?;
     let target = TargetMain::read(root, config)?;
     shuyi_crew::deadline::set(target.config.deadlines.get());
+    crate::share::set(root, &target.config);
     if let Some(done) = judged(root, store, item, &branch, left.is_some(), &before, &target) {
         return done;
     }
@@ -1771,7 +1773,7 @@ impl Lander<'_> {
         };
         let command = ProjectCommand::new(
             "land.mechanical",
-            &with_jobs(line, jobs()),
+            &with_jobs(line, Share::here().jobs),
             &self.placeholders(),
         );
         let input = conflicted.join("\n") + "\n";
@@ -1896,11 +1898,10 @@ impl Lander<'_> {
         }
         let name = command.name();
         let step = Journaled::from(command);
-        let jobs = jobs();
         let lines: Vec<ProjectCommand> = match self.config.land.line(command) {
             Some(line) => vec![ProjectCommand::new(
                 &format!("land.{name}"),
-                &with_jobs(line, jobs),
+                line,
                 &self.placeholders(),
             )],
             None => self
@@ -1912,7 +1913,7 @@ impl Lander<'_> {
                 .map(|(i, line)| {
                     ProjectCommand::new(
                         &format!("commands.checks[{i}]"),
-                        &with_jobs(line, jobs),
+                        line,
                         &self.placeholders(),
                     )
                 })
@@ -3321,13 +3322,6 @@ pub(crate) struct Ran {
     all: Vec<u8>,
 }
 
-/// The cores a landing's command may use: all of them, one lander at a time.
-fn jobs() -> u32 {
-    let cores = std::thread::available_parallelism()
-        .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
-    jobs_per_session(cores, 1)
-}
-
 /// How a command that failed ended.
 fn exited(status: ExitStatus) -> String {
     status
@@ -3349,7 +3343,8 @@ pub(crate) fn capture(
     limit: Option<Instant>,
 ) -> Result<Ran, String> {
     let started = |e| format!("{} didn't start: {e}", command.name());
-    let mut child = run::shell(&command.line)
+    let mut child = command
+        .shell()
         .current_dir(root)
         .stdin(if input.is_some() {
             Stdio::piped()

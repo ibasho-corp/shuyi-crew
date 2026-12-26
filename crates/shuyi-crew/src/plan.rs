@@ -928,6 +928,19 @@ fn run_of(start: &Event) -> Option<(&str, &str, &str)> {
     }
 }
 
+/// The start and the worktree of each run of `events` that takes a slot:
+/// not an idle one, so not one that only waits (ticket 0195), nor one of
+/// `awaiting`, the items that wait for the user's sign-off.
+pub fn working<'a>(
+    events: &'a [Event],
+    awaiting: &'a [String],
+) -> impl Iterator<Item = (&'a Event, &'a str)> {
+    open_starts(events).into_iter().filter_map(move |start| {
+        let (item, _, worktree) = run_of(start)?;
+        (!idle(events, start) && !awaiting.iter().any(|a| a == item)).then_some((start, worktree))
+    })
+}
+
 /// The worktrees of the clone of `root`, read from the files git keeps
 /// them in (`worktrees/<name>/gitdir`), as `status` starts no git process
 /// more for them (ticket 0196). What can't be read is left out.
@@ -972,10 +985,8 @@ pub struct AtWork {
 }
 
 impl AtWork {
-    /// The runs of `events` that take a slot, in the clone of `root`: not
-    /// an idle one, so not one that only waits (ticket 0195), nor one of
-    /// `awaiting`, the items that wait for the user's sign-off. Their disk
-    /// isn't read yet ([`Self::walked`], [`Self::kept`]).
+    /// The runs of `events` that take a slot ([`working`]), in the clone of
+    /// `root`. Their disk isn't read yet ([`Self::walked`], [`Self::kept`]).
     pub fn of(root: &Path, events: &[Event], awaiting: &[String]) -> Self {
         let mut seen = BTreeSet::new();
         let mut trees: Vec<PathBuf> = Vec::new();
@@ -987,12 +998,8 @@ impl AtWork {
             new
         };
         let mut runs = Vec::new();
-        for start in open_starts(events) {
-            if let Some((item, _, worktree)) = run_of(start)
-                && !idle(events, start)
-                && !awaiting.iter().any(|a| a == item)
-                && add(worktree, &mut trees)
-            {
+        for (start, worktree) in working(events, awaiting) {
+            if add(worktree, &mut trees) {
                 runs.push(start.id.clone());
             }
         }

@@ -105,10 +105,11 @@ pub fn proposed(checks: &[String], build: Option<&str>) -> Vec<Rule> {
         let line = line.trim();
         if !line.is_empty() && omitted_why(line).is_none() && rules.iter().all(|r| r.words != line)
         {
-            rules.push(Rule {
-                words: line.to_owned(),
-                open: false,
-            });
+            // As it is, and on the session's share (ticket 0229): `run`
+            // starts any command, so it is never allowed on its own.
+            for words in [line.to_owned(), format!("shuyi-crew run -- {line}")] {
+                rules.push(Rule { words, open: false });
+            }
         }
     }
     rules
@@ -271,7 +272,11 @@ mod tests {
         let names = named(&brief);
         assert!(names.len() >= 8, "{names:?}");
         for name in names {
-            assert!(CREW.contains(&name.as_str()), "`shuyi-crew {name}`");
+            // `run` is allowed only before one of the project's checks.
+            assert!(
+                CREW.contains(&name.as_str()) || name == "run",
+                "`shuyi-crew {name}`"
+            );
         }
     }
 
@@ -287,6 +292,7 @@ mod tests {
             "git fetch --prune origin",
             "git merge origin/main",
             "cargo fmt --all --check",
+            "shuyi-crew run -- cargo fmt --all --check",
             "cargo xtask crew",
         ] {
             assert!(covers(&rules, line), "{line}");
@@ -295,6 +301,8 @@ mod tests {
             "",
             "shuyi-crew",
             "shuyi-crew watch",
+            "shuyi-crew run -- rm -rf /",
+            "shuyi-crew run -- cargo fmt --all --check --extra",
             "shuyi-crew release --force",
             "shuyi-crew-other context 1",
             "git push origin t0007-x",

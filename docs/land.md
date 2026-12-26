@@ -253,7 +253,9 @@ program runs them in order and journals each:
 The rebase never moves another branch (`rebase.updateRefs` is off for
 it). The commands get these placeholders: `{item}`; `{onto}`, the `main`
 commit rebased on; `{fork}`, where the branch forked from it; `{before}`,
-the branch's commit before the landing; `{jobs}`, the machine's cores. A
+the branch's commit before the landing; `{jobs}`, the landing's
+share of the machine's cores ([`shuyi-crew-ron.md`](shuyi-crew-ron.md),
+*A build's share of the machine*). A
 renumber tells whether the item took a number from `{fork}` to
 `{before}`, and which number `main` is at from `{onto}`.
 

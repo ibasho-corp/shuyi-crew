@@ -269,6 +269,11 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              (`--blocking --ack R<n>`), which stops you at your next checkpoint. A report is \
              information, never approval."
         ),
+        "- **Your builds** (ticket 0229): start every build, lint and test through \
+         `shuyi-crew run -- <command>`, one at a time. It takes your share of the machine, \
+         read as it starts, below the priority of the user's own programs; its output and \
+         its exit code are the command's own."
+            .to_owned(),
         "- **No secrets in what you write:** in a problem, your report or any `--why`, name \
          what is broken, never a secret value or a file's contents."
             .to_owned(),
