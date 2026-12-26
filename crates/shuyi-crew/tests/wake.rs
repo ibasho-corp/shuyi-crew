@@ -777,8 +777,14 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
     let woke = ok(&dir, &["watch", "--now", "--prose"]);
     assert!(woke.contains("0001's session ended landed."), "{woke}");
     assert!(!woke.contains("kept"), "{woke}");
-    assert!(one.is_dir(), "the app's folder is the app's to remove");
-    let status = ok(&dir, &["status"]);
+    left_to_the_app(&dir, &one);
+}
+
+/// The landed item's folder is the app's to remove: Crew keeps its hands
+/// off it, and `status` doesn't list it as one git wouldn't remove.
+fn left_to_the_app(dir: &Path, folder: &Path) {
+    assert!(folder.is_dir(), "the app's folder is the app's to remove");
+    let status = ok(dir, &["status"]);
     assert!(!status.contains("kept 0001"), "{status}");
 }
 
