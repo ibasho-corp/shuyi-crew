@@ -839,6 +839,53 @@ fn a_step_starts_what_is_admitted_once_and_the_next_after_a_landing() {
     assert_eq!(items_of(&still["launches"]), Vec::<String>::new());
 }
 
+/// Ticket 0130: `step` launches nothing for a paused run, not even one
+/// whose session ended meanwhile, and says it is paused; the end report
+/// counts it as paused; resumed, it is offered again.
+#[test]
+fn a_step_starts_no_successor_for_a_paused_run() {
+    let dir = folder("step-paused");
+    project(&dir, &launchable(), &["0001", "0002"]);
+    acked(
+        &dir,
+        &[
+            "course",
+            "0001,0002",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "1",
+        ],
+    );
+    sessions(&dir, &["--handle", "0001=a1"]);
+    acked(&dir, &["journal", "pause", "0001"]);
+    let nothing = |answer: &Value| {
+        for rows in ["launches", "resume", "unlaunched", "ask"] {
+            assert_eq!(items_of(&answer[rows]), Vec::<String>::new(), "{answer}");
+        }
+        assert!(answer["notes"].to_string().contains("paused"), "{answer}");
+    };
+    nothing(&step(&dir, &["--agents", "1"]));
+    let end = [
+        "journal",
+        "finish",
+        "0001",
+        "ended-unfinished",
+        "--branch",
+        "t0001-x",
+    ];
+    ok(&dir, &end);
+    nothing(&step(&dir, &["--agents", "1"]));
+    let said = outcome_line(&dir);
+    assert!(
+        said.starts_with("Landed 0 of 2") && said.contains("1 are paused"),
+        "{said}"
+    );
+    acked(&dir, &["journal", "resume", "0001"]);
+    let on = step(&dir, &["--agents", "1"]);
+    assert_eq!(items_of(&on["resume"]), ["0001"], "{on}");
+}
+
 /// The cap in `status --json`, given `args`.
 fn cap(dir: &Path, args: &[&str]) -> Value {
     let mut all = vec!["status", "--json"];

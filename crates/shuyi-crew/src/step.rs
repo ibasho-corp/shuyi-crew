@@ -35,7 +35,7 @@ use crate::report;
 use crate::run::check_id;
 use crate::store::{
     Event, GivenBranch, Kind, Locked, Outcome, Reported, ScoredAgainst, StartWith, Store, Writer,
-    claimed_while_idle, open_starts, session_of, start_item, takes, unlaunched,
+    claimed_while_idle, open_starts, paused, session_of, start_item, takes, unlaunched,
 };
 use crate::waiting::Waiting;
 
@@ -873,7 +873,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         }
     }
     let events = store.events()?;
-    for start in open_starts(&events) {
+    let (open, note) = unpaused(&events);
+    answer.notes.extend(note);
+    for start in open {
         if let Some(note) = resumed_note(&events, start) {
             answer.notes.push(note);
         }
@@ -961,6 +963,27 @@ pub fn lists_sessions(matrix: &Harnesses, name: &str) -> bool {
     matrix
         .harness(harness::canonical(name))
         .is_ok_and(|h| h.has(harness::Row::ListAndStopSessions))
+}
+
+/// The open starts that aren't paused (ticket 0130), and the paused ones'
+/// items in one line, so a conductor whose chat was compacted still knows
+/// them; `None` with none.
+fn unpaused(events: &[Event]) -> (Vec<&Event>, Option<String>) {
+    let (held, open): (Vec<&Event>, Vec<&Event>) = open_starts(events)
+        .into_iter()
+        .partition(|s| paused(events, s).is_some());
+    let items: Vec<&str> = held
+        .into_iter()
+        .filter_map(|s| start_item(s).map(String::as_str))
+        .collect();
+    let note = (!items.is_empty()).then(|| {
+        format!(
+            "paused, each until `shuyi-crew journal resume <item>`, so \
+             nothing is started for it: {}",
+            items.join(", ")
+        )
+    });
+    (open, note)
 }
 
 /// The note on an idle run whose branch claimed since its last session

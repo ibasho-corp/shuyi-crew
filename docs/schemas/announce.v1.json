@@ -359,6 +359,11 @@
           "description": "The land lock, which another landing holds.",
           "type": "string",
           "const": "lock"
+        },
+        {
+          "description": "The end of its pause (ticket 0130).",
+          "type": "string",
+          "const": "paused"
         }
       ]
     },

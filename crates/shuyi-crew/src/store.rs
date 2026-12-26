@@ -4191,10 +4191,27 @@ mod tests {
         }
     }
 
+    /// The kinds ticket 0130 added.
+    fn samples_0130() -> [Kind; 2] {
+        let w = || "w".to_owned();
+        [
+            Kind::Paused {
+                item: w(),
+                start: w(),
+                why: Some(w()),
+            },
+            Kind::Resumed {
+                item: w(),
+                start: w(),
+            },
+        ]
+    }
+
     /// The kinds ticket 3708 added, and those after it.
     fn samples_3708() -> Vec<Kind> {
         let mut kinds = samples_0158();
         kinds.push(sample_0168());
+        kinds.extend(samples_0130());
         let w = || "w".to_owned();
         kinds.extend([
             Kind::Ask {
@@ -4206,15 +4223,6 @@ mod tests {
                 worktree: w(),
             },
             Kind::Answered {
-                item: w(),
-                start: w(),
-            },
-            Kind::Paused {
-                item: w(),
-                start: w(),
-                why: Some(w()),
-            },
-            Kind::Resumed {
                 item: w(),
                 start: w(),
             },

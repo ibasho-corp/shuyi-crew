@@ -30,7 +30,7 @@ use crate::others::{self, Ended, Host};
 use crate::prose::short;
 use crate::run::{ProjectCommand, check_id};
 use crate::store::{
-    Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, start_item, waits,
+    Event, Kind, PrLine, Store, Waits, Writer, idle, open_starts, paused, start_item, waits,
 };
 
 /// The help lines of this subcommand.
@@ -174,6 +174,9 @@ struct Run {
 /// `None` once it handed back, its session ended and only the merge to
 /// come.
 fn worker(config: &Config, events: &[Event], start: &Event) -> Option<&'static str> {
+    if paused(events, start).is_some() {
+        return Some("its run is paused");
+    }
     if !idle(events, start) {
         return Some("its worker is still at work");
     }

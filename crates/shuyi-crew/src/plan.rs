@@ -29,8 +29,8 @@ use crate::land::Look;
 use crate::problem;
 use crate::run::ProjectCommand;
 use crate::store::{
-    Event, Kind, Outcome, RefAt, ScoredAgainst, Store, idle, open_item, open_refusals, open_starts,
-    start_item,
+    Event, Kind, Outcome, RefAt, ScoredAgainst, Store, idle, keeps_slot, open_item, open_refusals,
+    open_starts, start_item,
 };
 use crate::usage_cmd;
 use crate::waiting::{self, Turn, Waiting};
@@ -928,7 +928,8 @@ fn run_of(start: &Event) -> Option<(&str, &str, &str)> {
     }
 }
 
-/// The start and the worktree of each run of `events` that takes a slot:
+/// The start and the worktree of each run of `events` that takes a slot
+/// ([`keeps_slot`]), a paused one included (ticket 0130):
 /// not an idle one, so not one that only waits (ticket 0195), nor one of
 /// `awaiting`, the items that wait for the user's sign-off.
 pub fn working<'a>(
@@ -937,7 +938,8 @@ pub fn working<'a>(
 ) -> impl Iterator<Item = (&'a Event, &'a str)> {
     open_starts(events).into_iter().filter_map(move |start| {
         let (item, _, worktree) = run_of(start)?;
-        (!idle(events, start) && !awaiting.iter().any(|a| a == item)).then_some((start, worktree))
+        (keeps_slot(events, start) && !awaiting.iter().any(|a| a == item))
+            .then_some((start, worktree))
     })
 }
 
@@ -1417,7 +1419,8 @@ pub fn live_runs(root: &Path, config: &Config, over: &BTreeSet<String>) -> Resul
             // An idle run (its session ended, no successor yet) takes no
             // slot: its start stays open, and the plan offers its item to
             // resume in it (ticket 3708), unless it only waits.
-            let at_work = !idle(&events, start);
+            // A paused one keeps its slot and isn't offered (ticket 0130).
+            let at_work = keeps_slot(&events, start);
             if !at_work && !waiting.iter().any(|w| w.start == start.id) {
                 return None;
             }

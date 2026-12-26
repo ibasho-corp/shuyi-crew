@@ -153,6 +153,8 @@ const SUBCOMMANDS: &[&str] = &[
     "journal rework",
     "journal ask",
     "journal answered",
+    "journal pause",
+    "journal resume",
     "journal sessions",
     "journal --compacted",
     "journal --handoff",

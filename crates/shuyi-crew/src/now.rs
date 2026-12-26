@@ -20,8 +20,8 @@ use crate::config::Config;
 use crate::course;
 use crate::live::{self, Stepping};
 use crate::store::{
-    Event, Store, idle, live as at_work, open_starts, owns_its_handle, session_of, start_item,
-    unlaunched, waits,
+    Event, Store, idle, live as at_work, open_starts, owns_its_handle, paused, session_of,
+    start_item, unlaunched, waits,
 };
 use crate::watch;
 
@@ -157,9 +157,12 @@ fn step_due(config: &Config, events: &[Event]) -> bool {
         return false;
     };
     (config.land.to == Target::PullRequest && config.land.pr_state.is_none())
-        || !open.iter().any(|s| at_work(events, s))
+        || !open
+            .iter()
+            .any(|s| at_work(events, s) || paused(events, s).is_some())
         || open
             .iter()
+            .filter(|s| paused(events, s).is_none())
             .any(|s| unlaunched(events, s) || (idle(events, s) && waits(events, s).is_none()))
 }
 

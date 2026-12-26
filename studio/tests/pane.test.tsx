@@ -1,8 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, bandColumns, bandRow, canMeet, nextAsking, ownFiles, peerNote, rowColumns, textColumns } from '../hooks/model'
-import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
+import { BAND_MIN, COLOR, LEVELS, bandColumns, bandRow, canMeet, nextAsking, ownFiles, peerNote, rowColumns, textColumns } from '../hooks/model'
+import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, PAUSED, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
 
@@ -642,6 +642,22 @@ test('the band: a dot per piece, "N of M landed" and the needs-you pill', async 
   const phone = await $.ui.mount({ ...BAND, surface: 'mobile' } as any)
   expect(await phone.find({ type: 'Text' })).toBe(undefined)
   await phone.unmount()
+})
+
+test('the band draws a paused run as waiting, never at work (0130)', async ($, on) => {
+  const m: Machine = { board: PAUSED, ran: [], said: [] }
+  machine(on, m)
+  on('ui.render', ($: any, e: any) => {
+    const { Box } = $.ui.resolve(e)
+    return <Box key="engine" />
+  })
+  await start($)
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+  const dots = await ui.findAll({ type: 'Text', text: /^●$/ })
+  const colours = dots.map((dot: any) => dot.props.color)
+  expect(colours.filter((c: string) => c === COLOR.waiting)).toHaveLength(7)
+  expect(colours).not.toContain(COLOR.working)
+  await ui.unmount()
 })
 
 test('with no course in force the band draws nothing on any surface (0110)', async ($, on) => {
