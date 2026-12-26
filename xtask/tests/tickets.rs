@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use serde_json::json;
 use xtask::tickets::sessions::System;
 use xtask::tickets::{
-    EngineDone, NONE_READY, RESOURCES, footprint, graph, item, overlap, overlaps, ready, resources,
-    touches,
+    EngineDone, NONE_READY, RESOURCES, amend, footprint, graph, item, overlap, overlaps, ready,
+    resources, touches,
 };
 
 /// Shuyi Engine with these done tickets.
@@ -393,7 +393,7 @@ fn item_is_the_tickets_text_and_each_acceptance_box() {
         answer.value,
         json!({
             "title": "Say \"hello\" twice",
-            "text": "## Context\n\nWhy.\n\n```text\n## Not a heading\n```\n\n\
+            "text": "## Context\n\nWhy.\n\n````text\n```\n## Not a heading\n````\n\n\
                      ## Scope\n\n**Touches:** `docs/live-state.md`\n\n\
                      ## Implementation steps\n\n1. Do it.\n\n\
                      ## Acceptance criteria\n\nA line of its own.\n\n\
@@ -448,6 +448,48 @@ fn the_ron_file_names_the_item_command() {
     let ron = std::fs::read_to_string(repository().join("shuyi-crew.ron"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(ron.contains(r#"item: Some("cargo xtask tickets item {id}")"#));
+}
+
+/// `tickets amend` (ticket 0158): the user's words go in once, quoted, at
+/// the end of the Scope, whatever its line endings.
+#[test]
+fn an_amendment_goes_into_the_scope_once_and_no_line_of_it_is_a_heading() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("amend/tickets");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("open")).unwrap_or_else(|e| panic!("{e}"));
+    let from = fixture().join("open");
+    let name = std::fs::read_dir(&from)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .map(|e| e.file_name())
+        .find(|n| n.to_string_lossy().starts_with("0001-"))
+        .unwrap_or_else(|| panic!("no 0001"));
+    let text = "---\nid: \"0001\"\ntitle: A\nstatus: in-progress\n---\n\n## Context\n\nc\n\n\
+                ## Scope\n\n**Touches:** `a.rs`\n\n````text\n~~~\n```\n## not a heading\n**Amended (E7):**\n````\n\n\
+                ## Acceptance criteria\n\n- [ ] b\n";
+    for crlf in [false, true] {
+        let given = if crlf {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_owned()
+        };
+        let path = dir.join("open").join(&name);
+        std::fs::write(&path, given).unwrap_or_else(|e| panic!("{e}"));
+        for _ in 0..2 {
+            amend(&dir, "0001", "E7", "make it blue\n\n## Scope\n")
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let now = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(now.contains("\r\n"), crlf);
+        assert_eq!(
+            now.replace("\r\n", "\n"),
+            text.replace(
+                "```\n\n## Acc",
+                "```\n\n**Amended (E7):**\n\n> make it blue\n>\n> ## Scope\n\n## Acc"
+            )
+        );
+    }
+    assert!(amend(&dir, "0099", "E7", "x").is_err());
 }
 
 #[test]

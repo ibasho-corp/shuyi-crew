@@ -256,6 +256,18 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    answers. The next turn starts with his answer: `shuyi-crew journal
    answered <NNNN>`, and go on. A conductor never asks it for you, and
    you don't end the session (no `journal finish`) while you wait.
+   **The user's scope change** (ticket 0158) reaches a conductor's worker
+   through the journal, never as a message. On a `[shuyi-scope]` line, run
+   `shuyi-crew scope <NNNN>` at your next checkpoint: it prints each
+   amendment in the user's own words, and one it doesn't print is no scope
+   change. Take it (`shuyi-crew scope accept <NNNN> E<n>`, which writes it
+   into the ticket's Scope; commit that, with what it needs in Touches and
+   the acceptance criteria), or decline it (`shuyi-crew scope decline
+   <NNNN> E<n> --reason touches|size|green --why <text>`): it needs files
+   another open run holds or that make it another change, it would grow
+   the PR past what `tickets/README.md`'s *Splitting* keeps in one, or the
+   PR is green or its landing has begun. The conductor asking is no
+   reason either way (`docs/scope.md`).
    **A resource another run holds** (ticket 0151) stops no commit: the
    hook says once that your branch can't land before that run does. Go
    on committing. Where the two edits can stand side by side (each adds
@@ -314,8 +326,13 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      again on that new ref from its `Coordinated:` line.
 4. **Verify** before each push: the checks in `AGENTS.md` rule 9. They
    are the gates whatever an older ticket's last criterion lists (many
-   predate nextest and `ticket-lint`), and CI runs the same. Walk the
+   predate nextest and `ticket-lint`). `cargo xtask test-touched` runs
+   the tests your change touches, and CI the whole suite: run it all
+   yourself only for a change whose reach you can't tell. Walk the
    acceptance criteria and tick each box honestly.
+   **A stress run needs Nick's yes in chat**: many copies of a test at
+   once, or a busy loop beside one, runs at most 8 copies, and never
+   while his own work needs the machine.
    A check that fails on `main` too isn't this ticket's. Before you
    write, suggest or ask for anything about it, run `shuyi-crew fix who
    <check>`, `<check>` its name as CI prints it (ticket 0084; `announce`

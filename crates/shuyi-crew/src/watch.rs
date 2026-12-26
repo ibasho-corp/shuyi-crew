@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 12] = [
+pub const ACTS_ON: [&str; 13] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -45,6 +45,9 @@ pub const ACTS_ON: [&str; 12] = [
     "outcome-unknown",
     "problem",
     "resolved",
+    // A worker declined the user's scope change (ticket 0158): it becomes
+    // a ticket of its own.
+    "scope-declined",
     "rework",
     "refused",
     // A detached landing's own finish (ticket 0142): its conductor acts
@@ -286,6 +289,16 @@ fn said(e: &Event) -> String {
             short(what, 200)
         ),
         Kind::Resolved { item, .. } => format!("{item}'s problem is resolved."),
+        Kind::ScopeDeclined {
+            item,
+            amendment,
+            reason,
+            why,
+        } => format!(
+            "{item}'s worker declined the user's change {amendment} ({reason}): {}. It needs a \
+             ticket of its own.",
+            short(why, 200)
+        ),
         Kind::Rework { item, caused_by } => {
             format!("{item} is to be redone, because of {caused_by}.")
         }

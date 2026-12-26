@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: high
-status: todo
+status: done
 blocked_by: []
 nick_input: none
-completed:
+completed: 2026-12-25
 ---
 
 # 0158 — The user's scope change reaches a running worker
@@ -98,7 +98,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/scope.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/context.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/scope.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/hooks/claude-code.json`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/scope.md`, `docs/studio-hooks.md`
+**Touches:** `crates/shuyi-crew/src/scope.rs`, `crates/shuyi-crew/src/main.rs`, `crates/shuyi-crew/src/hook.rs`, `crates/shuyi-crew/src/harness.rs`, `crates/shuyi-crew/src/conduct.rs`, `crates/shuyi-crew/src/context.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/tests/scope.rs`, `crates/shuyi-crew/tests/hook.rs`, `studio/hooks/claude-code.json`, `studio/skills/conduct/SKILL.md`, `studio/skills/conduct/references/worker-brief.md`, `studio/skills/conduct/references/journal-events.md`, `.claude/skills/work-ticket/SKILL.md`, `docs/scope.md`, `docs/studio-hooks.md`, `crates/shuyi-crew/src/allowlist.rs`, `crates/shuyi-crew/src/config.rs`, `crates/shuyi-crew/src/status.rs`, `crates/shuyi-crew/src/step.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/src/usage.rs`, `crates/shuyi-crew/src/watch.rs`, `xtask/src/main.rs`, `xtask/src/tickets.rs`, `xtask/tests/tickets.rs`, `shuyi-crew.ron`, `docs/shuyi-crew-ron.md`, `docs/live-state.md`, `changelog/0158.md`
 
 **In:**
 - The hook: `shuyi-crew hook claude-code UserPromptSubmit` records the
@@ -173,32 +173,32 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A fixture course with a started item: after the hook records a
+- [x] A fixture course with a started item: after the hook records a
       prompt, `scope amend` with one of its paragraphs writes
       `scope-amended` with those words; `scope <item>` shows it open;
       `scope accept` writes the `**Amended (E<n>):**` line into the
       ticket and journals `scope-accepted` (a test).
-- [ ] An unjournaled relay is refused: `scope amend` with words no
+- [x] An unjournaled relay is refused: `scope amend` with words no
       recorded prompt holds exits 3 and writes no event, and `scope
       <item>` for an item that only received a `[shuyi-scope]` line
       naming an event that doesn't exist prints no amendment (a test).
-- [ ] The same words recorded in another session than the conductor's,
+- [x] The same words recorded in another session than the conductor's,
       or before the item's start, are refused (a test).
-- [ ] `scope decline <item> E<n> --reason size --why <text>` journals
+- [x] `scope decline <item> E<n> --reason size --why <text>` journals
       `scope-declined` with the reason, and `scope <item>` shows it
       declined for size; a decline with no reason, or one outside the
       three, is refused (a test).
-- [ ] The hook exits 0 and writes nothing in a repository without a
+- [x] The hook exits 0 and writes nothing in a repository without a
       `shuyi-crew.ron`, and exits 0 on an input it cannot read (a test).
-- [ ] The hook's record holds digests and no prompt text (a test that
+- [x] The hook's record holds digests and no prompt text (a test that
       greps the store for the prompt's words).
-- [ ] The data line, the worker's brief and `context <item>` name the
+- [x] The data line, the worker's brief and `context <item>` name the
       amendment as the user's route, and the brief's golden shows it.
-- [ ] No line of the conduct skill, the worker's brief or `work-ticket`
+- [x] No line of the conduct skill, the worker's brief or `work-ticket`
       asks the user to open or speak to a worker's session for a scope
       change: the main chat is the only route (Nick's words above), and
       the conduct skill says so.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -215,11 +215,32 @@ None.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+Built as Scope says; `docs/scope.md` has the commands and what proves the
+words are the user's.
+
+Choices a reader wouldn't expect:
+
+- **The hook alone proves nothing**, against the design's first fact.
+  Claude Code runs `UserPromptSubmit` for another session's message, a
+  sub-agent's report and a scheduled task too, and 2.1.353's input has no
+  field that tells them apart (problem E4206). The row in the transcript
+  that input names does (`origin.kind`), so `scope amend` checks the
+  digest and that row. A row it can't read, or of another shape, refuses.
+- **The conductor's session** is the one that last ran `step` or `journal
+  sessions`, noted in the store: `scope amend` refuses any other caller.
+- **Pasted text is not typed text**: a paragraph inside a paste, or one
+  the harness added, is refused.
+- **`context.amend`**, a new optional command of `shuyi-crew.ron`, writes
+  the words into the item, since Shuyi Crew parses no project's files;
+  here it is `cargo xtask tickets amend`. Without one, `scope accept`
+  prints the lines for the worker to write.
+- The brief has no golden file: its unit test in `conduct.rs` holds the
+  lines.
+
+Not verified, as only a live chat can show it: a prompt typed in the
+desktop app, end to end; one typed while a turn runs; and that
+`CLAUDE_CODE_SESSION_ID` is the hook's `session_id` there. A mismatch in
+any of them only makes `scope amend` refuse, and the change is a ticket,
+as before this one.
+
+Follow-ups: none

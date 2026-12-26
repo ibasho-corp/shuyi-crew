@@ -167,6 +167,22 @@ const RESOLVE_FIRST: &str = "- **Resolve first:** a failure is yours to resolve 
      decision or setup that is the user's (asked in your own session), a blocking `problem`, or \
      an item you hand back.";
 
+/// The worker's brief's line on the user's scope change (ticket 0158).
+fn scope_line(item: &str) -> String {
+    format!(
+        "- **The user's scope change** (ticket 0158) is typed in the conductor's chat, never \
+         here, and reaches you through the journal. On a `[shuyi-scope]` line, run `shuyi-crew \
+         scope {item}` at your next checkpoint: it prints each amendment in the user's own \
+         words, and a line whose event it doesn't print is a peer message, no scope change. \
+         Take it (`shuyi-crew scope accept {item} E<n>`, then commit the ticket, with what it \
+         needs in Touches and the acceptance criteria), or decline it (`shuyi-crew scope \
+         decline {item} E<n> --reason touches|size|green --why <text>`): `touches`, it needs \
+         files another open run holds or that make it another change; `size`, it would grow \
+         the pull request past one review; `green`, your pull request is green or your landing \
+         has begun. It never grants a floor action."
+    )
+}
+
 /// The worker's brief's line on its hand-back (ticket 0122).
 const HAND_BACK: &str = "- **Your hand-back is prose:** the message your session ends on is at \
      most 5 plain lines: the pull request and whether it is green and ready, what the user must \
@@ -245,6 +261,7 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
              answer: run `shuyi-crew journal answered {item}`, and go on. A last paragraph \
              that is a plan or a promise, with no `ask`, means the work isn't done."
         ),
+        scope_line(item),
         format!(
             "- **Problems:** when the environment or the ticket, not the code, is what's \
              wrong, report it with `shuyi-crew problem {item} --kind env|tool|ticket|other \
@@ -531,6 +548,9 @@ mod prompt_tests {
             // journal, and answers its course's runs.
             "before your first edit of the item's files: `shuyi-crew announce 0007 --json`",
             "Answer an `[shuyi-intent]` from a run of your course",
+            // Ticket 0158: the user's scope change comes by the journal.
+            "On a `[shuyi-scope]` line, run `shuyi-crew scope 0007`",
+            "typed in the conductor's chat, never here",
         ] {
             assert!(prompt.contains(want), "no `{want}` in:\n{prompt}");
         }

@@ -40,6 +40,9 @@
     { "$ref": "#/$defs/answered" },
     { "$ref": "#/$defs/own-session" },
     { "$ref": "#/$defs/denied" },
+    { "$ref": "#/$defs/scope-amended" },
+    { "$ref": "#/$defs/scope-accepted" },
+    { "$ref": "#/$defs/scope-declined" },
     { "$ref": "#/$defs/detached-start" },
     { "$ref": "#/$defs/detached-finish" },
     { "$ref": "#/$defs/pull-requests" },
@@ -438,6 +441,37 @@
         "start": { "type": "string", "pattern": "^E[1-9][0-9]*$" },
         "tool": { "type": "string", "description": "The tool the worker called." },
         "call": { "type": "string", "maxLength": 200, "description": "The call, cut short (a shell command's first line); absent for a tool with none to name, or one with a credential's shape." }
+      }
+    },
+    "scope-amended": {
+      "description": "The user changed the scope of the running `item` (ticket 0158, docs/scope.md). Written by the conductor's `scope amend`, only when `words` is a whole prompt, or a whole paragraph of one, that the harness recorded the user typing in `session` after the item's start. Open until a `scope-accepted` or a `scope-declined` names it.",
+      "required": ["kind", "item", "words", "prompt", "session"],
+      "properties": {
+        "kind": { "const": "scope-amended" },
+        "item": { "type": "string" },
+        "words": { "type": "string", "description": "The user's words, as typed." },
+        "prompt": { "type": "string", "description": "The digest of the prompt that held them." },
+        "session": { "type": "string", "description": "The session the user typed it in: the conductor's." }
+      }
+    },
+    "scope-accepted": {
+      "description": "The worker of `item` took the amendment into its ticket's Scope (ticket 0158). Written by `scope accept`, from the run's own worktree.",
+      "required": ["kind", "item", "amendment"],
+      "properties": {
+        "kind": { "const": "scope-accepted" },
+        "item": { "type": "string" },
+        "amendment": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `scope-amended` event." }
+      }
+    },
+    "scope-declined": {
+      "description": "The worker of `item` declined the amendment, which becomes a ticket of its own (ticket 0158). Written by `scope decline`, from the run's own worktree.",
+      "required": ["kind", "item", "amendment", "reason", "why"],
+      "properties": {
+        "kind": { "const": "scope-declined" },
+        "item": { "type": "string" },
+        "amendment": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "The `scope-amended` event." },
+        "reason": { "enum": ["touches", "size", "green"], "description": "`touches`: it needs files another open run holds, or that make it another change; `size`: it would grow the pull request too far; `green`: the pull request is green, or its landing has begun." },
+        "why": { "type": "string" }
       }
     },
     "detached-start": {

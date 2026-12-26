@@ -157,6 +157,11 @@ pub struct Context {
     /// `{id}` is the item.
     #[serde(default)]
     pub item: Option<String>,
+    /// Writes the user's words of a journaled scope change, on its standard
+    /// input, into the item's scope (`docs/scope.md`); `{id}` is the item,
+    /// `{event}` the change's event. Run twice for one event, it writes once.
+    #[serde(default)]
+    pub amend: Option<String>,
     /// The decisions governing the item's paths, as text.
     #[serde(default)]
     pub decisions: Option<String>,
@@ -462,6 +467,7 @@ impl Context {
     fn fields(&self) -> Vec<(String, &str, Option<&'static str>)> {
         [
             ("item", &self.item, Some("{id}")),
+            ("amend", &self.amend, Some("{event}")),
             ("decisions", &self.decisions, None),
             ("outlines", &self.outlines, None),
             ("docs", &self.docs, None),

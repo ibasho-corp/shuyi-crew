@@ -86,6 +86,23 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git",
+            "args": [
+              "-c",
+              "alias.shuyi-studio-rail=!sh \"$CLAUDE_PLUGIN_ROOT/hooks/rail.sh\"",
+              "shuyi-studio-rail",
+              "UserPromptSubmit"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [
