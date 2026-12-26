@@ -387,8 +387,8 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
    question to Nick doesn't end: it waits for his answer (step 3).
 
    **Under a conductor** (ticket 0089), the worker lands its own item
-   and stays until its pull request's checks are green (never until the
-   merge, and never journaling it `landed`: this repository lands by
+   and stays until its pull request's checks are green (until the merge
+   only in a chat of its own, as its brief says, ticket 0097; never journaling it `landed`: this repository lands by
    pull request, ticket 0175) or hands it back, as its brief says
    (its report written to the file of the store the brief names, never in
    the worktree, `shuyi-crew report`, then `shuyi-crew land`): a landing whose checks

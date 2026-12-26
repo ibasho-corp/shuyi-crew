@@ -30,6 +30,11 @@
 //! ends the turn instead of looping, and two can't take turns. The
 //! harness's own cap on continuations is a backstop, not the guard.
 //!
+//! One turn it does continue there (ticket 0097): a worker in a chat of its
+//! own, waiting on the user's answer, that ends a turn on anything but its
+//! waiting line ([`waiting_line`]). The app quotes a chat's last message in
+//! the conductor's, which holds no part of a question.
+//!
 //! It acts only on the chat of the conductor that set the course (its
 //! worktree), and only while a course is set. It fails open (`AGENTS.md`
 //! rule 6): without a `shuyi-crew.ron` it prints nothing, and on an error
@@ -39,13 +44,14 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use shuyi_crew::conduct::WAITING_LINE;
 use shuyi_crew::harness::{self, Row};
 
 use crate::config;
 use crate::course;
 use crate::git;
 use crate::plan;
-use crate::store::{Event, Store};
+use crate::store::{self, Event, Kind, Store};
 use crate::watch;
 
 /// The help lines of this subcommand.
@@ -129,6 +135,35 @@ pub fn answer_in(
     Ok(pick.map(|i| reasons[i].action.clone()))
 }
 
+/// What a worker's chat in the worktree `root` is told when it ends a turn
+/// on `said` while its question waits (ticket 0097): to end on
+/// [`WAITING_LINE`] alone, whatever opened the turn. `None` for one that
+/// did, for a run with no open question, and for one no conductor started
+/// as a chat: nobody else's chat quotes it.
+pub fn waiting_line(root: &Path, said: Option<&str>) -> Result<Option<String>, String> {
+    let Some(said) = said else {
+        return Ok(None);
+    };
+    if said.trim() == WAITING_LINE {
+        return Ok(None);
+    }
+    let events = Store::open(root)?.events()?;
+    let here = root.to_string_lossy();
+    let waits = store::open_starts(&events).into_iter().any(|start| {
+        matches!(&start.kind, Kind::Start { worktree, .. } if same_path(worktree, &here))
+            && store::asking(&events, start)
+            && crate::now::in_a_chat(&events, start)
+    });
+    Ok(waits.then(|| {
+        format!(
+            "Your question to the user is still open, and the app quotes your last message in \
+             your conductor's chat, which must hold no part of it. What you wrote stays here for \
+             the user. End this turn now on this line alone, with nothing before or after it: \
+             {WAITING_LINE}"
+        )
+    }))
+}
+
 /// Which of `reasons` to continue for, and the reasons continued for now:
 /// without `active` (a turn that ended on its own), the record is cleared
 /// and the first reason taken; with it, the first reason not in `had`, or
@@ -155,7 +190,7 @@ fn unhandled(events: &[Event], after: u64) -> Vec<Reason> {
             Reason {
                 key: format!("event:{}", e.id),
                 action: format!(
-                    "journal event {} ({kind}) isn't handled yet: act on it as the conduct skill's references/journal-events.md says, then go on with the loop (`shuyi-crew watch --until-event --after {}` records it handled)",
+                    "journal event {} ({kind}) isn't handled yet: act on it as the conduct skill's references/journal-events.md says, then go on with the loop (`shuyi-crew watch --now --after {}` records it handled and says what came since)",
                     e.id, e.id
                 ),
             }

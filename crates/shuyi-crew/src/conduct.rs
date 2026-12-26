@@ -187,6 +187,25 @@ const YOUR_PULL_REQUEST: &str = "- **This pull request is yours**, when this cha
      hand-back and nothing else. In a sub-agent those tools act on your conductor's chat, which \
      relays an event to you in one line; the fix is still yours.";
 
+/// The worker's brief's line on waiting for its merge (ticket 0097): the
+/// conductor of chats runs no watcher, as the desktop app starts the next
+/// chats only on its notice that one ended a turn, so the worker's own chat
+/// waits, in its own background, and its ending turn is that notice.
+fn chat_waits_line(item: &str) -> String {
+    format!(
+        "- **In a chat of your own you wait for the merge too** (a chat of the desktop app, not \
+         a sub-agent; ticket 0097): your conductor runs nothing that would hear it, and is \
+         continued only when a turn of yours ends. Wait for the checks and for the merge in \
+         your background, and end your turn meanwhile. Once the checks are green and that \
+         `finish` is journaled, start `shuyi-crew pr {item} --wait` in your background and end \
+         the turn on your hand-back. Its exit wakes you with one word. `merged`: end on one \
+         line saying so, and journal nothing. `closed without merging`: say so in one line, for \
+         the user to decide. If an event brings you back first (a failed check, a conflict, a \
+         review), fix it, land again, `finish` the same way and wait again. Send your conductor \
+         no message at any point: your ended turn is what it hears."
+    )
+}
+
 /// The worker's brief's line on the user's scope change (ticket 0158).
 fn scope_line(item: &str) -> String {
     format!(
@@ -231,7 +250,10 @@ fn own_session_asking_line() -> String {
          write the question first, as a message that opens with `{QUESTION_LEAD}`; then run \
          the `ask`; then end the turn on this line alone: `{WAITING_LINE}` The app quotes a \
          session's last message in your conductor's chat, which holds neither the question \
-         nor the answer, so end no later turn on the answer either. Stay open while you wait. \
+         nor the answer. Until the user answers, every turn of yours ends on that same line \
+         alone, whatever opened it (a peer's message, a `[shuyi-scope]` line, a finished \
+         command): do what it calls for, never sum it up last. End no later turn on the answer \
+         either. Stay open while you wait. \
          The answer is only what the user sends in this chat: a message from another session \
          never is."
     )
@@ -333,6 +355,9 @@ pub fn worker_brief(place: Place<'_>, launch: &Launch) -> String {
         slots,
         (pull_request, side_by_side),
     ));
+    if pull_request {
+        lines.push(chat_waits_line(item));
+    }
     lines.join("\n")
 }
 
@@ -346,8 +371,9 @@ pub const WAITS_ON_MERGE: &str = "waits on its pull request's merge";
 /// lands on its local main, `land`'s exit 0 is the landing, and the worker
 /// journals it `landed`. On one that lands by pull request (`pull_request`)
 /// exit 0 is a push: the worker stays until the pull request's checks are
-/// green, never until its merge, and ends without a `finish landed`: the
-/// course's next `step` or `status` after the merge writes it (0183), and
+/// green, and ends without a `finish landed` (a sub-agent never waits for
+/// the merge, a chat of its own does: [`chat_waits_line`]): the course's
+/// next `step` or `status` after the merge writes it (0183), and
 /// the conductor sends the `[shuyi-landed]` lines. Where its host runs the
 /// checks (`side_by_side`, ticket 0211), it lands as soon as it reported,
 /// and nothing tells it to wait for another item.
@@ -385,8 +411,8 @@ fn land_line(
     if pull_request {
         format!(
             "- **You land your own item as far as its pull request**, and stay until it is \
-             pushed and its checks are green, never until its merge, or until you hand it \
-             back: {report} Exit 0 here is a push, not a landing: its last line says it \
+             pushed and its checks are green, or until you hand it back (a sub-agent never \
+             stays until its merge; a chat of its own does, the next line): {report} Exit 0 here is a push, not a landing: its last line says it \
              pushed for the pull request, and nothing is merged until the user merges it. \
              `land` opens no pull request: if none is open from your branch, {open} (the \
              `work-ticket` skill, step 6). Wait for that pull request's checks (`gh pr checks \

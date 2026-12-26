@@ -346,8 +346,8 @@ fn past_the_bound_the_pane_prints_counts_and_where_the_whole_is() {
     // Not even the counts fit: no path cut short, the command to run.
     assert_eq!(
         small.trim(),
-        "Too much to print here: a sub-agent runs the same command without `--prose` and reads \
-         its answer."
+        "Too much to print here: the same command without `--prose` has its whole answer, read \
+         off the thread."
     );
 
     let bounded = ok_env(
@@ -637,4 +637,206 @@ fn an_old_watcher_never_puts_back_a_limit_changed_since() {
     assert_eq!(launched, 1, "{rows}");
     assert_eq!(rows["launches"][0]["item"], "0002", "{rows}");
     assert_eq!(limits(), [json!(3), json!(1)]);
+}
+
+/// Words that would send a conductor of chats to wait with a background
+/// command, or to a sub-agent whose end is one (ticket 0097).
+const WAITS_BEHIND: [&str; 4] = ["background", "--until-event", "watcher", "sub-agent"];
+
+/// A course whose workers are chats of their own goes on wave by wave with
+/// one call a turn and no watcher (ticket 0097): `watch --now` says what
+/// came since the last call and starts what a freed slot fits, says so
+/// when there is nothing new, offers again a launch the app refused, and
+/// never sends the conductor to wait in the background. A watcher is
+/// refused while a chat is at work.
+#[test]
+fn a_course_of_chats_goes_wave_by_wave_with_one_call_a_turn() {
+    let dir = folder("chats");
+    project(&dir, 3);
+    let first = acked_env(
+        &dir,
+        &[
+            "course",
+            "0001-0003",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+            "--prose",
+        ],
+        &[],
+    );
+    assert!(first.contains("launch 0001 with model"), "{first}");
+    assert!(first.contains("launch 0002 with model"), "{first}");
+    ok(
+        &dir,
+        &[
+            "journal",
+            "sessions",
+            "--handle",
+            "0001=local_a",
+            "--handle",
+            "0002=local_b",
+        ],
+    );
+    let now = || ok(&dir, &["watch", "--now", "--prose"]);
+    // A worker's turn ended with nothing for the conductor: one line, and
+    // nothing journaled.
+    let before = events(&dir).len();
+    let nothing = now();
+    assert!(nothing.starts_with("Nothing new since E"), "{nothing}");
+    assert_eq!(nothing.lines().count(), 1, "{nothing}");
+    assert_eq!(events(&dir).len(), before);
+    // No watcher beside them.
+    let out = crew_env(
+        &dir,
+        &["watch", "--until-event", "--after", &last_event(&dir)],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let refused = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        refused.contains("`shuyi-crew watch --now --prose`"),
+        "{refused}"
+    );
+    // One landed: its slot's next item, in the same call.
+    ready_now(&dir, &["0003"]);
+    ok(
+        &dir,
+        &["journal", "finish", "0001", "landed", "--branch", "t0001-x"],
+    );
+    let woke = now();
+    assert!(woke.contains("0001's session ended landed."), "{woke}");
+    assert!(woke.contains("launch 0003 with model"), "{woke}");
+    // The app refused that launch: the next call offers it again, once
+    // more and not as a new one.
+    let again = now();
+    assert!(again.contains("unlaunched 0003"), "{again}");
+    assert!(!again.contains("ended landed"), "said twice: {again}");
+    ok(&dir, &["journal", "sessions", "--handle", "0003=local_c"]);
+    let quiet = now();
+    assert_eq!(quiet.lines().count(), 1, "{quiet}");
+    for said in [&first, &nothing, &woke, &again, &quiet] {
+        assert!(leaks(said).is_empty(), "{:?} in:\n{said}", leaks(said));
+        for word in WAITS_BEHIND {
+            assert!(!said.contains(word), "`{word}` in:\n{said}");
+        }
+    }
+    // What it printed can be seen again, from where it says.
+    let from = woke
+        .split("--now --after ")
+        .nth(1)
+        .and_then(|r| r.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no way back in:\n{woke}"));
+    let seen = ok(&dir, &["watch", "--now", "--after", from, "--prose"]);
+    assert!(seen.contains("0001's session ended landed."), "{seen}");
+}
+
+/// A course past the prose's bound still names no sub-agent and no
+/// background to a conductor of chats (ticket 0097).
+#[test]
+fn past_the_bound_a_course_of_chats_is_sent_to_no_sub_agent() {
+    let dir = folder("chats-bound");
+    project(&dir, 6);
+    let args = [
+        "course",
+        "0001-0006",
+        "--harness",
+        "claude-code",
+        "--agents",
+        "6",
+        "--prose",
+    ];
+    let said = acked_env(&dir, &args, &[SMALL])
+        + &ok_env(&dir, &["watch", "--now", "--prose"], &[SMALL])
+        + &ok_env(
+            &dir,
+            &["watch", "--now", "--prose"],
+            &[("SHUYI_CREW_PROSE_BYTES", "150")],
+        );
+    for word in WAITS_BEHIND {
+        assert!(!said.contains(word), "`{word}` in:\n{said}");
+    }
+}
+
+/// What the `Stop` hook of a chat in `dir` answers a turn that ended on
+/// `said`.
+fn stop(dir: &Path, said: &str, active: bool) -> String {
+    let input = json!({
+        "session_id": "worker",
+        "hook_event_name": "Stop",
+        "cwd": dir.to_string_lossy(),
+        "stop_hook_active": active,
+        "last_assistant_message": said,
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shuyi-crew"))
+        .args(["hook", "claude-code", "Stop"])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut stdin = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    std::io::Write::write_all(&mut stdin, input.to_string().as_bytes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(stdin);
+    let out = child.wait_with_output().unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A worker in a chat of its own that waits on the user's answer ends every
+/// turn on the waiting line alone (ticket 0097): the app quotes a chat's
+/// last message in the conductor's, and a peer's message had one end on a
+/// summary of its question. The hook holds the turn once; it holds none of
+/// a worker that asked nothing, was answered, or is no chat.
+#[test]
+fn a_chat_waiting_on_its_question_ends_every_turn_on_the_waiting_line() {
+    use shuyi_crew::conduct::WAITING_LINE;
+    let dir = folder("waiting-line");
+    project(&dir, 2);
+    acked_env(
+        &dir,
+        &[
+            "course",
+            "0001-0002",
+            "--harness",
+            "claude-code",
+            "--agents",
+            "2",
+            "--prose",
+        ],
+        &[],
+    );
+    ok(
+        &dir,
+        &[
+            "journal",
+            "sessions",
+            "--handle",
+            "0001=local_a",
+            "--handle",
+            "0002=worker-2",
+        ],
+    );
+    let (chat, other) = (dir.join(".worktrees/0001"), dir.join(".worktrees/0002"));
+    let summary = "Noted. I still need to know: red or blue?";
+    assert_eq!(stop(&chat, summary, false), "", "it asked nothing yet");
+    ok(&chat, &["journal", "ask", "0001"]);
+    ok(&other, &["journal", "ask", "0002"]);
+    let held = stop(&chat, summary, false);
+    let v: Value = serde_json::from_str(&held).unwrap_or_else(|e| panic!("{e}: {held}"));
+    assert_eq!(v["decision"], "block", "{held}");
+    let reason = v["reason"].as_str().unwrap_or_default();
+    assert!(reason.ends_with(WAITING_LINE), "{reason}");
+    assert!(!held.contains("red or blue"), "{held}");
+    let line_and_more = format!("{WAITING_LINE} Red or blue?");
+    assert_ne!(stop(&chat, &line_and_more, false), "");
+    assert_eq!(stop(&chat, WAITING_LINE, false), "");
+    assert_eq!(stop(&chat, summary, true), "", "held once, never in a loop");
+    assert_eq!(stop(&other, summary, false), "", "a sub-agent's worktree");
+    assert_eq!(stop(&dir, summary, false), "", "the conductor's own chat");
+    ok(&chat, &["journal", "answered", "0001"]);
+    assert_eq!(stop(&chat, summary, false), "", "it was answered");
 }

@@ -514,7 +514,12 @@ fn exit_0_is_a_landing_only_on_a_local_main_in_the_brief_and_the_skill() {
     for want in [
         "Exit 0 here is a push, not a landing",
         "`land` opens no pull request: if none is open from your branch, open it",
-        "stay until it is pushed and its checks are green, never until its merge",
+        "stay until it is pushed and its checks are green, or until you hand it back (a \
+         sub-agent never stays until its merge; a chat of its own does, the next line)",
+        // Its conductor hears a merge only by its ended turn (ticket 0097).
+        "In a chat of your own you wait for the merge too",
+        "start `shuyi-crew pr 0007 --wait` in your background and end the turn on your \
+         hand-back",
         "`shuyi-crew journal finish 0007 ended-unfinished --branch t0007-x --waits merge --why \
          \"pushed for pull request #<its number>, checks green: waits on its pull request's \
          merge\"`, and end",
@@ -693,7 +698,8 @@ fn the_skill_reads_exit_0_as_the_brief_says_for_each_landing_kind() {
     }
     for want in [
         "exit 0 is a push, not a landing",
-        "never until its merge",
+        "a sub-agent never stays until its merge",
+        "shuyi-crew pr <item> --wait",
         WAITS_ON_MERGE,
         "--waits merge",
         "never journals the run `landed`",

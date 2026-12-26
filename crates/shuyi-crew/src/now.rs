@@ -1,0 +1,161 @@
+//! `shuyi-crew watch --now` (ticket 0097): one look at everything since the
+//! last event handled, for a course whose workers are chats of their own.
+//!
+//! The Claude desktop app lets a chat start others only on the user's own
+//! turn, or on its notice that chats it started ended a turn, one after
+//! the other. A background command's exit is neither, so a conductor of
+//! chats runs no watcher: that notice opens its next turn, and this is the
+//! turn's one call. It reads what the watcher reads (the branches, the
+//! host, the course's pull requests), says it the same way, and waits for
+//! no event. Every turn a waiting worker ends opens one, so with nothing
+//! new it is one line, and a step runs only when it may have something to
+//! do ([`step_due`]).
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use shuyi_crew_plan::Target;
+
+use crate::config::Config;
+use crate::course;
+use crate::live::{self, Stepping};
+use crate::store::{
+    Event, Store, idle, live as at_work, open_starts, owns_its_handle, session_of, start_item,
+    unlaunched, waits,
+};
+use crate::watch;
+
+/// `watch --now`'s arguments.
+pub struct Now {
+    /// The event to look from; the last one handled when left out.
+    pub after: Option<u64>,
+    /// What each branch is merged with too, as `watch`'s.
+    pub base: Option<String>,
+    /// Fetch `origin`'s `main` and other clones' runs first.
+    pub fetch: bool,
+    /// The harness `step` launches in, and the user's agent count; the
+    /// course's own when left out.
+    pub step: Option<(String, Option<u32>)>,
+    /// The conductor's prose in place of JSON lines.
+    pub prose: bool,
+}
+
+/// What a worker's handle starts with when the worker is a chat of the
+/// desktop app, a session of its own.
+const CHAT: &str = "local_";
+
+/// Whether the run of `start` is worked in a chat its conductor started. A
+/// chat the user started, which records its own handle (ticket 0087), is
+/// none of the course's.
+pub fn in_a_chat(events: &[Event], start: &Event) -> bool {
+    session_of(events, start).is_some_and(|h| h.starts_with(CHAT))
+        && !owns_its_handle(events, start)
+}
+
+/// The open starts of the items of the course in force; `None` without one.
+fn open_runs(events: &[Event]) -> Option<Vec<&Event>> {
+    let course = course::now(events)?;
+    let open = open_starts(events).into_iter();
+    Some(
+        open.filter(|s| start_item(s).is_some_and(|i| course.items.contains(i)))
+            .collect(),
+    )
+}
+
+/// Refuses `watch --until-event` while a worker of the course is a chat of
+/// its own: its exit would open a turn in which the app starts no chat,
+/// and end the chain of those in which it does.
+pub fn not_beside_chats(events: &[Event]) -> Result<(), String> {
+    let open = open_runs(events).unwrap_or_default();
+    if !open.iter().any(|s| in_a_chat(events, s)) {
+        return Ok(());
+    }
+    Err(crate::refusal::text(
+        "this course's workers are chats of their own, and a background command's end would keep \
+         the app from starting the next ones: nothing is watched.\nEnd the turn. The app opens \
+         the next one when a chat ends its own, and `shuyi-crew watch --now --prose` is the one \
+         call to make then.",
+    ))
+}
+
+/// Runs `watch --now` in `root`.
+pub fn run(root: &Path, config: &Config, store: &Store, args: &Now) -> Result<(), String> {
+    let events = store.events()?;
+    // A course just set has handled what came before it.
+    let set = course::now(&events).map_or(0, |c| number(&c.id));
+    let n = args
+        .after
+        .unwrap_or_else(|| store.last_handled().unwrap_or(0).max(set));
+    // What this pass finds is among the events read below.
+    let (_, notes) = live::watch_pass(store, root, config, args.base.as_deref(), args.fetch)?;
+    for note in notes {
+        eprintln!("shuyi-crew: {note}");
+    }
+    crate::hosted::Hosted::default().look(root, config, store)?;
+    crate::ready::Watching::default().pass(root, config, store)?;
+    crate::stderr::print_summary();
+    let events = store.events()?;
+    let new = watch::after(&events, n);
+    if new.is_empty() && !step_due(config, &events) {
+        if args.after.is_some() && store.last_handled() != Some(n) {
+            store.handled(n)?;
+        }
+        if args.prose {
+            println!("Nothing new since E{n}: nothing to do.");
+        }
+        return Ok(());
+    }
+    let next = new.last().map_or_else(
+        || format!("Nothing new since E{n}."),
+        |last| {
+            format!(
+                "Handled through {}. To see these again: `shuyi-crew watch --now --after E{n} \
+                 --prose`.",
+                last.id
+            )
+        },
+    );
+    let stepping = Stepping {
+        given: args.step.as_ref(),
+        kept: true,
+        prose: args.prose,
+    };
+    let mut told = live::say(root, config, &events, &new, stepping, n, next)?;
+    told.extend(new.iter().map(|e| e.id.clone()));
+    let handled = through(&store.events()?, n, &told);
+    if store.last_handled() != Some(handled) {
+        store.handled(handled)?;
+    }
+    Ok(())
+}
+
+/// The last event handled once those of `told` were said, from `E<n>`: up
+/// to the first nobody was told of, which another process wrote meanwhile.
+fn through(events: &[Event], n: u64, told: &BTreeSet<String>) -> u64 {
+    watch::after(events, n)
+        .iter()
+        .take_while(|e| told.contains(&e.id))
+        .last()
+        .map_or(n, |e| number(&e.id))
+}
+
+/// Whether a step may have something to do though nothing new was
+/// journaled: a start whose launch was refused or never made, a run to
+/// offer again, a merge only a step sees (no `land.pr_state`), or a course
+/// nobody is at work on, which must never stop unsaid. Otherwise the look
+/// stays short: a step runs the project's own commands.
+fn step_due(config: &Config, events: &[Event]) -> bool {
+    let Some(open) = open_runs(events) else {
+        return false;
+    };
+    (config.land.to == Target::PullRequest && config.land.pr_state.is_none())
+        || !open.iter().any(|s| at_work(events, s))
+        || open
+            .iter()
+            .any(|s| unlaunched(events, s) || (idle(events, s) && waits(events, s).is_none()))
+}
+
+/// `E<n>`'s number.
+fn number(id: &str) -> u64 {
+    id.trim_start_matches('E').parse().unwrap_or(0)
+}

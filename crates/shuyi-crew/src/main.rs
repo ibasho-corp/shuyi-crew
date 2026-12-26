@@ -40,6 +40,7 @@ mod landing;
 mod live;
 mod mcp;
 mod merged;
+mod now;
 mod others;
 mod patch;
 mod plan;
@@ -165,6 +166,7 @@ const SUBCOMMANDS: &[&str] = &[
     "inbox",
     "watch --once",
     "watch --until-event",
+    "watch --now",
     "land",
     "land --break",
     "floor push-main",
@@ -180,6 +182,7 @@ const SUBCOMMANDS: &[&str] = &[
     "scope accept",
     "scope decline",
     "pr",
+    "pr --wait",
     "report",
     "announce",
     "announce --step",
@@ -271,7 +274,8 @@ enum Subcommand {
     Report(report::Args),
     Announce(announce_cmd::Args),
     Fix(fix_cmd::Args),
-    Pr(String),
+    /// `pr <item>`, and whether it waits (`--wait`).
+    Pr(String, bool),
     Usage(usage_cmd::Args),
     Course(course::Args),
     Step(step::Parsed),
@@ -379,7 +383,7 @@ fn main() -> ExitCode {
         Subcommand::Report(args) => report::run(root, &config, &args),
         Subcommand::Announce(args) => announce_cmd::run(root, &config, &args),
         Subcommand::Fix(args) => fix_cmd::run(root, &config, &args),
-        Subcommand::Pr(item) => ready::run(root, &config, &item),
+        Subcommand::Pr(item, wait) => ready::run(root, &config, &item, wait),
         Subcommand::Usage(args) => usage_cmd::run(root, &args),
         Subcommand::Course(args) => course::run(root, &config, args),
         Subcommand::Step(args) => step::run(root, &config, &args),
@@ -556,7 +560,7 @@ fn module(words: &[&str]) -> Option<Result<Subcommand, String>> {
         return Some(parsed.map(Subcommand::Fix));
     }
     if let Some(parsed) = ready::parse(words) {
-        return Some(parsed.map(Subcommand::Pr));
+        return Some(parsed.map(|(item, wait)| Subcommand::Pr(item, wait)));
     }
     if let Some(parsed) = problem::parse(words) {
         return Some(parsed.map(Subcommand::Problem));
@@ -628,7 +632,7 @@ fn run(root: &Path, commands: &Commands, subcommand: &Subcommand) -> Result<Exit
         | Subcommand::Report(_)
         | Subcommand::Announce(_)
         | Subcommand::Fix(_)
-        | Subcommand::Pr(_)
+        | Subcommand::Pr(..)
         | Subcommand::Usage(_)
         | Subcommand::Course(_)
         | Subcommand::Step(_)
@@ -969,6 +973,8 @@ mod tests {
             &["watch"],
             &["watch", "--once"],
             &["watch", "--until-event", "--after", "E1"],
+            &["watch", "--now", "--prose"],
+            &["pr", "0001", "--wait"],
             &["land", "0001"],
             &["land", "--break"],
             &["floor", "push-main", "yes"],

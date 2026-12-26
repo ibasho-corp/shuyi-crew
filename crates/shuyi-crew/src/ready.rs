@@ -40,6 +40,11 @@ pub const HELP: &str = "\
                                   or what fix it needs, by the project's
                                   `land.pr_ready`, read afresh; a run whose
                                   worker is still at work is never `ready`
+  shuyi-crew pr <item> --wait
+                                  block until that pull request merged or
+                                  closed, by the project's `land.pr_state`,
+                                  and print which: for the background of a
+                                  worker's own chat (ticket 0097)
 ";
 
 /// The words of a verdict, in a line and in the journal.
@@ -89,17 +94,23 @@ impl Verdict {
     }
 }
 
-/// `pr <item>`'s argument, or `None` when `words` aren't its.
-pub fn parse(words: &[&str]) -> Option<Result<String, String>> {
+/// `pr <item>`'s argument and whether it waits (`--wait`, ticket 0097), or
+/// `None` when `words` aren't its.
+pub fn parse(words: &[&str]) -> Option<Result<(String, bool), String>> {
     match words {
-        ["pr", item] => Some(check_id(item).map(|()| (*item).to_owned())),
-        ["pr", ..] => Some(Err("`pr` takes one item".to_owned())),
+        ["pr", "--wait"] | ["pr", "--wait", _] => {
+            Some(Err("`pr <item> --wait`: the item first".to_owned()))
+        }
+        ["pr", item] => Some(check_id(item).map(|()| ((*item).to_owned(), false))),
+        ["pr", item, "--wait"] => Some(check_id(item).map(|()| ((*item).to_owned(), true))),
+        ["pr", ..] => Some(Err("`pr` takes one item, and `--wait`".to_owned())),
         _ => None,
     }
 }
 
-/// Runs `pr <item>` in `root`.
-pub fn run(root: &Path, config: &Config, item: &str) -> Result<ExitCode, String> {
+/// Runs `pr <item>` in `root`; with `wait`, until its pull request merged or
+/// closed ([`crate::hosted::until_ended`]).
+pub fn run(root: &Path, config: &Config, item: &str, wait: bool) -> Result<ExitCode, String> {
     let events = Store::open(root)?.events()?;
     let open = open_starts(&events);
     // The open run, else the item's last one: a run that landed may still
@@ -116,6 +127,11 @@ pub fn run(root: &Path, config: &Config, item: &str) -> Result<ExitCode, String>
                 .find(|s| own_run(s) && start_item(s).is_some_and(|i| i == item))
         })
         .ok_or_else(|| format!("no run of `{item}` is in this clone's journal"))?;
+    if wait {
+        let branch = start.branch.clone().unwrap_or_default();
+        println!("{}", crate::hosted::until_ended(root, config, &branch)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     let worker = open
         .iter()
         .any(|s| s.id == start.id)
@@ -829,7 +845,12 @@ mod tests {
         if new.is_empty() {
             return Vec::new();
         }
-        let mut said = crate::watch::wake_prose_in(&new, &std::collections::BTreeSet::new(), 1536);
+        let mut said = crate::watch::wake_prose_in(
+            &new,
+            &std::collections::BTreeSet::new(),
+            1536,
+            crate::watch::next_watcher(&new),
+        );
         said.pop();
         said
     }

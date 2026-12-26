@@ -603,8 +603,8 @@ fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
             }
         }
         vec![format!(
-            "The step has more than fits here ({}): its rows are in `{rows}`. A sub-agent \
-             reads them and hands back each row's line in batches of five, launches first \
+            "The step has more than fits here ({}): its rows are in `{rows}`. They are \
+             read off the thread, and each row's line taken in batches of five, launches first \
              (the off-thread page, *A step past its bound*).",
             crate::prose::counted(&counts)
         )]
