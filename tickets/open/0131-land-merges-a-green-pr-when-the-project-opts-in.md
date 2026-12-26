@@ -216,41 +216,41 @@ None. Nick decided it on 2026-12-19 (Context): opt-in, default off.
 
 ## Acceptance criteria
 
-- [ ] Default off: on a `PullRequest` fixture without `land.merge`
+- [x] Default off: on a `PullRequest` fixture without `land.merge`
       whose host stand-in records any merge, a green `land` merges
       nothing, writes none of the three events, and its output and exit
       code are today's.
-- [ ] With `land.merge` (a stand-in that writes a marker file and
+- [x] With `land.merge` (a stand-in that writes a marker file and
       turns the stand-in's state to `merged`), `pr_state` printing
       `open` and `pr_ready` printing `ready`, a green `land` of a
       started item writes the marker once, journals `merge-done` and
       frees the land lock in the same call.
-- [ ] `pr_ready` printing `pending` leaves no marker, journals
+- [x] `pr_ready` printing `pending` leaves no marker, journals
       `merge-held` with its reason and exits 3; `not-ready` leaves no
       marker, journals `merge-held` and exits 0; a second `land` after
       the stand-in turns `ready` merges (a test each).
-- [ ] A `land.merge` stand-in that exits 0 and leaves the pull request
+- [x] A `land.merge` stand-in that exits 0 and leaves the pull request
       `open` (as an armed auto-merge would) journals `merge-refused`
       and exits 1.
-- [ ] `land` on a branch whose item has no start in the journal
+- [x] `land` on a branch whose item has no start in the journal
       pushes and merges nothing, with `merge-held`.
-- [ ] No profile (`shuyi-crew.ron`, `docs/profiles/*.ron`), skill or
+- [x] No profile (`shuyi-crew.ron`, `docs/profiles/*.ron`), skill or
       brief has a merge command with `--auto`, and no skill or brief
       tells an agent to run `gh pr merge` (a test that reads them).
-- [ ] A draft is never merged: `pr_state` printing `draft` leaves no
+- [x] A draft is never merged: `pr_state` printing `draft` leaves no
       marker, journals `merge-held`, exits 0, and the stale-lock rule
       still reads the lock as held.
-- [ ] A sign-off item, and an item whose diff changes `shuyi-crew.ron`,
+- [x] A sign-off item, and an item whose diff changes `shuyi-crew.ron`,
       are pushed and never merged, each with `merge-held`.
-- [ ] A branch that adds `land.merge` to its own `shuyi-crew.ron` on a
+- [x] A branch that adds `land.merge` to its own `shuyi-crew.ron` on a
       target without it is not merged (the target's file decides).
-- [ ] A `land.merge` that exits 1 journals `merge-refused`, exits 1 and
+- [x] A `land.merge` that exits 1 journals `merge-refused`, exits 1 and
       leaves the lock pushed.
-- [ ] `check` refuses `land.merge` under `LocalMain`, without
+- [x] `check` refuses `land.merge` under `LocalMain`, without
       `{branch}`, without `land.pr_state` and without `land.pr_ready`,
       naming the field.
-- [ ] `docs/profiles/shuyi-engine.ron` does not name `land.merge`.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] `docs/profiles/shuyi-engine.ron` does not name `land.merge`.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -264,11 +264,37 @@ None. Nick decided it on 2026-12-19 (Context): opt-in, default off.
 
 ## Completion notes
 
-*(Filled in by the session that completes the ticket: what was done,
-the choices a reader wouldn't expect (an interface or a format that
-differs from what Scope names, a split), notes for Nick, and always a `Follow-ups:` line naming the
-tickets it leaves, each item starting with its id or a placeholder
-(`engine#?<slug>`), or saying `Follow-ups: none`. A `bug` adds a `Guard:`
-line: what now fails if the problem comes back, or `Guard: none, <why>`.
-A criterion that wasn't done stays unticked, `- [ ] ~~…~~ (not done:
-moved to NNNN)` or `(not done: dropped, <why>)`.)*
+A project that names `land.merge` has `land` merge an item's pull
+request itself, in the call that finds it ready (`docs/land.md`,
+*Merging a green pull request*). It is off by default, and this
+repository doesn't name it. The step is in
+`crates/shuyi-crew/src/land/merge.rs`, after `land`'s push.
+
+Choices a reader wouldn't expect:
+
+- 0185 and 0211 were done first, so `land.pr_ready` was there, and side
+  by side the merge takes the land lock right before it asks
+  `land.pr_ready` and lets go of it after, merged or not. While another
+  landing merges, this one is queued (`land-queued`, exit 3).
+- The events carry `item_branch`, not `branch`, as `land-released` does:
+  an event's own `branch` is its writer's. `merge-done`'s `commit` is
+  `null` when git shows no commit on `main` with the pushed tree.
+- Before it merges, `land` checks that `origin` still has the branch at
+  the commit it pushed.
+- After a merge command that exits 0, `land.pr_state` is read up to 3
+  times, a second apart, before "returned without merging": a host may
+  show its merge late.
+- A hold that can't be checked (`origin` or the journal can't be read) is
+  a `merge-held` with exit 1.
+- The brief `step` writes (`conduct.rs`) and its line on a detached
+  landing (`step.rs`) say what a merging project does, beside the skills.
+- `docs/profiles/*.ron`, the skills, the brief's source and `AGENTS.md`
+  are read by a test that fails on `gh pr merge` or an `--auto`.
+
+For Nick: nothing changes here. You still merge each pull request; 0132
+turns this on for this repository. Not tried against GitHub itself: the
+tests use stand-in commands. Side by side, a `land` run again after `main`
+moved takes `main` in, so the checks run again before it merges; 0212
+spares that.
+
+Follow-ups: none (0132, 0212 and 0054 were written before).
