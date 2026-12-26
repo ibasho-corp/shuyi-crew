@@ -778,6 +778,8 @@ fn a_chat_takes_the_worktree_the_app_made_for_it() {
     assert!(woke.contains("0001's session ended landed."), "{woke}");
     assert!(!woke.contains("kept"), "{woke}");
     assert!(one.is_dir(), "the app's folder is the app's to remove");
+    let status = ok(&dir, &["status"]);
+    assert!(!status.contains("kept 0001"), "{status}");
 }
 
 /// Words that would send a conductor of chats to wait with a background

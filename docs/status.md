@@ -121,6 +121,8 @@ clock        backstop 0003: 412 of 500 tool calls
 - `kept`: the worktree of a start `step` made that no session works in
   now, and that still exists: an item that failed, was capped, is held
   by a blocking problem, or landed with a worktree git wouldn't remove.
+  One the app made for a chat is the app's to remove, so it isn't listed
+  once it landed (0097).
   Its disk use is counted (up to 200,000 entries; past that the size
   reads `at least`) and stands for ten minutes, kept in the store's
   `sizes.json` (0234), at most 6 rows, then a count of the
