@@ -12,13 +12,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
 use std::sync::{PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use shuyi_crew::cap::{jobs_per_session, with_jobs};
 use shuyi_crew::{git, process};
 
 use crate::config::{self, Config, Priority};
 use crate::store::{self, Event, Store};
-use crate::{handoff, plan};
+use crate::{effort, handoff, plan};
 
 /// The help's line.
 pub const HELP: &str = "  shuyi-crew run -- <command> [<argument>...]
@@ -30,7 +31,11 @@ pub const HELP: &str = "  shuyi-crew run -- <command> [<argument>...]
                                   and its exit code are the command's own.
                                   For a shell line: `run -- sh -c '<line>'`.
                                   Needs no shuyi-crew.ron and no journal:
-                                  then it has all the cores
+                                  then it has all the cores. In a clone with
+                                  a journal it keeps the CPU the command took
+                                  and says so in one line when that looks odd
+  shuyi-crew run --report         the commands `run` kept, by the CPU they
+                                  took, biggest first
 ";
 
 /// The project whose runs share the machine, and how its tools hear it.
@@ -59,6 +64,10 @@ pub fn set(root: &Path, config: &Config) {
 pub struct Share {
     /// The cores it may use.
     pub jobs: u32,
+    /// The machine's cores.
+    cores: u32,
+    /// The other runs at work.
+    others: u32,
     jobs_env: Vec<String>,
     priority: Priority,
 }
@@ -77,6 +86,8 @@ impl Share {
         let Some(project) = project else {
             return Self {
                 jobs: cores,
+                cores,
+                others: 0,
                 jobs_env: Vec::new(),
                 priority: Priority::default(),
             };
@@ -87,6 +98,8 @@ impl Share {
         });
         Self {
             jobs: jobs_per_session(cores, others.saturating_add(1)),
+            cores,
+            others,
             jobs_env: project.jobs_env,
             priority: project.priority,
         }
@@ -167,22 +180,30 @@ fn others(events: &[Event], awaiting: &[String], here: &Path) -> u32 {
 }
 
 /// `run -- <command>`, `rest` what follows `run`: the command's exit code.
+/// `run --report` prints what the commands before took.
 pub fn main(rest: &[&str]) -> ExitCode {
+    if rest == ["--report"] {
+        let root = std::env::current_dir()
+            .ok()
+            .and_then(|dir| handoff::project_root(&dir));
+        print!("{}", effort::report(root.as_deref()));
+        return ExitCode::SUCCESS;
+    }
     let ["--", program, args @ ..] = rest else {
-        return crate::usage("`run` takes `-- <command> [<argument>...]`");
+        return crate::usage("`run` takes `-- <command> [<argument>...]`, or `--report`");
     };
     // The project of the folder it is called in, or of one above: a build
     // is often run from a crate's own folder.
     let root = std::env::current_dir()
         .ok()
         .and_then(|dir| handoff::project_root(&dir));
-    if let Some(root) = root {
-        match config::load(&root) {
+    if let Some(root) = &root {
+        match config::load(root) {
             Ok(Some(config)) => {
-                set(&root, &config);
+                set(root, &config);
                 // The command may rebuild the program this call runs from.
                 if let Some(crew) = &config.crew {
-                    handoff::keep_name(&root, crew, &attempt());
+                    handoff::keep_name(root, crew, &attempt());
                 }
             }
             Ok(None) => {}
@@ -198,6 +219,7 @@ pub fn main(rest: &[&str]) -> ExitCode {
             .env_remove(handoff::GUARD);
         run(command)
     };
+    let started = Instant::now();
     let mut ran = start(program);
     // Windows looks up only `.exe` by a bare name; a tool may be a script.
     for script in ["cmd", "bat"] {
@@ -209,7 +231,19 @@ pub fn main(rest: &[&str]) -> ExitCode {
         }
     }
     match ran {
-        Ok(status) => exit_as(status),
+        Ok(ran) => {
+            if let Some(root) = root {
+                let command = rest[1..].join(" ");
+                let row = effort::Row {
+                    jobs: share.jobs,
+                    cores: share.cores,
+                    others: share.others,
+                    ..effort::Row::new(command, ran.cpu, started.elapsed())
+                };
+                effort::record(&root, row);
+            }
+            exit_as(ran.status)
+        }
         Err(e) => crate::error(&format!("`{program}` didn't start: {e}")),
     }
 }
@@ -222,13 +256,32 @@ fn attempt() -> String {
     format!("{secs}-{}", std::process::id())
 }
 
-/// Runs `command` to its end, this process's streams its own.
+/// How a command ended.
+struct Ran {
+    status: ExitStatus,
+    /// The CPU it and all it started used, ended processes too; none where
+    /// the system didn't say.
+    cpu: Option<Duration>,
+}
+
+/// Runs `command` to its end, this process's streams its own. The job that
+/// holds it also counts its CPU.
 #[cfg(windows)]
-fn run(mut command: Command) -> std::io::Result<ExitStatus> {
+fn run(mut command: Command) -> std::io::Result<Ran> {
     let leash = Leash::new();
+    let before = leash.cpu();
     let ran = command.status();
+    let after = leash.cpu();
     leash.release();
-    ran
+    Ok(Ran {
+        status: ran?,
+        cpu: used(before, after),
+    })
+}
+
+/// The CPU between two readings, when both were had.
+fn used(before: Option<Duration>, after: Option<Duration>) -> Option<Duration> {
+    after?.checked_sub(before?)
 }
 
 /// Ends all that this process started when this process is stopped, as
@@ -248,6 +301,12 @@ impl Leash {
         Self(job.filter(|job| job.assign_current_process().is_ok()))
     }
 
+    /// The CPU of all that is or was in the job.
+    fn cpu(&self) -> Option<Duration> {
+        let took = self.0.as_ref()?.query_basic_and_io_accounting_info().ok()?;
+        Some(took.total_user_time + took.total_kernel_time)
+    }
+
     /// Lets go once the command has ended: what it left running on purpose
     /// stays.
     pub fn release(self) {
@@ -259,17 +318,79 @@ impl Leash {
     }
 }
 
-/// Becomes `command`, so a signal and an exit are its own; it returns only
-/// when that failed.
+/// Runs `command` to its end, this process's streams its own, passing on
+/// the signals that ask this process to stop.
 #[cfg(not(windows))]
-fn run(mut command: Command) -> std::io::Result<ExitStatus> {
-    use std::os::unix::process::CommandExt as _;
-    Err(command.exec())
+fn run(mut command: Command) -> std::io::Result<Ran> {
+    let before = children_cpu();
+    let mut child = command.spawn()?;
+    let status = wait(&mut child)?;
+    Ok(Ran {
+        status,
+        cpu: used(before, children_cpu()),
+    })
+}
+
+/// The CPU of the children this process waited for, and of those they
+/// waited for in turn.
+#[cfg(not(windows))]
+fn children_cpu() -> Option<Duration> {
+    use nix::sys::resource::{UsageWho, getrusage};
+    use nix::sys::time::TimeValLike as _;
+    let usage = getrusage(UsageWho::RUSAGE_CHILDREN).ok()?;
+    let micros = usage.user_time().num_microseconds() + usage.system_time().num_microseconds();
+    u64::try_from(micros).ok().map(Duration::from_micros)
+}
+
+/// Waits for `child`. The handlers come after its start, so a signal the
+/// caller ignores (`nohup`'s) stays ignored in it; and one thread both
+/// passes a signal on and takes the child's end, so none reaches a process
+/// that got its id later.
+#[cfg(not(windows))]
+fn wait(child: &mut std::process::Child) -> std::io::Result<ExitStatus> {
+    use nix::sys::signal::{Signal, kill};
+    use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let Ok(mut signals) =
+        signal_hook::iterator::Signals::new([SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM])
+    else {
+        return child.wait();
+    };
+    // It may have ended before the handlers were there.
+    if let Some(status) = child.try_wait()? {
+        return Ok(status);
+    }
+    for signal in signals.forever() {
+        if signal == SIGCHLD {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+        } else if !(matches!(signal, SIGINT | SIGQUIT) && in_foreground())
+            && let (Ok(signal), Ok(pid)) = (Signal::try_from(signal), i32::try_from(child.id()))
+        {
+            let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
+        }
+    }
+    child.wait()
+}
+
+/// Whether this process is in its terminal's foreground group: there a
+/// Ctrl-C reaches the command by itself, and a second one would make a test
+/// runner stop at once rather than clean up.
+#[cfg(not(windows))]
+fn in_foreground() -> bool {
+    std::fs::File::open("/dev/tty")
+        .ok()
+        .and_then(|tty| nix::unistd::tcgetpgrp(&tty).ok())
+        .is_some_and(|group| group == nix::unistd::getpgrp())
 }
 
 /// Exits as a command that ended with `status`: with its code, one past
-/// 255 (Windows' `0xC0000005`) too.
+/// 255 (Windows' `0xC0000005`) too, or by the signal that ended it.
 pub fn exit_as(status: ExitStatus) -> ExitCode {
+    #[cfg(not(windows))]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        let _ = signal_hook::low_level::emulate_default_handler(signal);
+    }
     match status.code() {
         Some(code) => u8::try_from(code).map_or_else(|_| std::process::exit(code), ExitCode::from),
         None => ExitCode::FAILURE,
@@ -292,6 +413,8 @@ mod tests {
     fn a_command_gets_the_share_in_each_variable() {
         let share = Share {
             jobs: 6,
+            cores: 12,
+            others: 1,
             jobs_env: vec!["SHUYI_TEST_A".to_owned(), "SHUYI_TEST_B".to_owned()],
             priority: Priority::Normal,
         };
