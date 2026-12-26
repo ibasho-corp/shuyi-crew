@@ -5,10 +5,10 @@ type: feature
 milestone: "0.4.0"
 model: opus-5.6 / gpt-6.1-sol
 effort: medium
-status: in-progress
+status: done
 blocked_by: ["3730"]
 nick_input: none
-completed:
+completed: 2026-12-26
 ---
 
 # 0168 — A fix claim reaches every live run in its inbox
@@ -34,7 +34,7 @@ None.
 
 ## Scope
 
-**Touches:** `crates/shuyi-crew/src/fix_cmd.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/address.rs`, `docs/fix.md`, `docs/messages.md`, `crates/shuyi-crew/tests/fix.rs`
+**Touches:** `crates/shuyi-crew/src/fix_cmd.rs`, `crates/shuyi-crew/src/store.rs`, `crates/shuyi-crew/schemas/journal-event.v1.json`, `crates/shuyi-crew/src/address.rs`, `docs/fix.md`, `docs/messages.md`, `crates/shuyi-crew/tests/fix.rs`, `crates/shuyi-crew/src/work.rs`, `crates/shuyi-crew/src/status.rs`, `docs/live-state.md`, `changelog/0168.md`
 
 **In:**
 - A journal kind `fix { key, check, owner, state }` (`claimed`,
@@ -64,10 +64,10 @@ None.
 
 ## Acceptance criteria
 
-- [ ] A run live when another claims a fix reads it in its inbox; a run
+- [x] A run live when another claims a fix reads it in its inbox; a run
       started afterwards reads it too while it is open, and not once it
       is released or has gone stale.
-- [ ] The checks in `AGENTS.md` rule 9 pass.
+- [x] The checks in `AGENTS.md` rule 9 pass.
 
 ## Tests required
 
@@ -75,3 +75,20 @@ None.
 - Integration: two runs and a fix claim, in `crates/shuyi-crew/tests/fix.rs`.
 
 ## Completion notes
+
+`fix claim` and `fix release` journal a `fix` event once the ref is
+written; every live run reads it, and a run that starts later reads a
+check's last claim while `fix who`'s standing says it is open.
+
+- **The third state is `gave-up`, not `wontfix`.** 0084 shipped no `fix
+  wontfix`: its other end of a claim is `fix release --gave-up`, which
+  leaves the check for the next session to claim. "wontfix" would tell a
+  reader the opposite.
+- **The conductor hears none.** It is no run, and it starts at the
+  journal's first event, so it would read every past claim.
+- **The standing is read lazily.** It asks the remote and the pull
+  request's host, so a command does it only for an earlier claim the run
+  hasn't read, once a call. The pane asks no remote, so its counts leave
+  such a claim out; `inbox` and `status` count it.
+
+Follow-ups: none

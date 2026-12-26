@@ -121,7 +121,9 @@ Each line is a JSON object, its schema
   `detached-finish`, a landing started with `land --detach`
   ([`land.md`](land.md); ticket 0142), and `intent`, `reply`, `choice`,
   `agree` and `note`, what runs say to each other while they work
-  ([`messages.md`](messages.md), ticket 3730), and `pull-requests`, the
+  ([`messages.md`](messages.md), ticket 3730), and `fix`, who fixes a
+  check that fails on `main` ([`fix.md`](fix.md), ticket 0168), and
+  `pull-requests`, the
   watcher's answer for the course's open pull requests (below, *The
   course's open pull requests*, ticket 0185), each with its own fields
   (the schema).
