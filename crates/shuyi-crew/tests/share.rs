@@ -203,48 +203,41 @@ fn a_check_gets_the_same_share_and_priority() {
     assert!(stdout(&out).contains(&said), "{out:?}");
 }
 
-/// `land`'s checks, the project's own `land.checks` or its `checks`.
+/// A landing's checks; that each of its steps that builds gets the same is
+/// `run.rs`'s own test.
 #[test]
 fn a_landings_checks_get_the_same_share_and_priority() {
-    for (name, checks, land) in [
-        (
-            "land-own",
-            String::new(),
-            format!("checks: Some({:?})", probe_line()),
-        ),
-        ("land-checks", format!("{:?}", probe_line()), String::new()),
-    ] {
-        let dir = project_landing(name, &checks, &land);
-        runs(&dir, 2);
-        // A third branch, with no start in the journal: it lands with no
-        // report, and its share is the third one.
-        let tree = dir.with_file_name("landing");
-        let path = tree.to_string_lossy();
-        git(&dir, &["worktree", "add", "--quiet", "-b", "a", &path]);
-        // The branch's own `shuyi-crew.ron` doesn't say how it lands: the
-        // file of the main it lands on does.
-        let file = tree.join("shuyi-crew.ron");
-        let ron = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
-        write(
-            &file,
-            &ron.replace("jobs_env:", "priority: Normal, jobs_env:"),
-        );
-        git(&tree, &["add", "."]);
-        git(&tree, &["commit", "--quiet", "-m", "a"]);
-        let charter = stdout(&crew(&tree, &["charter"], None));
-        let ack = charter
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .find(|w| {
-                w.strip_prefix('R')
-                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-            })
-            .unwrap_or_else(|| panic!("no read id in {charter}"));
-        let out = crew(&tree, &["land", "0009", "--ack", ack], None);
-        let said = format!("jobs={}\npriority={}\n", share(3), lowered());
-        // A landing shows its steps' output on its standard error.
-        let shown = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
-        assert!(shown.contains(&said), "{name}: {out:?}");
-    }
+    let dir = project_landing("land", "", &format!("checks: Some({:?})", probe_line()));
+    runs(&dir, 1);
+    // A second branch, with no start in the journal: it lands with no
+    // report, and its share is the other half. It forked while
+    // `shuyi-crew.ron` named another variable: the file of the main it
+    // lands on says how it lands, not its own.
+    let tree = dir.with_file_name("landing");
+    let path = tree.to_string_lossy();
+    let file = dir.join("shuyi-crew.ron");
+    let ron = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    write(&file, &ron.replace(VAR, "SHUYI_SHARE_TEST_OTHER"));
+    git(&dir, &["commit", "--quiet", "--all", "-m", "other"]);
+    git(&dir, &["worktree", "add", "--quiet", "-b", "a", &path]);
+    write(&file, &ron);
+    git(&dir, &["commit", "--quiet", "--all", "-m", "named"]);
+    write(&tree.join("note.txt"), "a\n");
+    git(&tree, &["add", "."]);
+    git(&tree, &["commit", "--quiet", "-m", "a"]);
+    let charter = stdout(&crew(&tree, &["charter"], None));
+    let ack = charter
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|w| {
+            w.strip_prefix('R')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        })
+        .unwrap_or_else(|| panic!("no read id in {charter}"));
+    let out = crew(&tree, &["land", "0009", "--ack", ack], None);
+    // A landing shows its steps' output on its standard error.
+    let shown = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
+    let said = format!("jobs={}\npriority={}\n", share(2), lowered());
+    assert!(shown.contains(&said), "{out:?}");
 }
 
 #[test]

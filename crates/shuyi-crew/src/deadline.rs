@@ -940,7 +940,9 @@ mod tests {
     // spawn nobody ever waits for, which is what detached means. A
     // `land.pr_wait` (ticket 0134) blocks on purpose and is never waited
     // for: `hosted.rs` looks at it between two passes, and stops it past a
-    // bound of its own.
+    // bound of its own. `shuyi-crew run`'s command (ticket 0229) is waited
+    // for whole, on one line: it is the caller's own, which the caller
+    // would have waited for without `run`, and stops as it stops `run`.
     #[test]
     fn no_child_is_waited_for_without_a_deadline() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -950,6 +952,7 @@ mod tests {
             ".status();",
         ];
         let mut detached_seen = Vec::new();
+        let mut of_run = 0;
         let mut found = Vec::new();
         for entry in std::fs::read_dir(&src).unwrap_or_else(|e| panic!("src lists: {e}")) {
             let path = entry.unwrap_or_else(|e| panic!("src entry: {e}")).path();
@@ -972,6 +975,8 @@ mod tests {
                 let spawn = line.contains(".spawn()") && !spawns_then_bounded.contains(&name);
                 if name == "detach.rs" && detached.contains(&line.trim()) {
                     detached_seen.push(line.trim().to_owned());
+                } else if name == "share.rs" && line.trim() == "command.status()" {
+                    of_run += 1;
                 } else if unbounded || spawn {
                     found.push(format!("{name}:{}: {}", n + 1, line.trim()));
                 }
@@ -985,6 +990,10 @@ mod tests {
         assert_eq!(
             detached_seen, detached,
             "`detach.rs` has its supervisor's spawn and its one whole wait, once each"
+        );
+        assert_eq!(
+            of_run, 1,
+            "`share.rs` waits whole for `run`'s command, once"
         );
     }
 
