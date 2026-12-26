@@ -76,11 +76,12 @@ pub const HELP: &str = "\
   shuyi-crew journal answered <item>
                                   the user answered it: at work again
   shuyi-crew journal pause <item> [--why <text>]
-                                  <item>'s open run is paused: it
-                                  reads waiting, keeps its slot, and no step
-                                  starts a worker for it; the conductor's
-                                  call, so it quotes --ack; safe to repeat
-                                  (ticket 0130)
+                                  <item>'s open run is paused: it reads
+                                  waiting, keeps its slot, and no step starts
+                                  a worker for it; the conductor's call, so
+                                  it quotes --ack; safe to repeat; <text>
+                                  says why, on the user's map: never a
+                                  secret value or a file's contents
   shuyi-crew journal resume <item>
                                   it goes on: at work again; quotes
                                   --ack; safe to repeat
@@ -814,7 +815,7 @@ impl Live {
     /// is opened, so a refused call writes nothing.
     pub fn no_credential(&self) -> Result<(), String> {
         match self {
-            Live::Note(Note::Finish(_, _, _, Some(why), _))
+            Live::Note(Note::Finish(_, _, _, Some(why), _) | Note::Pause(_, Some(why)))
             | Live::Release {
                 force: Some(why), ..
             } => secret::refuse("`--why`", why),

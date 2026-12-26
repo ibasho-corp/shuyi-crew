@@ -280,6 +280,13 @@ fn each_writer_refuses_each_shape_and_writes_nothing() {
             "`--why`",
             p,
         );
+        refused(
+            &dir,
+            &["journal", "pause", "0001", "--why", "{t}", "--ack", &r],
+            &token,
+            "`--why`",
+            p,
+        );
         let file = report_file(&report, &token);
         refused(
             &a,
