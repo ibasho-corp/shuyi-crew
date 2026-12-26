@@ -477,24 +477,18 @@ studio` (236; `studio/hooks` hasn't changed since). *Not run on this code:*
 is gone (`chats.md` says to tell the user); a real chat's start with the
 new launch line.
 
-**The second scratch project now** (its commit "Third try: ..."): six
-tickets open again, D02's question says any answer is fine, `CLAUDE.md`
-passes `--chats` and gives `watch --now` no `--agents`. Its old journal is
-kept as `.git/shuyi-crew-first-try`, the old build as `bin/first-try.exe`.
-D04's and D05's old worktrees, never launched, are removed; D01 to D03's
-stay, as open chats may sit in them. **Its `bin/shuyi-crew.exe` and its
-plugin copy are older than the last change here** (the shorter launch
-prompt, the brief's path printed by `journal start`): with that build,
-three launches at once don't fit in the step's prose. A dry run in a clone
-with that build, the app's worktrees made by hand, landed all six in three
-waves while D02 waited, and removed no folder.
+**The second scratch project now** is ready for Nick's third try: this
+branch's build in `bin/`, the current plugin copy, six tickets open, an
+empty store. Dry run (2026-12-25) in a clone with the first try's five
+branches and three worktrees put back: the first step printed three launch
+lines, none with a `cwd`; the app's worktrees made by hand; all six landed
+in three waves while D02 waited, and the old branches got in no way. D04's
+and D05's old branches are deleted; D01 to D03's branches and worktrees
+stay, as Nick's chats of the first try are still open in them.
+`chats.md` now names `--chats` in its step 3 too.
 
 **Next, in order:**
-1. `cargo xtask crew`, copy the build to the scratch project's `bin/`,
-   copy `studio/` again (the skill pages), commit there, and dry-run it in
-   a clone: the first step must print its three launch lines. The clone
-   lacks the old local branches `tD01-...` to `tD05-...`, which the project
-   still has: check they don't get in the way.
+1. Nick's third try in the scratch project.
 2. Merge `main` if it moved; the gates of `AGENTS.md` rule 9 once; one push
    to the draft pull request, #200, and its description brought up to date.
    It stays a draft until Nick has signed off.

@@ -56,7 +56,7 @@ A course of chats needs these and no other, no `status` and no more flags:
    that same first message which model and effort this chat needs, and go
    on at what the app can give once they say so. No sub-agent takes its
    place.
-3. **`shuyi-crew course … --harness claude-code --prose --ack R<n>` in the
+3. **`shuyi-crew course … --harness claude-code --chats --prose --ack R<n>` in the
    foreground**, launch every `launch` line it prints in that same turn
    (below), record the handles in one `journal sessions` call, tell the
    user the head line, and end the turn.
