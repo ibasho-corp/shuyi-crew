@@ -59,6 +59,26 @@ pub struct StatusInput {
     pub prs: Vec<PrRow>,
     /// The unread messages of the worktree's run (ticket 0167), if any.
     pub inbox: Option<InboxLine>,
+    /// The waiters nobody woke yet (ticket 3752).
+    pub wakes: Vec<WakeRow>,
+}
+
+/// A run that waits on an item that landed, and that hasn't heard yet
+/// (ticket 3752).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct WakeRow {
+    /// The `landed` event, `journal:E<n>`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    /// The item that landed.
+    pub landed: String,
+    /// The waiter's item.
+    pub item: String,
+    /// Its branch.
+    pub run: String,
+    /// Its session's handle; `null` for one no push can reach, which reads
+    /// it at its own next call.
+    pub address: Option<String>,
 }
 
 /// The unread messages of the run `status` runs in (ticket 0167), as
@@ -236,6 +256,10 @@ pub struct Status {
     /// when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox: Option<InboxLine>,
+    /// The runs that wait on an item that landed and haven't heard (ticket
+    /// 3752); left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wakes: Vec<WakeRow>,
     /// The runs in flight.
     pub running: Vec<RunningRow>,
     /// The next wave.
@@ -449,6 +473,7 @@ pub fn status(input: &StatusInput, budget: usize) -> Status {
         cap: input.cap.clone(),
         prs: input.prs.clone(),
         inbox: input.inbox.clone(),
+        wakes: input.wakes.clone(),
         running,
         next_wave,
         blocked,
@@ -793,6 +818,17 @@ fn mail_text(status: &Status, out: &mut String) {
     for pr in &status.prs {
         let _ = writeln!(out, "pr           {}", pr.line);
     }
+    for w in &status.wakes {
+        let how = w.address.as_ref().map_or_else(
+            || "unreachable: it reads it at its next call".to_owned(),
+            |a| format!("wake {a}: `shuyi-crew woke`"),
+        );
+        let _ = writeln!(
+            out,
+            "waiter       {} on {} waits on {}, landed ({}); {how}",
+            w.item, w.run, w.landed, w.reference
+        );
+    }
     let Some(inbox) = &status.inbox else { return };
     let _ = writeln!(
         out,
@@ -971,6 +1007,7 @@ mod tests {
             lines: vec![],
             prs: vec![],
             inbox: None,
+            wakes: Vec::new(),
         }
     }
 

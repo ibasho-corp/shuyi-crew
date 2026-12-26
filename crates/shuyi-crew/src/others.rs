@@ -213,7 +213,7 @@ pub fn discover(root: &Path, main: &str, done: Option<&str>) -> (Option<Remote>,
 
 /// The items the project's `commands.done`, `line`, names: the first word
 /// of each line it prints. None printed is none done.
-fn done_items(root: &Path, line: &str) -> Result<BTreeSet<String>, String> {
+pub fn done_items(root: &Path, line: &str) -> Result<BTreeSet<String>, String> {
     let printed = ProjectCommand::new("commands.done", line, &[]).output(root)?;
     Ok(printed
         .lines()
@@ -322,6 +322,47 @@ pub fn open_branches(root: &Path) -> Result<BTreeSet<String>, String> {
         ));
     }
     Ok(open.into_iter().map(|pr| pr.branch).collect())
+}
+
+/// Each open pull request's branch and body, where `origin` is on GitHub
+/// (ticket 3752): the waits a body names.
+pub fn open_bodies(root: &Path) -> Result<Vec<(String, String)>, String> {
+    if !git::text(root, &["remote", "get-url", REMOTE]).is_ok_and(|u| u.contains("github.com")) {
+        return Ok(Vec::new());
+    }
+    let limit = PR_LIMIT.to_string();
+    let args = [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        &limit,
+        "--json",
+        "headRefName,body",
+    ];
+    let secs = deadline::get().network_git;
+    let text = gh(root, &args, secs, "`gh pr list --state open`")?;
+    let list: Vec<serde_json::Value> =
+        serde_json::from_str(text.trim()).map_err(|e| format!("`gh pr list` answered {e}"))?;
+    let word = |pr: &serde_json::Value, field: &str| pr[field].as_str().map(str::to_owned);
+    Ok(list
+        .iter()
+        .filter_map(|pr| Some((word(pr, "headRefName")?, word(pr, "body")?)))
+        .collect())
+}
+
+/// The branch and the title of the pull request `number` (ticket 3752).
+pub fn pr_named(root: &Path, number: &str) -> Result<(String, String), String> {
+    let args = ["pr", "view", number, "--json", "headRefName,title"];
+    let secs = deadline::get().network_git;
+    let text = gh(root, &args, secs, "`gh pr view`")?;
+    let pr: serde_json::Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("`gh pr view` answered {e}"))?;
+    match (pr["headRefName"].as_str(), pr["title"].as_str()) {
+        (Some(branch), Some(title)) => Ok((branch.to_owned(), title.to_owned())),
+        _ => Err(format!("`gh pr view {number}` names no branch and title")),
+    }
 }
 
 /// What `origin`'s host says of the base and its pull requests (ticket

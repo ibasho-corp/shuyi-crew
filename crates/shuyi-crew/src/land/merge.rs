@@ -3,7 +3,7 @@
 //! `shuyi-crew.ron` names `land.merge`.
 //!
 //! `land` decides, in the call that merges: the item is a run's, no
-//! sign-off item and no change to `shuyi-crew.ron`, its pull request is
+//! sign-off item, not paused and no change to `shuyi-crew.ron`, its pull request is
 //! open and no draft (`land.pr_state`), and it can be merged now
 //! (`land.pr_ready`). Then it runs the project's command, once, and looks
 //! at what came of it. Nothing is left for the host to merge later.
@@ -25,7 +25,7 @@ use super::{
 use crate::config::{self, Config};
 use crate::ready::{self, Ready};
 use crate::run::ProjectCommand;
-use crate::store::{Kind, Store, Writer, start_item};
+use crate::store::{Kind, Store, Writer, open_starts, paused, start_item};
 use crate::{course, git, refs, refusal};
 
 /// How many times the pull request is looked at after a merge command that
@@ -155,6 +155,9 @@ fn done(root: &Path, config: &Config, store: &Store, item: &str, branch: &str, h
             "shuyi-crew: warning: {item}'s land lock wasn't let go of; the next `land` does it: {why}"
         ),
     }
+    // The runs that wait on it hear it now, a merge found late too (ticket
+    // 3752).
+    crate::landed::sweep(root, config);
 }
 
 /// The commit of `main` (a remote branch) that brought in `head`: the first
@@ -275,6 +278,9 @@ impl Lander<'_> {
                 "the user signs off its result, so the user merges its pull request".to_owned(),
             );
         }
+        if let Some(why) = self.is_paused()? {
+            return waits(why);
+        }
         let head = self.at.clone().unwrap_or_default();
         if changes_config(self.root, &self.onto, &head)? {
             return waits(format!(
@@ -294,9 +300,12 @@ impl Lander<'_> {
         if self.held.is_none() {
             match self.take(Lock::Ref, every, wait) {
                 Ok(Took::Taken) => {
-                    // The wait may have been long: a draft since then is
-                    // never merged.
+                    // The wait may have been long: a draft, or an item
+                    // paused, since then is never merged.
                     if let Some(why) = self.not_open() {
+                        return waits(why);
+                    }
+                    if let Some(why) = self.is_paused()? {
                         return waits(why);
                     }
                 }
@@ -352,6 +361,21 @@ impl Lander<'_> {
         Ok(self.store.events()?.iter().any(|e| {
             start_item(e).is_some_and(|i| i == self.item)
                 && e.branch.as_deref() == Some(self.branch.as_str())
+        }))
+    }
+
+    /// Why the item isn't merged while the user has its open run paused
+    /// (ticket 0130).
+    fn is_paused(&self) -> Result<Option<String>, String> {
+        let events = self.store.events()?;
+        let is = open_starts(&events)
+            .into_iter()
+            .any(|s| start_item(s).is_some_and(|i| i == self.item) && paused(&events, s).is_some());
+        Ok(is.then(|| {
+            format!(
+                "it is paused: resume it (`shuyi-crew journal resume {}`), then land it again",
+                self.item
+            )
         }))
     }
 

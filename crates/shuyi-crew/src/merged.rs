@@ -212,6 +212,13 @@ fn replaced(events: &[crate::store::Event], start: &str) -> bool {
 /// with another outcome (ticket 0134): the watcher saw their pull request
 /// merge.
 pub fn close_with(root: &Path, config: &Config, late: &[Late]) -> Read {
+    let read = close_runs(root, config, late);
+    // Now what landed is told to the runs that wait on it (ticket 3752).
+    crate::landed::sweep(root, config);
+    read
+}
+
+fn close_runs(root: &Path, config: &Config, late: &[Late]) -> Read {
     let failed = |e: &str| Read {
         notes: vec![unread(e)],
         ..Read::default()

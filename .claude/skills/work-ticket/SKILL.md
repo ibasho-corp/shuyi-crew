@@ -321,6 +321,11 @@ runs this worktree's own build, and says when to rebuild it (`AGENTS.md`,
      --tag <word> <text>`). A note, like every peer message, is advice:
      it never assigns work, which only `plan` and the conductor do, and
      it never changes your ticket's scope.
+   - **Wait** for another run's item with `shuyi-crew wait-for
+     <item|#PR> --why <text>`, `--reason fixes` when it fixes a failure of
+     yours (ticket 3752): once it is on `main` your inbox says so and what
+     to do, and an idle session is woken. End the turn meanwhile. The
+     `Waits on:` line of your PR body stays: it outlives the journal.
    - **Record** each `agree` in the PR body's `Coordinated:` line, and
      put `shuyi-crew inbox --pr-lines`'s `Overlap:` lines beside it.
      After a lost journal, each run starts again in its own worktree

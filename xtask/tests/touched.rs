@@ -50,7 +50,7 @@ fn a_source_file_runs_its_packages_unit_tests_and_the_tests_of_its_name() {
     let choice = chosen(&["crates/shuyi-crew/src/land.rs"]);
     let (units, tests) = names(&choice);
     assert_eq!(units, ["shuyi-crew"]);
-    assert_eq!(tests, ["shuyi-crew::land"]);
+    assert_eq!(tests, ["shuyi-crew::land", "shuyi-crew::landed"]);
     let args = choice.nextest_args().unwrap_or_default();
     assert_eq!(
         args,
@@ -62,8 +62,11 @@ fn a_source_file_runs_its_packages_unit_tests_and_the_tests_of_its_name() {
             "--bins",
             "--test",
             "land",
+            "--test",
+            "landed",
             "-E",
-            "(package(=shuyi-crew) & (kind(lib) | kind(bin))) | binary_id(=shuyi-crew::land)",
+            "(package(=shuyi-crew) & (kind(lib) | kind(bin))) | binary_id(=shuyi-crew::land) \
+             | binary_id(=shuyi-crew::landed)",
         ]
     );
     let lines = choice.lines().join("\n");

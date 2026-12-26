@@ -1870,7 +1870,8 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     // A plan from idle that queues work starts a new stretch.
     ready(&["0002"]);
     ok(&dir, &["plan", "--agents", "1"]);
-    assert_eq!(window(&dir), 2);
+    // Past the landing and what tells its waiters of it (ticket 3752).
+    assert_eq!(window(&dir), 3);
     // One written while a run is open keeps it, after a plan that queued
     // nothing too.
     start(&dir, "0002", "t0002-a");
@@ -1878,7 +1879,7 @@ fn a_plan_from_idle_starts_a_new_landed_window_and_one_beside_a_run_keeps_it() {
     ok(&dir, &["plan", "--agents", "1"]);
     ready(&["0003"]);
     ok(&dir, &["plan", "--agents", "2"]);
-    assert_eq!(window(&dir), 2);
+    assert_eq!(window(&dir), 3);
 }
 
 /// `status.v1.json`'s hold codes: the `held` row's `code` enum.
