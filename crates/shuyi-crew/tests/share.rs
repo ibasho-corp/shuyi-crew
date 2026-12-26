@@ -436,12 +436,12 @@ fn short_processes_are_counted() {
         "measured {measured}, they used {own}"
     );
     let command = row["command"].as_str().unwrap_or_default();
-    assert!(command.contains(" burner --exact"), "{text}");
+    assert!(command.contains(" … --exact"), "{text}");
     assert!(!text.contains(&format!("{BURN}=30")), "a value: {text}");
 
     let out = crew(&tree, &["run", "--report"], None);
     assert!(out.status.success(), "{out:?}");
-    assert!(stdout(&out).contains("burner --exact"), "{out:?}");
+    assert!(stdout(&out).contains(" … --exact"), "{out:?}");
 }
 
 #[test]

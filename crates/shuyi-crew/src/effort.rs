@@ -8,7 +8,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -95,10 +94,14 @@ fn millis(time: Duration) -> u64 {
 /// with no store, and nothing when the file can't be read or written.
 pub fn record(root: &Path, row: Row) {
     if let Some(line) = store(root).and_then(|store| add(&store, row)) {
-        // Not `eprintln!`, which panics when nobody reads standard error:
-        // the command's exit code stays its own.
-        let _ = writeln!(std::io::stderr(), "shuyi-crew: {line}");
+        say(&mut std::io::stderr(), &line);
     }
+}
+
+/// Writes `line` to `out`. Not `eprintln!`, which panics when nobody reads
+/// standard error: the command's exit code stays its own.
+fn say(out: &mut impl std::io::Write, line: &str) {
+    let _ = writeln!(out, "shuyi-crew: {line}");
 }
 
 /// Adds `row` to the rows of `store`: what is odd about it, once it is
@@ -114,34 +117,37 @@ fn add(store: &Store, row: Row) -> Option<String> {
     line
 }
 
-/// What a row keeps of a command line: the program's name, at most two
-/// plain words right after it (`xtask test-touched`), and the names of its
-/// flags. Any other argument is `…`: the file outlives the command, and a
-/// password has no shape to know it by.
+/// The tools whose first word is a subcommand or a target, which a row
+/// keeps. After any other program a word may be a password.
+const TOOLS: [&str; 10] = [
+    "bun", "cargo", "dotnet", "go", "just", "make", "ninja", "npm", "pnpm", "yarn",
+];
+
+/// What a row keeps of a command line: the program's name, the word right
+/// after one of [`TOOLS`], and the names of the flags. Any other argument is
+/// `…`: the file outlives the command, and a password has no shape to know
+/// it by.
 fn outline(args: &[&str]) -> String {
     let Some((program, args)) = args.split_first() else {
         return String::new();
     };
     let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    let tool = name.split('.').next().unwrap_or_default();
     let mut words = vec![name.to_owned()];
-    let mut plain = 2;
-    for arg in args {
-        let is_word =
-            !arg.starts_with('-') && arg.chars().all(|c| c.is_ascii_lowercase() || c == '-');
-        let word = if plain > 0 && is_word && !arg.is_empty() {
-            plain -= 1;
+    for (n, arg) in args.iter().enumerate() {
+        let is_word = arg.chars().all(|c| c.is_ascii_lowercase() || c == '-');
+        let word = if let Some(long) = arg.strip_prefix("--") {
+            match long.split_once('=') {
+                Some((flag, _)) => format!("--{flag}=…"),
+                None => (*arg).to_owned(),
+            }
+        } else if arg.starts_with('-') {
+            // A short flag may have its value on it: `-psecret`.
+            arg.chars().take(2).collect()
+        } else if n == 0 && is_word && TOOLS.contains(&tool) {
             (*arg).to_owned()
         } else {
-            plain = 0;
-            match arg.strip_prefix("--") {
-                Some(long) => match long.split_once('=') {
-                    Some((flag, _)) => format!("--{flag}=…"),
-                    None => (*arg).to_owned(),
-                },
-                // A short flag may have its value on it: `-psecret`.
-                None if arg.starts_with('-') => arg.chars().take(2).collect(),
-                None => "…".to_owned(),
-            }
+            "…".to_owned()
         };
         if word != "…" || words.last().is_none_or(|last| last != "…") {
             words.push(word);
@@ -344,6 +350,8 @@ fn table(rows: Vec<Row>, file: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
 
     fn row(command: &str, cpu_secs: u64) -> Row {
@@ -440,30 +448,30 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The exit code is the command's own only if this doesn't panic.
+    #[test]
+    fn a_closed_standard_error_is_passed_over() {
+        let (reader, mut writer) = std::io::pipe().unwrap_or_else(|e| panic!("{e}"));
+        drop(reader);
+        assert!(writer.write_all(b"x").is_err(), "the pipe is closed");
+        say(&mut writer, "odd");
+    }
+
     #[test]
     fn a_row_keeps_no_value_of_a_command_line() {
-        for (args, kept) in [
-            (
-                &["cargo", "xtask", "test-touched"][..],
-                "cargo xtask test-touched",
-            ),
-            (
-                &["C:\\bin\\cargo.exe", "test", "-p", "a"],
-                "cargo.exe test -p …",
-            ),
-            (
-                &["curl", "--user", "me:hunter", "http://x"],
-                "curl --user …",
-            ),
-            (
-                &["mysql", "-phunter", "--password=hunter"],
-                "mysql -p --password=…",
-            ),
-            (&["sh", "-c", "login hunter"], "sh -c …"),
-            (&["env", "TOKEN=hunter", "tool", "hunter"], "env …"),
+        for (line, kept) in [
+            ("cargo xtask test-touched", "cargo xtask …"),
+            ("C:\\bin\\cargo.exe test -p a", "cargo.exe test -p …"),
+            ("mysqladmin password hunter", "mysqladmin …"),
+            ("login hunter", "login …"),
+            ("curl --user me:hunter http://x", "curl --user …"),
+            ("mysql -phunter --password=hunter", "mysql -p --password=…"),
+            ("env TOKEN=hunter tool hunter", "env …"),
         ] {
-            assert_eq!(outline(args), kept);
+            let args: Vec<&str> = line.split(' ').collect();
+            assert_eq!(outline(&args), kept);
         }
+        assert_eq!(outline(&["sh", "-c", "login hunter"]), "sh -c …");
     }
 
     #[test]

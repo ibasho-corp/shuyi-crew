@@ -737,7 +737,9 @@ interrupt, a quit and a termination on to the command, and ends by the
 signal that ended it; a `run` that is killed outright (`kill -9`) leaves
 the command running. An interrupt or a quit sent to `run` alone while it
 is in its terminal's foreground isn't passed on: there a Ctrl-C reaches
-the command by itself, and a second one would cut its clean-up short. The
+the command by itself, and a second one would cut its clean-up short. A
+termination reaches the command also where `run`'s caller ignores it. A
+command ended by a signal that `run`'s caller blocks gives exit code 1. The
 command may rebuild the `shuyi-crew` it runs from: on
 Windows `run` first makes the hard link `land` makes
 ([`land.md`](land.md), *The program it runs from*). The project is the one of the folder it is called in, or of a
@@ -752,9 +754,10 @@ After each command under `shuyi-crew run`, one row goes to the store's
 started used, its wall time, its share and the other runs at work. Only
 in a project whose clone has a journal; the last 20 rows of each command
 line stay, for the 200 command lines run last. Of the command line a row
-keeps the program's name, at most two plain words after it, the names of
-its flags, and a short hash that tells it from the others: never an
-argument's value, which may be a password (`curl --user …`).
+keeps the program's name, the names of its flags, a short hash that tells
+it from the others, and after a few build tools (`cargo`, `npm`, `make` and
+their like) the subcommand. Every other argument is a `…`, as it may be a
+password: `cargo test -p …`, `curl --user …`.
 
 One line on standard error says so when a command looks odd, and nothing
 otherwise:
