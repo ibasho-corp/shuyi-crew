@@ -266,6 +266,10 @@ pub struct StepV1 {
     /// watcher's own event has just said it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<crate::store::PrLine>,
+    /// What is owed and due (ticket 0136); once nothing is left to run,
+    /// all that is owed. Left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owed: Vec<shuyi_crew_plan::OwedRow>,
     /// What else it found, in a line each.
     pub notes: Vec<String>,
     /// Why the step failed, when it did: run by `watch` or `course`, a
@@ -550,10 +554,21 @@ pub fn prose(answer: &StepV1, rows: &str) -> String {
             crate::prose::short(&items.join(", "), 1000)
         )]
     });
-    [rows_prose(answer, rows), landed, prs].concat().join("\n")
+    // What is owed is never lost in the rows' count (ticket 0136).
+    let owed = answer.owed.iter().map(crate::owed::line).collect();
+    let owed = crate::prose::bounded(owed, || {
+        vec![format!(
+            "{} promises are due: `shuyi-crew status` has each",
+            answer.owed.len()
+        )]
+    });
+    [rows_prose(answer, rows), landed, prs, owed]
+        .concat()
+        .join("\n")
 }
 
-/// [`prose`]'s lines but the landings' and the pull requests'.
+/// [`prose`]'s lines but the landings', the pull requests' and what is
+/// owed.
 fn rows_prose(answer: &StepV1, rows: &str) -> Vec<String> {
     if let Some(e) = &answer.error {
         return vec![format!(
@@ -919,6 +934,9 @@ pub fn step(root: &Path, config: &Config, args: &Args) -> Result<(StepV1, plan::
         answer.prs = crate::ready::lines(root, config, &events);
     }
     answer.detached = detached(&events, &config.land);
+    let over = crate::owed::nothing_left(&planned.plan, &events);
+    answer.owed = crate::owed::rows(&events, over);
+    answer.owed.retain(|o| over || o.is_due);
     let next: Vec<&str> = answer.launches.iter().map(|l| l.item.as_str()).collect();
     answer.landed = landing::rows(&landings, since, &next);
     Ok((answer, planned))

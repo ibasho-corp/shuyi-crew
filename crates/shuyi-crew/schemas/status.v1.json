@@ -295,6 +295,22 @@
             }
           }
         },
+        "owed": {
+          "description": "What is owed and not closed, the due ones first (ticket 0136, docs/live-state.md); left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "what", "to", "due", "is_due"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "Its `owed` event: `shuyi-crew journal owe --kept <id>` closes it." },
+              "what": { "type": "string", "maxLength": 300 },
+              "to": { "type": "string", "description": "`user`, or an item's id for its worker." },
+              "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" },
+              "is_due": { "type": "boolean", "description": "Whether that moment has come." }
+            }
+          }
+        },
         "inbox": {
           "description": "The unread messages of the run `status` runs in (ticket 0167), as `shuyi-crew inbox` reads them; left out when there is none.",
           "type": "object",

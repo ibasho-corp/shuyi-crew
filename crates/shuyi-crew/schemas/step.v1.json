@@ -22,6 +22,22 @@
         }
       }
     },
+    "owed": {
+      "description": "What is owed and due (ticket 0136, docs/live-state.md); once nothing is left to run, all that is owed. Left out when there is none.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "what", "to", "due", "is_due"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^E[1-9][0-9]*$", "description": "Its `owed` event: `shuyi-crew journal owe --kept <id>` closes it." },
+          "what": { "type": "string", "maxLength": 300 },
+          "to": { "type": "string", "description": "`user`, or an item's id for its worker." },
+          "due": { "type": "string", "pattern": "^(after-compaction|after:.+|course-end|next-message)$" },
+          "is_due": { "type": "boolean", "description": "Whether that moment has come." }
+        }
+      }
+    },
     "branches": {
       "description": "The landed items' local branches deleted (ticket 0134): the worktree is gone, and the tip was on `origin`, merged by the pull request or on main. Left out when there is none.",
       "type": "array",

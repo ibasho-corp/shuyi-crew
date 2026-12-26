@@ -187,6 +187,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
             by_branch.insert(b, number(e));
         }
     }
+    let over = crate::owed::nothing_left(&planned.plan, &events);
     // A run that landed and kept its claims isn't running (ticket 0183).
     let landed = landed_branches(&events);
     let input = StatusInput {
@@ -215,6 +216,7 @@ pub fn run(root: &Path, config: &Config, args: &Args) -> Result<ExitCode, String
         lines: Vec::new(),
         prs: pr_rows(root, config, &events),
         inbox: inbox_line(root, config, &events),
+        owed: crate::owed::rows(&events, over),
     };
     let input = with_groups(input, &events);
 

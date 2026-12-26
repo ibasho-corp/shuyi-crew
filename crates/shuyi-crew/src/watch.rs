@@ -30,7 +30,7 @@ mod overlap;
 /// (a failed one is its to fix; a session that ends on it writes the
 /// `finish` that wakes), a `land-queued`, a non-blocking `problem`
 /// ([`after`]), an `ask` or `answered`, a peer's message.
-pub const ACTS_ON: [&str; 13] = [
+pub const ACTS_ON: [&str; 14] = [
     // The course's open pull requests answered for (ticket 0185); one with
     // no line in it is the watcher's own note ([`after`]).
     "pull-requests",
@@ -54,6 +54,9 @@ pub const ACTS_ON: [&str; 13] = [
     // on it as on a `land` that returned. A `denied` wakes nobody: its
     // worker goes on, or reports a problem, which does.
     "detached-finish",
+    // The conductor's own compaction, only when something it owed came due
+    // with it (ticket 0136, [`after`]): no other compaction wakes.
+    "compacted",
 ];
 
 /// The events after `E<after>` of a kind in [`ACTS_ON`], whoever wrote
@@ -74,6 +77,7 @@ pub fn after(events: &[Event], after: u64) -> Vec<&Event> {
             // from the journal: it needs nothing of the conductor now.
             Kind::Problem { blocking, .. } => *blocking,
             Kind::PullRequests { prs, .. } => !prs.is_empty(),
+            Kind::Compacted { .. } => crate::owed::comes_due_at(events, e),
             _ => true,
         })
         .filter(|e| {
@@ -310,6 +314,9 @@ fn said(e: &Event) -> String {
              ticket of its own.",
             short(why, 200)
         ),
+        Kind::Compacted { .. } => {
+            "This chat was compacted, and what it owes after that is due.".to_owned()
+        }
         Kind::Rework { item, caused_by } => {
             format!("{item} is to be redone, because of {caused_by}.")
         }
