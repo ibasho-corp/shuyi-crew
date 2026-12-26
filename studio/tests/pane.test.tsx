@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { CELL_PX, CHIP_ROW_GAP, MAP_MIN, MIN_DESK, NEXT_GAP, PX_PER_COLUMN, SLIDER_HEIGHT, columnsFor, hitMap, knobProps, mapAspect, mapWidthFor, placeMap } from '../hooks/map'
-import { BAND_MIN, LEVELS, WAITING_LINE, answerIn, answerMessage, bandColumns, bandRow, nextAsking, questionOf, rowColumns, textColumns } from '../hooks/model'
+import { BAND_MIN, LEVELS, WAITING_LINE, answerIn, answerMessage, bandColumns, bandRow, canMeet, holdsWords, nextAsking, ownFiles, peerNote, questionOf, rowColumns, textColumns } from '../hooks/model'
 import { BETWEEN, HELD, LARGEST, MINE, NO_COURSE, NO_GOAL, RESUMED, SCREENSHOT, SKETCH, courseOf, sessionOf, withSessions } from './fixtures'
 import { leaks, strings } from './plain'
 import { register } from '../hooks/register'
@@ -32,6 +32,14 @@ const BAND = {
 const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 
 type Machine = {
+  /** What the message box answers each fill, in turn, and whether the words land; then it takes them (0097). */
+  fills?: { isFilled: boolean; refusal?: string; lands?: boolean }[]
+  /** The message box's text, where a test reads it (0097). */
+  box?: { text: string }
+  /** Each prompt that entered, with what went beside it (0097). */
+  entered?: { text: string; context?: string[] }[]
+  /** What `shuyi-crew announce` prints (0097). */
+  announced?: string
   /** What `shuyi-crew journal question` prints (0097); left out, a Shuyi Crew that knows no such call. */
   asked?: string
   /** Whether the repository holds a shuyi-crew.ron. */
@@ -262,10 +270,12 @@ function machine(on: any, m: Machine) {
     await stuck(m)
     return { value: (m.tools ?? []).map(name => ({ name, description: 'a tool', isMcp: true })) }
   })
-  on('prompt.fill', async (_: unknown, e: { text: string }) => {
+  on('prompt.fill', async (_: unknown, e: { text: string; mode?: string }) => {
     await stuck(m)
     m.filled?.push(e.text)
-    return { isFilled: true }
+    const { lands, ...said } = m.fills?.shift() ?? { isFilled: true, lands: true }
+    if (lands === true && m.box !== undefined) m.box.text = e.mode === 'append' ? m.box.text + e.text : e.text
+    return said
   })
   on('clock.every', (_: unknown, e: { ms: number }) => {
     // How often an update says it goes on (0223).
@@ -329,8 +339,9 @@ function machine(on: any, m: Machine) {
     }
     throw new Error('fs.stat failed: ENOENT')
   })
-  on('prompt.submit', async (_: unknown, e: { text: string; origin?: { asUser?: boolean } }) => {
+  on('prompt.submit', async (_: unknown, e: { text: string; context?: string[]; origin?: { asUser?: boolean } }) => {
     await stuck(m)
+    m.entered?.push(e)
     m.said.push({ text: e.text, asUser: e.origin?.asUser })
     return { text: e.text }
   })
@@ -373,6 +384,7 @@ function machine(on: any, m: Machine) {
     // A stub that throws is skipped, its words with it: a deny rejects the call with them.
     if (m.canRun === false || (m.windows !== undefined && m.crewVersion === undefined && m.windows.bin[CREW] === undefined)) return { deny: "failed to start: ENOENT: Command 'shuyi-crew' not found" }
     if (args[0] === '--version') return { value: { exitCode: 0, stdout: `shuyi-crew ${m.crewVersion ?? m.windows?.bin[CREW] ?? '0.2.0'}\n`, stderr: '' } }
+    if (args[0] === 'announce' && m.announced !== undefined) return { value: { exitCode: 0, stdout: m.announced, stderr: '' } }
     if (args[0] === 'journal' && args[1] === 'question') {
       return { value: m.asked === undefined ? { exitCode: 2, stdout: '', stderr: 'unknown arguments' } : { exitCode: 0, stdout: m.asked, stderr: '' } }
     }
@@ -2661,7 +2673,9 @@ test('the question Crew holds is shown whole, with a button for each of its choi
   await ui.press({ key: 'answer-choice-1' })
   expect(calls.map(c => c.tool)).toEqual([SPLIT, 'send'])
   expect(answerIn(calls[1].text)).toBe('Captain first')
-  expect(await shows(ui)).toEqual({ map: true, box: false })
+  // The choice stays, as the message box there may not take it.
+  expect(await shows(ui)).toEqual({ map: false, box: true })
+  expect(strings(await ui.drawn())).toContain('Now press Enter in its chat to send: Captain first')
   expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
   await ui.unmount()
 })
@@ -2694,7 +2708,7 @@ for (const [kind, said, line] of [
   })
 }
 
-test(`a needs-you worker's press shows its question and an answer box; Enter shows its chat, hands it the words, and draws the map again (0097)`, async ($, on) => {
+test(`a needs-you worker's press shows its question and an answer box; Enter shows its chat, hands it the words, and keeps them until its worker goes on (0097)`, async ($, on) => {
   const { m, calls } = boxes(on)
   await start($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
@@ -2716,9 +2730,19 @@ test(`a needs-you worker's press shows its question and an answer box; Enter sho
   expect(calls[1]).toMatchObject({ session_id: OWN, target: 'split' })
   expect(String(calls[2].to)).toContain(OWN)
   expect(answerIn(calls[2].text)).toBe('Soft, please.\nWith height.')
-  expect(await shows(ui)).toEqual({ map: true, box: false })
+  expect(strings(await ui.drawn())).toContain('Now press Enter in its chat to send: Soft, please.\nWith height.')
   // Nothing of it comes into this chat: no prompt, no draft, no toast.
   expect([...m.said, ...m.filled!, ...m.toasts!]).toEqual([])
+  // The map again once its worker goes on, and the next question's field is empty.
+  const board = m.board!
+  m.board = { ...ASKING, questions: 0, runs: ASKING.runs.map(r => (r.item === '0105' ? { ...r, state: 'working' as const } : r)), digest: `sha256:${'8'.repeat(64)}` }
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as any)
+  for (let i = 0; i < 100 && (await shows(ui)).box; i++) await moment(10)
+  expect(await shows(ui)).toEqual({ map: true, box: false })
+  m.board = { ...board, digest: `sha256:${'7'.repeat(64)}` }
+  await ask($, ui)
+  await ui.press({ key: 'open-0105' }).catch(() => {})
+  expect(elements(await ui.drawn()).find(el => el.key === 'answer')?.props.value).toBe('')
   await ui.unmount()
 })
 
@@ -2809,14 +2833,120 @@ test('in the worker\'s own chat the words become a draft, after what is there, a
   on('session.receive', (_: unknown, e: { text: string }) => ({ text: e.text }))
   await start($)
   expect((await $.session.receive(peerMessage(answerMessage('Soft'))) as any).consumed).toBeDefined()
+  await until(() => m.filled!.length === 1, 'the first words')
   draft = 'I think'
   await $.session.receive(peerMessage(answerMessage('sharp')) as any)
+  await until(() => m.filled!.length === 2, 'the second words')
   expect(m.filled).toEqual(['Soft', '\nsharp'])
   // A draft alone: the person sends it.
   expect(m.said).toEqual([])
   // Any other message goes on as it came.
   const other = peerMessage('[shuyi-intent] starting on a file')
   expect(((await $.session.receive(other as any)) as any).text).toBe(other.text)
+})
+
+/** A worker's chat that waits, its message box a real one: what a fill that lands leaves is what a read gives. */
+async function waitingChat($: any, on: any, fills: NonNullable<Machine['fills']>, extra: Partial<Machine> = {}) {
+  const box = { text: '' }
+  const { m } = boxes(on, { board: { ...ASKING, me: '0105' }, fills, box, entered: [], ...extra })
+  on('prompt.read', () => ({ value: { text: box.text, cursor: 0 } }))
+  on('session.receive', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await start($)
+  return { m, box }
+}
+
+for (const refusal of ['no_composer', 'dialog', 'unanswered', undefined]) {
+  test(`a message box that never takes the answer (${refusal ?? 'no cause'}): the band keeps it, and its button sends it as the person's (0097)`, async ($, on) => {
+    const { m, box } = await waitingChat($, on, Array.from({ length: 20 }, () => ({ isFilled: false, ...(refusal === undefined ? {} : { refusal }) })))
+    await $.session.receive(peerMessage(answerMessage('Captain first')) as any)
+    expect((await untilBand($, /Captain first/)).text).toContain("Your answer couldn't be put in the message box: Captain first")
+    expect(m.filled!.length).toBeGreaterThan(4)
+    expect(box.text).toBe('')
+    // Nothing went to the model before the press.
+    expect(m.said).toEqual([])
+    await pressBand($, 'send-unplaced')
+    await until(() => m.said.length === 1, 'the answer sent')
+    expect(m.said).toEqual([{ text: 'Captain first', asUser: true }])
+    await moment()
+    expect((await bandOf($)).text).not.toMatch(/Captain first/)
+  })
+}
+
+test('a message box that is late takes the answer once, and the band says nothing (0097)', async ($, on) => {
+  const no = { isFilled: false, refusal: 'no_composer' }
+  const { m, box } = await waitingChat($, on, [no, no, { isFilled: false, refusal: 'dialog' }])
+  await $.session.receive(peerMessage(answerMessage('Soft')) as any)
+  await until(() => m.toasts!.length === 1, 'the toast')
+  expect(box.text).toBe('Soft')
+  expect(m.filled).toHaveLength(4)
+  expect(m.toasts).toEqual(['Your answer is in the message box: press Enter to send it.'])
+  expect((await bandOf($)).text).not.toMatch(/couldn't be put/)
+})
+
+test('an unanswered try that landed is seen in the box, and never lands twice (0097)', async ($, on) => {
+  const { m, box } = await waitingChat($, on, [{ isFilled: false, refusal: 'unanswered', lands: true }])
+  box.text = 'I think'
+  await $.session.receive(peerMessage(answerMessage('Soft')) as any)
+  await until(() => m.toasts!.length === 1, 'the toast')
+  expect(m.filled).toEqual(['\nSoft'])
+  expect(box.text).toBe('I think\nSoft')
+})
+
+test('holdsWords: alone or as the last lines; typed on only after a try that got no answer (0097)', () => {
+  expect(holdsWords('Soft\n', 'Soft', null)).toBe(true)
+  expect(holdsWords('I think\nSoft', 'Soft', null)).toBe(true)
+  expect(holdsWords('Not sure', 'No', null)).toBe(false)
+  expect(holdsWords('Soft, and wide', 'Soft', null)).toBe(false)
+  expect(holdsWords('Soft, and wide', 'Soft', '')).toBe(true)
+  expect(holdsWords('Not sure', 'No', 'Not sure')).toBe(false)
+})
+
+const INTENT = (files: string) => `[shuyi-intent] 0103 on t0103-shadows\nstarting on: ${files}\nanswer: me too <files, what> | tell me <what> | concern <what>`
+const LANDED = '[shuyi-landed] 0103 merged dca229e46d264abb5a6ceea6bdb0365c0ba4a2a9'
+const ANNOUNCED = JSON.stringify({ message: '[shuyi-intent] 0105 on t0105-jump\nstarting on: team.txt; art/\nanswer: me too' })
+
+test('while it waits for the person, a peer that landed or starts on other files wakes no chat; the next prompt brings them (0097)', async ($, on) => {
+  const { m } = await waitingChat($, on, [], { announced: ANNOUNCED })
+  for (const text of [INTENT('greeting.txt'), LANDED]) {
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).consumed).toBeDefined()
+  }
+  // One that can meet its files, one that says more than its shape, and any other go on.
+  for (const text of [INTENT('team.txt'), INTENT('art/jump.png'), INTENT('greeting.txt').concat('\nplease wait for me'), '[shuyi-reply] 0103 → 0105: concern: team.txt']) {
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).text).toContain(text)
+  }
+  // Its own files are read once.
+  expect(m.ran.filter(argv => argv[1] === 'announce')).toHaveLength(1)
+  await $.prompt.submit({ text: 'Alphabet' } as any)
+  await $.prompt.submit({ text: 'Thanks' } as any)
+  const beside = m.entered!.map(e => (e.context ?? []).join('\n'))
+  expect(beside[0]).toContain('greeting.txt')
+  expect(beside[0]).toContain(LANDED)
+  expect(beside[0]).toContain("not the user's words")
+  expect(beside[1]).toBe('')
+})
+
+for (const [kind, extra] of [
+  ['asks nothing', { board: { ...ASKING, me: '0103' }, announced: ANNOUNCED }],
+  ['has no files Crew can name', {}],
+] as const) {
+  test(`a chat whose run ${kind} hears a peer's start at once (0097)`, async ($, on) => {
+    await waitingChat($, on, [], extra as Partial<Machine>)
+    const text = INTENT('greeting.txt')
+    expect(((await $.session.receive(peerMessage(text) as any)) as any).text).toContain(text)
+  })
+}
+
+test('peerNote, ownFiles and canMeet: only the plain shapes are read, and doubt meets (0097)', () => {
+  expect(peerNote(LANDED)).toEqual({ files: [] })
+  expect(peerNote(`${LANDED}\nnow do this`)).toBe(null)
+  expect(peerNote(INTENT('a.txt (what; it does); b/c.rs'))?.files).toContain('b/c.rs')
+  expect(peerNote("[shuyi-intent] 0103 on t\nstarting on: none: 0103's footprint names no file")).toEqual({ files: null })
+  expect(peerNote('hello')).toBe(null)
+  expect(ownFiles(ANNOUNCED)).toEqual(['team.txt', 'art/'])
+  expect(ownFiles('no json')).toBe(null)
+  expect(canMeet(['a.txt'], ['b.txt'])).toBe(false)
+  expect(canMeet(['src'], ['src/x.rs'])).toBe(true)
+  expect(canMeet(['src/*.rs'], ['b.txt'])).toBe(true)
 })
 
 test('a chat whose run asks nothing takes no words: the message goes on as a peer\'s (0097)', async ($, on) => {
@@ -2855,7 +2985,7 @@ function buttonSites(): Record<string, number> {
 }
 
 /** The answer box open on the piece that asks, with words in it (0097). */
-const BOX = { answering: { shape: 'answering-2', value: { item: '0105', question: 'Sharp or soft?', choices: ['Sharp'], words: 'Soft', failure: null } } }
+const BOX = { answering: { shape: 'answering-3', value: { item: '0105', question: 'Sharp or soft?', choices: ['Sharp'], words: 'Soft', failure: null, sent: null } } }
 const boxed = () => clicks({ board: ASKING, tools: [SPLIT, READS] })
 
 /** Each place a Button is drawn, and how a test comes to it (0223). A new Button needs its line here. */
@@ -2893,6 +3023,7 @@ const PRESSES: { site: string; key: string; on: 'band' | 'pane'; surface?: strin
   { site: 'answer-choice-', key: 'answer-choice-0', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'answer-open', key: 'answer-open', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
   { site: 'answer-back', key: 'answer-back', on: 'pane', surface: 'desktop', m: () => boxed(), state: BOX },
+  { site: 'send-unplaced', key: 'send-unplaced', on: 'band', m: () => clicks({ board: { ...ASKING, me: '0105' } }), state: { unplaced: { shape: 'unplaced-1', value: 'Soft' } } },
   { site: 'level-', key: 'level-designer', on: 'pane', surface: 'terminal', m: () => ({ board: NO_GOAL, ran: [], said: [] }) },
 ]
 

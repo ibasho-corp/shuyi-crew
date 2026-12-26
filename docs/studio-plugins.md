@@ -258,6 +258,27 @@ a hold code: a test checks every string the pane draws.
     whatever is there. The person's Enter there sends them. The mod does
     this only while that chat's own run waits for an answer; a message of
     that shape at any other time goes on as a peer's.
+  - **A message box that doesn't take them.** The mod there tries for about
+    25 s, reading the box before each try, so the words never land twice,
+    and logs each refusal's cause (`no_composer`, `dialog`, `unanswered`)
+    in the debug log, never the words. Then the band there shows the words
+    with *Send this answer*: a press in the chat itself, with `consent`,
+    starts a turn that counts as the person's. The pane keeps the words too,
+    until the worker goes on.
+  - **Why a press in the pane isn't the answer by itself.** It would have to
+    reach the worker through the journal or a message. The mod writes the
+    journal by running `shuyi-crew`, as any agent can, and nothing of the
+    harness vouches for a press in another chat: `consent` counts only in
+    the session where the press is, and leaves its mark only on a prompt
+    there. A scope change (`scope.md`) can be checked because the harness's
+    transcript says a human typed it; a press leaves no such row. So the
+    worker couldn't tell it from an agent's write.
+  - **Peers' messages wait too.** While a chat waits for its person, the mod
+    keeps an `[shuyi-landed]`, and an `[shuyi-intent]` whose files can't
+    meet its run's (`announce <item> --json` names them), for the next
+    prompt, which carries them as context. Any other message, one with a
+    line more than those shapes, or files it can't compare, goes on and
+    wakes the chat.
   - A *Send* that fails says why, and the words stay in the field; *Back*
     keeps them too. The box goes when the piece no longer needs the
     person.

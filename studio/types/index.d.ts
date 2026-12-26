@@ -87,10 +87,12 @@ export type Unopened = { item: string; line: string }
 /**
  * The answer box (0097), drawn in the map's place: the `item` it answers, a
  * key never drawn; the worker's question, null where its chat couldn't be
- * read; the words the field holds as it is drawn; and why the last Send
- * put nothing in the worker's chat, null before one.
+ * read; the words the field holds as it is drawn; why the last Send
+ * put nothing in the worker's chat, null before one; and the words handed
+ * to that chat, null before any: they stay here until it is answered, as
+ * its message box may not have taken them.
  */
-export type Answering = { item: string; question: string | null; choices: string[]; words: string; failure: string | null }
+export type Answering = { item: string; question: string | null; choices: string[]; words: string; failure: string | null; sent: string | null }
 
 /**
  * What a look for `shuyi-crew` found (0191): it runs, the system found no
@@ -172,6 +174,10 @@ declare module 'claude-code' {
       canRead: boolean
       /** The answer box, while it is open in the map's place (0097). */
       answering: Shaped<Answering | null>
+      /** In a worker's own chat: the person's answer its message box didn't take, until it is sent (0097). */
+      unplaced: Shaped<string | null>
+      /** In a worker's own chat: the peers' messages kept while it waits for the person, for its next turn (0097). */
+      heldPeers: Shaped<string[]>
       /** Whether the person hid the band's notice. */
       isNoticeHidden: boolean
       /** The band's install or update of shuyi-crew, while it runs or once it failed (0115). */

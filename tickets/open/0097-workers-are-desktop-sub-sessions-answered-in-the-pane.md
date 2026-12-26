@@ -487,8 +487,26 @@ and D05's old branches are deleted; D01 to D03's branches and worktrees
 stay, as Nick's chats of the first try are still open in them.
 `chats.md` now names `--chats` in its step 3 too.
 
+**Nick's third try** (2026-12-25, 2.1.358): *later waves start by
+themselves*, on the app's notice, while D02 waited. *His answer didn't
+reach the box:* "Your answer couldn't be put in the message box". The code
+dropped `$.prompt.fill`'s `refusal`, so its cause isn't known; it is logged
+now. *A cost:* D02's chat took a model turn for each peer message while it
+waited, 9 in its transcript.
+
+**Built after it:** tries for about 25 s, the box read before each; then
+the band in the worker's chat keeps the words with *Send this answer*
+(`$.prompt.submit` with `consent`, a press in that chat); the pane keeps
+them until the worker goes on. Peers' `landed` and unrelated `intent`
+messages wait for the next prompt. `status` lists no landed worktree the
+app owns. Guards: `studio/tests/pane.test.tsx` (each refusal, a late
+success, unanswered but landed, the held messages), `tests/wake.rs`.
+*A press in the pane as the answer, journaled:* looked at again and not
+built; `docs/studio-plugins.md` says why (the worker couldn't tell it from
+an agent's write). *Not run live:* all of this.
+
 **Next, in order:**
-1. Nick's third try in the scratch project.
+1. Nick's next try in the scratch project, with a new build and plugin copy.
 2. Merge `main` if it moved; the gates of `AGENTS.md` rule 9 once; one push
    to the draft pull request, #200, and its description brought up to date.
    It stays a draft until Nick has signed off.

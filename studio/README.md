@@ -131,7 +131,10 @@ has run them yet, as installing it needs a sign-in (ticket 0162).
   in the chat and does nothing else. In the desktop app, a worker that
   needs you and has a chat of its own is answered in the pane: *Send*
   opens that chat with your words in its message box, and your Enter
-  there sends them (ticket 0097). In a session that ran the `conduct`
+  there sends them (ticket 0097); if the box doesn't take them, the band
+  there shows them with a button that does. While that chat waits for you,
+  other workers' messages that don't concern its files are kept for its
+  next turn. In a session that ran the `conduct`
   skill, it asks Claude Code to compact the chat at 400K tokens, at the
   end of the conductor's own turn (`hooks/compact.ts`), never a worker's
   or a sub-agent's (ticket 0122). The Claude desktop app refuses that
